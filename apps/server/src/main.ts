@@ -1,5 +1,6 @@
 import { takeFeedbackConfig } from './feedback-config.js'
 import { takeEdition } from './provider-edition.js'
+import { desktopMessage } from './desktop-message.js'
 import { DEFAULT_PORT, startServer } from './server.js'
 
 // The desktop's legacy launch runs this server as Electron in Node mode.
@@ -15,6 +16,25 @@ takeEdition(process.env)
 const instanceToken = process.env['HARNESS_INSTANCE_TOKEN']
 delete process.env['HARNESS_INSTANCE_TOKEN']
 
+// Electron utility processes expose their private parent channel separately
+// from Node's child_process IPC channel.
+const parentPort = (
+  process as typeof process & {
+    parentPort?: {
+      on(event: 'message', listener: (event: { data: unknown }) => void): void
+      postMessage(message: unknown): void
+    }
+  }
+).parentPort
+// The desktop process that started this server, if one did: the pill and stop key live there.
+const toDesktop = parentPort
+  ? (message: unknown) => parentPort.postMessage(message)
+  : process.send
+    ? (message: unknown) => {
+        if (process.connected) process.send?.(message)
+      }
+    : undefined
+
 const port = Number(process.env['HARNESS_PORT'] ?? DEFAULT_PORT)
 const server = startServer({
   port,
@@ -22,6 +42,7 @@ const server = startServer({
   accessToken: process.env['HARNESS_ACCESS_TOKEN'],
   instanceToken,
   feedback,
+  ...(toDesktop ? { toDesktop } : {}),
 })
 
 let shuttingDown = false
@@ -40,16 +61,11 @@ function shutdown(): void {
 }
 
 function shutdownMessage(value: unknown): void {
-  if (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Reflect.ownKeys(value).length === 1 &&
-    Object.hasOwn(value, 'type') &&
-    'type' in value &&
-    value.type === 'harness:shutdown'
-  )
-    shutdown()
+  const message = desktopMessage(value)
+  if (message?.type === 'shutdown') shutdown()
+  // The desktop's stop key or its main window closing, sent by the desktop process itself.
+  else if (message?.type === 'stopComputerUse') server.stopComputerUse()
+  else if (message?.type === 'computerUseShown') server.computerUseShown(message.seq, message.shown)
 }
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, shutdown)
@@ -60,11 +76,4 @@ process.on('message', shutdownMessage)
 // owns this server any more. Without an IPC channel this never fires.
 process.on('disconnect', shutdown)
 
-// Electron utility processes expose their private parent channel separately
-// from Node's child_process IPC channel.
-const parentPort = (
-  process as typeof process & {
-    parentPort?: { on(event: 'message', listener: (event: { data: unknown }) => void): void }
-  }
-).parentPort
 parentPort?.on('message', (event) => shutdownMessage(event.data))

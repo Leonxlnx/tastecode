@@ -11,6 +11,7 @@ import {
   BrowserWindow,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   MessageChannelMain,
@@ -32,6 +33,12 @@ import {
 } from 'electron'
 import type { PreviewCaptureRequest } from '@harness/contracts'
 import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
+import {
+  closeMainWindow,
+  COMPUTER_USE_STOP_LABEL,
+  ComputerUseOverlay,
+  OVERLAY_BACKGROUND,
+} from './computer-use-overlay.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
 import {
@@ -97,7 +104,11 @@ import { projectFilePath } from './project-file-path.js'
 import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
 import { configureRendererLifecycle } from './renderer-lifecycle.js'
-import { ServerSupervisor, type SupervisedServerProcess } from './server-supervisor.js'
+import {
+  COMPUTER_USE_STOP_MESSAGE,
+  ServerSupervisor,
+  type SupervisedServerProcess,
+} from './server-supervisor.js'
 import { startupSettleDelay, summarizeAppMetrics } from './startup-metrics.js'
 import { StartupIdleGate } from './startup-idle.js'
 import { restoreMainWindowPresence } from './window-presence.js'
@@ -385,6 +396,64 @@ function hideUpdateWindow(): void {
 let runningAgents = 0
 /** Holds off system sleep while the page reports chats whose agent works. */
 const keepAwake = createKeepAwake(powerSaveBlocker)
+/** Over every app while an agent uses the computer, with the key that stops it. */
+const computerUseOverlay = new ComputerUseOverlay({
+  words: `${PRODUCT_NAME} is using your computer · ${COMPUTER_USE_STOP_LABEL} stops it`,
+  log: (line) => console.warn(`[computer-use] ${line}`),
+  workArea: () => screen.getPrimaryDisplay().workArea,
+  createWindow: (bounds, page) => {
+    const window = new BrowserWindow({
+      ...bounds,
+      show: false,
+      frame: false,
+      backgroundColor: OVERLAY_BACKGROUND,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      focusable: false,
+      hasShadow: false,
+      alwaysOnTop: true,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        javascript: false,
+        spellcheck: false,
+        devTools: false,
+      },
+    })
+    window.setAlwaysOnTop(true, 'screen-saver')
+    // The agent's clicks go to the app under it, and its screenshots do not show it.
+    window.setIgnoreMouseEvents(true)
+    window.setContentProtection(true)
+    if (process.platform === 'darwin')
+      window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    window.webContents.on('will-navigate', (event) => event.preventDefault())
+    void window.loadURL(page)
+    return window
+  },
+  registerKey: (accelerator, onPress) => {
+    try {
+      return globalShortcut.register(accelerator, onPress)
+    } catch {
+      return false
+    }
+  },
+  unregisterKey: (accelerator) => globalShortcut.unregister(accelerator),
+  onStop: () => {
+    // Straight to the server this process owns, so the key works when the page does not;
+    // and to the page, which is the only way under `pnpm dev`.
+    serverSupervisor?.stopComputerUse()
+    const window = mainWindow
+    if (window && !window.isDestroyed()) window.webContents.send('harness:stopComputerUse')
+  },
+})
+// Its own listener, so the quit handlers stay as they were.
+app.once('will-quit', () => computerUseOverlay.dispose())
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
 let mainWindowStatePersistence: MainWindowStatePersistence | undefined
@@ -602,6 +671,8 @@ function startOwnedServer(): boolean {
     },
     onGaveUp: showServerFailureNotice,
     isReadyLine: (line: string) => line.startsWith(SERVER_READY_LINE),
+    // The server says when an agent uses the computer, and acts only once the pill is up.
+    onComputerUse: (using: boolean) => computerUseOverlay.update(using),
   }
   serverSupervisor =
     process.env['HARNESS_LEGACY_SERVER_PROCESS'] === '1'
@@ -661,6 +732,9 @@ function launchUtilityServer(
     kill: () => child.kill(),
     killTree: () => killTree(server),
     requestShutdown: () => child.postMessage({ type: 'harness:shutdown' }),
+    requestStopComputerUse: () => child.postMessage({ type: COMPUTER_USE_STOP_MESSAGE }),
+    onMessage: (listener) => child.on('message', (message: unknown) => listener(message)),
+    post: (message) => child.postMessage(message),
     onError: (listener) => {
       child.on('error', (type, location) => listener(new Error(`${type} at ${location}`)))
     },
@@ -756,13 +830,18 @@ function createWindow(): void {
   window.on('hide', closeSideChat)
   window.on('closed', closeSideChat)
 
-  window.on('close', (event) => {
-    if (!shouldHideWindowOnClose(process.platform, appIsQuitting)) return
-    event.preventDefault()
-    window.hide()
-  })
+  window.on('close', (event) =>
+    closeMainWindow(shouldHideWindowOnClose(process.platform, appIsQuitting), event, window, () =>
+      serverSupervisor?.stopComputerUse(),
+    ),
+  )
   window.on('closed', () => {
-    if (mainWindow === window) mainWindow = undefined
+    if (mainWindow === window) {
+      mainWindow = undefined
+      // Nothing can stop it from here any more, and nothing will say when it ends: it stops.
+      computerUseOverlay.update(false)
+      serverSupervisor?.stopComputerUse()
+    }
   })
   window.on('focus', () => {
     restoreMainWindowPresence(process.platform, app, window)

@@ -34,6 +34,10 @@ import { PushBus } from './push-bus.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
+import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
+import { chatChangedBy } from './computer-use/chat-changes.js'
+import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
+import { DesktopIndicator, type IndicatorNotice } from './computer-use/indicator.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
 import type { CheckoutPullRequests } from './checkout-pull-request.js'
 import type { PullRequestService } from './pull-requests.js'
@@ -172,6 +176,11 @@ export function startServer(
     rendererOrigin?: string
     /** Resolved by the entry point, which also removes it from the environment. */
     feedback?: FeedbackConfig
+    /**
+     * Sends to the desktop process over its private channel (the utility process's parent
+     * port, or Node IPC); only a server the desktop app started has one.
+     */
+    toDesktop?: (notice: IndicatorNotice) => void
   } = {},
 ) {
   applyDesktopPath()
@@ -191,6 +200,8 @@ export function startServer(
   }
   restoreProviderExecutablePaths(store)
   const ownWindow = options.instanceToken ? instanceProtocol(options.instanceToken) : undefined
+  const toDesktop = options.toDesktop
+  const computerIndicator = toDesktop ? new DesktopIndicator(toDesktop) : undefined
   let httpServer: ReturnType<typeof createServer>
   let wss: WebSocketServer
   let handleHttpRequest: (req: IncomingMessage, res: ServerResponse) => Promise<void> = async (
@@ -420,6 +431,27 @@ export function startServer(
     browserTools: {
       run: (caller, request, signal) => browserCommands.run(caller.threadId, request, signal),
     },
+    // Computer use drives this machine's screen: Windows for now (macOS needs its own driver).
+    // Only the desktop app's own server has it: without the window token (`pnpm dev`,
+    // headless or CLI mode) no client can prove it is the person at the computer, so nobody
+    // could allow it. It also needs the desktop process's own channel: the desktop shows the
+    // pill and the stop key from there, and confirms them before any action runs.
+    ...(process.platform === 'win32' && ownWindow && computerIndicator
+      ? {
+          computerDriver: new WindowsComputerDriver({
+            helperDir: path.join(simulatorDataRoot, 'computer-use'),
+            // The app's own windows belong to the desktop process that started this server.
+            protectedPids: appProcessIds(process),
+          }),
+          computerIndicator,
+        }
+      : {
+          computerUseUnavailable:
+            ownWindow && computerIndicator
+              ? `Computer use is not available on this computer's system yet. Continue without it.`
+              : `Computer use works only in the ${PRODUCT_NAME} desktop app. Continue without it.`,
+        }),
+    onComputerUseChanged: (status) => push.broadcast('computerUse.changed', status),
     simulatorAgent: {
       serverId: SIMULATOR_MCP_SERVER_ID,
       instructions: SIMULATOR_AGENT_INSTRUCTIONS,
@@ -862,6 +894,8 @@ export function startServer(
       socket.close(1008, `Another ${PRODUCT_NAME} window`)
       return
     }
+    // Only a connection that presented this launch's window token is the app's own window.
+    if (ownWindow && socket.protocol === ownWindow) provenWindows.add(socket)
     acceptConnection(socket, (message, closed) => {
       socket.on('message', (raw) => message(raw.toString()))
       socket.on('close', closed)
@@ -871,6 +905,19 @@ export function startServer(
 
   /** Phone links may call only `PHONE_METHODS`. */
   const phoneLinks = new WeakSet<ClientSocket>()
+  /** Connections that proved they are this launch's own app window (the instance token). */
+  const provenWindows = new WeakSet<ClientSocket>()
+  let provenWindowCount = 0
+  /**
+   * Where a request came from, for computer use: only a proven window is the desktop. A
+   * phone link is a phone; anything else (no window token: `pnpm dev`, headless or CLI
+   * mode, a remote browser with an access token) is unknown and counts as not the desktop.
+   */
+  function clientKind(socket: ClientSocket): ApprovalClient {
+    if (provenWindows.has(socket)) return 'desktop'
+    if (phoneLinks.has(socket)) return 'phone'
+    return 'unknown'
+  }
   // One identity per data folder: a second profile pairs its own phones.
   const phoneKeyCredential = `phone-link.server-key.${createHash('sha256').update(databasePath).digest('hex').slice(0, 12)}`
   const phoneAccess = new PhoneAccess({
@@ -959,8 +1006,17 @@ export function startServer(
 
     push.add(socket)
     push.send(socket, 'server.welcome', welcome)
+    const proven = provenWindows.has(socket)
+    if (proven) provenWindowCount += 1
 
+    let counted = proven
     const removeSocket = () => {
+      // With the app's last window gone, nobody at the computer can see or stop an agent
+      // that uses it: computer use stops.
+      if (counted) {
+        counted = false
+        if (--provenWindowCount === 0) orchestrator.stopComputerUse()
+      }
       previewCapture.remove(socket)
       browserCommands.remove(socket)
       orchestrator.disconnectSideChatViews(socket)
@@ -1002,6 +1058,13 @@ export function startServer(
       respondError(socket, id, ErrorCode.FORBIDDEN, `${method} is not available from a phone`)
       return
     }
+    // Whatever anything but the proven window does to a chat (a prompt, an answer to any
+    // approval or question, its provider, settings or access mode) is not covered by computer
+    // use allowed at the computer: that permission goes first. See CHAT_READS.
+    const changedChat = chatChangedBy(method, params)
+    if (changedChat !== undefined && clientKind(socket) !== 'desktop') {
+      orchestrator.withdrawComputerUse(changedChat)
+    }
     // Store reads that arrived in the same batch answer first; see PROVIDER_READS.
     if (PROVIDER_READS.has(method)) await new Promise<void>((resolve) => setImmediate(resolve))
     const createsSession = method === 'thread.start' || method === 'sideChat.start'
@@ -1024,6 +1087,10 @@ export function startServer(
       }
       if (error instanceof InvalidHistoryCursorError) {
         respondError(socket, id, ErrorCode.BAD_REQUEST, error.message)
+        return
+      }
+      if (error instanceof ComputerUseAllowRefusedError) {
+        respondError(socket, id, ErrorCode.FORBIDDEN, error.message)
         return
       }
       respondError(
@@ -2050,6 +2117,9 @@ export function startServer(
 
       case 'thread.sendTurn': {
         const p = parseParams(method, params)
+        // Where it came from goes with the prompt; from anywhere but the proven window it has
+        // already taken back the chat's computer use (handleMessage).
+        const origin = clientKind(socket)
         if (providerHistoryReady?.runningElsewhere(p.threadId))
           throw new Error(
             `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
@@ -2068,6 +2138,7 @@ export function startServer(
               ...(p.plan ? { plan: true } : {}),
             },
             p.clientSubmissionId,
+            origin,
           )
         })
         // A client that names its model sent with that setup; the others follow it.
@@ -2094,19 +2165,20 @@ export function startServer(
 
       case 'thread.steerQueuedTurn': {
         const p = parseParams(method, params)
-        await orchestrator.steerQueuedTurn(p.threadId, p.queuedTurnId)
+        await orchestrator.steerQueuedTurn(p.threadId, p.queuedTurnId, clientKind(socket))
         return {}
       }
 
       case 'thread.respondToApproval': {
         const p = parseParams(method, params)
-        orchestrator.respondToApproval(p.threadId, p.approvalId, p.decision)
+        // Computer use may be allowed only from a proven window; see clientKind.
+        orchestrator.respondToApproval(p.threadId, p.approvalId, p.decision, clientKind(socket))
         return {}
       }
 
       case 'thread.respondToUserInput': {
         const p = parseParams(method, params)
-        orchestrator.respondToUserInput(p.threadId, p.requestId, p.answers)
+        orchestrator.respondToUserInput(p.threadId, p.requestId, p.answers, clientKind(socket))
         return {}
       }
 
@@ -2210,6 +2282,19 @@ export function startServer(
       case 'phone.removeDevice':
         return phoneAccess.removeDevice(parseParams(method, params).deviceId)
 
+      case 'computerUse.status':
+        return orchestrator.computerUseStatus()
+
+      case 'computerUse.setEnabled': {
+        const p = parseParams(method, params)
+        // The setting is the computer's to change, as allowing it is.
+        if (clientKind(socket) !== 'desktop') throw new ComputerUseAllowRefusedError()
+        return orchestrator.setComputerUseEnabled(p.enabled)
+      }
+
+      case 'computerUse.stop':
+        return orchestrator.stopComputerUse(parseParams(method, params).threadId)
+
       case 'sidebar.updateSettings': {
         const update = parseParams(method, params)
         const settings = store.updateSidebarSettings({
@@ -2297,6 +2382,17 @@ export function startServer(
 
   return {
     port,
+    /**
+     * The desktop's stop key, or its main window closing: every chat's computer use stops.
+     * The desktop process asks for it directly, so it works when the window's page does not.
+     */
+    stopComputerUse: () => {
+      orchestrator.stopComputerUse()
+    },
+    /** The desktop process's answer: it shows (or cannot show) the pill for notice `seq`. */
+    computerUseShown: (seq: number, shown: boolean) => {
+      computerIndicator?.confirm(seq, shown)
+    },
     close: async () => {
       historyClosing = true
       clearTimeout(backgroundTimer)

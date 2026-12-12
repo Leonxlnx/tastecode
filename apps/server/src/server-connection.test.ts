@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
@@ -67,6 +67,12 @@ const state = vi.hoisted(() => ({
   simulatorSettings: undefined as string | undefined,
   /** Threads with a prompt on its way, as the orchestrator was told. */
   submitting: [] as string[],
+  /** Who sent each prompt, as the server told the orchestrator. */
+  origins: [] as string[],
+  /** The real computer-use broker's answer rule, which the server feeds with who answered. */
+  computerUse: undefined as
+    | undefined
+    | { answer(threadId: string, approvalId: string, decision: never, client: never): boolean },
 }))
 const temporary: string[] = []
 
@@ -197,6 +203,33 @@ vi.mock('./store.js', () => ({
 vi.mock('./orchestrator.js', () => ({
   resolveWorkspacePath: (workspace: string) => workspace,
   Orchestrator: class {
+    respondToApproval(threadId: string, approvalId: string, decision: string, client: string) {
+      state.handled.push(`respondToApproval(${threadId}, ${approvalId}, ${decision}, ${client})`)
+      state.computerUse?.answer(threadId, approvalId, decision as never, client as never)
+    }
+    withdrawComputerUse(threadId: string) {
+      state.handled.push(`withdrawComputerUse(${threadId})`)
+    }
+    async changeProvider(threadId: string) {
+      state.handled.push(`changeProvider(${threadId})`)
+    }
+    async steerQueuedTurn(threadId: string, queuedTurnId: string, origin: string) {
+      state.handled.push(`steerQueuedTurn(${threadId}, ${queuedTurnId}, ${origin})`)
+    }
+    respondToUserInput(threadId: string, requestId: string, _answers: unknown, origin: string) {
+      state.handled.push(`respondToUserInput(${threadId}, ${requestId}, ${origin})`)
+    }
+    setComputerUseEnabled(enabled: boolean) {
+      state.handled.push(`setComputerUseEnabled(${enabled})`)
+      return { available: true, enabled, controlling: [] }
+    }
+    computerUseStatus() {
+      return { available: true, enabled: false, controlling: [] }
+    }
+    stopComputerUse(threadId?: string) {
+      state.handled.push(`stopComputerUse(${threadId ?? ''})`)
+      return { available: true, enabled: false, controlling: [] }
+    }
     async protectStoredCheckpoints() {}
     refreshLifecycle() {}
     async recoverWorktrees() {
@@ -241,7 +274,9 @@ vi.mock('./orchestrator.js', () => ({
     invalidateImportedHistory(threadId: string) {
       state.invalidated.push(threadId)
     }
-    async submitTurn() {
+    async submitTurn(...args: unknown[]) {
+      // The sixth argument says who sent it, for computer use.
+      state.origins.push(`submitTurn(${String(args[0])}, ${String(args[5])})`)
       return { queued: false, turnId: 'turn' }
     }
     trackSubmission<T>(threadId: string, submit: () => Promise<T>) {
@@ -503,6 +538,7 @@ afterEach(async () => {
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
   state.handled.length = 0
+  state.origins.length = 0
   state.deletesFinished.length = 0
   state.finishDeletesError = undefined
   state.accountCalls.length = 0
@@ -2044,8 +2080,28 @@ describe('feedback routes', () => {
 })
 
 describe('phone links', () => {
-  async function desktopClient(port: number) {
-    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+  beforeAll(async () => {
+    const { ComputerUseBroker } = await import('./computer-use/broker.js')
+    state.computerUse = new ComputerUseBroker(
+      {
+        turnOf: () => 'turn',
+        record: () => {},
+        interrupt: async () => {},
+        enabled: () => true,
+        setEnabled: () => {},
+        changed: () => {},
+      },
+      undefined,
+    )
+  })
+
+  /** A local client; with `windowToken`, the app's own window, which presents it. */
+  async function desktopClient(port: number, windowToken?: string) {
+    const client = windowToken
+      ? new WebSocket(`ws://127.0.0.1:${port}`, ['tastecode', `tastecode.${windowToken}`], {
+          origin: 'file://',
+        })
+      : new WebSocket(`ws://127.0.0.1:${port}`)
     const messages: Array<Record<string, unknown>> = []
     client.on('message', (message) => messages.push(JSON.parse(String(message))))
     await once(client, 'message')
@@ -2213,6 +2269,232 @@ describe('phone links', () => {
     } finally {
       desktop.client.terminate()
     }
+  })
+
+  it('lets only the desktop allow computer use; a phone may say no, and its messages take back an allow', async () => {
+    vi.stubEnv('HARNESS_PHONE_PORT', '0')
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
+    const { port } = await listen(undefined, 'window-a')
+    const desktop = await desktopClient(port, 'window-a')
+    try {
+      desktop.client.send(JSON.stringify({ id: 'pair', method: 'phone.startPairing', params: {} }))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'pair')).toBeDefined(),
+      )
+      const reply = desktop.messages.find((message) => message['id'] === 'pair') as {
+        result: { status: { port: number }; pairing: { uri: string } }
+      }
+      const encoded = new URL(reply.result.pairing.uri).searchParams.get('p') ?? ''
+      const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString()) as {
+        key: string
+        secret: string
+      }
+      const phone = await phoneLink(reply.result.status.port, payload.key, {
+        v: 1,
+        name: 'iPhone',
+        pair: payload.secret,
+      })
+      await vi.waitFor(() => expect(phone.frames[0]).toMatchObject({ channel: 'server.welcome' }))
+
+      const answer = (id: string, approvalId: string, decision: string) => ({
+        id,
+        method: 'thread.respondToApproval',
+        params: { threadId: 't', approvalId, decision },
+      })
+      send(phone, answer('allow', 'computer-use-1', 'approve'))
+      send(phone, answer('always', 'computer-use-1', 'approve-session'))
+      send(phone, answer('deny', 'computer-use-1', 'deny'))
+      send(phone, answer('stop', 'computer-use-1', 'abort'))
+      send(phone, answer('agent', 'codex-approval-1', 'approve'))
+      send(phone, {
+        id: 'send',
+        method: 'thread.sendTurn',
+        params: { threadId: 't', text: 'go on' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(6))
+      const answers = Object.fromEntries(
+        phone.frames.filter((frame) => 'id' in frame).map((frame) => [frame['id'], frame]),
+      )
+      expect(answers['allow']).toMatchObject({
+        error: { code: 'forbidden', message: 'Computer use can only be allowed on the computer.' },
+      })
+      expect(answers['always']).toMatchObject({ error: { code: 'forbidden' } })
+      expect(answers['deny']).toMatchObject({ result: {} })
+      expect(answers['stop']).toMatchObject({ result: {} })
+      // The agent's own approvals stay the phone's to answer.
+      expect(answers['agent']).toMatchObject({ result: {} })
+      expect(answers['send']).toMatchObject({ result: {} })
+      expect(state.handled).toEqual(
+        expect.arrayContaining([
+          'respondToApproval(t, computer-use-1, approve, phone)',
+          'respondToApproval(t, computer-use-1, approve-session, phone)',
+          'withdrawComputerUse(t)',
+        ]),
+      )
+
+      desktop.client.send(JSON.stringify(answer('desk', 'computer-use-1', 'approve')))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'desk')).toMatchObject({
+          result: {},
+        }),
+      )
+      expect(state.handled).toContain('respondToApproval(t, computer-use-1, approve, desktop)')
+      // A phone's yes to the agent's own approval is the phone's doing: the chat's computer-use
+      // permission goes before the answer reaches the agent.
+      const before = (line: string) => state.handled[state.handled.indexOf(line) - 1]
+      expect(before('respondToApproval(t, codex-approval-1, approve, phone)')).toBe(
+        'withdrawComputerUse(t)',
+      )
+      // Its no or stop to the computer-use ask itself is that ask's answer and withdraws nothing.
+      expect(before('respondToApproval(t, computer-use-1, deny, phone)')).not.toBe(
+        'withdrawComputerUse(t)',
+      )
+      // Only what a phone sends takes an allow back: its answer to the agent, and its prompt.
+      expect(state.handled.filter((line) => line.startsWith('withdraw'))).toHaveLength(2)
+      expect(state.origins).toEqual(['submitTurn(t, phone)'])
+
+      // A phone's steer and answer reach the orchestrator as the phone's, which takes back
+      // computer use there; computer use's own methods are not the phone's at all.
+      send(phone, {
+        id: 'steer',
+        method: 'thread.steerQueuedTurn',
+        params: { threadId: 't', queuedTurnId: 'q1' },
+      })
+      send(phone, {
+        id: 'input',
+        method: 'thread.respondToUserInput',
+        params: { threadId: 't', requestId: 'r1', answers: { a: ['b'] } },
+      })
+      send(phone, { id: 'cu-status', method: 'computerUse.status', params: {} })
+      send(phone, { id: 'cu-on', method: 'computerUse.setEnabled', params: { enabled: true } })
+      send(phone, { id: 'cu-stop', method: 'computerUse.stop', params: {} })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(11))
+      const more = Object.fromEntries(
+        phone.frames.filter((frame) => 'id' in frame).map((frame) => [frame['id'], frame]),
+      )
+      expect(state.handled).toEqual(
+        expect.arrayContaining([
+          'steerQueuedTurn(t, q1, phone)',
+          'respondToUserInput(t, r1, phone)',
+        ]),
+      )
+      for (const id of ['cu-status', 'cu-on', 'cu-stop']) {
+        expect(more[id]).toMatchObject({ error: { code: 'forbidden' } })
+      }
+      expect(state.handled).not.toContain('setComputerUseEnabled(true)')
+      expect(before('steerQueuedTurn(t, q1, phone)')).toBe('withdrawComputerUse(t)')
+      expect(before('respondToUserInput(t, r1, phone)')).toBe('withdrawComputerUse(t)')
+
+      // A phone that changes the chat's provider, settings or access mode takes its "Always"
+      // back first; reading the chat takes nothing.
+      state.threads.set('t', { projectPath: '/p', provider: 'codex' })
+      const withdrawn = () => state.handled.filter((line) => line.startsWith('withdraw')).length
+      const earlier = withdrawn()
+      send(phone, { id: 'read', method: 'thread.settings', params: { threadId: 't' } })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(12))
+      expect(withdrawn()).toBe(earlier)
+      send(phone, {
+        id: 'provider',
+        method: 'thread.changeProvider',
+        params: { threadId: 't', provider: 'claude-code' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(13))
+      expect(before('changeProvider(t)')).toBe('withdrawComputerUse(t)')
+      send(phone, { id: 'settings', method: 'thread.setSettings', params: { threadId: 't' } })
+      send(phone, {
+        id: 'mode',
+        method: 'thread.setApproval',
+        params: { threadId: 't', approval: 'full' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(15))
+      expect(withdrawn()).toBe(earlier + 3)
+
+      // The proven window may turn it on.
+      desktop.client.send(
+        JSON.stringify({
+          id: 'desk-on',
+          method: 'computerUse.setEnabled',
+          params: { enabled: true },
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'desk-on')).toMatchObject({
+          result: { enabled: true },
+        }),
+      )
+      phone.socket.terminate()
+    } finally {
+      desktop.client.terminate()
+    }
+  })
+
+  it('counts a local client without the window token as not the desktop: no allow, no setting', async () => {
+    // As under `pnpm dev`, or a headless server: no window token exists.
+    const { port } = await listen()
+    const local = await desktopClient(port)
+    try {
+      const call = (id: string, method: string, params: Record<string, unknown>) =>
+        local.client.send(JSON.stringify({ id, method, params }))
+      call('allow', 'thread.respondToApproval', {
+        threadId: 't',
+        approvalId: 'computer-use-1',
+        decision: 'approve',
+      })
+      call('always', 'thread.respondToApproval', {
+        threadId: 't',
+        approvalId: 'computer-use-1',
+        decision: 'approve-session',
+      })
+      call('on', 'computerUse.setEnabled', { enabled: true })
+      call('send', 'thread.sendTurn', { threadId: 't', text: 'hi' })
+      await vi.waitFor(() =>
+        expect(local.messages.filter((message) => 'id' in message)).toHaveLength(4),
+      )
+      const replies = Object.fromEntries(
+        local.messages.filter((message) => 'id' in message).map((m) => [m['id'], m]),
+      )
+      for (const id of ['allow', 'always', 'on']) {
+        expect(replies[id]).toMatchObject({
+          error: {
+            code: 'forbidden',
+            message: 'Computer use can only be allowed on the computer.',
+          },
+        })
+      }
+      expect(state.handled).toEqual(
+        expect.arrayContaining([
+          'respondToApproval(t, computer-use-1, approve, unknown)',
+          'respondToApproval(t, computer-use-1, approve-session, unknown)',
+          'withdrawComputerUse(t)',
+        ]),
+      )
+      expect(state.handled).not.toContain('setComputerUseEnabled(true)')
+      expect(state.origins).toEqual(['submitTurn(t, unknown)'])
+    } finally {
+      local.client.terminate()
+    }
+    // Its socket closing stops nothing: it was never the window.
+    await vi.waitFor(() => expect(local.client.readyState).toBe(WebSocket.CLOSED))
+    expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([])
+  })
+
+  it('stops computer use when the last proven window disconnects', async () => {
+    const { port } = await listen(undefined, 'window-b')
+    const first = await desktopClient(port, 'window-b')
+    const second = await desktopClient(port, 'window-b')
+    first.client.close()
+    await once(first.client, 'close')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([])
+    second.client.terminate()
+    await vi.waitFor(() =>
+      expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([
+        'stopComputerUse()',
+      ]),
+    )
+    // The desktop process's own stop (its key, its main window closing) needs no window.
+    running!.stopComputerUse()
+    expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toHaveLength(2)
   })
 
   it('keeps one setup per chat that the phone and the desktop both follow', async () => {

@@ -301,6 +301,89 @@ describe('ServerSupervisor', () => {
     expect(children[1]!.wasKilled).toBe(true)
   })
 
+  it('asks the running server to stop computer use over its own channel, page or not', () => {
+    const child = new FakeChild()
+    const requestStopComputerUse = vi.fn()
+    const sup = new ServerSupervisor({
+      launch: () => ({ ...supervised(child), requestStopComputerUse }),
+      onLog: vi.fn(),
+    })
+    expect(sup.stopComputerUse()).toBe(false)
+    sup.start()
+    expect(sup.stopComputerUse()).toBe(true)
+    expect(requestStopComputerUse).toHaveBeenCalledOnce()
+    sup.stop()
+  })
+
+  describe("the server's computer-use notice (no page involved)", () => {
+    function launch(onComputerUse: (using: boolean) => boolean) {
+      const child = new FakeChild()
+      const posted: unknown[] = []
+      const listeners: Array<(value: unknown) => void> = []
+      const sup = new ServerSupervisor({
+        launch: () => ({
+          ...supervised(child),
+          onMessage: (listener) => listeners.push(listener),
+          post: (message) => posted.push(message),
+        }),
+        onLog: vi.fn(),
+        onComputerUse,
+      })
+      sup.start()
+      const fromServer = (value: unknown) => {
+        for (const listener of listeners) listener(value)
+      }
+      return { sup, child, posted, fromServer }
+    }
+
+    it('shows the pill and key from the server alone, and answers that it is up', () => {
+      const onComputerUse = vi.fn(() => true)
+      const { sup, posted, fromServer } = launch(onComputerUse)
+      fromServer({ type: 'harness:computerUseIndicator', seq: 1, using: true })
+      expect(onComputerUse).toHaveBeenCalledExactlyOnceWith(true)
+      expect(posted).toEqual([{ type: 'harness:computerUseShown', seq: 1, shown: true }])
+      fromServer({ type: 'harness:computerUseIndicator', seq: 2, using: false })
+      expect(onComputerUse).toHaveBeenLastCalledWith(false)
+      sup.stop()
+    })
+
+    it('answers no when the pill could not be shown or failed', () => {
+      const { sup, posted, fromServer } = launch(() => {
+        throw new Error('no display')
+      })
+      fromServer({ type: 'harness:computerUseIndicator', seq: 4, using: true })
+      expect(posted).toEqual([{ type: 'harness:computerUseShown', seq: 4, shown: false }])
+      sup.stop()
+    })
+
+    it('ignores anything that is not exactly the notice', () => {
+      const onComputerUse = vi.fn(() => true)
+      const { sup, posted, fromServer } = launch(onComputerUse)
+      for (const wrong of [
+        { type: 'harness:computerUseIndicator', seq: 1 },
+        { type: 'harness:computerUseIndicator', seq: 1, using: 'yes' },
+        { type: 'harness:computerUseIndicator', seq: 1, using: true, extra: 1 },
+        { type: 'other', seq: 1, using: true },
+        'harness:computerUseIndicator',
+        null,
+      ])
+        fromServer(wrong)
+      expect(onComputerUse).not.toHaveBeenCalled()
+      expect(posted).toEqual([])
+      sup.stop()
+    })
+
+    it('takes the pill down when the server ends while it is up', () => {
+      const onComputerUse = vi.fn(() => true)
+      const { sup, child, fromServer } = launch(onComputerUse)
+      fromServer({ type: 'harness:computerUseIndicator', seq: 1, using: true })
+      child.emit('exit', 1, null)
+      expect(onComputerUse).toHaveBeenLastCalledWith(false)
+      expect(onComputerUse).toHaveBeenCalledTimes(2)
+      sup.stop()
+    })
+  })
+
   it('waits for a graceful utility-process exit without killing or restarting it', async () => {
     const child = new FakeChild()
     const requestShutdown = vi.fn()

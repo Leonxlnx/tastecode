@@ -134,6 +134,12 @@ const api = {
   reportRunningAgents: (count: number): void => ipcRenderer.send('harness:runningAgents', count),
   /** Chats whose agent works, repeated while above zero; the computer stays awake meanwhile. */
   reportWorkingAgents: (count: number): void => ipcRenderer.send('harness:workingAgents', count),
+  /** The key that stops computer use was pressed, wherever the focus was. */
+  onStopComputerUse: (listener: () => void): (() => void) => {
+    const handler = () => listener()
+    ipcRenderer.on('harness:stopComputerUse', handler)
+    return () => ipcRenderer.removeListener('harness:stopComputerUse', handler)
+  },
   setMenuShortcuts: (shortcuts: unknown): void =>
     ipcRenderer.send('harness:setMenuShortcuts', shortcuts),
   onMenuAction: (
