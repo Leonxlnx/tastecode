@@ -1,5 +1,6 @@
 import { takeFeedbackConfig } from './feedback-config.js'
 import { takeEdition } from './provider-edition.js'
+import { desktopMessage } from './desktop-message.js'
 import { DEFAULT_PORT, startServer } from './server.js'
 
 // The desktop's legacy launch runs this server as Electron in Node mode.
@@ -40,16 +41,7 @@ function shutdown(): void {
 }
 
 function shutdownMessage(value: unknown): void {
-  if (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Reflect.ownKeys(value).length === 1 &&
-    Object.hasOwn(value, 'type') &&
-    'type' in value &&
-    value.type === 'harness:shutdown'
-  )
-    shutdown()
+  if (desktopMessage(value) === 'shutdown') shutdown()
 }
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, shutdown)
