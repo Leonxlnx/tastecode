@@ -62,12 +62,18 @@ export type ComputerUseOverlayDeps = {
   unregisterKey(accelerator: string): void
   /** The key was pressed: stop every chat's use of the computer. */
   onStop(): void
+  /** The pill's words, naming the key. */
   words: string
+  /** The same without the key, for when it could not be registered. */
+  wordsWithoutKey: string
+  log(line: string): void
 }
 
 export class ComputerUseOverlay {
   #deps: ComputerUseOverlayDeps
   #window: OverlayWindow | undefined
+  /** The words the pill's page shows now. */
+  #shownWords: string | undefined
   #using = false
   #key = false
 
@@ -83,15 +89,24 @@ export class ComputerUseOverlay {
     if (using === this.#using) return
     this.#using = using
     if (using) {
+      // The key first: the pill names it only when it works.
+      if (!this.#key) {
+        this.#key = this.#deps.registerKey(COMPUTER_USE_STOP_KEY, () => this.#deps.onStop())
+        if (!this.#key)
+          this.#deps.log(`could not register ${COMPUTER_USE_STOP_KEY}; another app may hold it`)
+      }
+      const words = this.#key ? this.#deps.words : this.#deps.wordsWithoutKey
       const bounds = overlayBounds(this.#deps.workArea())
+      if (this.#window && !this.#window.isDestroyed() && this.#shownWords !== words) {
+        this.#window.destroy()
+      }
       if (!this.#window || this.#window.isDestroyed()) {
-        this.#window = this.#deps.createWindow(bounds, overlayPage(this.#deps.words))
+        this.#window = this.#deps.createWindow(bounds, overlayPage(words))
+        this.#shownWords = words
       } else {
         this.#window.setBounds(bounds)
       }
       this.#window.showInactive()
-      if (!this.#key)
-        this.#key = this.#deps.registerKey(COMPUTER_USE_STOP_KEY, () => this.#deps.onStop())
     } else {
       if (this.#window && !this.#window.isDestroyed()) this.#window.hide()
       this.#releaseKey()

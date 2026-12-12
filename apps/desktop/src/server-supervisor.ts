@@ -33,6 +33,8 @@ export const SERVER_SHUTDOWN_TIMEOUT_MS = 3_000
 /** How long a forced stop may wait for the server's process tree to end. */
 export const SERVER_TREE_STOP_BUDGET_MS = 5_000
 const MAX_LOG_LINE = 64 * 1024
+/** The server stops every chat's computer use; mirrored in apps/server/src/desktop-message.ts. */
+export const COMPUTER_USE_STOP_MESSAGE = 'harness:stopComputerUse'
 
 type SupervisorCallbacks = {
   onLog: (line: string) => void
@@ -61,6 +63,8 @@ export type SupervisedServerProcess = {
    */
   killTree?: () => Promise<void>
   requestShutdown?: () => void | Promise<void>
+  /** Asks the server to stop every chat's computer use, over the same private channel. */
+  requestStopComputerUse?: () => void
   onError: (listener: (error: unknown) => void) => void
   onExit: (listener: (code: number | null, signal: NodeJS.Signals | null) => void) => void
 }
@@ -88,6 +92,9 @@ function supervisedChildProcess(child: ChildProcess): SupervisedServerProcess {
           else resolve()
         })
       }),
+    requestStopComputerUse: () => {
+      if (child.connected) child.send({ type: COMPUTER_USE_STOP_MESSAGE }, () => undefined)
+    },
     onError: (listener) => child.on('error', listener),
     onExit: (listener) => child.on('exit', listener),
   }
@@ -113,6 +120,21 @@ export class ServerSupervisor {
   /** True after restarts stopped and before a deliberate restart. */
   get gaveUp(): boolean {
     return this.#gaveUp
+  }
+
+  /**
+   * Asks the running server to stop every chat's computer use, without the window's page.
+   * False when no server runs or it has no channel for it.
+   */
+  stopComputerUse(): boolean {
+    const request = this.#child?.requestStopComputerUse
+    if (!request) return false
+    try {
+      request()
+      return true
+    } catch {
+      return false
+    }
   }
 
   /** Starts again after giving up. Only a user action calls this, so it cannot loop. */

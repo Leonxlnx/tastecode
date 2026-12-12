@@ -105,7 +105,11 @@ import { projectFilePath } from './project-file-path.js'
 import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
 import { configureRendererLifecycle } from './renderer-lifecycle.js'
-import { ServerSupervisor, type SupervisedServerProcess } from './server-supervisor.js'
+import {
+  COMPUTER_USE_STOP_MESSAGE,
+  ServerSupervisor,
+  type SupervisedServerProcess,
+} from './server-supervisor.js'
 import { startupSettleDelay, summarizeAppMetrics } from './startup-metrics.js'
 import { StartupIdleGate } from './startup-idle.js'
 import { restoreMainWindowPresence } from './window-presence.js'
@@ -394,6 +398,9 @@ const keepAwake = createKeepAwake(powerSaveBlocker)
 /** Over every app while an agent uses the computer, with the key that stops it. */
 const computerUseOverlay = new ComputerUseOverlay({
   words: `${PRODUCT_NAME} is using your computer · ${COMPUTER_USE_STOP_LABEL} stops it`,
+  // When the key could not be had (another app holds it), the pill does not name it.
+  wordsWithoutKey: `${PRODUCT_NAME} is using your computer`,
+  log: (line) => console.warn(`[computer-use] ${line}`),
   workArea: () => screen.getPrimaryDisplay().workArea,
   createWindow: (bounds, page) => {
     const window = new BrowserWindow({
@@ -439,6 +446,9 @@ const computerUseOverlay = new ComputerUseOverlay({
   },
   unregisterKey: (accelerator) => globalShortcut.unregister(accelerator),
   onStop: () => {
+    // Straight to the server this process owns, so the key works when the page does not;
+    // and to the page, which is the only way under `pnpm dev`.
+    serverSupervisor?.stopComputerUse()
     const window = mainWindow
     if (window && !window.isDestroyed()) window.webContents.send('harness:stopComputerUse')
   },
@@ -721,6 +731,7 @@ function launchUtilityServer(
     kill: () => child.kill(),
     killTree: () => killTree(server),
     requestShutdown: () => child.postMessage({ type: 'harness:shutdown' }),
+    requestStopComputerUse: () => child.postMessage({ type: COMPUTER_USE_STOP_MESSAGE }),
     onError: (listener) => {
       child.on('error', (type, location) => listener(new Error(`${type} at ${location}`)))
     },
@@ -824,8 +835,9 @@ function createWindow(): void {
   window.on('closed', () => {
     if (mainWindow === window) {
       mainWindow = undefined
-      // Nothing can stop it from here any more, and nothing will say when it ends.
+      // Nothing can stop it from here any more, and nothing will say when it ends: it stops.
       computerUseOverlay.update(false)
+      serverSupervisor?.stopComputerUse()
     }
   })
   window.on('focus', () => {

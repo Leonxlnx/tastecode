@@ -301,6 +301,20 @@ describe('ServerSupervisor', () => {
     expect(children[1]!.wasKilled).toBe(true)
   })
 
+  it('asks the running server to stop computer use over its own channel, page or not', () => {
+    const child = new FakeChild()
+    const requestStopComputerUse = vi.fn()
+    const sup = new ServerSupervisor({
+      launch: () => ({ ...supervised(child), requestStopComputerUse }),
+      onLog: vi.fn(),
+    })
+    expect(sup.stopComputerUse()).toBe(false)
+    sup.start()
+    expect(sup.stopComputerUse()).toBe(true)
+    expect(requestStopComputerUse).toHaveBeenCalledOnce()
+    sup.stop()
+  })
+
   it('waits for a graceful utility-process exit without killing or restarting it', async () => {
     const child = new FakeChild()
     const requestShutdown = vi.fn()

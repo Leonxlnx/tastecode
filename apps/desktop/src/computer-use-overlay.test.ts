@@ -12,7 +12,9 @@ function setup(options: { keyTaken?: boolean } = {}) {
   const windows: Array<OverlayWindow & { shown: boolean; destroyed: boolean; page: string }> = []
   const keys = new Map<string, () => void>()
   const deps: ComputerUseOverlayDeps = {
-    words: 'TasteCode is using your computer · Ctrl+Alt+Esc stops it',
+    words: 'The app is using your computer · Ctrl+Alt+Esc stops it',
+    wordsWithoutKey: 'The app is using your computer',
+    log: vi.fn(),
     workArea: () => ({ x: 0, y: 0, width: 1920, height: 1040 }),
     createWindow: (_bounds, page) => {
       const window = {
@@ -82,6 +84,25 @@ describe('computer-use overlay', () => {
     expect(windows[0]!.shown).toBe(true)
     overlay.update(false)
     expect(deps.unregisterKey).not.toHaveBeenCalled()
+  })
+
+  it('does not name a key it could not get, and says so in the log', () => {
+    const options = { keyTaken: true }
+    const { overlay, deps, windows } = setup(options)
+    const words = (page: string) =>
+      decodeURIComponent(page.replace(/^data:text\/html;charset=utf-8,/, ''))
+    overlay.update(true)
+    expect(words(windows[0]!.page)).toContain('The app is using your computer</div>')
+    expect(words(windows[0]!.page)).not.toContain('Ctrl+Alt+Esc')
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining(COMPUTER_USE_STOP_KEY))
+    overlay.update(false)
+    // Next time the key is free: the pill names it again.
+    options.keyTaken = false
+    overlay.update(true)
+    expect(windows[0]!.destroyed).toBe(true)
+    expect(windows).toHaveLength(2)
+    expect(words(windows[1]!.page)).toContain('Ctrl+Alt+Esc stops it')
+    expect(windows[1]!.shown).toBe(true)
   })
 
   it('is gone for good on dispose', () => {
