@@ -20,14 +20,19 @@ const sources = (dir: string): string[] =>
 const withoutComments = (code: string) =>
   code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
 
+// Read while the file is collected, not inside the test: the walk reads every source file of
+// apps/ui (about 290, 0.45 s alone), and that synchronous file work alone took 5.2-8.6 s in
+// whole-suite runs on a busy machine, past the 5 s test timeout. Collection has no timeout;
+// the check below still sees every line of every file.
+const joined = sources(SRC).flatMap((file) =>
+  withoutComments(readFileSync(file, 'utf8'))
+    .split('\n')
+    .filter((line) => /\bCtrl\+/.test(line))
+    .map((line) => `${file.slice(SRC.length)}: ${line.trim()}`),
+)
+
 describe('shortcut labels', () => {
   it('write Ctrl and its key apart, not joined by a plus', () => {
-    const joined = sources(SRC).flatMap((file) =>
-      withoutComments(readFileSync(file, 'utf8'))
-        .split('\n')
-        .filter((line) => /\bCtrl\+/.test(line))
-        .map((line) => `${file.slice(SRC.length)}: ${line.trim()}`),
-    )
     expect(joined).toEqual([])
   })
 })
