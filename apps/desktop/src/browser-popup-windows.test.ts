@@ -1,21 +1,34 @@
 import { EventEmitter } from 'node:events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const electron = vi.hoisted(() => {
+const electron = await vi.hoisted(async () => {
   const area = { x: 0, y: 0, width: 1920, height: 1040 }
   const byContents = new Map<unknown, unknown>()
-  class BrowserWindow {
+  const { EventEmitter: Emitter } = await import('node:events')
+  class BrowserWindow extends Emitter {
     static fromWebContents = vi.fn((contents: unknown) => byContents.get(contents) ?? null)
     options: Record<string, unknown>
     webContents: unknown
+    destroyed = false
+    /** The app window it belongs to (set by a test). */
+    parent: object | null = null
     constructor(options: Record<string, unknown>) {
+      super()
       this.options = options
       this.webContents = options['webContents']
       byContents.set(this.webContents, this)
     }
     isDestroyed() {
-      return false
+      return this.destroyed
     }
+    getParentWindow() {
+      return this.parent
+    }
+    close = vi.fn()
+    destroy = vi.fn(() => {
+      this.destroyed = true
+      this.emit('closed')
+    })
   }
   return {
     area,
@@ -72,7 +85,9 @@ const popupWindow = (width = 500, height = 600) => {
     setTitle: vi.fn((title: string) => {
       window.title = title
     }),
-    close: vi.fn(() => {
+    // A close the page can veto (its beforeunload); every close of ours must be a destroy.
+    close: vi.fn(),
+    destroy: vi.fn(() => {
       window.closed = true
     }),
     getParentWindow: () => appWindow,
@@ -133,18 +148,20 @@ describe('pop-up windows', () => {
     window.webContents.emit('did-navigate', {}, `https://${host}/`)
     expect(window.size[0]).toBeGreaterThanOrEqual(popupMinWidth(`https://${host}/`))
     expect(window.title.endsWith('.example')).toBe(true)
-    expect(window.close).not.toHaveBeenCalled()
+    expect(window.destroy).not.toHaveBeenCalled()
     const tooLong = `https://${'y'.repeat(60)}.${'z'.repeat(POPUP_MAX_SIZE.width / 10)}/`
     window.webContents.emit('did-navigate', {}, tooLong)
-    expect(window.close).toHaveBeenCalledOnce()
+    expect(window.destroy).toHaveBeenCalledOnce()
+    expect(window.close).not.toHaveBeenCalled()
   })
 
-  it('closes when what it shows has no site to name', () => {
+  it('closes when what it shows has no site to name, whatever the page says', () => {
     const popups = createBrowserPopupWindows()
     const window = popupWindow()
     popups.created(window as never, tab('https://a.example/') as never)
     window.webContents.emit('did-navigate', {}, 'about:blank')
-    expect(window.close).toHaveBeenCalledOnce()
+    expect(window.destroy).toHaveBeenCalledOnce()
+    expect(window.close).not.toHaveBeenCalled()
   })
 
   it('refuses the page’s window.moveTo and resizeTo', () => {
@@ -161,7 +178,7 @@ describe('pop-up windows', () => {
     expect(event.preventDefault).toHaveBeenCalledOnce()
   })
 
-  it('closes with the tab that opened it, and shows only when ready', () => {
+  it('closes with the tab that opened it, whatever the page says, and shows only when ready', () => {
     const popups = createBrowserPopupWindows({ inactive: true })
     const opener = tab('https://a.example/')
     const window = popupWindow()
@@ -171,7 +188,48 @@ describe('pop-up windows', () => {
     expect(window.showInactive).toHaveBeenCalledOnce()
     expect(window.show).not.toHaveBeenCalled()
     opener.emit('destroyed')
-    expect(window.close).toHaveBeenCalledOnce()
+    expect(window.destroy).toHaveBeenCalledOnce()
+    expect(window.close).not.toHaveBeenCalled()
+  })
+
+  it('lets every pop-up window close although its page vetoes unloading', () => {
+    const popups = createBrowserPopupWindows()
+    // `create` makes every pop-up window, also one a pop-up's own page opens.
+    for (const id of [80, 81]) {
+      const page = Object.assign(new EventEmitter(), { id, hostWebContents: undefined })
+      popups.create({ width: 500 }, page as never)
+      // The page's beforeunload cancelled the unload (onbeforeunload = e => e.preventDefault()).
+      const veto = { preventDefault: vi.fn() }
+      page.emit('will-prevent-unload', veto)
+      // preventDefault here is Electron's "ignore the page's beforeunload and unload anyway".
+      expect(veto.preventDefault).toHaveBeenCalledOnce()
+    }
+  })
+
+  it('destroys the open pop-ups of an app window, or all of them, without asking their pages', () => {
+    const popups = createBrowserPopupWindows()
+    const otherAppWindow = { isDestroyed: () => false }
+    const make = (id: number, parent: object) => {
+      const page = Object.assign(new EventEmitter(), { id, hostWebContents: undefined })
+      const window = popups.create({ width: 500 }, page as never) as unknown as InstanceType<
+        typeof electron.BrowserWindow
+      >
+      window.parent = parent
+      return window
+    }
+    const first = make(90, appWindow)
+    const second = make(91, appWindow)
+    const elsewhere = make(92, otherAppWindow)
+    popups.closeAll(appWindow as never)
+    expect(first.destroy).toHaveBeenCalledOnce()
+    expect(second.destroy).toHaveBeenCalledOnce()
+    expect(elsewhere.destroy).not.toHaveBeenCalled()
+    popups.closeAll()
+    expect(elsewhere.destroy).toHaveBeenCalledOnce()
+    // Closed ones are forgotten: nothing is destroyed twice.
+    popups.closeAll()
+    expect(first.destroy).toHaveBeenCalledOnce()
+    for (const window of [first, second, elsewhere]) expect(window.close).not.toHaveBeenCalled()
   })
 
   it('finds a frameless window on a display, and does not measure one on no display', () => {
@@ -197,7 +255,7 @@ describe('pop-up windows', () => {
 
   it('builds the window around the page from our options, and names an embedder only for it', () => {
     const popups = createBrowserPopupWindows()
-    const page = { id: 50, hostWebContents: undefined }
+    const page = Object.assign(new EventEmitter(), { id: 50, hostWebContents: undefined })
     const window = popups.create({ width: 500, frame: true }, page as never) as unknown as {
       options: Record<string, unknown>
       getParentWindow: () => unknown

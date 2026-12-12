@@ -24,9 +24,19 @@ import type { BrowserPopupWindows } from './embedded-browser.js'
  */
 export function createBrowserPopupWindows(
   options: { inactive?: boolean } = {},
-): BrowserPopupWindows {
+): BrowserPopupWindows & {
+  /** Destroys the open pop-ups shown by `parent` (all of them without one); their pages
+      cannot keep them open. */
+  closeAll(parent?: BrowserWindow): void
+} {
   /** The pop-up windows this made: only these count as a pop-up's window below. */
   const made = new WeakSet<BrowserWindow>()
+  /** Those still open. */
+  const open = new Set<BrowserWindow>()
+  /** Every close of ours: a page's beforeunload cannot cancel a destroy. */
+  const destroy = (window: BrowserWindow) => {
+    if (!window.isDestroyed()) window.destroy()
+  }
 
   /** The app window that shows a page: a tab's embedder, or a pop-up's own parent. */
   const appWindowOf = (contents: WebContents): BrowserWindow | undefined => {
@@ -70,7 +80,20 @@ export function createBrowserPopupWindows(
         webContents: contents,
       } as BrowserWindowConstructorOptions)
       made.add(window)
+      open.add(window)
+      window.once('closed', () => open.delete(window))
+      // A page's beforeunload can veto closing a window (tabs are webview pages, which Electron
+      // never asks): here it is ignored from the start, so the user's close button, our own
+      // closes and the app's quit always go through. preventDefault on this event is Electron's
+      // "ignore the beforeunload handler and unload anyway".
+      contents.on('will-prevent-unload', (event) => event.preventDefault())
       return window
+    },
+    closeAll(parent) {
+      for (const window of open) {
+        if (window.isDestroyed()) open.delete(window)
+        else if (!parent || window.getParentWindow() === parent) destroy(window)
+      }
     },
     problem(window) {
       const bounds = window.getBounds()
@@ -101,7 +124,7 @@ export function createBrowserPopupWindows(
         const [width, height] = window.getSize() as [number, number]
         const [, minHeight] = window.getMinimumSize() as [number, number]
         if (!title || least > widest(window.getParentWindow() ?? undefined).width) {
-          window.close()
+          destroy(window)
           return
         }
         window.setMinimumSize(least, minHeight)
@@ -123,10 +146,8 @@ export function createBrowserPopupWindows(
       // The page's window.moveTo / resizeTo / resizeBy: its size was set when it opened; where
       // the window is and how big it gets afterwards is the user's.
       window.webContents.on('content-bounds-updated', (event) => event.preventDefault())
-      // Closed with the tab that opened it (Electron also closes it with the app window).
-      const close = () => {
-        if (!window.isDestroyed()) window.close()
-      }
+      // Closed with the tab that opened it (and by main.ts with the app window).
+      const close = () => destroy(window)
       opener.once('destroyed', close)
       window.once('closed', () => opener.removeListener('destroyed', close))
       window.once('ready-to-show', () => {
