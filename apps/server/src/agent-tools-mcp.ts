@@ -158,7 +158,7 @@ const TOOLS = [
 
 type ToolName = (typeof TOOLS)[number]['name']
 
-const BROWSER_FRAME = `It drives this chat's own browser tab in ${PRODUCT_NAME}, which the user sees: http and https pages only (local dev servers included), never password or payment fields, no downloads or permission prompts. Each call has 30 s.`
+const BROWSER_FRAME = `It drives this chat's own browser tab in ${PRODUCT_NAME}, which the user sees, in a browser session of its own: the user's sign-ins and site data are not there, so sites start signed out. Only http and https pages (local dev servers included); never password or payment fields, no downloads or permission prompts. Each call has 30 s.`
 
 const urlInput = {
   type: 'object',
