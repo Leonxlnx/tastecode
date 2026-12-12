@@ -82,6 +82,14 @@ const api = {
     ipcRenderer.invoke('harness:agentBrowserGuest', webContentsId, driven),
   agentBrowserIsolated: (webContentsId: number, code: string): Promise<unknown> =>
     ipcRenderer.invoke('harness:agentBrowserIsolated', webContentsId, code),
+  agentBrowserAct: (
+    webContentsId: number,
+    act:
+      | { kind: 'page' }
+      | { kind: 'script'; code: string }
+      | { kind: 'capture' }
+      | { kind: 'load'; url: string },
+  ): Promise<unknown> => ipcRenderer.invoke('harness:agentBrowserAct', webContentsId, act),
   revealProjectFile: (path: string, projectPath: string): Promise<void> =>
     ipcRenderer.invoke('harness:revealProjectFile', path, projectPath),
   savePastedFile: (file: {
