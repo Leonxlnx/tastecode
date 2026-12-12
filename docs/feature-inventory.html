@@ -5106,7 +5106,8 @@
                   sandboxed, no Node, the same guards as a tab; its title names the opener's site
                   until the pop-up commits a page of its own, then that page's site, with the end of
                   the host always shown; its downloads listed like a tab's, centred on the app
-                  window and closed with its tab (#2856); HTTP localhost and IPv6 loopback addresses
+                  window and closed with its tab, with the app window and when the app quits; its
+                  page cannot keep it open (#2856); HTTP localhost and IPv6 loopback addresses
                   normalize to 127.0.0.1; Design capture requests open or reuse one dedicated tab
                   and repair requests reload it, while exact review evidence stays in a separate
                   hidden Electron window; the DOM-owned host follows workspace layout, with 1280 ×
