@@ -41,7 +41,10 @@ function shutdown(): void {
 }
 
 function shutdownMessage(value: unknown): void {
-  if (desktopMessage(value) === 'shutdown') shutdown()
+  const message = desktopMessage(value)
+  if (message === 'shutdown') shutdown()
+  // The desktop's stop key or its main window closing, sent by the desktop process itself.
+  else if (message === 'stopComputerUse') server.stopComputerUse()
 }
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, shutdown)
