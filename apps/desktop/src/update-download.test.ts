@@ -182,8 +182,12 @@ describe('resumable update downloads', () => {
     behavior = 'stall'
     const abort = new AbortController()
     const attempt = downloadVerified(options({ signal: abort.signal }))
-    // Cancel once the half the server sent is on disk, as quitting mid-download would.
-    await vi.waitFor(async () => expect((await stat(stored())).size).toBe(bytes.length / 2))
+    // Cancel once the half the server sent is on disk, as quitting mid-download would. Getting
+    // there is a real request and file write: on a busy machine it once took longer than
+    // waitFor's default 1 s, so it may take up to 4 s, still inside the case's 5 s.
+    await vi.waitFor(async () => expect((await stat(stored())).size).toBe(bytes.length / 2), {
+      timeout: 4_000,
+    })
     abort.abort()
     await expect(attempt).rejects.toMatchObject({ name: 'AbortError' })
 
