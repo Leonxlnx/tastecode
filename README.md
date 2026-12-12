@@ -1,17 +1,17 @@
-<img src="apps/desktop/assets/tastecode-icon.png" alt="TasteCode" width="96" />
+<img src="apps/desktop/assets/tastecode-icon.png" alt="Syntax" width="96" />
 
-# TasteCode
+# Syntax
 
 [Download Windows](https://github.com/Leonxlnx/tastecode/releases/download/v0.5.1/TasteCode-0.5.1-win-x64.exe) · [Download macOS](https://github.com/Leonxlnx/tastecode/releases/download/v0.5.1/TasteCode-0.5.1-mac-arm64.dmg)
 
 > A local desktop workspace for AI coding agents, with Design Mode built in.
 
 **Early beta (`0.5.1`).** Expect bugs, rough edges, and changes as we keep working
-on TasteCode. Please [report any issues](https://github.com/Leonxlnx/tastecode/issues) you find.
+on Syntax. Please [report any issues](https://github.com/Leonxlnx/tastecode/issues) you find.
 
-## What TasteCode does
+## What Syntax does
 
-TasteCode puts multiple coding agents in one desktop app while keeping orchestration,
+Syntax puts multiple coding agents in one desktop app while keeping orchestration,
 project state, terminal access, diffs, checkpoints, and history local to your machine.
 
 The public beta ships with:
@@ -24,7 +24,7 @@ The public beta ships with:
 - terminal, browser preview, attachments, git context, and readable diffs
 - Design Mode for inspecting and editing web interfaces
 
-Provider capabilities differ. TasteCode hides or degrades unavailable controls instead of
+Provider capabilities differ. Syntax hides or degrades unavailable controls instead of
 pretending every provider supports the same features.
 
 ## Download
@@ -65,9 +65,9 @@ does not receive raw credentials. See [SECURITY.md](./SECURITY.md) and
 [rules/security.md](./rules/security.md).
 
 **Privacy: feedback is sent only when you press Send.** Nothing goes to a server the
-TasteCode team controls except feedback you choose to send. **Send feedback** (account
+Syntax team controls except feedback you choose to send. **Send feedback** (account
 menu, command palette or `/feedback`) and **Report** on an error open a dialog that shows
-the exact payload before anything leaves your machine. App details (TasteCode version, OS,
+the exact payload before anything leaves your machine. App details (Syntax version, OS,
 provider, model and an anonymous install id) and the attached error are included by
 default and can be switched off. Attached errors lose file paths, URL query strings and
 secret-shaped values; your own text is sent as you typed it, minus secret-shaped values and

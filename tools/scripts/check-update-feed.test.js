@@ -129,5 +129,8 @@ test('drafts, unpublished rows and non-version tags are ignored', () => {
     ]).map((verdict) => verdict.tag),
     ['v0.1.1', 'v0.1.1'],
   )
-  assert.throws(() => verdicts([release('0.1.9', null)]), /No published TasteCode release/)
+  assert.throws(
+    () => verdicts([release('0.1.9', null)]),
+    /No published release was found in Leonxlnx\/tastecode/,
+  )
 })

@@ -1,8 +1,8 @@
 import type { DomainEvent, Item } from '@harness/contracts'
 import {
+  CONTEXT_NOTICES,
   CONTINUE_CONTEXT_NOTICE,
   CONTINUE_CONTEXT_REQUEST,
-  HANDOVER_CONTEXT_NOTICE,
 } from './provider-session.js'
 import { PRODUCT_NAME } from '@harness/contracts'
 import { sliceCodeUnits } from './slice-code-units.js'
@@ -92,8 +92,8 @@ function earlierChangesNote(changes: EarlierChanges | undefined): string {
  * that moved to another provider; any other text as it is.
  */
 export function withoutContinuationContext(text: string): string {
-  if (!text.startsWith(CONTINUE_CONTEXT_NOTICE) && !text.startsWith(HANDOVER_CONTEXT_NOTICE))
-    return text
+  // Every product name's wording: a stored chat keeps the one it was sent with.
+  if (!CONTEXT_NOTICES.some((notice) => text.startsWith(notice))) return text
   const start = text.indexOf(CONTINUE_CONTEXT_REQUEST)
   return start === -1 ? text : text.slice(start + CONTINUE_CONTEXT_REQUEST.length)
 }

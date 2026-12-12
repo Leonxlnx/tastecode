@@ -12,6 +12,7 @@ import type {
   Skill,
   Usage,
 } from '@harness/contracts'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 /**
  * The made-up world the design sandbox shows: three signed-in providers,
@@ -475,7 +476,7 @@ export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
     files: [
       {
         path: 'README.md',
-        content: '# TasteCode\n\nA desktop app for coding agents. (Sandbox copy.)\n',
+        content: `# ${PRODUCT_NAME}\n\nA desktop app for coding agents. (Sandbox copy.)\n`,
       },
       {
         path: 'package.json',
@@ -686,7 +687,7 @@ export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
                 '24 pull requests',
               ),
               assistant(
-                '## TasteCode 0.5.0\n\n**New**\n- Sub-agents show live progress in the transcript.\n- A design sandbox for trying the UI in a browser with dummy data.\n\n**Better**\n- Settings open faster with many providers.\n- The prompt bar focus ring is softer in dark mode.\n\n**Fixed**\n- Large chats reconnect without reloading the whole history.\n- The sidebar keeps its scroll position after a chat finishes.',
+                `## ${PRODUCT_NAME} 0.5.0\n\n**New**\n- Sub-agents show live progress in the transcript.\n- A design sandbox for trying the UI in a browser with dummy data.\n\n**Better**\n- Settings open faster with many providers.\n- The prompt bar focus ring is softer in dark mode.\n\n**Fixed**\n- Large chats reconnect without reloading the whole history.\n- The sidebar keeps its scroll position after a chat finishes.`,
               ),
             ],
             usage: usage(29_800, 200_000, 'claude-sonnet-5-5'),
