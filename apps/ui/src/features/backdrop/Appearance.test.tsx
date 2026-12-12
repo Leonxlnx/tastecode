@@ -45,6 +45,14 @@ vi.mock('../../Settings', () => ({
 vi.mock('../../pages/SwapText', () => ({ SwapText: ({ text }: { text: string }) => <>{text}</> }))
 // No field here: the canvas and its worker are DitherField's (DitherField.test.tsx).
 vi.mock('./Backdrop', () => ({ Backdrop: () => null }))
+// Each case imports a fresh copy of the section after vi.resetModules(), so it starts from its own
+// stored config. Cold, the first of those imports also pays the transform of the section and its
+// imports (2.3 s of the first case alone on a busy machine, 4-40 ms in the cases after it), and the
+// first switch press pays the lazy Backdrop load; under a parallel whole-suite run that pushed the
+// first case past its 5 s timeout. Loading both while the file is collected keeps that cost out of
+// every timeout; each case still renders a module instance of its own.
+import './Appearance'
+import './Backdrop'
 
 let page: HTMLDivElement
 let root: Root
