@@ -599,7 +599,10 @@
                   start allows 60 s, and its timeout says whether Claude Code itself or the
                   project's MCP servers stalled; a Stop whose run reports no result within 15 s,
                   answered or not, ends the turn as stopped together with the CLI process, and the
-                  next send resumes the session in a new one</span
+                  next send resumes the session in a new one; a turn that ends on an API error (such
+                  as 400, 429 or 529) shows that error as the chat's error, live as after a restart,
+                  instead of as Claude's reply, and a sub-agent that failed on one reports it as its
+                  reason</span
                 ></span
               ></label
             >
