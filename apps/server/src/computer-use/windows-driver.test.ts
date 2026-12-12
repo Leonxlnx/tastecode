@@ -6,7 +6,12 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ComputerDriverError } from './driver.js'
 import { WINDOWS_HELPER_SCRIPT } from './windows-helper.js'
-import { WindowsComputerDriver, windowsPowerShell, type HelperProcess } from './windows-driver.js'
+import {
+  OWN_WINDOW_REFUSED,
+  WindowsComputerDriver,
+  windowsPowerShell,
+  type HelperProcess,
+} from './windows-driver.js'
 
 const folders: string[] = []
 const drivers: WindowsComputerDriver[] = []
@@ -79,6 +84,7 @@ function driverWith(
   const starts: string[] = []
   const driver = new WindowsComputerDriver({
     helperDir: tempDir(),
+    protectedPids: [4242],
     start: (script) => {
       starts.push(script)
       return helper.child
@@ -111,11 +117,39 @@ describe('Windows computer-use driver', () => {
     expect(readdirSync(path.dirname(starts[0]!))).toHaveLength(1)
     expect(helper.requests.map(({ id: _id, ...rest }) => rest)).toEqual([
       { op: 'screen' },
-      { op: 'click', x: 5, y: 6, button: 'right', count: 2 },
-      { op: 'type', text: 'Grüße\n' },
-      { op: 'key', modifiers: ['ctrl'], key: 'c' },
-      { op: 'scroll', x: 1, y: 2, dx: 0, dy: -3 },
+      { op: 'click', x: 5, y: 6, button: 'right', count: 2, protect: [4242] },
+      { op: 'type', text: 'Grüße\n', protect: [4242] },
+      { op: 'key', modifiers: ['ctrl'], key: 'c', protect: [4242] },
+      { op: 'scroll', x: 1, y: 2, dx: 0, dy: -3, protect: [4242] },
     ])
+  })
+
+  it("refuses input aimed at the app's own windows, for every input tool", async () => {
+    // The helper's window lookup, stubbed: every point and the keyboard focus are the app's.
+    const helper = fakeHelper((request) =>
+      Array.isArray(request['protect']) && (request['protect'] as number[]).includes(4242)
+        ? { ok: false, error: 'OWN_WINDOW' }
+        : { ok: true },
+    )
+    const { driver } = driverWith(helper)
+    helper.ready()
+    const refused = new ComputerDriverError(OWN_WINDOW_REFUSED)
+    await expect(driver.click({ x: 1, y: 1 }, 'left', 1, signal())).rejects.toThrow(refused)
+    await expect(driver.scroll({ x: 1, y: 1 }, 0, 1, signal())).rejects.toThrow(refused)
+    await expect(driver.type('Allow', signal())).rejects.toThrow(refused)
+    await expect(driver.key({ modifiers: [], key: 'enter' }, signal())).rejects.toThrow(refused)
+    expect(OWN_WINDOW_REFUSED).toMatch(/^Cannot act on .+ itself\./)
+    // Every input request named the app's processes; the helper checks them where it sends.
+    expect(helper.requests.every((request) => request['protect'] !== undefined)).toBe(true)
+  })
+
+  it('the real helper script checks the window before every input it sends', () => {
+    // Pointer: the window under the point; keyboard: the window with the focus.
+    expect(WINDOWS_HELPER_SCRIPT).toMatch(/GuardPoint\(x, y\);\s*MoveTo\(x, y\);/)
+    expect(WINDOWS_HELPER_SCRIPT.match(/GuardPoint\(x, y\);\s*Send\(/g)).toHaveLength(3)
+    expect(WINDOWS_HELPER_SCRIPT.match(/GuardFocus\(\);\s*(?:if|Send)\b/g)).toHaveLength(2)
+    // No list of the app's processes, no input at all.
+    expect(WINDOWS_HELPER_SCRIPT).toMatch(/protectedPids\.Length == 0\) throw/)
   })
 
   it('returns the picture with the screen size it came from', async () => {
@@ -149,6 +183,7 @@ describe('Windows computer-use driver', () => {
     const helpers = [first, second]
     const driver = new WindowsComputerDriver({
       helperDir: tempDir(),
+      protectedPids: [4242],
       start: () => helpers.shift()!.child,
     })
     drivers.push(driver)
@@ -195,7 +230,7 @@ describe('Windows computer-use driver', () => {
  */
 describe.runIf(process.platform === 'win32')('Windows computer-use helper', () => {
   it('compiles, reports the main display size and answers a bad request with an error', async () => {
-    const driver = new WindowsComputerDriver({ helperDir: tempDir() })
+    const driver = new WindowsComputerDriver({ helperDir: tempDir(), protectedPids: [process.pid] })
     drivers.push(driver)
     const screen = await driver.screen(signal())
     expect(screen.width).toBeGreaterThan(0)

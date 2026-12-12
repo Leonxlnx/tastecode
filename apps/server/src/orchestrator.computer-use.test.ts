@@ -21,15 +21,26 @@ const CAPABILITIES: Capabilities = {
 }
 
 class FakeSession implements AgentSession {
-  readonly capabilities = CAPABILITIES
+  readonly capabilities: Capabilities = { ...CAPABILITIES, steer: true }
   interrupted = 0
   answered: string[] = []
+  /** Prompts the chat sent, a turn each; the n-th is turn-n. */
+  sent: string[] = []
+  steered: string[] = []
+  inputs: string[] = []
   #listeners: Array<(event: DomainEvent) => void> = []
   emit(event: DomainEvent): void {
     for (const listener of this.#listeners) listener(event)
   }
-  async sendTurn(): Promise<string> {
-    return 'turn-1'
+  async sendTurn(_threadId: string, text: string): Promise<string> {
+    this.sent.push(text)
+    return `turn-${this.sent.length}`
+  }
+  async steer(_threadId: string, text: string): Promise<void> {
+    this.steered.push(text)
+  }
+  respondToUserInput(requestId: string): void {
+    this.inputs.push(requestId)
   }
   async interrupt(): Promise<void> {
     this.interrupted += 1
@@ -79,7 +90,15 @@ function harness({ driver = fakeDriver() }: { driver?: ComputerDriver } = {}) {
       }
     },
     async listModels() {
-      return []
+      return [
+        {
+          id: 'model-1',
+          displayName: 'Model 1',
+          isDefault: true,
+          reasoningEfforts: [],
+          serviceTiers: [],
+        },
+      ]
     },
   })
   const orchestrator = new Orchestrator(store, {
@@ -302,6 +321,303 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     const { chat, session } = await runningChat(h)
     h.orchestrator.respondToApproval(chat.id, 'agent-approval-7', 'approve', 'phone')
     expect(session.answered).toEqual(['agent-approval-7'])
+  })
+
+  describe('work that did not come from the computer never runs under its permission', () => {
+    const started = (session: FakeSession, threadId: string, n: number) =>
+      session.emit({
+        type: 'turn.started',
+        turn: { id: `turn-${n}`, threadId, status: 'running', createdAt: Date.now() },
+      })
+    const ended = (session: FakeSession, n: number) =>
+      session.emit({ type: 'turn.completed', turnId: `turn-${n}`, status: 'completed' })
+
+    /** A chat whose first turn the computer's window started; computer use is on. */
+    async function desktopTurn(h: ReturnType<typeof harness>) {
+      h.orchestrator.setComputerUseEnabled(true)
+      const chat = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
+      const session = h.sessions.at(-1)!
+      const options = h.started.at(-1)!
+      await h.orchestrator.submitTurn(chat.id, 'desktop work', [], {}, undefined, 'desktop')
+      started(session, chat.id, 1)
+      return { chat, session, options }
+    }
+
+    /** The agent acts; the chat asks and the computer answers `decision`. */
+    async function allow(
+      h: ReturnType<typeof harness>,
+      chatId: string,
+      options: StartOptions,
+      decision: 'approve' | 'approve-session',
+    ) {
+      const before = asks(h.events).length
+      const shot = tool(options, 'computer_screenshot')
+      await until(() => asks(h.events).length === before + 1)
+      h.orchestrator.respondToApproval(chatId, asks(h.events).at(-1)!.id, decision, 'desktop')
+      expect((await shot).isError).toBeUndefined()
+    }
+
+    it('a phone\'s queued prompt asks again although the computer said "Always" after it was sent', async () => {
+      const h = harness()
+      // 1. A turn the computer started runs.
+      const { chat, session, options } = await desktopTurn(h)
+      // 2-3. The phone sends; the server withdraws, and the prompt queues behind the turn.
+      h.orchestrator.withdrawComputerUse(chat.id)
+      const queued = await h.orchestrator.submitTurn(
+        chat.id,
+        'phone work',
+        [],
+        {},
+        undefined,
+        'phone',
+      )
+      expect(queued.queued).toBe(true)
+      // 4. Later in the same turn the person at the computer says "Always".
+      await allow(h, chat.id, options, 'approve-session')
+      expect(asks(h.events)).toHaveLength(1)
+      // 5. The turn ends and the phone's prompt starts as the next turn.
+      ended(session, 1)
+      await until(() => session.sent.length === 2)
+      expect(session.sent[1]).toBe('phone work')
+      started(session, chat.id, 2)
+      // 6. Its first action asks again; nothing happens until the computer answers.
+      const click = tool(options, 'computer_click', { x: 10, y: 10 })
+      await until(() => asks(h.events).length === 2)
+      expect(h.driver.click).not.toHaveBeenCalled()
+      expect(() =>
+        h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'approve', 'phone'),
+      ).toThrow(ComputerUseAllowRefusedError)
+      h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'approve', 'desktop')
+      expect((await click).isError).toBeUndefined()
+      expect(h.driver.click).toHaveBeenCalledTimes(1)
+    })
+
+    it('the race: the phone sends while a question is open, then the computer answers it "Always"', async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurn(h)
+      const shot = tool(options, 'computer_screenshot')
+      await until(() => asks(h.events).length === 1)
+      const open = asks(h.events)[0]!
+      // The phone's prompt arrives while the question is open.
+      h.orchestrator.withdrawComputerUse(chat.id)
+      await h.orchestrator.submitTurn(chat.id, 'phone work', [], {}, undefined, 'phone')
+      // The question is asked anew; an answer to the old one changes nothing.
+      await until(() => asks(h.events).length === 2)
+      h.orchestrator.respondToApproval(chat.id, open.id, 'approve-session', 'desktop')
+      expect(h.driver.screenshot).not.toHaveBeenCalled()
+      h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'approve-session', 'desktop')
+      expect((await shot).isError).toBeUndefined()
+      // The phone's prompt starts: that "Always" does not cover it.
+      ended(session, 1)
+      await until(() => session.sent.length === 2)
+      started(session, chat.id, 2)
+      const typed = tool(options, 'computer_type', { text: 'x' })
+      await until(() => asks(h.events).length === 3)
+      expect(h.driver.type).not.toHaveBeenCalled()
+      h.orchestrator.respondToApproval(chat.id, asks(h.events)[2]!.id, 'deny', 'desktop')
+      expect((await typed).isError).toBe(true)
+      expect(h.driver.type).not.toHaveBeenCalled()
+    })
+
+    it('the computer steering a phone\'s queued prompt into the turn takes "Always" back', async () => {
+      const h = harness()
+      const { chat, options } = await desktopTurn(h)
+      h.orchestrator.withdrawComputerUse(chat.id)
+      const queued = await h.orchestrator.submitTurn(
+        chat.id,
+        'phone work',
+        [],
+        {},
+        undefined,
+        'phone',
+      )
+      if (!queued.queued) throw new Error('expected the prompt to queue')
+      await allow(h, chat.id, options, 'approve-session')
+      // The person at the computer moves the phone's prompt into the running turn.
+      await h.orchestrator.steerQueuedTurn(chat.id, queued.queuedTurn.id, 'desktop')
+      const key = tool(options, 'computer_key', { keys: 'Enter' })
+      await until(() => asks(h.events).length === 2)
+      expect(h.driver.key).not.toHaveBeenCalled()
+      h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'deny', 'desktop')
+      await key
+    })
+
+    it('a phone steering a queued prompt, or answering the agent, takes "Always" back', async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurn(h)
+      const queued = await h.orchestrator.submitTurn(
+        chat.id,
+        'more desktop work',
+        [],
+        {},
+        undefined,
+        'desktop',
+      )
+      if (!queued.queued) throw new Error('expected the prompt to queue')
+      await allow(h, chat.id, options, 'approve-session')
+      await h.orchestrator.steerQueuedTurn(chat.id, queued.queuedTurn.id, 'phone')
+      expect(session.steered).toEqual(['more desktop work'])
+      let typed = tool(options, 'computer_type', { text: 'a' })
+      await until(() => asks(h.events).length === 2)
+      h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'approve-session', 'desktop')
+      await typed
+      expect(h.driver.type).toHaveBeenCalledTimes(1)
+
+      h.orchestrator.respondToUserInput(chat.id, 'question-1', { q: ['yes'] }, 'phone')
+      expect(session.inputs).toEqual(['question-1'])
+      typed = tool(options, 'computer_type', { text: 'b' })
+      await until(() => asks(h.events).length === 3)
+      expect(h.driver.type).toHaveBeenCalledTimes(1)
+      h.orchestrator.respondToApproval(chat.id, asks(h.events)[2]!.id, 'deny', 'desktop')
+      await typed
+    })
+
+    it('a sequence the computer alone drives keeps "Always"', async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurn(h)
+      const queued = await h.orchestrator.submitTurn(
+        chat.id,
+        'next desktop work',
+        [],
+        {},
+        undefined,
+        'desktop',
+      )
+      expect(queued.queued).toBe(true)
+      await allow(h, chat.id, options, 'approve-session')
+      ended(session, 1)
+      await until(() => session.sent.length === 2)
+      started(session, chat.id, 2)
+      expect((await tool(options, 'computer_click', { x: 1, y: 1 })).isError).toBeUndefined()
+      ended(session, 2)
+      await until(() => !h.orchestrator.isTurnRunning(chat.id))
+      await h.orchestrator.submitTurn(chat.id, 'third', [], {}, undefined, 'desktop')
+      started(session, chat.id, 3)
+      expect((await tool(options, 'computer_key', { keys: 'Enter' })).isError).toBeUndefined()
+      expect(asks(h.events)).toHaveLength(1)
+    })
+
+    it('a prompt whose sender is not known starts without the permission', async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurn(h)
+      await allow(h, chat.id, options, 'approve-session')
+      ended(session, 1)
+      await until(() => !h.orchestrator.isTurnRunning(chat.id))
+      // No origin given: it counts as not the computer.
+      await h.orchestrator.submitTurn(chat.id, 'from somewhere')
+      started(session, chat.id, 2)
+      const shot = tool(options, 'computer_screenshot')
+      await until(() => asks(h.events).length === 2)
+      h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'deny', 'desktop')
+      await shot
+      expect(h.driver.screenshot).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('the chat\'s normal Stop takes "Always" back too', async () => {
+    const h = harness()
+    h.orchestrator.setComputerUseEnabled(true)
+    const { chat, session, options } = await runningChat(h)
+    const shot = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[0]!.id, 'approve-session', 'desktop')
+    await shot
+    const stopping = h.orchestrator.interrupt(chat.id)
+    session.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'interrupted' })
+    await stopping
+    await until(() => !h.orchestrator.isTurnRunning(chat.id))
+    await h.orchestrator.submitTurn(chat.id, 'again', [], {}, undefined, 'desktop')
+    session.emit({
+      type: 'turn.started',
+      turn: { id: 'turn-1', threadId: chat.id, status: 'running', createdAt: Date.now() },
+    })
+    const click = tool(options, 'computer_click', { x: 1, y: 1 })
+    await until(() => asks(h.events).length === 2)
+    expect(h.driver.click).not.toHaveBeenCalled()
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'deny', 'desktop')
+    await click
+  })
+
+  it("refuses while one of the engine's own sub-agents runs: it calls through the chat's connection", async () => {
+    const h = harness()
+    h.orchestrator.setComputerUseEnabled(true)
+    const { chat, session, options } = await runningChat(h)
+    const shot = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[0]!.id, 'approve-session', 'desktop')
+    await shot
+    const spawn = {
+      id: 'call-agent-1',
+      turnId: 'turn-1',
+      type: 'tool_call' as const,
+      createdAt: Date.now(),
+    }
+    session.emit({
+      type: 'item.started',
+      item: { ...spawn, status: 'started', subagent: { id: 'sub-1', state: 'running' } },
+    })
+    const refused = await tool(options, 'computer_click', { x: 1, y: 1 })
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0]!.text).toMatch(/sub-agent of this chat is running/)
+    expect(h.driver.click).not.toHaveBeenCalled()
+    // A background one outlives its call: still refused while it runs.
+    session.emit({
+      type: 'item.completed',
+      item: { ...spawn, status: 'completed', subagent: { id: 'sub-1', state: 'running' } },
+    })
+    expect((await tool(options, 'computer_type', { text: 'x' })).isError).toBe(true)
+    session.emit({
+      type: 'item.completed',
+      item: { ...spawn, status: 'completed', subagent: { id: 'sub-1', state: 'completed' } },
+    })
+    expect((await tool(options, 'computer_click', { x: 1, y: 1 })).isError).toBeUndefined()
+    expect(h.driver.click).toHaveBeenCalledTimes(1)
+  })
+
+  it("gives the app's own sub-agent no way to the computer tools", async () => {
+    const h = harness()
+    h.orchestrator.setComputerUseEnabled(true)
+    const { options } = await runningChat(h)
+    // The models a sub-agent may start on are the ones the app has read.
+    await h.orchestrator.listModels('codex')
+    const started = await tool(options, 'start_agent', { task: 'Look around.' })
+    expect(started.content[0]!.text).toMatch(/running/)
+    await until(() => h.sessions[1]?.sent.length === 1)
+    const childOptions = h.started[1]!
+    // It gets no agent-tools token of its own (#computerUseTurn would also refuse a chat
+    // with a parent, as a second line).
+    expect(
+      childOptions.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID && entry.enabled),
+    ).not.toBe(true)
+    expect(asks(h.events)).toHaveLength(0)
+    expect(h.driver.screenshot).not.toHaveBeenCalled()
+  })
+
+  it('gives a side chat no agent tools, so no computer use', async () => {
+    const h = harness()
+    h.orchestrator.setComputerUseEnabled(true)
+    const { chat, session } = await runningChat(h)
+    // A side chat opens on a chat with something said in it.
+    session.emit({
+      type: 'item.completed',
+      item: {
+        id: 'prompt-1',
+        turnId: 'turn-1',
+        type: 'message',
+        role: 'user',
+        status: 'completed',
+        text: 'hello',
+        createdAt: Date.now(),
+      },
+    })
+    await h.orchestrator.startSideThread(chat.id)
+    const sideOptions = h.started.at(-1)!
+    expect(sideOptions).not.toBe(h.started[0])
+    // No token of its own: a side chat cannot reach the computer tools at all.
+    expect(sideOptions.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID)).not.toBe(
+      true,
+    )
+    expect(h.driver.screenshot).not.toHaveBeenCalled()
   })
 
   it('is not available where there is no driver', async () => {
