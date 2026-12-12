@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline'
 import { inflateSync } from 'node:zlib'
 import { afterAll, describe, expect, it } from 'vitest'
 import { pictureSize } from './geometry.js'
-import { WindowsComputerDriver, windowsPowerShell } from './windows-driver.js'
+import { OWN_WINDOW_REFUSED, WindowsComputerDriver, windowsPowerShell } from './windows-driver.js'
 
 /**
  * The real driver against the real screen, keyboard and mouse: only on a hosted CI runner,
@@ -105,23 +105,26 @@ function pixelOf(png: Buffer, x: number, y: number): [number, number, number] {
 
 describe.runIf(ON_CI_RUNNER)('Windows computer use on a CI runner', () => {
   const folder = mkdtempSync(path.join(os.tmpdir(), 'tastecode-computer-ci-'))
-  const driver = new WindowsComputerDriver({ helperDir: folder })
-  let form: ChildProcessWithoutNullStreams | undefined
+  // No process of this test is the app here; the test's own window is protected only below.
+  const driver = new WindowsComputerDriver({ helperDir: folder, protectedPids: [999_999_999] })
+  const forms: ChildProcessWithoutNullStreams[] = []
+  const guarded: WindowsComputerDriver[] = []
   afterAll(() => {
     driver.close()
-    form?.kill()
+    for (const other of guarded) other.close()
+    for (const form of forms) form.kill()
     rmSync(folder, { recursive: true, force: true })
   })
 
-  it('sees its own window, clicks into it, types and presses keys', async () => {
-    const signal = new AbortController().signal
+  async function openForm() {
     const script = path.join(folder, 'test-window.ps1')
     writeFileSync(script, `﻿${FORM}`, 'utf8')
-    form = spawn(
+    const form = spawn(
       windowsPowerShell(),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
       { stdio: ['pipe', 'pipe', 'pipe'] },
     )
+    forms.push(form)
     const lines = createInterface({ input: form.stdout })
     const next = (prefix: string) =>
       new Promise<string>((resolve, reject) => {
@@ -136,9 +139,38 @@ describe.runIf(ON_CI_RUNNER)('Windows computer use on a CI runner', () => {
         })
       })
     const shown = (await next('SHOWN:')).split(',').map(Number)
-    const [boxX, boxY, fillX, fillY] = shown as [number, number, number, number]
     // Give the window a moment to paint.
     await new Promise((resolve) => setTimeout(resolve, 500))
+    return { form, next, shown: shown as [number, number, number, number] }
+  }
+
+  it("sends no input to a window of the app's own processes", async () => {
+    const signal = new AbortController().signal
+    const { form, next, shown } = await openForm()
+    const [boxX, boxY, fillX, fillY] = shown
+    // The test window's process stands in for the app: its windows are protected.
+    const own = new WindowsComputerDriver({ helperDir: folder, protectedPids: [form.pid!] })
+    guarded.push(own)
+    await expect(own.click({ x: boxX, y: boxY }, 'left', 1, signal)).rejects.toThrow(
+      OWN_WINDOW_REFUSED,
+    )
+    await expect(own.scroll({ x: fillX, y: fillY }, 0, 1, signal)).rejects.toThrow(
+      OWN_WINDOW_REFUSED,
+    )
+    // The test window has the keyboard focus (it activates itself when shown).
+    await expect(own.type('must not arrive', signal)).rejects.toThrow(OWN_WINDOW_REFUSED)
+    await expect(own.key({ modifiers: [], key: 'a' }, signal)).rejects.toThrow(OWN_WINDOW_REFUSED)
+    // A driver that does not protect it reaches it: the text box got nothing.
+    const reported = next('TEXT:')
+    await driver.click({ x: boxX, y: boxY }, 'left', 1, signal)
+    await driver.key({ modifiers: [], key: 'enter' }, signal)
+    expect(Buffer.from(await reported, 'base64').toString('utf8')).toBe('')
+  }, 90_000)
+
+  it('sees its own window, clicks into it, types and presses keys', async () => {
+    const signal = new AbortController().signal
+    const { next, shown } = await openForm()
+    const [boxX, boxY, fillX, fillY] = shown
 
     const screen = await driver.screen(signal)
     const picture = pictureSize(screen)

@@ -49,10 +49,11 @@ export const COMPUTER_APPROVAL_REASON =
   'Control this computer: see the screen, move the pointer, click, type and press keys'
 
 /**
- * Where an answer came from: the window on this computer, or a client elsewhere (a paired
- * phone). Only the person at the computer may let an agent use it.
+ * Where an answer or a prompt came from: `desktop` only for a connection that proved it is
+ * this computer's own app window; `phone` for a paired phone; `unknown` for anything else
+ * (and whenever the server cannot tell). Only `desktop` may let an agent use the computer.
  */
-export type ApprovalClient = 'desktop' | 'phone'
+export type ApprovalClient = 'desktop' | 'phone' | 'unknown'
 
 /** What a client elsewhere is told when it tries to allow computer use. */
 export const COMPUTER_ALLOW_ON_DESKTOP_ONLY = 'Computer use can only be allowed on the computer.'
@@ -65,12 +66,16 @@ export class ComputerUseAllowRefusedError extends Error {
   }
 }
 
+/** The ask was taken back because input from elsewhere reached the chat: ask anew. */
+const WITHDRAWN = 'withdrawn'
+type AskOutcome = ApprovalDecision | typeof WITHDRAWN
+
 type Ask = {
   id: string
   threadId: string
   turnId: string
-  answered: Promise<ApprovalDecision>
-  resolve: (decision: ApprovalDecision) => void
+  answered: Promise<AskOutcome>
+  resolve: (outcome: AskOutcome) => void
 }
 
 /**
@@ -89,6 +94,7 @@ export class ComputerUseBroker {
   #driver: ComputerDriver | undefined
   #now: () => number
   #askWaitMs: number
+  #unavailable: string
   /** Chat -> WHOLE_CHAT, or the turn the user allowed. */
   #allowed = new Map<string, string>()
   /** Chat -> the turn in which the user said no; it is not asked again in that turn. */
@@ -108,12 +114,20 @@ export class ComputerUseBroker {
   constructor(
     host: ComputerUseHost,
     driver: ComputerDriver | undefined,
-    options: { now?: () => number; askWaitMs?: number } = {},
+    options: {
+      now?: () => number
+      askWaitMs?: number
+      /** Why there is no driver, as the agent reads it. */
+      unavailable?: string
+    } = {},
   ) {
     this.#host = host
     this.#driver = driver
     this.#now = options.now ?? Date.now
     this.#askWaitMs = options.askWaitMs ?? ASK_WAIT_MS
+    this.#unavailable =
+      options.unavailable ??
+      `Computer use is not available on this computer's system yet. Continue without it.`
   }
 
   status(): ComputerUseStatus {
@@ -167,12 +181,24 @@ export class ComputerUseBroker {
   }
 
   /**
-   * A client elsewhere (a paired phone) gave the chat new input. An "Allow" or "Always"
-   * given at the computer does not carry over to what the phone asked for: the chat's next
-   * action asks again, and only the computer can allow it.
+   * Input that did not come from this computer's window reached the chat (a phone's message,
+   * steer or answer, or a queued prompt from one starting). An "Allow" or "Always" given at
+   * the computer does not carry over to it: the chat's next action asks again, and only the
+   * computer can allow it. A question already open is asked anew, so an answer given at the
+   * computer always comes after that input.
    */
   withdraw(threadId: string): void {
     this.#allowed.delete(threadId)
+    const ask = this.#askOf.get(threadId)
+    if (ask) this.#settle(ask, WITHDRAWN)
+  }
+
+  /**
+   * The chat was stopped some other way (its Stop button, Stop all, a stop of the turn):
+   * its permission, "Always" included, an open ask and the action under way end.
+   */
+  stopped(threadId: string): void {
+    this.forget(threadId)
   }
 
   /** The chat closed: nothing of it is kept. */
@@ -220,11 +246,7 @@ export class ComputerUseBroker {
     signal: AbortSignal,
   ): Promise<ComputerAnswer> {
     const driver = this.#driver
-    if (!driver) {
-      throw new AgentToolError(
-        `Computer use is not available on this computer's system yet. Continue without it.`,
-      )
-    }
+    if (!driver) throw new AgentToolError(this.#unavailable)
     if (!this.#host.enabled()) {
       throw new AgentToolError(
         `Computer use is off. The user can turn it on in ${PRODUCT_NAME}'s settings; until then, continue without it.`,
@@ -354,15 +376,22 @@ export class ComputerUseBroker {
         'The user did not allow computer use for this task. Continue without it.',
       )
     }
-    let ask = this.#askOf.get(threadId)
-    // An ask left from an earlier turn no longer stands.
-    if (ask && ask.turnId !== turnId) {
-      this.#settle(ask, 'deny')
-      ask = undefined
-    }
-    ask ??= this.#ask(threadId, turnId)
-    const decision = await waitFor(ask.answered, signal, this.#askWaitMs)
+    let decision: AskOutcome | undefined
+    do {
+      let ask = this.#askOf.get(threadId)
+      // An ask left from an earlier turn no longer stands.
+      if (ask && ask.turnId !== turnId) {
+        this.#settle(ask, 'deny')
+        ask = undefined
+      }
+      ask ??= this.#ask(threadId, turnId)
+      decision = await waitFor(ask.answered, signal, this.#askWaitMs)
+      // Input from elsewhere reached the chat while it asked: the question goes up again.
+    } while (decision === WITHDRAWN && this.#stillTurn(threadId, turnId))
     if (decision === 'approve' || decision === 'approve-session') return
+    if (decision === WITHDRAWN) {
+      throw new AgentToolError('The turn ended. Continue without computer use.')
+    }
     if (decision === undefined) {
       throw new AgentToolError(
         'The user has not answered yet. Call the tool again to keep waiting, or continue without computer use.',
@@ -397,8 +426,8 @@ export class ComputerUseBroker {
   }
 
   #ask(threadId: string, turnId: string): Ask {
-    let resolve!: (decision: ApprovalDecision) => void
-    const answered = new Promise<ApprovalDecision>((settle) => (resolve = settle))
+    let resolve!: (outcome: AskOutcome) => void
+    const answered = new Promise<AskOutcome>((settle) => (resolve = settle))
     const ask: Ask = {
       id: `${COMPUTER_APPROVAL_PREFIX}${randomUUID()}`,
       threadId,
@@ -420,12 +449,12 @@ export class ComputerUseBroker {
     return ask
   }
 
-  #settle(ask: Ask, decision: ApprovalDecision): void {
+  #settle(ask: Ask, outcome: AskOutcome): void {
     if (this.#asks.get(ask.id) !== ask) return
     this.#asks.delete(ask.id)
     if (this.#askOf.get(ask.threadId) === ask) this.#askOf.delete(ask.threadId)
     this.#host.record(ask.threadId, { type: 'approval.resolved', id: ask.id })
-    ask.resolve(decision)
+    ask.resolve(outcome)
   }
 
   /** Takes back everything a chat holds: its permission, an open ask, its action under way. */

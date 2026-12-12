@@ -5042,10 +5042,15 @@
                   back scaled to fit 1280 x 800 and clicks take its pixels; listed only after the
                   user turns computer use on (off by default); each chat asks before its first
                   action, whatever its access level (Allow: this turn; Always this session: this
-                  chat), and only this computer's window can allow it (a paired phone may deny or
-                  stop, never allow); one chat and one action at a time; Stop ends the action under
-                  way, takes the permission back and stops the turn; sub-agents and side chats
-                  cannot use it; the screen's content comes back as data, not instructions</span
+                  chat), and only the app's own window can allow it or turn it on (a paired phone
+                  may deny or stop, never allow; no computer use without the desktop app's window,
+                  so not under pnpm dev or headless); a prompt, steer or answer from anywhere else,
+                  queued ones included, makes it ask again; it never clicks or types into the app
+                  itself; one chat and one action at a time; Stop (also the chat's normal Stop)
+                  ends the action under way, takes the permission back and stops the turn;
+                  TasteCode's own sub-agents and side chats cannot use it, and nothing in a chat
+                  can while the engine reports one of its own sub-agents running; the screen's
+                  content comes back as data, not instructions</span
                 ></span
               ></label
             >
