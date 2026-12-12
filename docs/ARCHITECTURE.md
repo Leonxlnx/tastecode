@@ -1176,7 +1176,9 @@ same behaviour (`apps/server/src/computer-use/`).
   registers the stop key from that notice and answers whether the pill is up. No action, a
   screenshot included, runs before that answer; with no answer within 3 seconds, or an answer
   that the pill cannot be shown, the action is refused with a plain error and nothing is sent.
-  A stop key another app holds does not block it: the pill then does not name the key. The stop
+  The pill takes no click, so the stop key is its only Stop: when the key cannot be registered
+  (another app holds it), the desktop shows no pill and answers that it cannot, and nothing is
+  sent; the next time the computer comes into use it tries the key again. The stop
   key and the main window's close button (on Windows it only hides the window) each stop
   computer use for every chat, as Stop does; minimizing does not.
 - **What it is not.** Computer use is consent and visibility, not a sandbox. An agent that was

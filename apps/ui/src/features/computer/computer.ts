@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from 'react'
 import type { ComputerUseState } from '@yolren/contracts'
 import { host } from '../../host'
+import { shellBridge } from '../../shell'
 
 // Holds the window's state: a hot update would start it over empty and never ask again.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -19,6 +20,10 @@ const NOTHING: ComputerUseState = { known: false, available: false, enabled: fal
 let state: ComputerUseState = host.engine ? NOTHING : { ...NOTHING, known: true }
 let watching = false
 const listeners = new Set<() => void>()
+
+/** The desktop shell's key that stops computer use. The shell learns from the server, not from
+    this page, when an agent uses the computer. */
+const shell = host.engine ? shellBridge() : undefined
 
 if (host.engine) {
   host.on((message) => {
@@ -38,6 +43,8 @@ const subscribe = (listener: () => void) => {
 }
 
 export const useComputerUse = () => useSyncExternalStore(subscribe, () => state)
+
+shell?.onStopComputerUse?.(() => stopAllComputerUse())
 
 /** Whether this chat uses the computer right now. */
 export const useUsingComputer = (chat: string | null) =>
