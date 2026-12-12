@@ -50,6 +50,7 @@ import {
 import type { ChatCommand, ChatInfo, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
+import { useHeldSend } from './features/composer/held'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
@@ -356,6 +357,15 @@ export function Composer({
   const empty = parts.length === 0
   const written = parts.some((part) => 'attachment' in part || part.text.trim() !== '')
   const ready = written && agent !== null && folder !== null
+  // TasteCode's: sent before the agents have all answered, it goes once they have and, in a
+  // chat, once the chat (its own model) is read (features/composer/held.ts).
+  const chatRead = !chat || info !== null
+  const hold = useHeldSend({
+    parts,
+    ready: ready && chatRead,
+    settled: roster.complete && chatRead,
+    form,
+  })
   // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
   const extras = useComposerExtras({
     field,
@@ -607,7 +617,10 @@ export function Composer({
       setSlash(null)
       return
     }
-    if (!ready || !agent || folder === null) return
+    if (!ready || !agent || folder === null) {
+      if (written) hold()
+      return
+    }
     setStatusOpen(false)
     // The box clears at once; the message goes when its attachments have been read.
     const sending: Part[] = goalText
