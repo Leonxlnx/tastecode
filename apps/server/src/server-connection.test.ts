@@ -210,6 +210,9 @@ vi.mock('./orchestrator.js', () => ({
     withdrawComputerUse(threadId: string) {
       state.handled.push(`withdrawComputerUse(${threadId})`)
     }
+    async changeProvider(threadId: string) {
+      state.handled.push(`changeProvider(${threadId})`)
+    }
     async steerQueuedTurn(threadId: string, queuedTurnId: string, origin: string) {
       state.handled.push(`steerQueuedTurn(${threadId}, ${queuedTurnId}, ${origin})`)
     }
@@ -2336,8 +2339,18 @@ describe('phone links', () => {
         }),
       )
       expect(state.handled).toContain('respondToApproval(t, computer-use-1, approve, desktop)')
-      // Only what a phone sends takes an allow back.
-      expect(state.handled.filter((line) => line.startsWith('withdraw'))).toHaveLength(1)
+      // A phone's yes to the agent's own approval is the phone's doing: the chat's computer-use
+      // permission goes before the answer reaches the agent.
+      const before = (line: string) => state.handled[state.handled.indexOf(line) - 1]
+      expect(before('respondToApproval(t, codex-approval-1, approve, phone)')).toBe(
+        'withdrawComputerUse(t)',
+      )
+      // Its no or stop to the computer-use ask itself is that ask's answer and withdraws nothing.
+      expect(before('respondToApproval(t, computer-use-1, deny, phone)')).not.toBe(
+        'withdrawComputerUse(t)',
+      )
+      // Only what a phone sends takes an allow back: its answer to the agent, and its prompt.
+      expect(state.handled.filter((line) => line.startsWith('withdraw'))).toHaveLength(2)
       expect(state.origins).toEqual(['submitTurn(t, phone)'])
 
       // A phone's steer and answer reach the orchestrator as the phone's, which takes back
@@ -2369,6 +2382,32 @@ describe('phone links', () => {
         expect(more[id]).toMatchObject({ error: { code: 'forbidden' } })
       }
       expect(state.handled).not.toContain('setComputerUseEnabled(true)')
+      expect(before('steerQueuedTurn(t, q1, phone)')).toBe('withdrawComputerUse(t)')
+      expect(before('respondToUserInput(t, r1, phone)')).toBe('withdrawComputerUse(t)')
+
+      // A phone that changes the chat's provider, settings or access mode takes its "Always"
+      // back first; reading the chat takes nothing.
+      state.threads.set('t', { projectPath: '/p', provider: 'codex' })
+      const withdrawn = () => state.handled.filter((line) => line.startsWith('withdraw')).length
+      const earlier = withdrawn()
+      send(phone, { id: 'read', method: 'thread.settings', params: { threadId: 't' } })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(12))
+      expect(withdrawn()).toBe(earlier)
+      send(phone, {
+        id: 'provider',
+        method: 'thread.changeProvider',
+        params: { threadId: 't', provider: 'claude-code' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(13))
+      expect(before('changeProvider(t)')).toBe('withdrawComputerUse(t)')
+      send(phone, { id: 'settings', method: 'thread.setSettings', params: { threadId: 't' } })
+      send(phone, {
+        id: 'mode',
+        method: 'thread.setApproval',
+        params: { threadId: 't', approval: 'full' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(15))
+      expect(withdrawn()).toBe(earlier + 3)
 
       // The proven window may turn it on.
       desktop.client.send(

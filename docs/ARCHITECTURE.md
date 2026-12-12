@@ -1141,10 +1141,15 @@ same behaviour (`apps/server/src/computer-use/`).
   gives the broker no driver there and agents are told why. The server refuses (`forbidden`)
   approve, approve-session and `computerUse.setEnabled` from anything but the proven window; a
   phone may still deny or stop the turn, and the ask stays open for the window.
-- **Work from elsewhere asks again.** Every prompt carries who sent it. A prompt, steer or answer
-  that did not come from the proven window takes back the chat's permission (turn and "Always");
-  so does a queued prompt from elsewhere when it starts or is steered into a turn, whoever moves
-  it, and a question already open is asked anew. Where a queued prompt came from is stored on
+- **Work from elsewhere asks again.** Every prompt carries who sent it. Any request that did not
+  come from the proven window and does something to a chat takes back that chat's permission
+  (turn and "Always") before it is handled: a prompt, a steer, an answer to any approval or
+  question of the chat, a change of its provider, settings or access mode. The server decides
+  this per request from the connection and the chat it names; only the reads listed in
+  `computer-use/chat-changes.ts` take nothing, and a no or a stop to a computer-use ask is that
+  ask's own answer. A queued prompt from elsewhere takes it back too when it starts or is
+  steered into a turn, whoever moves it, and a question already open is asked anew. Where a
+  queued prompt came from is stored on
   that queued prompt, by the server, from the connection that sent it into that chat; an id the
   client chose (`clientSubmissionId`) decides nothing. It is kept in memory only and goes with
   the prompt; one reloaded from the database (after a restart or a failed start) counts as from
