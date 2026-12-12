@@ -5058,11 +5058,17 @@
                   address), and new-window navigation retained inside the guest, except a page's
                   pop-up (window.open asking for a window within 1 s of a click or key press on the
                   same page, one per press, never for the next page, at most two open per tab, http
-                  and https only), which opens as a small child window of the app in the page's
-                  session with window.opener kept (closed if its session differs): sandboxed, no
-                  Node, the same guards as a tab, its site as its title with the end of the host
-                  always shown, its downloads listed like a tab's, centred on the app window and
-                  closed with its tab (#2856); HTTP localhost and IPv6 loopback addresses normalize
+                  and https only, asked by the page's main document rather than a frame of another
+                  site, without noopener or noreferrer, and only in the user's own session: an agent
+                  tab's pop-ups load in the tab), which opens as a small child window of the app in
+                  the page's session with window.opener kept: built only from the app's own window
+                  options (the page's features string sets nothing but the size), always with the
+                  normal frame and title bar, opaque, never on top, closable and movable, closed
+                  before it shows if it is not; the page cannot move or resize it afterwards;
+                  sandboxed, no Node, the same guards as a tab; its title names the opener's site
+                  until the pop-up commits a page of its own, then that page's site, with the end of
+                  the host always shown; its downloads listed like a tab's, centred on the app
+                  window and closed with its tab (#2856); HTTP localhost and IPv6 loopback addresses normalize
                   to 127.0.0.1; Design capture requests open or reuse one dedicated tab and repair
                   requests reload it, while exact review evidence stays in a separate hidden
                   Electron window; the DOM-owned host follows workspace layout, with 1280 × 800, 768
