@@ -35,7 +35,7 @@ import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
 import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
-import { WindowsComputerDriver } from './computer-use/windows-driver.js'
+import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
 import { DesktopIndicator, type IndicatorNotice } from './computer-use/indicator.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
 import type { CheckoutPullRequests } from './checkout-pull-request.js'
@@ -440,7 +440,7 @@ export function startServer(
           computerDriver: new WindowsComputerDriver({
             helperDir: path.join(simulatorDataRoot, 'computer-use'),
             // The app's own windows belong to the desktop process that started this server.
-            protectedPids: [process.pid, process.ppid],
+            protectedPids: appProcessIds(process),
           }),
           computerIndicator,
         }

@@ -40,6 +40,14 @@ export type WindowsDriverOptions = {
   answerTimeoutMs?: number
 }
 
+/**
+ * The app's own processes as this server sees them: itself and the desktop process that
+ * started it (Electron's main process, which owns the app's windows).
+ */
+export function appProcessIds(proc: { pid: number; ppid: number }): number[] {
+  return [proc.pid, proc.ppid]
+}
+
 type Answer = Record<string, unknown> & { id?: number; ok?: boolean; error?: string }
 
 type Helper = {
