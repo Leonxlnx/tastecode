@@ -7,6 +7,7 @@ import {
 } from '@harness/contracts'
 import { AgentToolError, type AgentToolsCaller } from '../agent-tools-mcp.js'
 import { ComputerDriverError, type ComputerDriver, type MouseButton } from './driver.js'
+import type { ComputerUseIndicator } from './indicator.js'
 import { parseKeys, pictureSize, toScreen, type KeyCombo, type Point } from './geometry.js'
 
 /** What an agent asked the computer to do; coordinates are pixels of the latest screenshot. */
@@ -43,6 +44,9 @@ export const COMPUTER_APPROVAL_PREFIX = 'computer-use-'
 const ASK_WAIT_MS = 45_000
 /** Allowed for the whole chat, as opposed to one turn of it. */
 const WHOLE_CHAT = '*'
+
+/** What the agent reads when the desktop did not confirm it shows that the computer is in use. */
+export const COMPUTER_INDICATOR_REFUSED = `${PRODUCT_NAME} could not show that an agent is using the computer, so nothing was done. Continue without computer use.`
 
 /** The question the chat shows before its first action. */
 export const COMPUTER_APPROVAL_REASON =
@@ -92,6 +96,7 @@ type Ask = {
 export class ComputerUseBroker {
   #host: ComputerUseHost
   #driver: ComputerDriver | undefined
+  #indicator: ComputerUseIndicator | undefined
   #now: () => number
   #askWaitMs: number
   #unavailable: string
@@ -119,10 +124,16 @@ export class ComputerUseBroker {
       askWaitMs?: number
       /** Why there is no driver, as the agent reads it. */
       unavailable?: string
+      /**
+       * The desktop's pill and stop key. No action runs before it confirms them; without one,
+       * every action is refused.
+       */
+      indicator?: ComputerUseIndicator
     } = {},
   ) {
     this.#host = host
     this.#driver = driver
+    this.#indicator = options.indicator
     this.#now = options.now ?? Date.now
     this.#askWaitMs = options.askWaitMs ?? ASK_WAIT_MS
     this.#unavailable =
@@ -279,8 +290,15 @@ export class ComputerUseBroker {
       // The agent hung up (its engine cancelled the call): the action under way ends too.
       const hungUp = () => this.#endAction(threadId)
       signal.addEventListener('abort', hungUp, { once: true })
+      const acting = AbortSignal.any([signal, stop.signal])
       try {
-        return await this.#act(driver, request, combo, AbortSignal.any([signal, stop.signal]))
+        // Nothing reaches the computer until the desktop shows that an agent uses it, with Stop.
+        const shown = (await this.#indicator?.shown(acting)) === true
+        if (stop.signal.aborted || !this.#controlling.has(threadId)) {
+          throw new AgentToolError('The user stopped computer use. Continue without it.')
+        }
+        if (!shown) throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
+        return await this.#act(driver, request, combo, acting)
       } catch (error) {
         if (stop.signal.aborted) {
           throw new AgentToolError('The user stopped computer use. Continue without it.')
@@ -490,6 +508,7 @@ export class ComputerUseBroker {
   }
 
   #changed(): void {
+    this.#indicator?.set(this.#controlling.size > 0)
     this.#host.changed(this.status())
   }
 

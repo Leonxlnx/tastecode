@@ -97,6 +97,8 @@ function harness({ driver = fakeDriver() }: { driver?: ComputerDriver } = {}) {
     onEvent: (threadId, event) => events.push({ threadId, event }),
     agentTools: true,
     computerDriver: driver,
+    // The desktop's pill and stop key, confirmed at once (indicator.test.ts tests the wait).
+    computerIndicator: { set: () => {}, shown: async () => true },
     onComputerUseChanged: (status) => statuses.push(status),
     onLog: () => {},
     onLogin: () => {},

@@ -149,6 +149,7 @@ import {
 } from './agent-tools-mcp.js'
 import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
 import type { ComputerDriver } from './computer-use/driver.js'
+import type { ComputerUseIndicator } from './computer-use/indicator.js'
 import {
   SUBAGENT_INSTRUCTIONS,
   SubagentBroker,
@@ -796,6 +797,8 @@ export class Orchestrator {
       computerDriver?: ComputerDriver
       /** What an agent is told when there is no driver; a general line when absent. */
       computerUseUnavailable?: string
+      /** The desktop's pill and stop key; without it no computer action runs. */
+      computerIndicator?: ComputerUseIndicator
       /** Computer use was turned on or off, or a chat began or ended controlling the computer. */
       onComputerUseChanged?: (status: ComputerUseStatus) => void
       onQueue?: (threadId: string, state: QueueState) => void
@@ -929,7 +932,12 @@ export class Orchestrator {
         changed: (status) => onComputerUseChanged(status),
       },
       handlers.computerDriver,
-      handlers.computerUseUnavailable ? { unavailable: handlers.computerUseUnavailable } : {},
+      {
+        ...(handlers.computerUseUnavailable
+          ? { unavailable: handlers.computerUseUnavailable }
+          : {}),
+        ...(handlers.computerIndicator ? { indicator: handlers.computerIndicator } : {}),
+      },
     )
     this.#agentTools = handlers.agentTools
       ? new AgentToolsEndpoint(this.#subagents, handlers.browserTools, this.#computerUse)
