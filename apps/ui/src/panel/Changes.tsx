@@ -172,6 +172,8 @@ export function ChangesPane({ active }: PaneProps) {
         )}
       </div>
       <ReviewBar
+        root={data?.repo ? data.root : null}
+        folder={folder.path}
         onShow={(shown) =>
           setOpenFiles((all) => [...all, ...shown.filter((one) => !all.includes(one))])
         }

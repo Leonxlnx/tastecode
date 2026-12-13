@@ -1171,6 +1171,9 @@ export function createChatService(deps: {
   function read(ui: string, unread: boolean) {
     const threadId = threadOf(ui)
     if (!threadId) return
+    // A turn that ended since the list was read left the chat unread on the server too (it
+    // counts every turn's end), though the list here does not say so yet.
+    const ended = local.unread(threadId)
     local.setUnread(threadId, unread)
     if (unread) return tellList()
     const session = projects.session(threadId)?.session
@@ -1181,7 +1184,7 @@ export function createChatService(deps: {
       })
     else tellList()
     // Reading a chat's log is how the server counts it read; nothing past its end is asked.
-    if (session?.unread || session?.status === 'ready')
+    if (ended || session?.unread || session?.status === 'ready')
       request('thread.history', { threadId, afterSeq: Number.MAX_SAFE_INTEGER }).catch(() => {})
   }
 

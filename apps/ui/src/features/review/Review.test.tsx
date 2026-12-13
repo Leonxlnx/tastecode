@@ -22,6 +22,8 @@ const PATCH = [
 ].join('\n')
 /** What the host answers for the file's diff; a test can swap it. */
 const diff = { patch: PATCH }
+/** The chat's folder: the repository's root unless a test moves it. */
+const folder = { cwd: CHANGES.root }
 
 /** The chat on the card, and those who follow it (the store's subscription). */
 const chat = { current: 'c1' as string | null, followers: new Set<() => void>() }
@@ -48,7 +50,7 @@ vi.mock('../../chat/store', async () => {
   return {
     useCurrentChat: () => useSyncExternalStore(follow, () => chat.current),
     useSummary: (id: string | null) =>
-      id ? { id, cwd: 'E:/work/app', title: 'A chat', state: 'idle' } : null,
+      id ? { id, cwd: folder.cwd, title: 'A chat', state: 'idle' } : null,
     useChat: (id: string | null) => ({ info: id ? { setup: SETUP } : null }),
     sendMessage: (to: string | null, parts: unknown, setup: unknown) => {
       sent.push({ chat: to, parts, setup })
@@ -118,6 +120,7 @@ beforeEach(() => {
   window.dispatchEvent(new StorageEvent('storage', { key: null }))
   sent.length = 0
   diff.patch = PATCH
+  folder.cwd = CHANGES.root
   chat.current = 'c1'
   place = document.createElement('div')
   document.body.append(place)
@@ -245,6 +248,30 @@ describe('comments on lines in Changes', () => {
     expect(localStorage.getItem('yolren.review')).toBeNull()
   })
 
+  it('a chat in a folder inside the repository gets paths from that folder', async () => {
+    // Its agent works in src, where src/app.ts is app.ts.
+    folder.cwd = 'E:\\work\\app\\src'
+    await draw()
+    await unfold()
+    await number(4)
+    await type(field(), 'Return the count instead')
+    await press(field(), 'Enter')
+    await click(button('Send'))
+    expect(sent.map((one) => one.parts)).toEqual([
+      [
+        {
+          text: [
+            'Address my comment on these changes:',
+            '',
+            'app.ts:4',
+            '> +   return total',
+            'Return the count instead',
+          ].join('\n'),
+        },
+      ],
+    ])
+  })
+
   it('Discard asks in place before the comments go', async () => {
     await draw()
     await unfold()
@@ -274,6 +301,52 @@ describe('comments on lines in Changes', () => {
     await turnTo('c1')
     expect($('.f-review-card .f-review-text')?.textContent).toBe('Stays with c1')
     expect($('.f-review-bar')?.textContent).toContain('1 comment')
+  })
+
+  it('an open box stays with its chat: away and back, what was typed is still in it', async () => {
+    await draw()
+    await unfold()
+    await number(4)
+    await type(field(), 'Half a thought')
+    await turnTo('c2')
+    expect($('.f-review-box')).toBeNull()
+    // The other chat's own box is its own.
+    await number(2)
+    await type(field(), 'For c2')
+    await turnTo('c1')
+    expect(field().value).toBe('Half a thought')
+    expect($('.f-review-box .f-review-where')?.textContent).toBe('Line 4')
+    // Back is not a click in the box: the focus stays where it was.
+    expect(document.activeElement).not.toBe(field())
+    await turnTo('c2')
+    expect(field().value).toBe('For c2')
+    expect($('.f-review-box .f-review-where')?.textContent).toBe('Line 2')
+    await press(field(), 'Escape')
+    await turnTo('c1')
+    await type(field(), 'Half a thought, finished')
+    await press(field(), 'Enter')
+    expect(kept().c1.comments).toMatchObject([
+      { text: 'Half a thought, finished', lines: [{ kind: 'add', n: 4 }] },
+    ])
+    expect(kept().c2).toBeUndefined()
+    // Let go or kept, a box doesn't come back.
+    await turnTo('c2')
+    expect($('.f-review-box')).toBeNull()
+    await turnTo('c1')
+    expect($('.f-review-box')).toBeNull()
+  })
+
+  it('an open box is there again when its file is folded and opened', async () => {
+    await draw()
+    await unfold()
+    await number(3)
+    await type(field(), 'Still here')
+    await unfold()
+    // The fold lets the diff go once it has closed.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 300)))
+    expect($('.f-review-box')).toBeNull()
+    await unfold()
+    expect(field().value).toBe('Still here')
   })
 
   it('the count opens the files its comments are on', async () => {
