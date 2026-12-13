@@ -30,6 +30,7 @@ import { JsonRpcValueSchema, killTree, spawnCli } from '@harness/proc'
 import { z } from 'zod'
 import { PRODUCT_NAME } from '@harness/contracts'
 import { CLAUDE_ACCOUNT_HOME, withClaudeAccount } from './account-home.js'
+import { readableApiError } from './api-error.js'
 import { withAttachedFilePaths } from './attached-files.js'
 import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
@@ -305,13 +306,6 @@ function updatedClaudeTask(
     ...(status !== undefined ? { status } : {}),
     ...(subject !== undefined ? { subject } : {}),
   })
-}
-
-/** An API error message's text, as the error item saved history reads it as. */
-function asApiError(event: DomainEvent): DomainEvent {
-  return event.type === 'item.completed' && event.item.type === 'message'
-    ? { ...event, item: { ...event.item, type: 'error' } }
-    : event
 }
 
 function noteClaudeTaskTools(pending: Map<string, PendingTaskTool>, event: ClaudeEvent): void {
@@ -2353,13 +2347,27 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
   /**
    * Shows a held API error message: as the turn's error when the turn ended on it and
-   * failed, as saved history reads it, else as the text it came as.
+   * failed, as saved history reads it, else as a message. Either way in a sentence
+   * (readableApiError); the API's own words go to the log.
    */
   #settleHeldApiError(endedOnIt: boolean): void {
     const held = this.#heldApiError
     if (!held) return
     this.#heldApiError = undefined
-    this.#emitDomainEvents(endedOnIt ? held.map(asApiError) : held)
+    this.#emitDomainEvents(
+      held.map((event) => {
+        if (event.type !== 'item.completed' || event.item.type !== 'message') return event
+        if (event.item.text) this.#log(`Claude API error: ${event.item.text}`)
+        return {
+          ...event,
+          item: {
+            ...event.item,
+            ...(endedOnIt ? { type: 'error' as const } : {}),
+            ...(event.item.text ? { text: readableApiError(event.item.text) } : {}),
+          },
+        }
+      }),
+    )
   }
 
   /** Takes the text of a held API error message, leaving anything else it held to settle. */
@@ -2569,11 +2577,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     // is the turn's one error, as saved history shows it, not the session's end after it.
     const apiError = this.#interruptRequested ? undefined : this.#takeHeldApiErrorText()
     this.#settleHeldApiError(false)
-    if (apiError) this.#log(`Claude Code session ended after an API error: ${message}`)
+    if (apiError)
+      this.#log(`Claude Code session ended after an API error: ${message}; the error: ${apiError}`)
     this.emit('event', {
       type: 'thread.error',
       threadId: this.#threadId,
-      message: apiError ? this.#redactor.redact(apiError) : message,
+      message: apiError ? this.#redactor.redact(readableApiError(apiError)) : message,
     })
     this.#completeStreamingItems('failed', this.#interruptRequested ? 'interrupted' : 'failed')
     this.emit('event', {
