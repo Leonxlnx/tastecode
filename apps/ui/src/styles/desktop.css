@@ -1847,6 +1847,15 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-wrap: pretty;
 }
 
+/* Under a chat, the box's own notes take a line of their own over it rather than hanging over
+   the chat's last line: the column ends above them (the box stays where it is; the dock grows
+   upwards), the Latest button rises over them, and two notes stack. New chat keeps them out
+   of the layout, so its box doesn't move. */
+.yl-thread__dock > .yl-chat > .yl-chat__note {
+  position: static;
+  margin: 0 4px 10px;
+}
+
 .yl-chat__chip:disabled {
   color: var(--nd-text-3);
   cursor: default;
