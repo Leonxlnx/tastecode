@@ -196,12 +196,14 @@ export class ComputerUseBroker {
    * steer or answer, or a queued prompt from one starting). An "Allow" or "Always" given at
    * the computer does not carry over to it: the chat's next action asks again, and only the
    * computer can allow it. A question already open is asked anew, so an answer given at the
-   * computer always comes after that input.
+   * computer always comes after that input. An action already under way ends too: it was
+   * allowed before that input, so it does not run on after it.
    */
   withdraw(threadId: string): void {
     this.#allowed.delete(threadId)
     const ask = this.#askOf.get(threadId)
     if (ask) this.#settle(ask, WITHDRAWN)
+    this.#endAction(threadId)
   }
 
   /**
@@ -294,7 +296,13 @@ export class ComputerUseBroker {
       try {
         // Nothing reaches the computer until the desktop shows that an agent uses it, with Stop.
         const shown = (await this.#indicator?.shown(acting)) === true
-        if (stop.signal.aborted || !this.#controlling.has(threadId)) {
+        // While it waited on the pill the permission may have been taken back, or the turn ended.
+        if (
+          stop.signal.aborted ||
+          !this.#controlling.has(threadId) ||
+          !this.#isAllowed(threadId, turnId) ||
+          !this.#stillTurn(threadId, turnId)
+        ) {
           throw new AgentToolError('The user stopped computer use. Continue without it.')
         }
         if (!shown) throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
