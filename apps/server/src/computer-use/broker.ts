@@ -48,6 +48,13 @@ const WHOLE_CHAT = '*'
 /** What the agent reads when the desktop did not confirm it shows that the computer is in use. */
 export const COMPUTER_INDICATOR_REFUSED = `${PRODUCT_NAME} could not show that an agent is using the computer, so nothing was done. Continue without computer use.`
 
+/**
+ * What the agent reads when input from elsewhere reached the chat while its action was under way:
+ * the action ended, and the next one asks the user at the computer first.
+ */
+export const COMPUTER_ACTION_WITHDRAWN =
+  'New input reached this chat from outside this computer, so that action was ended before it finished. The next computer action asks the user at this computer first.'
+
 /** The question the chat shows before its first action. */
 export const COMPUTER_APPROVAL_REASON =
   'Control this computer: see the screen, move the pointer, click, type and press keys'
@@ -203,7 +210,7 @@ export class ComputerUseBroker {
     this.#allowed.delete(threadId)
     const ask = this.#askOf.get(threadId)
     if (ask) this.#settle(ask, WITHDRAWN)
-    this.#endAction(threadId)
+    this.#endAction(threadId, WITHDRAWN)
   }
 
   /**
@@ -296,21 +303,21 @@ export class ComputerUseBroker {
       try {
         // Nothing reaches the computer until the desktop shows that an agent uses it, with Stop.
         const shown = (await this.#indicator?.shown(acting)) === true
-        // While it waited on the pill the permission may have been taken back, or the turn ended.
-        if (
-          stop.signal.aborted ||
-          !this.#controlling.has(threadId) ||
-          !this.#isAllowed(threadId, turnId) ||
-          !this.#stillTurn(threadId, turnId)
-        ) {
-          throw new AgentToolError('The user stopped computer use. Continue without it.')
+        // While it waited on the pill the user may have stopped it, input from elsewhere may
+        // have taken the permission back, or the turn may have ended.
+        if (stop.signal.aborted || !this.#controlling.has(threadId)) {
+          throw new AgentToolError(endedBecause(stop.signal))
+        }
+        if (!this.#stillTurn(threadId, turnId)) {
+          throw new AgentToolError('The turn ended. Continue without computer use.')
+        }
+        if (!this.#isAllowed(threadId, turnId)) {
+          throw new AgentToolError(COMPUTER_ACTION_WITHDRAWN)
         }
         if (!shown) throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
         return await this.#act(driver, request, combo, acting)
       } catch (error) {
-        if (stop.signal.aborted) {
-          throw new AgentToolError('The user stopped computer use. Continue without it.')
-        }
+        if (stop.signal.aborted) throw new AgentToolError(endedBecause(stop.signal))
         if (error instanceof ComputerDriverError) throw new AgentToolError(error.message)
         throw error
       } finally {
@@ -494,11 +501,11 @@ export class ComputerUseBroker {
   }
 
   /** Ends the chat's action under way, if any. */
-  #endAction(threadId: string): void {
+  #endAction(threadId: string, reason?: typeof WITHDRAWN): void {
     const stop = this.#stops.get(threadId)
     if (stop) {
       this.#stops.delete(threadId)
-      stop.abort()
+      stop.abort(reason)
     }
     // Typing a long text goes on inside the helper; ending the helper is what stops it.
     if (this.#acting === threadId) this.#driver?.close()
@@ -549,6 +556,13 @@ export class ComputerUseBroker {
       this.#waiting.shift()?.()
     }
   }
+}
+
+/** Why an action under way was ended, as the agent reads it. */
+function endedBecause(stop: AbortSignal): string {
+  return stop.reason === WITHDRAWN
+    ? COMPUTER_ACTION_WITHDRAWN
+    : 'The user stopped computer use. Continue without it.'
 }
 
 function keysOf(keys: string): KeyCombo {
