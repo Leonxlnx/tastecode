@@ -6523,6 +6523,18 @@ export class Orchestrator {
     this.#deleteSidebarStatus(this.#activeTurns, threadId)
     const activeTurnId = this.#activeTurnIds.get(threadId)
     this.#activeTurnIds.delete(threadId)
+    // The turn ends with its runtime whether or not the provider said so: a process that
+    // died, was killed or was replaced sends no turn.completed or thread.error that reaches
+    // this chat any more, so computer use lets go here (pill down, an open ask and the action
+    // under way end, other chats may act). Ending control only ever takes something away.
+    try {
+      this.#computerUse.turnEnded(threadId)
+    } catch (error) {
+      // Its transcript write or broadcast must not leave the chat half disposed.
+      this.#onLog(
+        `Computer use could not end with the chat's runtime: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
     this.#planTurnIds.delete(threadId)
     this.#activeTurnStopsBefore.delete(threadId)
     if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))

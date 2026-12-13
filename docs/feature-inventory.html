@@ -5073,21 +5073,25 @@
                   queued ones included, makes it ask again and ends an action already under way; it
                   never clicks or types into the app itself; one chat and one action at a time; Stop
                   (also the chat's normal Stop) ends the action under way, takes the permission back
-                  and stops the turn; TasteCode's own sub-agents and side chats cannot use it, and
-                  nothing in a chat can while its provider reports one of its own sub-agents running
-                  (Claude Code's Agent/Task calls; several agents from one call, nested or
-                  unreported ones are not covered and act under the chat's permission); no action
-                  runs until the desktop confirms its pill; the screen's content comes back as data,
-                  not instructions; consent and visibility, not a sandbox; Settings › Agents has the
-                  switch (shown only where the server can do it), and a chat whose agent uses the
-                  computer says so over its box, with Stop; in the desktop app a small pill at the
-                  top of the main display says so over every app (it takes no clicks and is left out
-                  of screenshots), shown on the server's own word, not the window page's, and
-                  Ctrl+Alt+Esc stops it from anywhere, also when the window's page is gone (when
-                  another app holds the key, there is no pill and no action runs, the chat stops
-                  showing that it uses the computer, the rest of that turn is refused at once and
-                  the next turn tries the key again); the main window's close button stops it too,
-                  also where it only hides the window</span
+                  and stops the turn; a chat lets go of the computer too when its runtime is
+                  disposed without its turn ending (a provider process that reports its disconnect,
+                  or the server ending the runtime itself, as when the chat stops with its project;
+                  Grok's print session, Cursor and Pi report no disconnect, so for them only the
+                  latter; a session replaced in a race while attaching is not covered); TasteCode's
+                  own sub-agents and side chats cannot use it, and nothing in a chat can while its
+                  provider reports one of its own sub-agents running (Claude Code's Agent/Task
+                  calls; several agents from one call, nested or unreported ones are not covered and
+                  act under the chat's permission); no action runs until the desktop confirms its
+                  pill; the screen's content comes back as data, not instructions; consent and
+                  visibility, not a sandbox; Settings › Agents has the switch (shown only where the
+                  server can do it), and a chat whose agent uses the computer says so over its box,
+                  with Stop; in the desktop app a small pill at the top of the main display says so
+                  over every app (it takes no clicks and is left out of screenshots), shown on the
+                  server's own word, not the window page's, and Ctrl+Alt+Esc stops it from anywhere,
+                  also when the window's page is gone (when another app holds the key, there is no
+                  pill and no action runs, the chat stops showing that it uses the computer, the
+                  rest of that turn is refused at once and the next turn tries the key again); the
+                  main window's close button stops it too, also where it only hides the window</span
                 ></span
               ></label
             >
