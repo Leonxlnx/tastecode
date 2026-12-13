@@ -40,6 +40,15 @@ class FakeSession implements AgentSession {
   /** How many of the next sends and steers fail, as a provider that refuses them would. */
   failSends = 0
   failSteers = 0
+  #disconnected: Array<() => void> = []
+  onDisconnected(listener: () => void): () => void {
+    this.#disconnected.push(listener)
+    return () => {}
+  }
+  /** The provider's process went away without a turn.completed or thread.error. */
+  disconnect(): void {
+    for (const listener of this.#disconnected) listener()
+  }
   async sendTurn(_threadId: string, text: string): Promise<string> {
     if (this.failSends > 0) {
       this.failSends -= 1
@@ -868,6 +877,76 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
       enabled: true,
       controlling: [],
     })
+  })
+})
+
+describe('a provider that ends without ending its turn', { timeout: 30_000 }, () => {
+  async function controllingChat(h: ReturnType<typeof harness>) {
+    h.orchestrator.setComputerUseEnabled(true)
+    const running = await runningChat(h)
+    const shot = tool(running.options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    h.orchestrator.respondToApproval(
+      running.chat.id,
+      asks(h.events)[0]!.id,
+      'approve-session',
+      'desktop',
+    )
+    expect((await shot).isError).toBeUndefined()
+    expect(h.orchestrator.computerUseStatus().controlling.map((entry) => entry.threadId)).toEqual([
+      running.chat.id,
+    ])
+    return running
+  }
+
+  it('gives the computer back when the process goes away, and another chat may act', async () => {
+    const h = harness()
+    const { session } = await controllingChat(h)
+    // No turn.completed, no thread.error: the process died or was killed.
+    session.disconnect()
+    await until(() => h.orchestrator.computerUseStatus().controlling.length === 0)
+    expect(h.statuses.at(-1)?.controlling).toEqual([])
+    const other = await runningChat(h)
+    const shot = tool(other.options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 2)
+    expect(asks(h.events)[1]!.threadId).toBe(other.chat.id)
+    h.orchestrator.respondToApproval(other.chat.id, asks(h.events)[1]!.id, 'approve', 'desktop')
+    expect((await shot).isError).toBeUndefined()
+  })
+
+  it('ends the action under way and an open ask when the process goes away', async () => {
+    const driver = fakeDriver()
+    driver.type = vi.fn(
+      (_text: string, signal: AbortSignal) =>
+        new Promise<void>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('cancelled')))
+        }),
+    )
+    const h = harness({ driver })
+    const { session, options } = await controllingChat(h)
+    const typing = tool(options, 'computer_type', { text: 'long text' })
+    await until(() => (driver.type as ReturnType<typeof vi.fn>).mock.calls.length === 1)
+    session.disconnect()
+    const typed = await typing
+    expect(typed.isError).toBe(true)
+    expect(driver.close).toHaveBeenCalled()
+    expect(h.orchestrator.computerUseStatus().controlling).toEqual([])
+  })
+
+  it('ends an open ask when the process goes away before the user answered', async () => {
+    const h = harness()
+    h.orchestrator.setComputerUseEnabled(true)
+    const { chat, session, options } = await runningChat(h)
+    const shot = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    const ask = asks(h.events)[0]!
+    session.disconnect()
+    expect((await shot).isError).toBe(true)
+    expect(h.events).toContainEqual({
+      threadId: chat.id,
+      event: { type: 'approval.resolved', id: ask.id },
+    })
+    expect(h.driver.screenshot).not.toHaveBeenCalled()
   })
 })
 
