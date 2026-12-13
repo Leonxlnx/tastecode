@@ -6,7 +6,7 @@ import type { BrowserWindowConstructorOptions, Rectangle } from 'electron'
  * app, in the opener's session with the opener relationship intact (window.opener, postMessage,
  * window.close), sandboxed, without Node and without a preload. Only after a real input on the
  * opener: one pop-up per input, within the time Chromium keeps a user activation. Everything
- * else a page opens loads in its own tab, as before.
+ * else a page opens right after an input loads in its own tab; without one it opens nothing.
  */
 
 /**
@@ -17,6 +17,16 @@ import type { BrowserWindowConstructorOptions, Rectangle } from 'electron'
  * far less time for a timer to ride on someone's click.
  */
 export const POPUP_GESTURE_MS = 1_000
+/**
+ * How long after a click or key press a page may load a new-tab link or a plain window.open in
+ * the tab itself: Chromium's own user activation, five seconds, so a handler that first waits for
+ * a request (an export, a payment, a sign-in redirect) still opens what it asked for. Without any
+ * press it opens nothing.
+ */
+export const LINK_GESTURE_MS = 5_000
+/** A key counts as still held only this long: a key-up that never arrived (it went to a page
+    that has gone) must not keep the next press of that key from counting. */
+export const KEY_HELD_MS = 3_000
 /** At most this many pop-up windows of one page are open at once ("Sign in" needs one; a second
     covers a site that opens a new one before the old one has closed). */
 export const MAX_OPEN_POPUPS = 2
@@ -32,6 +42,13 @@ export function isActivatingInput(type: unknown): boolean {
   return typeof type === 'string' && ACTIVATING_INPUT.has(type)
 }
 
+const KEY_INPUT = new Set(['rawKeyDown', 'keyDown', 'keyUp', 'char'])
+
+/** A keyboard event of Electron's input-event. */
+export function isKeyInput(type: unknown): boolean {
+  return typeof type === 'string' && KEY_INPUT.has(type)
+}
+
 /** The parts of Electron's input-event the gate reads. */
 export type PopupInput = { type?: unknown; modifiers?: readonly string[]; keyCode?: unknown }
 
@@ -41,15 +58,26 @@ export function isPopupRequest(disposition: unknown): boolean {
 }
 
 /**
- * One pop-up per user input on the opener's current document, within POPUP_GESTURE_MS of it; a
+ * One pop-up per user input on the opener's current document, within the gate's window; a
  * page's own timers or a script without an input open none. A key held down counts once (its
  * repeats and the second key-down event of the same press do not), and a gesture is forgotten
  * when the page goes to another document (`reset`), so it never serves the next page.
  */
 export class PopupGate {
   #input: number | undefined
-  #keysDown = new Set<string>()
-  /** An input event on the page (Electron's input-event). */
+  /** Keys down, with when they went down. */
+  #keysDown = new Map<string, number>()
+  /** `windowMs`: how long an input counts (POPUP_GESTURE_MS for a window, LINK_GESTURE_MS for
+      loading in the page). `keyHeldMs`: how long a key without its key-up keeps blocking its next
+      key-down (KEY_HELD_MS for loading in the page; a window's gate keeps it until a key-up, a
+      click or a new document, so a repeat that lacks its flag never arms a window again). */
+  readonly #windowMs: number
+  readonly #keyHeldMs: number
+  constructor(windowMs: number = POPUP_GESTURE_MS, keyHeldMs: number = Infinity) {
+    this.#windowMs = windowMs
+    this.#keyHeldMs = keyHeldMs
+  }
+  /** An input event on the page (Electron's input-event, or a key or mouse event before it). */
   noteInput(input: PopupInput, now: number): void {
     const key = typeof input.keyCode === 'string' ? input.keyCode : ''
     if (input.type === 'keyUp') {
@@ -58,8 +86,12 @@ export class PopupGate {
     }
     if (!isActivatingInput(input.type)) return
     if (input.type === 'rawKeyDown' || input.type === 'keyDown') {
-      if (input.modifiers?.includes('isautorepeat') || this.#keysDown.has(key)) return
-      this.#keysDown.add(key)
+      if (input.modifiers?.includes('isautorepeat')) return
+      // The second key-down event of the same press counts once; a key whose key-up never came
+      // stops blocking after `keyHeldMs` (a held key's own repeats are flagged and never count).
+      const down = this.#keysDown.get(key)
+      if (down !== undefined && now >= down && now - down < this.#keyHeldMs) return
+      this.#keysDown.set(key, now)
     } else if (input.type === 'mouseDown') {
       // A key-up that went elsewhere (focus left the page) would leave its key stuck.
       this.#keysDown.clear()
@@ -69,10 +101,16 @@ export class PopupGate {
   /** The page's main frame went to another document: an earlier gesture serves nothing there. */
   reset(): void {
     this.#input = undefined
+    // A key-up the last document took with it must not keep the next press from counting.
+    this.#keysDown.clear()
+  }
+  /** An input the page may still act on: within the gate's window, and not used by a pop-up. */
+  recent(now: number): boolean {
+    const input = this.#input
+    return input !== undefined && now - input <= this.#windowMs && now >= input
   }
   take(now: number): boolean {
-    const input = this.#input
-    if (input === undefined || now - input > POPUP_GESTURE_MS || now < input) return false
+    if (!this.recent(now)) return false
     this.#input = undefined
     return true
   }

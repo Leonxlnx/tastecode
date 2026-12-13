@@ -1,4 +1,17 @@
 import type { DomainEvent } from '@harness/contracts'
+import { inEveryProductName } from './earlier-product-names.js'
+
+/**
+ * What the store adds, as the server starts again, after it ended a turn its last run left
+ * open (as interrupted): its `RESTART_INTERRUPTION_MESSAGE`, in the wording of every product
+ * name a stored chat may hold. The turn was cut, not failed: the chat reads as stopped, as
+ * the chat itself shows it.
+ */
+const RESTART_NOTICES = new Set(
+  inEveryProductName(
+    (name) => `Turn interrupted: ${name} restarted. Send a new message to continue.`,
+  ),
+)
 
 export type InboxProjection = {
   approvals?: Set<string> | undefined
@@ -38,7 +51,9 @@ export function applyInboxProjectionEvent(projection: InboxProjection, event: Do
   if (event.type === 'user_input.resolved' && projection.inputs?.delete(event.id)) {
     if (projection.inputs.size === 0) delete projection.inputs
   }
-  if (event.type === 'thread.error') projection.last = 'failed'
+  if (event.type === 'thread.error' && !RESTART_NOTICES.has(event.message)) {
+    projection.last = 'failed'
+  }
   if (event.type === 'turn.completed') {
     projection.last = event.status === 'failed' ? 'failed' : 'idle'
   }
