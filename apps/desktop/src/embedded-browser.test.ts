@@ -14,7 +14,7 @@ import {
   isAgentSessionGuest,
   setAgentDrivenGuest,
 } from './embedded-browser.js'
-import { MAX_OPEN_POPUPS } from './browser-popups.js'
+import { MAX_OPEN_POPUPS, POPUP_GESTURE_MS } from './browser-popups.js'
 
 describe('embedded browser guest', () => {
   it('accepts HTTPS pages, loopback HTTP and a blank bootstrap document', () => {
@@ -139,6 +139,12 @@ describe('embedded browser guest', () => {
     expect(download(7)).not.toHaveBeenCalled()
 
     const openWindow = guest.setWindowOpenHandler.mock.calls[0]![0]
+    // A link to a new tab, clicked: it loads in the guest.
+    const input = guest.on.mock.calls.find(([name]) => name === 'input-event')![1] as (
+      event: unknown,
+      input: { type: string },
+    ) => void
+    input({}, { type: 'mouseDown' })
     expect(openWindow({ url: 'https://example.com/next' })).toEqual({ action: 'deny' })
     await vi.waitFor(() => expect(guest.loadURL).toHaveBeenCalledWith('https://example.com/next'))
     expect(openWindow({ url: 'file:///etc/passwd' })).toEqual({ action: 'deny' })
@@ -573,12 +579,13 @@ describe('embedded browser guest', () => {
         referrer: { url: 'https://opener.test/page', policy: 'strict-origin-when-cross-origin' },
       })
 
-    // No input: the page's own script opens nothing new; it loads in the page as before.
+    // No input: the page's own script opens nothing, not even in the page itself.
     expect(popup()).toEqual({ action: 'deny' })
-    expect(guest.loadURL).toHaveBeenLastCalledWith('https://id.test/signin')
     // A mouse move is no input.
     input('mouseMove')
     expect(popup()).toEqual({ action: 'deny' })
+    expect(guest.loadURL).not.toHaveBeenCalled()
+    expect(popups.options).not.toHaveBeenCalled()
     // A click: one pop-up window, not two.
     input('mouseDown')
     const allowed = popup()
@@ -594,6 +601,7 @@ describe('embedded browser guest', () => {
       'width=500,height=600',
     )
     expect(popup()).toEqual({ action: 'deny' })
+    expect(guest.loadURL).not.toHaveBeenCalled()
     // Only http and https (loopback http): a non-web pop-up is refused outright, even after a click.
     input('mouseDown')
     const loads = guest.loadURL.mock.calls.length
@@ -601,10 +609,11 @@ describe('embedded browser guest', () => {
     expect(popup('javascript:alert(1)')).toEqual({ action: 'deny' })
     expect(popup('http://192.168.1.1/')).toEqual({ action: 'deny' })
     expect(guest.loadURL.mock.calls.length).toBe(loads)
-    // A link to a new tab keeps loading in the page.
+    // A link to a new tab, clicked, keeps loading in the page.
     expect(open({ url: 'https://a.test/', disposition: 'foreground-tab', features: '' })).toEqual({
       action: 'deny',
     })
+    expect(guest.loadURL).toHaveBeenLastCalledWith('https://a.test/')
     expect(popups.options).toHaveBeenCalledOnce()
 
     // Electron hands over the page it made, with the page's features merged in: the window is
@@ -871,6 +880,111 @@ describe('embedded browser guest', () => {
       expect(popups.options).not.toHaveBeenCalled()
     })
 
+    it('without an input a page opens nothing: no window, and nothing replaces the page', () => {
+      const { guest, popup, popups } = setup()
+      const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+      const post = { data: [], contentType: 'application/x-www-form-urlencoded' }
+      // A pop-up, a plain window.open or a script's click on a target=_blank link, a link to a
+      // background tab, a form posted to a new tab, a pop-up without its opener.
+      expect(popup()).toEqual({ action: 'deny' })
+      for (const disposition of ['foreground-tab', 'background-tab', 'new-window', 'other'])
+        expect(open({ url: 'https://ad.test/', disposition, features: '' })).toEqual({
+          action: 'deny',
+        })
+      expect(
+        open({ url: 'https://ad.test/', disposition: 'foreground-tab', postBody: post }),
+      ).toEqual({ action: 'deny' })
+      expect(popup({ features: 'popup,noopener' })).toEqual({ action: 'deny' })
+      expect(guest.loadURL).not.toHaveBeenCalled()
+      expect(popups.options).not.toHaveBeenCalled()
+    })
+
+    it('right after an input a link to a new tab or a middle-click loads in the page', () => {
+      const { guest, input } = setup()
+      const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+      input({ type: 'mouseDown' })
+      expect(open({ url: 'https://a.test/', disposition: 'foreground-tab', features: '' })).toEqual(
+        {
+          action: 'deny',
+        },
+      )
+      expect(guest.loadURL).toHaveBeenLastCalledWith('https://a.test/')
+      // A page load does not use the input up, as it never did.
+      expect(open({ url: 'https://b.test/', disposition: 'background-tab', features: '' })).toEqual(
+        {
+          action: 'deny',
+        },
+      )
+      expect(guest.loadURL).toHaveBeenLastCalledWith('https://b.test/')
+    })
+
+    it('an input older than the pop-up time opens nothing', () => {
+      const { guest, popup, input } = setup()
+      const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+      const now = vi.spyOn(Date, 'now')
+      try {
+        now.mockReturnValue(10_000)
+        input({ type: 'mouseDown' })
+        now.mockReturnValue(10_000 + POPUP_GESTURE_MS + 1)
+        expect(popup()).toEqual({ action: 'deny' })
+        expect(
+          open({ url: 'https://a.test/', disposition: 'foreground-tab', features: '' }),
+        ).toEqual({ action: 'deny' })
+        expect(guest.loadURL).not.toHaveBeenCalled()
+      } finally {
+        now.mockRestore()
+      }
+    })
+
+    it('the input a pop-up window used opens nothing else, in a window or in the page', () => {
+      const { guest, popup, input } = setup()
+      const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+      input({ type: 'mouseDown' })
+      expect(popup()).toMatchObject({ action: 'allow' })
+      expect(open({ url: 'https://a.test/', disposition: 'foreground-tab', features: '' })).toEqual(
+        {
+          action: 'deny',
+        },
+      )
+      expect(popup()).toEqual({ action: 'deny' })
+      expect(guest.loadURL).not.toHaveBeenCalled()
+    })
+
+    it('a pop-up’s own page opens a pop-up after a click on it, and nothing without one', () => {
+      const { createWindow, popups } = setup()
+      createWindow()
+      const child = popups.create.mock.calls.at(-1)![1] as ReturnType<typeof contentsMock>
+      const openFromPopup = (fields: Record<string, unknown> = {}) =>
+        child.setWindowOpenHandler.mock.calls[0]![0]({
+          url: 'https://id.test/step2',
+          disposition: 'new-window',
+          features: '',
+          referrer: { url: 'https://opener.test/page', policy: 'strict-origin-when-cross-origin' },
+          ...fields,
+        })
+      expect(openFromPopup()).toEqual({ action: 'deny' })
+      expect(openFromPopup({ disposition: 'foreground-tab' })).toEqual({ action: 'deny' })
+      expect(child.loadURL).not.toHaveBeenCalled()
+      child.listeners.get('input-event')!({}, { type: 'mouseDown' })
+      expect(openFromPopup()).toMatchObject({ action: 'allow' })
+    })
+
+    it('a page in the agent’s session keeps loading what it opens in its own tab', () => {
+      const { mount, agentSession, popup, popups } = setup()
+      const agentTab = mount(agentSession)
+      const open = agentTab.setWindowOpenHandler.mock.calls[0]![0]
+      // The agent's clicks are script clicks: no input event ever comes.
+      expect(popup({}, agentTab)).toEqual({ action: 'deny' })
+      expect(agentTab.loadURL).toHaveBeenLastCalledWith('https://id.test/signin')
+      expect(open({ url: 'https://a.test/', disposition: 'foreground-tab', features: '' })).toEqual(
+        {
+          action: 'deny',
+        },
+      )
+      expect(agentTab.loadURL).toHaveBeenLastCalledWith('https://a.test/')
+      expect(popups.options).not.toHaveBeenCalled()
+    })
+
     it('lists a pop-up’s download in the app window, and never saves one unseen', () => {
       const { userSession, download, appWindow } = setup()
       const willDownload = userSession.on.mock.calls.find(([name]) => name === 'will-download')![1]
@@ -939,6 +1053,12 @@ describe('embedded browser guest', () => {
     }
     owner.listener('did-attach-webview')({}, guest)
     const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+    // The form's submit button, clicked.
+    const input = guest.on.mock.calls.find(([name]) => name === 'input-event')![1] as (
+      event: unknown,
+      input: { type: string },
+    ) => void
+    input({}, { type: 'mouseDown' })
     const data = [{ type: 'rawData', bytes: Buffer.from('name=value') }]
     const referrer = { url: 'https://example.com/form', policy: 'strict-origin-when-cross-origin' }
     expect(

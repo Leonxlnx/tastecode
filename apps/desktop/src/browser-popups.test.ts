@@ -41,6 +41,24 @@ describe('a page pop-up', () => {
     expect(gate.take(19_000)).toBe(false)
   })
 
+  it('says whether an input is still there to act on, without using it up', () => {
+    const gate = new PopupGate()
+    expect(gate.recent(0)).toBe(false)
+    gate.noteInput({ type: 'mouseDown' }, 1_000)
+    expect(gate.recent(1_200)).toBe(true)
+    expect(gate.recent(1_300)).toBe(true)
+    expect(gate.take(1_300)).toBe(true)
+    // Used by a pop-up: nothing else is opened for that input.
+    expect(gate.recent(1_400)).toBe(false)
+    gate.noteInput({ type: 'mouseDown' }, 5_000)
+    expect(gate.recent(5_000 + POPUP_GESTURE_MS)).toBe(true)
+    expect(gate.recent(5_000 + POPUP_GESTURE_MS + 1)).toBe(false)
+    expect(gate.recent(4_999)).toBe(false)
+    gate.noteInput({ type: 'mouseDown' }, 9_000)
+    gate.reset()
+    expect(gate.recent(9_001)).toBe(false)
+  })
+
   it('keeps the time after an input short', () => {
     // A pop-up opened from the click handler itself arrives within milliseconds.
     expect(POPUP_GESTURE_MS).toBeLessThanOrEqual(1_000)

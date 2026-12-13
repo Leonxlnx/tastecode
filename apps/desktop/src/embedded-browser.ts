@@ -202,7 +202,9 @@ export function configureEmbeddedBrowser(
  * agent, the navigation rules, and what it may open. A pop-up (window.open asking for a window,
  * right after a real input on the page, http or https only) opens as a child window through
  * `services.popups` in the opener's session and gets these same guards; anything else a page opens
- * loads in the page itself.
+ * right after an input on it (a link's target=_blank, a middle-click) loads in the page itself.
+ * Without an input (a page's timer or script on its own) a page in the user's session opens
+ * nothing at all, as before pop-up windows: window.open gets null and the page stays.
  */
 export function guardBrowserContents(
   contents: WebContents,
@@ -259,18 +261,22 @@ export function guardBrowserContents(
   contents.setWindowOpenHandler(({ url, postBody, referrer, disposition, features }) => {
     if (!isBrowserGuestUrl(url)) return { action: 'deny' }
     const popups = services.popups
+    const kind = browserSessionKind(contents.session)
+    const now = Date.now()
     if (
       popups &&
       isPopupRequest(disposition) &&
       !postBody &&
       // Only a page in the user's session: an agent's page opens no window it could drive.
-      browserSessionKind(contents.session) === 'user' &&
+      kind === 'user' &&
       // A window that keeps its opener (one without may be made outside its session).
       !isDetachedPopupRequest(features) &&
       // Asked by the main frame's document, not by a frame of another site on the page.
-      isFromMainFrame(referrer?.url, contents.mainFrame?.origin) &&
-      gate.take(Date.now())
+      isFromMainFrame(referrer?.url, contents.mainFrame?.origin)
     ) {
+      // Without a click or key press of its own it opens nothing: no window, and it does not
+      // replace the page either.
+      if (!gate.take(now)) return { action: 'deny' }
       // Enough of this page's pop-ups are open: this one opens nothing.
       if (openPopups >= MAX_OPEN_POPUPS) return { action: 'deny' }
       const options = popups.options(contents, url, features)
@@ -288,6 +294,11 @@ export function guardBrowserContents(
               (made as { webContents?: WebContents }).webContents,
             ) as WebContents,
         }
+    } else if (kind !== 'agent' && !gate.recent(now)) {
+      // Anything else loads in the page only right after an input on it; a page's script on its
+      // own opens nothing. An agent's tab keeps loading what it asks for: the agent's clicks are
+      // script clicks, never input events.
+      return { action: 'deny' }
     }
     const navigation = postBody
       ? contents.loadURL(url, {

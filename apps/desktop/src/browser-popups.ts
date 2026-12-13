@@ -6,7 +6,7 @@ import type { BrowserWindowConstructorOptions, Rectangle } from 'electron'
  * app, in the opener's session with the opener relationship intact (window.opener, postMessage,
  * window.close), sandboxed, without Node and without a preload. Only after a real input on the
  * opener: one pop-up per input, within the time Chromium keeps a user activation. Everything
- * else a page opens loads in its own tab, as before.
+ * else a page opens right after an input loads in its own tab; without one it opens nothing.
  */
 
 /**
@@ -70,9 +70,13 @@ export class PopupGate {
   reset(): void {
     this.#input = undefined
   }
-  take(now: number): boolean {
+  /** An input the page may still act on: within POPUP_GESTURE_MS, and not used by a pop-up. */
+  recent(now: number): boolean {
     const input = this.#input
-    if (input === undefined || now - input > POPUP_GESTURE_MS || now < input) return false
+    return input !== undefined && now - input <= POPUP_GESTURE_MS && now >= input
+  }
+  take(now: number): boolean {
+    if (!this.recent(now)) return false
     this.#input = undefined
     return true
   }
