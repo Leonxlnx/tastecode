@@ -733,3 +733,75 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     })
   })
 })
+
+describe('an action under way and input that reaches the chat', { timeout: 30_000 }, () => {
+  /** The typing under way: its signal, and how to let it finish. */
+  type Typing = { signal?: AbortSignal; finish?: () => void }
+
+  /** A driver whose typing runs until it is told to end, or until `finish`. */
+  function typingDriver() {
+    const driver = fakeDriver()
+    const typing: Typing = {}
+    driver.type = vi.fn(
+      (_text: string, signal: AbortSignal) =>
+        new Promise<void>((resolve, reject) => {
+          typing.signal = signal
+          typing.finish = resolve
+          signal.addEventListener('abort', () => reject(new Error('cancelled')))
+        }),
+    )
+    return { driver, typing }
+  }
+
+  async function typingUnderAlways(h: ReturnType<typeof harness>) {
+    h.orchestrator.setComputerUseEnabled(true)
+    const running = await runningChat(h)
+    const shot = tool(running.options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    h.orchestrator.respondToApproval(
+      running.chat.id,
+      asks(h.events)[0]!.id,
+      'approve-session',
+      'desktop',
+    )
+    await shot
+    return running
+  }
+
+  it("a phone's prompt ends the typing under way; the next action asks again", async () => {
+    const { driver, typing } = typingDriver()
+    const h = harness({ driver })
+    const { chat, options } = await typingUnderAlways(h)
+    const typed = tool(options, 'computer_type', { text: 'a long text' })
+    await until(() => typing.signal !== undefined)
+    // What server.ts does first for a phone's request that names the chat.
+    h.orchestrator.withdrawComputerUse(chat.id)
+    await h.orchestrator.submitTurn(chat.id, 'from the phone', [], {}, undefined, 'phone')
+    const answer = await typed
+    expect(answer.isError).toBe(true)
+    expect(answer.content[0]!.text).toMatch(/New input reached this chat from outside/)
+    expect(typing.signal!.aborted).toBe(true)
+    expect(driver.close).toHaveBeenCalled()
+
+    const key = tool(options, 'computer_key', { keys: 'Enter' })
+    await until(() => asks(h.events).length === 2)
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'deny', 'desktop')
+    expect((await key).isError).toBe(true)
+    expect(driver.key).not.toHaveBeenCalled()
+  })
+
+  it("the computer's own prompt leaves the typing under way running", async () => {
+    const { driver, typing } = typingDriver()
+    const h = harness({ driver })
+    const { chat, options } = await typingUnderAlways(h)
+    const typed = tool(options, 'computer_type', { text: 'a long text' })
+    await until(() => typing.signal !== undefined)
+    await h.orchestrator.submitTurn(chat.id, 'from the window', [], {}, undefined, 'desktop')
+    expect(typing.signal!.aborted).toBe(false)
+    expect(driver.close).not.toHaveBeenCalled()
+    typing.finish!()
+    const answer = await typed
+    expect(answer.isError).toBeUndefined()
+    expect(answer.content[0]!.text).toBe('Typed 11 characters.')
+  })
+})

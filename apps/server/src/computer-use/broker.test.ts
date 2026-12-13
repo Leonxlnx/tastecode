@@ -2,6 +2,7 @@ import type { ComputerUseStatus, DomainEvent } from '@harness/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentToolError } from '../agent-tools-mcp.js'
 import {
+  COMPUTER_ACTION_WITHDRAWN,
   COMPUTER_ALLOW_ON_DESKTOP_ONLY,
   COMPUTER_APPROVAL_PREFIX,
   COMPUTER_INDICATOR_REFUSED,
@@ -367,6 +368,86 @@ describe('computer use broker', () => {
       expect(broker.answer('chat-a', asks()[1]!.id, 'approve', 'desktop')).toBe(true)
       await typed
       expect(calls.at(-1)).toEqual(['type', 'hi'])
+    })
+
+    it('ends an action already under way when a phone writes to the chat', async () => {
+      const slow = fakeDriver({
+        type: vi.fn(
+          (_text: string, signal: AbortSignal) =>
+            new Promise<void>((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(new ComputerDriverError('cancelled')))
+            }),
+        ),
+      })
+      const { broker, signal, answerNext, asks } = setup({ driver: slow.driver })
+      answerNext('approve-session')
+      await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'long' }, signal)
+      await vi.waitFor(() => expect(slow.driver.type).toHaveBeenCalled())
+      broker.withdraw('chat-a')
+      // The agent is told what happened, not that the user stopped it.
+      await expect(typing).rejects.toThrow(COMPUTER_ACTION_WITHDRAWN)
+      // The helper is ended, which is what stops typing already handed to the system.
+      expect(slow.driver.close).toHaveBeenCalled()
+      // The next action asks again, at the computer.
+      const again = broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal)
+      await vi.waitFor(() => expect(asks()).toHaveLength(2))
+      broker.answer('chat-a', asks()[1]!.id, 'approve', 'desktop')
+      await expect(again).resolves.toBeDefined()
+    })
+
+    it('sends nothing for an action that waited on the pill when a phone wrote to the chat', async () => {
+      const notices: IndicatorNotice[] = []
+      const silent = new DesktopIndicator((notice) => notices.push(notice), 5_000)
+      const { broker, signal, answerNext, calls, driver } = setup({ indicator: silent })
+      answerNext('approve-session')
+      const clicking = broker.run(
+        { threadId: 'chat-a' },
+        { action: 'click', x: 1, y: 1, button: 'left', clicks: 1 },
+        signal,
+      )
+      await vi.waitFor(() => expect(notices).toHaveLength(1))
+      broker.withdraw('chat-a')
+      // The pill comes up after the phone's input: it must not let the old action through.
+      silent.confirm(1, true)
+      await expect(clicking).rejects.toThrow(COMPUTER_ACTION_WITHDRAWN)
+      expect(calls).toEqual([])
+      expect(driver.screen).not.toHaveBeenCalled()
+    })
+
+    it('sends nothing for an action whose turn changed while it waited on the pill', async () => {
+      const notices: IndicatorNotice[] = []
+      const silent = new DesktopIndicator((notice) => notices.push(notice), 5_000)
+      const { broker, signal, answerNext, calls, driver, turns } = setup({ indicator: silent })
+      answerNext('approve-session')
+      const clicking = broker.run(
+        { threadId: 'chat-a' },
+        { action: 'click', x: 1, y: 1, button: 'left', clicks: 1 },
+        signal,
+      )
+      await vi.waitFor(() => expect(notices).toHaveLength(1))
+      // A new turn runs before the old one's end reached the broker: nothing aborted the action.
+      turns.set('chat-a', 'turn-2')
+      silent.confirm(1, true)
+      await expect(clicking).rejects.toThrow(/The turn ended/)
+      expect(calls).toEqual([])
+      expect(driver.screen).not.toHaveBeenCalled()
+    })
+
+    it("another chat's input from elsewhere leaves this chat's action alone", async () => {
+      let finish!: () => void
+      const slow = fakeDriver({
+        type: vi.fn(() => new Promise<void>((resolve) => (finish = resolve))),
+      })
+      const { broker, signal, answerNext } = setup({ driver: slow.driver })
+      answerNext('approve-session')
+      await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'long' }, signal)
+      await vi.waitFor(() => expect(slow.driver.type).toHaveBeenCalled())
+      broker.withdraw('chat-b')
+      expect(slow.driver.close).not.toHaveBeenCalled()
+      finish()
+      await expect(typing).resolves.toEqual({ text: 'Typed 4 characters.' })
     })
   })
 
