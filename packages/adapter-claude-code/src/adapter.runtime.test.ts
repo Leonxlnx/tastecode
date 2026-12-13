@@ -11,6 +11,7 @@ import { discoverClaudeProject } from './discovery.js'
 import { claudeLimitSource } from './limits.js'
 import type { ClaudeSpawn } from './sdk-runtime.js'
 import { reduce, emptyThread } from '../../../apps/ui/src/engine/lib/thread-store.js'
+import { ChatMirror } from '../../../apps/ui/src/engine/chat/mirror.js'
 
 const FAKE_CLI = fileURLToPath(new URL('./fixtures/fake-claude-cli.mjs', import.meta.url))
 
@@ -197,6 +198,17 @@ describe('Claude runtimes', () => {
         expect(
           afterError.items.some((item) => item.type === 'message' && item.role === 'assistant'),
         ).toBe(false)
+        // The chat view says it once: on the failed turn's line, with no note above it.
+        const chat = new ChatMirror({
+          cwd: process.cwd(),
+          setup: { agent: 'claude-code', model: '', effort: '', mode: 'ask' },
+        })
+        for (const event of events) chat.apply(event)
+        const rows = chat.history().items
+        expect(rows.filter((row) => row.kind === 'notice' || row.kind === 'text')).toEqual([])
+        expect(rows.filter((row) => row.kind === 'turn')).toEqual([
+          expect.objectContaining({ state: 'failed', error: SENTENCES[status] }),
+        ])
 
         const next = await adapter.sendTurn(thread.id, 'Say hello')
         expect(await completed(next)).toBe('completed')
