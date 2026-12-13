@@ -106,6 +106,13 @@ function harness({
         session,
       }
     },
+    // A chat whose process went away comes back on a fresh one.
+    async resume(threadId, workspacePath, options) {
+      started.push(options)
+      const session = new FakeSession()
+      sessions.push(session)
+      return { thread: { id: threadId, provider, workspacePath, createdAt: Date.now() }, session }
+    },
     async listModels() {
       return []
     },
@@ -822,6 +829,52 @@ describe('a provider that ends without ending its turn', { timeout: 30_000 }, ()
       event: { type: 'approval.resolved', id: ask.id },
     })
     expect(h.driver.screenshot).not.toHaveBeenCalled()
+  })
+
+  it('gives the computer back when the chat stops with its project', async () => {
+    const h = harness()
+    const { chat } = await controllingChat(h)
+    await h.orchestrator.stopThread(chat.id)
+    expect(h.orchestrator.computerUseStatus().controlling).toEqual([])
+  })
+
+  it('keeps "Always this session" after the process went away, as before', async () => {
+    const h = harness()
+    const { chat, session } = await controllingChat(h)
+    session.disconnect()
+    await until(() => h.orchestrator.computerUseStatus().controlling.length === 0)
+    await h.orchestrator.submitTurn(chat.id, 'again', [], {}, undefined, 'desktop')
+    await until(() => h.sessions.length === 2 && h.sessions[1]!.sent.length === 1)
+    h.sessions[1]!.emit({
+      type: 'turn.started',
+      turn: { id: 'turn-1', threadId: chat.id, status: 'running', createdAt: Date.now() },
+    })
+    expect((await tool(h.started.at(-1)!, 'computer_screenshot')).isError).toBeUndefined()
+    expect(asks(h.events)).toHaveLength(1)
+  })
+
+  it('finishes the cleanup when ending computer use throws', async () => {
+    let failNext = false
+    const h = harness({
+      indicator: {
+        set: () => {
+          if (!failNext) return
+          failNext = false
+          throw new Error('the pill could not be updated')
+        },
+        shown: async () => true,
+        refused: () => false,
+      },
+    })
+    const { chat, session } = await controllingChat(h)
+    const queued = await h.orchestrator.submitTurn(chat.id, 'next', [], {}, undefined, 'desktop')
+    expect(queued.queued).toBe(true)
+    failNext = true
+    expect(() => session.disconnect()).not.toThrow()
+    expect(failNext).toBe(false)
+    // The rest of the cleanup ran: the queued prompt starts on a fresh process.
+    await until(() => h.sessions.length === 2 && h.sessions[1]!.sent.length === 1)
+    expect(h.sessions[1]!.sent).toEqual(['next'])
   })
 })
 
