@@ -85,6 +85,8 @@ type Turn = {
   files: ChatFile[]
   diff?: string
   error?: string
+  /** The note its last error was shown as, until the turn ends. */
+  errorRow?: string
   /** It only planned (the server says so on its start), and how. */
   plan?: PlanMode
   /** Its plan came as an item of its own. */
@@ -404,7 +406,10 @@ export class ChatMirror {
     if (item.type === 'message' || item.type === 'plan') return this.wrote(item, was)
     if (item.type === 'reasoning') return this.thought(item, was)
     if (item.type === 'error') {
-      if (this.turn) this.turn.error = item.text ?? ''
+      if (this.turn) {
+        this.turn.error = item.text ?? ''
+        this.turn.errorRow = item.id
+      }
       this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
       return this.put({ id: item.id, kind: 'notice', text: item.text ?? '', tone: 'warn' })
     }
@@ -565,6 +570,13 @@ export class ChatMirror {
     const files = turn.diff ? this.shownFiles(filesOf(turn.diff)) : written
     const tokens = this.info.tokens.out - turn.out
     const why = error ?? turn.error
+    // The error a turn ends on is said once, on the turn's line with its Try again, not also
+    // as the note it first came as. A log being replayed reaches the window whole anyway.
+    if (state === 'failed' && why && turn.errorRow) {
+      const note = this.rowAt(turn.errorRow)
+      if (note?.kind === 'notice' && note.text === why && this.drop(turn.errorRow) && !this.quiet)
+        this.resetOwed = true
+    }
     this.put({
       id: rowId,
       kind: 'turn',
@@ -613,9 +625,12 @@ export class ChatMirror {
     if (row?.kind === 'turn') this.put({ ...row, cut: true })
   }
 
-  /** The chat failed: it says so, what was open is closed, and the turn ends on it. */
+  /** The chat failed: it says so, what was open is closed, and the turn ends on it. A turn
+      under way says it on its own line (endTurn); with none, a note does. */
   private failed(message: string): void {
-    this.put({ id: `error:${++this.errors}`, kind: 'notice', text: message, tone: 'warn' })
+    const underWay = this.turn !== undefined && !this.at.has(`turn:${this.turn.id}`)
+    if (!underWay)
+      this.put({ id: `error:${++this.errors}`, kind: 'notice', text: message, tone: 'warn' })
     for (const [id, question] of this.questions) {
       const item = question.row ? this.rowAt(question.row) : undefined
       if (item?.kind === 'question' && item.state === 'open')
