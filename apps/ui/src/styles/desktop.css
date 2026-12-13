@@ -3824,9 +3824,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* A status longer than its row has room for (a CLI's error sentence in a narrow window) gives
    way first: it's cut with an ellipsis, its whole text in the tooltip, so the name, the button
-   and the chevron stay inside the card. A status that fits is laid out as before. */
+   and the chevron stay inside the card. Its shrink weight takes nearly all of the shortfall
+   before the name gives way. A status that fits is laid out as before. */
 .yl-set__state:has(> .yl-set__state-text) {
-  flex: 0 10 auto;
+  flex: 0 1000 auto;
   min-width: 0;
 }
 
