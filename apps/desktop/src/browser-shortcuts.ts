@@ -106,6 +106,58 @@ type BrowserEmbedder = {
   send(channel: 'harness:browserShortcut', message: BrowserShortcutMessage): void
 }
 
+/** The Browser keys a pop-up window acts on itself; it has no address field, find bar or zoom
+    level of its own, so those keys stay its page's, as before. */
+const POPUP_ACTIONS: ReadonlySet<BrowserShortcutAction> = new Set([
+  'back',
+  'forward',
+  'reload',
+  'hardReload',
+  'close',
+])
+
+type PopupPage = {
+  on(
+    event: 'before-input-event',
+    listener: (event: { preventDefault(): void }, input: BrowserShortcutInput) => void,
+  ): unknown
+  reload(): void
+  reloadIgnoringCache(): void
+  readonly navigationHistory: {
+    canGoBack(): boolean
+    canGoForward(): boolean
+    goBack(): void
+    goForward(): void
+  }
+}
+
+/**
+ * The Browser keys pressed in a pop-up window's page (it has no menu on Windows, and is no
+ * <webview> a window could be told about): they act on that pop-up only. Close ends the pop-up
+ * through `close` (never the app window), reload, back and forward work on its own page.
+ * Nothing is sent to the app window.
+ */
+export function handlePopupShortcuts(
+  page: PopupPage,
+  window: { isDestroyed(): boolean },
+  close: () => void,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  page.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return
+    const action = browserShortcut(input, platform)
+    if (!action || !POPUP_ACTIONS.has(action)) return
+    event.preventDefault()
+    if (input.isAutoRepeat || window.isDestroyed()) return
+    const history = page.navigationHistory
+    if (action === 'close') close()
+    else if (action === 'reload') page.reload()
+    else if (action === 'hardReload') page.reloadIgnoringCache()
+    else if (action === 'back' && history.canGoBack()) history.goBack()
+    else if (action === 'forward' && history.canGoForward()) history.goForward()
+  })
+}
+
 /** Route the Browser keys pressed inside a guest page to the window that shows it. */
 export function forwardBrowserShortcuts(
   guest: BrowserGuest,
