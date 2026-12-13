@@ -1,4 +1,5 @@
 import type { Item } from '@harness/contracts'
+import { readableApiError } from './api-error.js'
 import { splitAttachedFilePaths } from './attached-files.js'
 import { toolUseItemFields } from './events.js'
 
@@ -194,7 +195,9 @@ export function historyItems(
             ...itemBase,
             type: row.isApiErrorMessage ? 'error' : 'message',
             role: 'assistant',
-            text: string(block.text) ?? '',
+            text: row.isApiErrorMessage
+              ? readableApiError(string(block.text) ?? '')
+              : (string(block.text) ?? ''),
           },
         ]
       }

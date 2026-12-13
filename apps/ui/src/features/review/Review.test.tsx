@@ -20,6 +20,8 @@ const PATCH = [
   '+  return total',
   ' }',
 ].join('\n')
+/** What the host answers for the file's diff; a test can swap it. */
+const diff = { patch: PATCH }
 
 /** The chat on the card, and those who follow it (the store's subscription). */
 const chat = { current: 'c1' as string | null, followers: new Set<() => void>() }
@@ -34,7 +36,7 @@ const SETUP = { agent: 'codex', model: '', effort: 'medium', mode: 'ask' }
 vi.mock('../../host', () => ({
   host: { engine: false, available: true },
   readChanges: async () => CHANGES,
-  readPatch: async () => ({ patch: PATCH }),
+  readPatch: async () => ({ patch: diff.patch }),
   request: async () => ({}),
 }))
 vi.mock('../../chat/store', async () => {
@@ -115,6 +117,7 @@ beforeEach(() => {
   // As when another window clears the storage: the review store reads it again.
   window.dispatchEvent(new StorageEvent('storage', { key: null }))
   sent.length = 0
+  diff.patch = PATCH
   chat.current = 'c1'
   place = document.createElement('div')
   document.body.append(place)
@@ -292,5 +295,25 @@ describe('comments on lines in Changes', () => {
     // No chat: Changes shows no folder, so there's no diff; the pane's own words say so.
     expect($('.f-review-n')).toBeNull()
     expect($('.f-review-bar')).toBeNull()
+  })
+})
+
+describe('the diff in Changes', () => {
+  it('the newline that ends a patch is not a line of the file', async () => {
+    // As git gives it: every line, the last one too, ends with a newline.
+    diff.patch = `${PATCH}\n`
+    await draw()
+    await unfold()
+    expect($$('.yl-diff__line')).toHaveLength(7)
+    expect($$('.f-review-n').map((one) => one.textContent)).toEqual(['1', '2', '3', '3', '4', '5'])
+    expect(button('Comment on line 6')).toBeUndefined()
+  })
+
+  it('an empty unchanged line written without its space is still a line', async () => {
+    // git with diff.suppressBlankEmpty writes an empty unchanged line as nothing at all.
+    diff.patch = ['@@ -1,3 +1,3 @@', ' first', '', '-old', '+new', ''].join('\n')
+    await draw()
+    await unfold()
+    expect($$('.f-review-n').map((one) => one.textContent)).toEqual(['1', '2', '3', '3'])
   })
 })

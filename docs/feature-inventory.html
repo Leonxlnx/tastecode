@@ -601,7 +601,8 @@
                   answered or not, ends the turn as stopped together with the CLI process, and the
                   next send resumes the session in a new one; a turn that ends on an API error (such
                   as 400, 429 or 529) shows that error as the chat's error, live as after a restart,
-                  instead of as Claude's reply, and a sub-agent that failed on one reports it as its
+                  instead of as Claude's reply, as a sentence rather than the API's JSON (the raw
+                  text goes to the log), and a sub-agent that failed on one reports it as its
                   reason</span
                 ></span
               ></label
@@ -1338,7 +1339,7 @@
                 bar above the composer; contextual dialogs retain their local feedback
                 <span
                   class="ui ui-part"
-                  title="Errors show as notices in the chat; after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
+                  title="Errors show as notices in the chat; the error a turn ended on shows once, on the failed turn&#8217;s line with Try again; after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
                   >new UI: partial, gap 11</span
                 ></span
               ></label
@@ -5152,9 +5153,10 @@
                   interface; Settings › Browser adds unpacked Chrome extensions (copied into the
                   data folder, loaded into the Browser's session only), turns them on and off and
                   removes them, forgets a site's permissions, and clears browsing data (the agent's
-                  session too). Extensions get what Electron supports: content scripts, background
-                  scripts, runtime messaging, storage, scripting, parts of tabs; no toolbar buttons
-                  or pop-ups, context menus, declarativeNetRequest, Web Store or .crx</span
+                  session too, and every remembered site permission, so sites ask again). Extensions
+                  get what Electron supports: content scripts, background scripts, runtime
+                  messaging, storage, scripting, parts of tabs; no toolbar buttons or pop-ups,
+                  context menus, declarativeNetRequest, Web Store or .crx</span
                 ></span
               ></label
             >
