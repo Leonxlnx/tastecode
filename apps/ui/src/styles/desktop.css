@@ -1484,6 +1484,20 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
+/* Narrower still, the permissions show their mode's icon only (its name stays the button's
+   label for a screen reader, and the menu says it). */
+@container yl-chat (width < 400px) {
+  .yl-chat__row .yl-chat__btn--mode {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+  }
+
+  .yl-chat__row .yl-chat__btn--mode > .nd-swap {
+    display: none;
+  }
+}
+
 .yl-chat__group {
   display: flex;
   align-items: center;
