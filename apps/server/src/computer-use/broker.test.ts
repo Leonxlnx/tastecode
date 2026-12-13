@@ -602,7 +602,9 @@ describe('computer use broker', () => {
       // The same path runs for a phone's pin, rename, settings or queue edit, a second client on
       // this computer and a queued prompt whose sender is no longer known.
       expect(COMPUTER_ACTION_WITHDRAWN).not.toMatch(/outside this computer|phone|new input/i)
-      expect(COMPUTER_ACTION_WITHDRAWN).toMatch(/not confirmed to come from the user at this computer/)
+      expect(COMPUTER_ACTION_WITHDRAWN).toMatch(
+        /not confirmed to come from the user at this computer/,
+      )
       expect(COMPUTER_ACTION_WITHDRAWN).toMatch(/asks the user at this computer first/)
     })
 
