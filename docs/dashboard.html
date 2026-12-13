@@ -293,12 +293,12 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-13 dev e13e44d37 (in the night to December 13 the fixes #2866 to #2877, #2879,
-          #2880, #2882, #2884 to #2889, #2895 and #2896 merged; #2878, #2881, #2883, the chat box
-          options #2890 to #2894, #2898 and #2899 open drafts; QA round 9 met its bar in one area of
-          nine), on dev since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · launch
-          Tuesday 2026-12-15 · parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f
-          · main dd8f4264</span
+          >2026-12-13 dev 325baccfd (in the night to December 13 the fixes #2866 to #2877, #2879,
+          #2880, #2882, #2884 to #2889, #2895, #2896 and #2900 and the docs entry #2897 merged;
+          #2878, #2881, #2883, the chat box options #2890 to #2894, #2898 and #2899 open drafts; QA
+          round 9 met its bar in one area of nine), on dev since 3317d2ad6 the luneri-ui landing (PR
+          #2712, base 26f261e61) · launch Tuesday 2026-12-15 · parallel runs #2806, #2808, #2809
+          after the launch · nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -502,7 +502,7 @@
           to the agent's session, packaged macOS or Linux builds.
         </p>
         <p class="sub">
-          The night to December 13, dev e13e44d37: with Leon's go (approved items A1 to A9), merged:
+          The night to December 13, dev 325baccfd: with Leon's go (approved items A1 to A9), merged:
           the Browser tab stays usable after its page closes itself
           <a href="https://github.com/Leonxlnx/tastecode/pull/2866">#2866</a>; a page that asks for
           a window without a click opens nothing again
@@ -548,28 +548,37 @@
           <a href="https://github.com/Leonxlnx/tastecode/pull/2885">#2885</a>; a /goal ends with one
           full stop <a href="https://github.com/Leonxlnx/tastecode/pull/2887">#2887</a>; and a side
           chat with no model picked follows the agents' default
-          <a href="https://github.com/Leonxlnx/tastecode/pull/2888">#2888</a>. Every merged head had
-          a green hosted CI run on Windows and macOS. The security-sensitive changes (pop-up
-          windows, computer use) were read by independent reviewers before they landed; those
-          reviews found real problems, which were fixed first or kept the PR a draft (#2881); for
-          #2895 and #2896 the reviewer found no way for an agent to keep or gain control, and its
-          three should-fix items were done before landing. QA round 9: two testers without history
-          used a packaged, not installed copy of dev 17df1fec2 off screen (reports kept outside the
-          repository). Scores out of 10, against a bar of 9: chat list and start 7, chat box 7,
-          approvals and questions 8, Changes and pull requests 7, Browser 6, computer use 9,
-          Settings 8, tray and quit 8, speed 8. The bar was met in one area only, computer use.
-          Confirmed fixed since round 8: the dead Browser tab (#2866), an early Enter (#2867), Clear
-          browsing data keeping site permissions (#2869), a restart-cut turn listed as failed
-          (#2884). One reported finding was withdrawn: "no Fix CI for a cancelled check" was the
-          test script reading too early. Hosted CI on dev e13e44d37 is green on Windows and macOS
-          (run 49094051379). A packaged build of dev e13e44d37 was made from 11:04 to 11:12 on
-          Leon's Windows laptop (<code>pnpm install --frozen-lockfile</code>, then the desktop
-          <code>dist:dir</code>
-          target: an unpacked app, no installer), kept outside the repository; it was not installed
-          and never started, its product version is still 0.5.1, its app.asar SHA-256 is
-          1F31C3A88F2032F8886469D8CC1289899C387240E91D92E50FF34310EFD655C9, and it does not contain
-          the open drafts. Open drafts after the night: #2878 (which session Enter on an agent
-          page's address loads in, Leon's decision), #2881 (stop the turn of a chat holding
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2888">#2888</a>. Last,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2900">#2900</a> fixed the quit crash
+          QA round 9 found: quitting while a Browser extension's background service worker was still
+          registering or starting ended the main process with an access violation (0xC0000005) in
+          Electron 43.4.0's shutdown and left child processes behind. A reduced flow (a chat and its
+          Browser pane, an unpacked extension with a slow worker switched on, a page load, quit)
+          crashed 8 of 8 times on the packaged build of dev 17df1fec2 and 2 of 2 on dev c1e6a6152,
+          so it is older than this night and concerns only people who added an extension to the
+          Browser. With the fix the first quit request takes every loaded extension out of the
+          Browser's session and loads none after that (nothing on disk changes): 0 crashes in 13
+          quits of a packaged copy with the fixed main bundle. Closing a chat tab is not part of the
+          cause. Reporting the fault to Electron is not done. Every merged head had a green hosted
+          CI run on Windows and macOS. The security-sensitive changes (pop-up windows, computer use)
+          were read by independent reviewers before they landed; those reviews found real problems,
+          which were fixed first or kept the PR a draft (#2881); for #2895 and #2896 the reviewer
+          found no way for an agent to keep or gain control, and its three should-fix items were
+          done before landing. QA round 9: two testers without history used a packaged, not
+          installed copy of dev 17df1fec2 off screen (reports kept outside the repository). Scores
+          out of 10, against a bar of 9: chat list and start 7, chat box 7, approvals and questions
+          8, Changes and pull requests 7, Browser 6, computer use 9, Settings 8, tray and quit 8,
+          speed 8. The bar was met in one area only, computer use. Confirmed fixed since round 8:
+          the dead Browser tab (#2866), an early Enter (#2867), Clear browsing data keeping site
+          permissions (#2869), a restart-cut turn listed as failed (#2884). One reported finding was
+          withdrawn: "no Fix CI for a cancelled check" was the test script reading too early. Hosted
+          CI on dev e13e44d37, before #2900, was green on Windows and macOS (run 49094051379). A
+          packaged build of dev 325baccfd was made after the last merge on Leon's Windows laptop
+          (<code>pnpm install --frozen-lockfile</code>, then the desktop
+          <code>dist:dir</code> target: an unpacked app, no installer), kept outside the repository;
+          it was not installed and never started, its product version is still 0.5.1, and it does
+          not contain the open drafts. Open drafts after the night: #2878 (which session Enter on an
+          agent page's address loads in, Leon's decision), #2881 (stop the turn of a chat holding
           computer-use permission; not to land as built), #2883 (line comments of a file that left
           Changes, three options), the chat box options #2890 to #2892 (S02-01) and #2893, #2894
           (S02-09), #2898 (a long agent status in Settings › Agents, look for Leon) and #2899 (the
@@ -577,7 +586,9 @@
           published; main and nightly were not touched. Not verified on this dev: a real turn with a
           real agent, a real computer-use click, a real sign-in in a pop-up, macOS beyond the hosted
           unit tests, notifications, the tray live, the controls on four Settings pages, the model
-          and effort pick, packaged Linux builds.
+          and effort pick, packaged Linux builds, the quit crash and its fix on macOS and Linux, a
+          quit that sends no before-quit (Windows shutting down), the QA tester's original flow with
+          the fix.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -1241,8 +1252,20 @@
           </div>
 
           <div class="lane l-done">
-            <header>Merged in the night to December 13 <span class="count">10</span></header>
+            <header>Merged in the night to December 13 <span class="count">11</span></header>
             <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Quitting with a Browser extension no longer crashes the app or leaves processes
+                  behind
+                  <span class="d"
+                    >#2900; the access violation QA round 9 saw, caused by an extension's worker
+                    still starting at quit; older than this night; 0 crashes in 13 quits with the
+                    fix, Windows only</span
+                  >
+                </span>
+              </li>
               <li>
                 <i class="tick">✓</i>
                 <span
@@ -1334,7 +1357,7 @@
           <div class="lane l-todo">
             <header>
               Open after the night to December 13
-              <span class="count">8</span>
+              <span class="count">7</span>
             </header>
             <ul>
               <li>
@@ -1389,19 +1412,6 @@
                   <span class="d"
                     >#2899, QA round 9 (on the chat list's lowest row Delete could not be
                     clicked)</span
-                  >
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Quit: an access violation in one QA flow, unexplained
-                  <span class="d"
-                    >QA round 9: in 2 of 3 quits of one flow the main process exited with 0xC0000005
-                    and left one or two processes behind; a separate investigation did not reproduce
-                    it in 12 further quits of that and reduced flows on the same build; cause not
-                    shown, the laptop was under heavy load from other work; open, neither fixed nor
-                    a confirmed app defect</span
                   >
                 </span>
               </li>
