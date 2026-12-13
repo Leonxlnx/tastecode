@@ -913,14 +913,19 @@ export class ChatMirror {
 
   /** Takes a row out. Events can't say that: the window gets the chat whole next. */
   removeItem(id: string): void {
+    if (this.drop(id)) this.resetOwed = true
+  }
+
+  /** Takes a row out of the mirror's own rows; whether it was there. */
+  private drop(id: string): boolean {
     const index = this.at.get(id)
-    if (index === undefined) return
+    if (index === undefined) return false
     this.items.splice(index, 1)
     this.given.delete(id)
     this.waiting.delete(id)
     this.open.delete(id)
     this.reindex()
-    this.resetOwed = true
+    return true
   }
 
   /** Moves a row to the chat's end. Events can't say that: the window gets the chat whole. */
