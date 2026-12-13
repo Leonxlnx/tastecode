@@ -768,9 +768,9 @@ describe('a provider that ends without ending its turn', { timeout: 30_000 }, ()
       'desktop',
     )
     expect((await shot).isError).toBeUndefined()
-    expect(h.orchestrator.computerUseStatus().controlling.map((entry) => entry.threadId)).toEqual(
-      [running.chat.id],
-    )
+    expect(h.orchestrator.computerUseStatus().controlling.map((entry) => entry.threadId)).toEqual([
+      running.chat.id,
+    ])
     return running
   }
 
