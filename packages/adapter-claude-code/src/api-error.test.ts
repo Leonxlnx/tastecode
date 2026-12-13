@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest'
+import { readableApiError } from './api-error.js'
+
+describe('readableApiError', () => {
+  it.each([
+    [
+      'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your rate limit."}}',
+      "Claude's rate limit was reached. Try again in a few minutes.",
+    ],
+    [
+      'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+      'Claude is overloaded right now. Try again in a few minutes.',
+    ],
+    ['API Error: 529 overloaded', 'Claude is overloaded right now. Try again in a few minutes.'],
+    [
+      'API Error: 500 {"type":"error","error":{"type":"api_error"}}',
+      "Claude's servers had a problem (error 500). Try again in a few minutes.",
+    ],
+    [
+      'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.","details":{"error_code":"claude_code_version_too_old"}}}',
+      'Claude refused the request: Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.',
+    ],
+    ['API Error: 413 Request too large', 'Claude refused the request: Request too large'],
+    [
+      'API Error: 403 {"type":"error","error":{"type":"permission_error"}}',
+      'Claude refused the request (error 403).',
+    ],
+    ['API Error: 401 {"type":"error",', 'Claude refused the request (error 401).'],
+  ])('says %s in a sentence', (raw, sentence) => {
+    expect(readableApiError(raw)).toBe(sentence)
+  })
+
+  it.each([
+    'API Error: Request was aborted.',
+    'Prompt is too long',
+    'The answer, which mentions API Error: 429 in passing.',
+    '',
+  ])('leaves other text as it came: %j', (text) => {
+    expect(readableApiError(text)).toBe(text)
+  })
+})

@@ -153,6 +153,13 @@ describe('Claude runtimes', () => {
     expect(cli.servers.map((server) => server.id)).toContain('fixture')
   }, 30_000)
 
+  const SENTENCES = {
+    '400':
+      'Claude refused the request: Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.',
+    '429': "Claude's rate limit was reached. Try again in a few minutes.",
+    '529': 'Claude is overloaded right now. Try again in a few minutes.',
+  }
+
   it.each([
     ['sdk', '400'],
     ['sdk', '429'],
@@ -182,7 +189,8 @@ describe('Claude runtimes', () => {
           event.type === 'item.completed' && event.item.turnId === failed ? [event.item] : [],
         )
         expect(failedItems.map((item) => item.type)).toEqual(['error'])
-        expect(failedItems[0]!.text).toMatch(new RegExp(`^API Error: ${status} `))
+        // A sentence, not the API's JSON (api-error.ts).
+        expect(failedItems[0]!.text).toBe(SENTENCES[status])
         // The window shows it as the chat's error, not as Claude's reply.
         const afterError = events.reduce(reduce, emptyThread)
         expect(afterError.error?.message).toBe(failedItems[0]!.text)

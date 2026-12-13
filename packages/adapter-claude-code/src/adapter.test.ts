@@ -1761,17 +1761,22 @@ describe('Claude Agent SDK session', () => {
     fake.queries[0]!.emitMessage(apiErrorResult(text))
     await tick()
 
+    // The chat gets the API's own message in a sentence, not its JSON.
+    const shown =
+      'Claude refused the request: Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.'
     expect(messageTexts(events)).toEqual([])
     expect(
       events.flatMap((event) =>
         event.type === 'item.completed' && event.item.type === 'error' ? [event.item] : [],
       ),
-    ).toEqual([expect.objectContaining({ turnId, type: 'error', status: 'completed', text })])
+    ).toEqual([
+      expect.objectContaining({ turnId, type: 'error', status: 'completed', text: shown }),
+    ])
     expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
       { type: 'turn.completed', turnId, status: 'failed' },
     ])
     // The chat shows it as its error, with the offers that come with one.
-    expect(events.reduce(reduce, emptyThread).error?.message).toBe(text)
+    expect(events.reduce(reduce, emptyThread).error?.message).toBe(shown)
     adapter.dispose()
   })
 
@@ -1789,6 +1794,7 @@ describe('Claude Agent SDK session', () => {
       const thread = await adapter.startThread('/repo')
       const turnId = await adapter.sendTurn(thread.id, 'Hello')
       const text = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+      const shown = 'Claude is overloaded right now. Try again in a few minutes.'
       if (apiError) fake.queries[0]!.emitMessage(apiErrorMessage(text, 'overloaded'))
       await tick()
       if (stopped) await adapter.interrupt()
@@ -1796,10 +1802,11 @@ describe('Claude Agent SDK session', () => {
       await tick()
 
       // The run ended on the API error, so that is the turn's one error, not the session's
-      // end after it. After a Stop the turn ends as stopped; the text stays the answer it was.
+      // end after it. After a Stop the turn ends as stopped; the text stays the answer it was,
+      // in its sentence.
       const ended = 'Claude Code session ended before the turn completed.'
-      const error = apiError && !stopped ? text : ended
-      expect(messageTexts(events)).toEqual(stopped ? [{ turnId, text }] : [])
+      const error = apiError && !stopped ? shown : ended
+      expect(messageTexts(events)).toEqual(stopped ? [{ turnId, text: shown }] : [])
       expect(events.filter((event) => event.type === 'thread.error')).toEqual([
         expect.objectContaining({ message: error }),
       ])
@@ -1819,7 +1826,7 @@ describe('Claude Agent SDK session', () => {
     ['a result that says the run succeeded', false],
     ['an answer after it', true],
   ] as const)(
-    'keeps an API error that the turn went on from as the text it came as (%s)',
+    'keeps an API error that the turn went on from as a message, in a sentence (%s)',
     async (_variant, answered) => {
       const fake = harness()
       const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
@@ -1834,7 +1841,7 @@ describe('Claude Agent SDK session', () => {
       await tick()
 
       expect(messageTexts(events)).toEqual([
-        { turnId, text },
+        { turnId, text: "Claude's servers had a problem (error 500). Try again in a few minutes." },
         ...(answered ? [{ turnId, text: 'Done' }] : []),
       ])
       expect(
@@ -1868,6 +1875,7 @@ describe('Claude Agent SDK session', () => {
         await adapter.steer(thread.id, 'B')
         const steer = (await prompts.next()).value!
         const text = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+        const shown = 'Claude is overloaded right now. Try again in a few minutes.'
         query.emitMessage(lifecycle(steer.uuid!, 'queued'))
         query.emitMessage(apiErrorMessage(text, 'overloaded'))
         query.emitMessage(apiErrorResult(text))
@@ -1888,16 +1896,18 @@ describe('Claude Agent SDK session', () => {
         expect(messageTexts(events)).toEqual(
           steerRuns
             ? [
-                { turnId, text },
+                { turnId, text: shown },
                 { turnId, text: 'Answer to B' },
               ]
             : [],
         )
-        expect(errors).toEqual(steerRuns ? [] : [text])
+        expect(errors).toEqual(steerRuns ? [] : [shown])
         expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
           { type: 'turn.completed', turnId, status: steerRuns ? 'completed' : 'failed' },
         ])
-        expect(events.reduce(reduce, emptyThread).error?.message).toBe(steerRuns ? undefined : text)
+        expect(events.reduce(reduce, emptyThread).error?.message).toBe(
+          steerRuns ? undefined : shown,
+        )
       } finally {
         await adapter.dispose()
       }
@@ -1989,14 +1999,17 @@ describe('Claude Agent SDK session', () => {
           running: state.running,
         }
       }
+      // Both in the same sentence, not the API's JSON.
+      const sentence =
+        'Claude refused the request: Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.'
       expect(shown(live)).toEqual(shown(replay))
       expect(shown(live)).toEqual({
         items: [
           { type: 'message', role: 'assistant', status: 'completed', text: 'Reading the files' },
-          { type: 'error', role: 'assistant', status: 'completed', text },
+          { type: 'error', role: 'assistant', status: 'completed', text: sentence },
         ],
         turns: ['failed'],
-        error: text,
+        error: sentence,
         running: false,
       })
     } finally {
