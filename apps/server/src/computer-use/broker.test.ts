@@ -186,6 +186,51 @@ describe('computer use broker', () => {
       expect(calls).toEqual([])
     })
 
+    it('when the desktop cannot show the pill, the chat stops controlling and the rest of the turn is refused at once', async () => {
+      const notices: IndicatorNotice[] = []
+      // The stop key is taken: the desktop answers the first notice with "cannot show", and
+      // would leave any later wait to time out.
+      let refuse = true
+      const desktop: DesktopIndicator = new DesktopIndicator((notice) => {
+        notices.push(notice)
+        if (notice.using && refuse) queueMicrotask(() => desktop.confirm(notice.seq, false))
+        if (notice.using && !refuse) queueMicrotask(() => desktop.confirm(notice.seq, true))
+      }, 5_000)
+      const { broker, signal, answerNext, calls, asks, statuses, turns } = setup({
+        indicator: desktop,
+      })
+      answerNext('approve')
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      // The chat does not keep saying it uses the computer, and the desktop is told so.
+      expect(broker.status().controlling).toEqual([])
+      expect(statuses.at(-1)?.controlling).toEqual([])
+      expect(notices.map((notice) => [notice.seq, notice.using])).toEqual([
+        [1, true],
+        [2, false],
+      ])
+      // Every later action in this turn is refused at once: no new notice, no wait, no ask.
+      refuse = false
+      const started = Date.now()
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(Date.now() - started).toBeLessThan(1_000)
+      expect(notices).toHaveLength(2)
+      expect(asks()).toHaveLength(1)
+      expect(broker.status().controlling).toEqual([])
+      expect(calls).toEqual([])
+
+      // The next turn tries the desktop again.
+      broker.turnEnded('chat-a')
+      turns.set('chat-a', 'turn-2')
+      answerNext('approve')
+      await broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'x' }, signal)
+      expect(notices.at(-1)).toEqual({ type: 'harness:computerUseIndicator', seq: 3, using: true })
+      expect(calls).toEqual([['type', 'x']])
+    })
+
     it('refuses every action where there is no indicator at all', async () => {
       const { broker, signal, answerNext, calls } = setup({ indicator: null })
       answerNext('approve')

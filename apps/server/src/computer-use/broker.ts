@@ -106,6 +106,11 @@ export class ComputerUseBroker {
   #declined = new Map<string, string>()
   #asks = new Map<string, Ask>()
   #askOf = new Map<string, Ask>()
+  /**
+   * Chat -> the turn in which the desktop said it cannot show that the computer is in use (its
+   * stop key is taken). The rest of that turn is refused at once; the next turn tries again.
+   */
+  #cannotShow = new Map<string, string>()
   /** Chat -> when its control began. */
   #controlling = new Map<string, number>()
   /** Chat -> ends that chat's action under way. */
@@ -186,6 +191,7 @@ export class ComputerUseBroker {
     if (ask) this.#settle(ask, 'deny')
     if (this.#allowed.get(threadId) !== WHOLE_CHAT) this.#allowed.delete(threadId)
     this.#declined.delete(threadId)
+    this.#cannotShow.delete(threadId)
     // A turn the user stopped must not go on typing inside the helper.
     this.#endAction(threadId)
     if (this.#controlling.delete(threadId)) this.#changed()
@@ -268,6 +274,10 @@ export class ComputerUseBroker {
     const threadId = caller.threadId
     const turnId = this.#host.turnOf(threadId)
     this.#refuseIfAnotherControls(threadId)
+    // The desktop already said it cannot show this turn's use: no pill, no stop key, no action.
+    if (this.#cannotShow.get(threadId) === turnId) {
+      throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
+    }
     await this.#permission(threadId, turnId, signal)
     const release = await this.#lock(signal)
     try {
@@ -297,7 +307,16 @@ export class ComputerUseBroker {
         if (stop.signal.aborted || !this.#controlling.has(threadId)) {
           throw new AgentToolError('The user stopped computer use. Continue without it.')
         }
-        if (!shown) throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
+        if (!shown) {
+          if (this.#indicator?.refused()) {
+            // Its answer will not change in this turn: the chat does not stay "controlling"
+            // and later actions do not wait for the desktop again.
+            this.#cannotShow.set(threadId, turnId)
+            this.#controlling.delete(threadId)
+            this.#changed()
+          }
+          throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
+        }
         return await this.#act(driver, request, combo, acting)
       } catch (error) {
         if (stop.signal.aborted) {
@@ -481,6 +500,7 @@ export class ComputerUseBroker {
     if (ask) this.#settle(ask, 'deny')
     this.#allowed.delete(threadId)
     this.#declined.delete(threadId)
+    this.#cannotShow.delete(threadId)
     this.#controlling.delete(threadId)
     this.#endAction(threadId)
   }

@@ -27,6 +27,11 @@ export interface ComputerUseIndicator {
    * when `signal` was aborted.
    */
   shown(signal: AbortSignal): Promise<boolean>
+  /**
+   * True when the desktop answered that it cannot show the current use (its stop key is taken,
+   * or the pill could not open). Not when it merely has not answered yet.
+   */
+  refused(): boolean
 }
 
 /** The indicator over the desktop process's private channel. */
@@ -36,6 +41,8 @@ export class DesktopIndicator implements ComputerUseIndicator {
   #seq = 0
   #using = false
   #confirmed = false
+  /** The desktop said it cannot show the current use: waiting longer changes nothing. */
+  #refused = false
   #waiters = new Set<(shown: boolean) => void>()
 
   constructor(send: (notice: IndicatorNotice) => void, timeoutMs = INDICATOR_CONFIRM_MS) {
@@ -48,6 +55,7 @@ export class DesktopIndicator implements ComputerUseIndicator {
     this.#using = using
     this.#seq += 1
     this.#confirmed = false
+    this.#refused = false
     // A confirmation of an earlier state no longer counts.
     if (!using) this.#settle(false)
     try {
@@ -61,11 +69,12 @@ export class DesktopIndicator implements ComputerUseIndicator {
   confirm(seq: number, shown: boolean): void {
     if (seq !== this.#seq || !this.#using) return
     this.#confirmed = shown
+    this.#refused = !shown
     this.#settle(shown)
   }
 
   shown(signal: AbortSignal): Promise<boolean> {
-    if (!this.#using || signal.aborted) return Promise.resolve(false)
+    if (!this.#using || this.#refused || signal.aborted) return Promise.resolve(false)
     if (this.#confirmed) return Promise.resolve(true)
     return new Promise((resolve) => {
       const finish = (shown: boolean) => {
@@ -79,6 +88,10 @@ export class DesktopIndicator implements ComputerUseIndicator {
       signal.addEventListener('abort', onAbort, { once: true })
       this.#waiters.add(finish)
     })
+  }
+
+  refused(): boolean {
+    return this.#using && this.#refused
   }
 
   #settle(shown: boolean): void {
