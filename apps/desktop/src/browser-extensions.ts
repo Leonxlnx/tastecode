@@ -127,6 +127,8 @@ export class BrowserExtensions {
   private readonly loaded = new Map<string, string>()
   private readonly errors = new Map<string, string>()
   private disabled: Set<string> | undefined
+  /** Set by unloadForQuit: from then on nothing is loaded into the session. */
+  private quitting = false
 
   constructor(
     private readonly root: string,
@@ -216,15 +218,31 @@ export class BrowserExtensions {
     return this.list()
   }
 
+  /**
+   * The app is quitting: takes every extension out of the session at once and loads none
+   * after this. Electron ends the main process with an access violation when it tears the
+   * session down while an extension's background service worker is still registering or
+   * starting (seen on Windows with Electron 43.4.0: exit code 0xC0000005 and child processes
+   * left behind). Taking the extension out first ends its worker while the session is still
+   * whole. Nothing on disk changes: the next start loads the same extensions again.
+   */
+  unloadForQuit(): void {
+    this.quitting = true
+    for (const folder of this.loaded.keys()) this.unload(folder)
+  }
+
   private async load(folder: string): Promise<void> {
-    if (this.loaded.has(folder)) return
+    if (this.quitting || this.loaded.has(folder)) return
     this.errors.delete(folder)
     try {
       const extension = await this.host().loadExtension(path.join(this.root, folder))
       this.loaded.set(folder, extension.id)
     } catch (cause) {
       this.errors.set(folder, message(cause))
+      return
     }
+    // A load that only finished after the quit began goes out again, for the same reason.
+    if (this.quitting) this.unload(folder)
   }
 
   private unload(folder: string): void {
