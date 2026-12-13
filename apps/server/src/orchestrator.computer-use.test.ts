@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Capabilities, ComputerUseStatus, DomainEvent, ProviderId } from '@harness/contracts'
 import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
-import { ComputerUseAllowRefusedError } from './computer-use/broker.js'
+import { COMPUTER_ACTION_WITHDRAWN, ComputerUseAllowRefusedError } from './computer-use/broker.js'
 import type { ComputerDriver } from './computer-use/driver.js'
 import {
   DesktopIndicator,
@@ -791,7 +791,7 @@ describe('an action under way and input that reaches the chat', { timeout: 30_00
     await h.orchestrator.submitTurn(chat.id, 'from the phone', [], {}, undefined, 'phone')
     const answer = await typed
     expect(answer.isError).toBe(true)
-    expect(answer.content[0]!.text).toMatch(/New input reached this chat from outside/)
+    expect(answer.content[0]!.text).toContain(COMPUTER_ACTION_WITHDRAWN)
     expect(typing.signal!.aborted).toBe(true)
     expect(driver.close).toHaveBeenCalled()
 
