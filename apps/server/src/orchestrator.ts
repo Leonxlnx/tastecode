@@ -384,6 +384,18 @@ type AccountScope = {
 const accountScopeKey = (provider: ProviderId, accountId: AccountId) =>
   `${provider}\u0000${accountId}`
 const userTurnKey = (threadId: string, turnId: string) => JSON.stringify([threadId, turnId])
+
+/** Whether two queue entries are the same prompt, as the server stored it. */
+function sameQueuedPrompt(a: QueuedTurnEntry, b: QueuedTurnEntry): boolean {
+  return (
+    a.id === b.id &&
+    a.clientSubmissionId === b.clientSubmissionId &&
+    a.createdAt === b.createdAt &&
+    a.text === b.text &&
+    a.attachments.length === b.attachments.length &&
+    a.attachments.every((attachment, index) => attachment === b.attachments[index])
+  )
+}
 /** TasteCode's own markers among a prompt's attachments: Creatify's, and Design mode's before it. */
 const isModeMarker = (attachment: string): boolean =>
   isCreatifyAttachment(attachment) || isDesignBriefAttachment(attachment)
@@ -4316,7 +4328,7 @@ export class Orchestrator {
       if (!current() || !this.#store.restoreQueuedTurn(threadId, item.id)) return
       // The empty array may have been evicted or replaced while steering.
       // Reload durable order so prompts added or moved meanwhile stay intact.
-      this.#queuedTurns.delete(threadId)
+      this.#reloadQueueEntries(threadId, [...(this.#queuedTurns.get(threadId) ?? []), item])
       this.#notifyQueue(threadId)
     }
     try {
@@ -5337,7 +5349,7 @@ export class Orchestrator {
         if (restored) {
           // An empty cached array can be evicted while the send is pending.
           // Restore from storage so newer queued prompts remain visible.
-          this.#queuedTurns.delete(threadId)
+          this.#reloadQueueEntries(threadId, [...(this.#queuedTurns.get(threadId) ?? []), next])
           this.#notifyQueue(threadId)
         }
       }
@@ -5382,6 +5394,25 @@ export class Orchestrator {
       }
     })
     return this.#retainQueueEntries(threadId, restored)
+  }
+
+  /**
+   * Reloads the chat's queue from the database, in its durable order, after a prompt went back
+   * onto it. A prompt this server itself marked as coming from this computer's window keeps the
+   * mark: `held` are the entries this process holds in memory (the cached queue and the prompt
+   * that went back), and a mark goes only to the one stored row that is the same prompt (same
+   * id, time, text and attachments). Nothing read from the database ever marks a prompt by
+   * itself, so a row only the database knows (from before a restart, or written by anything
+   * else) still takes back computer use when it starts.
+   */
+  #reloadQueueEntries(threadId: string, held: readonly QueuedTurnEntry[]): void {
+    this.#queuedTurns.delete(threadId)
+    const marked = held.filter((entry) => entry.fromDesktop)
+    if (marked.length === 0) return
+    for (const entry of this.#queueEntries(threadId)) {
+      const same = marked.filter((mark) => sameQueuedPrompt(mark, entry))
+      if (same.length === 1) entry.fromDesktop = true
+    }
   }
 
   #retainQueueEntries(threadId: string, entries: QueuedTurnEntry[]): QueuedTurnEntry[] {

@@ -37,11 +37,22 @@ class FakeSession implements AgentSession {
   emit(event: DomainEvent): void {
     for (const listener of this.#listeners) listener(event)
   }
+  /** How many of the next sends and steers fail, as a provider that refuses them would. */
+  failSends = 0
+  failSteers = 0
   async sendTurn(_threadId: string, text: string): Promise<string> {
+    if (this.failSends > 0) {
+      this.failSends -= 1
+      throw new Error('the provider refused the turn')
+    }
     this.sent.push(text)
     return `turn-${this.sent.length}`
   }
   async steer(_threadId: string, text: string): Promise<void> {
+    if (this.failSteers > 0) {
+      this.failSteers -= 1
+      throw new Error('the provider refused the steer')
+    }
     this.steered.push(text)
   }
   respondToUserInput(requestId: string): void {
@@ -638,6 +649,120 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
         expect((await tool(b.options, 'computer_click', { x: 1, y: 1 })).isError).toBeUndefined()
         expect(asks(h.events)).toHaveLength(1)
       })
+    })
+  })
+
+  describe('a prompt the computer queued keeps its mark when it goes back onto the queue', () => {
+    const started = (session: FakeSession, threadId: string, n: number) =>
+      session.emit({
+        type: 'turn.started',
+        turn: { id: `turn-${n}`, threadId, status: 'running', createdAt: Date.now() },
+      })
+    const ended = (session: FakeSession, n: number) =>
+      session.emit({ type: 'turn.completed', turnId: `turn-${n}`, status: 'completed' })
+
+    async function desktopTurnWithAlways(h: ReturnType<typeof harness>) {
+      h.orchestrator.setComputerUseEnabled(true)
+      const chat = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
+      const session = h.sessions.at(-1)!
+      const options = h.started.at(-1)!
+      await h.orchestrator.submitTurn(chat.id, 'desktop work', [], {}, undefined, 'desktop')
+      started(session, chat.id, 1)
+      const shot = tool(options, 'computer_screenshot')
+      await until(() => asks(h.events).length === 1)
+      h.orchestrator.respondToApproval(chat.id, asks(h.events)[0]!.id, 'approve-session', 'desktop')
+      expect((await shot).isError).toBeUndefined()
+      return { chat, session, options }
+    }
+
+    /** The agent clicks; returns whether the chat asked first (and says no if it did). */
+    async function clickAsks(
+      h: ReturnType<typeof harness>,
+      chatId: string,
+      options: StartOptions,
+    ): Promise<boolean> {
+      const clicked = () => (h.driver.click as ReturnType<typeof vi.fn>).mock.calls.length
+      const before = asks(h.events).length
+      const clicks = clicked()
+      const click = tool(options, 'computer_click', { x: 1, y: 1 })
+      await until(() => asks(h.events).length > before || clicked() > clicks)
+      const asked = asks(h.events).length > before
+      if (asked) {
+        h.orchestrator.respondToApproval(chatId, asks(h.events).at(-1)!.id, 'deny', 'desktop')
+      }
+      await click
+      return asked
+    }
+
+    it('after a failed start, the computer\'s own queued prompt still keeps "Always"', async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurnWithAlways(h)
+      await h.orchestrator.submitTurn(chat.id, 'queued one', [], {}, undefined, 'desktop')
+      session.failSends = 1
+      ended(session, 1)
+      // The start fails and the prompt goes back; the queue is reloaded from the database.
+      await until(() => session.failSends === 0)
+      await until(() => h.orchestrator.queue(chat.id).items.length === 1)
+      await h.orchestrator.submitTurn(chat.id, 'queued two', [], {}, undefined, 'desktop')
+      await until(() => session.sent.length === 2)
+      expect(session.sent[1]).toBe('queued one')
+      started(session, chat.id, 2)
+      expect(await clickAsks(h, chat.id, options)).toBe(false)
+      expect(h.driver.click).toHaveBeenCalledTimes(1)
+    })
+
+    it('after a failed steer, the computer steering its own prompt again keeps "Always"', async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurnWithAlways(h)
+      const queued = await h.orchestrator.submitTurn(
+        chat.id,
+        'steer me',
+        [],
+        {},
+        undefined,
+        'desktop',
+      )
+      if (!queued.queued) throw new Error('expected the prompt to queue')
+      session.failSteers = 1
+      await expect(
+        h.orchestrator.steerQueuedTurn(chat.id, queued.queuedTurn.id, 'desktop'),
+      ).rejects.toThrow('the provider refused the steer')
+      expect(h.orchestrator.queue(chat.id).items.map((item) => item.id)).toEqual([
+        queued.queuedTurn.id,
+      ])
+      await h.orchestrator.steerQueuedTurn(chat.id, queued.queuedTurn.id, 'desktop')
+      expect(session.steered).toEqual(['steer me'])
+      expect(await clickAsks(h, chat.id, options)).toBe(false)
+    })
+
+    it('a row only the database knows still takes "Always" back after the reload', async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurnWithAlways(h)
+      await h.orchestrator.submitTurn(chat.id, 'mine', [], {}, undefined, 'desktop')
+      // A row no client of this run sent (as after a restart): the database says nothing of
+      // where it came from, and it carries the same text as the computer's own prompt.
+      h.store.enqueueQueuedTurn({
+        id: 'from-the-database',
+        threadId: chat.id,
+        text: 'mine',
+        attachments: [],
+        options: {},
+        createdAt: Date.now(),
+      })
+      session.failSends = 1
+      ended(session, 1)
+      await until(() => session.failSends === 0)
+      await until(() => h.orchestrator.queue(chat.id).items.length === 2)
+      await h.orchestrator.submitTurn(chat.id, 'later', [], {}, undefined, 'desktop')
+      // The computer's own prompt starts first and keeps "Always".
+      await until(() => session.sent.length === 2)
+      started(session, chat.id, 2)
+      expect(await clickAsks(h, chat.id, options)).toBe(false)
+      // The database's row starts next: it asks again.
+      ended(session, 2)
+      await until(() => session.sent.length === 3)
+      started(session, chat.id, 3)
+      expect(await clickAsks(h, chat.id, options)).toBe(true)
     })
   })
 
