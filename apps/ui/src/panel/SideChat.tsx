@@ -111,10 +111,10 @@ export function sideChatReturned(raw: string | null) {
   if (returned.handoff) returns.dispatchEvent(new Event('return'))
 }
 
-/** The model picked for side chats; else the default (one no agent lists falls back to it,
-    models.ts: modelById). */
-function loadModel() {
-  return localStorage.getItem(MODEL_KEY) || defaultModel()
+/** The model picked for side chats; '' when none was (then the agents' default, read afresh
+    as the agents change; one no agent lists falls back to it, models.ts: modelById). */
+function loadPicked() {
+  return localStorage.getItem(MODEL_KEY) ?? ''
 }
 
 function dayOf(at: number, now: number) {
@@ -144,7 +144,7 @@ export function SideChatPane({
   const [query, setQuery] = useState('')
   const [greet, setGreet] = useState(0)
   const [text, setText] = useState(handed?.draft ?? '')
-  const [model, setModel] = useState(loadModel)
+  const [picked, setPicked] = useState(loadPicked)
   const [picker, setPicker] = useState<{ fromKeys: boolean } | null>(null)
   const [pinned, setPinned] = useState(() => windowed && localStorage.getItem(PINNED) === '1')
   const [returnRun, setReturnRun] = useState(0)
@@ -164,6 +164,9 @@ export function SideChatPane({
   const { rows } = rowsOf(data.items)
   // The agents' models arrive from the agents service: read again when they change.
   useAgents()
+  // With none picked, the default of now: one kept from when the pane opened can belong to an
+  // agent since signed out, and a side chat opened later (popped out) would show another.
+  const model = picked || defaultModel()
   const entry = modelById(model)
 
   useEffect(() => {
@@ -542,7 +545,7 @@ export function SideChatPane({
             anchor={modelButton}
             value={entry.id}
             onSelect={(id) => {
-              setModel(id)
+              setPicked(id)
               try {
                 localStorage.setItem(MODEL_KEY, id)
               } catch {}

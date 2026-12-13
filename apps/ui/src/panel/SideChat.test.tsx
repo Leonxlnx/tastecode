@@ -1,0 +1,105 @@
+// @vitest-environment happy-dom
+import type { Agent } from '@yolren/contracts'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// React's act() outside a test renderer.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+/** The host the window's stores listen to: what it hears is handed to it here. */
+const heard = vi.hoisted(() => new Set<(message: unknown) => void>())
+
+vi.mock('../host', async (original) => ({
+  ...(await original<typeof import('../host')>()),
+  host: {
+    available: true,
+    engine: false,
+    demo: false,
+    send: () => {},
+    on: (listener: (message: unknown) => void) => {
+      heard.add(listener)
+      return () => heard.delete(listener)
+    },
+  },
+}))
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+
+const { SideChatPane } = await import('./SideChat')
+
+const tell = async (message: unknown) => {
+  await act(async () => {
+    for (const listener of heard) listener(message)
+    for (let i = 0; i < 10; i += 1) await Promise.resolve()
+  })
+}
+
+const agent = (id: string, name: string, model: { id: string; name: string }, signedIn: boolean) =>
+  ({
+    id,
+    name,
+    installed: true,
+    active: 'default',
+    chosen: 'default',
+    accounts: [{ id: 'default', builtIn: true, signedIn, limits: [], standing: 'ready' }],
+    models: [{ ...model, default: true, efforts: ['low', 'high'] }],
+  }) as Agent
+
+const roster = (claudeSignedIn: boolean, codexSignedIn: boolean) => ({
+  type: 'agents.state',
+  complete: true,
+  agents: [
+    agent('claude', 'Claude Code', { id: 'opus', name: 'Opus' }, claudeSignedIn),
+    agent('codex', 'Codex', { id: 'gpt', name: 'GPT' }, codexSignedIn),
+  ],
+})
+
+let root: Root
+let host: HTMLElement
+
+beforeEach(() => {
+  localStorage.clear()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+})
+
+const shownModel = () => host.querySelector('.yl-side__model')?.textContent
+
+describe('the side chat’s model', () => {
+  it('with none picked, follows the agents’ default as sign-ins change, as a side chat opened now would show', async () => {
+    await tell(roster(true, true))
+    await act(async () => root.render(<SideChatPane active close={() => {}} />))
+    expect(shownModel()).toBe('Opus')
+
+    // Claude Code is signed out; Codex is the agent a side chat can run on now.
+    await tell(roster(false, true))
+    expect(shownModel()).toBe('GPT')
+
+    // A side chat opened now (a popped-out window) shows the same.
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await act(async () => root.render(<SideChatPane active close={() => {}} windowed />))
+    expect(shownModel()).toBe('GPT')
+  })
+
+  it('keeps a model you picked when the default moves to another agent', async () => {
+    await tell(roster(true, true))
+    const { modelById } = await import('../models')
+    // Opus, Claude Code's default, picked in the side chat's picker.
+    localStorage.setItem('yolren.sidechat.model', modelById('').id)
+    await act(async () => root.render(<SideChatPane active close={() => {}} />))
+    expect(shownModel()).toBe('Opus')
+    // Codex comes first now: its model is the default, the pick stays.
+    const [claude, codex] = roster(true, true).agents
+    await tell({ type: 'agents.state', complete: true, agents: [codex, claude] })
+    expect(modelById('').name).toBe('GPT')
+    expect(shownModel()).toBe('Opus')
+  })
+})
