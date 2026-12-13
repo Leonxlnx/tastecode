@@ -2560,7 +2560,8 @@
                 <span class="d"
                   >under the branch and its PR chip, while the pull request is open: Checks running,
                   Checks passed, or the failed job by name ("X and 2 more failed", from the desktop
-                  host's prs.detail, asked only while checks fail and at most every 5 min), and the
+                  host's prs.detail, asked only while checks fail and at most every 5 min; a
+                  cancelled job counts as failed in both, as on GitHub, so Fix CI sees it), and the
                   review decision (Approved, Changes asked, Review required;
                   pullRequests.forCheckout reviewDecision). Read again while Changes is up and the
                   window visible: every 60 s while checks run, every 5 min while open, never once
