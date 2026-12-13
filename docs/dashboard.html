@@ -560,13 +560,19 @@
           Confirmed fixed since round 8: the dead Browser tab (#2866), an early Enter (#2867), Clear
           browsing data keeping site permissions (#2869), a restart-cut turn listed as failed
           (#2884). One reported finding was withdrawn: "no Fix CI for a cancelled check" was the
-          test script reading too early. [FILL: the fresh packaged build of dev e13e44d37, not
-          installed, or drop this sentence.] Open drafts after the night: #2878 (which session Enter
-          on an agent page's address loads in, Leon's decision), #2881 (stop the turn of a chat
-          holding computer-use permission; not to land as built), #2883 (line comments of a file
-          that left Changes, three options), the chat box options #2890 to #2892 (S02-01) and #2893,
-          #2894 (S02-09), #2898 (a long agent status in Settings › Agents, look for Leon) and #2899
-          (the row menu's Delete confirm inside the window). Nothing was installed, released or
+          test script reading too early. Hosted CI on dev e13e44d37 is green on Windows and macOS
+          (run 49094051379). A packaged build of dev e13e44d37 was made from 11:04 to 11:12 on
+          Leon's Windows laptop (<code>pnpm install --frozen-lockfile</code>, then the desktop
+          <code>dist:dir</code>
+          target: an unpacked app, no installer), kept outside the repository; it was not installed
+          and never started, its product version is still 0.5.1, its app.asar SHA-256 is
+          1F31C3A88F2032F8886469D8CC1289899C387240E91D92E50FF34310EFD655C9, and it does not contain
+          the open drafts. Open drafts after the night: #2878 (which session Enter on an agent
+          page's address loads in, Leon's decision), #2881 (stop the turn of a chat holding
+          computer-use permission; not to land as built), #2883 (line comments of a file that left
+          Changes, three options), the chat box options #2890 to #2892 (S02-01) and #2893, #2894
+          (S02-09), #2898 (a long agent status in Settings › Agents, look for Leon) and #2899 (the
+          row menu's Delete confirm inside the window). Nothing was installed, released or
           published; main and nightly were not touched. Not verified on this dev: a real turn with a
           real agent, a real computer-use click, a real sign-in in a pop-up, macOS beyond the hosted
           unit tests, notifications, the tray live, the controls on four Settings pages, the model
