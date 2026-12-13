@@ -55,6 +55,24 @@ function toUrl(text: string) {
 
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
+/**
+ * Whether what the address field holds is the page's own address, in any spelling of it: the
+ * host in any case, with or without a slash at the end of the path, and without a scheme when the
+ * person left it out. Anything that can't be read as an address is another address.
+ */
+function sameAddress(text: string, current: string): boolean {
+  try {
+    const typed = new URL(toUrl(text))
+    const page = new URL(current)
+    const scheme = /^[a-z][a-z\d+.-]*:/i.test(text.trim())
+    const key = (url: URL) =>
+      `${scheme ? url.protocol : ''}//${url.host}${url.pathname.replace(/\/+$/, '')}${url.search}${url.hash}`
+    return key(typed) === key(page)
+  } catch {
+    return false
+  }
+}
+
 export function BrowserPane({ active, close }: PaneProps) {
   // The page first asked for (it mounts the view; later ones load into it), the session its
   // view runs in (the user's, or the agent's: apps/desktop embedded-browser.ts) and which view it
@@ -70,8 +88,13 @@ export function BrowserPane({ active, close }: PaneProps) {
   const [url, setUrl] = useState('')
   const [address, setAddress] = useState('')
   const [editing, setEditing] = useState(false)
-  // Whether the user typed in the address field since it took focus.
+  // Whether the address field holds words the user typed: false again whenever the app puts an
+  // address there itself (focus, a load, the page's navigation, Escape, leaving the field).
   const typed = useRef(false)
+  const showAddress = (text: string) => {
+    typed.current = false
+    setAddress(text)
+  }
   const [loading, setLoading] = useState(false)
   const [line, setLine] = useState<'run' | 'done' | null>(null)
   const [runs, setRuns] = useState(0)
@@ -110,7 +133,7 @@ export function BrowserPane({ active, close }: PaneProps) {
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     setUrl(target)
-    setAddress(shown(target))
+    showAddress(shown(target))
     if (!first || (real && session !== by)) {
       ready.current = false
       setGuest(null)
@@ -127,10 +150,10 @@ export function BrowserPane({ active, close }: PaneProps) {
     e.preventDefault()
     if (!address.trim()) return
     const target = toUrl(address)
-    // Enter on the page's own address (not typed over, or typed back to it) loads it again in
+    // Enter on the page's own address (not typed over, or typed in any spelling of it) loads it again in
     // the page's session: an agent's address never loads with the user's sign-ins just because
     // he pressed Enter on it. Only an address he typed goes to his session.
-    if (url && (!typed.current || target === url)) go(url, session)
+    if (url && (!typed.current || sameAddress(address, url))) go(url, session)
     else go(target)
     field.current?.blur()
   }
@@ -138,7 +161,7 @@ export function BrowserPane({ active, close }: PaneProps) {
   const closePage = () => {
     setPage(null)
     setUrl('')
-    setAddress('')
+    showAddress('')
     setLoading(false)
     setFailed(null)
     setNav({ back: false, forward: false })
@@ -196,7 +219,7 @@ export function BrowserPane({ active, close }: PaneProps) {
       const { url: to, isMainFrame } = e as NavEvent
       if (isMainFrame === false) return
       setUrl(to)
-      setAddress(shown(to))
+      showAddress(shown(to))
       sync()
       // Zoom is kept per site, so another site can bring another level.
       if (ready.current) setZoom(el.getZoomFactor() / appZoom())
@@ -325,16 +348,16 @@ export function BrowserPane({ active, close }: PaneProps) {
             onFocus={(e) => {
               typed.current = false
               setEditing(true)
-              if (url) setAddress(url)
+              if (url) showAddress(url)
               requestAnimationFrame(() => e.target.select())
             }}
             onBlur={() => {
               setEditing(false)
-              setAddress(url ? shown(url) : address)
+              if (url) showAddress(shown(url))
             }}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
-                setAddress(url ? shown(url) : '')
+                showAddress(url ? shown(url) : '')
                 e.currentTarget.blur()
               }
             }}
