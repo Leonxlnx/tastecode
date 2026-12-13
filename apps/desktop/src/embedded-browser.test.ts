@@ -969,6 +969,71 @@ describe('embedded browser guest', () => {
       expect(openFromPopup()).toMatchObject({ action: 'allow' })
     })
 
+    it('a click or key press in a frame of another site lets a link load in the page, never a pop-up window', () => {
+      const { guest, popup, popups } = setup()
+      const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+      const frameLink = () =>
+        open({
+          url: 'https://video.test/watch',
+          disposition: 'foreground-tab',
+          features: '',
+          referrer: { url: 'https://video.test/embed', policy: 'strict-origin-when-cross-origin' },
+        })
+      // Electron reports input routed into an out-of-process frame only as before-mouse-event.
+      guest.listeners.get('before-mouse-event')!({}, { type: 'mouseDown', x: 10, y: 10 })
+      expect(frameLink()).toEqual({ action: 'deny' })
+      expect(guest.loadURL).toHaveBeenLastCalledWith('https://video.test/watch')
+      // It is no click for a pop-up window of the page.
+      expect(popup()).toEqual({ action: 'deny' })
+      expect(popups.options).not.toHaveBeenCalled()
+      // A key press there (before-input-event), after the page moved on.
+      guest.listeners.get('did-navigate')!({}, 'https://opener.test/next')
+      guest.loadURL.mockClear()
+      expect(frameLink()).toEqual({ action: 'deny' })
+      expect(guest.loadURL).not.toHaveBeenCalled()
+      guest.listeners.get('before-input-event')!(
+        {},
+        { type: 'keyDown', code: 'Enter', key: 'Enter', isAutoRepeat: false },
+      )
+      expect(frameLink()).toEqual({ action: 'deny' })
+      expect(guest.loadURL).toHaveBeenLastCalledWith('https://video.test/watch')
+      // Mouse moves and key repeats are no input.
+      guest.listeners.get('did-navigate')!({}, 'https://opener.test/again')
+      guest.loadURL.mockClear()
+      guest.listeners.get('before-mouse-event')!({}, { type: 'mouseMove', x: 1, y: 1 })
+      guest.listeners.get('before-input-event')!(
+        {},
+        { type: 'keyDown', code: 'KeyA', key: 'a', isAutoRepeat: true },
+      )
+      expect(frameLink()).toEqual({ action: 'deny' })
+      expect(guest.loadURL).not.toHaveBeenCalled()
+    })
+
+    it('opens nothing without an input in a session main cannot name, or without pop-up windows', () => {
+      const owner = ownerHarness()
+      configureEmbeddedBrowser(owner.contents)
+      const listeners = new Map<string, (...args: any[]) => void>()
+      const guest = {
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn((name: string, listener: (...args: any[]) => void) =>
+          listeners.set(name, listener),
+        ),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session: newSession(),
+      }
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      owner.listener('did-attach-webview')({}, guest)
+      warn.mockRestore()
+      const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+      for (const disposition of ['new-window', 'foreground-tab', 'background-tab'])
+        expect(open({ url: 'https://ad.test/', disposition, features: '' })).toEqual({
+          action: 'deny',
+        })
+      expect(guest.loadURL).not.toHaveBeenCalled()
+    })
+
     it('a page in the agent’s session keeps loading what it opens in its own tab', () => {
       const { mount, agentSession, popup, popups } = setup()
       const agentTab = mount(agentSession)
