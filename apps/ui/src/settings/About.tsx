@@ -241,7 +241,8 @@ export function About() {
                 <span className="yl-set__icon">
                   <GitHubIcon />
                 </span>
-                <span className="yl-set__name">github.com/Leonxlnx/tastecode</span>
+                {/* The repository keeps its name (installed copies update from it). */}
+                <span className="yl-set__name">{PRODUCT_NAME} on GitHub</span>
               </div>
               <button
                 className="yl-set__btn"
