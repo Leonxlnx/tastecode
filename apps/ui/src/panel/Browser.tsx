@@ -199,6 +199,13 @@ export function BrowserPane({ active, close }: PaneProps) {
       if (!fail.isMainFrame || fail.errorCode === -3) return
       setFailed({ url: fail.validatedURL, reason: fail.errorDescription })
     }
+    // The page closed itself (window.close()): Electron destroys it but keeps its <webview>
+    // with the last picture, and nothing can be asked of it anymore. The tab goes back to its
+    // start page, as Close page does; the next page mounts a new view. Only while this view is
+    // still the tab's: a view already replaced has nothing to close.
+    const onGone = () => {
+      if (view.current === el) closePage()
+    }
     const events: [string, (e: Event) => void][] = [
       ['dom-ready', onReady],
       ['did-start-loading', onStart],
@@ -206,6 +213,8 @@ export function BrowserPane({ active, close }: PaneProps) {
       ['did-navigate', onNavigate],
       ['did-navigate-in-page', onNavigate],
       ['did-fail-load', onFail],
+      ['close', onGone],
+      ['destroyed', onGone],
     ]
     for (const [name, handler] of events) el.addEventListener(name, handler)
     return () => {
