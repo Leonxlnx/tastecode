@@ -263,6 +263,53 @@ describe('chat.watch', () => {
     expect(state()).toMatchObject({ unread: false })
   })
 
+  it('tells the server a chat is read when its turn ended while the window looked at it', async () => {
+    // Like the server: every turn's end counts the chat unread there, and reading the chat's
+    // log counts it read. No list change is announced for either.
+    let unread = false
+    const answers: Answers = {
+      'projects.list': () => ({
+        projects: PROJECTS.map((project) => ({
+          ...project,
+          sessions: project.sessions.map((one) =>
+            one.id === 'th-1'
+              ? { ...one, unread, status: unread ? ('ready' as const) : ('idle' as const) }
+              : one,
+          ),
+        })),
+      }),
+      'thread.history': () => {
+        unread = false
+        return { events: [], running: false }
+      },
+    }
+    const { service, transport, kept } = engine(answers)
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    unread = true
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait()
+    service.handle({ type: 'chat.read', chat: 'th-1', unread: false })
+    await wait()
+    expect(unread).toBe(false)
+    // The next start lists it as read.
+    const again = engine(answers, kept)
+    again.service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(
+      again
+        .of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1'),
+    ).toMatchObject({ unread: false })
+  })
+
   it('reads a chat whose messages only wait (held after a Stop) as at rest, not running', async () => {
     // After a Stop the server holds what was queued until the user sends again, and its list
     // then says `queued` for the chat: no turn runs, so there is nothing to stop.
