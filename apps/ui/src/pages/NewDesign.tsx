@@ -726,6 +726,12 @@ export function NewDesign() {
           return
         }
         if (key === 'w') {
+          // One press closes one thing: the repeats of a held key (also of one that just closed
+          // a Browser pop-up window, whose focus then falls to this window) close nothing more.
+          if (e.repeat) {
+            e.preventDefault()
+            return
+          }
           const inPanel = panelColumn.current?.contains(document.activeElement)
           if (panel.open && panel.pane && (inPanel || chatHidden)) {
             e.preventDefault()
