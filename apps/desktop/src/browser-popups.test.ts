@@ -4,6 +4,8 @@ import {
   isDetachedPopupRequest,
   isFromMainFrame,
   isPopupRequest,
+  KEY_HELD_MS,
+  LINK_GESTURE_MS,
   POPUP_DEFAULT_SIZE,
   POPUP_GESTURE_MS,
   POPUP_MAX_SIZE,
@@ -57,6 +59,46 @@ describe('a page pop-up', () => {
     gate.noteInput({ type: 'mouseDown' }, 9_000)
     gate.reset()
     expect(gate.recent(9_001)).toBe(false)
+  })
+
+  it('counts an input for the gate’s own time: a second for a window, Chromium’s five for a page', () => {
+    expect(LINK_GESTURE_MS).toBe(5_000)
+    const page = new PopupGate(LINK_GESTURE_MS)
+    page.noteInput({ type: 'mouseDown' }, 1_000)
+    expect(page.recent(5_000)).toBe(true)
+    expect(page.recent(1_000 + LINK_GESTURE_MS)).toBe(true)
+    expect(page.recent(1_000 + LINK_GESTURE_MS + 1)).toBe(false)
+    const window = new PopupGate()
+    window.noteInput({ type: 'mouseDown' }, 1_000)
+    expect(window.recent(1_000 + POPUP_GESTURE_MS + 1)).toBe(false)
+  })
+
+  it('counts the next press of a key whose key-up never came', () => {
+    const gate = new PopupGate()
+    const enter = { type: 'keyDown', keyCode: 'Enter' }
+    gate.noteInput(enter, 1_000)
+    expect(gate.take(1_000)).toBe(true)
+    // The second key-down event of the same press is no new press.
+    gate.noteInput({ type: 'rawKeyDown', keyCode: 'Enter' }, 1_010)
+    expect(gate.recent(1_010)).toBe(false)
+    // Its key-up was lost: after KEY_HELD_MS a new press of that key counts again.
+    gate.noteInput(enter, 1_000 + KEY_HELD_MS)
+    expect(gate.take(1_000 + KEY_HELD_MS)).toBe(true)
+    // A key-up ends the key at once.
+    gate.noteInput(enter, 20_000)
+    gate.take(20_000)
+    gate.noteInput({ type: 'keyUp', keyCode: 'Enter' }, 20_050)
+    gate.noteInput(enter, 20_100)
+    expect(gate.take(20_100)).toBe(true)
+    // A new document forgets the keys the last one never saw go up.
+    gate.noteInput(enter, 30_000)
+    gate.take(30_000)
+    gate.reset()
+    gate.noteInput(enter, 30_200)
+    expect(gate.take(30_200)).toBe(true)
+    // A held key's repeats never count.
+    gate.noteInput({ ...enter, modifiers: ['isautorepeat'] }, 40_000)
+    expect(gate.recent(40_000)).toBe(false)
   })
 
   it('keeps the time after an input short', () => {

@@ -14,7 +14,7 @@ import {
   isAgentSessionGuest,
   setAgentDrivenGuest,
 } from './embedded-browser.js'
-import { MAX_OPEN_POPUPS, POPUP_GESTURE_MS } from './browser-popups.js'
+import { KEY_HELD_MS, MAX_OPEN_POPUPS, POPUP_GESTURE_MS } from './browser-popups.js'
 
 describe('embedded browser guest', () => {
   it('accepts HTTPS pages, loopback HTTP and a blank bootstrap document', () => {
@@ -918,19 +918,75 @@ describe('embedded browser guest', () => {
       expect(guest.loadURL).toHaveBeenLastCalledWith('https://b.test/')
     })
 
-    it('an input older than the pop-up time opens nothing', () => {
-      const { guest, popup, input } = setup()
+    it('an input older than the pop-up time opens no window but loads in the page for five seconds', () => {
+      const { guest, popup, input, popups } = setup()
       const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+      const link = () =>
+        open({ url: 'https://a.test/', disposition: 'foreground-tab', features: '' })
       const now = vi.spyOn(Date, 'now')
       try {
         now.mockReturnValue(10_000)
         input({ type: 'mouseDown' })
+        // A handler that waited for a request: no window, the pop-up loads in the page as before.
         now.mockReturnValue(10_000 + POPUP_GESTURE_MS + 1)
         expect(popup()).toEqual({ action: 'deny' })
-        expect(
-          open({ url: 'https://a.test/', disposition: 'foreground-tab', features: '' }),
-        ).toEqual({ action: 'deny' })
+        expect(popups.options).not.toHaveBeenCalled()
+        expect(guest.loadURL).toHaveBeenLastCalledWith('https://id.test/signin')
+        // Four seconds after the press a link still loads in the page.
+        now.mockReturnValue(14_000)
+        expect(link()).toEqual({ action: 'deny' })
+        expect(guest.loadURL).toHaveBeenLastCalledWith('https://a.test/')
+        // Six seconds after it nothing opens.
+        guest.loadURL.mockClear()
+        now.mockReturnValue(16_000)
+        expect(link()).toEqual({ action: 'deny' })
+        expect(popup()).toEqual({ action: 'deny' })
         expect(guest.loadURL).not.toHaveBeenCalled()
+        expect(popups.options).not.toHaveBeenCalled()
+      } finally {
+        now.mockRestore()
+      }
+    })
+
+    it('a press inside a frame of another site loads the page’s pop-up in the page, never as a window', () => {
+      const { guest, popup, popups } = setup()
+      guest.listeners.get('before-mouse-event')!({}, { type: 'mouseDown', x: 10, y: 10 })
+      expect(popup()).toEqual({ action: 'deny' })
+      expect(popups.options).not.toHaveBeenCalled()
+      expect(guest.loadURL).toHaveBeenLastCalledWith('https://id.test/signin')
+    })
+
+    it('the next Enter counts after a key-up was lost to a page that went away', () => {
+      const { guest } = setup()
+      const open = guest.setWindowOpenHandler.mock.calls[0]![0]
+      const link = () =>
+        open({ url: 'https://a.test/', disposition: 'foreground-tab', features: '' })
+      const key = (type: string) =>
+        guest.listeners.get('before-input-event')!(
+          {},
+          { type, code: 'Enter', key: 'Enter', isAutoRepeat: false },
+        )
+      const now = vi.spyOn(Date, 'now')
+      try {
+        now.mockReturnValue(10_000)
+        key('keyDown')
+        expect(link()).toEqual({ action: 'deny' })
+        expect(guest.loadURL).toHaveBeenCalledTimes(1)
+        // The link loaded a new document; the key-up never came. The next Enter there counts.
+        guest.listeners.get('did-navigate')!({}, 'https://a.test/')
+        now.mockReturnValue(10_400)
+        key('keyDown')
+        expect(link()).toEqual({ action: 'deny' })
+        expect(guest.loadURL).toHaveBeenCalledTimes(2)
+        // Without a new document either: KEY_HELD_MS without a key-up ends the key.
+        now.mockReturnValue(50_000)
+        key('keyDown')
+        now.mockReturnValue(50_000 + KEY_HELD_MS + 2_500)
+        expect(link()).toEqual({ action: 'deny' })
+        expect(guest.loadURL).toHaveBeenCalledTimes(2)
+        key('keyDown')
+        expect(link()).toEqual({ action: 'deny' })
+        expect(guest.loadURL).toHaveBeenCalledTimes(3)
       } finally {
         now.mockRestore()
       }

@@ -12,7 +12,9 @@ import type { BrowserPermissions } from './browser-permissions.js'
 import {
   isDetachedPopupRequest,
   isFromMainFrame,
+  isKeyInput,
   isPopupRequest,
+  LINK_GESTURE_MS,
   MAX_OPEN_POPUPS,
   PopupGate,
 } from './browser-popups.js'
@@ -215,20 +217,26 @@ export function guardBrowserContents(
   // Every click or key press on the page, its frames from other sites included, for what loads in
   // the page (a link to a new tab, a middle-click). Electron's input-event reports only the page's
   // own frame; before-mouse-event and before-input-event also see input routed into a frame that
-  // runs in another process. A pop-up window still needs an input-event (`gate`).
-  const pressed = new PopupGate()
+  // runs in another process. A pop-up window still needs an input-event (`gate`). Keys reach
+  // `pressed` from before-input-event only, so its key-downs and key-ups name keys the same way.
+  const pressed = new PopupGate(LINK_GESTURE_MS)
   contents.on('input-event', (_event, input) => {
     const now = Date.now()
     gate.noteInput(input, now)
-    pressed.noteInput(input, now)
+    if (!isKeyInput(input.type)) pressed.noteInput(input, now)
   })
   contents.on('before-mouse-event', (_event, mouse) => pressed.noteInput(mouse, Date.now()))
-  contents.on('before-input-event', (_event, key) =>
-    pressed.noteInput(
-      { type: key.type, keyCode: key.code, modifiers: key.isAutoRepeat ? ['isautorepeat'] : [] },
-      Date.now(),
-    ),
-  )
+  contents.on('before-input-event', (_event, key) => {
+    const now = Date.now()
+    const input = {
+      type: key.type,
+      keyCode: key.code,
+      modifiers: key.isAutoRepeat ? ['isautorepeat'] : [],
+    }
+    pressed.noteInput(input, now)
+    // A key-up also ends the key for the pop-up gate (a key-up only ever clears a key).
+    if (key.type === 'keyUp') gate.noteInput(input, now)
+  })
   let openPopups = 0
   /** The pop-up windows this page's requests made: any other window Electron reports is closed. */
   const adopted = new WeakSet<BrowserWindow>()
@@ -290,28 +298,32 @@ export function guardBrowserContents(
       // Asked by the main frame's document, not by a frame of another site on the page.
       isFromMainFrame(referrer?.url, contents.mainFrame?.origin)
     ) {
-      // Without a click or key press of its own it opens nothing: no window, and it does not
-      // replace the page either.
-      if (!gate.take(now)) return { action: 'deny' }
-      // The press is used: it loads nothing else in the page either.
-      pressed.take(now)
-      // Enough of this page's pop-ups are open: this one opens nothing.
-      if (openPopups >= MAX_OPEN_POPUPS) return { action: 'deny' }
-      const options = popups.options(contents, url, features)
-      if (options)
-        return {
-          action: 'allow',
-          outlivesOpener: false,
-          overrideBrowserWindowOptions: options,
-          // Electron hands the page it made as `webContents` (left out of its typings), and
-          // ignores the result when it made none (its typings ask for a WebContents).
-          createWindow: (made) =>
-            adopt(
-              popups,
-              options,
-              (made as { webContents?: WebContents }).webContents,
-            ) as WebContents,
-        }
+      if (gate.take(now)) {
+        // The press is used: it loads nothing else in the page either.
+        pressed.take(now)
+        // Enough of this page's pop-ups are open: this one opens nothing.
+        if (openPopups >= MAX_OPEN_POPUPS) return { action: 'deny' }
+        const options = popups.options(contents, url, features)
+        if (options)
+          return {
+            action: 'allow',
+            outlivesOpener: false,
+            overrideBrowserWindowOptions: options,
+            // Electron hands the page it made as `webContents` (left out of its typings), and
+            // ignores the result when it made none (its typings ask for a WebContents).
+            createWindow: (made) =>
+              adopt(
+                popups,
+                options,
+                (made as { webContents?: WebContents }).webContents,
+              ) as WebContents,
+          }
+      } else if (!pressed.recent(now)) {
+        // Without a click or key press of its own it opens nothing: no window, and it does not
+        // replace the page either. A press that gives no window (inside a frame of another
+        // site, or more than POPUP_GESTURE_MS ago) loads it in the page, as before pop-ups.
+        return { action: 'deny' }
+      }
     } else if (kind !== 'agent' && !pressed.recent(now)) {
       // Anything else loads in the page only right after an input on it; a page's script on its
       // own opens nothing. An agent's tab keeps loading what it asks for: the agent's clicks are

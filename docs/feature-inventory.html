@@ -5098,8 +5098,9 @@
                   the toolbar and from inside the page (Alt+Left/Right, Ctrl/Command+R or F5,
                   Ctrl/Command+L, Ctrl/Command+W closes the Browser tab, Esc restores an edited
                   address), and new-window navigation (a link's target=_blank, a middle-click)
-                  retained inside the guest when it follows a click or key press on the page within
-                  1 s; without one (a page's timer or script on its own) a page in the user's
+                  retained inside the guest when it follows a click or key press on the page or in
+                  one of its frames within 5 s (a pop-up that gets no window, such as one asked
+                  after a press in a frame of another site, loads there too); without one (a page's timer or script on its own) a page in the user's
                   session opens nothing, window.open gets null and the page stays, as before pop-up
                   windows (#2856), while an agent tab, driven by script clicks, keeps loading what
                   it opens in the tab; except a page's pop-up (window.open asking for a window
