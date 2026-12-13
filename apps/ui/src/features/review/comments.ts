@@ -162,8 +162,46 @@ export function placeOf(comment: Pick<LineComment, 'file' | 'lines'>) {
 
 const SIGN: Record<Quoted['kind'], string> = { add: '+', del: '-', ctx: ' ' }
 
-/** One message with every comment of a review, in file order, top to bottom in each file. */
-export function reviewMessage(comments: readonly LineComment[]) {
+/** A path with forward slashes and no slash at its end. */
+const slashed = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '')
+
+const asIs = (file: string) => file
+
+/**
+ * How a path as Changes lists it (from the repository's root) reads from the chat's folder,
+ * which is where its agent works: from `src`, `src/cart.ts` is `cart.ts` and `README.md` is
+ * `../README.md`. With no root or folder, or a folder that isn't inside the root, a path stays
+ * as it is. Windows paths compare without case, as Windows does.
+ */
+export function pathsFrom(root: string | null | undefined, folder: string | null | undefined) {
+  if (!root || !folder) return asIs
+  const top = slashed(root)
+  const at = slashed(folder)
+  const windows = /^[a-z]:(\/|$)/i.test(top) || top.startsWith('//')
+  const same = (a: string, b: string) => (windows ? a.toLowerCase() === b.toLowerCase() : a === b)
+  if (same(at, top) || !same(at.slice(0, top.length + 1), `${top}/`)) return asIs
+  const inside = at.slice(top.length + 1).split('/')
+  return (file: string) => {
+    const parts = file.split('/')
+    let shared = 0
+    while (
+      shared < inside.length &&
+      shared < parts.length - 1 &&
+      same(inside[shared]!, parts[shared]!)
+    )
+      shared++
+    return [...inside.slice(shared).map(() => '..'), ...parts.slice(shared)].join('/')
+  }
+}
+
+/**
+ * One message with every comment of a review, in file order, top to bottom in each file.
+ * `path` writes a comment's file as the chat's agent finds it (`pathsFrom`).
+ */
+export function reviewMessage(
+  comments: readonly LineComment[],
+  path: (file: string) => string = asIs,
+) {
   const sorted = [...comments].sort(
     (a, b) =>
       a.file.localeCompare(b.file) || spanOf(a.lines).first - spanOf(b.lines).first || a.at - b.at,
@@ -173,7 +211,8 @@ export function reviewMessage(comments: readonly LineComment[]) {
     const quote = shown.map((line) => `> ${SIGN[line.kind]} ${line.text}`.trimEnd())
     const more = comment.lines.length - shown.length
     if (more > 0) quote.push(`> … ${more} more ${more === 1 ? 'line' : 'lines'}`)
-    return [placeOf(comment), ...quote, comment.text.trim()].join('\n')
+    const where = placeOf({ file: path(comment.file), lines: comment.lines })
+    return [where, ...quote, comment.text.trim()].join('\n')
   })
   const intro =
     comments.length === 1

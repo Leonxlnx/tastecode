@@ -26,6 +26,7 @@ import {
   changeComment,
   clearReview,
   lineKey,
+  pathsFrom,
   removeComment,
   reviewMessage,
   spanOf,
@@ -356,9 +357,18 @@ function CommentCard({
 /**
  * The chat's pending review, over the commit box: how many comments, Discard (asked in place)
  * and Send, which puts them in the chat as one message. Pressing the count opens the files
- * they're on.
+ * they're on. `root` is the repository Changes lists and `folder` the chat's own: the message
+ * writes each file as seen from the folder, where the chat's agent works.
  */
-export function ReviewBar({ onShow }: { onShow: (files: string[]) => void }) {
+export function ReviewBar({
+  root,
+  folder,
+  onShow,
+}: {
+  root?: string | null | undefined
+  folder?: string | null | undefined
+  onShow: (files: string[]) => void
+}) {
   const chat = useCurrentChat()
   const review = useReview(chat)
   const { info } = useChat(chat)
@@ -371,7 +381,7 @@ export function ReviewBar({ onShow }: { onShow: (files: string[]) => void }) {
 
   const send = () => {
     if (!info) return
-    sendMessage(chat, [{ text: reviewMessage(review) }], info.setup)
+    sendMessage(chat, [{ text: reviewMessage(review, pathsFrom(root, folder)) }], info.setup)
     clearReview(chat)
   }
 
