@@ -15,6 +15,7 @@ import { light } from './menu'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { glideHeight } from './glide'
+import { EDGE, placeSheet, type Place } from './menuPlace'
 
 export type Choice = {
   id: string
@@ -49,12 +50,8 @@ type Select = Extract<Action, { options: unknown }>
 const EXIT_MS = 100
 const ICON_MID = 4 + 10 + 8
 const CHIP_ICON_MID = 8 + 8
-const GAP = 6
-const EDGE = 8
-const LIST_MIN = 140
 const RESIZE = { duration: 220, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }
 
-type Place = { left: number; top?: number; bottom?: number; side: 'below' | 'above'; cap?: number }
 type Row =
   | { key: string; kind: 'choice'; choice: Choice }
   | { key: string; kind: 'create' }
@@ -205,21 +202,7 @@ export function ChoiceMenu({
         : at.left + iconMid - ICON_MID
     const left = Math.round(Math.min(Math.max(from, EDGE), innerWidth - width - EDGE))
     const height = box.offsetHeight
-    const frame = height - list.offsetHeight
-    const below = Math.round(at.bottom + GAP)
-    const roomBelow = innerHeight - EDGE - below
-    const roomAbove = at.top - GAP - EDGE
-    const bottom = Math.round(innerHeight - at.top + GAP)
-    if (height <= roomBelow) setPlace({ left, top: below, side: 'below' })
-    else if (roomBelow - frame >= LIST_MIN) {
-      setPlace({ left, top: below, side: 'below', cap: Math.floor(roomBelow - frame) })
-    } else if (height <= roomAbove) setPlace({ left, bottom, side: 'above' })
-    else if (roomAbove - frame >= LIST_MIN) {
-      setPlace({ left, bottom, side: 'above', cap: Math.floor(roomAbove - frame) })
-    } else {
-      const top = Math.max(EDGE, Math.min(below, innerHeight - EDGE - height))
-      setPlace({ left, top: Math.round(top), side: 'below' })
-    }
+    setPlace(placeSheet(at, left, height, height - list.offsetHeight, innerHeight))
   })
 
   useEffect(() => {
