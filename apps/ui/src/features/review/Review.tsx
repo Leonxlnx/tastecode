@@ -69,7 +69,15 @@ const quotedIn = (lines: readonly DiffLine[], from: number, to: number): Quoted[
     .filter(commentable)
     .map(({ kind, n, text }) => ({ kind, n, text }))
 
-type Box = { from: number; to: number; edit?: string; text: string }
+/** `again`: the box was open before (another chat, its file folded), not opened just now. */
+type Box = { from: number; to: number; edit?: string; text: string; again?: boolean }
+
+/**
+ * Boxes open and not yet kept or let go, by chat and file. A box stays with its chat: away to
+ * another chat and back, or with its file folded and opened again, it is there with what was
+ * typed, as a chat box's unsent words are. Held for this window's life.
+ */
+const unsent = new Map<string, Box>()
 
 /**
  * What a file's diff needs to take comments on its lines; null with no chat on the card.
@@ -78,14 +86,29 @@ type Box = { from: number; to: number; edit?: string; text: string }
 export function useLineComments(file: string) {
   const chat = useCurrentChat()
   const review = useReview(chat)
-  const [box, setBox] = useState<Box | null>(null)
+  const place = chat ? `${chat}\n${file}` : null
+  const unsentAt = (at: string | null) => {
+    const left = at ? unsent.get(at) : undefined
+    return left ? { ...left, again: true } : null
+  }
+  const [held, setHeld] = useState<{ place: string | null; box: Box | null }>(() => ({
+    place,
+    box: unsentAt(place),
+  }))
+  // Another chat, another review: its own box, if it left one open.
+  if (held.place !== place) setHeld({ place, box: unsentAt(place) })
+  const box = held.place === place ? held.box : unsentAt(place)
+  const setBox = (next: Box | null) => {
+    if (!place) return
+    if (next) unsent.set(place, next)
+    else unsent.delete(place)
+    setHeld({ place, box: next })
+  }
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null)
   const dragging = useRef<{ from: number; to: number } | null>(null)
   const unhook = useRef<(() => void) | null>(null)
 
   useEffect(() => () => unhook.current?.(), [])
-  // Another chat, another review: an open box doesn't go along.
-  useEffect(() => setBox(null), [chat])
 
   if (!chat) return null
   const mine = review.filter((one) => one.file === file)
@@ -169,6 +192,7 @@ export function useLineComments(file: string) {
             text={box!.text}
             editing
             back={at}
+            still={box!.again}
             onText={(text) => setBox({ ...box!, text })}
             onSave={(text) => {
               changeComment(chat, comment.id, text)
@@ -195,6 +219,7 @@ export function useLineComments(file: string) {
             lines={quoted}
             text={box.text}
             back={box.to}
+            still={box.again}
             onText={(text) => setBox({ ...box, text })}
             onSave={(text) => {
               addComment(chat, file, quoted, text)
@@ -248,6 +273,7 @@ function CommentBox({
   text,
   editing,
   back,
+  still,
   onText,
   onSave,
   onCancel,
@@ -257,6 +283,8 @@ function CommentBox({
   editing?: boolean
   /** The line whose number has the focus back once the box goes. */
   back?: number | undefined
+  /** It was open before and comes back: it doesn't take the focus. */
+  still?: boolean | undefined
   onText: (text: string) => void
   onSave: (text: string) => void
   onCancel: () => void
@@ -264,7 +292,7 @@ function CommentBox({
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     const box = field.current
-    if (!box) return
+    if (!box || still) return
     box.focus()
     box.setSelectionRange(box.value.length, box.value.length)
   }, [])
