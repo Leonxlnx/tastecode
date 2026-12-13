@@ -5185,7 +5185,11 @@
                   session too, and every remembered site permission, so sites ask again). Extensions
                   get what Electron supports: content scripts, background scripts, runtime
                   messaging, storage, scripting, parts of tabs; no toolbar buttons or pop-ups,
-                  context menus, declarativeNetRequest, Web Store or .crx</span
+                  context menus, declarativeNetRequest, Web Store or .crx; the first quit request
+                  takes every loaded extension out of the Browser's session and loads none after
+                  that, files on disk unchanged, because quitting while an extension's background
+                  worker was still starting ended the app with an access violation and left
+                  processes behind (#2900)</span
                 ></span
               ></label
             >
