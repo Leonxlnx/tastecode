@@ -257,7 +257,8 @@ function parse(patch: string): Line[] {
   const lines: Line[] = []
   let old = 0
   let now = 0
-  for (const line of patch.split('\n')) {
+  // A patch ends with a newline; the nothing after it is not a line of the file.
+  for (const line of patch.replace(/\n$/, '').split('\n')) {
     if (line.startsWith('@@')) {
       const match = /@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)/.exec(line)
       old = Number(match?.[1] ?? 1)
