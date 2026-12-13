@@ -1338,7 +1338,10 @@ describe('what else the window asks', () => {
     service.handle({ type: 'chat.commands', cwd: 'E:/work/app' })
     service.handle({ type: 'chat.commands', cwd: '' })
     await wait()
-    expect(asked('commands.list')).toEqual([{ provider: 'codex', projectPath: 'E:/work/app' }])
+    // The newest chat's id too: the server lists the commands of that chat's own account.
+    expect(asked('commands.list')).toEqual([
+      { provider: 'codex', projectPath: 'E:/work/app', threadId: 'th-1' },
+    ])
     expect(of('chat.commands')).toEqual([
       { type: 'chat.commands', cwd: '', commands: [] },
       {
