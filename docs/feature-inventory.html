@@ -5128,11 +5128,13 @@
                   opener's site until the pop-up commits a page of its own, then that page's site,
                   with the end of the host always shown; its downloads listed like a tab's, centred
                   on the app window and closed with its tab, with the app window and when the app
-                  quits; its page cannot keep it open (#2856); HTTP localhost and IPv6 loopback
-                  addresses normalize to 127.0.0.1; Design capture requests open or reuse one
-                  dedicated tab and repair requests reload it, while exact review evidence stays in
-                  a separate hidden Electron window; the DOM-owned host follows workspace layout,
-                  with 1280 × 800, 768 × 1024 and 390 × 844 presets scaled to fit without
+                  quits; its page cannot keep it open (#2856); in a pop-up window Ctrl/Command+W
+                  closes that pop-up and the reload, back and forward keys act on its page, never on
+                  the app window (address, find and zoom keys stay the page's); HTTP localhost and
+                  IPv6 loopback addresses normalize to 127.0.0.1; Design capture requests open or
+                  reuse one dedicated tab and repair requests reload it, while exact review evidence
+                  stays in a separate hidden Electron window; the DOM-owned host follows workspace
+                  layout, with 1280 × 800, 768 × 1024 and 390 × 844 presets scaled to fit without
                   stretching, plus an explicit system-browser handoff; the canvas takes the theme
                   background until a page paints, then a browser's white, and page captures for
                   comments and the agent are put on white too; a failed load shows a calm view in

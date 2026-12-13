@@ -13,6 +13,7 @@ import {
   popupWindowOptions,
   popupWindowProblem,
 } from './browser-popups.js'
+import { handlePopupShortcuts } from './browser-shortcuts.js'
 import type { BrowserPopupWindows } from './embedded-browser.js'
 
 /**
@@ -148,6 +149,8 @@ export function createBrowserPopupWindows(
       window.webContents.on('content-bounds-updated', (event) => event.preventDefault())
       // Closed with the tab that opened it (and by main.ts with the app window).
       const close = () => destroy(window)
+      // Its Browser keys (Ctrl+W, reload, back, forward) act on this window and its page only.
+      handlePopupShortcuts(window.webContents, window, close)
       opener.once('destroyed', close)
       window.once('closed', () => opener.removeListener('destroyed', close))
       window.once('ready-to-show', () => {
