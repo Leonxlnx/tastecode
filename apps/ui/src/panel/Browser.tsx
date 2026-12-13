@@ -70,6 +70,8 @@ export function BrowserPane({ active, close }: PaneProps) {
   const [url, setUrl] = useState('')
   const [address, setAddress] = useState('')
   const [editing, setEditing] = useState(false)
+  // Whether the user typed in the address field since it took focus.
+  const typed = useRef(false)
   const [loading, setLoading] = useState(false)
   const [line, setLine] = useState<'run' | 'done' | null>(null)
   const [runs, setRuns] = useState(0)
@@ -124,7 +126,12 @@ export function BrowserPane({ active, close }: PaneProps) {
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (!address.trim()) return
-    go(toUrl(address))
+    const target = toUrl(address)
+    // Enter on the page's own address (not typed over, or typed back to it) loads it again in
+    // the page's session: an agent's address never loads with the user's sign-ins just because
+    // he pressed Enter on it. Only an address he typed goes to his session.
+    if (url && (!typed.current || target === url)) go(url, session)
+    else go(target)
     field.current?.blur()
   }
 
@@ -311,8 +318,12 @@ export function BrowserPane({ active, close }: PaneProps) {
             spellCheck={false}
             autoCapitalize="off"
             aria-label="Address"
-            onChange={(e) => setAddress(e.target.value)}
+            onChange={(e) => {
+              typed.current = true
+              setAddress(e.target.value)
+            }}
             onFocus={(e) => {
+              typed.current = false
               setEditing(true)
               if (url) setAddress(url)
               requestAnimationFrame(() => e.target.select())
