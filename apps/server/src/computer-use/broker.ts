@@ -281,10 +281,13 @@ export class ComputerUseBroker {
     await this.#permission(threadId, turnId, signal)
     const release = await this.#lock(signal)
     try {
-      // While it waited, the turn may have ended, the user may have pressed Stop, or another
-      // chat may have taken over.
+      // While it waited, the turn may have ended, the user may have pressed Stop, another
+      // chat may have taken over, or the desktop may have refused an action ahead of it.
       if (!this.#stillTurn(threadId, turnId)) {
         throw new AgentToolError('The turn ended. Continue without computer use.')
+      }
+      if (this.#cannotShow.get(threadId) === turnId) {
+        throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
       }
       if (!this.#isAllowed(threadId, turnId)) {
         throw new AgentToolError('The user stopped computer use. Continue without it.')
@@ -304,19 +307,22 @@ export class ComputerUseBroker {
       try {
         // Nothing reaches the computer until the desktop shows that an agent uses it, with Stop.
         const shown = (await this.#indicator?.shown(acting)) === true
+        // The desktop's refusal holds for the rest of the turn whatever else ended this action
+        // meanwhile (a Stop, input from elsewhere, a hang-up): the chat gives control back now,
+        // so it does not stay "controlling" without a pill, and later actions do not wait again.
+        const refused = !shown && this.#indicator?.refused() === true
+        if (refused) {
+          this.#cannotShow.set(threadId, turnId)
+          if (this.#controlling.delete(threadId)) this.#changed()
+        }
         if (stop.signal.aborted || !this.#controlling.has(threadId)) {
-          throw new AgentToolError('The user stopped computer use. Continue without it.')
+          throw new AgentToolError(
+            refused
+              ? COMPUTER_INDICATOR_REFUSED
+              : 'The user stopped computer use. Continue without it.',
+          )
         }
-        if (!shown) {
-          if (this.#indicator?.refused()) {
-            // Its answer will not change in this turn: the chat does not stay "controlling"
-            // and later actions do not wait for the desktop again.
-            this.#cannotShow.set(threadId, turnId)
-            this.#controlling.delete(threadId)
-            this.#changed()
-          }
-          throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
-        }
+        if (!shown) throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
         return await this.#act(driver, request, combo, acting)
       } catch (error) {
         if (stop.signal.aborted) {
