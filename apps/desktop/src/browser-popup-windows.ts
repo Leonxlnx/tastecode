@@ -13,6 +13,7 @@ import {
   popupWindowOptions,
   popupWindowProblem,
 } from './browser-popups.js'
+import { handlePopupShortcuts } from './browser-shortcuts.js'
 import type { BrowserPopupWindows } from './embedded-browser.js'
 
 /**
@@ -20,10 +21,10 @@ import type { BrowserPopupWindows } from './embedded-browser.js'
  * that shows the opener, centred on it, built only from our own options, its title bar showing
  * the site whose content it displays (the end of the host always visible) and nothing the page
  * sets, closed with its opener. `inactive` shows it without taking focus (the off-screen test
- * mode, HARNESS_DESKTOP_OFFSCREEN).
+ * mode, HARNESS_DESKTOP_OFFSCREEN); `platform` is the system's unless a test names another.
  */
 export function createBrowserPopupWindows(
-  options: { inactive?: boolean } = {},
+  options: { inactive?: boolean; platform?: NodeJS.Platform } = {},
 ): BrowserPopupWindows & {
   /** Destroys the open pop-ups shown by `parent` (all of them without one); their pages
       cannot keep them open. */
@@ -148,6 +149,9 @@ export function createBrowserPopupWindows(
       window.webContents.on('content-bounds-updated', (event) => event.preventDefault())
       // Closed with the tab that opened it (and by main.ts with the app window).
       const close = () => destroy(window)
+      // Its Browser keys (Ctrl+W, reload, back, forward) act on this window and its page only
+      // (Windows and Linux; macOS as before, see handlePopupShortcuts).
+      handlePopupShortcuts(window.webContents, window, close, options.platform)
       opener.once('destroyed', close)
       window.once('closed', () => opener.removeListener('destroyed', close))
       window.once('ready-to-show', () => {

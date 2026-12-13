@@ -192,6 +192,98 @@ describe('pop-up windows', () => {
     expect(window.close).not.toHaveBeenCalled()
   })
 
+  /** A pop-up window whose page records what its keys did; `press` sends a key as the page's. */
+  const keyedPopup = (popups: ReturnType<typeof createBrowserPopupWindows>) => {
+    const window = popupWindow()
+    const page = Object.assign(window.webContents, {
+      reload: vi.fn(),
+      reloadIgnoringCache: vi.fn(),
+      navigationHistory: {
+        canGoBack: () => true,
+        canGoForward: () => false,
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+      },
+    })
+    popups.created(window as never, tab('https://a.example/') as never)
+    const press = (key: string, modifiers: Record<string, unknown> = {}) => {
+      const event = { preventDefault: vi.fn() }
+      const input = { type: 'keyDown', key, control: false, meta: false, alt: false, shift: false }
+      page.emit('before-input-event', event, { ...input, ...modifiers })
+      return event.preventDefault
+    }
+    return { window, page, press }
+  }
+  const ctrl = { control: true }
+
+  it.each(['win32', 'linux'] as const)(
+    'acts on the Browser keys pressed in it, in that window only (%s)',
+    (platform) => {
+      const popups = createBrowserPopupWindows({ inactive: true, platform })
+      const { window, page, press } = keyedPopup(popups)
+      const other = keyedPopup(popups)
+      // Reload: Ctrl+R and F5; past the cache: Ctrl+Shift+R and Ctrl+F5.
+      expect(press('r', ctrl)).toHaveBeenCalledOnce()
+      expect(press('F5')).toHaveBeenCalledOnce()
+      expect(page.reload).toHaveBeenCalledTimes(2)
+      expect(press('r', { ...ctrl, shift: true })).toHaveBeenCalledOnce()
+      expect(press('F5', ctrl)).toHaveBeenCalledOnce()
+      expect(page.reloadIgnoringCache).toHaveBeenCalledTimes(2)
+      expect(press('ArrowLeft', { alt: true })).toHaveBeenCalledOnce()
+      expect(page.navigationHistory.goBack).toHaveBeenCalledOnce()
+      // Nothing to go forward to: nothing happens.
+      press('ArrowRight', { alt: true })
+      expect(page.navigationHistory.goForward).not.toHaveBeenCalled()
+      // Keys it has nothing of its own for stay the page's: no address field, find bar or zoom.
+      for (const key of ['l', 'f', '=', '-', '0']) expect(press(key, ctrl)).not.toHaveBeenCalled()
+      expect(press('a')).not.toHaveBeenCalled()
+      // A key's release is the page's and does nothing.
+      expect(press('F5', { type: 'keyUp' })).not.toHaveBeenCalled()
+      expect(press('w', { ...ctrl, type: 'keyUp' })).not.toHaveBeenCalled()
+      expect(page.reload).toHaveBeenCalledTimes(2)
+      expect(window.destroy).not.toHaveBeenCalled()
+      // A held key does it once: its repeats are taken from the page and do nothing.
+      expect(press('r', { ...ctrl, isAutoRepeat: true })).toHaveBeenCalledOnce()
+      expect(page.reload).toHaveBeenCalledTimes(2)
+      expect(press('w', { ...ctrl, isAutoRepeat: true })).toHaveBeenCalledOnce()
+      expect(window.destroy).not.toHaveBeenCalled()
+      // Ctrl+W closes this pop-up (whatever its page says), never the app window or the other one.
+      expect(press('w', ctrl)).toHaveBeenCalledOnce()
+      expect(window.destroy).toHaveBeenCalledOnce()
+      expect(window.close).not.toHaveBeenCalled()
+      // Gone: its key and the key's repeats do nothing more.
+      press('w', { ...ctrl, isAutoRepeat: true })
+      press('r', ctrl)
+      expect(window.destroy).toHaveBeenCalledOnce()
+      expect(page.reload).toHaveBeenCalledTimes(2)
+      // The other pop-up saw none of it, and its own keys still act on it alone.
+      expect(other.page.reload).not.toHaveBeenCalled()
+      expect(other.page.reloadIgnoringCache).not.toHaveBeenCalled()
+      expect(other.window.destroy).not.toHaveBeenCalled()
+      expect(other.press('F5')).toHaveBeenCalledOnce()
+      expect(other.page.reload).toHaveBeenCalledOnce()
+      expect(page.reload).toHaveBeenCalledTimes(2)
+    },
+  )
+
+  it('leaves a pop-up’s keys on macOS as they were: the page’s and the app menu’s', () => {
+    const popups = createBrowserPopupWindows({ inactive: true, platform: 'darwin' })
+    const { window, page, press } = keyedPopup(popups)
+    const cmd = { meta: true }
+    for (const [key, modifiers] of [
+      ['w', cmd],
+      ['r', cmd],
+      ['r', { ...cmd, shift: true }],
+      ['[', cmd],
+    ] as const)
+      expect(press(key, modifiers)).not.toHaveBeenCalled()
+    expect(page.listenerCount('before-input-event')).toBe(0)
+    expect(page.reload).not.toHaveBeenCalled()
+    expect(page.reloadIgnoringCache).not.toHaveBeenCalled()
+    expect(page.navigationHistory.goBack).not.toHaveBeenCalled()
+    expect(window.destroy).not.toHaveBeenCalled()
+  })
+
   it('lets every pop-up window close although its page vetoes unloading', () => {
     const popups = createBrowserPopupWindows()
     // `create` makes every pop-up window, also one a pop-up's own page opens.

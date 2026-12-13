@@ -49,11 +49,18 @@ const WHOLE_CHAT = '*'
 export const COMPUTER_INDICATOR_REFUSED = `${PRODUCT_NAME} could not show that an agent is using the computer, so nothing was done. Continue without computer use.`
 
 /**
- * What the agent reads when input from elsewhere reached the chat while its action was under way:
- * the action ended, and the next one asks the user at the computer first.
+ * What the agent reads when its permission was taken back while its action was under way or
+ * waited for its turn at the computer: the action ended, and the next one asks the user at the
+ * computer first. It names no source on purpose: the same path runs for a phone's message, a
+ * phone's pin, rename, settings or queue edit, a second client on this same computer, and a
+ * queued prompt whose sender is no longer known, so all it can truly say is that the change was
+ * not confirmed to come from the user at this computer.
  */
 export const COMPUTER_ACTION_WITHDRAWN =
-  'New input reached this chat from outside this computer, so that action was ended before it finished. The next computer action asks the user at this computer first.'
+  'This chat received input or a change that is not confirmed to come from the user at this computer, so that action was ended before it finished. The next computer action asks the user at this computer first.'
+
+/** What the agent reads when the user's Stop ended its action. */
+const COMPUTER_USE_STOPPED = 'The user stopped computer use. Continue without it.'
 
 /** The question the chat shows before its first action. */
 export const COMPUTER_APPROVAL_REASON =
@@ -120,6 +127,11 @@ export class ComputerUseBroker {
   #cannotShow = new Map<string, string>()
   /** Chat -> when its control began. */
   #controlling = new Map<string, number>()
+  /**
+   * Chats whose permission was last taken by withdraw(), not by a Stop: only the wording an
+   * agent reads depends on it, never what is refused or asked.
+   */
+  #withdrawn = new Set<string>()
   /** Chat -> ends that chat's action under way. */
   #stops = new Map<string, AbortController>()
   /** The chat whose action the driver runs now. */
@@ -199,6 +211,7 @@ export class ComputerUseBroker {
     if (this.#allowed.get(threadId) !== WHOLE_CHAT) this.#allowed.delete(threadId)
     this.#declined.delete(threadId)
     this.#cannotShow.delete(threadId)
+    this.#withdrawn.delete(threadId)
     // A turn the user stopped must not go on typing inside the helper.
     this.#endAction(threadId)
     if (this.#controlling.delete(threadId)) this.#changed()
@@ -213,7 +226,7 @@ export class ComputerUseBroker {
    * allowed before that input, so it does not run on after it.
    */
   withdraw(threadId: string): void {
-    this.#allowed.delete(threadId)
+    if (this.#allowed.delete(threadId)) this.#withdrawn.add(threadId)
     const ask = this.#askOf.get(threadId)
     if (ask) this.#settle(ask, WITHDRAWN)
     this.#endAction(threadId, WITHDRAWN)
@@ -258,6 +271,7 @@ export class ComputerUseBroker {
     // A late answer to an ask that already ended stays here; no agent knows its id.
     if (!ask) return approvalId.startsWith(COMPUTER_APPROVAL_PREFIX)
     if (ask.threadId !== threadId) return false
+    if (decision === 'approve' || decision === 'approve-session') this.#withdrawn.delete(threadId)
     if (decision === 'approve') this.#allowed.set(threadId, ask.turnId)
     else if (decision === 'approve-session') this.#allowed.set(threadId, WHOLE_CHAT)
     else this.#declined.set(threadId, ask.turnId)
@@ -299,7 +313,10 @@ export class ComputerUseBroker {
         throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
       }
       if (!this.#isAllowed(threadId, turnId)) {
-        throw new AgentToolError('The user stopped computer use. Continue without it.')
+        // Nobody pressed Stop when input from elsewhere took the permission back.
+        throw new AgentToolError(
+          this.#withdrawn.has(threadId) ? COMPUTER_ACTION_WITHDRAWN : COMPUTER_USE_STOPPED,
+        )
       }
       this.#refuseIfAnotherControls(threadId)
       if (!this.#controlling.has(threadId)) {
@@ -520,6 +537,7 @@ export class ComputerUseBroker {
     this.#allowed.delete(threadId)
     this.#declined.delete(threadId)
     this.#cannotShow.delete(threadId)
+    this.#withdrawn.delete(threadId)
     this.#controlling.delete(threadId)
     this.#endAction(threadId)
   }
@@ -584,9 +602,7 @@ export class ComputerUseBroker {
 
 /** Why an action under way was ended, as the agent reads it. */
 function endedBecause(stop: AbortSignal): string {
-  return stop.reason === WITHDRAWN
-    ? COMPUTER_ACTION_WITHDRAWN
-    : 'The user stopped computer use. Continue without it.'
+  return stop.reason === WITHDRAWN ? COMPUTER_ACTION_WITHDRAWN : COMPUTER_USE_STOPPED
 }
 
 function keysOf(keys: string): KeyCombo {
