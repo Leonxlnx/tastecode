@@ -173,4 +173,44 @@ describe('the message a review sends', () => {
     expect(out).toContain('> … 4 more lines')
     expect(out.at(-1)).toBe('Too long')
   })
+
+  it('writes each file as seen from the chat’s folder when it’s inside the repository', async () => {
+    const { reviewMessage, pathsFrom } = await load()
+    const text = reviewMessage(
+      [
+        { id: '1', file: 'src/a.ts', lines: [line('add', 2, 'x')], text: 'Here', at: 1 },
+        { id: '2', file: 'README.md', lines: [line('add', 1, '# app')], text: 'There', at: 2 },
+      ],
+      pathsFrom('E:/work/app', 'E:\\work\\app\\src'),
+    )
+    expect(text.split('\n').filter((one) => /:\d/.test(one))).toEqual(['../README.md:1', 'a.ts:2'])
+  })
+})
+
+describe('paths from the chat’s folder', () => {
+  it('drops the folder’s own part and climbs out of it for the rest', async () => {
+    const { pathsFrom } = await load()
+    const from = pathsFrom('/home/me/app', '/home/me/app/packages/ui/')
+    expect(from('packages/ui/src/App.tsx')).toBe('src/App.tsx')
+    expect(from('packages/api/main.ts')).toBe('../api/main.ts')
+    expect(from('README.md')).toBe('../../README.md')
+    // A folder named like the file is no part of the file's path.
+    expect(pathsFrom('/r', '/r/a')('a')).toBe('../a')
+  })
+
+  it('compares Windows paths without case and with either slash', async () => {
+    const { pathsFrom } = await load()
+    const from = pathsFrom('E:/work/app', 'e:\\Work\\App\\SRC')
+    expect(from('src/cart.ts')).toBe('cart.ts')
+    expect(from('docs/a.md')).toBe('../docs/a.md')
+  })
+
+  it('leaves paths as they are at the root, outside it, or without both', async () => {
+    const { pathsFrom } = await load()
+    expect(pathsFrom('/home/me/app', '/home/me/app')('src/a.ts')).toBe('src/a.ts')
+    expect(pathsFrom('/home/me/app', '/home/me/application')('src/a.ts')).toBe('src/a.ts')
+    expect(pathsFrom('/home/me/app', '/home/me/App/src')('src/a.ts')).toBe('src/a.ts')
+    expect(pathsFrom(null, '/home/me/app/src')('src/a.ts')).toBe('src/a.ts')
+    expect(pathsFrom('/home/me/app', undefined)('src/a.ts')).toBe('src/a.ts')
+  })
 })
