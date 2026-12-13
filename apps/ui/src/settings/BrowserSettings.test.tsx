@@ -106,4 +106,21 @@ describe('Settings › Browser', () => {
     expect(shell.forgetBrowserSite).toHaveBeenCalledWith('https://meet.example')
     expect(host.textContent).toContain('No site has asked')
   })
+
+  it('reads the site permissions again after clearing the data, which forgets them', async () => {
+    act(() => root.render(<BrowserSettings />))
+    await settle()
+    expect(host.textContent).toContain('meet.example')
+    shell.browserSitePermissions.mockResolvedValueOnce([])
+    act(() =>
+      [...host.querySelectorAll('button')]
+        .find((b) => b.textContent === 'Clear browsing data')!
+        .click(),
+    )
+    act(() => button('Clear').click())
+    await settle()
+    expect(host.querySelector('.yl-set__end')!.textContent).toBe('Cleared')
+    expect(host.textContent).not.toContain('meet.example')
+    expect(host.textContent).toContain('No site has asked')
+  })
 })

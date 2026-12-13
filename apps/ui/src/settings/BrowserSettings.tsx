@@ -242,7 +242,11 @@ export function BrowserSettings() {
                   onClick={() =>
                     void shell
                       .clearBrowserData?.()
-                      .then(() => setClearing('done'))
+                      .then(() => {
+                        setClearing('done')
+                        // Clearing forgets the sites' permissions too: the list says so.
+                        return shell.browserSitePermissions?.().then(setSites)
+                      })
                       .catch(() => setClearing(null))
                   }
                 >
