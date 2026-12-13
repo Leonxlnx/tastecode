@@ -366,13 +366,41 @@ function CommentCard({
  * sit under, so they sit after the list, each saying its file, with Edit and Remove as under a
  * line. Without this they were counted and sent but drawn nowhere. `files`: what Changes lists.
  */
-export function LeftComments({ files }: { files: readonly string[] }) {
+export function LeftComments({
+  files,
+  empty,
+}: {
+  files: readonly string[]
+  /**
+   * What the pane shows with nothing listed (its `Empty`, a full pane high): with such comments
+   * it is held to its own height, so they show under it rather than a pane's height further down.
+   */
+  empty?: ReactNode
+}) {
   const chat = useCurrentChat()
   const review = useReview(chat)
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
-  if (!chat) return null
-  const left = leftOf(review, files)
-  if (left.length === 0) return null
+  const left = chat ? leftOf(review, files) : []
+  if (!chat || left.length === 0) return empty ?? null
+  return (
+    <>
+      {empty && <div>{empty}</div>}
+      <LeftCards chat={chat} left={left} editing={editing} setEditing={setEditing} />
+    </>
+  )
+}
+
+function LeftCards({
+  chat,
+  left,
+  editing,
+  setEditing,
+}: {
+  chat: string
+  left: LineComment[]
+  editing: { id: string; text: string } | null
+  setEditing: (next: { id: string; text: string } | null) => void
+}) {
   return (
     <div className="f-review-left" role="group" aria-label={REVIEW_WORDS.left(left.length)}>
       {left.map((comment) =>

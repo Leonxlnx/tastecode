@@ -142,13 +142,15 @@ export function ChangesPane({ active }: PaneProps) {
             detail={`${folder.display} has no git history to compare with.`}
           />
         ) : files.length === 0 ? (
-          <>
-            <Empty
-              title="No changes"
-              detail={`Everything is committed${data.branch ? ` on ${data.branch}` : ''}.`}
-            />
-            <LeftComments files={listed} />
-          </>
+          <LeftComments
+            files={listed}
+            empty={
+              <Empty
+                title="No changes"
+                detail={`Everything is committed${data.branch ? ` on ${data.branch}` : ''}.`}
+              />
+            }
+          />
         ) : (
           <div className="yl-chgs" ref={list}>
             {shown.map((change) => (

@@ -303,6 +303,9 @@ describe('comments on lines in Changes', () => {
       await click(button('Refresh'))
       await settle()
       expect($('.yl-chg__row')).toBeNull()
+      // "No changes" still says so, held to its own height so the comment shows under it.
+      expect($('.yl-empty__title')?.textContent).toBe('No changes')
+      expect($('.yl-empty')?.parentElement?.className).toBe('')
       expect($('.f-review-bar')?.textContent).toContain('1 comment')
       const card = $('.f-review-left .f-review-card')!
       expect(card.querySelector('.f-review-text')?.textContent).toBe('Return the count instead')
