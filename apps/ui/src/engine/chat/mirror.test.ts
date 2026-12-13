@@ -342,21 +342,22 @@ describe('tools', () => {
   })
 
   // The app's own server keeps its id `tastecode` (agents keep permissions under its tools'
-  // names); a row names the product instead, in Claude Code's and in Codex's form.
-  it.each(['mcp__tastecode__browser_read_text', 'tastecode.browser_read_text'])(
-    'names the app’s own tool server by the product: %s',
-    (name) => {
-      const chat = run([
-        started(),
-        end({ id: 'x1', type: 'tool_call', text: `${name}\n{"url":"http://127.0.0.1"}\nok` }),
-      ])
-      expect(chat.history().items[0]).toMatchObject({
-        name,
-        title: 'Browser read text',
-        detail: PRODUCT_NAME,
-      })
-    },
-  )
+  // names); a row names the product instead, in each form engines name its tools.
+  it.each([
+    'mcp__tastecode__browser_read_text',
+    'tastecode.browser_read_text',
+    'tastecode_browser_read_text',
+  ])('names the app’s own tool server by the product: %s', (name) => {
+    const chat = run([
+      started(),
+      end({ id: 'x1', type: 'tool_call', text: `${name}\n{"url":"http://127.0.0.1"}\nok` }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({
+      name,
+      title: 'Browser read text',
+      detail: PRODUCT_NAME,
+    })
+  })
 
   it('names another MCP server by its id', () => {
     const chat = run([

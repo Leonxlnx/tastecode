@@ -59,15 +59,18 @@ const site = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
 /**
  * The id of the app's own MCP server, the one its agent tools come from (the server's
- * AGENT_TOOLS_SERVER_ID). Agents name its tools after it (`mcp__tastecode__browser_read_text`,
- * Codex `tastecode.browser_read_text`) and keep permissions under those names, so the id
- * stays as it is; a row shows the product's name for it.
+ * AGENT_TOOLS_SERVER_ID, which no other server may take). Agents name its tools after it
+ * (`mcp__tastecode__browser_read_text`, `tastecode.browser_read_text`,
+ * `tastecode_browser_read_text`) and keep permissions under those names, so the id stays as
+ * it is; a row shows the product's name for it.
  */
 const OWN_SERVER = 'tastecode'
 
-/** A tool of the app's own server as Codex names it (`<server>.<tool>`): the tool's name. */
-const ownCodexTool = (name: string) =>
-  name.startsWith(`${OWN_SERVER}.`) ? name.slice(OWN_SERVER.length + 1) : undefined
+/** A tool of the app's own server named `<server>.<tool>` or `<server>_<tool>`: the tool. */
+const ownTool = (name: string) =>
+  name.startsWith(`${OWN_SERVER}.`) || name.startsWith(`${OWN_SERVER}_`)
+    ? name.slice(OWN_SERVER.length + 1)
+    : undefined
 
 /** A tool's name for people when nothing better is known: "mcp__github__list_issues" is
     "List issues". */
@@ -129,7 +132,7 @@ function describe(
       : /grep|glob|search|find|^ls$|list/.test(lower)
         ? 'search'
         : 'other'
-  const own = ownCodexTool(name)
+  const own = ownTool(name)
   if (own) return { tool, title: plain(own) || own, detail: PRODUCT_NAME }
   const server = name.startsWith('mcp__') ? (name.split('__')[1] ?? '') : ''
   const shownServer = server === OWN_SERVER ? PRODUCT_NAME : server
