@@ -5100,27 +5100,28 @@
                   address), and new-window navigation (a link's target=_blank, a middle-click)
                   retained inside the guest when it follows a click or key press on the page or in
                   one of its frames within 5 s (a pop-up that gets no window, such as one asked
-                  after a press in a frame of another site, loads there too); without one (a page's timer or script on its own) a page in the user's
-                  session opens nothing, window.open gets null and the page stays, as before pop-up
-                  windows (#2856), while an agent tab, driven by script clicks, keeps loading what
-                  it opens in the tab; except a page's pop-up (window.open asking for a window
-                  within 1 s of a click or key press on the same page, one per press, never for the
-                  next page, at most two open per tab, http and https only, asked by the page's main
-                  document rather than a frame of another site, without noopener or noreferrer, and
-                  only in the user's own session: an agent tab's pop-ups load in the tab), which
-                  opens as a small child window of the app in the page's session with window.opener
-                  kept: built only from the app's own window options (the page's features string
-                  sets nothing but the size), always with the normal frame and title bar, opaque,
-                  never on top, closable and movable, closed before it shows if it is not; the page
-                  cannot move or resize it afterwards; sandboxed, no Node, the same guards as a tab;
-                  its title names the opener's site until the pop-up commits a page of its own, then
-                  that page's site, with the end of the host always shown; its downloads listed like
-                  a tab's, centred on the app window and closed with its tab, with the app window
-                  and when the app quits; its page cannot keep it open (#2856); HTTP localhost and
-                  IPv6 loopback addresses normalize to 127.0.0.1; Design capture requests open or
-                  reuse one dedicated tab and repair requests reload it, while exact review evidence
-                  stays in a separate hidden Electron window; the DOM-owned host follows workspace
-                  layout, with 1280 × 800, 768 × 1024 and 390 × 844 presets scaled to fit without
+                  after a press in a frame of another site, loads there too); without one (a page's
+                  timer or script on its own) a page in the user's session opens nothing,
+                  window.open gets null and the page stays, as before pop-up windows (#2856), while
+                  an agent tab, driven by script clicks, keeps loading what it opens in the tab;
+                  except a page's pop-up (window.open asking for a window within 1 s of a click or
+                  key press on the same page, one per press, never for the next page, at most two
+                  open per tab, http and https only, asked by the page's main document rather than a
+                  frame of another site, without noopener or noreferrer, and only in the user's own
+                  session: an agent tab's pop-ups load in the tab), which opens as a small child
+                  window of the app in the page's session with window.opener kept: built only from
+                  the app's own window options (the page's features string sets nothing but the
+                  size), always with the normal frame and title bar, opaque, never on top, closable
+                  and movable, closed before it shows if it is not; the page cannot move or resize
+                  it afterwards; sandboxed, no Node, the same guards as a tab; its title names the
+                  opener's site until the pop-up commits a page of its own, then that page's site,
+                  with the end of the host always shown; its downloads listed like a tab's, centred
+                  on the app window and closed with its tab, with the app window and when the app
+                  quits; its page cannot keep it open (#2856); HTTP localhost and IPv6 loopback
+                  addresses normalize to 127.0.0.1; Design capture requests open or reuse one
+                  dedicated tab and repair requests reload it, while exact review evidence stays in
+                  a separate hidden Electron window; the DOM-owned host follows workspace layout,
+                  with 1280 × 800, 768 × 1024 and 390 × 844 presets scaled to fit without
                   stretching, plus an explicit system-browser handoff; the canvas takes the theme
                   background until a page paints, then a browser's white, and page captures for
                   comments and the agent are put on white too; a failed load shows a calm view in
