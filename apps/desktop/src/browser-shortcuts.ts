@@ -136,6 +136,10 @@ type PopupPage = {
  * <webview> a window could be told about): they act on that pop-up only. Close ends the pop-up
  * through `close` (never the app window), reload, back and forward work on its own page.
  * Nothing is sent to the app window.
+ *
+ * Windows and Linux only. On macOS the app menu stays the global menu, and its File > Close item
+ * keeps its accelerator: a pop-up's Cmd+W already closes it there, and acting here as well could
+ * act twice. macOS keeps the behaviour it had until that is checked on a Mac.
  */
 export function handlePopupShortcuts(
   page: PopupPage,
@@ -143,6 +147,7 @@ export function handlePopupShortcuts(
   close: () => void,
   platform: NodeJS.Platform = process.platform,
 ): void {
+  if (platform === 'darwin') return
   page.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return
     const action = browserShortcut(input, platform)
