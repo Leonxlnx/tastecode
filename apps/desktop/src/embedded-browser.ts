@@ -14,6 +14,7 @@ import {
   isFromMainFrame,
   isKeyInput,
   isPopupRequest,
+  KEY_HELD_MS,
   LINK_GESTURE_MS,
   MAX_OPEN_POPUPS,
   PopupGate,
@@ -219,7 +220,7 @@ export function guardBrowserContents(
   // own frame; before-mouse-event and before-input-event also see input routed into a frame that
   // runs in another process. A pop-up window still needs an input-event (`gate`). Keys reach
   // `pressed` from before-input-event only, so its key-downs and key-ups name keys the same way.
-  const pressed = new PopupGate(LINK_GESTURE_MS)
+  const pressed = new PopupGate(LINK_GESTURE_MS, KEY_HELD_MS)
   contents.on('input-event', (_event, input) => {
     const now = Date.now()
     gate.noteInput(input, now)

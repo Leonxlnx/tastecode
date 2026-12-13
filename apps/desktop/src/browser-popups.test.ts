@@ -73,8 +73,21 @@ describe('a page pop-up', () => {
     expect(window.recent(1_000 + POPUP_GESTURE_MS + 1)).toBe(false)
   })
 
-  it('counts the next press of a key whose key-up never came', () => {
+  it('keeps a window’s key held until its key-up, a click or a new document', () => {
     const gate = new PopupGate()
+    const enter = { type: 'keyDown', keyCode: 'Enter' }
+    gate.noteInput(enter, 1_000)
+    expect(gate.take(1_000)).toBe(true)
+    // A key-down without its repeat flag, long after: no new press for a window.
+    gate.noteInput(enter, 1_000 + KEY_HELD_MS * 10)
+    expect(gate.recent(1_000 + KEY_HELD_MS * 10)).toBe(false)
+    gate.noteInput({ type: 'keyUp', keyCode: 'Enter' }, 60_000)
+    gate.noteInput(enter, 60_100)
+    expect(gate.take(60_100)).toBe(true)
+  })
+
+  it('counts the next press of a key whose key-up never came', () => {
+    const gate = new PopupGate(POPUP_GESTURE_MS, KEY_HELD_MS)
     const enter = { type: 'keyDown', keyCode: 'Enter' }
     gate.noteInput(enter, 1_000)
     expect(gate.take(1_000)).toBe(true)

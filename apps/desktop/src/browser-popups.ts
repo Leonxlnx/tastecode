@@ -68,10 +68,14 @@ export class PopupGate {
   /** Keys down, with when they went down. */
   #keysDown = new Map<string, number>()
   /** `windowMs`: how long an input counts (POPUP_GESTURE_MS for a window, LINK_GESTURE_MS for
-      loading in the page). */
+      loading in the page). `keyHeldMs`: how long a key without its key-up keeps blocking its next
+      key-down (KEY_HELD_MS for loading in the page; a window's gate keeps it until a key-up, a
+      click or a new document, so a repeat that lacks its flag never arms a window again). */
   readonly #windowMs: number
-  constructor(windowMs: number = POPUP_GESTURE_MS) {
+  readonly #keyHeldMs: number
+  constructor(windowMs: number = POPUP_GESTURE_MS, keyHeldMs: number = Infinity) {
     this.#windowMs = windowMs
+    this.#keyHeldMs = keyHeldMs
   }
   /** An input event on the page (Electron's input-event, or a key or mouse event before it). */
   noteInput(input: PopupInput, now: number): void {
@@ -84,9 +88,9 @@ export class PopupGate {
     if (input.type === 'rawKeyDown' || input.type === 'keyDown') {
       if (input.modifiers?.includes('isautorepeat')) return
       // The second key-down event of the same press counts once; a key whose key-up never came
-      // stops blocking after KEY_HELD_MS (a held key's own repeats are flagged and never count).
+      // stops blocking after `keyHeldMs` (a held key's own repeats are flagged and never count).
       const down = this.#keysDown.get(key)
-      if (down !== undefined && now >= down && now - down < KEY_HELD_MS) return
+      if (down !== undefined && now >= down && now - down < this.#keyHeldMs) return
       this.#keysDown.set(key, now)
     } else if (input.type === 'mouseDown') {
       // A key-up that went elsewhere (focus left the page) would leave its key stuck.
