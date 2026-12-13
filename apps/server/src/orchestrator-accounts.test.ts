@@ -34,6 +34,10 @@ const claude = vi.hoisted(() => ({
   limits: undefined as ((accountHome: string | undefined) => unknown) | undefined,
   /** Account folders ('default' for the default account) whose sign-in reads say signed out. */
   signedOut: new Set<string>(),
+  /** The folders a project's commands and servers were discovered in ('default' likewise). */
+  discovered: [] as string[],
+  /** The work account's Claude folder, once made. */
+  workHome: '',
 }))
 
 vi.mock('@harness/adapter-claude-code', async (importOriginal) => {
@@ -64,6 +68,27 @@ vi.mock('@harness/adapter-claude-code', async (importOriginal) => {
       const usedPercent = options?.accountHome ? 70 : 10
       return { status: 'ready', limits: [{ id: 'seven_day', label: 'Weekly', usedPercent }] }
     },
+    // A project's commands and servers: never a real Claude, never the user's own ~/.claude.
+    // The probe answers nothing until it is stopped.
+    discoverClaudeProject: (
+      _projectPath: string,
+      options?: { accountHome?: string; signal?: AbortSignal },
+    ) => {
+      claude.discovered.push(options?.accountHome ?? 'default')
+      return new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(new Error('stopped')), {
+          once: true,
+        })
+      })
+    },
+    listClaudeLocalCommands: async (
+      _projectPath: string,
+      options?: { environment?: NodeJS.ProcessEnv },
+    ) => {
+      const work = options?.environment?.['CLAUDE_CONFIG_DIR'] === claude.workHome
+      return [{ name: work ? 'work-command' : 'default-command', description: '' }]
+    },
+    claudeInventoryWatchPaths: () => [],
   }
 })
 
@@ -74,6 +99,7 @@ const workHome = path.join(root, 'codex-work')
 mkdirSync(workHome)
 const claudeHome = path.join(root, 'claude-work')
 mkdirSync(claudeHome)
+claude.workHome = claudeHome
 
 /** A registry with the given folders by `provider:id`; anything else is gone. */
 function directory(
@@ -799,6 +825,34 @@ describe("a chat's account's skills and MCP servers", () => {
       'That account does not exist any more.',
     )
     await orchestrator.disposeAll()
+  })
+})
+
+describe("a chat's account's slash commands", () => {
+  const names = (list: { commands: Array<{ name: string }> }) =>
+    list.commands.map((command) => command.name).filter((name) => name.endsWith('-command'))
+
+  it("lists a chat's commands from its own account's folder, live or not", async () => {
+    const accounts = () => directory({ 'claude-code:work': claudeHome })
+    const first = setup(accounts())
+    const thread = await first.orchestrator.startThread('claude-code', root, { accountId: 'work' })
+    claude.discovered.length = 0
+
+    // Its live session lists no commands itself, so its account's discovery answers.
+    const live = await first.orchestrator.listCommands('claude-code', root, thread.id)
+    expect(names(live)).toEqual(['work-command'])
+    await first.orchestrator.disposeAll()
+
+    // After a restart the chat has no live session until it is opened again.
+    const second = setup(accounts(), first.store)
+    const stored = await second.orchestrator.listCommands('claude-code', root, thread.id)
+    expect(names(stored)).toEqual(['work-command'])
+    expect(claude.discovered).not.toContain('default')
+
+    // Without a chat the default account's commands answer, as before.
+    const project = await second.orchestrator.listCommands('claude-code', root)
+    expect(names(project)).toEqual(['default-command'])
+    await second.orchestrator.disposeAll()
   })
 })
 
