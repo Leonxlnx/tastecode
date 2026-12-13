@@ -135,6 +135,15 @@ export function clearReview(chat: string) {
   put(chat, [])
 }
 
+/**
+ * The comments on files Changes no longer lists (the file was committed or its change undone):
+ * they have no diff to sit under, yet are still counted and sent. Oldest first.
+ */
+export function leftOf(comments: readonly LineComment[], files: readonly string[]) {
+  const listed = new Set(files)
+  return comments.filter((one) => !listed.has(one.file))
+}
+
 /** Where a line sits: a removed line by the old file's number, any other by the new file's. */
 export const lineKey = (line: Pick<Quoted, 'kind' | 'n'>) =>
   `${line.kind === 'del' ? 'o' : 'n'}${line.n}`

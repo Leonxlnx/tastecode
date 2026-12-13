@@ -5,7 +5,7 @@ import { readChanges, readPatch, type Changes } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
-import { ReviewBar, useLineComments } from '../features/review/Review'
+import { LeftComments, ReviewBar, useLineComments } from '../features/review/Review'
 import { CommitBox } from './Commit'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
@@ -104,6 +104,7 @@ export function ChangesPane({ active }: PaneProps) {
   const added = files.reduce((sum, one) => sum + one.added, 0)
   const removed = files.reduce((sum, one) => sum + one.removed, 0)
   const shown = more ? files : files.slice(0, FIRST_ROWS)
+  const listed = files.map((one) => one.file)
 
   return (
     <>
@@ -141,10 +142,13 @@ export function ChangesPane({ active }: PaneProps) {
             detail={`${folder.display} has no git history to compare with.`}
           />
         ) : files.length === 0 ? (
-          <Empty
-            title="No changes"
-            detail={`Everything is committed${data.branch ? ` on ${data.branch}` : ''}.`}
-          />
+          <>
+            <Empty
+              title="No changes"
+              detail={`Everything is committed${data.branch ? ` on ${data.branch}` : ''}.`}
+            />
+            <LeftComments files={listed} />
+          </>
         ) : (
           <div className="yl-chgs" ref={list}>
             {shown.map((change) => (
@@ -161,6 +165,7 @@ export function ChangesPane({ active }: PaneProps) {
                 Show {files.length - FIRST_ROWS} more
               </button>
             )}
+            <LeftComments files={listed} />
           </div>
         )}
       </div>

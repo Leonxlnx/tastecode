@@ -25,6 +25,7 @@ import {
   addComment,
   changeComment,
   clearReview,
+  leftOf,
   lineKey,
   removeComment,
   reviewMessage,
@@ -52,6 +53,10 @@ export const REVIEW_WORDS = {
     const span = first === last ? `Line ${first}` : `Lines ${first}–${last}`
     return removed ? `Removed ${span.toLowerCase()}` : span
   },
+  /** Under a comment whose file Changes no longer lists: the file, then its lines. */
+  in: (file: string, lines: Quoted[]) => `${file} · ${REVIEW_WORDS.on(lines)}`,
+  /** The group of those comments, for a screen reader. */
+  left: (n: number) => `${n === 1 ? 'A comment' : `${n} comments`} on files no longer in Changes`,
   number: (n: number) => `Comment on line ${n}`,
   count: (n: number) => `${n} ${n === 1 ? 'comment' : 'comments'}`,
   ask: (n: number) => `Discard ${n === 1 ? 'this comment' : `these ${n} comments`}?`,
@@ -329,18 +334,21 @@ function CommentBox({
 
 function CommentCard({
   comment,
+  where = REVIEW_WORDS.on(comment.lines),
   onEdit,
   onRemove,
 }: {
   comment: LineComment
+  /** Where it is, under its words; its lines by default. */
+  where?: string
   onEdit: () => void
   onRemove: () => void
 }) {
   return (
-    <div className="f-review-card" role="note" aria-label={REVIEW_WORDS.on(comment.lines)}>
+    <div className="f-review-card" role="note" aria-label={where}>
       <p className="f-review-text">{comment.text}</p>
       <div className="f-review-foot">
-        <span className="f-review-where">{REVIEW_WORDS.on(comment.lines)}</span>
+        <span className="f-review-where">{where}</span>
         <span className="yl-side__gap" />
         <button type="button" className="yl-set__btn" onClick={onEdit}>
           {REVIEW_WORDS.edit}
@@ -349,6 +357,48 @@ function CommentCard({
           {REVIEW_WORDS.remove}
         </button>
       </div>
+    </div>
+  )
+}
+
+/**
+ * The comments on files Changes no longer lists (committed, or the change undone): no diff to
+ * sit under, so they sit after the list, each saying its file, with Edit and Remove as under a
+ * line. Without this they were counted and sent but drawn nowhere. `files`: what Changes lists.
+ */
+export function LeftComments({ files }: { files: readonly string[] }) {
+  const chat = useCurrentChat()
+  const review = useReview(chat)
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
+  if (!chat) return null
+  const left = leftOf(review, files)
+  if (left.length === 0) return null
+  return (
+    <div className="f-review-left" role="group" aria-label={REVIEW_WORDS.left(left.length)}>
+      {left.map((comment) =>
+        editing?.id === comment.id ? (
+          <CommentBox
+            key={comment.id}
+            lines={comment.lines}
+            text={editing.text}
+            editing
+            onText={(text) => setEditing({ id: comment.id, text })}
+            onSave={(text) => {
+              changeComment(chat, comment.id, text)
+              setEditing(null)
+            }}
+            onCancel={() => setEditing(null)}
+          />
+        ) : (
+          <CommentCard
+            key={comment.id}
+            comment={comment}
+            where={REVIEW_WORDS.in(comment.file, comment.lines)}
+            onEdit={() => setEditing({ id: comment.id, text: comment.text })}
+            onRemove={() => removeComment(chat, comment.id)}
+          />
+        ),
+      )}
     </div>
   )
 }
