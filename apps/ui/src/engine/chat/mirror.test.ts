@@ -529,7 +529,7 @@ describe('questions', () => {
 })
 
 describe('a failure', () => {
-  it('says so and ends the turn on it', () => {
+  it('ends the turn on it, said once on the turn’s line', () => {
     const chat = run([
       started(),
       begin({ id: 'c1', type: 'command', command: 'x' }),
@@ -538,7 +538,6 @@ describe('a failure', () => {
     ])
     expect(chat.history().items).toEqual([
       expect.objectContaining({ id: 'c1', state: 'failed' }),
-      { id: 'error:1', kind: 'notice', text: 'The agent stopped answering', tone: 'warn' },
       expect.objectContaining({
         id: 'turn:t1',
         state: 'failed',
@@ -546,6 +545,82 @@ describe('a failure', () => {
       }),
     ])
     expect(chat.info.turns).toBe(1)
+  })
+
+  it('is a note when no turn is under way', () => {
+    const chat = run([
+      started(),
+      completed(),
+      { type: 'thread.error', threadId: 'th', message: 'The agent stopped answering' },
+    ])
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({ id: 'turn:t1', state: 'done' }),
+      { id: 'error:1', kind: 'notice', text: 'The agent stopped answering', tone: 'warn' },
+    ])
+  })
+
+  // An engine's error item that ends the turn (Claude Code's API errors, #2644) came out
+  // twice: as a note and again on the failed turn's line.
+  const limited = "Claude's rate limit was reached. Try again in a few minutes."
+  const ended = [
+    started(),
+    end({ id: 'u1', type: 'message', role: 'user', text: 'hello' }),
+    end({ id: 'e1', type: 'error', role: 'assistant', text: limited }),
+    completed('t1', 'failed'),
+  ]
+
+  it('that an error item ended the turn on is said once, on the turn’s line', () => {
+    expect(run(ended).history().items).toEqual([
+      expect.objectContaining({ id: 'u1', kind: 'user' }),
+      expect.objectContaining({ id: 'turn:t1', state: 'failed', error: limited }),
+    ])
+  })
+
+  it('reads the same from its log, and live the window ends with the same chat', () => {
+    const replayed = mirror()
+    replayed.replay(log(ended))
+    expect(replayed.history().items).toEqual(run(ended).history().items)
+    expect(replayed.drain().reset).toBe(false)
+
+    const chat = mirror()
+    let shown: ChatItem[] = []
+    for (const [index, event] of ended.entries()) {
+      chat.apply(event, index + 1)
+      const { events: out, reset } = chat.drain()
+      shown = reset ? chat.history().items : applied(shown, out)
+    }
+    expect(shown).toEqual(chat.history().items)
+  })
+
+  it('stays a note when the turn went on and ended well', () => {
+    const chat = run([
+      started(),
+      end({ id: 'e1', type: 'error', text: 'One tool failed' }),
+      end({ id: 'm1', type: 'message', role: 'assistant', text: 'Done anyway' }),
+      completed(),
+    ])
+    expect(chat.history().items).toEqual([
+      { id: 'e1', kind: 'notice', text: 'One tool failed', tone: 'warn' },
+      { id: 'm1', kind: 'text', text: 'Done anyway' },
+      expect.objectContaining({ id: 'turn:t1', state: 'done' }),
+    ])
+  })
+
+  it('keeps a note that says something else than what the turn ended on', () => {
+    const chat = run([
+      started(),
+      end({ id: 'e1', type: 'error', text: 'One tool failed' }),
+      { type: 'thread.error', threadId: 'th', message: 'The agent stopped answering' },
+      completed('t1', 'failed'),
+    ])
+    expect(chat.history().items).toEqual([
+      { id: 'e1', kind: 'notice', text: 'One tool failed', tone: 'warn' },
+      expect.objectContaining({
+        id: 'turn:t1',
+        state: 'failed',
+        error: 'The agent stopped answering',
+      }),
+    ])
   })
 })
 
@@ -579,8 +654,7 @@ describe('a turn the app closed on', () => {
     const chat = run([started(), completed('t1', 'interrupted'), started('t2', 5000), restart])
     expect(chat.history().items).toEqual([
       expect.not.objectContaining({ cut: true }),
-      { id: 'error:1', kind: 'notice', text: restart.message, tone: 'warn' },
-      expect.objectContaining({ id: 'turn:t2', state: 'failed' }),
+      expect.objectContaining({ id: 'turn:t2', state: 'failed', error: restart.message }),
     ])
   })
 })
