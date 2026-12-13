@@ -247,12 +247,15 @@ function checkOf(raw: unknown): PullRequestCheck | null {
     if (!name) return null
     const status = str(node['status'])
     const conclusion = str(node['conclusion'])
+    // A cancelled job (a timeout, or stopped by hand) fails the pull request's checks on
+    // GitHub, and the server's summary says so (foldChecks): listed as skipped here, the
+    // Changes foot read "Checks failing" with no job to name and no Fix CI.
     const state: PullRequestCheck['state'] =
       status !== 'COMPLETED'
         ? 'pending'
         : conclusion === 'SUCCESS'
           ? 'passing'
-          : ['SKIPPED', 'NEUTRAL', 'CANCELLED', 'STALE'].includes(conclusion)
+          : ['SKIPPED', 'NEUTRAL', 'STALE'].includes(conclusion)
             ? 'skipped'
             : 'failing'
     const workflow = str(

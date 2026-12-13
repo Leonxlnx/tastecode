@@ -1660,14 +1660,18 @@ export class Orchestrator {
   /**
    * The chat's own session answers first, then any chat in the project, then
    * the provider's discovery service; a provider with none of them has none.
+   * With a chat, all of them are its account's: custom commands and skills
+   * live in the account's folder, also while the chat has no live session.
    */
   async listCommands(
     provider: ProviderId,
     projectPath: string,
     threadId?: string,
   ): Promise<CommandInventory> {
-    const control = this.#controls.forProvider(provider)
     const own = threadId === undefined ? undefined : this.#threads.get(threadId)
+    const chat = own?.thread ?? (threadId === undefined ? undefined : this.#store.thread(threadId))
+    const accountId = chat?.provider === provider ? chat.accountId : undefined
+    const control = this.#scope(provider, accountId).controls.forProvider(provider)
     const active: [string, AttachedThreadRuntime] | undefined =
       threadId !== undefined &&
       own?.session.listCommands &&
@@ -1678,6 +1682,7 @@ export class Orchestrator {
             provider,
             projectPath,
             ({ session }) => session.listCommands !== undefined,
+            accountId,
           )
     const readActive = active
       ? () =>
@@ -1685,7 +1690,7 @@ export class Orchestrator {
             active[1].session.listCommands!(active[1].thread.id),
           )
       : undefined
-    if (control.listCommands) this.watchProvider(provider, projectPath, ['commands'])
+    if (control.listCommands) this.watchProvider(provider, projectPath, ['commands'], accountId)
     const inventory: CommandInventory = control.listCommands
       ? await control.listCommands(projectPath, readActive)
       : { commands: readActive ? await readActive() : [], loading: false }
