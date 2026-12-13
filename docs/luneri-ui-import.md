@@ -517,13 +517,13 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
 
 ### `apps/ui/src`: fixes after QA round 8 (2026-12-12)
 
-- `panel/Browser.tsx` (bug 1, a page that closes itself): `closed` state (the mount whose page
-  closed itself) and `gone`; the view's `close` and `destroyed` events mark it, clear `ready`,
-  the guest id, loading and back/forward; `go` mounts a new view when `gone`, Reload loads the
-  address again in a new view, and the agent's part gets `hasPage` false for it. Why: Electron
-  destroys a page that calls `window.close()` but keeps its `<webview>`, so every later address
-  or Reload went to a page that no longer existed ("Invalid guestInstanceId") and the tab was
-  dead until it was closed.
+- `panel/Browser.tsx` (bug 1, a page that closes itself): the view's `close` and `destroyed`
+  events run `closePage()` while that view is still the tab's, so the tab goes back to its start
+  page as Close page leaves it, and the next address, chat link or agent page mounts a new view.
+  Why: Electron destroys a page that calls `window.close()` but keeps its `<webview>` with the
+  last picture, so every later address or Reload went to a page that no longer existed ("Invalid
+  guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
+  last picture (2026-12-13, A2).
 
 ### Removed here (13)
 

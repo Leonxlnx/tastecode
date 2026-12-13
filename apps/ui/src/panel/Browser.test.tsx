@@ -2,6 +2,7 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { askPanel, usePanelAsks } from '../features/links/open'
 import { BrowserPane } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
@@ -97,6 +98,12 @@ const view = () => {
 }
 const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Address"]')!
 
+/** The right panel's part that lets a chat's link ask for the Browser (it is already up). */
+function PanelOpener() {
+  usePanelAsks(() => undefined)
+  return null
+}
+
 /** Types an address in the Browser's field and presses Enter. */
 async function openAddress(address: string) {
   await act(async () => {
@@ -118,35 +125,59 @@ async function openPage(address: string) {
 }
 
 describe('a page in the Browser that closes itself', () => {
-  it('leaves a Browser that opens the next typed address in a new view', async () => {
+  it('leaves the tab on its start page', async () => {
     await act(async () => root.render(<BrowserPane active />))
     const closing = await openPage('http://127.0.0.1:4703/popup-signin')
     expect(closing.getAttribute('src')).toBe('http://127.0.0.1:4703/popup-signin')
 
     await act(async () => closing.closeItself())
-    await openAddress('http://127.0.0.1:4703/page')
 
-    const next = view()!
-    expect(next).not.toBe(closing)
-    expect(next.getAttribute('src')).toBe('http://127.0.0.1:4703/page')
-    // Nothing more was asked of the page that is gone.
-    expect(closing.loadURL).not.toHaveBeenCalled()
-    expect(field().value).toBe('127.0.0.1:4703/page')
+    // The start page, as Close page leaves it: no view, an empty address, nothing to reload.
+    expect(view()).toBeNull()
+    expect(host.textContent).toContain('Open a page')
+    expect(field().value).toBe('')
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Reload"]')!.disabled).toBe(
+      true,
+    )
   })
 
-  it('reloads its address in a new view', async () => {
+  it('opens the next typed address in a new view, which reloads', async () => {
     await act(async () => root.render(<BrowserPane active />))
     const closing = await openPage('http://127.0.0.1:4703/popup-signin')
 
     await act(async () => closing.closeItself())
-    const reload = host.querySelector<HTMLButtonElement>('button[aria-label="Reload"]')!
-    expect(reload.disabled).toBe(false)
-    await act(async () => reload.click())
+    const next = await openPage('http://127.0.0.1:4703/page')
+
+    expect(next).not.toBe(closing)
+    expect(next.getAttribute('src')).toBe('http://127.0.0.1:4703/page')
+    expect(field().value).toBe('127.0.0.1:4703/page')
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Reload"]')!.click(),
+    )
+    expect(next.reload).toHaveBeenCalledTimes(1)
+    // Nothing more was asked of the page that is gone.
+    expect(closing.loadURL).not.toHaveBeenCalled()
+    expect(closing.reload).not.toHaveBeenCalled()
+  })
+
+  it('opens a link clicked in a chat in a new view', async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <PanelOpener />
+          <BrowserPane active />
+        </>,
+      ),
+    )
+    const closing = await openPage('http://127.0.0.1:4703/popup-signin')
+
+    await act(async () => closing.closeItself())
+    await act(async () => void askPanel({ tool: 'browser', url: 'http://127.0.0.1:4703/notes' }))
 
     const next = view()!
     expect(next).not.toBe(closing)
-    expect(next.getAttribute('src')).toBe('http://127.0.0.1:4703/popup-signin')
-    expect(closing.reload).not.toHaveBeenCalled()
+    expect(next.getAttribute('src')).toBe('http://127.0.0.1:4703/notes')
+    expect(closing.loadURL).not.toHaveBeenCalled()
   })
 
   it('still loads a typed address in the same view while its page is open', async () => {

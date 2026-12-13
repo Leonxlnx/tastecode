@@ -86,16 +86,11 @@ export function BrowserPane({ active, close }: PaneProps) {
   const [find, setFind] = useState({ open: false, ask: 0 })
   const [zoom, setZoom] = useState(1)
   const real = host.available
-  // The view whose page closed itself (window.close()): Electron destroys that page but keeps
-  // its <webview> with the last picture, and nothing can be asked of it anymore. The next
-  // address, Reload or agent page mounts a new view.
-  const [closed, setClosed] = useState<number | null>(null)
-  const gone = real && page !== null && closed === page.mount
   const agent = useAgentBrowser({
     active,
     view,
     ready,
-    hasPage: !!first && !gone,
+    hasPage: !!first,
     session,
     mount: page?.mount ?? 0,
     open: (to, by) => go(to, by),
@@ -114,7 +109,7 @@ export function BrowserPane({ active, close }: PaneProps) {
     setFailed(null)
     setUrl(target)
     setAddress(shown(target))
-    if (!first || gone || (real && session !== by)) {
+    if (!first || (real && session !== by)) {
       ready.current = false
       setGuest(null)
       setLoading(false)
@@ -204,13 +199,12 @@ export function BrowserPane({ active, close }: PaneProps) {
       if (!fail.isMainFrame || fail.errorCode === -3) return
       setFailed({ url: fail.validatedURL, reason: fail.errorDescription })
     }
-    const mount = page?.mount ?? 0
+    // The page closed itself (window.close()): Electron destroys it but keeps its <webview>
+    // with the last picture, and nothing can be asked of it anymore. The tab goes back to its
+    // start page, as Close page does; the next page mounts a new view. Only while this view is
+    // still the tab's: a view already replaced has nothing to close.
     const onGone = () => {
-      ready.current = false
-      setClosed(mount)
-      setGuest(null)
-      setLoading(false)
-      setNav({ back: false, forward: false })
+      if (view.current === el) closePage()
     }
     const events: [string, (e: Event) => void][] = [
       ['dom-ready', onReady],
@@ -290,7 +284,6 @@ export function BrowserPane({ active, close }: PaneProps) {
   const reload = () => {
     if (loading) view.current?.stop()
     else if (failed) go(failed.url, session)
-    else if (gone) go(url, session)
     else if (real) view.current?.reload()
     else if (frame.current) frame.current.src = url
   }
