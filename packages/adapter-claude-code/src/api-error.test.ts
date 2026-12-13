@@ -5,6 +5,14 @@ describe('readableApiError', () => {
   it.each([
     [
       'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your rate limit."}}',
+      "Claude's rate limit was reached: This request would exceed your rate limit. Try again in a few minutes.",
+    ],
+    [
+      'API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"Extra usage is required for long context requests"}}',
+      "Claude's rate limit was reached: Extra usage is required for long context requests. Try again in a few minutes.",
+    ],
+    [
+      'API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}',
       "Claude's rate limit was reached. Try again in a few minutes.",
     ],
     [
@@ -20,7 +28,17 @@ describe('readableApiError', () => {
       'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.","details":{"error_code":"claude_code_version_too_old"}}}',
       'Claude refused the request: Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.',
     ],
-    ['API Error: 413 Request too large', 'Claude refused the request: Request too large'],
+    // The CLI's hint after the JSON stays.
+    [
+      'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired. Please obtain a new token or refresh your existing token."}} · Please run /login',
+      'Claude refused the request: OAuth token has expired. Please obtain a new token or refresh your existing token. Please run /login.',
+    ],
+    // Held error texts joined one per line: the first one is told.
+    [
+      'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"First"}}\nAPI Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Second"}}',
+      'Claude refused the request: First.',
+    ],
+    ['API Error: 413 Request too large', 'Claude refused the request: Request too large.'],
     [
       'API Error: 403 {"type":"error","error":{"type":"permission_error"}}',
       'Claude refused the request (error 403).',

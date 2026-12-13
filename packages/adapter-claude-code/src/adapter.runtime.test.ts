@@ -157,7 +157,8 @@ describe('Claude runtimes', () => {
   const SENTENCES = {
     '400':
       'Claude refused the request: Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.',
-    '429': "Claude's rate limit was reached. Try again in a few minutes.",
+    '429':
+      "Claude's rate limit was reached: This request would exceed your rate limit. Try again in a few minutes.",
     '529': 'Claude is overloaded right now. Try again in a few minutes.',
   }
 
