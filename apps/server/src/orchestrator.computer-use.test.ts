@@ -711,6 +711,34 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
       expect(h.driver.click).toHaveBeenCalledTimes(1)
     })
 
+    it("after a failed start, the computer's other queued prompt keeps its mark and the phone's does not", async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurnWithAlways(h)
+      await h.orchestrator.submitTurn(chat.id, 'desktop one', [], {}, undefined, 'desktop')
+      await h.orchestrator.submitTurn(chat.id, 'desktop two', [], {}, undefined, 'desktop')
+      await h.orchestrator.submitTurn(chat.id, 'phone one', [], {}, undefined, 'phone')
+      session.failSends = 1
+      ended(session, 1)
+      // The first start fails; the whole queue is reloaded from the database.
+      await until(() => session.failSends === 0)
+      await until(() => h.orchestrator.queue(chat.id).items.length === 3)
+      await h.orchestrator.submitTurn(chat.id, 'desktop three', [], {}, undefined, 'desktop')
+      await until(() => session.sent.length === 2)
+      expect(session.sent[1]).toBe('desktop one')
+      started(session, chat.id, 2)
+      expect(await clickAsks(h, chat.id, options)).toBe(false)
+      ended(session, 2)
+      await until(() => session.sent.length === 3)
+      expect(session.sent[2]).toBe('desktop two')
+      started(session, chat.id, 3)
+      expect(await clickAsks(h, chat.id, options)).toBe(false)
+      ended(session, 3)
+      await until(() => session.sent.length === 4)
+      expect(session.sent[3]).toBe('phone one')
+      started(session, chat.id, 4)
+      expect(await clickAsks(h, chat.id, options)).toBe(true)
+    })
+
     it('after a failed steer, the computer steering its own prompt again keeps "Always"', async () => {
       const h = harness()
       const { chat, session, options } = await desktopTurnWithAlways(h)
