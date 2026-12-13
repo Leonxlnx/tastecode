@@ -10,6 +10,7 @@ import {
   type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron'
+import { clearBrowsingData } from './browser-clear.js'
 import { BrowserDownloads } from './browser-downloads.js'
 import { BrowserExtensions, type BrowserExtensionInfo } from './browser-extensions.js'
 import {
@@ -152,20 +153,9 @@ export function createBrowserProfile(options: {
         return { extensions: await extensions.remove(folder) }
       })
 
-      // Signs out of every site: cookies, storage, service workers and cache of the Browser's
-      // two sessions (the user's and the agent's) only. The extensions keep their own data and
-      // background service workers (clearing those stopped an extension's background until the
-      // next start).
       ipcMain.handle('harness:clearBrowserData', async (event) => {
         own(event)
-        await agentSession().clearData()
-        const browser = browserSession()
-        const extensionOrigins = browser.extensions
-          .getAllExtensions()
-          .map((extension) => `chrome-extension://${extension.id}`)
-        await browser.clearData(
-          extensionOrigins.length > 0 ? { excludeOrigins: extensionOrigins } : {},
-        )
+        await clearBrowsingData({ user: browserSession(), agent: agentSession() })
       })
 
       ipcMain.handle('harness:browserSitePermissions', (event) => {
