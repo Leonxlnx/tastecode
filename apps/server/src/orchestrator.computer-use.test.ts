@@ -7,6 +7,11 @@ import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
 import { ComputerUseAllowRefusedError } from './computer-use/broker.js'
 import type { ComputerDriver } from './computer-use/driver.js'
+import {
+  DesktopIndicator,
+  type ComputerUseIndicator,
+  type IndicatorNotice,
+} from './computer-use/indicator.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { Store } from './store.js'
@@ -72,7 +77,10 @@ function fakeDriver(): ComputerDriver {
   }
 }
 
-function harness({ driver = fakeDriver() }: { driver?: ComputerDriver } = {}) {
+function harness({
+  driver = fakeDriver(),
+  indicator,
+}: { driver?: ComputerDriver; indicator?: ComputerUseIndicator } = {}) {
   const store = new Store(':memory:')
   const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-computer-use-'))
   const sessions: FakeSession[] = []
@@ -98,7 +106,11 @@ function harness({ driver = fakeDriver() }: { driver?: ComputerDriver } = {}) {
     agentTools: true,
     computerDriver: driver,
     // The desktop's pill and stop key, confirmed at once (indicator.test.ts tests the wait).
-    computerIndicator: { set: () => {}, shown: async () => true },
+    computerIndicator: indicator ?? {
+      set: () => {},
+      shown: async () => true,
+      refused: () => false,
+    },
     onComputerUseChanged: (status) => statuses.push(status),
     onLog: () => {},
     onLogin: () => {},
@@ -803,5 +815,53 @@ describe('an action under way and input that reaches the chat', { timeout: 30_00
     const answer = await typed
     expect(answer.isError).toBeUndefined()
     expect(answer.content[0]!.text).toBe('Typed 11 characters.')
+  })
+})
+
+describe('computer use when the desktop cannot show its stop key', { timeout: 30_000 }, () => {
+  it('refuses, gives control back, refuses the rest of the turn at once and tries again next turn', async () => {
+    // The desktop side as the overlay answers it: "cannot show" while another app holds the key.
+    let keyFree = false
+    const notices: IndicatorNotice[] = []
+    const desktop: DesktopIndicator = new DesktopIndicator((notice) => {
+      notices.push(notice)
+      if (notice.using) queueMicrotask(() => desktop.confirm(notice.seq, keyFree))
+    })
+    const h = harness({ indicator: desktop })
+    h.orchestrator.setComputerUseEnabled(true)
+    const { chat, session, options } = await runningChat(h)
+    const shot = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[0]!.id, 'approve', 'desktop')
+    expect((await shot).isError).toBe(true)
+    expect(h.orchestrator.computerUseStatus().controlling).toEqual([])
+
+    const started = Date.now()
+    const click = await tool(options, 'computer_click', { x: 1, y: 1 })
+    expect(click.isError).toBe(true)
+    expect(Date.now() - started).toBeLessThan(1_500)
+    expect(asks(h.events)).toHaveLength(1)
+    expect(notices.map((notice) => [notice.seq, notice.using])).toEqual([
+      [1, true],
+      [2, false],
+    ])
+    expect(h.driver.screenshot).not.toHaveBeenCalled()
+    expect(h.driver.click).not.toHaveBeenCalled()
+
+    keyFree = true
+    session.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+    await until(() => !h.orchestrator.isTurnRunning(chat.id))
+    await h.orchestrator.submitTurn(chat.id, 'again', [], {}, undefined, 'desktop')
+    session.emit({
+      type: 'turn.started',
+      turn: { id: 'turn-1', threadId: chat.id, status: 'running', createdAt: Date.now() },
+    })
+    await until(() => h.orchestrator.isTurnRunning(chat.id))
+    const again = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 2)
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'approve', 'desktop')
+    expect((await again).isError).toBeUndefined()
+    expect(notices.at(-1)).toMatchObject({ seq: 3, using: true })
+    expect(h.driver.screenshot).toHaveBeenCalledTimes(1)
   })
 })

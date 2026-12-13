@@ -113,6 +113,11 @@ export class ComputerUseBroker {
   #declined = new Map<string, string>()
   #asks = new Map<string, Ask>()
   #askOf = new Map<string, Ask>()
+  /**
+   * Chat -> the turn in which the desktop said it cannot show that the computer is in use (its
+   * stop key is taken). The rest of that turn is refused at once; the next turn tries again.
+   */
+  #cannotShow = new Map<string, string>()
   /** Chat -> when its control began. */
   #controlling = new Map<string, number>()
   /** Chat -> ends that chat's action under way. */
@@ -193,6 +198,7 @@ export class ComputerUseBroker {
     if (ask) this.#settle(ask, 'deny')
     if (this.#allowed.get(threadId) !== WHOLE_CHAT) this.#allowed.delete(threadId)
     this.#declined.delete(threadId)
+    this.#cannotShow.delete(threadId)
     // A turn the user stopped must not go on typing inside the helper.
     this.#endAction(threadId)
     if (this.#controlling.delete(threadId)) this.#changed()
@@ -277,13 +283,20 @@ export class ComputerUseBroker {
     const threadId = caller.threadId
     const turnId = this.#host.turnOf(threadId)
     this.#refuseIfAnotherControls(threadId)
+    // The desktop already said it cannot show this turn's use: no pill, no stop key, no action.
+    if (this.#cannotShow.get(threadId) === turnId) {
+      throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
+    }
     await this.#permission(threadId, turnId, signal)
     const release = await this.#lock(signal)
     try {
-      // While it waited, the turn may have ended, the user may have pressed Stop, or another
-      // chat may have taken over.
+      // While it waited, the turn may have ended, the user may have pressed Stop, another
+      // chat may have taken over, or the desktop may have refused an action ahead of it.
       if (!this.#stillTurn(threadId, turnId)) {
         throw new AgentToolError('The turn ended. Continue without computer use.')
+      }
+      if (this.#cannotShow.get(threadId) === turnId) {
+        throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
       }
       if (!this.#isAllowed(threadId, turnId)) {
         throw new AgentToolError('The user stopped computer use. Continue without it.')
@@ -303,10 +316,18 @@ export class ComputerUseBroker {
       try {
         // Nothing reaches the computer until the desktop shows that an agent uses it, with Stop.
         const shown = (await this.#indicator?.shown(acting)) === true
+        // The desktop's refusal holds for the rest of the turn whatever else ended this action
+        // meanwhile (a Stop, input from elsewhere, a hang-up): the chat gives control back now,
+        // so it does not stay "controlling" without a pill, and later actions do not wait again.
+        const refused = !shown && this.#indicator?.refused() === true
+        if (refused) {
+          this.#cannotShow.set(threadId, turnId)
+          if (this.#controlling.delete(threadId)) this.#changed()
+        }
         // While it waited on the pill the user may have stopped it, input from elsewhere may
         // have taken the permission back, or the turn may have ended.
         if (stop.signal.aborted || !this.#controlling.has(threadId)) {
-          throw new AgentToolError(endedBecause(stop.signal))
+          throw new AgentToolError(refused ? COMPUTER_INDICATOR_REFUSED : endedBecause(stop.signal))
         }
         if (!this.#stillTurn(threadId, turnId)) {
           throw new AgentToolError('The turn ended. Continue without computer use.')
@@ -317,6 +338,8 @@ export class ComputerUseBroker {
         if (!shown) throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
         return await this.#act(driver, request, combo, acting)
       } catch (error) {
+        // A refusal or an end this method already worded stays as it is.
+        if (error instanceof AgentToolError) throw error
         if (stop.signal.aborted) throw new AgentToolError(endedBecause(stop.signal))
         if (error instanceof ComputerDriverError) throw new AgentToolError(error.message)
         throw error
@@ -496,6 +519,7 @@ export class ComputerUseBroker {
     if (ask) this.#settle(ask, 'deny')
     this.#allowed.delete(threadId)
     this.#declined.delete(threadId)
+    this.#cannotShow.delete(threadId)
     this.#controlling.delete(threadId)
     this.#endAction(threadId)
   }
