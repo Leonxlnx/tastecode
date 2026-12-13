@@ -325,6 +325,8 @@ export class ComputerUseBroker {
         if (!shown) throw new AgentToolError(COMPUTER_INDICATOR_REFUSED)
         return await this.#act(driver, request, combo, acting)
       } catch (error) {
+        // A refusal or an end this method already worded stays as it is.
+        if (error instanceof AgentToolError) throw error
         if (stop.signal.aborted) {
           throw new AgentToolError('The user stopped computer use. Continue without it.')
         }

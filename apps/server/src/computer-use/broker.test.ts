@@ -327,7 +327,8 @@ describe('computer use broker', () => {
       // The desktop's "cannot show" and the engine's hang-up land together.
       desktop.confirm(1, false)
       call.abort()
-      await expect(typing).rejects.toThrow(AgentToolError)
+      // The agent reads the refusal, which holds for the rest of its turn.
+      await expect(typing).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
       expect(broker.status().controlling).toEqual([])
       expect(statuses.at(-1)?.controlling).toEqual([])
       expect(notices.at(-1)).toEqual({ type: 'harness:computerUseIndicator', seq: 2, using: false })
