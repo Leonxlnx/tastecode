@@ -602,9 +602,7 @@ export class ComputerUseBroker {
 
 /** Why an action under way was ended, as the agent reads it. */
 function endedBecause(stop: AbortSignal): string {
-  return stop.reason === WITHDRAWN
-    ? COMPUTER_ACTION_WITHDRAWN
-    : COMPUTER_USE_STOPPED
+  return stop.reason === WITHDRAWN ? COMPUTER_ACTION_WITHDRAWN : COMPUTER_USE_STOPPED
 }
 
 function keysOf(keys: string): KeyCombo {
