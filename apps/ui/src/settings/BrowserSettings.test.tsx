@@ -123,4 +123,28 @@ describe('Settings › Browser', () => {
     expect(host.textContent).not.toContain('meet.example')
     expect(host.textContent).toContain('No site has asked')
   })
+
+  it('reads them again also when clearing a session failed, and keeps Cleared when only that read fails', async () => {
+    const openClear = () => {
+      act(() =>
+        [...host.querySelectorAll('button')]
+          .find((b) => b.textContent === 'Clear browsing data')!
+          .click(),
+      )
+      act(() => button('Clear').click())
+    }
+    act(() => root.render(<BrowserSettings />))
+    await settle()
+    shell.clearBrowserData.mockRejectedValueOnce(new Error('busy'))
+    shell.browserSitePermissions.mockResolvedValueOnce([])
+    openClear()
+    await settle()
+    expect(host.querySelector('.yl-set__end')).toBeNull()
+    expect(host.textContent).toContain('No site has asked')
+
+    shell.browserSitePermissions.mockRejectedValueOnce(new Error('gone'))
+    openClear()
+    await settle()
+    expect(host.querySelector('.yl-set__end')!.textContent).toBe('Cleared')
+  })
 })
