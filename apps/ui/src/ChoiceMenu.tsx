@@ -15,7 +15,7 @@ import { light } from './menu'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { glideHeight } from './glide'
-import { EDGE, placeSheet, type Place } from './menuPlace'
+import { EDGE, keepInside, placeSheet, unfoldedHeight, type Place } from './menuPlace'
 
 export type Choice = {
   id: string
@@ -126,6 +126,7 @@ export function ChoiceMenu({
   const [closing, setClosing] = useState(false)
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [place, setPlace] = useState<Place | null>(null)
+  const [fit, setFit] = useState<Place | null>(null)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState<string | null>(null)
   const [unfolded, setUnfolded] = useState<string | null>(null)
@@ -172,6 +173,7 @@ export function ChoiceMenu({
       setShown(true)
       setClosing(false)
       setPlace(null)
+      setFit(null)
       setQuery('')
       setUnfolded(null)
       setActive(fromKeys ? `choice:${value}` : null)
@@ -204,6 +206,15 @@ export function ChoiceMenu({
     const height = box.offsetHeight
     setPlace(placeSheet(at, left, height, height - list.offsetHeight, innerHeight))
   })
+
+  // A tray row that unfolds after the sheet was placed (a confirm, a list of options) makes it
+  // taller: keep it inside the window, back where it opened once the row folds again.
+  useLayoutEffect(() => {
+    const box = sheet.current
+    if (!place || !box) return
+    const next = keepInside(place, unfoldedHeight(box), innerHeight)
+    setFit(next === place ? null : next)
+  }, [unfolded, place])
 
   useEffect(() => {
     if (!open || !place) return
@@ -365,7 +376,7 @@ export function ChoiceMenu({
       data-side={place?.side}
       style={
         place
-          ? { left: place.left, top: place.top, bottom: place.bottom, width }
+          ? { left: place.left, top: (fit ?? place).top, bottom: (fit ?? place).bottom, width }
           : { left: 0, top: 0, width, visibility: 'hidden' }
       }
       onMouseDown={(e) => {

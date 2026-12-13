@@ -1,4 +1,7 @@
-/* Where a menu sheet (ChoiceMenu) sits against the window as it opens. */
+/* Where a menu sheet (ChoiceMenu) sits against the window. `placeSheet` picks the place as the
+   sheet opens; `keepInside` keeps that place while the sheet grows afterwards (a tray row that
+   unfolds, such as "Delete chat…" and its confirm), moving it only as far as the window's edge
+   needs. */
 
 export const GAP = 6
 export const EDGE = 8
@@ -36,4 +39,28 @@ export function placeSheet(
   }
   const top = Math.max(EDGE, Math.min(below, viewHeight - EDGE - height))
   return { left, top: Math.round(top), side: 'below' }
+}
+
+/** The opening place, moved just enough that a sheet now `height` tall stays inside the window
+    (EDGE from each side). A sheet that still fits keeps its place exactly. */
+export function keepInside(place: Place, height: number, viewHeight: number): Place {
+  const last = viewHeight - EDGE
+  if (place.top !== undefined) {
+    if (place.top + height <= last) return place
+    return { ...place, top: Math.round(Math.max(EDGE, last - height)) }
+  }
+  if (place.bottom === undefined || viewHeight - place.bottom - height >= EDGE) return place
+  return { ...place, bottom: Math.round(Math.max(EDGE, viewHeight - EDGE - height)) }
+}
+
+/** The sheet's height once every unfolding row (.yl-acc) has finished: the rows that are
+    opening count with their full content, the ones closing with none. Read right after the
+    row's state changed, while its transition is still at its first frame. */
+export function unfoldedHeight(sheet: HTMLElement) {
+  let height = sheet.offsetHeight
+  for (const fold of sheet.querySelectorAll<HTMLElement>('.yl-acc')) {
+    const inner = fold.firstElementChild as HTMLElement | null
+    height += (fold.hasAttribute('data-open') ? (inner?.scrollHeight ?? 0) : 0) - fold.offsetHeight
+  }
+  return height
 }
