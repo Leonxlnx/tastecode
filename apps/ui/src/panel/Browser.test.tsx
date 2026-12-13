@@ -259,6 +259,70 @@ describe('Enter in the address field of an agent’s page', () => {
     expect(agents.loadURL).toHaveBeenCalledWith(AGENTS)
   })
 
+  it('forgets a keystroke once the page puts its own address in the field', async () => {
+    const agents = await agentPage()
+    await focusField()
+    await type('x')
+    // The page (or the agent) moves on while the field has focus: its address replaces the words.
+    const moved = Object.assign(new Event('did-navigate'), {
+      url: 'https://shop.test/',
+      isMainFrame: true,
+    })
+    await act(async () => agents.dispatchEvent(moved))
+    expect(field().value).toBe('shop.test')
+    await press()
+    expect(view()).toBe(agents)
+    expect(agents.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
+    expect(agents.loadURL).toHaveBeenLastCalledWith('https://shop.test/')
+  })
+
+  it.each([
+    'shop.test',
+    'shop.test/',
+    'SHOP.Test',
+    'https://shop.test',
+    'https://SHOP.TEST/',
+    '  shop.test/  ',
+  ])(
+    'reads “%s” as the agent’s own root address: it stays in the agent’s session',
+    async (text) => {
+      await act(async () => root.render(<BrowserPane active />))
+      await act(async () => agent.open!('https://shop.test/', 'agent'))
+      const agents = view()!
+      await act(async () => agents.dispatchEvent(new Event('dom-ready')))
+      await focusField()
+      await type(text)
+      await press()
+      expect(view()).toBe(agents)
+      expect(agents.loadURL).toHaveBeenLastCalledWith('https://shop.test/')
+    },
+  )
+
+  it('reads a path with or without its last slash as the same address', async () => {
+    const agents = await agentPage()
+    await focusField()
+    await type('Shop.test/cart/?ref=agent')
+    await press()
+    expect(view()).toBe(agents)
+    expect(agents.loadURL).toHaveBeenLastCalledWith(AGENTS)
+  })
+
+  it.each(['shop.test/other', 'http://shop.test/', 'other.test', 'shop test'])(
+    'opens “%s”, another address, in the user’s session',
+    async (text) => {
+      await act(async () => root.render(<BrowserPane active />))
+      await act(async () => agent.open!('https://shop.test/', 'agent'))
+      const agents = view()!
+      await act(async () => agents.dispatchEvent(new Event('dom-ready')))
+      await focusField()
+      await type(text)
+      await press()
+      expect(view()).not.toBe(agents)
+      expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+      expect(agents.loadURL).not.toHaveBeenCalled()
+    },
+  )
+
   it('opens an address the user typed in the user’s session, in a new view', async () => {
     const agents = await agentPage()
     await focusField()
