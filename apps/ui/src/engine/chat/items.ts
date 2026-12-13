@@ -8,6 +8,7 @@
  * which this stands in for.
  */
 import type { ChatItem, ChatToolKind } from '@yolren/contracts'
+import { PRODUCT_NAME } from '../../product'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
 import { capped, parseDiff } from './diff'
 import { helperOf } from './helpers'
@@ -55,6 +56,18 @@ export function oneLine(text: string, most = 240): string {
 
 /** An address without its scheme. */
 const site = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
+
+/**
+ * The id of the app's own MCP server, the one its agent tools come from (the server's
+ * AGENT_TOOLS_SERVER_ID). Agents name its tools after it (`mcp__tastecode__browser_read_text`,
+ * Codex `tastecode.browser_read_text`) and keep permissions under those names, so the id
+ * stays as it is; a row shows the product's name for it.
+ */
+const OWN_SERVER = 'tastecode'
+
+/** A tool of the app's own server as Codex names it (`<server>.<tool>`): the tool's name. */
+const ownCodexTool = (name: string) =>
+  name.startsWith(`${OWN_SERVER}.`) ? name.slice(OWN_SERVER.length + 1) : undefined
 
 /** A tool's name for people when nothing better is known: "mcp__github__list_issues" is
     "List issues". */
@@ -116,8 +129,15 @@ function describe(
       : /grep|glob|search|find|^ls$|list/.test(lower)
         ? 'search'
         : 'other'
+  const own = ownCodexTool(name)
+  if (own) return { tool, title: plain(own) || own, detail: PRODUCT_NAME }
   const server = name.startsWith('mcp__') ? (name.split('__')[1] ?? '') : ''
-  return { tool, title: plain(name) || name, ...some(server || toolArgumentSnippet(args) || '') }
+  const shownServer = server === OWN_SERVER ? PRODUCT_NAME : server
+  return {
+    tool,
+    title: plain(name) || name,
+    ...some(shownServer || toolArgumentSnippet(args) || ''),
+  }
 }
 
 const stateOf = (item: Item): ToolRow['state'] =>
