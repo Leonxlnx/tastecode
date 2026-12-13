@@ -598,6 +598,64 @@ describe('computer use broker', () => {
       expect(driver.screen).not.toHaveBeenCalled()
     })
 
+    it('names no source for the withdrawal, since a phone is only one of the paths to it', () => {
+      // The same path runs for a phone's pin, rename, settings or queue edit, a second client on
+      // this computer and a queued prompt whose sender is no longer known.
+      expect(COMPUTER_ACTION_WITHDRAWN).not.toMatch(/outside this computer|phone|new input/i)
+      expect(COMPUTER_ACTION_WITHDRAWN).toMatch(/not confirmed to come from the user at this computer/)
+      expect(COMPUTER_ACTION_WITHDRAWN).toMatch(/asks the user at this computer first/)
+    })
+
+    it('tells a second action that waited behind the withdrawn one about the withdrawal, not a Stop', async () => {
+      const slow = fakeDriver({
+        type: vi.fn(
+          (_text: string, signal: AbortSignal) =>
+            new Promise<void>((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(new ComputerDriverError('cancelled')))
+            }),
+        ),
+      })
+      const { broker, signal, answerNext, asks, host, calls } = setup({ driver: slow.driver })
+      answerNext('approve-session')
+      await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'long' }, signal)
+      await vi.waitFor(() => expect(slow.driver.type).toHaveBeenCalled())
+      // Allowed already, so it passes the ask and waits at the lock behind the typing.
+      const pressing = broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      broker.withdraw('chat-a')
+      await expect(typing).rejects.toThrow(COMPUTER_ACTION_WITHDRAWN)
+      await expect(pressing).rejects.toThrow(COMPUTER_ACTION_WITHDRAWN)
+      // Only the wording differs from a Stop: nothing was pressed, nothing asked, no turn stopped.
+      expect(calls.filter(([kind]) => kind === 'key')).toEqual([])
+      expect(asks()).toHaveLength(1)
+      expect(host.interrupt).not.toHaveBeenCalled()
+    })
+
+    it('a Stop after the withdrawal is still told as a Stop', async () => {
+      let release!: () => void
+      const slow = fakeDriver({
+        type: vi.fn(
+          (_text: string, signal: AbortSignal) =>
+            new Promise<void>((resolve, reject) => {
+              release = resolve
+              signal.addEventListener('abort', () => reject(new ComputerDriverError('cancelled')))
+            }),
+        ),
+      })
+      const { broker, signal, answerNext } = setup({ driver: slow.driver })
+      answerNext('approve-session')
+      await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'long' }, signal)
+      await vi.waitFor(() => expect(slow.driver.type).toHaveBeenCalled())
+      const pressing = broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      broker.stop('chat-a')
+      release()
+      await expect(typing).rejects.toThrow('The user stopped computer use.')
+      await expect(pressing).rejects.toThrow('The user stopped computer use.')
+    })
+
     it("another chat's input from elsewhere leaves this chat's action alone", async () => {
       let finish!: () => void
       const slow = fakeDriver({
