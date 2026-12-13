@@ -53,6 +53,31 @@ describe('the desktop indicator', () => {
     expect(await cancelled).toBe(false)
   })
 
+  it('remembers that the desktop said it cannot show this use, until the next notice', async () => {
+    const indicator = new DesktopIndicator(() => {}, 5_000)
+    indicator.set(true)
+    expect(indicator.refused()).toBe(false)
+    indicator.confirm(1, false)
+    expect(indicator.refused()).toBe(true)
+    // A later wait for the same use does not sit out the timeout.
+    const started = Date.now()
+    expect(await indicator.shown(never)).toBe(false)
+    expect(Date.now() - started).toBeLessThan(1_000)
+    // The next use is asked anew.
+    indicator.set(false)
+    indicator.set(true)
+    expect(indicator.refused()).toBe(false)
+    indicator.confirm(3, true)
+    expect(await indicator.shown(never)).toBe(true)
+  })
+
+  it('a desktop that did not answer has not refused', async () => {
+    const indicator = new DesktopIndicator(() => {}, 20)
+    indicator.set(true)
+    expect(await indicator.shown(never)).toBe(false)
+    expect(indicator.refused()).toBe(false)
+  })
+
   it('without a working channel nothing is ever shown', async () => {
     const indicator = new DesktopIndicator(() => {
       throw new Error('channel closed')
