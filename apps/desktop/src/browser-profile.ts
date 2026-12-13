@@ -155,7 +155,11 @@ export function createBrowserProfile(options: {
 
       ipcMain.handle('harness:clearBrowserData', async (event) => {
         own(event)
-        await clearBrowsingData({ user: browserSession(), agent: agentSession() })
+        await clearBrowsingData({
+          user: browserSession(),
+          agent: agentSession(),
+          permissions: store,
+        })
       })
 
       ipcMain.handle('harness:browserSitePermissions', (event) => {
