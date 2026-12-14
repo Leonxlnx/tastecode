@@ -8,6 +8,9 @@
  *   not now, when they finish, or stop them and update. Waiting for them, it can install
  *   now (asked once more, since that stops them) or later. A build without the app updater
  *   (one run from source) compares its checkout with GitHub through TasteCode's server.
+ * - Diagnostics, in the desktop app only: whether the shell keeps its local log of the window's
+ *   crashes, hangs and errors (off until turned on), and its folder, to find the log and send it
+ *   along when something broke. The window has no menu bar on Windows, so this is the way in.
  * - Source: the repository on GitHub, opened in your browser.
  *
  * The sidebar's update button offers the same (UpdateButton.tsx); both follow signals.ts.
@@ -17,9 +20,9 @@ import type { SourceCheck } from '@yolren/contracts'
 import { openLink } from '../chat/store'
 import { host } from '../host'
 import { UpdateIcon } from '../features/shell/icons'
-import { GitHubIcon, InfoIcon, RunningIcon } from '../icons'
-import { Heading } from '../Settings'
-import { inDesktop } from '../shell'
+import { ExternalIcon, GitHubIcon, InfoIcon, RunningIcon } from '../icons'
+import { Heading, Toggle } from '../Settings'
+import { inDesktop, shellBridge } from '../shell'
 import { updates, useInstall, useUpdate } from '../signals'
 import { PRODUCT_NAME } from '../product'
 import { chatCount, runningLabel, waitingLabel } from '../updates'
@@ -37,6 +40,56 @@ function sourceVerdict(check: SourceCheck | undefined): string | undefined {
     return `Newer: ${short(check.remote.sha)} · pull and restart`
   // Without the local commit, a newer one on GitHub is only a guess.
   return check.remote ? `This commit unknown · latest ${short(check.remote.sha)}` : 'No answer'
+}
+
+/**
+ * The shell's local diagnostics log: a switch, and a button that opens its folder. Nothing
+ * outside the desktop app, or while the shell has not said yet whether the log is on.
+ */
+function Diagnostics() {
+  const [on, setOn] = useState<boolean>()
+  useEffect(() => {
+    const shell = shellBridge()
+    if (!inDesktop() || !shell?.getDiagnosticsEnabled) return
+    let live = true
+    shell.getDiagnosticsEnabled().then(
+      (enabled) => live && setOn(enabled),
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [])
+  const shell = shellBridge()
+  if (on === undefined || !shell) return null
+
+  const change = (next: boolean) => {
+    const was = on
+    setOn(next)
+    shell.setDiagnosticsEnabled?.(next).then(setOn, () => setOn(was))
+  }
+
+  return (
+    <>
+      <div className="yl-set__card">
+        <Toggle
+          label="Keep a diagnostics log on this computer"
+          detail="Writes crashes, hangs and errors of the app’s window to a file that stays on this computer"
+          on={on}
+          onChange={change}
+        />
+      </div>
+      <button
+        className="yl-set__add"
+        onClick={() => void shell.openDiagnostics?.().catch(() => {})}
+      >
+        <span className="yl-set__icon">
+          <ExternalIcon />
+        </span>
+        Open diagnostics folder
+      </button>
+    </>
+  )
 }
 
 export function About() {
@@ -231,6 +284,7 @@ export function About() {
             </div>
           )}
         </div>
+        <Diagnostics />
       </div>
       <Heading title="Source" />
       <div className="yl-set__sheet">
