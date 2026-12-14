@@ -711,7 +711,17 @@
           coordination folder outside the repository, under installer\final-68c9adceb. It is not
           installed, was never started where it lies, and is not a release: a release is built from
           main. QA round 10 tested the build before it (dev 7fdef8d92); a recheck of the nine fixes
-          since then runs on this build, and its result is not in yet.
+          since then ran on copies of this build. Eight of the nine work: the port sentence with
+          Retry and a single server start; the focus after New chat, the first-run sheet and
+          Settings; the note for a chat of an agent the build does not offer; the note's contrast,
+          5.30:1; Appearance's choices inside their card from 900 to 1283 px; the three lines for a
+          commit without a git identity; the queue log lines, with no prompt text in them; the skill
+          summary. The ninth, the note "No agent is set up yet" (#2949), shows when no agent can run
+          because none is installed or signed in, but not when an agent's CLI is present and broken
+          (every call exits non-zero): then New chat shows no note, and Enter gives "That message
+          wasn't sent: Claude Code process exited with code 1". The recheck's smoke pass had no
+          failed step (computer use was only read, not switched on), no console or main-process
+          error; eight ordinary starts were usable in 1 to 1.5 s, and every quit ended with exit 0.
         </p>
         <p class="sub">
           Open after the night: the drafts #2909 (the program file named Syntax.exe), #2939 (the
