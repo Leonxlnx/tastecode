@@ -282,11 +282,17 @@ export function organize(
 
   let sections: Section[]
   if (view.organize === 'project') {
+    const byProject = new Map<string, Chat[]>()
+    for (const chat of rest) {
+      const list = byProject.get(chat.project)
+      if (list) list.push(chat)
+      else byProject.set(chat.project, [chat])
+    }
     sections = projects.map((project) => ({
       kind: 'project',
       key: `project:${project.id}`,
       project,
-      chats: rest.filter((chat) => chat.project === project.id),
+      chats: byProject.get(project.id) ?? [],
     }))
   } else if (view.organize === 'activity') {
     sections = ACTIVITY.map(({ key, label, holds }) => ({
