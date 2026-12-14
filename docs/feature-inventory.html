@@ -3699,9 +3699,11 @@
                   navigation, and stable pagination over an immutable ranked server snapshot with
                   indexed range seeks; opaque result identities retain selection and DOM focus
                   across inserts, and closing search restores an available opener or composer; full
-                  messages remain searchable, while tool output indexes its first 12K and last 4K
-                  characters; opening a message hit jumps to it once, and returning to that chat
-                  later does not jump or stop following a streaming answer again</span
+                  messages remain searchable, while command output indexes its first 12K and last 4K
+                  characters; tool calls and errors are left out (raw JSON listed as messages
+                  before), also in stores indexed by older builds; opening a message hit jumps to it
+                  once, and returning to that chat later does not jump or stop following a streaming
+                  answer again</span
                 ></span
               ></label
             >
