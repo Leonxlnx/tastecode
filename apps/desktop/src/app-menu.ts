@@ -134,7 +134,8 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
         action('Next Chat', 'nextChat'),
         separator,
         action('Pin or Unpin Chat', 'toggleSessionPin'),
-        action('Delete Current Chat…', 'archiveSession'),
+        // The interface archives the chat that's up, as its chat row's Archive does.
+        action('Archive Chat', 'archiveSession'),
         action('Open Restore Points…', 'rollback'),
       ],
     },
