@@ -62,15 +62,28 @@ const site = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
  * AGENT_TOOLS_SERVER_ID, which no other server may take). Agents name its tools after it
  * (`mcp__tastecode__browser_read_text`, `tastecode.browser_read_text`,
  * `tastecode_browser_read_text`) and keep permissions under those names, so the id stays as
- * it is; a row shows the product's name for it.
+ * it is; a row shows the product's name for it. The iOS simulator's server (the server's
+ * SIMULATOR_MCP_SERVER_ID) is the app's too and is shown the same way.
  */
-const OWN_SERVER = 'tastecode'
+const OWN_SERVERS = ['tastecode', 'tastecode-simulator']
 
-/** A tool of the app's own server named `<server>.<tool>` or `<server>_<tool>`: the tool. */
-const ownTool = (name: string) =>
-  name.startsWith(`${OWN_SERVER}.`) || name.startsWith(`${OWN_SERVER}_`)
-    ? name.slice(OWN_SERVER.length + 1)
-    : undefined
+/**
+ * The skills that come with the app carry its Claude Code plugin's name (`tastecode:cinetic`,
+ * the server's DEFAULT_SKILL_ID_PREFIX); a row shows the skill's own name, as Settings does.
+ */
+const OWN_SKILL_PREFIX = 'tastecode:'
+
+/** A tool of the app's own servers named `<server>.<tool>` or `<server>_<tool>`: the tool. */
+const ownTool = (name: string) => {
+  for (const server of OWN_SERVERS) {
+    if (name.startsWith(`${server}.`) || name.startsWith(`${server}_`))
+      return name.slice(server.length + 1)
+  }
+  return undefined
+}
+
+const shownSkill = (skill: string) =>
+  skill.startsWith(OWN_SKILL_PREFIX) ? skill.slice(OWN_SKILL_PREFIX.length) : skill
 
 /** A tool's name for people when nothing better is known: "mcp__github__list_issues" is
     "List issues". */
@@ -117,7 +130,7 @@ function describe(
         ...some(oneLine(str(fields['description']) || str(fields['prompt']), 120)),
       }
     case 'Skill':
-      return { tool: 'other', title: TOOL.skill, ...some(str(fields['skill'])) }
+      return { tool: 'other', title: TOOL.skill, ...some(shownSkill(str(fields['skill']))) }
     case 'ToolSearch':
       return { tool: 'other', title: TOOL.findTools, ...some(oneLine(str(fields['query']))) }
     case 'ExitPlanMode':
@@ -135,7 +148,7 @@ function describe(
   const own = ownTool(name)
   if (own) return { tool, title: plain(own) || own, detail: PRODUCT_NAME }
   const server = name.startsWith('mcp__') ? (name.split('__')[1] ?? '') : ''
-  const shownServer = server === OWN_SERVER ? PRODUCT_NAME : server
+  const shownServer = OWN_SERVERS.includes(server) ? PRODUCT_NAME : server
   return {
     tool,
     title: plain(name) || name,
