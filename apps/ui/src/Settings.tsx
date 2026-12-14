@@ -124,9 +124,13 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           <span className="yl-set__name">{name}</span>
           {account.plan && <span className="yl-set__plan">{account.plan}</span>}
           {inUse && account.signedIn && <span className="yl-set__tag">In use</span>}
-          <span className="yl-set__state" data-high={state.high ? '' : undefined}>
+          <span
+            className="yl-set__state"
+            data-high={state.high ? '' : undefined}
+            title={state.text}
+          >
             {account.signingIn && <RunningIcon kind="chase" />}
-            {state.text}
+            <span className="yl-set__state-text">{state.text}</span>
           </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>

@@ -17,6 +17,9 @@ Downloads, Verification) so its first part can be pasted into the release body.
 
 ## New
 
+- **TasteCode is now called Syntax.** It is the same app: your chats, projects, accounts and
+  settings are read from the same place as before. The download files and the GitHub
+  repository keep the name TasteCode for now.
 - **A new interface.** Syntax looks and works differently: a new sidebar, chat, chat box,
   right panel and Settings. Your chats, projects, accounts and limits are the same ones, read
   from the same place on your computer.
@@ -109,6 +112,8 @@ shown.
 Existing installations update on their own: TasteCode checks shortly after start and every
 hour, downloads in the background and installs when you quit, unless a chat is still running.
 You can also use **Settings > About > Check for updates** and **Restart to update**.
+On Windows, a taskbar pin made before the update keeps working but can still be labelled
+Taste Code; unpin it and pin Syntax again to rename it.
 
 ## Downloads
 
