@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 /** What the window asked the host, and the chat as the chat store has it. */
 const asked = vi.hoisted(() => [] as ClientMessage[])
 const chat = vi.hoisted(() => ({ loaded: true }))
+/** What the engine says changed since the point. */
+const changed = vi.hoisted(() => ({ files: ['notes.txt'] }))
 
 vi.mock('../host', () => ({
   host: { available: true, engine: true, demo: false, send: () => {}, on: () => () => {} },
@@ -17,7 +19,7 @@ vi.mock('../host', () => ({
   request: async (make: (id: string) => ClientMessage, reply: string) => {
     const message = make(`ask-${asked.length + 1}`)
     asked.push(message)
-    if (reply === 'chat.changedSince') return { type: reply, id: 'x', files: ['notes.txt'] }
+    if (reply === 'chat.changedSince') return { type: reply, id: 'x', files: changed.files }
     if (message.type === 'chat.restore') return { type: reply, id: 'x', ok: true, undo: 'tok-1' }
     return { type: reply, id: 'x', ok: true }
   },
@@ -35,6 +37,7 @@ beforeEach(() => {
   localStorage.clear()
   asked.length = 0
   chat.loaded = true
+  changed.files = ['notes.txt']
   box = document.createElement('div')
   document.body.append(box)
   root = createRoot(box)
@@ -138,6 +141,27 @@ describe('the line after a restore', () => {
       act(() => root.render(<second.Restored chat="c1" working={false} lastUser="local:c" />))
       await settle()
       expect(line()).toBeNull()
+    },
+    SLOW,
+  )
+})
+
+// S04-07: "No files changed since." said more than it knows: other chats or you may have.
+describe('the restore card', () => {
+  it(
+    'says none of this chat’s files changed when nothing goes back',
+    async () => {
+      changed.files = []
+      const { RestoreCard } = await launch()
+      act(() =>
+        root.render(
+          <RestoreCard chat="c1" asking={{ row: 'local:a', point: POINT, what: 'message' }} />,
+        ),
+      )
+      await settle()
+      expect(box.textContent).toContain(
+        'What came after it leaves the chat. None of this chat’s files changed since.',
+      )
     },
     SLOW,
   )
