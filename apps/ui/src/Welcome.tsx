@@ -46,7 +46,8 @@ export const useWelcomeUp = () => useSyncExternalStore(watch, () => showing > 0)
 /** Whether the Welcome sheet was put away with Done on this computer. */
 export const useWelcomeDone = () => useSyncExternalStore(watch, welcomeDone)
 
-export function Welcome() {
+/** `onDone`: after Done, once the sheet is gone (New chat puts the focus in its chat box). */
+export function Welcome({ onDone }: { onDone?: () => void } = {}) {
   const [gone, setGone] = useState(welcomeDone)
   const agents = useAgents()
   // Once up it stays until Done, also after an agent is signed in from it.
@@ -66,6 +67,7 @@ export function Welcome() {
       // Not kept: it shows again next time, until an agent is signed in.
     }
     setGone(true)
+    onDone?.()
   }
   return (
     <Suspense fallback={null}>
