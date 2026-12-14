@@ -864,6 +864,13 @@ describe('failed provider starts', () => {
       await expect(orchestrator.startThread('codex', process.cwd())).rejects.toThrow(
         "Codex couldn't start (it exited with code 1). Check it in Settings › Agents.",
       )
+      // What it wrote last goes with it.
+      startBarriers.push(
+        rejected(Object.assign(exitedAtStart(1), { startExitDetail: 'Invalid API key' })),
+      )
+      await expect(orchestrator.startThread('codex', process.cwd())).rejects.toThrow(
+        "Codex couldn't start (it exited with code 1): Invalid API key. Check it in Settings › Agents.",
+      )
       // Any other failure, a reason the agent gave included, keeps its own words.
       startBarriers.push(rejected(new Error('Codex exited (code 1): CODEX_HOME is missing')))
       await expect(orchestrator.startThread('codex', process.cwd())).rejects.toThrow(

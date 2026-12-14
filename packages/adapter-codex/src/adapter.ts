@@ -172,17 +172,31 @@ const BARE_PROCESS_EXIT = /^Codex exited \(code (-?\d+)\)$/
 
 /**
  * A start that ended with the process gone says why Codex refused, keeping the exit as the
- * cause. Without a reason it carries the exit code as `startExitCode`, from which the server
- * says the chat's agent couldn't start and where to check it.
+ * cause. Without a known refusal it carries the exit code as `startExitCode` and the last line
+ * Codex wrote to stderr, if any, as `startExitDetail`, from which the server says the chat's
+ * agent couldn't start, what it said and where to check it.
  */
 function startError<Cause>(error: Cause, stderr: string): Cause | Error {
   if (!(error instanceof Error) || !PROCESS_EXIT.test(error.message)) return error
   let reason: string | undefined
-  for (const line of stderr.split(/\r?\n/)) reason = START_REFUSAL.exec(line.trim())?.[1] ?? reason
+  let last: string | undefined
+  for (const raw of stderr.split(/\r?\n/)) {
+    const line = raw.replace(ANSI, '').trim()
+    if (line) last = line
+    reason = START_REFUSAL.exec(line)?.[1] ?? reason
+  }
   if (reason) return new Error(`${error.message}: ${reason}`, { cause: error })
   const code = BARE_PROCESS_EXIT.exec(error.message)?.[1]
-  return code === undefined ? error : Object.assign(error, { startExitCode: Number(code) })
+  if (code === undefined) return error
+  return Object.assign(error, {
+    startExitCode: Number(code),
+    ...(last ? { startExitDetail: last } : {}),
+  })
 }
+
+/** Terminal colour and cursor codes, which a line shown in the window must not carry. */
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g
 
 /**
  * How long a new thread may wait without a single frame from Codex.

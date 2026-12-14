@@ -24,6 +24,48 @@ describe('agent start failures', () => {
     ).toBe("Codex couldn't start (it exited with code 2). Check it in Settings › Agents.")
   })
 
+  it('carries the last line the agent wrote, as a sentence of its own', () => {
+    const exit = Object.assign(new Error('Claude Code process exited with code 1'), {
+      startExitCode: 1,
+      startExitDetail: 'Invalid API key · Please run /login',
+    })
+    expect((agentStartFailure(exit, 'Claude Code') as Error).message).toBe(
+      "Claude Code couldn't start (it exited with code 1): Invalid API key · Please run /login. Check it in Settings › Agents.",
+    )
+    // Its own full stop stays the only one.
+    const stopped = Object.assign(new Error('x'), {
+      startExitCode: 2,
+      startExitDetail: 'Bad flag.',
+    })
+    expect((agentStartFailure(stopped, 'Codex') as Error).message).toBe(
+      "Codex couldn't start (it exited with code 2): Bad flag. Check it in Settings › Agents.",
+    )
+  })
+
+  it('takes one line of a longer tail, and cuts a very long one', () => {
+    const tail = Object.assign(new Error('x'), {
+      startExitCode: 1,
+      startExitDetail: 'first line\n\n  at main (cli.js:1)\r\n  the last one  \n\n',
+    })
+    expect((agentStartFailure(tail, 'Claude Code') as Error).message).toBe(
+      "Claude Code couldn't start (it exited with code 1): the last one. Check it in Settings › Agents.",
+    )
+    const long = Object.assign(new Error('x'), {
+      startExitCode: 1,
+      startExitDetail: `${'word '.repeat(80)}end`,
+    })
+    const said = (agentStartFailure(long, 'Claude Code') as Error).message
+    const line = said.slice(said.indexOf('): ') + 3, said.indexOf(' Check it in'))
+    expect(line.length).toBeLessThanOrEqual(201)
+    // cut with an ellipsis, which ends the sentence
+    expect(line.endsWith('…')).toBe(true)
+    // Nothing but blanks is nothing written.
+    const blank = Object.assign(new Error('x'), { startExitCode: 1, startExitDetail: ' \n\t' })
+    expect((agentStartFailure(blank, 'Codex') as Error).message).toBe(
+      "Codex couldn't start (it exited with code 1). Check it in Settings › Agents.",
+    )
+  })
+
   it('keeps every other error as it is', () => {
     const plain = new Error('Claude Code process exited with code 1')
     expect(agentStartFailure(plain, 'Claude Code')).toBe(plain)

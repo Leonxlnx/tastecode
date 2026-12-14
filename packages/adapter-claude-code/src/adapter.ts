@@ -2892,22 +2892,42 @@ type ClaudeStartupPhase = 'start' | 'mcp'
  * adds the tail of what the process wrote to stderr (". stderr: …"), which the log already
  * holds line by line.
  */
-const CLAUDE_PROCESS_EXIT = /^Claude Code process exited with code (-?\d+)(?:\. stderr: [\s\S]*)?$/
+const CLAUDE_PROCESS_EXIT =
+  /^Claude Code process exited with code (-?\d+)(?:\. stderr: ([\s\S]*))?$/
+
+/** The last line with something on it, if any. */
+const lastLine = (text: string | undefined) =>
+  text
+    ?.split(/\r?\n/)
+    .map((line) => line.trim())
+    .findLast(Boolean)
 
 /**
- * `message` as a new error. A start whose process ended before it answered, and said no more
- * than its exit code, carries that code as `startExitCode`: the server names the chat's agent
- * and where to check it. Passed through every later rethrow, which keeps only the message.
+ * `message` (already redacted) as a new error. A start whose process ended before it answered
+ * carries its exit code as `startExitCode` and the last line it wrote to stderr, if it wrote
+ * one, as `startExitDetail`: the server names the chat's agent, what it said and where to
+ * check it. Passed through every later rethrow, which keeps only the message.
  */
 function claudeStartError(message: string, cause: unknown, starting = false): Error {
   const error = new Error(message)
-  const exit = starting ? CLAUDE_PROCESS_EXIT.exec(message)?.[1] : undefined
-  const carried =
-    typeof cause === 'object' && cause !== null && 'startExitCode' in cause
-      ? cause.startExitCode
-      : undefined
-  const code = exit !== undefined ? Number(exit) : carried
-  return typeof code === 'number' ? Object.assign(error, { startExitCode: code }) : error
+  const exit = starting ? CLAUDE_PROCESS_EXIT.exec(message) : null
+  if (exit) {
+    const detail = lastLine(exit[2])
+    return Object.assign(error, {
+      startExitCode: Number(exit[1]),
+      ...(detail ? { startExitDetail: detail } : {}),
+    })
+  }
+  if (typeof cause !== 'object' || cause === null || !('startExitCode' in cause)) return error
+  const { startExitCode, startExitDetail } = cause as {
+    startExitCode?: unknown
+    startExitDetail?: unknown
+  }
+  if (typeof startExitCode !== 'number') return error
+  return Object.assign(error, {
+    startExitCode,
+    ...(typeof startExitDetail === 'string' ? { startExitDetail } : {}),
+  })
 }
 
 function claudeStartupTimeoutMessage(phase: ClaudeStartupPhase, timeoutMs: number): string {
