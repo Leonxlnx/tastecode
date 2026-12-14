@@ -81,6 +81,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const [folder, setFolder] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Made, with something to know about it: said here until Done closes the sheet.
+  const [note, setNote] = useState('')
   const sheet = useRef<HTMLDivElement>(null)
   const urlField = useRef<HTMLInputElement>(null)
   const nameField = useRef<HTMLInputElement>(null)
@@ -151,6 +153,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   }
 
   const submit = async () => {
+    if (note) return close()
     if (!ready) return
     setBusy(true)
     setError('')
@@ -168,6 +171,10 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
     await addFolder(made.path, icon, color)
     setBusy(false)
     onDone()
+    if ('note' in made && made.note) {
+      setNote(made.note)
+      return
+    }
     close()
   }
 
@@ -317,10 +324,10 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
             </div>
           </div>
 
-          <div className="yl-acc" data-open={error ? '' : undefined}>
+          <div className="yl-acc" data-open={error || note ? '' : undefined}>
             <div className="yl-acc__inner">
-              <p className="yl-np__error" role="alert">
-                {error}
+              <p className="yl-np__error" role="alert" data-note={(!error && note) || undefined}>
+                {error || note}
               </p>
             </div>
           </div>
@@ -334,7 +341,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
             aria-label={`Kind: ${the.label}`}
             aria-haspopup="dialog"
             aria-expanded={!!kindMenu}
-            disabled={busy}
+            disabled={busy || !!note}
             onClick={(e) => setKindMenu((open) => (open ? null : { fromKeys: e.detail === 0 }))}
           >
             <span
@@ -353,13 +360,13 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
           <button
             type="button"
             className="yl-np__go"
-            data-ready={ready || busy || undefined}
-            aria-disabled={!ready}
+            data-ready={ready || busy || !!note || undefined}
+            aria-disabled={!ready && !note}
             aria-busy={busy || undefined}
             onClick={() => void submit()}
           >
             {busy && <RunningIcon kind="chase" />}
-            <SwapText text={busy ? the.busy : the.verb} />
+            <SwapText text={note ? 'Done' : busy ? the.busy : the.verb} />
           </button>
         </footer>
       </div>

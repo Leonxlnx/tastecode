@@ -702,6 +702,17 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   (`engine/agents/words.ts`, ours). Why: with no agent installed, Enter on New chat did nothing
   and said nothing.
 
+### `apps/ui/src`: a new project made without git says so (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `project.made` gets `note?: string`.
+- `connect.ts`: `createProject` passes the host's `note` on (`Made.note`).
+- `NewProject.tsx`: a `note` state; a project made with a note stays in the sheet with the note
+  in the error row (`data-note`), the button reads Done and closes it, the kind chip is off.
+- `styles/desktop.css`: `.yl-np__error[data-note]` in `--nd-text-2`. Why: with Set up git on a
+  computer without git the folder was made as a plain one and nothing said so (gaps G-03); the
+  host (`apps/desktop/src/host/projects.ts`, ours) now returns "Git isn’t installed, so
+  <folder> was made without a repository."
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

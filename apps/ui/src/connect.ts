@@ -390,18 +390,21 @@ export async function projectsHome(): Promise<string> {
   return path
 }
 
-export type Made = { path?: string; error?: string }
+/** A project made (`path`, with `note` when there's something to know about it) or why not. */
+export type Made = { path?: string; error?: string; note?: string }
 
 export async function createProject(parent: string, name: string, git: boolean): Promise<Made> {
   if (!host.available) {
     await wait(500)
     return { error: 'Projects are made in the desktop app.' }
   }
-  const { path, error } = await request(
+  const { path, error, note } = await request(
     (id) => ({ type: 'project.create', id, parent, name, git }),
     'project.made',
   )
-  return error ? { error } : path ? { path } : { error: 'It couldn’t be made.' }
+  if (error) return { error }
+  if (!path) return { error: 'It couldn’t be made.' }
+  return note ? { path, note } : { path }
 }
 
 export async function cloneProject(parent: string, url: string, name?: string): Promise<Made> {

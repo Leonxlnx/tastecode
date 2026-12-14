@@ -288,7 +288,14 @@ export type HostMessage =
     }
   | { type: 'github.done'; id: string; ok: boolean; error?: string }
   | { type: 'project.where'; path: string }
-  | { type: 'project.made'; id: string; path?: string; error?: string }
+  | {
+      type: 'project.made'
+      id: string
+      path?: string
+      error?: string
+      /** Made, with something to know about it (no git to set up a repository with). */
+      note?: string
+    }
   | ImageHostMessage
   | PhoneHostMessage
   | RepoHostMessage

@@ -4452,6 +4452,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-wrap: pretty;
 }
 
+/* Made, with something to know: a note, not a failure. */
+.yl-np__error[data-note] {
+  color: var(--nd-text-2);
+}
+
 .yl-np__foot {
   display: flex;
   align-items: center;
