@@ -41,14 +41,36 @@ export function createQueue<C extends Queued>(deps: {
   /** The server's list of a chat's waiting messages, as the window takes it. */
   function tell(chat: C, items: readonly QueuedTurn[], steer: boolean, held?: boolean) {
     steerable.set(chat.ui, steer)
+    const said = { items: items.map((item) => item.id), steer, held }
+    told.set(chat.ui, said)
+    say(chat, said)
+  }
+
+  /** What the server last said of each chat's waiting messages. */
+  const told = new Map<string, { items: string[]; steer: boolean; held: boolean | undefined }>()
+  function say(chat: C, said: { items: string[]; steer: boolean; held: boolean | undefined }) {
     emit({
       type: 'chat.queue',
       chat: chat.ui,
-      items: items.map((item) => item.id),
-      steer,
+      items: said.items,
+      steer: said.steer,
       // Whether a Stop holds them, where the server says.
-      ...(held === undefined ? {} : { held }),
+      ...(said.held === undefined ? {} : { held: said.held }),
     })
+  }
+
+  /** The window asked to stop the chat: the server holds what waits on every Stop, so they
+      wait for you from now, not once its hold arrives. Only where the server says `held`. */
+  function stopping(chat: C) {
+    const said = told.get(chat.ui)
+    if (!said || said.held !== false || said.items.length === 0) return
+    say(chat, { ...said, held: true })
+  }
+
+  /** The Stop was refused: back to what the server last said. */
+  function stopRefused(chat: C) {
+    const said = told.get(chat.ui)
+    if (said) say(chat, said)
   }
 
   /** Hands a waiting message to the agent now. Refused, it goes on waiting (the server puts
@@ -102,5 +124,12 @@ export function createQueue<C extends Queued>(deps: {
     }
   }
 
-  return { tell, steer, handle, canSteer: (chat: C) => steerable.get(chat.ui) === true }
+  return {
+    tell,
+    steer,
+    handle,
+    stopping,
+    stopRefused,
+    canSteer: (chat: C) => steerable.get(chat.ui) === true,
+  }
 }
