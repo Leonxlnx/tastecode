@@ -537,6 +537,22 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
+### Changes when git is missing, and starting a repository (2026-12-14)
+
+Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
+`apps/desktop/src/host/panel.ts` (answers `git.init` with `fs.done`).
+
+- `packages/host-contracts/src/index.ts`: imports and re-exports `changes-extra.ts`;
+  `git.changes` is `({…} & ChangesExtras)` (`git?: 'missing'`); `| ChangesClientMessage`
+  (`git.init`) in `ClientMessage`. Why: without git every folder read as "Not a git repository".
+- `apps/desktop/src/host/panel.ts`: `readChanges` adds `git: 'missing'` when git isn't found;
+  `apps/desktop/src/host/index.ts`: one `case 'git.init'`.
+- `apps/ui/src/host.ts`: `Changes` carries `git?`; new `startRepository(path)`.
+- `panel/Changes.tsx`: "Git isn't installed." with the install line (as Settings shows the one
+  for gh) when `git` is `'missing'`; the "Not a git repository" empty state gets the action
+  "Start a repository here" and shows its error in place of the detail. Why: a folder without git
+  had no way to start one from the app (G-03).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
