@@ -33,7 +33,8 @@ const keyOf = (agent: string, cwd: string, account: string | undefined) =>
   `${agent}\0${cwd}\0${account ?? ''}`
 
 /** The skills that come with TasteCode: the server gives them `tastecode:` ids. */
-const isIncluded = (skill: Skill) => skill.scope === 'system' && skill.id.startsWith('tastecode:')
+export const isIncluded = (skill: Skill) =>
+  skill.scope === 'system' && skill.id.startsWith('tastecode:')
 
 export function skillOf(skill: Skill): AgentSkill {
   return {
