@@ -106,6 +106,34 @@ describe('projects.list projector', () => {
     })
   })
 
+  it('lists a chat at rest whose last turn was cut by the app closing as stopped, and keeps it current', () => {
+    let stopped = new Set(['a', 'b'])
+    let revision = 0
+    let running = new Set<string>()
+    const state: ProjectListState = {
+      isTurnRunning: (threadId) => running.has(threadId),
+      inboxStatus: (threadId) =>
+        running.has(threadId) ? 'working' : threadId === 'b' ? 'ready' : 'idle',
+      isStopped: (threadId) => stopped.has(threadId),
+      revision: () => revision,
+      changesSince: () => ['a', 'b'],
+    }
+    const project = createProjectListProjector()
+    const first = project(projects, threads, new Set(), state)
+    expect(first.projects[0]?.sessions[0]?.stopped).toBe(true)
+    // Unread too (the restart marks it so): still stopped, the server's status unchanged.
+    expect(first.projects[1]?.sessions[0]).toMatchObject({ status: 'ready', stopped: true })
+
+    // A new turn runs in A: working, not stopped. One ends in B: no longer stopped.
+    running = new Set(['a'])
+    stopped = new Set(['a'])
+    revision = 1
+    const next = project(projects, threads, new Set(), state)
+    expect(next.projects[0]?.sessions[0]).toMatchObject({ status: 'working', running: true })
+    expect(next.projects[0]?.sessions[0]?.stopped).toBeUndefined()
+    expect(next.projects[1]?.sessions[0]?.stopped).toBeUndefined()
+  })
+
   it('leaves out closed chats unless they still own a checkout', () => {
     const closing = [
       ...threads,

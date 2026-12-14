@@ -4872,6 +4872,11 @@ export class Orchestrator {
     return (unread ?? this.#store.thread(threadId)?.unread) ? 'ready' : projection.last
   }
 
+  /** Whether the chat's last turn was cut when the app closed and none has ended since. */
+  isStopped(threadId: string): boolean {
+    return this.#inboxProjection(threadId)?.stopped === true
+  }
+
   #inboxProjection(threadId: string): InboxProjection | undefined {
     // The first sidebar read folds only non-default status rows in one bulk
     // query. After that, #commitRecord advances the sparse cache without
