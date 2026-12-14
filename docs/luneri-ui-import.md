@@ -577,8 +577,8 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
 
 ### `apps/ui/src`: Ask first on an agent that can't ask (2026-12-14)
 
-- `Composer.tsx` (S03-09): `composerNote(...)` gets `cantAsk` (`askLost(permission, mode.id,
-  plan)`, `chat/composerNote.ts`, ours), and the note line has one more branch that says
+- `Composer.tsx` (S03-09): `composerNote(...)` gets `cantAsk` (from `askLost` in
+  `chat/composerNote.ts`, ours), and the note line has one more branch that says
   `cantAsk(runner.name)` (`engine/agents/words.ts`, ours). Why: a chat set to Ask first that
   moved to an agent whose declared modes leave Ask first out showed Auto-approve with no word.
 
