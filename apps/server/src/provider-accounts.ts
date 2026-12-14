@@ -36,6 +36,7 @@ import {
   type ProviderAccountHome,
   type ProviderId,
   type ResultOf,
+  PRODUCT_NAME,
 } from '@harness/contracts'
 import type { AccountHomeSource } from '@harness/proc/account-home'
 import {
@@ -291,7 +292,9 @@ export class ProviderAccounts implements AccountDirectory {
     const account = this.#require(provider, accountId)
     const folder = deleteHome ? account.home : undefined
     if (deleteHome && (!account.managed || folder === undefined || !this.#isManagedHome(folder))) {
-      throw new Error('TasteCode deletes only folders it created. This folder stays as it is.')
+      throw new Error(
+        `${PRODUCT_NAME} deletes only folders it created. This folder stays as it is.`,
+      )
     }
     let unregistered = false
     return {
@@ -525,7 +528,7 @@ export class ProviderAccounts implements AccountDirectory {
     // for; that names the data folder itself better than a managed folder in it.
     const toData = relation(path.dirname(this.#root))
     if (toData)
-      throw new Error(`That folder ${RELATION_WORDS[toData]} TasteCode's own data folder.`)
+      throw new Error(`That folder ${RELATION_WORDS[toData]} ${PRODUCT_NAME}'s own data folder.`)
     const overlapping = inUse.find((account) => account.relation !== undefined)
     if (overlapping?.relation) {
       throw new Error(

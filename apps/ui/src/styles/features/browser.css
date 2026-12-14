@@ -1,0 +1,189 @@
+/* ---------- The agent's browser (panel/AgentBar.tsx) ----------
+   While the agent uses the Browser, a bar under the address says so, with Stop at its end.
+   It is the address field's twin: the same soft grey, the same squircle, the same 11px
+   inset and 7px gap, so the two read as one header; it folds in under the address and
+   folds away a moment after the agent's last command (.yl-acc). The words are quiet text,
+   the mark the running chase (a still square once stopped). Nothing glows, nothing is
+   coloured: the agent at work is news, not an alarm. */
+.f-browser-agent {
+  flex: none;
+}
+
+.f-browser-agent__bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  margin: 0 14px 8px;
+  padding: 0 2px 0 11px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text-2);
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.f-browser-agent__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--nd-text);
+}
+
+.f-browser-agent__mark .yl-run {
+  width: 14px;
+  height: 14px;
+}
+
+.f-browser-agent__words {
+  min-width: 0;
+}
+
+.f-browser-agent__stop {
+  flex: none;
+  margin-left: auto;
+  height: 28px;
+  color: var(--nd-text);
+}
+
+/* ---------- Devices (panel/Devices.tsx) ----------
+   The Simulator tool off macOS: the server's simulators and emulators as a list on the
+   white card, built like Background tasks: two-line rows (the name, then its system and
+   state in the muted tone), the icon column at 10px, Start or Shut down as a quiet text
+   button at the row's end. The device the agent opened sits first on the hover grey, with
+   a small tag. A note under the list says what can't run here (iOS off a Mac). */
+.f-browser-devices {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 8px 16px;
+}
+
+.f-browser-device__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 6px 7px 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.f-browser-device[data-on] > .f-browser-device__row {
+  background: var(--yl-menu-hover);
+}
+
+.f-browser-device__icon {
+  color: var(--nd-text-2);
+}
+
+.f-browser-device:not([data-running]) .f-browser-device__icon {
+  color: var(--nd-text-3);
+}
+
+.f-browser-device__icon .yl-run {
+  width: 14px;
+  height: 14px;
+}
+
+.f-browser-device__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.f-browser-device__name {
+  overflow: hidden;
+  color: var(--nd-text);
+  font: 500 13px / 16px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-browser-device__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12px / 15px var(--font-ui);
+  white-space: nowrap;
+}
+
+.f-browser-device__agent {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 5%);
+  color: var(--nd-text-2);
+  font: 500 11px / 14px var(--font-ui);
+}
+
+.f-browser-device__go {
+  flex: none;
+  color: var(--nd-text);
+}
+
+.f-browser-device__go:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.f-browser-devices__note {
+  margin: 14px 10px 0;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.f-browser-devices__error {
+  margin: 2px 10px 6px 36px;
+  color: #c4372b;
+  font: 400 12px / 16px var(--font-ui);
+}
+
+/* Check again: the arrow turns while the server looks. */
+.f-browser-spin {
+  display: grid;
+}
+
+.f-browser-spin[data-spinning] svg {
+  animation: yl-prs-spin 800ms linear infinite;
+}
+
+/* Whether agents may use the devices: a switch row under the list, as Settings' toggles are
+   (the words on the left, the switch at the end), on the white card with the hover card. */
+.f-browser-devices__agents {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 10px;
+  padding: 8px 10px 9px 36px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  text-align: left;
+}
+
+.f-browser-devices__words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.f-browser-devices__label {
+  color: var(--nd-text);
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.f-browser-devices__about {
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+}

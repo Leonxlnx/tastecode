@@ -1,0 +1,82 @@
+/**
+ * Committing, pushing and opening a pull request from the right panel's Changes. The desktop
+ * host reads git (`git.status`, `git.diff`) but writes nothing; these are answered by the
+ * engine from TasteCode's server, which owns the git and gh command lines. Each names a
+ * folder (`path`: the chat's or the project's, as Changes shows it) and, for a chat, the
+ * chat (`inChat`: the window's id for it; not `chat`, which the window reads as "a message
+ * about this chat").
+ */
+
+/** A pull request whose head is the folder's branch, as the Changes foot shows it. */
+export type RepoPullRequest = {
+  /** owner/name */
+  repo: string
+  number: number
+  title: string
+  url: string
+  state: 'open' | 'draft' | 'merged' | 'closed'
+  /** Its checks folded into one word while it's open; '' when there are none. */
+  checks: 'passing' | 'failing' | 'pending' | ''
+  /** GitHub's review decision while it's open (`changes`: changes were asked for, `required`:
+      a review is required and none approves it yet); absent when GitHub reports none. */
+  review?: 'approved' | 'changes' | 'required'
+  branch: string
+  base?: string
+}
+
+/** What the folder's branch can do next. Absent fields: nothing to offer. */
+export type RepoState = {
+  /** The branch checked out; absent on a detached HEAD, before the first commit, or
+      outside git. */
+  branch?: string
+  /** Commits its upstream doesn't have (`upstream` set), or a branch never pushed that can
+      be published to origin (`ahead` 0, no `upstream`). */
+  push?: { ahead: number; upstream?: string }
+  /** The pushed, up-to-date branch can open a pull request into `base` (absent: the
+      repository's default branch). */
+  create?: { branch: string; base?: string }
+  /** The branch's pull request, open or not. */
+  pr?: RepoPullRequest
+  /** Why GitHub couldn't be asked about it: gh isn't installed or isn't signed in, the
+      remote isn't on GitHub, or the lookup failed. */
+  github?: 'no-gh' | 'signed-out' | 'no-github' | 'failed'
+}
+
+/** Window → engine. */
+export type RepoClientMessage =
+  /** What the folder's branch can do next (push, a pull request). `fresh`: ask GitHub again
+      rather than take the server's last answer. Answered by `repo.state`. */
+  | { type: 'repo.read'; id: string; path: string; inChat?: string; fresh?: boolean }
+  /** A commit message drafted from the folder's changes by the background model. Answered
+      by `repo.drafted`. */
+  | { type: 'repo.draft'; id: string; path: string; inChat?: string }
+  /** Commits every change Changes shows, new files included. Answered by
+      `repo.committed`. */
+  | { type: 'repo.commit'; id: string; path: string; inChat?: string; message: string }
+  /** Pushes the branch (publishes it on its first push). Never forces. Answered by
+      `repo.pushed`. */
+  | { type: 'repo.push'; id: string; path: string; inChat?: string }
+  /** Opens a pull request from the pushed branch. Answered by `repo.opened`. */
+  | {
+      type: 'repo.pr'
+      id: string
+      path: string
+      inChat?: string
+      title: string
+      body: string
+      draft: boolean
+      base?: string
+    }
+
+/** Engine → window. `error`: what didn't happen, in words to show. */
+export type RepoHostMessage =
+  | { type: 'repo.state'; id: string; state: RepoState; error?: string }
+  | { type: 'repo.drafted'; id: string; message?: string; error?: string }
+  | { type: 'repo.committed'; id: string; commit?: string; branch?: string; error?: string }
+  | { type: 'repo.pushed'; id: string; branch?: string; remote?: string; error?: string }
+  | {
+      type: 'repo.opened'
+      id: string
+      pr?: { repo: string; number: number; url: string }
+      error?: string
+    }

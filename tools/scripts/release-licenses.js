@@ -1,6 +1,7 @@
 import { mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { readProduct } from './product-name.js'
 
 const DIRECT_TABLE_START = '<!-- BEGIN DIRECT RUNTIME DEPENDENCIES -->'
 const DIRECT_TABLE_END = '<!-- END DIRECT RUNTIME DEPENDENCIES -->'
@@ -442,7 +443,7 @@ export async function auditInstalledProductionGraph(
 }
 
 function renderLicenseBundle(sections) {
-  const output = ['TasteCode third-party license texts', '']
+  const output = [`${readProduct().name} third-party license texts`, '']
   for (const { name, version, licenseTexts } of sections) {
     output.push('='.repeat(80), `${name}@${version}`, '')
     for (const { file, contents } of licenseTexts) {

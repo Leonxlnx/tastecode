@@ -53,6 +53,38 @@ describe('OpenCode server launch', () => {
     expect(child.kill).toHaveBeenCalled()
   })
 
+  it.each([
+    ['without MCP servers', {}],
+    [
+      'with MCP servers',
+      {
+        mcpServers: [
+          {
+            id: 'docs',
+            enabled: true,
+            transport: { type: 'stdio', command: 'docs-mcp' },
+          } as const,
+        ],
+      },
+    ],
+  ])('tells the serve to ask before every edit and command %s', async (_case, options) => {
+    const child = fakeChild()
+    vi.mocked(nativeShimTarget).mockResolvedValue(undefined)
+    // SAFETY: As above, the double implements the surface the launch reads.
+    vi.mocked(spawnCli).mockReturnValue(child as unknown as ReturnType<typeof spawnCli>)
+    const adapter = new OpenCodeAdapter(options)
+    const starting = adapter.start()
+    await vi.waitFor(() => expect(spawnCli).toHaveBeenCalledTimes(1))
+    const env = vi.mocked(spawnCli).mock.calls[0]?.[2]?.env
+    const config = JSON.parse(env?.['OPENCODE_CONFIG_CONTENT'] ?? '{}') as Record<string, unknown>
+    // Without this OpenCode lets edits and commands run unasked, so "Ask first"
+    // and the auto level (which still asks for commands) have nothing to act on.
+    expect(config['permission']).toEqual({ edit: { '*': 'ask' }, bash: { '*': 'ask' } })
+    if (options.mcpServers) expect(config['mcp']).toHaveProperty('docs')
+    await adapter.dispose()
+    await expect(starting).rejects.toThrow('stopped while it was starting')
+  })
+
   it('starts no serve when disposed while it looked for the executable', async () => {
     let found!: (target: string | undefined) => void
     vi.mocked(nativeShimTarget).mockReturnValue(new Promise((resolve) => (found = resolve)))

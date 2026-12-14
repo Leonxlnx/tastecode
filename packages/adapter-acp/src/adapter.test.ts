@@ -15,12 +15,12 @@ describe('ACP persisted sessions', () => {
 })
 
 describe('ACP image prompts', () => {
-  it('encodes negotiated images in the official content block shape', () => {
+  it('encodes negotiated images in the official content block shape', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'harness-acp-image-'))
     const image = join(directory, 'preview.png')
     try {
       writeFileSync(image, Buffer.from([1, 2, 3]))
-      expect(acpPromptContent('Review this page.', [image], true)).toEqual([
+      expect(await acpPromptContent('Review this page.', [image], true)).toEqual([
         { type: 'text', text: 'Review this page.' },
         {
           type: 'image',
@@ -34,14 +34,14 @@ describe('ACP image prompts', () => {
     }
   })
 
-  it('links files the agent did not negotiate as pixels, which every agent accepts', () => {
+  it('links files the agent did not negotiate as pixels, which every agent accepts', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'harness-acp-link-'))
     const image = join(directory, 'preview.png')
     const notes = join(directory, 'notes.pdf')
     try {
       writeFileSync(image, Buffer.from([1, 2, 3]))
       writeFileSync(notes, Buffer.from([1, 2, 3, 4]))
-      expect(acpPromptContent('Review this page.', [image], false)).toEqual([
+      expect(await acpPromptContent('Review this page.', [image], false)).toEqual([
         { type: 'text', text: 'Review this page.' },
         {
           type: 'resource_link',
@@ -52,13 +52,15 @@ describe('ACP image prompts', () => {
         },
       ])
       // A file that is not an image stays a link even when pixels were negotiated.
-      expect(acpPromptContent('Read this.', [notes], true)[1]).toEqual({
+      expect((await acpPromptContent('Read this.', [notes], true))[1]).toEqual({
         type: 'resource_link',
         name: 'notes.pdf',
         uri: pathToFileURL(notes).href,
         size: 4,
       })
-      expect(() => acpPromptContent('Gone.', [join(directory, 'missing.png')], false)).toThrow()
+      await expect(
+        acpPromptContent('Gone.', [join(directory, 'missing.png')], false),
+      ).rejects.toThrow()
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

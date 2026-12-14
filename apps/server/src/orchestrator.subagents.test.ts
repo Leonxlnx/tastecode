@@ -13,6 +13,7 @@ import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { Store } from './store.js'
 import { SUBAGENT_INSTRUCTIONS, withoutUnreadSubagentResults } from './subagent-broker.js'
+import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 
 const CAPABILITIES: Capabilities = {
   steer: false,
@@ -240,6 +241,8 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     expect(child.workspacePath).toBe(workspace)
     expect(child.options).toMatchObject({ approval: 'full', model: 'gpt-5.5' })
     expect(child.options.instructions).toContain(SUBAGENT_INSTRUCTIONS)
+    // Its reply goes to the parent agent, not to the chat that draws visuals.
+    expect(child.options.instructions).not.toContain(VISUAL_FORMAT_INSTRUCTIONS)
     // One level deep: the child gets no agent tools of its own.
     expect(child.options.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID)).not.toBe(
       true,
@@ -310,12 +313,75 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     ])
   })
 
-  it('offers no agent tools to a provider without them', async () => {
+  it("runs a child as one of a provider's agents, and one on the chat's own without a provider", async () => {
+    const h = harness()
+    // Lists that go through the fake runtime: a Codex list would start the real Codex CLI.
+    await h.orchestrator.listModels('acp', 'kimi')
+    await h.orchestrator.listModels('claude-code')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    const parentOptions = h.started[0]!.options
+    h.sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: 'parent-turn', threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    const listed = (await callTool(parentOptions, 'list_agent_models', {})) as {
+      providers: Array<Record<string, unknown>>
+    }
+    expect(listed.providers).toContainEqual(
+      expect.objectContaining({ provider: 'acp', agent: 'kimi', name: 'Kimi CLI' }),
+    )
+    await expect(
+      callTool(parentOptions, 'start_agent', { provider: 'acp', agent: 'kimi', task: 'Review' }),
+    ).resolves.toEqual({ agent_id: 'a1', status: 'running', provider: 'acp', agent: 'kimi' })
+    await until(() => h.sessions[1]?.sent.length === 1)
+    expect(h.started[1]).toMatchObject({ provider: 'acp', options: { agent: 'kimi' } })
+    expect(h.store.thread('thread-2')).toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+      ownerThreadId: parent.id,
+    })
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent).toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+    })
+
+    await expect(callTool(parentOptions, 'start_agent', { task: 'Test' })).resolves.toEqual({
+      agent_id: 'a2',
+      status: 'running',
+      provider: 'claude-code',
+    })
+    await until(() => h.sessions[2]?.sent.length === 1)
+    expect(h.started[2]!.provider).toBe('claude-code')
+    expect(h.started[2]!.options.agent).toBeUndefined()
+  })
+
+  it('offers agent tools to every active provider and omits them for removed or ephemeral chats', async () => {
     const h = harness()
     await h.orchestrator.listModels('claude-code')
-    await h.orchestrator.startThread('grok', process.cwd())
+    for (const provider of [
+      'codex',
+      'claude-code',
+      'grok',
+      'cursor',
+      'opencode',
+      'antigravity',
+      'pi',
+      'acp',
+    ] as const) {
+      await h.orchestrator.startThread(provider, process.cwd())
+      expect(
+        h.started.at(-1)!.options.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID),
+      ).toBe(true)
+    }
+    await h.orchestrator.startThread('grok', process.cwd(), { ephemeral: true })
     expect(
-      h.started[0]!.options.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID),
+      h.started.at(-1)!.options.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID),
+    ).not.toBe(true)
+    await h.orchestrator.startThread('api', process.cwd())
+    expect(
+      h.started.at(-1)!.options.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID),
     ).not.toBe(true)
   })
 
@@ -409,6 +475,99 @@ describe('sub-agents on another provider', { timeout: 30_000 }, () => {
     })
     await h.orchestrator.sendTurn(parent.id, 'And then?')
     expect(h.sessions[0]!.sent.at(-1)).toBe('And then?')
+  })
+
+  const errorItem = (turnId: string, text: string): DomainEvent => ({
+    type: 'item.completed',
+    item: {
+      id: `error-${text.length}`,
+      turnId,
+      type: 'error',
+      role: 'assistant',
+      status: 'completed',
+      text,
+      createdAt: Date.now(),
+    },
+  })
+
+  it('reports the error a failed child turn ended on when it left no answer', async () => {
+    const h = harness()
+    const { parent, parentOptions, childSession } = await runningChild(h)
+    const apiError = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+    childSession.emit(errorItem(childSession.turnId, 'Exit code 1'))
+    childSession.emit(errorItem(childSession.turnId, apiError))
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'failed' })
+
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent).toMatchObject({
+      state: 'failed',
+      summary: apiError,
+    })
+    // The parent's next prompt carries it, and so does the report its agent asks for.
+    h.sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-0', status: 'completed' })
+    await h.orchestrator.sendTurn(parent.id, 'What next?')
+    expect(h.sessions[0]!.sent.at(-1)).toContain(
+      `<subagent agent_id="a1" provider="claude-code" status="failed">\n${apiError}\n</subagent>`,
+    )
+    h.sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: h.sessions[0]!.turnId, threadId: parent.id, status: 'running', createdAt: 0 },
+    })
+    const report = await callTool(parentOptions, 'wait_for_agents', {
+      agent_ids: ['a1'],
+      timeout_seconds: 5,
+    })
+    expect(report).toMatchObject({
+      agents: [{ agent_id: 'a1', status: 'failed', error: apiError }],
+    })
+    expect((report['agents'] as Array<Record<string, unknown>>)[0]).not.toHaveProperty('result')
+  })
+
+  it('keeps the answer of a failed child turn, and adds no error to a completed one', async () => {
+    const failed = harness()
+    const first = await runningChild(failed)
+    first.childSession.emit({
+      type: 'item.completed',
+      item: {
+        id: 'answer',
+        turnId: first.childSession.turnId,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Found one bug before the tests broke.',
+        createdAt: Date.now(),
+      },
+    })
+    first.childSession.emit(errorItem(first.childSession.turnId, 'Exit code 1'))
+    first.childSession.emit({
+      type: 'turn.completed',
+      turnId: first.childSession.turnId,
+      status: 'failed',
+    })
+    const failedReport = await callTool(first.parentOptions, 'wait_for_agents', {
+      timeout_seconds: 5,
+    })
+    expect(failedReport).toMatchObject({
+      agents: [{ status: 'failed', result: 'Found one bug before the tests broke.' }],
+    })
+    expect((failedReport['agents'] as Array<Record<string, unknown>>)[0]).not.toHaveProperty(
+      'error',
+    )
+
+    const completed = harness()
+    const second = await runningChild(completed)
+    second.childSession.emit(errorItem(second.childSession.turnId, 'Exit code 1'))
+    second.childSession.emit({
+      type: 'turn.completed',
+      turnId: second.childSession.turnId,
+      status: 'completed',
+    })
+    const completedReport = await callTool(second.parentOptions, 'wait_for_agents', {
+      timeout_seconds: 5,
+    })
+    const completedAgent = (completedReport['agents'] as Array<Record<string, unknown>>)[0]
+    expect(completedAgent).toMatchObject({ agent_id: 'a1', status: 'completed' })
+    expect(completedAgent).not.toHaveProperty('result')
+    expect(completedAgent).not.toHaveProperty('error')
   })
 
   it('sends a provider command alone and keeps unread results for the next prompt', async () => {
@@ -523,6 +682,47 @@ describe('prompting a sub-agent from its own chat', { timeout: 30_000 }, () => {
     await until(() => lastRow()?.state === 'running')
     childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
     await until(() => lastRow()?.state === 'completed')
+  })
+
+  it("streams a prompt that waited behind the child's turn on the child's channel", async () => {
+    const h = harness()
+    const { childSession, childId } = await runningChild(h)
+
+    // A real engine names each turn anew; the fake answers every send with one id.
+    const secondTurn = childSession.turnId + '-again'
+    const sendTurn = childSession.sendTurn.bind(childSession)
+    childSession.sendTurn = async (threadId, text) => {
+      await sendTurn(threadId, text)
+      return secondTurn
+    }
+
+    // The detail's composer always names its submission, as here.
+    const sent = await h.orchestrator.submitTurn(
+      childId,
+      'Also check src/b.ts.',
+      [],
+      {},
+      'agent-detail-1',
+    )
+    expect(sent.queued).toBe(true)
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    await until(() => childSession.sent.length === 2)
+    childSession.emit({
+      type: 'turn.started',
+      turn: { id: secondTurn, threadId: childId, status: 'running', createdAt: Date.now() },
+    })
+
+    const prompt = (events: Array<{ threadId: string; event: DomainEvent }>) =>
+      events.find(
+        ({ threadId, event }) =>
+          threadId === childId &&
+          event.type === 'item.completed' &&
+          event.item.role === 'user' &&
+          event.item.text === 'Also check src/b.ts.',
+      )
+    // The open sub-agent detail listens on the child's channel only.
+    await until(() => prompt(h.childEvents) !== undefined)
+    expect(prompt(h.parentEvents)).toBeUndefined()
   })
 })
 

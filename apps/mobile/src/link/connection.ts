@@ -24,7 +24,8 @@ type Pending = {
   sent: boolean
 }
 
-const MAX_RETRY_MS = 15_000
+/** Retries back off 1, 2, 4, 8 seconds, then keep trying every 10 while the app is open. */
+const MAX_RETRY_MS = 10_000
 const HEALTH_INTERVAL_MS = 20_000
 const QUIET_BEFORE_CHECK_MS = 25_000
 /** How long an attempt someone sees stays on screen, so an instant refusal does not flash. */

@@ -1,0 +1,78 @@
+import type { BrowserWindowConstructorOptions, Rectangle } from 'electron'
+import {
+  restoreMainWindowState,
+  type MainWindowState,
+  type RestoredMainWindowState,
+} from './window-state.js'
+
+/**
+ * Window geometry and title bar of the designer's interface (luneri-dev
+ * apps/desktop/src/main/index.ts). No title bar or menu bar anywhere: the page's 40px top
+ * row takes their place. macOS keeps its traffic lights inside that row; Windows and Linux
+ * get no native buttons at all, the page draws its own and asks main for each action.
+ */
+export const LUNERI_MIN_SIZE = { width: 900, height: 560 }
+/** The sidebar's colour (--nd-rail-bg), shown before the first frame paints. */
+export const LUNERI_BACKGROUND = '#f3f4f6'
+export const SIDE_CHAT_SIZE = { width: 400, height: 620 }
+export const SIDE_CHAT_MIN_SIZE = { width: 320, height: 400 }
+
+export function luneriTitleBarOptions(
+  platform: NodeJS.Platform,
+  buttonsX = 16,
+): BrowserWindowConstructorOptions {
+  return platform === 'darwin'
+    ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: buttonsX, y: 13 } }
+    : { titleBarStyle: 'hidden' }
+}
+
+/**
+ * The window Restore goes back to on Windows and Linux, which open maximised: most of the
+ * work area, centred in it.
+ */
+export function restoredBounds(workArea: Rectangle): Rectangle {
+  const width = Math.min(
+    workArea.width,
+    Math.max(LUNERI_MIN_SIZE.width, Math.round(workArea.width * 0.8)),
+  )
+  const height = Math.min(
+    workArea.height,
+    Math.max(LUNERI_MIN_SIZE.height, Math.round(workArea.height * 0.85)),
+  )
+  return {
+    x: workArea.x + Math.round((workArea.width - width) / 2),
+    y: workArea.y + Math.round((workArea.height - height) / 2),
+    width,
+    height,
+  }
+}
+
+/**
+ * Where the main window opens. A first launch follows the designer: macOS fills the work
+ * area of the display under the pointer, Windows and Linux open maximised. Once a window
+ * state was saved, it wins, as in the classic interface.
+ */
+export function luneriInitialState(
+  platform: NodeJS.Platform,
+  saved: MainWindowState | undefined,
+  pointerWorkArea: Rectangle,
+  savedWorkArea: Rectangle | undefined,
+): RestoredMainWindowState {
+  if (saved && savedWorkArea) {
+    return restoreMainWindowState(saved, savedWorkArea, LUNERI_MIN_SIZE, LUNERI_MIN_SIZE)
+  }
+  if (platform === 'darwin') {
+    return { bounds: { ...pointerWorkArea }, fullScreen: false, maximized: false }
+  }
+  return { bounds: restoredBounds(pointerWorkArea), fullScreen: false, maximized: true }
+}
+
+/** The side chat's window: by the right edge of the window it came from, a little down. */
+export function sideChatBounds(from: Rectangle | undefined, workArea: Rectangle): Rectangle {
+  const right = Math.min(workArea.x + workArea.width, (from?.x ?? 0) + (from?.width ?? 0))
+  return {
+    ...SIDE_CHAT_SIZE,
+    x: Math.max(workArea.x, right - SIDE_CHAT_SIZE.width - 24),
+    y: Math.max(workArea.y, (from?.y ?? workArea.y) + 64),
+  }
+}

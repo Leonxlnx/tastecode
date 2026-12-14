@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readStateIndex, type StateIndex } from './state-index.js'
+import { readStateIndex, type StateIndex, rolloutKey } from './state-index.js'
 
 const roots: string[] = []
 const at = Date.parse('2026-10-17T10:00:00.000Z')
@@ -218,5 +218,52 @@ describe('Codex state index', () => {
     const second = await readStateIndex(legacy, ['state_4.sqlite'], first.index)
     expect(second.index!.byId.get('old')?.session.title).toBe('New title')
     old.close()
+  })
+
+  it('files a row under its rollout when Codex recorded the extended-length path', async () => {
+    // Threads started through Codex's app server on Windows (seen in a real state_5.sqlite,
+    // 80 of 7,029 rows) keep `\\?\E:\…` paths; listing finds the same rollouts as `E:\…`.
+    const { db, rollout, read } = await stateStore()
+    db.prepare(
+      `INSERT INTO threads (id, rollout_path, created_at, updated_at, source, cwd, title,
+         created_at_ms, updated_at_ms, preview, name) VALUES (?, ?, ?, ?, 'vscode', ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      'long',
+      String.raw`\\?\ `.trim() + rollout('long'),
+      Math.floor(at / 1000),
+      Math.floor(at / 1000),
+      '/project',
+      'Recreate this scene',
+      at,
+      at,
+      'Recreate this scene',
+      'Scene rebuild',
+    )
+
+    const { index } = await read()
+
+    expect(index!.byId.get('long')?.session.locator).toBe(rollout('long'))
+    expect(index!.byFile.get(path.resolve(rollout('long')))).toMatchObject({
+      name: 'Scene rebuild',
+      session: { id: 'long', title: 'Recreate this scene' },
+    })
+    db.close()
+  })
+})
+
+describe('a rollout file named in the index and on disk', () => {
+  it('is one file on Windows whatever the case of its drive or folders', () => {
+    expect(rolloutKey('e:\\Users\\Ann\\.codex\\sessions\\a.jsonl', 'win32')).toBe(
+      rolloutKey('E:\\users\\ann\\.codex\\sessions\\a.jsonl', 'win32'),
+    )
+    expect(rolloutKey('E:/Users/Ann/.codex/sessions/a.jsonl', 'win32')).toBe(
+      rolloutKey('E:\\Users\\Ann\\.codex\\sessions\\a.jsonl', 'win32'),
+    )
+  })
+
+  it('keeps case apart where the file system does', () => {
+    expect(rolloutKey('/home/ann/.codex/a.jsonl', 'linux')).not.toBe(
+      rolloutKey('/home/Ann/.codex/a.jsonl', 'linux'),
+    )
   })
 })

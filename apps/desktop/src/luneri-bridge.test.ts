@@ -1,0 +1,143 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LUNERI_ARGUMENT } from './interface-mode.js'
+import { HOST_PORT_MESSAGE, LUNERI_CHANNELS, MENU_COMMAND_MESSAGE } from './luneri-channels.js'
+
+const electron = vi.hoisted(() => {
+  const handlers = new Map<string, ((event: unknown, ...args: unknown[]) => void)[]>()
+  return {
+    handlers,
+    exposeInMainWorld: vi.fn(),
+    send: vi.fn(),
+    sendSync: vi.fn(() => undefined),
+    invoke: vi.fn(async (): Promise<unknown> => undefined),
+    on: vi.fn((channel: string, handler: (event: unknown, ...args: unknown[]) => void) => {
+      handlers.set(channel, [...(handlers.get(channel) ?? []), handler])
+    }),
+    getZoomFactor: vi.fn(() => 1.25),
+    setZoomFactor: vi.fn(),
+    getPathForFile: vi.fn((): string => 'C:\\Users\\me\\a.png'),
+  }
+})
+vi.mock('electron', () => ({
+  contextBridge: { exposeInMainWorld: electron.exposeInMainWorld },
+  ipcRenderer: {
+    send: electron.send,
+    sendSync: electron.sendSync,
+    invoke: electron.invoke,
+    on: electron.on,
+    removeListener: vi.fn(),
+  },
+  webFrame: { getZoomFactor: electron.getZoomFactor, setZoomFactor: electron.setZoomFactor },
+  webUtils: { getPathForFile: electron.getPathForFile },
+}))
+
+const emit = (channel: string, event: unknown, ...args: unknown[]) => {
+  for (const handler of electron.handlers.get(channel) ?? []) handler(event, ...args)
+}
+
+const originalArgv = process.argv
+const postMessage = vi.fn()
+
+beforeEach(() => {
+  vi.resetModules()
+  electron.handlers.clear()
+  electron.exposeInMainWorld.mockClear()
+  electron.send.mockClear()
+  postMessage.mockClear()
+  vi.stubGlobal('postMessage', postMessage)
+  vi.stubGlobal('document', { activeElement: null, body: new EventTarget() })
+  vi.stubGlobal('KeyboardEvent', class extends Event {})
+})
+afterEach(() => {
+  process.argv = originalArgv
+  vi.unstubAllGlobals()
+})
+
+async function loadPreload(argv: string[]) {
+  process.argv = ['electron', ...argv]
+  await import('./preload.js')
+  return new Map(electron.exposeInMainWorld.mock.calls.map(([name, api]) => [name, api]))
+}
+
+describe('preload bridges per interface', () => {
+  it('exposes both bridges to the luneri interface', async () => {
+    const exposed = await loadPreload([LUNERI_ARGUMENT])
+    expect([...exposed.keys()]).toEqual(['harness', 'yolren'])
+  })
+
+  it('keeps the classic renderer on window.harness alone', async () => {
+    const exposed = await loadPreload([])
+    expect([...exposed.keys()]).toEqual(['harness'])
+  })
+})
+
+describe('createLuneriBridge', () => {
+  async function bridge() {
+    const { createLuneriBridge } = await import('./luneri-bridge.js')
+    return createLuneriBridge()
+  }
+
+  it('asks main for a host port and hands the one it gets to the page', async () => {
+    const api = await bridge()
+    api.connect()
+    expect(electron.send).toHaveBeenCalledExactlyOnceWith(LUNERI_CHANNELS.hostConnect)
+    const port = { name: 'port' }
+    emit(LUNERI_CHANNELS.hostPort, { ports: [port] })
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(HOST_PORT_MESSAGE, '*', [port])
+  })
+
+  it('hands a known page command to the page and drops anything else', async () => {
+    await bridge()
+    emit(LUNERI_CHANNELS.command, {}, 'openPullRequests')
+    emit(LUNERI_CHANNELS.command, {}, 'rollback')
+    emit(LUNERI_CHANNELS.command, {}, { command: 'nextChat' })
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+      { type: MENU_COMMAND_MESSAGE, command: 'openPullRequests' },
+      '*',
+      [],
+    )
+  })
+
+  it('reports no native material', async () => {
+    expect((await bridge()).material).toBe('none')
+  })
+
+  it('replays the last maximised state to a new listener and stops on request', async () => {
+    const api = await bridge()
+    emit(LUNERI_CHANNELS.maximized, {}, true)
+    const listener = vi.fn()
+    const stop = api.frame.onMaximized(listener)
+    expect(listener).toHaveBeenCalledExactlyOnceWith(true)
+    emit(LUNERI_CHANNELS.maximized, {}, false)
+    expect(listener).toHaveBeenLastCalledWith(false)
+    stop()
+    emit(LUNERI_CHANNELS.maximized, {}, true)
+    expect(listener).toHaveBeenCalledTimes(2)
+  })
+
+  it('answers folder and trash requests with the contract types only', async () => {
+    const api = await bridge()
+    electron.invoke.mockResolvedValueOnce({ not: 'a path' })
+    expect(await api.openFolder()).toBeNull()
+    electron.invoke.mockResolvedValueOnce('yes')
+    expect(await api.trash('C:\\x')).toBe(false)
+  })
+
+  it('reads a dropped file path, and "" when there is none', async () => {
+    const api = await bridge()
+    expect(api.pathForFile({} as File)).toBe('C:\\Users\\me\\a.png')
+    electron.getPathForFile.mockImplementationOnce(() => {
+      throw new Error('not a file')
+    })
+    expect(api.pathForFile({} as File)).toBe('')
+  })
+
+  it('ignores zoom factors outside what a page may set', async () => {
+    const api = await bridge()
+    expect(api.zoom.get()).toBe(1.25)
+    api.zoom.set(1.5)
+    api.zoom.set(Number.NaN)
+    api.zoom.set(40)
+    expect(electron.setZoomFactor).toHaveBeenCalledExactlyOnceWith(1.5)
+  })
+})

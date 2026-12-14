@@ -1,0 +1,99 @@
+/* ---------- The chat box's extras (features/composer, ResourceMenu.tsx, Voice.tsx) ----------
+   Built from the box's own parts (.yl-chat__btn, .yl-chat__note, the slash menu's sheet);
+   what's here is only what those don't have. Imported by features/composer/index.tsx. */
+
+/* Creatify on: in ink, its hover card left showing, as the row's buttons keep theirs while
+   their menu is open. */
+.f-composer-creatify[aria-pressed='true'] {
+  color: var(--nd-text);
+}
+
+.nd .f-composer-creatify[aria-pressed='true']::before {
+  opacity: 1;
+  scale: 1;
+}
+
+/* Dictation's place in the row: the room between the row's two ends, the microphone (or the
+   recording's bar) at its end, by the model. Never positioned, so its note hangs over the
+   box as the box's own does. */
+.f-composer-voice {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+
+.f-composer-voice[data-state] {
+  animation: f-composer-in 160ms ease backwards;
+}
+
+@keyframes f-composer-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The sound's level, the newest at the right: thin bars about their middle, each as tall as
+   that moment was loud. */
+.f-composer-wave {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 6px;
+}
+
+.f-composer-wave__bar {
+  flex: none;
+  width: 2px;
+  height: 16px;
+  border-radius: 1px;
+  background: var(--nd-text-2);
+  scale: 1 var(--l);
+  transition: scale 90ms ease;
+}
+
+.f-composer-time {
+  flex: none;
+  min-width: 34px;
+  padding: 0 4px;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.f-composer-busy {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  padding: 0 6px;
+  color: var(--nd-text-2);
+  font: 500 13px / 1 var(--font-ui);
+  white-space: nowrap;
+}
+
+.f-composer-busy .yl-run {
+  width: 14px;
+  height: 14px;
+}
+
+/* What went wrong with a recording: the box's note, as error text. */
+.f-composer-note {
+  color: #c4372b;
+}
+
+/* A skill or server that can't be picked now: its row quieter, why at its end. */
+.f-composer-off {
+  color: var(--nd-text-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-composer-wave__bar {
+    transition: none;
+  }
+}

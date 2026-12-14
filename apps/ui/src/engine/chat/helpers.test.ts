@@ -1,0 +1,221 @@
+import type { ChatHelper, ChatItem } from '@yolren/contracts'
+import { describe, expect, it } from 'vitest'
+import type { DomainEvent, Item, Subagent } from '../core/dev'
+import { endedWithTurn, HelperRows, helperList, helperOf, savedEvents } from './helpers'
+import { ChatMirror } from './mirror'
+
+const agent = (over: Partial<Subagent> = {}): Subagent => ({
+  id: 'a1',
+  name: 'Explore',
+  description: 'Find the token refresh',
+  state: 'running',
+  ...over,
+})
+
+const call = (id: string, subagent: Subagent, status: Item['status'] = 'started'): Item => ({
+  id,
+  turnId: 't1',
+  type: 'tool_call',
+  status,
+  text: `Agent\n${JSON.stringify({ description: subagent.description, prompt: 'Look around' })}`,
+  createdAt: 1000,
+  subagent,
+})
+
+const helper = (over: Partial<ChatHelper> & { item: string }): ChatHelper => ({
+  state: 'running',
+  at: 1000,
+  ...over,
+})
+
+describe('helperOf', () => {
+  it('says what the row shows of a running helper', () => {
+    const one = helperOf(
+      { id: 'c1', createdAt: 1000 },
+      agent({ background: true, toolUses: 3, tokens: 5200, lastTool: 'Grep', attention: 'input' }),
+    )
+    expect(one).toEqual({
+      item: 'c1',
+      name: 'Explore',
+      task: 'Find the token refresh',
+      state: 'running',
+      background: true,
+      tools: 3,
+      tokens: 5200,
+      at: 1000,
+      now: 'Grep',
+      needs: 'input',
+    })
+  })
+
+  it('keeps how long a finished one took, and not the tool it was on', () => {
+    const one = helperOf(
+      { id: 'c1', createdAt: 1000 },
+      agent({ state: 'completed', durationMs: 41_000, lastTool: 'Read', attention: 'approval' }),
+    )
+    expect(one).toMatchObject({ state: 'done', ms: 41_000 })
+    expect(one).not.toHaveProperty('now')
+    expect(one).not.toHaveProperty('needs')
+  })
+
+  it('names the four ways a helper can stand', () => {
+    const states = (['running', 'completed', 'failed', 'interrupted'] as const).map(
+      (state) => helperOf({ id: 'c', createdAt: 0 }, agent({ state })).state,
+    )
+    expect(states).toEqual(['running', 'done', 'failed', 'stopped'])
+  })
+})
+
+describe('the rows a mirror makes', () => {
+  it('carry the helper on the call that started it', () => {
+    const mirror = new ChatMirror({
+      cwd: 'E:/work',
+      setup: { agent: '', model: '', effort: '', mode: 'ask' },
+    })
+    mirror.replay([
+      {
+        seq: 1,
+        event: {
+          type: 'turn.started',
+          turn: { id: 't1', threadId: 'th', status: 'running', createdAt: 900 },
+        },
+      },
+      { seq: 2, event: { type: 'item.started', item: call('c1', agent({ toolUses: 2 })) } },
+    ])
+    const row = mirror.history().items[0]
+    expect(row).toMatchObject({
+      kind: 'tool',
+      tool: 'agent',
+      state: 'running',
+      helper: { item: 'c1', name: 'Explore', state: 'running', tools: 2 },
+    })
+  })
+
+  it('stop the helper of a call left open when its turn is stopped', () => {
+    const mirror = new ChatMirror({
+      cwd: '',
+      setup: { agent: '', model: '', effort: '', mode: 'ask' },
+    })
+    const events: DomainEvent[] = [
+      {
+        type: 'turn.started',
+        turn: { id: 't1', threadId: 'th', status: 'running', createdAt: 900 },
+      },
+      { type: 'item.started', item: call('c1', agent({ lastTool: 'Grep' })) },
+      // A background helper's call ends at once; the helper runs on.
+      {
+        type: 'item.completed',
+        item: call('c2', agent({ id: 'a2', background: true }), 'completed'),
+      },
+      { type: 'turn.completed', turnId: 't1', status: 'interrupted', completedAt: 2000 },
+    ]
+    for (const event of events) mirror.apply(event)
+    const rows = mirror.history().items.filter((item) => item.kind === 'tool')
+    expect(rows[0]).toMatchObject({ state: 'failed', helper: { state: 'stopped' } })
+    expect(rows[0]).not.toHaveProperty('helper.now')
+    expect(rows[1]).toMatchObject({
+      state: 'running',
+      helper: { state: 'running', background: true },
+    })
+  })
+})
+
+describe('endedWithTurn', () => {
+  it('leaves a helper that had ended as it was', () => {
+    const done = helper({ item: 'c', state: 'done', ms: 5 })
+    expect(endedWithTurn(done, 'failed')).toBe(done)
+  })
+})
+
+const row = (id: string, over: Partial<ChatHelper> = {}, output?: string): ChatItem => ({
+  id,
+  kind: 'tool',
+  tool: 'agent',
+  name: 'Agent',
+  title: 'Agent',
+  state: 'running',
+  ...(output ? { output } : {}),
+  helper: helper({ item: id, ...over }),
+})
+
+describe('HelperRows', () => {
+  it('takes the helpers of a whole chat, with what each reported', () => {
+    const rows = new HelperRows()
+    const text: ChatItem = { id: 'x', kind: 'text', text: 'hello' }
+    expect(rows.whole([text, row('c1', { name: 'Explore' }, 'Found it')])).toBe(true)
+    expect([...rows.values()]).toEqual([
+      helper({ item: 'c1', name: 'Explore', report: 'Found it' }),
+    ])
+    // The same again changes nothing.
+    expect(rows.whole([text, row('c1', { name: 'Explore' }, 'Found it')])).toBe(false)
+    // One gone (the chat read again without it) is gone here too.
+    expect(rows.whole([text])).toBe(true)
+    expect(rows.size).toBe(0)
+  })
+
+  it('reads only the helpers’ own rows of what happens, never streamed text', () => {
+    const rows = new HelperRows()
+    expect(
+      rows.events([{ add: 'x', text: 'more' }, { item: { id: 'x', kind: 'text', text: 'a' } }]),
+    ).toBe(false)
+    expect(rows.events([{ item: row('c1', { tools: 1 }) }])).toBe(true)
+    expect(rows.events([{ item: row('c1', { tools: 1 }) }])).toBe(false)
+    expect(rows.events([{ item: row('c1', { tools: 2 }) }])).toBe(true)
+    expect([...rows.values()][0]?.tools).toBe(2)
+  })
+})
+
+describe('helperList', () => {
+  it('puts running ones first, newest first in each, rows over the server’s list', () => {
+    const list = helperList(
+      [helper({ item: 'a', at: 1, state: 'done' }), helper({ item: 'b', at: 2 })],
+      [
+        helper({ item: 'b', at: 2, on: 'Codex · gpt-5', state: 'running', tools: 1 }),
+        helper({ item: 'c', at: 3, state: 'failed' }),
+        helper({ item: 'd', at: 0 }),
+      ],
+    )
+    expect(list.map((one) => one.item)).toEqual(['b', 'd', 'c', 'a'])
+    // The row's word wins; what only the list knows stays.
+    expect(list[0]).toEqual(helper({ item: 'b', at: 2, on: 'Codex · gpt-5', tools: 1 }))
+  })
+})
+
+describe('savedEvents', () => {
+  it('tells a saved conversation as the events that make its rows', () => {
+    const mirror = new ChatMirror({
+      cwd: '',
+      setup: { agent: '', model: '', effort: '', mode: 'ask' },
+    })
+    const items: Item[] = [
+      {
+        id: 'u',
+        turnId: 't',
+        type: 'message',
+        role: 'user',
+        status: 'completed',
+        text: 'Look around',
+        createdAt: 1,
+      },
+      {
+        id: 'r',
+        turnId: 't',
+        type: 'tool_call',
+        status: 'completed',
+        text: 'Read\n{"file_path":"a.ts"}',
+        createdAt: 2,
+      },
+      {
+        id: 's',
+        turnId: 't',
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Done.',
+        createdAt: 3,
+      },
+    ]
+    mirror.replay(savedEvents(items))
+    expect(mirror.history().items.map((item) => item.kind)).toEqual(['user', 'tool', 'text'])
+  })
+})

@@ -1,5 +1,5 @@
-// electron-builder leaves some file names out of extraResources (cinetic's empty
-// public/audio/.gitkeep, for one). The default skills must ship exactly as pinned in
+// electron-builder leaves some file names out of extraResources (cinetic 1's empty
+// public/audio/.gitkeep was one). The default skills must ship exactly as pinned in
 // packages/default-skills/skills.json, so copy back every bundle file the packager dropped.
 const { copyFile, mkdir, readdir, stat } = require('node:fs/promises')
 const path = require('node:path')

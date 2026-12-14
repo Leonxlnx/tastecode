@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { DomainEvent } from '@harness/contracts'
 import { Streamer } from './events.js'
 import type { SessionUpdate } from './protocol.js'
@@ -90,6 +90,28 @@ describe('ACP reversible patches', () => {
     ])
     expect(diff).toContain('"a/a.ts"')
     expect(diff).toContain('"a/b.ts"')
+  })
+
+  it('formats each changed path once and preserves every intermediate patch', () => {
+    const streamer = new Streamer('turn')
+    const updates = Array.from({ length: 100 }, (_, i) =>
+      edit('edit-' + i, 'fixture-' + i, 'old\n', i % 2 ? 'new' : 'new\n'),
+    )
+    const oracle = updates.map((update) => lastDiff([new Streamer('turn').translate(update)])!)
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      const snapshots = updates.map((update) => lastDiff([streamer.translate(update)]))
+      const headers = stringify.mock.calls.filter(
+        ([value]) => typeof value === 'string' && value.startsWith('a/fixture-'),
+      ).length
+      expect(snapshots).toEqual(oracle.map((_, i) => oracle.slice(0, i + 1).join('')))
+      expect(headers).toBe(100)
+      expect(lastDiff([streamer.translate(edit('again', 'fixture-0', 'new\n', 'old\n'))])).toBe(
+        oracle.slice(1).join(''),
+      )
+    } finally {
+      stringify.mockRestore()
+    }
   })
 
   it('combines successive edits to one file into a single reversible hunk', () => {

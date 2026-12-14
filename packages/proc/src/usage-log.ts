@@ -3,6 +3,9 @@ import { open, type FileHandle } from 'node:fs/promises'
 
 const READ_CHUNK_BYTES = 1024 * 1024
 const NEWLINE = 0x0a
+// Small, contiguous records stay on the original decode path.
+const FILTER_INLINE_BYTES = 64 * 1024
+type LineMarker = { bytes: Buffer; maxBytes?: number }
 /** How many bytes at the start of a log, and just before a checkpoint, must be unchanged to resume. */
 const FINGERPRINT_BYTES = 4096
 
@@ -26,7 +29,7 @@ export type UsageLogRead<Entry> = {
 }
 
 /**
- * An adapter's parser for one JSONL log. `line` sees every line in file order;
+ * An adapter's parser for one JSONL log. `line` sees candidates in file order;
  * `finish` turns what the lines left in the state into usage entries.
  */
 export type UsageLogParser<Entry, State> = {
@@ -34,6 +37,8 @@ export type UsageLogParser<Entry, State> = {
   /** Restores a state `finish` saved; undefined when it is not one this parser can use. */
   restore(saved: unknown, filePath: string): State | undefined
   line(state: State, line: string): void
+  /** A terminated line without any applicable ASCII marker cannot affect this parser. */
+  markers?: readonly LineMarker[]
   /**
    * The entries the parsed lines add, and the state to save for the next read.
    * `saved` is absent while later lines could still withdraw entries returned
@@ -107,7 +112,12 @@ async function parse<Entry, State>(
   state: State,
   start: number,
 ): Promise<Omit<UsageLogRead<Entry>, 'appended'> | undefined> {
-  const { end, tail } = await forEachLine(handle, start, (line) => parser.line(state, line))
+  const { end, tail } = await forEachLine(
+    handle,
+    start,
+    (line) => parser.line(state, line),
+    parser.markers,
+  )
   // A last line without its newline is usually still being written. Parsed
   // only once it is complete JSON; the checkpoint then cannot sit after it.
   const completeTail = tail !== undefined && isCompleteJson(tail)
@@ -124,7 +134,7 @@ async function parse<Entry, State>(
 }
 
 /**
- * Hands every newline-terminated line from byte `start` to `onLine`, without
+ * Hands candidate newline-terminated lines from byte `start` to `onLine`, without
  * its line break (`\n` or `\r\n`). Returns the byte offset just past the last
  * line break and the text after it, if the file does not end with one.
  */
@@ -132,10 +142,12 @@ async function forEachLine(
   handle: FileHandle,
   start: number,
   onLine: (line: string) => void,
+  markers?: readonly LineMarker[],
 ): Promise<{ end: number; tail: string | undefined }> {
   const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES)
   /** Pieces of a line that spans chunks; copied, because `chunk` is reused. */
   let carry: Buffer[] = []
+  const filter = markers?.length ? new MarkerScan(markers) : undefined
   let position = start
   let end = start
   for (;;) {
@@ -146,20 +158,90 @@ async function forEachLine(
     let newline = view.indexOf(NEWLINE)
     while (newline !== -1) {
       let bytes = view.subarray(from, newline)
-      if (carry.length > 0) {
+      if (filter && end < position) {
+        filter.observe(bytes)
+        if (filter.accepts(position + newline - end))
+          onLine(await readLineAt(handle, end, position + newline))
+        filter.reset()
+      } else if (carry.length > 0) {
         carry.push(bytes)
         bytes = Buffer.concat(carry)
         carry = []
+        onLine(decodeLine(bytes))
+      } else if (
+        !markers?.length ||
+        bytes.length < FILTER_INLINE_BYTES ||
+        markers.some(
+          ({ bytes: token, maxBytes }) =>
+            (maxBytes === undefined || bytes.length <= maxBytes) && bytes.includes(token),
+        )
+      ) {
+        onLine(decodeLine(bytes))
       }
-      onLine(decodeLine(bytes))
       from = newline + 1
       end = position + from
       newline = view.indexOf(NEWLINE, from)
     }
-    if (from < bytesRead) carry.push(Buffer.from(view.subarray(from)))
+    if (from < bytesRead) {
+      if (filter) filter.observe(view.subarray(from))
+      else carry.push(Buffer.from(view.subarray(from)))
+    }
     position += bytesRead
   }
-  return { end, tail: carry.length > 0 ? decodeLine(Buffer.concat(carry)) : undefined }
+  const tail =
+    filter && end < position
+      ? await readLineAt(handle, end, position)
+      : carry.length
+        ? decodeLine(Buffer.concat(carry))
+        : undefined
+  return { end, tail }
+}
+
+/** A possible match, or the unterminated tail whose JSON validity controls the checkpoint. */
+async function readLineAt(handle: FileHandle, start: number, end: number): Promise<string> {
+  const bytes = Buffer.allocUnsafe(end - start)
+  let filled = 0
+  while (filled < bytes.length) {
+    const { bytesRead } = await handle.read(bytes, filled, bytes.length - filled, start + filled)
+    if (!bytesRead) break
+    filled += bytesRead
+  }
+  return decodeLine(bytes.subarray(0, filled))
+}
+
+/** A spanning row retains at most one marker's worth of previous bytes. */
+class MarkerScan {
+  readonly #found = new Set<number>()
+  readonly #overlap: number
+  #tail = Buffer.alloc(0)
+
+  constructor(private readonly markers: readonly LineMarker[]) {
+    this.#overlap = Math.max(0, ...markers.map(({ bytes }) => bytes.length - 1))
+  }
+
+  observe(bytes: Buffer): void {
+    const seam = this.#tail.length
+      ? Buffer.concat([this.#tail, bytes.subarray(0, this.#overlap)])
+      : undefined
+    this.markers.forEach(({ bytes: token }, index) => {
+      if (!this.#found.has(index) && (bytes.includes(token) || seam?.includes(token)))
+        this.#found.add(index)
+    })
+    const last = bytes.length < this.#overlap && seam ? seam : bytes
+    this.#tail = Buffer.from(last.subarray(Math.max(0, last.length - this.#overlap)))
+  }
+
+  accepts(length: number): boolean {
+    return this.markers.some(
+      ({ maxBytes }, index) =>
+        this.#found.has(index) && (maxBytes === undefined || length <= maxBytes),
+    )
+  }
+
+  reset(): void {
+    this.#found.clear()
+    this.#tail = Buffer.alloc(0)
+  }
 }
 
 async function positionAt(handle: FileHandle, offset: number): Promise<UsageLogPosition> {

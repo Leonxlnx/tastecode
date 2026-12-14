@@ -4,6 +4,7 @@ import { methods, McpCapabilitiesSchema } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import { CLAUDE_MCP_CAPABILITIES } from './capabilities.js'
 import { mapClaudeCommands, mapClaudeMcpServer, mapClaudeMcpServers } from './inventory.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 /** Sanitized from a no-prompt capture of claude 2.1.296; see the fixture's note. */
 const capture = JSON.parse(
@@ -144,7 +145,7 @@ describe('Claude Code MCP servers', () => {
     ).toEqual([
       ['plugin:acme-docs:acme-docs', 'acme-docs', 'Plugin acme-docs', { state: 'starting' }],
       ['issue-tracker', undefined, 'Claude Code user settings', { state: 'stopped' }],
-      ['project-notes', undefined, 'Added by TasteCode', { state: 'ready' }],
+      ['project-notes', undefined, `Added by ${PRODUCT_NAME}`, { state: 'ready' }],
       ['claude.ai Claude Docs', 'Claude Docs', 'claude.ai connector', { state: 'starting' }],
       ['claude.ai Gmail', 'Gmail', 'claude.ai connector', { state: 'stopped' }],
     ])
@@ -162,9 +163,11 @@ describe('Claude Code MCP servers', () => {
       description: 'Plugin acme-docs',
       version: '0.5.0',
       scope: 'global',
+      origin: 'plugin',
       enabled: true,
       auth: { status: 'not_required' },
       startup: { state: 'ready' },
+      removable: true,
       tools: [
         { name: 'search_docs', inputSchema: {} },
         { name: 'write_page', inputSchema: {} },
@@ -207,6 +210,87 @@ describe('Claude Code MCP servers', () => {
     })
   })
 
+  it('says where Claude loads each server from, so a project .mcp.json one is not every project’s', () => {
+    const base = { name: 'docs', status: 'connected' as const }
+    const origin = (scope: string | undefined, name = 'docs') =>
+      mapClaudeMcpServer({ ...base, name, ...(scope ? { scope } : {}) }).origin
+    expect(origin('project')).toBe('project')
+    expect(origin('user')).toBe('user')
+    expect(origin('local')).toBe('local')
+    expect(origin('claudeai', 'claude.ai Gmail')).toBe('connector')
+    expect(origin('managed')).toBe('managed')
+    expect(origin('enterprise')).toBe('managed')
+    expect(origin('dynamic', 'plugin:acme:docs')).toBe('plugin')
+    expect(origin('user', 'plugin:acme:docs')).toBe('plugin')
+    // TasteCode's own servers, passed to the SDK, and scopes Claude has not named.
+    expect(mapClaudeMcpServer({ ...base, scope: 'dynamic' })).not.toHaveProperty('origin')
+    expect(mapClaudeMcpServer(base)).not.toHaveProperty('origin')
+    expect(mapClaudeMcpServer({ ...base, scope: 'future-scope' })).not.toHaveProperty('origin')
+  })
+
+  it('marks the servers Claude signs in to and the ones it can remove', () => {
+    const http = { name: 'docs', config: { type: 'http' as const, url: 'https://docs.test/mcp' } }
+    const user = mapClaudeMcpServer({ ...http, status: 'connected', scope: 'user' })
+    expect([user.oauth, user.removable]).toEqual([true, true])
+    expect(mapClaudeMcpServer({ ...http, status: 'connected', scope: 'project' }).removable).toBe(
+      true,
+    )
+    expect(mapClaudeMcpServer({ ...http, status: 'connected', scope: 'local' }).removable).toBe(
+      true,
+    )
+    for (const scope of ['managed', 'claudeai', 'dynamic', undefined]) {
+      expect(mapClaudeMcpServer({ ...http, status: 'connected', scope }).removable).toBe(false)
+    }
+    const sse = mapClaudeMcpServer({
+      name: 'events',
+      status: 'needs-auth',
+      scope: 'user',
+      config: { type: 'sse', url: 'https://events.test/sse' },
+    })
+    expect(sse.oauth).toBe(true)
+    const blankUrl = mapClaudeMcpServer({
+      name: 'plugin:finance:snowflake',
+      status: 'failed',
+      error: 'No URL configured for this server',
+      scope: 'dynamic',
+      config: { type: 'http', url: '' },
+    })
+    expect([blankUrl.oauth, blankUrl.removable]).toEqual([undefined, true])
+    const stdio = mapClaudeMcpServer({
+      name: 'files',
+      status: 'connected',
+      scope: 'user',
+      config: { type: 'stdio', command: 'files-mcp' },
+    })
+    expect(stdio.oauth).toBeUndefined()
+    // A connector signs in on claude.ai; plugin servers can be denied in settings unless managed.
+    const connector = mapClaudeMcpServer({
+      name: 'claude.ai Gmail',
+      status: 'needs-auth',
+      scope: 'claudeai',
+      config: { type: 'claudeai-proxy', url: 'https://mcp-proxy.test/x', id: 'mcpsrv_1' },
+    })
+    expect([connector.oauth, connector.removable]).toEqual([false, false])
+    expect(
+      mapClaudeMcpServer({ ...http, name: 'plugin:acme:docs', status: 'connected', scope: 'user' })
+        .removable,
+    ).toBe(true)
+    expect(
+      mapClaudeMcpServer({
+        ...http,
+        name: 'plugin:acme:docs',
+        status: 'connected',
+        scope: 'dynamic',
+      }).removable,
+    ).toBe(true)
+    for (const scope of ['managed', 'enterprise', 'claudeai', undefined]) {
+      expect(
+        mapClaudeMcpServer({ ...http, name: 'plugin:acme:docs', status: 'connected', scope })
+          .removable,
+      ).toBe(false)
+    }
+  })
+
   it('keeps one row per name', () => {
     const servers = mapClaudeMcpServers([
       { name: 'docs', status: 'connected' },
@@ -215,16 +299,19 @@ describe('Claude Code MCP servers', () => {
     expect(servers.map((server) => server.startup)).toEqual([{ state: 'ready' }])
   })
 
-  it('declares inherited servers read-only', () => {
+  it('manages inherited servers the way Claude does, without hiding one per project', () => {
     expect(McpCapabilitiesSchema.parse(CLAUDE_MCP_CAPABILITIES)).toEqual({
       inventory: true,
       add: true,
       update: true,
       remove: true,
       reload: false,
-      startOAuth: false,
+      startOAuth: true,
       cancelOAuth: false,
       hideInherited: false,
+      signOut: true,
+      reconnect: true,
+      removeInherited: true,
     })
   })
 })

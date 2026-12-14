@@ -20,6 +20,9 @@
     "typecheck": "tsc -b",
     "test": "vitest run --passWithNoTests --testTimeout=20000"
   },
+  "dependencies": {
+    "@harness/contracts": "workspace:*"
+  },
   "devDependencies": {
     "@harness/proc": "workspace:*",
     "@types/node": "^26.1.1",

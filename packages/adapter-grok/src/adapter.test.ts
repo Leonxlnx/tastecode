@@ -8,8 +8,10 @@ import type { DomainEvent } from '@harness/contracts'
 import { describe, expect, it } from 'vitest'
 import {
   GROK_CAPABILITIES,
+  GROK_SIGN_IN_AGAIN,
   GrokAdapter,
   grokPromptJson,
+  grokSignInRefusal,
   grokDiff,
   grokToolLabel,
   grokToolOutput,
@@ -541,6 +543,71 @@ describe('Grok adapter', () => {
     expect(events.at(-1)).toEqual({ type: 'turn.completed', turnId, status: 'failed' })
   })
 
+  /** Grok's ACP error for a refused sign-in, printed as message then data (grok 1.0.98, #2682). */
+  const refusalFrame = (service: string, grok: string) =>
+    `Internal error: ${JSON.stringify(
+      {
+        message: [
+          service,
+          '  Model:     kilo-auto/free\n  Auth:      Oidc\n  Version:   1.0.98\n  Available: grok-4.7, grok-4.6, kilo-auto/free',
+          grok,
+        ].join('\n\n'),
+        http_status: 401,
+      },
+      null,
+      2,
+    )}`
+  const KILO_REFUSAL =
+    'Unauthorized (401) from https://api.kilo.ai/api/gateway/chat/completions: Your authentication token is invalid. Please sign in again.'
+  const GROK_RECOVERS =
+    'Authentication is temporarily unavailable (often a network blip right after wake). Your session is still signed in and will recover automatically — retry in a few seconds; no need to run /login.'
+
+  it('reports a refused sign-in by the service that refused it, not as an internal error', async () => {
+    const child = new FakeChild()
+    const adapter = new GrokAdapter({ spawn: () => child })
+    const events: DomainEvent[] = []
+    const logs: string[] = []
+    adapter.on('event', (event) => events.push(event))
+    adapter.on('log', (line) => logs.push(line))
+    const thread = await adapter.startThread('C:\\repo', { model: 'kilo-auto/free' })
+    const turnId = await adapter.sendTurn(thread.id, 'go')
+
+    // #2682: a gateway the user added to Grok refused its own token; Grok expects to recover.
+    const refusal = refusalFrame(KILO_REFUSAL, GROK_RECOVERS)
+    child.stdout.end(`${JSON.stringify({ type: 'error', message: refusal })}\n`)
+    await new Promise((resolve) => setImmediate(resolve))
+    child.emit('close', 1)
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(events.filter((event) => event.type === 'thread.error')).toEqual([
+      { type: 'thread.error', threadId: thread.id, message: `${KILO_REFUSAL} ${GROK_RECOVERS}` },
+    ])
+    const shown = events.find((event) => event.type === 'thread.error')
+    expect(shown).toMatchObject({ message: expect.stringContaining('api.kilo.ai') })
+    expect(shown).not.toMatchObject({ message: expect.stringContaining('grok login') })
+    expect(events.at(-1)).toEqual({ type: 'turn.completed', turnId, status: 'failed' })
+    // Grok's whole text, model list included, stays in the log for a report.
+    expect(logs).toContain(`Grok error: ${refusal}`)
+  })
+
+  it('sends the user to sign in to Grok again only when that is what fixes it', () => {
+    const XAI_REFUSAL =
+      'Unauthorized (401) from https://api.x.ai/v1/chat/completions: The sign-in has expired.'
+    const expired = 'Your session has expired. Run `grok login` to sign in again.'
+    expect(grokSignInRefusal(refusalFrame(XAI_REFUSAL, expired))).toBe(
+      `${XAI_REFUSAL} ${expired} ${GROK_SIGN_IN_AGAIN}`,
+    )
+    // xAI itself refused, but Grok says the session recovers by itself.
+    expect(grokSignInRefusal(refusalFrame(XAI_REFUSAL, GROK_RECOVERS))).toBe(
+      `${XAI_REFUSAL} ${GROK_RECOVERS}`,
+    )
+    // Any other error frame stays Grok's own text.
+    expect(grokSignInRefusal('Internal error: { "message": "boom", "http_status": 500 }')).toBe(
+      undefined,
+    )
+    expect(grokSignInRefusal('Unauthorized: "http_status": 401 without data')).toBe(undefined)
+  })
+
   it.each(['close', 'error'] as const)('handles stopped turns on %s', async (signal) => {
     const children: FakeChild[] = []
     const adapter = new GrokAdapter({
@@ -597,6 +664,51 @@ describe('Grok adapter', () => {
     expect(events.some((event) => event.type === 'thread.error')).toBe(false)
   })
 
+  it('reports a Stop as stopped when Grok answers it with a cancelled end frame', async () => {
+    // On macOS and Linux the stop sends SIGTERM first; Grok can still write its
+    // end frame then, with the stop reason seen in stream-subagent-cancelled.jsonl.
+    class EndsOnStop extends FakeChild {
+      override kill(): boolean {
+        this.stdout.write(
+          `${JSON.stringify({ type: 'end', stopReason: 'cancelled', sessionId: 'session-1' })}\n`,
+        )
+        return super.kill()
+      }
+    }
+    const child = new EndsOnStop()
+    const adapter = new GrokAdapter({ spawn: () => child })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('C:\\repo')
+    const turnId = await adapter.sendTurn(thread.id, 'stop me')
+    child.stdout.write(`${JSON.stringify({ type: 'thought', data: 'working' })}\n`)
+    await new Promise((resolve) => setImmediate(resolve))
+
+    await adapter.interrupt()
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
+      { type: 'turn.completed', turnId, status: 'interrupted' },
+    ])
+    expect(events.some((event) => event.type === 'thread.error')).toBe(false)
+
+    // Disposed instead: the turn settles without a word, as it does without an end frame.
+    const disposedChild = new EndsOnStop()
+    const disposed = new GrokAdapter({ spawn: () => disposedChild })
+    const disposedEvents: DomainEvent[] = []
+    disposed.on('event', (event) => disposedEvents.push(event))
+    const disposedThread = await disposed.startThread('C:\\repo')
+    await disposed.sendTurn(disposedThread.id, 'close me')
+    await new Promise((resolve) => setImmediate(resolve))
+    // dispose() removes the listeners, so watch the stop on the child itself.
+    const endsSeen = new Promise<void>((resolve) => disposedChild.once('close', () => resolve()))
+    await disposed.dispose()
+    await endsSeen
+    expect(disposedEvents.some((event) => event.type === 'turn.completed')).toBe(false)
+    expect(disposedEvents.some((event) => event.type === 'thread.error')).toBe(false)
+    await adapter.dispose()
+  })
+
   it('does not launch a turn when the session is disposed while the previous child stops', async () => {
     const children: FakeChild[] = []
     const promptFiles: string[] = []
@@ -641,6 +753,25 @@ describe('Grok adapter', () => {
       'Grok session is closed',
     )
     expect(children).toHaveLength(1)
+  })
+
+  it('removes the new prompt folder when the previous turn does not stop', async () => {
+    class Unstoppable extends FakeChild {
+      override kill(): boolean {
+        throw new Error('Access is denied.')
+      }
+    }
+    const adapter = new GrokAdapter({ spawn: () => new Unstoppable() })
+    const thread = await adapter.startThread('C:\\repo')
+    await adapter.sendTurn(thread.id, 'first')
+    const promptDirectories = () =>
+      readdirSync(os.tmpdir()).filter((name) => name.startsWith('harness-grok-'))
+    const before = new Set(promptDirectories())
+
+    await expect(adapter.sendTurn(thread.id, 'second')).rejects.toThrow('Access is denied.')
+
+    // It holds the user's prompt and the session instructions.
+    expect(promptDirectories().filter((name) => !before.has(name))).toEqual([])
   })
 
   it('records how long a thought ran on the completed reasoning item', async () => {
@@ -1115,6 +1246,34 @@ describe('bounded model discovery capture', () => {
       expect(killed).toBe(1)
     },
   )
+})
+
+describe('a signed-out model listing (QA bug 40)', () => {
+  const listed = (output: string, read?: { refresh?: boolean }) => {
+    const child = new FakeChild()
+    const adapter = new GrokAdapter({ spawn: () => child })
+    const discovery = adapter.listModels(read)
+    setImmediate(() => {
+      child.stdout.end(output)
+      child.stderr.end()
+      child.emit('close', 0)
+    })
+    return discovery
+  }
+  const SIGNED_IN = ['Available models:', '  * grok-4.7 (default)', '  - grok-4.6', ''].join('\n')
+
+  it('fails a refresh instead of replacing the kept list with the signed-out one', async () => {
+    await expect(listed(MODELS_OUTPUT, { refresh: true })).rejects.toThrow('not signed in')
+    await expect(listed(SIGNED_IN, { refresh: true })).resolves.toMatchObject([
+      { id: 'grok-4.7' },
+      { id: 'grok-4.6' },
+    ])
+  })
+
+  it('still answers with it when nothing was listed before', async () => {
+    await expect(listed(MODELS_OUTPUT)).resolves.toMatchObject([{ id: 'grok-4.5' }])
+    await expect(listed(MODELS_OUTPUT, { refresh: false })).resolves.toHaveLength(1)
+  })
 })
 
 describe('a further Grok account', () => {

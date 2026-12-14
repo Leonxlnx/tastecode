@@ -1,0 +1,115 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// The window's shell without its heavy parts: only the page's own key handling is under test.
+const nothing = () => null
+vi.mock('../chat/ChatView', () => ({ ChatView: nothing }))
+vi.mock('../Composer', () => ({ Composer: nothing }))
+vi.mock('../ChatList', () => ({ ChatList: nothing }))
+vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
+vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
+vi.mock('../Welcome', () => ({ Welcome: nothing }))
+vi.mock('../ModuleNav', () => ({ ModuleNav: nothing }))
+vi.mock('../Palette', () => ({ Palette: nothing }))
+vi.mock('../features/sidebar/ConnectionLine', () => ({ ConnectionLine: nothing }))
+vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
+vi.mock('../ImagePeek', () => ({ ImagePeek: nothing }))
+vi.mock('../ProfileMenu', () => ({ ProfileMenu: nothing }))
+vi.mock('../UpdateButton', () => ({ UpdateButton: nothing }))
+vi.mock('../WindowControls', () => ({ WindowControls: nothing }))
+vi.mock('../Tip', () => ({ Tip: nothing }))
+const tabs = vi.hoisted(() => ({ closed: 0 }))
+vi.mock('../PageTabs', async (original) => {
+  const real = await original<typeof import('../PageTabs')>()
+  return {
+    ...real,
+    closeTab: (...args: Parameters<typeof real.closeTab>) => {
+      tabs.closed += 1
+      return real.closeTab(...args)
+    },
+  }
+})
+
+const { NewDesign } = await import('./NewDesign')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let root: Root
+let host: HTMLElement
+
+// happy-dom has no Web Animations: the tab strip's slides finish at once.
+const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+proto['getAnimations'] ??= () => []
+proto['animate'] ??= () => ({
+  finished: Promise.resolve(),
+  cancel: () => {},
+  finish: () => {},
+  addEventListener: () => {},
+  onfinish: null,
+})
+
+beforeEach(() => {
+  tabs.closed = 0
+  localStorage.clear()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  document.body.innerHTML = ''
+})
+
+const MAC = /Mac/.test(navigator.platform)
+const press = (key: string, repeat = false) =>
+  act(async () => {
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        code: `Key${key.toUpperCase()}`,
+        ctrlKey: !MAC,
+        metaKey: MAC,
+        repeat,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+
+describe('the line above the chat box', () => {
+  const line = () =>
+    [...host.querySelectorAll('h1')].find((one) => one.textContent === 'What are we building?')
+
+  it('shows on New chat', async () => {
+    await act(async () => root.render(<NewDesign />))
+    expect(line()).toBeTruthy()
+  })
+
+  it('does not show on a chat', async () => {
+    localStorage.setItem('yolren.tabs', JSON.stringify({ tabs: [{ page: 'chat:abc' }], on: 0 }))
+    await act(async () => root.render(<NewDesign />))
+    expect(host.querySelector('.nd-body[data-page="chat"]')).toBeTruthy()
+    expect(line()).toBeUndefined()
+  })
+})
+
+describe('the window’s close key', () => {
+  it('closes one thing per press: a held key’s repeats close nothing more', async () => {
+    await act(async () => root.render(<NewDesign />))
+    // Three tabs.
+    await press('t')
+    await press('t')
+    await press('w')
+    expect(tabs.closed).toBe(1)
+    // The same key still held (as after it closed a pop-up window): its repeats close nothing.
+    await press('w', true)
+    await press('w', true)
+    expect(tabs.closed).toBe(1)
+    // The next press closes the next one.
+    await press('w')
+    expect(tabs.closed).toBe(2)
+  })
+})

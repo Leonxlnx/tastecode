@@ -1,0 +1,534 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  appZoom,
+  Downloads,
+  FindBar,
+  nextZoom,
+  useBrowserKeys,
+  ZoomLevel,
+  type PageView,
+} from '../features/browser/BrowserTools'
+import type { BrowserKey } from '../features/browser/shell'
+import { takeAsk, usePanelAsk } from '../features/links/open'
+import { host, listPorts } from '../host'
+import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
+import { CloseIcon } from '../pages/NavIcons'
+import type { PaneProps } from '../RightPanel'
+import { AgentBar } from './AgentBar'
+import {
+  AGENT_BLANK,
+  SESSION_PARTITION,
+  useAgentBrowser,
+  type BrowserSessionKind,
+} from './AgentBrowser'
+import { Empty, Tool } from './parts'
+
+const PORTS_MS = 3000
+const DONE_MS = 420
+
+/** The part of Electron's <webview> used here. */
+type Webview = PageView & {
+  loadURL(url: string): Promise<void>
+  goBack(): void
+  goForward(): void
+  reload(): void
+  reloadIgnoringCache(): void
+  stop(): void
+  canGoBack(): boolean
+  canGoForward(): boolean
+}
+
+type NavEvent = Event & { url: string; isMainFrame?: boolean }
+type FailEvent = Event & {
+  errorCode: number
+  errorDescription: string
+  validatedURL: string
+  isMainFrame: boolean
+}
+
+function toUrl(text: string) {
+  const typed = text.trim()
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(typed) || typed.startsWith('about:')) return typed
+  if (/^\d{2,5}$/.test(typed)) return `http://localhost:${typed}`
+  if (/^:\d{2,5}/.test(typed)) return `http://localhost${typed}`
+  if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?([/?#].*)?$/i.test(typed)) {
+    return `http://${typed}`
+  }
+  if (/^[^\s/]+\.[a-z]{2,}([/:?#]\S*)?$/i.test(typed)) return `https://${typed}`
+  return `https://duckduckgo.com/?q=${encodeURIComponent(typed)}`
+}
+
+const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
+
+/** What the address field says of a page in the agent's session, before its address. */
+const AGENT_WORD = 'Agent'
+const AGENT_TIP = "This page runs in the agent's own browser session, without your sign-ins."
+
+/**
+ * A web page's address as the field shows it at rest, in two parts: the host, which is never cut
+ * (as in a pop-up window's title, apps/desktop browser-popups.ts popupTitle: when even the host
+ * doesn't fit, its start goes and the site's own name at its end stays), and the rest (path,
+ * query, fragment), which is cut at its end. Null for an address that isn't http or https.
+ */
+export function addressParts(url: string): { host: string; rest: string } | null {
+  const host = /^https?:\/\/([^/?#]*)/i.exec(url)?.[1]
+  if (!host) return null
+  return { host, rest: shown(url).slice(host.length) }
+}
+
+/**
+ * What the address field shows for a page in this session: nothing for the empty page an agent's
+ * new view starts on (the agent's address follows from the shell), so the field never flashes
+ * "about:blank" while it starts. The user's own about:blank shows as he typed it.
+ */
+const shownIn = (url: string, session: BrowserSessionKind) =>
+  session === 'agent' && url === AGENT_BLANK ? '' : shown(url)
+
+/**
+ * Whether what the address field holds is the page's own address, in any spelling of it: the
+ * host in any case, with or without a slash at the end of the path, and without a scheme when the
+ * person left it out. Anything that can't be read as an address is another address.
+ */
+function sameAddress(text: string, current: string): boolean {
+  try {
+    const typed = new URL(toUrl(text))
+    const page = new URL(current)
+    const scheme = /^[a-z][a-z\d+.-]*:/i.test(text.trim())
+    const key = (url: URL) =>
+      `${scheme ? url.protocol : ''}//${url.host}${url.pathname.replace(/\/+$/, '')}${url.search}${url.hash}`
+    return key(typed) === key(page)
+  } catch {
+    return false
+  }
+}
+
+export function BrowserPane({ active, close }: PaneProps) {
+  // The page first asked for (it mounts the view; later ones load into it), the session its
+  // view runs in (the user's, or the agent's: apps/desktop embedded-browser.ts) and which view it
+  // is (a new one whenever the session changes: a page can't change sessions), and where it is.
+  const [page, setPage] = useState<{
+    url: string
+    session: BrowserSessionKind
+    mount: number
+  } | null>(null)
+  const mounts = useRef(0)
+  const first = page?.url ?? null
+  const session = page?.session ?? 'user'
+  // The page on screen runs in the agent's session: the field says so in every state, and stops
+  // saying it as soon as the page is closed or replaced by one in the user's session.
+  const agentPage = !!page && page.session === 'agent'
+  const tipId = useId()
+  const [url, setUrl] = useState('')
+  const [address, setAddress] = useState('')
+  const [editing, setEditing] = useState(false)
+  // At rest, the page's own address is drawn over the field in two parts, so that a long one is
+  // cut in its path and never in its host; focused, the field shows the whole address itself.
+  const rest = !editing && url && address === shown(url) ? addressParts(url) : null
+  // Whether the address field holds words the user typed: false again whenever the app puts an
+  // address there itself (focus, a load, the page's navigation, Escape, leaving the field).
+  const typed = useRef(false)
+  const showAddress = (text: string) => {
+    typed.current = false
+    setAddress(text)
+  }
+  const [loading, setLoading] = useState(false)
+  const [line, setLine] = useState<'run' | 'done' | null>(null)
+  const [runs, setRuns] = useState(0)
+  const progress = useRef<HTMLSpanElement>(null)
+  const [nav, setNav] = useState({ back: false, forward: false })
+  const [failed, setFailed] = useState<{ url: string; reason: string } | null>(null)
+  const [ports, setPorts] = useState<{ port: number; command: string }[] | null>(null)
+  const view = useRef<Webview | null>(null)
+  const frame = useRef<HTMLIFrameElement | null>(null)
+  const ready = useRef(false)
+  const field = useRef<HTMLInputElement>(null)
+  // The page's webContents (for the keys pressed in it), find and the page's zoom.
+  const [guest, setGuest] = useState<number | null>(null)
+  const [find, setFind] = useState({ open: false, ask: 0 })
+  const [zoom, setZoom] = useState(1)
+  const real = host.available
+  const agent = useAgentBrowser({
+    active,
+    view,
+    ready,
+    hasPage: !!first,
+    session,
+    mount: page?.mount ?? 0,
+    open: (to, by) => go(to, by),
+  })
+  // A link clicked in a chat (features/links), taken by the Browser that's up.
+  const asked = usePanelAsk('browser')
+  useEffect(() => {
+    if (active && asked && takeAsk(asked.id)) go(asked.url)
+  }, [active, asked])
+
+  // `by`: whose page it is. The user's own (address field, start page, a chat link) always
+  // loads in the user's session, an agent's in the agent's; a view in the other session is
+  // replaced by a new one in the right session.
+  const go = (target: string, by: BrowserSessionKind = 'user') => {
+    if (loading) setRuns((n) => n + 1)
+    setFailed(null)
+    setUrl(target)
+    showAddress(shownIn(target, by))
+    if (!first || (real && session !== by)) {
+      ready.current = false
+      setGuest(null)
+      setLoading(false)
+      setNav({ back: false, forward: false })
+      mounts.current += 1
+      setPage({ url: target, session: real ? by : 'user', mount: mounts.current })
+    } else if (real && view.current && ready.current)
+      void view.current.loadURL(target).catch(() => {})
+    else if (frame.current) frame.current.src = target
+  }
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!address.trim()) return
+    const target = toUrl(address)
+    // Enter on the page's own address (not typed over, or typed in any spelling of it) loads it again in
+    // the page's session: an agent's address never loads with the user's sign-ins just because
+    // he pressed Enter on it. Only an address he typed goes to his session.
+    const again = !!url && (!typed.current || sameAddress(address, url))
+    // Leaving the field puts the page's address back, the one this render knows: it goes first,
+    // so the address just opened is what the field keeps, also while a new view hasn't navigated
+    // (or never does, when its load fails).
+    field.current?.blur()
+    if (again) go(url, session)
+    else go(target)
+  }
+
+  const closePage = () => {
+    setPage(null)
+    setUrl('')
+    showAddress('')
+    setLoading(false)
+    setFailed(null)
+    setNav({ back: false, forward: false })
+    setGuest(null)
+    setFind({ open: false, ask: 0 })
+    setZoom(1)
+    ready.current = false
+  }
+
+  const openFind = () => setFind((was) => ({ open: true, ask: was.ask + 1 }))
+  const zoomPage = (key: 'zoomIn' | 'zoomOut' | 'zoomReset') => {
+    const el = view.current
+    if (!el || !ready.current) return
+    // Levels are the page's own over the app window's zoom, which the page starts at.
+    const base = appZoom()
+    const level = nextZoom(el.getZoomFactor() / base, key)
+    el.setZoomFactor(level * base)
+    setZoom(level)
+  }
+  const onKey = (key: BrowserKey) => {
+    const el = view.current
+    if (key === 'address') {
+      field.current?.focus()
+      field.current?.select()
+    } else if (key === 'close') close?.()
+    else if (key === 'find') openFind()
+    else if (key === 'zoomIn' || key === 'zoomOut' || key === 'zoomReset') zoomPage(key)
+    else if (!el) return
+    else if (key === 'back') el.goBack()
+    else if (key === 'forward') el.goForward()
+    else if (key === 'reload') reload()
+    else if (key === 'hardReload') el.reloadIgnoringCache()
+  }
+  useBrowserKeys(guest, onKey)
+
+  useEffect(() => {
+    const el = view.current
+    if (!real || !first || !el) return
+    const sync = () => setNav({ back: el.canGoBack(), forward: el.canGoForward() })
+    const onReady = () => {
+      ready.current = true
+      setGuest(el.getWebContentsId())
+      setZoom(el.getZoomFactor() / appZoom())
+      sync()
+    }
+    const onStart = () => {
+      setLoading(true)
+      setFailed(null)
+    }
+    const onStop = () => {
+      setLoading(false)
+      sync()
+    }
+    const onNavigate = (e: Event) => {
+      const { url: to, isMainFrame } = e as NavEvent
+      if (isMainFrame === false) return
+      setUrl(to)
+      showAddress(shownIn(to, session))
+      sync()
+      // Zoom is kept per site, so another site can bring another level.
+      if (ready.current) setZoom(el.getZoomFactor() / appZoom())
+    }
+    const onFail = (e: Event) => {
+      const fail = e as FailEvent
+      if (!fail.isMainFrame || fail.errorCode === -3) return
+      setFailed({ url: fail.validatedURL, reason: fail.errorDescription })
+    }
+    // The page closed itself (window.close()): Electron destroys it but keeps its <webview>
+    // with the last picture, and nothing can be asked of it anymore. The tab goes back to its
+    // start page, as Close page does; the next page mounts a new view. Only while this view is
+    // still the tab's: a view already replaced has nothing to close.
+    const onGone = () => {
+      if (view.current === el) closePage()
+    }
+    const events: [string, (e: Event) => void][] = [
+      ['dom-ready', onReady],
+      ['did-start-loading', onStart],
+      ['did-stop-loading', onStop],
+      ['did-navigate', onNavigate],
+      ['did-navigate-in-page', onNavigate],
+      ['did-fail-load', onFail],
+      ['close', onGone],
+      ['destroyed', onGone],
+    ]
+    for (const [name, handler] of events) el.addEventListener(name, handler)
+    return () => {
+      for (const [name, handler] of events) el.removeEventListener(name, handler)
+    }
+  }, [real, first, page?.mount])
+
+  const [wasLoading, setWasLoading] = useState(false)
+  if (loading !== wasLoading) {
+    setWasLoading(loading)
+    setLine(loading ? 'run' : 'done')
+    if (loading) setRuns((n) => n + 1)
+  }
+  useLayoutEffect(() => {
+    const el = progress.current
+    if (line !== 'done' || !el) return
+    const from = getComputedStyle(el).translate
+    const finish = el.animate(
+      [
+        { translate: from, opacity: 1 },
+        { translate: '0 0', opacity: 1, offset: 0.55 },
+        { translate: '0 0', opacity: 0 },
+      ],
+      { duration: DONE_MS, easing: 'ease', fill: 'forwards' },
+    )
+    const timer = window.setTimeout(() => setLine(null), DONE_MS)
+    return () => {
+      clearTimeout(timer)
+      finish.cancel()
+    }
+  }, [line])
+
+  useEffect(() => {
+    if (!active || first) return
+    let alive = true
+    const look = () =>
+      void listPorts().then((found) => {
+        if (alive) setPorts(found)
+      })
+    look()
+    const timer = window.setInterval(look, PORTS_MS)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [active, first])
+
+  useEffect(() => {
+    if (!active) return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault()
+        field.current?.focus()
+        field.current?.select()
+      }
+      // Find while focus is in this Browser's own bar (inside the page the shell sends it).
+      const inPane = field.current?.closest('.yl-pane')?.contains(document.activeElement)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f' && inPane && first) {
+        e.preventDefault()
+        openFind()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [active, first])
+
+  const reload = () => {
+    if (loading) view.current?.stop()
+    else if (failed) go(failed.url, session)
+    else if (real) view.current?.reload()
+    else if (frame.current) frame.current.src = url
+  }
+
+  return (
+    <>
+      <header className="yl-pane__head yl-browser__head">
+        <Tool label="Back" disabled={!nav.back} onClick={() => view.current?.goBack()}>
+          <ArrowIcon />
+        </Tool>
+        <Tool label="Forward" disabled={!nav.forward} onClick={() => view.current?.goForward()}>
+          <ArrowIcon forward />
+        </Tool>
+        <Tool label={loading ? 'Stop' : 'Reload'} disabled={!first} onClick={reload}>
+          {loading ? <StopIcon /> : <RefreshIcon />}
+        </Tool>
+        <form className="yl-address" data-editing={editing || undefined} onSubmit={submit}>
+          {line && <span ref={progress} className="yl-progress" key={runs} />}
+          <BrowserIcon size={14} />
+          {agentPage && (
+            <span className="yl-address__session" title={AGENT_TIP} aria-hidden>
+              {AGENT_WORD}
+            </span>
+          )}
+          <span className="yl-address__box">
+            <input
+              ref={field}
+              className="yl-address__field"
+              data-rest={rest ? true : undefined}
+              value={address}
+              placeholder="Search or enter address"
+              spellCheck={false}
+              autoCapitalize="off"
+              aria-label={agentPage ? `Address (${AGENT_WORD})` : 'Address'}
+              aria-describedby={agentPage ? tipId : undefined}
+              onChange={(e) => {
+                typed.current = true
+                setAddress(e.target.value)
+              }}
+              onFocus={(e) => {
+                typed.current = false
+                setEditing(true)
+                if (url) showAddress(shownIn(url, session) ? url : '')
+                requestAnimationFrame(() => e.target.select())
+              }}
+              onBlur={() => {
+                setEditing(false)
+                if (url) showAddress(shownIn(url, session))
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  showAddress(url ? shownIn(url, session) : '')
+                  e.currentTarget.blur()
+                }
+              }}
+            />
+            {rest && (
+              <span className="yl-address__rest" aria-hidden>
+                <span className="yl-address__host">
+                  <bdi>{rest.host}</bdi>
+                </span>
+                <span className="yl-address__path">{rest.rest}</span>
+              </span>
+            )}
+          </span>
+          {agentPage && (
+            <span id={tipId} className="yl-sr">
+              {AGENT_TIP}
+            </span>
+          )}
+          {first && !editing && <ZoomLevel factor={zoom} onReset={() => zoomPage('zoomReset')} />}
+        </form>
+        <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
+          <Tool label="Close page" onClick={closePage}>
+            <CloseIcon />
+          </Tool>
+        </span>
+      </header>
+      <AgentBar use={agent.use} onStop={agent.stop} />
+      {real && (
+        <FindBar
+          view={view}
+          open={find.open && !!first}
+          ask={find.ask}
+          onClose={() => setFind((was) => ({ ...was, open: false }))}
+        />
+      )}
+      <div className="yl-pane__body yl-browser">
+        {first &&
+          (real ? (
+            <webview
+              key={page?.mount}
+              ref={(el) => {
+                view.current = el as Webview | null
+              }}
+              className="yl-browser__view"
+              src={first}
+              partition={SESSION_PARTITION[session]}
+            />
+          ) : (
+            <iframe
+              ref={frame}
+              className="yl-browser__view"
+              src={first}
+              title="Browser"
+              onLoad={() => setLoading(false)}
+            />
+          ))}
+        {failed && (
+          <div className="yl-browser__over">
+            <Empty
+              title="Can't reach this page"
+              detail={`${shown(failed.url)} · ${failed.reason.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase()}`}
+              action={{
+                label: 'Try again',
+                icon: <RefreshIcon />,
+                onClick: () => go(failed.url, session),
+              }}
+            />
+          </div>
+        )}
+        {!first && <StartPage ports={ports} onOpen={go} />}
+      </div>
+      {real && <Downloads />}
+    </>
+  )
+}
+
+function ServerIcon({ port }: { port: number }) {
+  const [failed, setFailed] = useState(false)
+  if (failed) return <BrowserIcon size={14} />
+  return (
+    <img
+      className="yl-start__favicon"
+      src={`http://localhost:${port}/favicon.ico`}
+      alt=""
+      draggable={false}
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
+function StartPage({
+  ports,
+  onOpen,
+}: {
+  ports: { port: number; command: string }[] | null
+  onOpen: (url: string) => void
+}) {
+  return (
+    <div className="yl-start">
+      <div className="yl-start__intro">
+        <p className="yl-empty__title">Open a page</p>
+        <p className="yl-empty__detail">Type an address above, or open a server on this machine.</p>
+      </div>
+      <h3 className="yl-start__heading">Running here</h3>
+      {ports === null ? null : ports.length === 0 ? (
+        <p className="yl-start__none">No dev servers running.</p>
+      ) : (
+        <div className="yl-start__list">
+          {ports.map(({ port, command }) => (
+            <button
+              key={port}
+              className="yl-row yl-start__row"
+              onClick={() => onOpen(`http://localhost:${port}`)}
+            >
+              <span className="yl-row__icon">
+                <ServerIcon port={port} />
+              </span>
+              <span className="yl-start__port">localhost:{port}</span>
+              <span className="yl-start__command">{command}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,17 +1,17 @@
-<img src="apps/desktop/assets/tastecode-icon.png" alt="TasteCode" width="96" />
+<img src="apps/desktop/assets/tastecode-icon.png" alt="Syntax" width="96" />
 
-# TasteCode
+# Syntax
 
-[Download Windows](https://github.com/Leonxlnx/tastecode/releases/download/v0.1.1/TasteCode-0.1.1-win-x64.exe) · [Download macOS](https://github.com/Leonxlnx/tastecode/releases/download/v0.1.1/TasteCode-0.1.1-mac-arm64.dmg)
+[Download Windows](https://github.com/Leonxlnx/tastecode/releases/download/v0.5.1/TasteCode-0.5.1-win-x64.exe) · [Download macOS](https://github.com/Leonxlnx/tastecode/releases/download/v0.5.1/TasteCode-0.5.1-mac-arm64.dmg)
 
 > A local desktop workspace for AI coding agents, with Design Mode built in.
 
-**Early beta (`0.1.1`).** Expect bugs, rough edges, and changes as we keep working
-on TasteCode. Please [report any issues](https://github.com/Leonxlnx/tastecode/issues) you find.
+**Early beta (`0.5.1`).** Expect bugs, rough edges, and changes as we keep working
+on Syntax. Please [report any issues](https://github.com/Leonxlnx/tastecode/issues) you find.
 
-## What TasteCode does
+## What Syntax does
 
-TasteCode puts multiple coding agents in one desktop app while keeping orchestration,
+Syntax puts multiple coding agents in one desktop app while keeping orchestration,
 project state, terminal access, diffs, checkpoints, and history local to your machine.
 
 The public beta ships with:
@@ -24,13 +24,13 @@ The public beta ships with:
 - terminal, browser preview, attachments, git context, and readable diffs
 - Design Mode for inspecting and editing web interfaces
 
-Provider capabilities differ. TasteCode hides or degrades unavailable controls instead of
+Provider capabilities differ. Syntax hides or degrades unavailable controls instead of
 pretending every provider supports the same features.
 
 ## Download
 
-- [Download for Windows x64 (.exe)](https://github.com/Leonxlnx/tastecode/releases/download/v0.1.1/TasteCode-0.1.1-win-x64.exe)
-- [Download for macOS Apple Silicon (.dmg)](https://github.com/Leonxlnx/tastecode/releases/download/v0.1.1/TasteCode-0.1.1-mac-arm64.dmg)
+- [Download for Windows x64 (.exe)](https://github.com/Leonxlnx/tastecode/releases/download/v0.5.1/TasteCode-0.5.1-win-x64.exe)
+- [Download for macOS Apple Silicon (.dmg)](https://github.com/Leonxlnx/tastecode/releases/download/v0.5.1/TasteCode-0.5.1-mac-arm64.dmg)
 - [Release notes, checksums, and all versions](https://github.com/Leonxlnx/tastecode/releases)
 
 The Windows beta is unsigned and may show a SmartScreen warning. The macOS beta is
@@ -52,6 +52,11 @@ pnpm install
 pnpm dev
 ```
 
+`pnpm dev` starts the local server (`127.0.0.1:4311`), the interface from `apps/ui` (Vite on
+`127.0.0.1:5184`) and the desktop shell. On `dev` the interface is the designer's new one, which
+replaced the previous interface (`apps/web`, deleted) on 2026-12-08; the published beta above still
+has the previous one. See [the designer's interface](./docs/luneri-ui-import.md).
+
 ## Local-first security model
 
 The local server owns state and orchestration. Provider processes run on your machine,
@@ -60,9 +65,9 @@ does not receive raw credentials. See [SECURITY.md](./SECURITY.md) and
 [rules/security.md](./rules/security.md).
 
 **Privacy: feedback is sent only when you press Send.** Nothing goes to a server the
-TasteCode team controls except feedback you choose to send. **Send feedback** (account
+Syntax team controls except feedback you choose to send. **Send feedback** (account
 menu, command palette or `/feedback`) and **Report** on an error open a dialog that shows
-the exact payload before anything leaves your machine. App details (TasteCode version, OS,
+the exact payload before anything leaves your machine. App details (Syntax version, OS,
 provider, model and an anonymous install id) and the attached error are included by
 default and can be switched off. Attached errors lose file paths, URL query strings and
 secret-shaped values; your own text is sent as you typed it, minus secret-shaped values and
@@ -70,16 +75,17 @@ your home folder name. Builds without a feedback inbox hide every entry point.
 
 ## Documentation
 
-| Document                                        | Purpose                                      |
-| ----------------------------------------------- | -------------------------------------------- |
-| [Architecture](./docs/ARCHITECTURE.md)          | System shape and decisions                   |
-| [Providers](./docs/PROVIDERS.md)                | Integration model and provider matrix        |
-| [Design Agent](./docs/DESIGN-AGENT.md)          | Design Mode behavior and acceptance criteria |
-| [UI handoff](./docs/UI-HANDOFF.md)              | UI invariants and open work                  |
-| [Roadmap](./docs/ROADMAP.md)                    | Product milestones                           |
-| [Credits](./CREDITS.md)                         | Contributors and project references          |
-| [Third-party notices](./THIRD_PARTY_NOTICES.md) | Dependency and attribution audit             |
-| [Licensing](./docs/LICENSING.md)                | License status and release obligations       |
+| Document                                           | Purpose                                            |
+| -------------------------------------------------- | -------------------------------------------------- |
+| [Architecture](./docs/ARCHITECTURE.md)             | System shape and decisions                         |
+| [Providers](./docs/PROVIDERS.md)                   | Integration model and provider matrix              |
+| [Design Agent](./docs/DESIGN-AGENT.md)             | Design Mode behavior and acceptance criteria       |
+| [Designer's interface](./docs/luneri-ui-import.md) | The interface in apps/ui: import, edits, re-import |
+| [UI handoff](./docs/UI-HANDOFF.md)                 | The previous interface's invariants (history)      |
+| [Roadmap](./docs/ROADMAP.md)                       | Product milestones                                 |
+| [Credits](./CREDITS.md)                            | Contributors and project references                |
+| [Third-party notices](./THIRD_PARTY_NOTICES.md)    | Dependency and attribution audit                   |
+| [Licensing](./docs/LICENSING.md)                   | License status and release obligations             |
 
 ## Contributing
 

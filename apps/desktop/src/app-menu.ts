@@ -14,6 +14,16 @@ type AppMenuOptions = {
   onAction: (action: NativeMenuAction, source: NativeMenuActionSource) => void
   onZoom: (action: 'in' | 'out' | 'reset') => void
   onOpenDiagnostics: () => void
+  /**
+   * The page handles these keys itself (the luneri interface): on Windows and Linux the zoom
+   * keys and Ctrl+W are shown but not taken by the menu, so they reach the page.
+   */
+  pageOwnsKeys?: boolean
+  /**
+   * Actions the page has no command for (the luneri interface): their items are left out,
+   * with the separators and menus that leaves empty.
+   */
+  hiddenActions?: ReadonlySet<NativeMenuAction>
 }
 
 type MenuItem = MenuItemConstructorOptions
@@ -24,13 +34,15 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
     return {
       label,
       ...(accelerator ? { accelerator } : {}),
+      ...(options.hiddenActions?.has(id) ? { visible: false } : {}),
       click: (_item, _window, event) =>
         options.onAction(id, event.triggeredByAccelerator ? 'accelerator' : 'menu'),
     }
   }
   const separator: MenuItem = { type: 'separator' }
+  const pageKey: Partial<MenuItem> = options.pageOwnsKeys ? { registerAccelerator: false } : {}
 
-  return [
+  const template: MenuItem[] = [
     ...(options.isMacOS
       ? [
           {
@@ -94,16 +106,19 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
           label: 'Actual Size',
           accelerator: 'CommandOrControl+0',
           click: () => options.onZoom('reset'),
+          ...pageKey,
         },
         {
           label: 'Zoom In',
           accelerator: 'CommandOrControl+=',
           click: () => options.onZoom('in'),
+          ...pageKey,
         },
         {
           label: 'Zoom Out',
           accelerator: 'CommandOrControl+-',
           click: () => options.onZoom('out'),
+          ...pageKey,
         },
         separator,
         { role: 'togglefullscreen' },
@@ -119,7 +134,8 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
         action('Next Chat', 'nextChat'),
         separator,
         action('Pin or Unpin Chat', 'toggleSessionPin'),
-        action('Delete Current Chat…', 'archiveSession'),
+        // The interface archives the chat that's up, as its chat row's Archive does.
+        action('Archive Chat', 'archiveSession'),
         action('Open Restore Points…', 'rollback'),
       ],
     },
@@ -127,7 +143,7 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
       label: 'Workspace',
       submenu: [
         action('Toggle Fast Mode', 'toggleFastMode'),
-        action('Toggle Design Mode', 'toggleDesignMode'),
+        action('Toggle Creatify', 'toggleDesignMode'),
         action('Toggle Isolated Checkout', 'toggleIsolatedSession'),
       ],
     },
@@ -138,7 +154,7 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
         { role: 'zoom' },
         ...(options.isMacOS
           ? [separator, { role: 'front' } satisfies MenuItem]
-          : [{ role: 'close' } satisfies MenuItem]),
+          : [{ role: 'close', ...pageKey } satisfies MenuItem]),
       ],
     },
     {
@@ -159,6 +175,26 @@ export function createApplicationMenuTemplate(options: AppMenuOptions): MenuItem
       ],
     },
   ]
+  return options.hiddenActions?.size ? withoutHidden(template) : template
+}
+
+/** The template without its hidden items, the separators they leave doubled or at an end,
+    and the menus they leave empty. */
+function withoutHidden(items: MenuItem[]): MenuItem[] {
+  const kept: MenuItem[] = []
+  for (const item of items) {
+    if (item.visible === false) continue
+    if (Array.isArray(item.submenu)) {
+      const submenu = withoutHidden(item.submenu)
+      if (submenu.length > 0) kept.push({ ...item, submenu })
+      continue
+    }
+    if (item.type === 'separator' && (kept.length === 0 || kept.at(-1)?.type === 'separator'))
+      continue
+    kept.push(item)
+  }
+  while (kept.at(-1)?.type === 'separator') kept.pop()
+  return kept
 }
 
 export function electronAccelerator(

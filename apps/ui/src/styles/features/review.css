@@ -1,0 +1,143 @@
+/* ---------- Line comments in Changes (features/review/Review.tsx) ----------
+   The user's ask, as other apps have it: comment on a line or a range of a diff, gather the
+   comments as a pending review, and send them to the chat in one message. Built into his
+   diff (panel/Changes.tsx, .yl-diff) with as little of its own as it can: a line's number is
+   the button (his number cell, unchanged, with the hover card coming in under it); the box
+   is the side chat's (.yl-side__box, as the commit box at the pane's foot is), opened under
+   the line and lined up with the code; a kept comment is a quieter card of the same shape, so
+   Edit swaps one for the other without a jump; the pending review is a row over the commit
+   box in that foot's measures. Ink only for the one thing to do; nothing floats. Only this
+   file's own classes are styled here, and the picked range's shade. */
+
+/* A line's number: pressed for a comment on that line, dragged over for a range. Live numbers
+   say so as the pointer crosses their line; the one under the pointer goes ink. */
+.f-review-n {
+  --yl-hover: rgb(0 0 0 / 5%);
+  height: 18px;
+  border-radius: 5px;
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-diff__line:hover > .f-review-n {
+  color: var(--nd-text-3);
+}
+
+.yl-diff__line > .f-review-n:hover,
+.yl-diff__line[data-picked] > .f-review-n {
+  color: var(--nd-text);
+}
+
+.f-review-n:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}
+
+/* The range being picked or commented on: a soft shade over the line, its tint kept. */
+.yl-diff__line[data-picked] {
+  position: relative;
+}
+
+.yl-diff__line[data-picked]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 5%);
+  pointer-events: none;
+}
+
+/* The box and a kept comment sit under their line, lined up with the code (number 42px, sign
+   14px), as wide as the diff leaves them. */
+.yl-diff .f-review-box,
+.f-review-card {
+  margin: 4px 10px 6px 56px;
+}
+
+.yl-diff .f-review-box {
+  animation: yl-np-row 280ms var(--yl-pop) backwards;
+}
+
+.f-review-tools,
+.f-review-foot {
+  gap: 2px;
+}
+
+/* Which lines: quiet, where the side chat's box has its model. */
+.f-review-where {
+  overflow: hidden;
+  padding-left: 9px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A kept comment: the box's shape and insets with a hairline, its words, then where it is
+   with Edit and Remove. */
+.f-review-card {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 4px 4px 13px;
+  border: 1px solid var(--yl-menu-line);
+  border-radius: 20px;
+  corner-shape: squircle;
+  background: var(--nd-main-bg);
+}
+
+.f-review-text {
+  margin: 0;
+  padding: 6px 0;
+  color: var(--nd-text);
+  font: 400 13.5px / 18px var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.f-review-foot {
+  display: flex;
+  align-items: center;
+  margin-left: -9px;
+}
+
+/* The pending review, over the commit box: the count (it opens the files the comments are
+   on), Discard, and Send in ink. Discard asks in place. Its count lines up with the branch
+   under it. */
+.f-review-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  margin: 4px 12px 0;
+  padding-left: 5px;
+  animation: yl-np-row 280ms var(--yl-pop) backwards;
+}
+
+.f-review-bar:last-child {
+  margin-bottom: 12px;
+}
+
+.f-review-count {
+  --yl-hover: rgb(0 0 0 / 5%);
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text);
+  font: 500 12.5px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.f-review-count:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.f-review-ask {
+  overflow: hidden;
+  padding-left: 9px;
+  color: var(--nd-text);
+  font: 400 12.5px / 16px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

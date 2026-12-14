@@ -49,6 +49,22 @@ describe('ChatAttention', () => {
     expect(change.badge).toBe(3)
   })
 
+  it('only badges when the page shows its own notifications', () => {
+    const attention = tracker({ a: 'working', b: 'working', c: 'working' }, 'badge-only')
+    const change = attention.report(
+      report({ a: 'approval', b: 'input', c: 'failed' }, 'badge-only'),
+      true,
+    )
+    expect(change.notify).toEqual([])
+    expect(change.badge).toBe(3)
+    // Nothing finishes out loud either.
+    expect(attention.report(report({}, 'badge-only'), true)).toEqual({
+      notify: [],
+      stale: ['a', 'b', 'c'],
+      badge: 0,
+    })
+  })
+
   it('says what happened in a few words', () => {
     expect(NOTICE_TEXT).toEqual({
       approval: 'Needs your approval',

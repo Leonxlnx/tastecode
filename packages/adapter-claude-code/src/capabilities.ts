@@ -4,11 +4,14 @@ import type {
   McpServerConfig,
   ProviderRuntimeOption,
 } from '@harness/contracts'
+import { PRODUCT_NAME } from '@harness/contracts'
 
 /**
  * Claude reports the servers its own settings, plugins and claude.ai load.
- * TasteCode adds project servers to new sessions; inherited ones stay
- * read-only, because hiding one would change Claude's own configuration.
+ * TasteCode adds project servers to new sessions. An inherited server is not
+ * hidden per project, because that would change Claude's own configuration;
+ * it is signed in to, signed out of, reconnected and removed the way Claude's
+ * own `/mcp` and `claude mcp` do it, for every project.
  */
 export const CLAUDE_MCP_CAPABILITIES: McpCapabilities = {
   inventory: true,
@@ -16,9 +19,12 @@ export const CLAUDE_MCP_CAPABILITIES: McpCapabilities = {
   update: true,
   remove: true,
   reload: false,
-  startOAuth: false,
+  startOAuth: true,
   cancelOAuth: false,
   hideInherited: false,
+  signOut: true,
+  reconnect: true,
+  removeInherited: true,
 }
 
 /** Keep unsupported provider operations out of saved project configuration too. */
@@ -55,7 +61,7 @@ export const CLAUDE_RUNTIMES = [
   {
     id: 'cli',
     label: 'claude -p',
-    description: 'TasteCode runs claude -p itself',
+    description: `${PRODUCT_NAME} runs claude -p itself`,
   },
 ] as const satisfies readonly ProviderRuntimeOption[]
 
@@ -81,6 +87,9 @@ export const CLAUDE_CAPABILITIES: Capabilities = {
   // account's sign-in, settings and transcripts (account-home.ts).
   multipleAccounts: true,
   runtimes: [...CLAUDE_RUNTIMES],
+  // Its own plan permission mode: it may write only its plan file, and hands the plan over
+  // through ExitPlanMode (fixtures/plan-mode-claude-2.1.332.jsonl).
+  plan: 'native',
   // Claude Code compacts about 13K tokens short of a 200K window by default,
   // and ignores an override later than that. 1M applies only where the model
   // offers it.

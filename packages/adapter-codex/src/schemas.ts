@@ -233,6 +233,8 @@ export const ThreadStartResponseSchema = z.object({
 
 export const ThreadResumeResponseSchema = ThreadStartResponseSchema.extend({
   thread: ThreadIdentitySchema.extend({ createdAt: z.number() }),
+  /** The thread's collaboration mode, kept from its last turn; absent from older servers. */
+  collaborationMode: z.object({ mode: z.string() }).nullable().optional(),
 })
 
 export const TurnStartResponseSchema = z.object({ turn: z.object({ id: z.string() }) })

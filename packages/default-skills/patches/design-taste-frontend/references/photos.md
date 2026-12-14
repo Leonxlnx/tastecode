@@ -1,107 +1,95 @@
 # Photographs
 
-A place (café, bakery, guesthouse, shop, studio) is its photographs: two or three on every screen, the
-client's own. Software leads with its real interface; a photograph there is a real person or the real
-product. A game leads with its own art (key art, in-engine shots, the trailer's poster); with no art files its key art is a product render of its hero object or world (`sections.md`, Gaming), never a photograph or an effect in its place. A photograph never stands where an effect, a drawing or an empty box would.
+On quiet pages, check aligned 1440 × 900 screens, including the last partial screen. At least three in four show the section’s subject. A product window in HTML, a photograph from the ladder, a drawing, a figure from supplied numbers, a map, a document or a named logo can carry the point. Use another view for another claim. Decorative shapes, icon tiles and unrelated photographs add no evidence.
 
-**In TasteCode there is no picture library.** This skill ships without the upstream photo library and
-without sample pictures, and `scripts/photos.mjs` is switched off. Nothing is dealt, fetched or
-filled from stock. The pictures come from the brief and the user's own files. In a Design mode run,
-they can also come from TasteCode's Asset phase, which records where each file came from.
+**In Syntax there is no picture library.** This skill ships without the upstream photo library and
+without sample pictures, and `scripts/photos.mjs` is switched off: nothing is dealt, searched,
+fetched or filled from stock. The pictures come from the brief and the user's own files. In a Design
+mode run, they can also come from Syntax's Asset phase, which records where each file came from.
 
-## Where pictures come from (PH-01, PH-05)
+## Choose the picture
 
-1. **The client's own**, shot for the page or on a phone, each file named in the brief or supplied by the user. Every
-   `<img>` carries `data-source` (`client`, `commissioned`, `phone`, `supplier`, `illustration`) and `data-subject`.
-2. **Nothing yet**: a product's own render (`effects-objects.md`, Product renders), the real UI, or type. Where a section
-   needs a photograph the client has not supplied, its frame is a named slot for that file (`sections-library.md`,
-   client-slots): a frame that reads finished now, named in a comment for the client's file, listed in the report.
-   Never a near fit, never mood in place of the subject, never a stock picture as a stand-in.
+1. **The client's own pictures.** Start with the photographs, art, screenshots or renders supplied with the brief.
+2. **A built picture of the thing itself.** Show the product UI in HTML, draw the product, its output or its world in one style, or build a chart or scale from the data. Start here for a game without art files, an unphotographed product or a software claim. Read `subskills/illustrate/SKILL.md` for a drawing and `subskills/data-picture/SKILL.md` for figures. Finish whatever you build to `craft.md` and compare it with its pair in `assets/craft/pairs/`: an idea drawn in flat shapes at a third of its frame is not yet a picture.
+3. **A photograph whose subject fits,** from the user's own files, never from stock. A stand-in can show a landscape, street, material, hands at work or a room of the right kind. A room needs the whole room or the building. A detail belongs beside a whole view. Never another maker's product, carrots for breakfast, a pillow for a room or mood beside prices. If no frame shows the claim, build its picture or leave it in type.
 
-With no client photographs, say so plainly in the report: strong pages run on a half-day shoot with a local
-photographer, then a one-morning phone shoot, then products on one backdrop. The shot list: shopfront straight on,
-the room from the door, the counter or bench, three products on one surface, hands at work, one detail, each room
-of a guesthouse; 1x lens, window light, no flash, no filter, landscape and portrait. **The count decides:** a place
-with fewer than eight pictures of its own is the short page (PH-07: 2,700 px at most at 1440; `sections.md`
-section 4, The short page). No drawn box, grid or effect takes the place of a photograph.
+For photographs, write `data-source` and `data-subject` on the image. For a drawing of an attachment and its companion screen, put `data-subject` on the bought part, so the phone crop checks that part. Sources include `client`, `commissioned`, `phone`, `supplier`, `illustration` or `stand-in`. Keep one drawing style across the page and use real logos.
+
+## Where to find a photograph
+
+In Syntax, from the brief, the user's own files or Syntax's Asset phase only. Look at the actual frame before using it. Do not claim a picture depicts a named client's work when it does not.
+
+For a project case, show the client’s photograph when supplied. Otherwise list the photograph the case needs in the report. A plan can explain the change beside that picture. List the client shots needed to replace stand-ins. Where no photograph of the right kind exists yet, the frame holds a drawn stand-in: its subject in two inks of the page, in the photograph's proportion; the file it stands in for is named in the build report, never on the page (`assets/craft/pairs/photo-stand-in.html`). Never a grey box. For a guesthouse ask for each whole room from the door, the building, the breakfast as served and a daylight detail. For a workshop ask for the bench, a hand using the tool and the finished piece.
 
 ## A product without photographs (PH-04)
 
-A maker of a physical thing (a bike, a chair, a lamp, a stroller, a device) with no photographs of its own gets **no
-stock photographs**: no forest for "the ride", no groceries for "what it carries", no other trade to fill the page.
-**The product is still shown, never hidden:** it is rendered with the objects kit's product-render helper
-(`assets/objects/product-render`, `effects-objects.md` Product renders), one crafted studio render composed from a
-JSON spec of its own parts, sizes and materials, and the page is the full product page (`sections.md`, Product: hero,
-the product, what it carries, how it is used, specs as rows, a live order card), never the short page. The render is
-the product's picture on a flat ground, not an effect. Never a drawn SVG, mood stock, another maker's product or an
-object of another kind (a wheel is not a bicycle). A render or CAD view the brief supplies comes first; renders it
-names but does not supply count as missing. The report lists the shots to take: the product on one plain backdrop,
-three angles, a detail of each part the page names, the product in use.
+Draw the product from its known shape, controls and output, with one light, three tones a part and a contact shadow (`craft.md`, Drawn objects). A dimension view can show fit. For variants, tie each swatch to its matching picture and price. Use a supplied render or the product-render helper when the brief asks for 3D (`effects-objects.md`). A material or workshop photograph can show context. Cropping the badge off someone else's product does not make it the client's. For the shot list, ask for the product whole, its use and the parts named in the copy.
+
+## Against the claim, not the keyword
+
+Each photograph is picked for what its section's heading says, never for a word in it. In testing
+the pictures matched their keyword and contradicted the page: five other headphone models (two
+with cables) on a wireless page, latte art for "roasted on Tuesdays", 40 people in a "small-class"
+studio, pillows and a lamp for "the rooms", a sauna "by the water" with no water, a coffee sack as
+a design studio's "work", the same oven twice in a row.
+
+- **The plan writes one line per photograph:** `heading says X, picture shows Y`. Y must show X:
+  "Rooms from €95 / the double room with its bed and window" passes; "Rooms from €95 / a pillow"
+  fails. Change the picture, never the heading to fit it.
+- **A product page:** never another model of the product, never the opposite of a feature (a cable
+  on a wireless page, a full-size bike on a folding-bike page), never a colour the brief does not
+  sell. Every colour the swatches offer is a picture the swatch shows.
+- **Rooms.** Show the whole room or building. A detail belongs beside the whole. For work, show the client's finished work. For a workshop, show the process. For a menu, show the named dish as served.
+- **Products.** Match each product in the copy notes to a supplied or built picture. Keep the name in the alt or `data-subject` when it describes the picture.
+- **Missing files.** A room can have its bed, view, size and price in a list. A studio can show a dimensioned plan. A game can use a scene built from the brief. Record any client file still due (`sections-library.md`, client-slots).
 
 ## Place them
 
-- A place page uses 4:5, 4:3 and 1:1 only; other kinds add 3:2. One ratio per row, equal sizes in a row, one dominant
-  picture per screen or a row of three or four. Frames sit on the container lines (x 120-1320 on a place, 80-1360
-  elsewhere; 342 wide at 390): full-bleed only as a hero or section layer. Left and right edges stay the same down the page.
-- One visual world: one light, one grade, one register across the set. Never studio black with daylight, HDR beside a
-  snapshot, two photographers' grades. Black and white is one deliberate frame. Never the same frame twice on a page
-  (a smaller file, a crop or a mirror of a frame is the same frame) and never three near-identical ones. On a product
-  page the product whole in three sections at most, its use, its parts and the people with it in the rest
-  (`sections.md`, Product, rule 2).
-- **Hero**: plain full colour, the client's own (Recipe 3 on a place: a full-bleed top photograph, 480 px tall, with
-  nothing on it and the words below it); a software or product hero ends inside the screen. **Rooms**: one detail per
-  room beside its facts. **Menu or goods**: the list in plain text beside the offer's composition, never one
-  photograph per line, never a tab. **Photo bands**: product one or two; a place one, its `bleed` composition, never
-  next to the hero. **Compositions** on a place (`bleed`, `pair`, `trio`, `strip`, `tall-small`): `sections.md`
-  section 4, Designed variety; never two sections built round one picture.
-- Text on a photograph: never on a place; elsewhere the hero and one closing band only, on a calm part that is empty and
-  dark (or light) at the desktop and the phone crop, or in a solid box, or off the photograph. No scrim, gradient, fade
-  or blur. At 768 a 3:2 lead is cropped to its middle: when that puts the words over the subject, they go under it as
-  on a phone.
-- Every full-bleed photograph that carries words has a crop for 390 (`<picture>`, subject inside the middle 342px).
-- Cut-outs only of the client's own subject (transparent WebP, `data-subject="product"`), on the page ground or one
-  backdrop, no drop or fake shadow, never stock, never people or buildings. Supplier or maker images only inside a
-  product grid, only what is sold, never the hero. Illustration only when the client already owns it, still.
+- Give each photograph a job. Show the whole, then the construction detail at a different scale. For six or more photographs read `subskills/image-direction/SKILL.md`.
+- Line the main frame up with the wrap or take it full bleed as the section ground. Try an overlap within the picture area or one shaped mask per page when it follows the subject. Keep one light and grade across the set. When photo-set finds mixed looks, compare the whole set using tools/grade.mjs and check the result again. Use the PLAN's corner treatment.
+- **Rooms** show the whole room or building, with a detail only beside a whole view. A menu or price list can stand on type.
+- **Words on a photograph** can sit on a calm part on every page kind. Check text contrast at desktop, tablet and phone crops. When the subject moves under the words, change the crop, use a solid panel or move the words onto the page ground. The place hero’s foot form allows a bottom scrim up to 35% on the lowest 40% of the picture. Keep other crops clear.
+- Give a full-bleed photograph carrying words a phone crop in `<picture>`. Check that the visitor can still recognise the subject at 390.
+- Keep a cut-out of the client's own product on one ground. A supplier image belongs with the item actually sold.
 
 ## Show them
 
 - Ship each picture at the widths it is shown: a 1200 for a row picture, the hero up to 1920 (and its 2x where the
   client's file has the pixels), WebP where possible; a hero within 400 KB, any other picture within 250 KB, the page's
   pictures together under 2,400 KiB at 1440, the figure `perf.mjs` FAILs above.
-- A hero: `sizes="100vw"` (never a vh term), `fetchpriority="high"`, eager, and a crop for the phone in a `<picture>`
-  `<source media="(max-width: 639px)">` with the subject inside the middle 342 px. Every other picture is
-  `loading="lazy"` and `decoding="async"`, `width` and `height` set, `sizes` set to the shown width.
-- A photograph in a nav menu or a tab panel drops `loading="lazy"`; carousels and sideways rows are never built.
-  `object-position` is the subject's place, so a phone's square crop keeps the cup or the hand.
-- **A photograph is visible from the first paint**: never in an element that starts at opacity 0, clipped or moved for a
-  scroll reveal, never under a print, dissolve or mask that develops on load, never a video in its place. Shoot 1440,
+- A hero: `sizes="100vw"` (Recipe 3's top photograph is full width; never a vh term, which sends a tablet
+  and a 3x phone to the largest file), `fetchpriority="high"`, eager, and a 780x975 (4:5) crop for the phone in a `<picture>`
+  `<source media="(max-width: 639px)">` (subject inside the middle 342 px). Both carry `data-phone-fill`: keep it,
+  so a place hero's photograph grows on a phone into what its words leave (`layout-v4.md`, the place hero). A hero
+  photograph of your own gets it only when its phone source covers 4:5 at 390 (else it stays 4:3: shown taller, a 4:3
+  file is blown up and FAILs `photo-upscale`).
+  At phone widths, `photo-crop` warns when an image with `object-fit: cover` shows less than 60% of
+  its source area. Check that the subject still reads in the crop. Adjust the frame or give the
+  image a phone-specific source if needed.
+  The checks render at 1x, so at phone widths `photo-sharp` warns when the largest file a picture offers (its `srcset`,
+  or the phone's `<picture>` source) gives under 2 file pixels per CSS pixel: a 3x phone shows it soft. Offer a file
+  twice the shown width.
+  Every other picture is `loading="lazy"` and `decoding="async"`, `width` and `height` set, `sizes` set to the shown
+  width.
+- A photograph in a menu or tab panel drops `loading="lazy"`. Set `object-position` to keep the subject in the phone crop.
+- **Show the complete photograph.** A dealt hero fade may include its picture, and one dealt section fade may include its whole composition. Keep individual photos free of masks, zoom, blur and travel. Shoot 1440,
   1024, 768 and 390 and look for any empty frame (a grey, blank or half-loaded frame counts): an empty ground is a fault.
-- **No print, grade or effect on any photograph**: no halftone, dither, duotone, engraving, grain, glitch, filter or
-  blend mode, and no canvas over half of it. Mixed light gets a crop and one ratio system, not an effect.
-- **Hover** (PH-25, one wording with `motion.md`): a photograph in a card that links zooms to 1.03 (1.02 to 1.03 is the
-  range) over 600 ms inside its own mask (the frame is `overflow: hidden`, never grows or moves); a photograph outside a
-  linked card does nothing. No tilt, no rotation, no Ken Burns at rest; on a place the photograph never changes
-  opacity. The linked card also lifts 2px (`motion.md`).
-- Place photographs are square-cornered, with no border, shadow, overlay or frame; product and service use one radius
-  for every photograph; software windows one radius of 12 to 20px.
+- Keep decorative halftone, dither, duotone, grain, glitch and canvas effects on non-photo grounds. Use a corrective grade only to bring a mismatched photo set to a common light and warmth.
+- Keep the linked picture still and change its border or title underline (`motion.md`). Apply the corners from the PLAN.
 
 ## Credits and words (PH-38, CO-22)
 
-No caption, label or description sits under or on any picture (house rule), and no credit, "sample" or example note: a
-sold item's name and price sit inside its card's padding (`copy.md`), never as a line under a bare picture. The place's
-name goes in the alt text. A picture whose licence asks for a credit gets it in **one footer line** in the legal row
-that links or opens the credits list, never a link per photograph in the footer; the list gives each author, licence
-and source page, `adapted` after any picture cropped or graded beyond its frame. Every word on a page is live text,
-never baked into an image.
+A work, project, room or product may have one `.fact-line` beside or below its picture: name, place, size, year or price, up to 60 characters. Use supplied project facts. With unnamed work, caption the kind of work and list every stand-in and section first under “Client must supply”. Leave out captions that explain, apologise or label the picture (“illustration”). See house rule 1 in `copy.md`.
+
+**Credits** go in one footer line linking to the credits list, for any picture the user supplies whose licence asks
+for a credit: the sources used, never the photographers, at most 110 characters; the list goes on its own page
+(`credits.html` in the site's legal-page shell). The list gives each photographer, licence and source page, `adapted`
+after any frame cropped beyond its frame. Every word on a page is live text, never baked into an image.
 
 ## Never
 
+- Never pass off another business's room, work or product as the client's. Faces in stock cannot stand for the client's team or guests. Keep the region and street true to the brief.
+- Skip a stock detail chosen only for mood. Plain materials, a street or a landscape can show a specific claim. Leave gradients, grain and shaders off the photograph.
 - A picture from a stock collection, an image library or a template as content, a stand-in or a placeholder.
-- Another business's identifiable room, counter, sign, cup, bag or product shown as the client's; a machine with its
-  maker's name. A face as staff, guest or customer that is not the client's own. Another place's coast, street or
-  landmark as the client's.
-- The trade's stock shot: latte art from above, beans filling the frame, the croissant-and-cappuccino still life, a
-  made bed, flour thrown on black, a whole figure.
-- Mood (a curtain, plant shadows, a sky, grass, a forest, fog, an aurora, a waterfall), a recognisable viewpoint,
-  composites, Street View, a sight far from the place, a gradient, grain, pattern or shader standing in for a
-  photograph.
+
+When a physical product lacks a photograph, draw the object itself in the hero before showing its companion app, to `craft.md` (`assets/craft/pairs/camera.html`): at least 60% of its frame, lit, on a surface. At 390×844 check that the actual item and its connection remain visible.

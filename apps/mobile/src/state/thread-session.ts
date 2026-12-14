@@ -29,6 +29,8 @@ export type ThreadScreenState = {
   /** Queued prompts the computer has not confirmed yet; they show but cannot be acted on. */
   unconfirmed: ReadonlySet<string>
   canSteer: boolean
+  /** The running turn runs in the provider's CLI or app, outside TasteCode. */
+  elsewhere: boolean
 }
 
 /** Whole turns in the first page; older turns load when asked. */
@@ -38,6 +40,11 @@ const OLDER_TURNS = 20
 const DELTA_FRAME_MS = 60
 
 export type TurnOptions = { model?: string; effort?: string; serviceTier?: string }
+
+/** The chat's turn runs in its provider's CLI or app, not in TasteCode. */
+function runsElsewhere(result: ResultOf<'thread.history'>): boolean {
+  return !result.running && result.runningElsewhere === true
+}
 
 /**
  * One open chat: its transcript as the computer has it, kept current from the
@@ -71,6 +78,7 @@ export class ThreadSession {
       queue: [],
       unconfirmed: new Set(),
       canSteer: false,
+      elsewhere: false,
     })
     this.#subscriptions.push(
       connection.on('thread.event', ({ threadId, event, seq }) => {
@@ -130,7 +138,8 @@ export class ThreadSession {
       .items.filter((item) => item.id.startsWith(LOCAL_PREFIX) && item.turnId === '')
     let lastSeq = result.page?.snapshotSeq ?? 0
     for (const entry of result.events) lastSeq = Math.max(lastSeq, entry.seq)
-    model.setRunning(result.running)
+    const elsewhere = runsElsewhere(result)
+    model.setRunning(result.running || elsewhere)
     const buffered = this.#buffer ?? []
     this.#buffer = undefined
     this.#model = model
@@ -148,6 +157,7 @@ export class ThreadSession {
       view: this.#model.view(),
       approval: result.approval ?? 'ask',
       olderCursor: result.page?.olderCursor ?? undefined,
+      elsewhere,
     })
   }
 
@@ -167,10 +177,12 @@ export class ThreadSession {
         return
       }
       for (const entry of result.events) this.#apply(entry.event, entry.seq)
-      this.#model.setRunning(result.running)
+      const elsewhere = runsElsewhere(result)
+      this.#model.setRunning(result.running || elsewhere)
       this.#patch({
         view: this.#model.view(),
         approval: result.approval ?? this.state.get().approval,
+        elsewhere,
       })
       void this.#readQueue()
     } catch {

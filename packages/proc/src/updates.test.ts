@@ -145,6 +145,11 @@ describe('vendor installers', () => {
         response.end(body ?? 'echo vendor-error-page-ran')
       })
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      // The three installer runs share one budget instead of 15 s each. The first run starts
+      // the shell cold (on Windows the .NET runtime and the web cmdlets) and is the slow one;
+      // on a loaded CI runner it once took over 15 s while the test still had 30 s left.
+      // A hung run still fails here, with its own error, before the test's timeout.
+      const deadline = Date.now() + 40_000
       try {
         const address = server.address()
         if (!address || typeof address === 'string') throw new Error('Missing installer fixture')
@@ -154,12 +159,13 @@ describe('vendor installers', () => {
             platform,
             `http://127.0.0.1:${address.port}${route}`,
           )
-          if (!windows) return promisify(execFile)('/bin/sh', ['-c', command], { timeout: 15_000 })
+          const timeout = Math.max(1, deadline - Date.now())
+          if (!windows) return promisify(execFile)('/bin/sh', ['-c', command], { timeout })
           const system = path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32')
           // What the server's terminal does: cmd.exe /d /s /c <command>.
           return promisify(execFile)(path.join(system, 'cmd.exe'), ['/d', '/s', '/c', command], {
             windowsHide: true,
-            timeout: 15_000,
+            timeout,
           })
         }
         expect((await run('/ok')).stdout).toContain('vendor-installer-ran')

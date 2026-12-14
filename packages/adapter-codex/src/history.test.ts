@@ -109,6 +109,34 @@ describe('native Codex history', () => {
     expect(listed.get('user-chat')?.internal).toBeUndefined()
   })
 
+  // Windows compares paths without case; elsewhere another case is another file.
+  it.runIf(process.platform === 'win32')(
+    'takes the index entry of a rollout Codex recorded in another case',
+    async () => {
+      const { root, file, source } = await store([])
+      // A header that cannot be parsed proves the session came from the index.
+      await writeFile(file, 'not a rollout header\n')
+      const db = new DatabaseSync(path.join(root, 'state_5.sqlite'))
+      db.exec(
+        'CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, source TEXT, created_at INTEGER, updated_at INTEGER)',
+      )
+      db.prepare('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+        'user-chat',
+        file.toLowerCase(),
+        '/project',
+        'Fix the build',
+        'vscode',
+        1,
+        3,
+      )
+      db.close()
+
+      expect(await source.list()).toEqual([
+        expect.objectContaining({ id: 'user-chat', title: 'Fix the build' }),
+      ])
+    },
+  )
+
   it('reuses unchanged sessions between listings and rebuilds changed ones', async () => {
     const { root, file, source } = await store([])
     const database = path.join(root, 'state_5.sqlite')
@@ -725,6 +753,46 @@ describe('native Codex history', () => {
       linesAdded: 2,
       text: '@@ -0,0 +1,2 @@\n+one\n+two\n',
     })
+  })
+
+  it('reads web searches and sleeps that Codex records as extensions, and skips its tool list and settings', async () => {
+    // Shapes captured from Codex 0.166 rollouts.
+    const { source } = await store([
+      event({ type: 'task_started', turn_id: 'turn-one' }),
+      response({
+        type: 'additional_tools',
+        id: 'at_1',
+        role: 'developer',
+        tools: [{ type: 'namespace', name: 'functions', description: '', tools: [] }],
+      }),
+      response({ type: 'configuration_update', reasoning: { effort: 'low' } }),
+      rich({
+        type: 'Extension',
+        kind: 'web.search',
+        id: 'exec-search',
+        query: 'Yosemite Horsetail Fall February',
+        action: { type: 'search', query: 'Yosemite Horsetail Fall February', queries: null },
+        results: [{ type: 'text_result', title: 'Horsetail Fall', url: 'https://www.nps.gov/' }],
+      }),
+      rich({ type: 'Extension', kind: 'clock.sleep', id: 'call_sleep', durationMs: 45_000 }),
+      rich({ type: 'Extension', kind: 'future.tool', id: 'exec-future', detail: 'Keep me' }),
+      response({
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'Done' }],
+      }),
+    ])
+    const read = items(await source.read((await source.list())[0]!))
+
+    expect(read.map((entry) => [entry.type, entry.text.split('\n')[0]])).toEqual([
+      ['tool_call', 'Web search'],
+      ['tool_call', 'Sleep'],
+      ['unknown', expect.stringContaining('{')],
+      ['message', 'Done'],
+    ])
+    expect(read[0]?.text).toBe('Web search\nYosemite Horsetail Fall February')
+    expect(read[1]).toMatchObject({ durationMs: 45_000 })
+    expect(read[2]?.text).toContain('Keep me')
   })
 
   it('joins the file patches of an imported turn without a blank line between them', async () => {

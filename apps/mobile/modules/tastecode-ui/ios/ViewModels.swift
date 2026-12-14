@@ -13,6 +13,8 @@ struct LinkView: Decodable, Equatable {
   var phase: Phase
   var host: String?
   var error: String?
+  /// When the next attempt starts on its own (epoch ms), while waiting.
+  var retryAt: Double?
   var computerKey: String?
   var phoneKey: String
 }
@@ -231,6 +233,8 @@ struct ThreadMetaView: Decodable, Equatable {
   var status: Status
   var error: String?
   var running: Bool
+  /// The app the running turn runs in outside TasteCode; only it can stop the turn.
+  var elsewhere: String?
   var waiting: Bool
   var hasOlder: Bool
   var loadingOlder: Bool

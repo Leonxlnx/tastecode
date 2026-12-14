@@ -42,6 +42,17 @@ export type ProviderHistoryListOptions = {
   remember?(locator: string, revision: string, session: ProviderHistorySession | null): void
 }
 
+/** A saved session with a turn running right now in another app. */
+export type ProviderLiveSession = {
+  /** The session's id, as `list()` reports it. */
+  id: string
+  /**
+   * Changes whenever the session's saved transcript changes, so the server reads it
+   * again while the turn runs. Opaque to the server.
+   */
+  fingerprint: string
+}
+
 export type ProviderHistorySource = {
   /** Sources that ignore `options` keep working; they only re-read more. */
   list(options?: ProviderHistoryListOptions): Promise<ProviderHistorySession[]>
@@ -64,5 +75,12 @@ export type ProviderHistorySource = {
    * unchanged file from memory and replaces inline image data with a short placeholder.
    */
   readSubagentTranscript?(session: ProviderHistorySession, item: Item): Promise<Item[]>
+  /**
+   * Sessions with a turn running right now outside TasteCode: in the provider's CLI
+   * in a terminal, or in its own app. Asked every few seconds while the app is in
+   * use, so a source reads only small files to answer. A source that cannot tell
+   * whether a session is running omits it, and its sessions show as they were saved.
+   */
+  live?(): Promise<ProviderLiveSession[]>
   dispose?(): void | Promise<void>
 }

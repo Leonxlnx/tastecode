@@ -83,7 +83,7 @@ For any coding agent working in this repo — Claude Code, Codex, Cursor, an ACP
 
 - **You are rarely alone in this repo.** Several agent sessions (and both humans) often work
   in parallel. Expect `dev` to move under you, expect open draft PRs and `scratch/`
-  worktrees you did not create, and expect the shared dev stack on ports 4311/5183 to be
+  worktrees you did not create, and expect the shared dev stack on ports 4311/5184 to be
   restarted by someone else — a fresh `pnpm dev` deliberately replaces the running one.
   Before starting: check open PRs and worktrees, fetch and compare with the target branch
   instead of assuming, and never delete or modify a worktree, branch, or running process

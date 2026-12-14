@@ -1,34 +1,98 @@
-import type { DomainEvent, Thread } from '@harness/contracts'
+import { PRODUCT_NAME, type DomainEvent, type Thread } from '@harness/contracts'
 import type { AgentSession } from './adapters.js'
+import { inEveryProductName } from './earlier-product-names.js'
+import { sliceCodeUnits } from './slice-code-units.js'
 
-export const RESTORE_CONTEXT_NOTICE =
-  'TasteCode restored the conversation and workspace to a saved checkpoint (or undid a restore). Your provider memory may still include turns that are no longer part of this conversation. Treat those later turns as superseded, inspect the current files, and follow the request below rather than continuing removed work.\n\n'
+const MAX_LOST_TASK_NAMES = 10
+const MAX_LOST_TASK_NAME_LENGTH = 120
+const LOST_TASKS_START = 'The previous agent process ended while running '
+const LOST_TASKS_END =
+  ' in the background. No completion report will arrive. Check their status and restart any that still need to run.'
+
+export function lostTasksNotice(tasks: readonly string[]): string {
+  if (!tasks.length) return ''
+  const names = tasks
+    .slice(0, MAX_LOST_TASK_NAMES)
+    .map((task) =>
+      JSON.stringify(
+        task.length > MAX_LOST_TASK_NAME_LENGTH
+          ? `${sliceCodeUnits(task, MAX_LOST_TASK_NAME_LENGTH - 1)}…`
+          : task,
+      ),
+    )
+  const omitted = tasks.length - names.length
+  const rest = omitted ? ` and ${omitted} more` : ''
+  return `${LOST_TASKS_START}${names.join(', ')}${rest}${LOST_TASKS_END}\n\n`
+}
+
+/** Native history holds the agent-facing prompt. Only unwrap the complete generated paragraph. */
+export function withoutLostTasksNotice(text: string): string {
+  if (!text.startsWith(LOST_TASKS_START + '"')) return text
+  const end = text.indexOf('\n\n')
+  if (end < 0 || !text.endsWith(LOST_TASKS_END, end)) return text
+  const labels = text.slice(LOST_TASKS_START.length, end - LOST_TASKS_END.length)
+  return /"(?: and [1-9]\d* more)?$/.test(labels) ? text.slice(end + 2) : text
+}
+
+const restoreContextNotice = (name: string) =>
+  `${name} restored the conversation and workspace to a saved checkpoint (or undid a restore). Your provider memory may still include turns that are no longer part of this conversation. Treat those later turns as superseded, inspect the current files, and follow the request below rather than continuing removed work.\n\n`
+
+export const RESTORE_CONTEXT_NOTICE = restoreContextNotice(PRODUCT_NAME)
+
+/** RESTORE_CONTEXT_NOTICE as every product name wrote it: stored prompts hold each. */
+export const RESTORE_CONTEXT_NOTICES = inEveryProductName(restoreContextNotice)
+
+const continueContextNotice = (name: string) =>
+  `${name} started this chat to carry on an earlier conversation, for example one that stopped at a plan limit on another account. `
 
 /**
  * Opens the first prompt of a chat that carries on an earlier one. The earlier
  * conversation follows, then CONTINUE_CONTEXT_REQUEST and the user's own words.
  */
-export const CONTINUE_CONTEXT_NOTICE =
-  'TasteCode started this chat to carry on an earlier conversation, for example one that stopped at a plan limit on another account. '
+export const CONTINUE_CONTEXT_NOTICE = continueContextNotice(PRODUCT_NAME)
+
+const handoverContextNotice = (name: string) =>
+  `${name} moved this conversation to you from another agent. `
 
 /**
  * Opens the first prompt a chat sends after it moved to another provider.
  * The conversation so far follows, then CONTINUE_CONTEXT_REQUEST and the
  * user's own words.
  */
-export const HANDOVER_CONTEXT_NOTICE =
-  'TasteCode moved this conversation to you from another agent. '
+export const HANDOVER_CONTEXT_NOTICE = handoverContextNotice(PRODUCT_NAME)
+
+/**
+ * CONTINUE_CONTEXT_NOTICE and HANDOVER_CONTEXT_NOTICE as every product name wrote them:
+ * stored prompts hold each.
+ */
+export const CONTEXT_NOTICES = [
+  ...inEveryProductName(continueContextNotice),
+  ...inEveryProductName(handoverContextNotice),
+]
 
 /** Ends the earlier conversation in a continued chat's first prompt; the user's request follows. */
 export const CONTINUE_CONTEXT_REQUEST = '\n</earlier_conversation>\n\nUser request:\n'
 
+/** The first sentence of DESIGN_FOLLOW_UP_NOTICE. */
+const designFollowUpStart = (name: string) =>
+  `This is an ordinary user turn, not an active ${name} Design phase. `
+
+const designFollowUpNotice = (name: string) =>
+  `${designFollowUpStart(name)}Earlier phase-only JSON protocols no longer apply. Follow the current request normally and explain your work in normal prose, unless the user explicitly requests structured data. If asked to launch a preview, perform the launch on an available local port and report its URL instead of returning a preview-plan JSON object.\n\nUser request:\n`
+
 /**
  * Goes in front of an ordinary prompt in a chat that has a Design brief, so the agent
  * leaves the phase protocols behind; the user's words follow. Provider history
- * recognises it by this whole text, so it must not change.
+ * recognises it by its whole text, in every product name's wording
+ * (DESIGN_FOLLOW_UP_NOTICES), so nothing but the name in it may change.
  */
-export const DESIGN_FOLLOW_UP_NOTICE =
-  'This is an ordinary user turn, not an active TasteCode Design phase. Earlier phase-only JSON protocols no longer apply. Follow the current request normally and explain your work in normal prose, unless the user explicitly requests structured data. If asked to launch a preview, perform the launch on an available local port and report its URL instead of returning a preview-plan JSON object.\n\nUser request:\n'
+export const DESIGN_FOLLOW_UP_NOTICE = designFollowUpNotice(PRODUCT_NAME)
+
+/** DESIGN_FOLLOW_UP_NOTICE as every product name wrote it: stored prompts hold each. */
+export const DESIGN_FOLLOW_UP_NOTICES = inEveryProductName(designFollowUpNotice)
+
+/** The first sentence of each of DESIGN_FOLLOW_UP_NOTICES. */
+export const DESIGN_FOLLOW_UP_STARTS = inEveryProductName(designFollowUpStart)
 
 /**
  * The first sentence of every Design phase prompt, in every version so far. Provider history
@@ -97,6 +161,7 @@ export function mapProviderSession(
   const nativeId = result.thread.id
   if (threadId === nativeId) return result
   const withThreadId = new Set([
+    'prepareTurn',
     'sendTurn',
     'steer',
     'interrupt',
@@ -120,6 +185,10 @@ export function mapProviderSession(
           Reflect.apply(member, target, [nativeId, ...args])
       if (key === 'startMcpOAuth')
         return (serverId: string) => target.startMcpOAuth!(serverId, nativeId)
+      if (key === 'signOutMcpServer')
+        return (serverId: string) => target.signOutMcpServer!(serverId, nativeId)
+      if (key === 'reconnectMcpServer')
+        return (serverId: string) => target.reconnectMcpServer!(serverId, nativeId)
       return member.bind(target)
     },
   })

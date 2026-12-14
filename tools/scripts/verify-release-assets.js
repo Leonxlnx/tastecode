@@ -163,7 +163,7 @@ export async function verifyPackagedResources(
     updater.channel !== config.updaterChannel
   )
     throw new Error('Packaged updater does not match the configured feed')
-  for (const relative of ['app.asar', path.join('web', 'index.html')]) {
+  for (const relative of ['app.asar', path.join('ui', 'index.html')]) {
     const entry = await lstat(path.join(resources, relative))
     if (!entry.isFile() || entry.isSymbolicLink() || entry.size === 0)
       throw new Error(`Missing packaged runtime file: ${relative}`)

@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, readFileSync, statSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -22,14 +23,22 @@ import {
   type ParsedJsonRpcRequestOptions,
   type ServerRequestHandler,
 } from '@harness/proc'
+import { createHttpMcpBridgeLaunch } from '@harness/proc/mcp-stdio-bridge'
 import { discoverAgentModels, findAgentSpec, type AcpAgentSpec } from './agents.js'
 import { optionFor, type PermissionOption } from './approvals.js'
 import { ACP_CAPABILITIES } from './capabilities.js'
-import { mapAcpCommands, startsWithAcpCommand } from './commands.js'
+import { mapAcpCommands, skillMentionAsCommand, startsWithAcpCommand } from './commands.js'
 import { Streamer } from './events.js'
 import type { AcpMcpServer } from './mcp.js'
-import { modelConfigOption, sessionModels } from './session-models.js'
+import {
+  configOptionValues,
+  effortConfigOption,
+  modeConfigOption,
+  modelConfigOption,
+  sessionModels,
+} from './session-models.js'
 import { acpSessionUsage, acpTurnUsage } from './usage.js'
+import { touchesOnlyWorkspace } from './workspace-paths.js'
 import {
   PROTOCOL_VERSION,
   InitializeResultSchema,
@@ -41,6 +50,7 @@ import {
   type PermissionOptionKind,
   type PromptResult,
   type ContentBlock,
+  type ToolCallFields,
 } from './protocol.js'
 
 /**
@@ -68,11 +78,14 @@ export type AcpStartOptions = {
   instructions?: string | undefined
   approval?: ApprovalMode | undefined
   model?: string | undefined
+  effort?: string | undefined
 }
 
 export type AcpTurnSettings = {
   model?: string | undefined
   effort?: string | undefined
+  /** The turn only plans: it runs read-only (see `AcpLaunchOptions.plan`). */
+  plan?: boolean | undefined
 }
 
 export type AcpLaunchOptions = {
@@ -90,8 +103,22 @@ export type AcpLaunchOptions = {
   spawn?: typeof spawnCli
   provider?: ProviderId
   mcpServers?: AcpMcpServer[]
+  /**
+   * Pass HTTP MCP servers straight through even when `initialize` omits
+   * `mcpCapabilities.http` (verified on `agy acp` 1.5.14).
+   */
+  assumeHttpMcp?: boolean
+  /** Map TasteCode's approval mode onto one of the agent's `mode` config values. */
+  modeForApproval?: (approval: ApprovalMode, available: readonly string[]) => string | undefined
   /** Added to the inherited environment, for engines tuned through it. */
   env?: Record<string, string> | undefined
+  /**
+   * The agent can run a plan turn the instructed way: it has no plan mode of its own, but it
+   * asks before every write, so the adapter can keep the turn read-only (edits refused,
+   * commands left to the user whatever the access level). Only for an agent known to ask for
+   * each one: an agent whose own mode accepts edits silently would write anyway.
+   */
+  plan?: 'instructed'
 }
 
 /**
@@ -173,9 +200,12 @@ export function probeAgentSession(agentId: string): Promise<AcpSessionProbe> {
   return running
 }
 
+/** ACP's `auth_required` error code. */
+const ACP_AUTH_REQUIRED = -32000
+
 /** ACP's `auth_required` error, or an older agent that only says so in words. */
 function isAuthRequired(cause: unknown): boolean {
-  if (cause instanceof JsonRpcError && cause.code === -32000) return true
+  if (cause instanceof JsonRpcError && cause.code === ACP_AUTH_REQUIRED) return true
   return /auth/i.test(cause instanceof Error ? cause.message : String(cause))
 }
 
@@ -196,31 +226,36 @@ export type AcpPromptBlock = ContentBlock & { name?: string; size?: number }
  * which ACP requires every agent to accept ("Baseline agent functionality
  * requires support for ContentBlock::Text and ContentBlock::ResourceLink").
  */
-export function acpPromptContent(
+export async function acpPromptContent(
   text: string,
   attachments: string[] = [],
   images = false,
-): AcpPromptBlock[] {
-  return [
-    { type: 'text', text },
-    ...attachments.map((file): AcpPromptBlock => {
-      const mimeType = IMAGE_MIME_TYPES.get(path.extname(file).toLowerCase())
-      const uri = pathToFileURL(file).href
-      if (images && mimeType) {
-        return { type: 'image', data: readFileSync(file).toString('base64'), mimeType, uri }
-      }
-      // Stat it now so a vanished file fails before the turn opens, as an
-      // image read would.
-      const { size } = statSync(file)
-      return {
+  signal?: AbortSignal,
+): Promise<AcpPromptBlock[]> {
+  const blocks: AcpPromptBlock[] = [{ type: 'text', text }]
+  for (const file of attachments) {
+    signal?.throwIfAborted()
+    const mimeType = IMAGE_MIME_TYPES.get(path.extname(file).toLowerCase())
+    const uri = pathToFileURL(file).href
+    if (images && mimeType) {
+      blocks.push({
+        type: 'image',
+        data: await readFile(file, { encoding: 'base64', signal }),
+        mimeType,
+        uri,
+      })
+    } else {
+      const { size } = await stat(file)
+      blocks.push({
         type: 'resource_link',
         name: path.basename(file),
         uri,
         size,
         ...(mimeType ? { mimeType } : {}),
-      }
-    }),
-  ]
+      })
+    }
+  }
+  return blocks
 }
 
 export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
@@ -230,23 +265,34 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   readonly #provider: ProviderId
   readonly #mcpServers: AcpMcpServer[]
   readonly #managedMcp: AcpMcpServer[]
+  readonly #assumeHttpMcp: boolean
+  readonly #modeForApproval:
+    ((approval: ApprovalMode, available: readonly string[]) => string | undefined) | undefined
   readonly #env: Record<string, string> | undefined
+  readonly #plan: 'instructed' | undefined
   readonly #argsFor: ((settings: AcpTurnSettings) => string[]) | undefined
   #settings: AcpTurnSettings
   #relaunching = false
+  #preparing: AbortController | undefined
   #rpc: AcpRpc | undefined
   #initialize: InitializeResult | undefined
   #sessionId: string | undefined
   #workspacePath = ''
   #model: string | undefined
-  /** The session's model select, read from the session itself where it names one. */
+  #effort: string | undefined
+  /** The session's config selects, read from the session itself where it names them. */
   #modelConfigId: string | undefined
+  #effortConfigId: string | undefined
+  #modeConfigId: string | undefined
+  #modeValues: string[] = []
   #streamer: Streamer | undefined
   #activeTurn: { threadId: string; turnId: string } | undefined
   #turnCounter = 0
   #instructions: string | undefined
   #instructionsPending = false
   #approval: ApprovalMode = 'ask'
+  /** The turn under way, or the last one, only plans: every write is held (#autoDecision). */
+  #planTurn = false
   #images = false
   #loadSession = false
   /**
@@ -269,7 +315,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#spawn = launch?.spawn ?? spawnCli
     this.#provider = launch?.provider ?? 'acp'
     this.#mcpServers = launch?.mcpServers ?? []
+    this.#assumeHttpMcp = launch?.assumeHttpMcp ?? false
+    this.#modeForApproval = launch?.modeForApproval
     this.#env = launch?.env
+    this.#plan = launch?.plan
     this.#argsFor = launch?.argsFor
     this.#settings = { ...launch?.settings }
     if (launch) {
@@ -292,14 +341,21 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   get capabilities(): Capabilities {
-    return { ...ACP_CAPABILITIES, images: this.#images, imageFiles: true }
+    return {
+      ...ACP_CAPABILITIES,
+      images: this.#images,
+      imageFiles: true,
+      ...(this.#plan ? { plan: this.#plan } : {}),
+    }
   }
 
   async startThread(workspacePath: string, options: AcpStartOptions = {}): Promise<Thread> {
+    this.#preparing?.abort()
     this.#setApproval(options.approval)
     this.#instructions = options.instructions
     this.#instructionsPending = Boolean(options.instructions)
     this.#model = options.model
+    this.#effort = options.effort
     const rpc = await this.#connect(workspacePath, options.model)
 
     const session = await rpc
@@ -315,19 +371,15 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         // Agents report an expired or missing login as a bare protocol error.
         // Passing that through gives the user two words and no way forward, so
         // it becomes the one instruction that actually fixes it.
-        if (isAuthRequired(cause)) {
-          const login = [this.#spec.command, ...(this.#spec.loginArgs ?? [])].join(' ')
-          throw new Error(
-            `${this.#spec.name} is not signed in. Sign in under Settings › Providers, or run ` +
-              `\`${login}\` in a terminal — we deliberately never handle its credentials.`,
-          )
-        }
+        if (isAuthRequired(cause)) throw new Error(this.#notSignedIn())
         throw cause
       })
     if (!session.sessionId) throw new Error(`${this.#spec.name} started no session`)
     this.#sessionId = session.sessionId
-    this.#modelConfigId = modelConfigOption(session)?.id ?? this.#spec.modelConfigId
+    this.#recordConfigOptions(session)
     await this.#selectSessionModel(options.model)
+    await this.#selectSessionEffort(options.effort)
+    await this.#selectSessionMode(this.#approval)
 
     return {
       id: `acp-${this.#spec.id}-${session.sessionId}`,
@@ -342,10 +394,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     workspacePath: string,
     options: AcpStartOptions = {},
   ): Promise<Thread> {
+    this.#preparing?.abort()
     this.#setApproval(options.approval)
     this.#instructions = options.instructions
     this.#instructionsPending = false
     this.#model = options.model
+    this.#effort = options.effort
     const sessionId = parseAcpThreadId(threadId, this.#spec.id)
     const rpc = await this.#connect(workspacePath, options.model)
     if (!this.#loadSession) {
@@ -359,10 +413,10 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     })
     this.#sessionId = sessionId
     const reloaded = NewSessionResultSchema.safeParse(loaded ?? {})
-    this.#modelConfigId =
-      (reloaded.success ? modelConfigOption(reloaded.data)?.id : undefined) ??
-      this.#spec.modelConfigId
+    this.#recordConfigOptions(reloaded.success ? reloaded.data : undefined)
     await this.#selectSessionModel(options.model)
+    await this.#selectSessionEffort(options.effort)
+    await this.#selectSessionMode(this.#approval)
     return {
       id: `acp-${this.#spec.id}-${sessionId}`,
       provider: this.#provider,
@@ -378,22 +432,61 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     settings: AcpTurnSettings = {},
   ): Promise<string> {
     if (!this.#rpc || !this.#sessionId) throw new Error('session not started')
-    if (this.#activeTurn || this.#relaunching) throw new Error('ACP already has a running turn')
+    if (this.#activeTurn || this.#relaunching || this.#preparing)
+      throw new Error('ACP already has a running turn')
+    const reservation = new AbortController()
+    this.#preparing = reservation
+    try {
+      return await this.#sendPreparedTurn(threadId, text, attachments, settings, reservation)
+    } finally {
+      if (this.#preparing === reservation) this.#preparing = undefined
+    }
+  }
+
+  async #sendPreparedTurn(
+    threadId: string,
+    text: string,
+    attachments: string[],
+    settings: AcpTurnSettings,
+    reservation: AbortController,
+  ): Promise<string> {
     await this.#applySettings(settings)
+    const plan = settings.plan === true
+    if (plan && !this.#plan) throw new Error(`${this.#spec.name} has no plan mode here`)
+    if (plan !== this.#planTurn) {
+      // An agent whose mode answers writes itself asks again for the plan turn.
+      await this.#selectSessionMode(plan ? 'ask' : this.#approval)
+      this.#planTurn = plan
+    }
     const rpc = this.#rpc
     if (!rpc || !this.#sessionId) throw new Error('session not started')
 
+    // A skill picked as `$name` runs as the agent's own `/name` command.
+    const message = skillMentionAsCommand(text, this.#commands)
     // An agent runs a slash command only when the prompt starts with it, so a
     // command goes alone and the instructions wait for the next prompt.
     const withInstructions = Boolean(
-      this.#instructionsPending && this.#instructions && !startsWithAcpCommand(text),
+      this.#instructionsPending && this.#instructions && !startsWithAcpCommand(message),
     )
     const prompt = withInstructions
-      ? `<system-instructions>\n${this.#instructions}\n</system-instructions>\n\n${text}`
-      : text
+      ? `<system-instructions>\n${this.#instructions}\n</system-instructions>\n\n${message}`
+      : message
     // Read and validate attachments before opening the turn. A preparation
     // error must reject sendTurn without leaving a started turn orphaned.
-    const promptContent = acpPromptContent(prompt, attachments, this.#images)
+    const sessionId = this.#sessionId
+    const promptContent = await acpPromptContent(
+      prompt,
+      attachments,
+      this.#images,
+      reservation.signal,
+    )
+    if (
+      reservation.signal.aborted ||
+      this.#preparing !== reservation ||
+      rpc !== this.#rpc ||
+      sessionId !== this.#sessionId
+    )
+      throw new Error('ACP prompt preparation was interrupted')
 
     // The random suffix keeps turn ids from a resumed process distinct from
     // the persisted turns of the process it replaced — a bare counter reset
@@ -415,7 +508,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       .request(
         'session/prompt',
         {
-          sessionId: this.#sessionId,
+          sessionId,
           prompt: promptContent,
         },
         { result: PromptResultSchema },
@@ -427,7 +520,15 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
         this.emit('event', {
           type: 'thread.error',
           threadId,
-          message: cause instanceof Error ? cause.message : String(cause),
+          // An agent may accept the session and refuse only the prompt (Kimi
+          // checks one sign-in for session/new and its model provider's own on
+          // the turn), so the prompt's auth_required gets the same words.
+          message:
+            cause instanceof JsonRpcError && cause.code === ACP_AUTH_REQUIRED
+              ? this.#notSignedIn()
+              : cause instanceof Error
+                ? cause.message
+                : String(cause),
         })
         this.emit('event', { type: 'turn.completed', turnId, status: 'failed' })
       })
@@ -435,7 +536,17 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     return turnId
   }
 
+  /** What the user can do when the agent says it has no login. */
+  #notSignedIn(): string {
+    const login = [this.#spec.command, ...(this.#spec.loginArgs ?? [])].join(' ')
+    return (
+      `${this.#spec.name} is not signed in. Sign in under Settings › Providers, or run ` +
+      `\`${login}\` in a terminal — we deliberately never handle its credentials.`
+    )
+  }
+
   async interrupt(): Promise<void> {
+    this.#preparing?.abort()
     if (!this.#rpc || !this.#sessionId) return
     // A notification, not a request: the agent acknowledges by resolving the
     // in-flight prompt with `cancelled`, not by replying to this.
@@ -465,8 +576,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   /** Live access-level change; read again for every permission request. */
-  setApproval(approval: ApprovalMode | undefined): void {
+  setApproval(approval: ApprovalMode | undefined): void | Promise<void> {
     this.#setApproval(approval)
+    // A plan turn keeps the mode that asks; the new level applies once a turn leaves plan mode.
+    if (this.#modeConfigId && this.#rpc && this.#sessionId && !this.#planTurn) {
+      return this.#selectSessionMode(this.#approval)
+    }
   }
 
   onDisconnected(listener: () => void): () => void {
@@ -548,13 +663,19 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   dispose(): Promise<void> {
+    this.#preparing?.abort()
+    this.#preparing = undefined
     this.#clearTurn()
     const stopped = this.#rpc ? Promise.resolve(this.#rpc.dispose()) : this.#processStop
     this.#rpc = undefined
     this.#initialize = undefined
     this.#sessionId = undefined
     this.#model = undefined
+    this.#effort = undefined
     this.#modelConfigId = undefined
+    this.#effortConfigId = undefined
+    this.#modeConfigId = undefined
+    this.#modeValues = []
     this.#loadSession = false
     this.#pendingApprovals.clear()
     this.#commands = []
@@ -566,11 +687,15 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   /** Restart with launch-only settings, keeping the session through `session/load`. */
   async #applySettings(settings: AcpTurnSettings): Promise<void> {
     if (!this.#argsFor) {
-      // An agent that selects its model in-session (Kimi) switches without a
-      // relaunch; skipping this silently kept every turn on the start model.
+      // An agent that selects its model or effort in-session (Kimi, Antigravity)
+      // switches without a relaunch; skipping this silently kept the start settings.
       if (settings.model && settings.model !== this.#model && this.#modelConfigId) {
         await this.#selectSessionModel(settings.model)
         this.#model = settings.model
+      }
+      if (settings.effort && settings.effort !== this.#effort && this.#effortConfigId) {
+        await this.#selectSessionEffort(settings.effort)
+        this.#effort = settings.effort
       }
       return
     }
@@ -684,20 +809,39 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     return rpc
   }
 
-  /** The launch's servers as given, plus the managed ones this agent's transports allow. */
+  /**
+   * The launch's servers plus managed servers. When the agent does not accept
+   * HTTP MCP servers natively, HTTP entries are bridged over stdio so engines
+   * that speak only stdio still reach TasteCode's agent tools.
+   */
   #sessionMcpServers(): AcpMcpServer[] {
-    if (this.#managedMcp.length === 0) return this.#mcpServers
-    const http = this.#initialize?.agentCapabilities?.mcpCapabilities?.http === true
-    const accepted = this.#managedMcp.filter((server) => !('type' in server) || http)
-    for (const server of this.#managedMcp) {
-      if (!accepted.includes(server)) {
-        this.emit(
-          'log',
-          `${this.#spec.name} does not accept HTTP MCP servers; "${server.name}" was left out of this session`,
-        )
+    const all = [...this.#mcpServers, ...this.#managedMcp]
+    if (all.length === 0) return all
+    const acceptsHttp =
+      this.#assumeHttpMcp || this.#initialize?.agentCapabilities?.mcpCapabilities?.http === true
+    if (acceptsHttp) return all
+    return all.map((server) => {
+      if (!('type' in server)) return server
+      const headers = Object.fromEntries(server.headers.map((entry) => [entry.name, entry.value]))
+      const bridge = createHttpMcpBridgeLaunch({ url: server.url, headers })
+      return {
+        name: server.name,
+        command: bridge.command,
+        args: bridge.args,
+        env: Object.entries(bridge.env).map(([name, value]) => ({ name, value })),
       }
-    }
-    return [...this.#mcpServers, ...accepted]
+    })
+  }
+
+  #recordConfigOptions(session: { configOptions?: unknown } | undefined): void {
+    const parsed = session ? NewSessionResultSchema.safeParse(session) : undefined
+    const data = parsed?.success ? parsed.data : undefined
+    this.#modelConfigId =
+      (data ? modelConfigOption(data)?.id : undefined) ?? this.#spec.modelConfigId
+    this.#effortConfigId = data ? effortConfigOption(data)?.id : undefined
+    const modeOption = data ? modeConfigOption(data) : undefined
+    this.#modeConfigId = modeOption?.id
+    this.#modeValues = configOptionValues(modeOption)
   }
 
   async #selectSessionModel(model: string | undefined): Promise<void> {
@@ -706,6 +850,26 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       sessionId: this.#sessionId,
       configId: this.#modelConfigId,
       value: model,
+    })
+  }
+
+  async #selectSessionEffort(effort: string | undefined): Promise<void> {
+    if (!effort || !this.#effortConfigId || !this.#rpc || !this.#sessionId) return
+    await this.#rpc.request('session/set_config_option', {
+      sessionId: this.#sessionId,
+      configId: this.#effortConfigId,
+      value: effort,
+    })
+  }
+
+  async #selectSessionMode(approval: ApprovalMode): Promise<void> {
+    if (!this.#modeForApproval || !this.#modeConfigId || !this.#rpc || !this.#sessionId) return
+    const value = this.#modeForApproval(approval, this.#modeValues)
+    if (!value) return
+    await this.#rpc.request('session/set_config_option', {
+      sessionId: this.#sessionId,
+      configId: this.#modeConfigId,
+      value,
     })
   }
 
@@ -806,7 +970,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       })
     }
 
-    const auto = this.#autoDecision(call.kind)
+    const auto = this.#autoDecision(call)
     if (auto) {
       const optionId = options.find((option) => option.kind === auto)?.optionId
       if (optionId) {
@@ -842,17 +1006,27 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   /**
    * ACP always asks. Our approval modes decide which of those questions the
-   * user actually sees — `full` answers all of them, `auto` answers only the
-   * ones that do not run a command, and `ask` answers none.
+   * user actually sees — `full` answers all of them, `auto` answers the ones
+   * that do not run a command or leave the project, and `ask` answers none.
    */
-  #autoDecision(kind: string | undefined): PermissionOptionKind | undefined {
-    if (this.#approval === 'full') return 'allow_once'
-    // `auto` has no sandbox under ACP, so it may only wave through actions
-    // that cannot mutate anything. Deletes, moves, edits and fetches stay
-    // questions for the user.
-    if (this.#approval === 'auto' && (kind === 'read' || kind === 'search' || kind === 'think')) {
-      return 'allow_once'
+  #autoDecision(call: ToolCallFields): PermissionOptionKind | undefined {
+    // A plan turn runs read-only whatever the access level: looking goes through, a change to
+    // a file is refused, and a command (which may change anything) is the user's to allow.
+    if (this.#planTurn) {
+      const kind = call.kind
+      if (kind === 'read' || kind === 'search' || kind === 'think') return 'allow_once'
+      if (kind === 'edit' || kind === 'delete' || kind === 'move') return 'reject_once'
+      return undefined
     }
+    if (this.#approval === 'full') return 'allow_once'
+    if (this.#approval !== 'auto') return undefined
+    const kind = call.kind
+    if (kind === 'read' || kind === 'search' || kind === 'think') return 'allow_once'
+    // Auto-approve promises edits of project files without a question. ACP has
+    // no sandbox to hold an edit to the project, so the request itself must
+    // name its files and every one of them must lie inside the workspace.
+    // Deletes, moves, fetches and edits that name no file stay questions.
+    if (kind === 'edit' && touchesOnlyWorkspace(call, this.#workspacePath)) return 'allow_once'
     return undefined
   }
 

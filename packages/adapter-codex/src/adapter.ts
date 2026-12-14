@@ -20,7 +20,7 @@ import type {
   Usage,
   UserInputRequest,
 } from '@harness/contracts'
-import { UserInputRequestSchema } from '@harness/contracts'
+import { UserInputRequestSchema, PRODUCT_NAME } from '@harness/contracts'
 import { mapThreadItem, type CodexThreadItem } from './map-item.js'
 import { orderCodexModels } from './model-order.js'
 import {
@@ -140,6 +140,65 @@ const MISSING_ROLLOUT = /no rollout found for thread id/i
 /** The error code the server reads on a resume whose saved session the provider cannot find. */
 const PROVIDER_SESSION_MISSING = 'provider_session_missing'
 /**
+ * Codex lets one process write a thread at a time and refuses every other: "thread-store
+ * conflict: thread … already has an active writer" in 0.163, "thread … already has an active
+ * writer" in 0.172 (#2374, #2667). Each TasteCode chat runs in a Codex process of its own, and
+ * one that is replaced has stopped before the chat resumes, so the other writer is Codex's own
+ * app, CLI or IDE extension with the same chat open. The chat resumes once that one lets go.
+ */
+const ACTIVE_WRITER = /already has an active writer/i
+export const CODEX_ACTIVE_WRITER_MESSAGE =
+  'This chat is open in Codex somewhere else, such as the Codex app or CLI, and Codex lets only one place write to it at a time. Close it there or let its turn finish, then send again.'
+
+/** The refusal in words the user can act on, keeping Codex's own as the cause; else `error`. */
+function activeWriterError<Cause>(error: Cause): Cause | Error {
+  if (!(error instanceof Error) || !ACTIVE_WRITER.test(error.message)) return error
+  return new Error(CODEX_ACTIVE_WRITER_MESSAGE, { cause: error })
+}
+
+/**
+ * Codex refuses to start with one "Error: <reason>" line on stderr and exit
+ * code 1, such as 0.166's `CODEX_HOME points to "…", but that path does not
+ * exist`; a bad flag gets clap's "error: <reason>". The exit alone only says
+ * "Codex exited (code 1)", so the last such line goes with it.
+ */
+const START_REFUSAL = /^error:\s*(.+)$/i
+const PROCESS_EXIT = /^Codex exited \(code /
+/** How much of what Codex wrote to stderr before answering initialize is kept for that. */
+const STARTUP_STDERR_CHARS = 8192
+
+/** The exit alone, with nothing after the code. */
+const BARE_PROCESS_EXIT = /^Codex exited \(code (-?\d+)\)$/
+
+/**
+ * A start that ended with the process gone says why Codex refused, keeping the exit as the
+ * cause. Without a known refusal it carries the exit code as `startExitCode` and the last line
+ * Codex wrote to stderr, if any, as `startExitDetail`, from which the server says the chat's
+ * agent couldn't start, what it said and where to check it.
+ */
+function startError<Cause>(error: Cause, stderr: string): Cause | Error {
+  if (!(error instanceof Error) || !PROCESS_EXIT.test(error.message)) return error
+  let reason: string | undefined
+  let last: string | undefined
+  for (const raw of stderr.split(/\r?\n/)) {
+    const line = raw.replace(ANSI, '').trim()
+    if (line) last = line
+    reason = START_REFUSAL.exec(line)?.[1] ?? reason
+  }
+  if (reason) return new Error(`${error.message}: ${reason}`, { cause: error })
+  const code = BARE_PROCESS_EXIT.exec(error.message)?.[1]
+  if (code === undefined) return error
+  return Object.assign(error, {
+    startExitCode: Number(code),
+    ...(last ? { startExitDetail: last } : {}),
+  })
+}
+
+/** Terminal colour and cursor codes, which a line shown in the window must not carry. */
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g
+
+/**
  * How long a new thread may wait without a single frame from Codex.
  * thread/start answers only after Codex set the session up, which includes
  * starting the chat's MCP servers; those report progress while they start, and
@@ -226,7 +285,11 @@ export function mapCodexError(notification: ErrorNotification): DomainEvent | un
   return {
     type: 'thread.error',
     threadId: notification.threadId,
-    message: requestTooLargeMessage(notification.error.message) ?? notification.error.message,
+    message:
+      requestTooLargeMessage(notification.error.message) ??
+      (ACTIVE_WRITER.test(notification.error.message)
+        ? CODEX_ACTIVE_WRITER_MESSAGE
+        : notification.error.message),
   }
 }
 
@@ -331,8 +394,30 @@ export function codexContextConfig(context: ProviderContextSettings | undefined)
   }
 }
 
-export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'>
+export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'> & {
+  /** The turn only plans, in Codex's Plan collaboration mode and a read-only sandbox. */
+  plan?: boolean | undefined
+}
 type Spawn = typeof spawnCli
+
+/** Codex's workspace-write sandbox as TasteCode asks for it. */
+const WORKSPACE_WRITE = {
+  type: 'workspaceWrite',
+  writableRoots: [],
+  networkAccess: false,
+  excludeTmpdirEnvVar: false,
+  excludeSlashTmp: false,
+}
+const READ_ONLY = { type: 'readOnly', networkAccess: false }
+
+/**
+ * The sandbox a turn runs in. A plan turn reads only: Codex's Plan mode tells the model not
+ * to change anything but leaves the sandbox as it was (0.166), so the adapter closes it.
+ */
+function turnSandbox(mode: ApprovalMode, plan: boolean) {
+  if (plan || mode === 'ask') return READ_ONLY
+  return mode === 'full' ? { type: 'dangerFullAccess' } : WORKSPACE_WRITE
+}
 
 export interface CodexRpc {
   onStderr(handler: (text: string) => void): void
@@ -681,6 +766,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   /** Configured server names, read once per status load. */
   #mcpConfigured = new Map<string, Promise<ConfiguredMcpServer[]>>()
   #threadModels = new Map<string, string>()
+  /** Threads whose last turn ran in Plan mode: their next turn sets the default mode back. */
+  #planThreads = new Set<string>()
   /**
    * Threads this adapter started or resumed. Codex 0.163 streams the threads
    * its subagents run in over the same connection; their turns, items and
@@ -813,8 +900,11 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#rpc = rpc
     this.#lastRpc = rpc
 
+    let initializing = true
+    let startupStderr = ''
     rpc.onStderr((text) => {
       if (this.#threadStartWaits > 0 && this.#rpc === rpc) this.#lastFrameAt = Date.now()
+      if (initializing) startupStderr = (startupStderr + text).slice(-STARTUP_STDERR_CHARS)
       this.emit('log', text.trimEnd())
     })
     rpc.onNotification((method, params) => {
@@ -835,7 +925,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       initialized = await rpc.request(
         'initialize',
         {
-          clientInfo: { name: CLIENT_NAME, title: 'TasteCode', version: '0.0.0' },
+          clientInfo: { name: CLIENT_NAME, title: PRODUCT_NAME, version: '0.0.0' },
           // thread/resume.excludeTurns requires this protocol capability.
           capabilities: { experimentalApi: true },
         },
@@ -845,7 +935,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       this.#processStop = Promise.resolve(rpc.dispose())
       await this.#settleProcessStop()
       if (this.#rpc === rpc) this.#rpc = undefined
-      throw error
+      throw startError(error, startupStderr)
+    } finally {
+      initializing = false
     }
     if (this.#rpc !== rpc) throw new Error('Codex startup was cancelled')
     rpc.notify('initialized', {})
@@ -885,6 +977,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#mcpLogins.clear()
     const turns = [...this.#activeTurns]
     this.#activeTurns.clear()
+    // A command waiting for the turn Codex was about to start hears now that none comes.
+    for (const finish of this.#turnStartWaiters.values()) finish(undefined)
     this.#subagents.endSession()
     // The provider is gone: settle cards without replying to its dead requests.
     for (const id of this.#approvals.keys()) {
@@ -1348,14 +1442,20 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     // a fork silently starts without them. Opening is enough, and needed only
     // for copies: in their own home those threads ran already, and one that
     // another chat holds open refuses to open twice ("already has an active
-    // writer").
+    // writer"). A copied thread's ancestor can be such a thread too: one a
+    // chat in this home was continued from and still runs on. It is open here.
     const copied = fromHome !== path.resolve(this.#home)
     for (const ancestor of copied ? lineage.slice(1).reverse() : []) {
-      await this.#callParsed(
-        'thread/resume',
-        { threadId: ancestor, cwd: workspacePath, excludeTurns: true },
-        ThreadResumeResponseSchema,
-      )
+      try {
+        await this.#callParsed(
+          'thread/resume',
+          { threadId: ancestor, cwd: workspacePath, excludeTurns: true },
+          ThreadResumeResponseSchema,
+        )
+      } catch (error) {
+        if (error instanceof Error && /already has an active writer/i.test(error.message)) continue
+        throw error
+      }
       await this.#call('thread/unsubscribe', { threadId: ancestor })
     }
     const response = await this.#callParsed(
@@ -1455,7 +1555,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       // "no rollout found for thread id …" (#2190): Codex has no saved conversation for this
       // thread here. It never completed a turn, or it ran under another account's folder, or its
       // file moved. Only the server knows which, so the error says what happened and it decides.
-      if (!(error instanceof Error) || !MISSING_ROLLOUT.test(error.message)) throw error
+      if (!(error instanceof Error) || !MISSING_ROLLOUT.test(error.message))
+        throw activeWriterError(error)
       throw Object.assign(new Error(error.message, { cause: error }), {
         code: PROVIDER_SESSION_MISSING,
       })
@@ -1463,6 +1564,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#ownThreads.add(response.thread.id)
     this.#threadModels.set(response.thread.id, response.model)
     if (options.approval) this.#threadApprovals.set(response.thread.id, options.approval)
+    // A chat whose last turn planned is still in Plan mode: its next turn leaves it.
+    if (response.collaborationMode?.mode === 'plan') this.#planThreads.add(response.thread.id)
     const thread = {
       id: response.thread.id,
       provider: 'codex' as const,
@@ -1500,20 +1603,28 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     // /init is a prompt in Codex's TUI, so it goes out as a normal turn.
     if (attachments.length === 0) text = codexPromptCommand(text) ?? text
     const rpc = this.#rpc
-    const mode = this.#threadApprovals.get(threadId)
+    const planning = options.plan === true
+    // Codex keeps a turn's collaboration mode and sandbox for the turns after it, so the turn
+    // after a plan turn sets both back. A chat started without an access level goes back to
+    // Ask first's, the strictest, rather than keep reading only by accident.
+    const leavingPlan = !planning && this.#planThreads.has(threadId)
+    const mode =
+      this.#threadApprovals.get(threadId) ?? (planning || leavingPlan ? 'ask' : undefined)
     const approval = mode ? CODEX_APPROVAL[mode] : undefined
-    const sandboxPolicy =
-      mode === 'full'
-        ? { type: 'dangerFullAccess' }
-        : mode === 'ask'
-          ? { type: 'readOnly', networkAccess: false }
-          : {
-              type: 'workspaceWrite',
-              writableRoots: [],
-              networkAccess: false,
-              excludeTmpdirEnvVar: false,
-              excludeSlashTmp: false,
-            }
+    const sandboxPolicy = mode ? turnSandbox(mode, planning) : undefined
+    const collaborationMode =
+      planning || leavingPlan
+        ? {
+            mode: planning ? 'plan' : 'default',
+            // Codex's own instructions for the mode (null), on the model and effort the turn
+            // runs with: a collaboration mode replaces both.
+            settings: {
+              model: options.model ?? this.#threadModels.get(threadId) ?? '',
+              reasoning_effort: options.effort ?? null,
+              developer_instructions: null,
+            },
+          }
+        : undefined
     const completed = new Set<string>()
     this.#pendingTurnCompletions.add(completed)
     let response: z.infer<typeof TurnStartResponseSchema>
@@ -1536,6 +1647,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
               }
             : {}),
           ...(options.effort ? { effort: options.effort } : {}),
+          ...(collaborationMode ? { collaborationMode } : {}),
           input: [
             { type: 'text', text, text_elements: [] },
             // Images go in as images so the model can actually see them; anything
@@ -1550,6 +1662,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         },
         TurnStartResponseSchema,
       )
+    } catch (error) {
+      throw activeWriterError(error)
     } finally {
       this.#pendingTurnCompletions.delete(completed)
     }
@@ -1559,6 +1673,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       this.#activeTurns.set(threadId, response.turn.id)
     }
     if (options.model) this.#threadModels.set(threadId, options.model)
+    if (planning) this.#planThreads.add(threadId)
+    else if (leavingPlan) this.#planThreads.delete(threadId)
     return response.turn.id
   }
 
@@ -1598,6 +1714,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         throw error
       }
       const startedTurn = await started.turnId
+      // Gone meanwhile: no turn of TasteCode's own stands in for the one Codex never started.
+      if (this.#rpc !== rpc)
+        throw new Error('Codex disconnected while starting the turn; resume the thread')
       turnId =
         startedTurn ??
         this.#commandReply(threadId, 'Codex accepted the compaction but reported no progress.')
@@ -1616,6 +1735,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       settle = resolve
     })
     const timer = setTimeout(() => finish(undefined), COMMAND_TURN_START_TIMEOUT_MS)
+    timer.unref?.()
     const finish = (id: string | undefined) => {
       clearTimeout(timer)
       if (this.#turnStartWaiters.get(threadId) === finish) this.#turnStartWaiters.delete(threadId)
@@ -1734,6 +1854,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#activeTurns.clear()
     this.#openItems.clear()
     this.#reviewingTurns.clear()
+    for (const finish of this.#turnStartWaiters.values()) finish(undefined)
     this.#sessionThread = undefined
     // Held responders close over the dead transport; answering one after
     // disposal would write into nothing. Drop them with the process.

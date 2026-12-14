@@ -40,8 +40,8 @@ describe('application menu', () => {
       'Window',
       'help',
     ])
-    expect(findLabel(template, 'Delete Current Chat…')).toBeDefined()
-    expect(findLabel(template, 'Archive Current Chat…')).toBeUndefined()
+    expect(findLabel(template, 'Archive Chat')).toBeDefined()
+    expect(findLabel(template, 'Delete Current Chat…')).toBeUndefined()
   })
 
   it('uses current custom shortcuts and leaves unassigned actions free', () => {
@@ -80,6 +80,36 @@ describe('application menu', () => {
     expect(parseNativeMenuShortcuts({ toggleSidebar: { key: 'b', command: true } })).toBeUndefined()
     expect(parseNativeMenuShortcuts(new Date())).toBeUndefined()
     expect(parseNativeMenuShortcuts(new Map())).toBeUndefined()
+  })
+})
+
+describe('application menu for a page that owns its keys', () => {
+  const template = (pageOwnsKeys: boolean) =>
+    createApplicationMenuTemplate({
+      appName: 'Taste Code',
+      isMacOS: false,
+      isDevelopment: false,
+      shortcuts: {},
+      onAction: vi.fn(),
+      onZoom: vi.fn(),
+      onOpenDiagnostics: vi.fn(),
+      pageOwnsKeys,
+    })
+
+  it('leaves the zoom keys and Ctrl+W to the page, with the same items and labels', () => {
+    const owned = template(true)
+    for (const label of ['Actual Size', 'Zoom In', 'Zoom Out'])
+      expect(findLabel(owned, label)?.registerAccelerator).toBe(false)
+    expect(findRole(owned, 'close')?.registerAccelerator).toBe(false)
+    expect(menuItems(owned).map((item) => item.label ?? item.role)).toEqual(
+      menuItems(template(false)).map((item) => item.label ?? item.role),
+    )
+  })
+
+  it('keeps the classic menu as it was', () => {
+    const classic = template(false)
+    expect(findLabel(classic, 'Zoom In')).not.toHaveProperty('registerAccelerator')
+    expect(findRole(classic, 'close')).not.toHaveProperty('registerAccelerator')
   })
 })
 

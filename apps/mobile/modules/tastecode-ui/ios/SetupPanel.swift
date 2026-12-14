@@ -126,9 +126,9 @@ final class SetupPanelController: UIViewController, UIGestureRecognizerDelegate 
       detail: [setup.sourceName, setup.tierName].compactMap { $0 }.joined(separator: " · "),
       animated: view.window != nil)
     slider.update(efforts: efforts, selected: setup.effort)
-    slider.isHidden = efforts.isEmpty
-    levelName.isHidden = efforts.isEmpty
-    noLevels.isHidden = !efforts.isEmpty
+    slider.setHiddenIfChanged(efforts.isEmpty)
+    levelName.setHiddenIfChanged(efforts.isEmpty)
+    noLevels.setHiddenIfChanged(!efforts.isEmpty)
   }
 
   // MARK: Coming and going

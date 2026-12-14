@@ -17,6 +17,7 @@ import {
   validateExactBuildFiles,
 } from './build-phase.js'
 import type { PageBlueprint } from './page.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 // Dashboards are parked behind DASHBOARD_REFERENCES_ENABLED; these tests keep that path working.
 vi.mock('./dashboard-references.js', () => ({ DASHBOARD_REFERENCES_ENABLED: true }))
@@ -132,7 +133,7 @@ describe('build phase', () => {
     expect(prompt).toContain('Build and Review must preserve it')
     expect(prompt).toContain('only fulfilled image needs may reach Build')
     expect(prompt).toContain('Do not scaffold a second app')
-    expect(prompt).toContain('TasteCode owns Preview next')
+    expect(prompt).toContain(`${PRODUCT_NAME} owns Preview next`)
     // A real Codex run without a browser host stopped on the font check it could not run.
     expect(prompt).toContain(
       'Where no browser can launch, check instead that every approved family',

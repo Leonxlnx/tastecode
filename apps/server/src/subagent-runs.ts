@@ -1,11 +1,12 @@
-import { ProviderIdSchema, SubagentSchema } from '@harness/contracts'
-import type { Item, ProviderId, Subagent } from '@harness/contracts'
+import { ProviderIdSchema, SubagentSchema, PRODUCT_NAME } from '@harness/contracts'
+import type { AccountId, Item, ProviderId, Subagent } from '@harness/contracts'
+import { sliceCodeUnits } from './slice-code-units.js'
 import type { DatabaseSync, StatementSync } from './sqlite.js'
 
 /** The task as the row's tool call shows it, sent with every update. */
 const ROW_TASK_CHARACTERS = 2_000
 /** Why a run that was unfinished when the app closed ended. */
-export const RESTART_SUMMARY = 'TasteCode closed while this subagent ran.'
+export const RESTART_SUMMARY = `${PRODUCT_NAME} closed while this subagent ran.`
 
 /**
  * Where one sub-agent run stands, as its parent agent sees it. A run waits for
@@ -39,6 +40,11 @@ export type StoredSubagentRun = {
   /** The sub-agent's own chat, once it started. */
   threadId?: string
   provider: ProviderId
+  /**
+   * The account it runs as, when the broker placed it. Kept in the snapshot (which
+   * leaves out the default account), so a stored run reads it back from there.
+   */
+  accountId?: AccountId
   agent?: string
   model?: string
   name?: string
@@ -53,6 +59,17 @@ export type StoredSubagentRun = {
   deliveredAt?: number
   /** The user's own prompt from the Agents tab that reopened it, shortened. */
   followUp?: string
+}
+
+type SessionReportDetails = {
+  error?: string
+  changedPaths?: string[]
+  /** The name of the account it ran as, when its provider has several. */
+  account?: string
+  /** Why it started again on another account. */
+  moved?: string
+  /** A stopped start acquired its child id after the final row was published. */
+  threadId?: string
 }
 
 type RunRow = {
@@ -96,10 +113,17 @@ CREATE TABLE IF NOT EXISTS subagent_runs (
   follow_up        TEXT,
   UNIQUE (parent_thread_id, short_id)
 );
-CREATE INDEX IF NOT EXISTS subagent_runs_by_parent
-  ON subagent_runs (parent_thread_id, created_at);
-CREATE INDEX IF NOT EXISTS subagent_runs_by_thread
-  ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL;
+CREATE TEMP TABLE IF NOT EXISTS subagent_session_reports (
+  item_id TEXT PRIMARY KEY, details TEXT NOT NULL
+);
+CREATE TEMP TRIGGER IF NOT EXISTS remove_subagent_session_report
+AFTER DELETE ON main.subagent_runs BEGIN
+  DELETE FROM subagent_session_reports WHERE item_id = OLD.item_id;
+END;
+CREATE TEMP TRIGGER IF NOT EXISTS reopen_subagent_session_report
+AFTER UPDATE OF state ON main.subagent_runs WHEN NEW.state = 'running' BEGIN
+  DELETE FROM subagent_session_reports WHERE item_id = NEW.item_id;
+END;
 `
 
 const STATES = new Set<string>([
@@ -160,6 +184,26 @@ export class SubagentRunTable {
       run.deliveredAt ?? null,
       run.followUp ?? null,
     )
+  }
+
+  /** Session-only report fields previously held by the running broker. */
+  saveReportDetails(itemId: string, details: SessionReportDetails): void {
+    this.#db
+      .prepare(
+        'INSERT OR REPLACE INTO subagent_session_reports (item_id, details) SELECT item_id, ? FROM subagent_runs WHERE item_id = ?',
+      )
+      .run(JSON.stringify(details), itemId)
+  }
+
+  reportDetails(itemId: string): SessionReportDetails | undefined {
+    const row = this.#db
+      .prepare('SELECT details FROM subagent_session_reports WHERE item_id = ?')
+      .get(itemId) as { details: string } | undefined
+    return row && (JSON.parse(row.details) as SessionReportDetails)
+  }
+
+  clearSessionReports(): void {
+    this.#db.exec('DELETE FROM subagent_session_reports')
   }
 
   /** Changes the fields given; the others keep their values. */
@@ -274,10 +318,13 @@ export function subagentRunItem(run: StoredSubagentRun): Item {
 /** Keeps the start and the end, where a report puts its summary and its conclusion. */
 export function shorten(text: string, limit: number): string {
   if (text.length <= limit) return text
-  const marker = '\n\n[… shortened by TasteCode …]\n\n'
+  const marker = `\n\n[… shortened by ${PRODUCT_NAME} …]\n\n`
   const keep = limit - marker.length
-  const head = Math.ceil(keep / 2)
-  return `${text.slice(0, head)}${marker}${text.slice(text.length - (keep - head))}`
+  const head = sliceCodeUnits(text, Math.ceil(keep / 2))
+  let tail = text.slice(text.length - (keep - head.length))
+  // Neither cut may split an emoji: the tail must not start on a low surrogate.
+  if (/^[\uDC00-\uDFFF]/.test(tail)) tail = tail.slice(1)
+  return `${head}${marker}${tail}`
 }
 
 function toRun(row: RunRow): StoredSubagentRun | undefined {
@@ -298,6 +345,7 @@ function toRun(row: RunRow): StoredSubagentRun | undefined {
     turnId: row.turn_id,
     ...(row.thread_id === null ? {} : { threadId: row.thread_id }),
     provider: provider.data,
+    ...(snapshot.accountId === undefined ? {} : { accountId: snapshot.accountId }),
     ...(row.agent === null ? {} : { agent: row.agent }),
     ...(row.model === null ? {} : { model: row.model }),
     ...(row.name === null ? {} : { name: row.name }),

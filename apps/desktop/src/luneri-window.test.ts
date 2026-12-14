@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest'
+import {
+  LUNERI_MIN_SIZE,
+  luneriInitialState,
+  luneriTitleBarOptions,
+  restoredBounds,
+  sideChatBounds,
+} from './luneri-window.js'
+
+const workArea = { x: 0, y: 25, width: 1920, height: 1015 }
+
+describe('luneriTitleBarOptions', () => {
+  it('keeps the macOS traffic lights inside the page top row', () => {
+    expect(luneriTitleBarOptions('darwin')).toEqual({
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 16, y: 13 },
+    })
+    expect(luneriTitleBarOptions('darwin', 14).trafficLightPosition).toEqual({ x: 14, y: 13 })
+  })
+
+  it('has no native caption buttons or overlay on Windows and Linux', () => {
+    for (const platform of ['win32', 'linux'] as const) {
+      const options = luneriTitleBarOptions(platform)
+      expect(options).toEqual({ titleBarStyle: 'hidden' })
+      expect(options).not.toHaveProperty('titleBarOverlay')
+    }
+  })
+})
+
+describe('restoredBounds', () => {
+  it('is most of the work area, centred in it', () => {
+    expect(restoredBounds(workArea)).toEqual({ x: 192, y: 101, width: 1536, height: 863 })
+  })
+
+  it('never goes under the minimum size or over the work area', () => {
+    const small = { x: 10, y: 10, width: 800, height: 500 }
+    const bounds = restoredBounds(small)
+    expect(bounds.width).toBe(800)
+    expect(bounds.height).toBe(500)
+    const medium = { x: 0, y: 0, width: 1000, height: 600 }
+    expect(restoredBounds(medium).width).toBe(LUNERI_MIN_SIZE.width)
+    expect(restoredBounds(medium).height).toBe(LUNERI_MIN_SIZE.height)
+  })
+})
+
+describe('luneriInitialState', () => {
+  it('fills the work area on a first macOS launch', () => {
+    expect(luneriInitialState('darwin', undefined, workArea, undefined)).toEqual({
+      bounds: workArea,
+      fullScreen: false,
+      maximized: false,
+    })
+  })
+
+  it('opens maximised on a first Windows or Linux launch', () => {
+    for (const platform of ['win32', 'linux'] as const) {
+      const state = luneriInitialState(platform, undefined, workArea, undefined)
+      expect(state.maximized).toBe(true)
+      expect(state.bounds).toEqual(restoredBounds(workArea))
+    }
+  })
+
+  it('restores a saved window, clamped to the interface minimum size', () => {
+    const saved = {
+      version: 1 as const,
+      bounds: { x: 100, y: 100, width: 700, height: 400 },
+      fullScreen: false,
+      maximized: false,
+    }
+    const state = luneriInitialState('win32', saved, workArea, workArea)
+    expect(state.maximized).toBe(false)
+    expect(state.bounds).toMatchObject({ x: 100, y: 100, ...LUNERI_MIN_SIZE })
+    expect(
+      luneriInitialState('darwin', { ...saved, fullScreen: true }, workArea, workArea).fullScreen,
+    ).toBe(true)
+  })
+})
+
+describe('sideChatBounds', () => {
+  it('sits by the right edge of the window it came from', () => {
+    const from = { x: 100, y: 100, width: 1200, height: 800 }
+    expect(sideChatBounds(from, workArea)).toEqual({ x: 876, y: 164, width: 400, height: 620 })
+  })
+
+  it('stays inside the work area', () => {
+    expect(sideChatBounds(undefined, workArea)).toMatchObject({ x: 0, y: 89 })
+  })
+})

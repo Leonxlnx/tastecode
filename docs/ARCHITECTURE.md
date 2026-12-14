@@ -28,6 +28,19 @@ Why not just do it in Electron's main process:
 
 T3 Code and OpenCode independently landed on the same shape.
 
+**The desktop interface has two backends (since 2026-12-08 on `dev`).** The renderer is the
+designer's interface (`apps/ui`, imported from his app; see
+[luneri-ui-import.md](./luneri-ui-import.md)); TasteCode's classic client (`apps/web`) is
+deleted. The page sends every request through one seam, his `apps/ui/src/host.ts`.
+`chat.*`, `agents.*` and `shell.*` messages go to a renderer-side engine (`apps/ui/src/engine`,
+ours) that answers them from the local server above over the typed WebSocket protocol, so chats,
+accounts, models and limits work for every provider the server has. Every other message family
+(terminals, project files, git, GitHub and pull requests, projects, MCP servers and skills of
+his Connections page, the iOS Simulator) goes to his host process (`apps/desktop/src/host`, see
+Desktop shell). Where the two overlapped, his host keeps the feature; chats and agents stay on
+the server. Message types live in `packages/host-contracts` (`@yolren/contracts`); the
+engine's additions sit in `*-extra.ts` files there.
+
 **Protocol rules:** every payload schema-validated at the boundary, both directions. Push
 envelopes carry a monotonic `sequence` per connection so clients detect gaps and resync.
 Client transport is an explicit state machine (`connecting → open → reconnecting → closed`)
@@ -207,12 +220,30 @@ Electron's weaker security defaults are fixed in the shell: `contextIsolation: t
 deny-by-default external navigation. The renderer never spawns a process, touches the
 filesystem, or reads a credential.
 
+**The designer's host process does that work for his panels.** Main starts
+`apps/desktop/src/host` as an Electron utility process and hands each window of the interface a
+`MessagePort` of its own to it; main only introduces the two ends. The host runs terminals
+(`node-pty`), reads and writes project files, runs `git` and `gh`, and drives the iOS Simulator
+on macOS. Because that port is full machine access, main hands it out only to the interface's
+own page, in its main frame, in one of the interface's own windows (`luneri-ipc.ts`); webview
+guests, subframes and pages that navigated elsewhere get nothing. A host that exits while the app
+runs is started again with a short back-off and every page gets a fresh port; quitting asks it to
+end its terminals as process trees and exit. It starts `.cmd` shims through `@harness/proc`'s
+`spawnCli` and other tools through `spawnOwned`, never through a hand-built `cmd.exe` line.
+
 _Rejected:_ Tauri/Wails/Neutralino use divergent operating-system webviews · separate AppKit
 and WinUI clients create two permanent UI implementations · a web-only primary cannot own the
 native terminal, filesystem and credential-store surface. The Rust + GPUI rewrite is preserved
 on `archive/rust-rewrite-2026-08-15`; it is not part of `main`.
 
 ### Embedded browser previews
+
+_Status 2026-12-08 on `dev`:_ the designer's Browser tool is a `<webview>` in the desktop app
+(an iframe in a plain browser), and main hardens it with the same `configureEmbeddedBrowser`
+policy. The browser annotations, the agent-driven tab and the recently used pages described
+below were the classic client's renderer code and are not in his interface yet; the agent's
+browser returns as a draft package, and until it lands the engine does not announce browser
+tools to agents.
 
 **Page previews use a renderer-owned Electron `<webview>` guest, never an iframe or an
 operating-system webview.** Before attachment, the main process strips preload access, assigns a
@@ -355,19 +386,20 @@ updates. Channels need a real stable line first, at v1 at the earliest.
 
 ## Stack
 
-|                    |                                            |                                                                         |
-| ------------------ | ------------------------------------------ | ----------------------------------------------------------------------- |
-| Language / runtime | TypeScript 5.9.3, Node 24 LTS              | One language across the server, adapters, web client, and desktop shell |
-| Monorepo           | pnpm workspaces + Vite                     | pnpm's store keeps worktree-heavy development cheap                     |
-| Desktop            | Electron 43                                | One Chromium renderer across macOS and Windows                          |
-| UI                 | React 19                                   | Shared renderer behavior and app-owned controls                         |
-| Chat list          | TanStack Virtual, end-anchored             | Variable-height streamed rows keep stable keys and cached measurement   |
-| Markdown           | Streamdown + Shiki's JavaScript engine     | Incomplete streamed blocks stay cheap without weakening the CSP         |
-| Styling            | CSS token layer                            | Themes, geometry, density, and motion remain app-owned                  |
-| State              | React external store + event-derived views | Deltas update the live tail without rebuilding completed history        |
-| DB                 | Node SQLite, WAL, FTS5                     | Append-only events and rebuildable read models remain unchanged         |
-| PTY                | `node-pty`                                 | The shared process layer handles Unix PTYs and Windows ConPTY           |
-| Tests              | Vitest + live Electron checks              | Captured provider frames and platform runs remain the final contract    |
+|                    |                                                                      |                                                                                                                                  |
+| ------------------ | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Language / runtime | TypeScript 5.9.3, Node 24 LTS                                        | One language across the server, adapters, interface, and desktop shell                                                           |
+| Monorepo           | pnpm workspaces + Vite                                               | pnpm's store keeps worktree-heavy development cheap                                                                              |
+| Desktop            | Electron 43                                                          | One Chromium renderer across macOS and Windows                                                                                   |
+| UI                 | React 19 with the React Compiler, Vite 8 (`apps/ui`, the designer's) | Shared renderer behavior and app-owned controls                                                                                  |
+| Chat list          | The whole chat drawn; earlier turns asked for near the top           | No virtualization in the designer's interface yet (the classic client used TanStack Virtual, end-anchored)                       |
+| Markdown           | His own reader into React elements, never HTML                       | Streamed text, unclosed code blocks; no syntax highlighting yet (the classic client used Streamdown + Shiki's JavaScript engine) |
+| Code editor        | CodeMirror 6 (Files)                                                 | Edit, save, create and rename project files in the right panel                                                                   |
+| Styling            | CSS token layer (light only for now)                                 | Themes, geometry, density, and motion remain app-owned                                                                           |
+| State              | React external stores (`useSyncExternalStore`) fed by the engine     | The engine turns server events into his chat items                                                                               |
+| DB                 | Node SQLite, WAL, FTS5                                               | Append-only events and rebuildable read models remain unchanged                                                                  |
+| PTY                | `node-pty`                                                           | The shared process layer handles Unix PTYs and Windows ConPTY                                                                    |
+| Tests              | Vitest + live Electron checks                                        | Captured provider frames and platform runs remain the final contract                                                             |
 
 **On Effect-TS:** T3 Code uses it throughout and it genuinely fits this problem. We don't
 adopt it for v1 — the learning curve colors every signature and with two developers the
@@ -387,7 +419,7 @@ lifecycle. Adapters translate _into_ this. Nothing engine-specific leaks past th
 | Tier       | Mechanism                        | Engines                                                                                 | Fidelity                              |
 | ---------- | -------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------- |
 | 1 — Native | Vendor protocol or supported SDK | Codex (`app-server` JSON-RPC), Claude Code (Agent SDK), OpenCode (HTTP), Pi (RPC JSONL) | Full where the protocol exposes it    |
-| 2 — ACP    | Agent Client Protocol over stdio | Gemini CLI + ~25 others                                                                 | Good. One adapter, long tail for free |
+| 2 — ACP    | Agent Client Protocol over stdio | Antigravity (`agy acp`), Grok (MCP/agent-tools mode), Gemini CLI + ~25 others           | Good. One adapter, long tail for free |
 | 3 — CLI    | Headless NDJSON                  | Cursor, Grok                                                                            | Adequate. Version-pinned, fragile     |
 
 Engines can appear in more than one tier. We default to the highest fidelity available, with
@@ -397,7 +429,8 @@ interactive permissions and questions, and live control calls without making sha
 depend on that vendor. A different Claude surface can still replace it without touching the UI.
 The user can instead run it through `claude -p` with stream-json on both pipes, where the adapter
 speaks the same control protocol itself (`cli-runtime.ts`); an engine declares such choices as
-`capabilities.runtimes`, and the server stores the choice and applies it at every launch.
+`capabilities.runtimes`, and the server stores each account's choice and applies it at every
+launch of that account.
 Because the adapter always names that executable, the SDK's optional per-platform CLI packages
 (about 290 MB each) are removed from the dependency graph in `pnpm-workspace.yaml` and excluded
 from the desktop package; the app ships no Claude binary of its own.
@@ -450,10 +483,10 @@ and stops an idle runtime after two minutes. An idle Claude Code process holds a
 Viewing a thread refreshes its recency; an evicted thread resumes on its next submission. Running,
 queued, Side chat, provider-operation, and non-resumable runtimes are never evicted.
 
-**Large optional feature engines load only when their feature starts.** The server keeps Design
-mode's tiny attachment marker on the normal turn path, but defers its full prompts, parsers, and
-validators until a design run starts or resumes. An unused optional feature must not add to every
-startup or idle process merely because its routes exist.
+**Large optional feature engines load only when their feature starts.** The removed Design
+workflow kept only its tiny attachment marker on the normal turn path and deferred its full
+prompts, parsers, and validators until a run started or resumed. An unused optional feature must
+not add to every startup or idle process merely because its routes exist.
 
 **Startup readiness uses the lightest provider-owned check.** Codex sign-in readiness comes from
 its short `login status` command, so opening TasteCode does not start a full `app-server` merely to
@@ -569,8 +602,14 @@ global state. Read-only inventory may still be exposed when the provider support
 
 Grok's one-shot print mode has no session-scoped MCP input, so a Grok session with enabled
 project servers starts through the same installed binary's ACP stdio mode and passes those
-servers in `session/new`. Sessions without a project server keep the captured streaming-JSON
-path. This preserves Grok's inherited user configuration without writing `~/.grok/config.toml`
+servers in `session/new`. Print mode is also headless: it cannot ask the user, so under Ask
+first or Auto-approve Grok refuses what it would ask about. A session at one of those access
+levels therefore runs over ACP too, where Grok's permission requests reach the user. This
+includes a sub-agent, which gets no agent tools. Only full-access sessions without a project
+server, and the product's one-shot background runs, keep the captured streaming-JSON path.
+Under Auto-approve the ACP client answers an edit itself only when every file the request names
+is inside the workspace and none is inside a git directory, where a written hook or
+`core.fsmonitor` would run a command at the next git call. This preserves Grok's inherited user configuration without writing `~/.grok/config.toml`
 or a repository `.grok/config.toml` on the user's behalf.
 
 Claude Code receives enabled project definitions on both start and resume through the Agent
@@ -631,6 +670,14 @@ size or modification time changes.
 tools users already trust, identical across every engine. Non-git directories fall back to a
 content-addressed snapshot of touched files only.
 
+Every git command the server starts carries `safe.bareRepository=explicit` (`gitEnvironment`,
+through `GIT_CONFIG_COUNT`). An agent that writes files without asking could otherwise turn a
+project folder that is not a repository into an implicit bare repository (`HEAD`, `objects/`,
+`refs/`, a `config` naming `core.fsmonitor`), and the checkpoint at the next turn start would
+run that command. With `explicit`, git refuses such a folder; checkouts, linked worktrees and
+submodules are found through `.git` and are unaffected. It is not set process-wide, so agents
+and terminals keep their own git behaviour.
+
 A snapshot stages the working tree into a temporary index seeded from a copy of the
 checkout's own index, reset to HEAD with `read-tree --reset -i`, so `add -A` re-reads only
 files whose stat data changed. The copy keeps the source index's timestamp, so git still
@@ -647,6 +694,26 @@ other project?" is a real question nobody in this category answers well. Message
 full. Command and tool output indexes its first 12K and last 4K characters, which keeps long logs from
 being duplicated into the index. A search-index version change drops and recreates the table
 before the rebuild; deleting every row first would tokenize the old index again.
+
+**Deleting a long chat does not hold the server.** `thread.delete` removes the chat's row, its
+sub-agent chats' rows and every row there is one of per chat in one short transaction with
+foreign keys off, and records the chats in `thread_deletions`. From that commit on the chat is
+gone for every reader: readers of the rows left behind (events, search rows, the indexes built
+from events, history keys, checkpoints) join `threads` or check the mark. Those rows then go in
+transactions of at most 1,000 events, one per event-loop turn, rows naming the chat before its
+events so no cascade or `SET NULL` runs for a row about to go. One pass over the search table's content finds search rows no event names any more. The
+request answers once the last row is gone. A batch that fails is logged and leaves its rows under
+the mark for the next delete or start: the chat is already gone for the user, and every client
+heard so at the hide. A start resumes a delete that a quit or crash cut short, drops a mark under
+a chat row (an older build imported the chat again), and a new chat with the same id first
+finishes the old one. A database that could not grow when it opened has no table for the marks
+and deletes in one transaction, as before. A 100,000-event chat used to
+take 3-10 s in one transaction that every other request waited for. _Rejected:_ one transaction
+with cheaper statements (the events alone took 1.3-4.4 s) · keeping the chat's row under a
+"deleting" flag that every list, lifecycle and search query would have to check · answering
+before the rows are gone (the answer would no longer mean the delete finished) · a windowed scan of the search table itself (FTS5 reads every row
+whatever rowid range is asked) · a WAL checkpoint after every batch (more total time, and no
+shorter longest stall on a loaded disk than SQLite's own checkpoint).
 
 **Many-thread sidebar state stays sparse and incremental.** The SQLite inbox index materializes
 only current failures and pending requests; successful historic turns do not add startup work.
@@ -753,8 +820,9 @@ only for the cheapest-model fallback. Automatic writing prefers Claude Code's ne
 medium effort, then a Codex subscription's newest Luna at medium, then Grok 4.6 at low. Each source's account and model read is cached for 60 seconds and
 shared with the Settings listing; a sign-in change or harness edit drops them. Reading every
 source per task was rejected: it started six vendor processes per new chat.
-`ThreadController` owns web transcript, replay, queue, submission
-and draft state, while the frame store still batches streamed deltas for React.
+The classic client's `ThreadController` (transcript, replay, queue, submission and draft state)
+was deleted with that client on 2026-12-08; in the designer's interface the engine's chat half
+(`apps/ui/src/engine/chat`) mirrors each opened chat's server events into his chat items.
 
 _Rejected:_ JSONL files (we'll _read_ Claude Code's, but no indexing/transactions/search) ·
 libsql/Turso (sync story we don't need yet) · SQLite in the renderer (source of truth in the
@@ -770,6 +838,11 @@ Removed with API connections on 2026-10-20.
 
 Threads exceed 200 messages of streamed markdown, code, diffs and tool output. This is the
 hardest problem in the client and it decides whether the app feels premium or cheap.
+
+_Status 2026-12-08 on `dev`:_ the rules below were implemented in the classic client, which is
+deleted. The designer's interface does not follow all of them yet: it draws an opened chat whole
+(no virtualization), asks for earlier turns near the top and for all of them when find opens, and
+has no syntax highlighting. The rules stay the target for it; its budgets are not measured yet.
 
 Agent chat is harder than normal chat because **rows resize hundreds of times per turn while
 streaming** — naive virtualization re-measures on every delta and the viewport walks upward.
@@ -802,6 +875,14 @@ The rules that solve it:
    because it increased theme compositing cost; clipping or dropping source was rejected
    because selection, copy, horizontal scrolling and accessibility must remain intact.
 4. **Batch deltas on rAF** (~16ms). Imperceptible, an order of magnitude fewer renders.
+   Structural events of a shown chat (rows starting and completing, plan, usage) are reduced
+   on arrival and drawn by the same frame, 50 ms later where a hidden window draws none: a
+   burst of tool steps used to render App and the transcript twice per step. The controller
+   draws early for whoever needs the column current in the same task: an answer to a request,
+   a column changing its chat, and the events App answers with React state (turn boundaries,
+   approvals, questions, errors), so the sidebar and the transcript change in one render.
+   Holding every pushed event for the frame, as Sable does, was rejected: App reads the
+   reduced state synchronously after `receive`.
 5. **Closed activity owns no detail DOM.** Command and tool details mount when their
    disclosure opens, stay mounted for the closing animation, then unmount. Collapsed output
    must not consume layout, DOM, parsing, or image-preview work: a closed row decides that it
@@ -815,14 +896,28 @@ The rules that solve it:
    Retry. Closing find only drops that read's reply: a transport request cannot be aborted, so
    the server still sends the whole history and the renderer still parses and validates it
    (about 133 ms for a 4.76 MB chat in the browser) before discarding it.
-8. **Partial background caches do not grow a second transcript.** At most eight inactive
-   workers keep a hot transcript, with 256 items or 256 KiB per worker and 512 items or 512 KiB
-   in total. Older or larger workers retain only lifecycle and attention state. Their transcript
-   reloads from the local event log when selected.
-9. **Completed inactive histories have a shared text budget.** The three-entry / 3,000-item LRU
-   also caps retained strings at 8 Mi characters (at most 16 MiB of UTF-16 payload). An oversized
-   completed transcript leaves the cache and reloads from the local event log when selected, so
-   one huge reply cannot consume idle memory.
+8. **Partial background caches do not grow a second transcript.** Pruning skips the active and
+   beside chats and any chat with a pending submission, buffered deltas, a history buffer or
+   history owner, queued items, pending approvals or unanswered input requests. Pending start
+   tokens, tracked submission starts, queued starts, queue actions and unknown queues also
+   protect a chat. Of the remaining inactive running workers, those without a durable sequence
+   compact immediately. At most eight others keep rows, with limits of 256 items and 262,144
+   counted UTF-16 code units per worker and 512 items and 524,288 counted units in total.
+   Compaction clears the rows and retains lifecycle and blocking state.
+9. **Completed inactive histories have a shared text budget.** The 16-entry / 24,000-item LRU
+   also caps counted text at 24 × 1,048,576 UTF-16 code units. Both running and completed
+   budgets count each item's id, turn id, text, command, path and attachment strings, using
+   the live item when present. Metadata contributes the active turn id, timing-map keys, plan
+   step text, usage model, diff and diff turn id. Approval ids, reasons, commands, working
+   directories and paths count, as do input request and turn ids, question ids, headers and
+   question text, option labels and descriptions, and review keys, ids, turn ids, descriptions
+   and rationales. Other fields (including nested subagent payloads) and object overhead are
+   outside the character count. An oversized eligible completed transcript leaves the cache and
+   reloads from the local event log when selected. One exception sits outside these limits: the
+   finished chat the focused column showed last (the chat just left) is kept whole, whatever its
+   size, so switching back to it is instant. It stops being kept when another chat becomes the
+   one just left (the next switch or a closed pane), when it is deleted, or when a project list
+   from the server no longer contains it.
 
 ### Budgets — local release gates
 
@@ -840,13 +935,17 @@ The rules that solve it:
 Build a 1,000-message fixture thread early, keep it in the repo, run every UI PR against it.
 **A PR that regresses a budget doesn't merge.**
 
-The [local Electron gate](./PERFORMANCE-CHECKS.md) measures real visible rows, repeated
-startup and stable idle memory. Reports also keep transient memory peaks. Hosted CI stays
-manual.
+The local Electron gate that measured these on the classic client was removed with it; the
+designer's interface has no automated budget gate yet, and its budgets are to be measured
+([performance checks](./PERFORMANCE-CHECKS.md)). Hosted CI stays manual.
 
 ---
 
 ## Dashboard design references (nightly)
+
+> Since 2026-11-22 the server's Design workflow is removed (owner decision), so nothing deals these
+> references to a run. This section and the next record how the workflow used them; the library
+> and its loader stay in `packages/design-agent` for a later feature.
 
 **Dashboards run as tasteskill app screens since 2026-10-25 (owner request).** A dashboard brief
 is dealt an app sheet from the tasteskill v2.5 app library bundled in
@@ -978,11 +1077,136 @@ supplied a rare section, such as the library's only stats section, to a third or
 
 ---
 
+## Local mobile simulators and agent device tools
+
+Mobile simulators (iOS Simulator via Xcode and Android Emulator via Android SDK) run in the
+right workspace panel as a `simulator` tool tab and are configured from **Settings › Simulator**.
+
+- **Opt-in on-demand toolchain & device management.** Nothing is downloaded or started until the
+  user opts in. Enabling simulator viewing installs pinned `expo-device-hub` into
+  `~/.tastecode/device-tools/` via atomic staging; opting into agent control installs pinned
+  `agent-device` alongside it. Both iOS Simulators and Android Emulators can be created and
+  removed from the Simulator panel and **Settings › Simulator**, and Android SDK Command-line
+  Tools (`cmdline-tools;latest`, verified against Google's official SHA-1 repository manifest and
+  extracted with a pure-Node cross-platform ZIP reader), `platform-tools`, `emulator`, and
+  host-architecture Android system images can be installed and uninstalled directly inside the app.
+- **Supervised loopback proxy.** The server supervises `expo-device-hub` on loopback and exposes
+  only an allowlisted subset of `/vendor/serve-sim/*` and `/vendor/serve-emu/*` routes under
+  `/api/device-hub/*`. Every request and WebSocket upgrade requires a short-lived cryptographic
+  ticket minted over the Origin-checked control WebSocket (`simulator.hubAccess`); the ticket is
+  stripped before forwarding upstream. iOS streams use WebCodecs AVCC H.264 with MJPEG fallback
+  (using a still-frame transform so the final frame paints reliably) and binary HID touch/key
+  WebSockets; Android uses SEMU H.264 + JSON input WebSockets.
+- **Typed device actions.** Appearance, text size, orientation, accessibility toggles, GPS
+  location, permissions, URL/app launch, and iOS test push notifications execute on the server
+  via typed `xcrun simctl` / `adb` RPCs (`simulator.detail`, `simulator.action`) rather than
+  exposing raw shell execution.
+- **Agent integration.** When **Allow agents to control simulators** is enabled, the server serves
+  a loopback Streamable HTTP MCP endpoint at `/mcp` (rejecting browser `Origin` headers, bound
+  with per-thread Bearer tokens) exposing `device_list`, `device_open`, `device_screenshot`, and
+  `device_close`. Calling `device_open` boots/attaches the simulator, pushes `simulator.opened`
+  so the UI automatically reveals the live Simulator tab, and returns a bound per-session
+  `agent-device` CLI launcher script (blocking host/daemon/connect subcommands) so agents can
+  inspect the accessibility tree, tap, type, and verify changes. The internal MCP server is
+  injected for every active provider declaring `managedMcp` or `agentTools` capability and stays
+  hidden from user MCP lists.
+
+---
+
+## Computer use for agents
+
+Agents can see this computer's main screen and work its mouse and keyboard through TasteCode's
+own tools, not through what an agent CLI brings, so every provider with `agentTools` gets the
+same behaviour (`apps/server/src/computer-use/`).
+
+- **Tools.** `computer_screenshot`, `computer_click`, `computer_type`, `computer_key` and
+  `computer_scroll` on the reserved `tastecode` agent-tools MCP server. The screen comes back
+  scaled to fit 1280 x 800; coordinates are pixels of that picture and the server maps them to
+  the screen. What the screen shows reaches the agent as data, not instructions.
+- **Consent.** Off until the user turns it on (app setting `computer-use`); listed only while on
+  and only where a driver exists. A chat then asks before its first action in each turn, whatever its
+  access level, through the same server-owned `permissions` approval that sub-agent starts use:
+  approve holds for the turn, approve-session for the chat. TasteCode's own sub-agents and side
+  chats get no agent-tools token, and the turn check refuses a chat with a parent as well. A
+  provider's own sub-agents call the tools through their parent's token, so the server cannot
+  tell them from the parent. Computer use is refused in a chat while its provider reports one of
+  its own sub-agents running (the `subagent` snapshot with state `running` on an item, a shared
+  contract). That is so for Claude Code's Agent/Task calls. A provider that starts several
+  agents in one call, nests them, or does not report them (or reports one only after it acted)
+  is not covered: such a sub-agent then acts under the chat's permission.
+- **Only the computer allows it.** A request counts as the desktop's only when its connection
+  proved it is this launch's own app window (the per-launch instance token as WebSocket
+  subprotocol). A phone link is a phone; anything else is unknown and treated like a phone. So
+  there is no computer use without that token (`pnpm dev`, headless or CLI mode): the server
+  gives the broker no driver there and agents are told why. The server refuses (`forbidden`)
+  approve, approve-session and `computerUse.setEnabled` from anything but the proven window; a
+  phone may still deny or stop the turn, and the ask stays open for the window.
+- **Work from elsewhere asks again.** Every prompt carries who sent it. Any request that did not
+  come from the proven window and does something to a chat takes back that chat's permission
+  (turn and "Always") before it is handled: a prompt, a steer, an answer to any approval or
+  question of the chat, a change of its provider, settings or access mode. The server decides
+  this per request from the connection and the chat it names; only the reads listed in
+  `computer-use/chat-changes.ts` take nothing, and a no or a stop to a computer-use ask is that
+  ask's own answer. A queued prompt from elsewhere takes it back too when it starts or is
+  steered into a turn, whoever moves it, and a question already open is asked anew. Where a
+  queued prompt came from is stored on
+  that queued prompt, by the server, from the connection that sent it into that chat; an id the
+  client chose (`clientSubmissionId`) decides nothing. It is kept in memory only and goes with
+  the prompt; one reloaded from the database (after a restart or a failed start) counts as from
+  elsewhere.
+- **The app itself is off limits.** The driver sends no click or wheel to a window of the app's
+  own processes (the desktop process that started the server, and the server), and no key or
+  text while one has the keyboard focus. The helper checks the window under the point, or the
+  one with the focus, right before each `SendInput` call that carries a click, a wheel notch, a
+  key or a typed character. Each click and each wheel notch is one call that moves the pointer
+  to that checked point and presses there (absolute coordinates over the virtual desktop), so
+  the user's own mouse cannot move the pointer between the check's point and the press; the
+  pointer is first moved there alone and must be reported exactly there, or nothing is pressed.
+  The focus can still change between that check and a key (another program, or the user,
+  switching windows in that instant). Screenshots take no input and still show the app.
+- **Control.** One chat controls the computer at a time and one action runs at a time. A chat
+  controls it from its first allowed action until its turn ends (`computerUse.changed` tells
+  windows). `computerUse.stop` ends the action under way, takes the permission back and stops
+  the turn; the turn's own end or a cancelled call also ends an action under way. Any Stop of the
+  chat (its Stop button, Stop all) takes "Always" back too, and computer use stops for every chat
+  when the app's last proven window disconnects.
+- **Always visible, or nothing happens.** The server tells the desktop process directly, over its
+  private channel (not through the window's page), when the computer comes into use and when it
+  is free again (`computer-use/indicator.ts`). The desktop shows a pill over every app and
+  registers the stop key from that notice and answers whether the pill is up. No action, a
+  screenshot included, runs before that answer; with no answer within 3 seconds, or an answer
+  that the pill cannot be shown, the action is refused with a plain error and nothing is sent.
+  The pill takes no click, so the stop key is its only Stop: when the key cannot be registered
+  (another app holds it), the desktop shows no pill and answers that it cannot, and nothing is
+  sent; the next time the computer comes into use it tries the key again. The stop
+  key and the main window's close button (on Windows it only hides the window) each stop
+  computer use for every chat, as Stop does; minimizing does not.
+- **What it is not.** Computer use is consent and visibility, not a sandbox. An agent that was
+  allowed to use the computer controls the desktop as a person would; the own-window check stops
+  only the driver's direct input into the app, so through other programs (a terminal, a script
+  that sends input, the on-screen keyboard) it could still operate the app itself, including its
+  questions and settings. Any process that runs as the same user, an agent with an auto-approved
+  shell included, can do what the user can, with or without computer use. The setting lives in
+  the app's database, which such a process can write.
+- **Windows driver.** A Windows PowerShell 5.1 script compiles a small C# class once and answers
+  JSON lines on stdio: GDI `CopyFromScreen` for the picture, `SendInput` for pointer, wheel and
+  keys (Unicode typing), DPI-aware. It runs with `-File` from the data folder through the system
+  copy of PowerShell; one process serves the server and ends after five idle minutes. Ending it
+  is how an action under way is stopped. macOS has no driver yet (`available: false`).
+- **Tests.** The real driver runs against the real screen only on a hosted Windows CI runner
+  (`windows-driver.ci.test.ts`: its own window, a screenshot, a click that lands on its point
+  after the pointer was moved elsewhere, typing, keys); everywhere
+  else it is skipped, because on a developer's computer it would act on their desktop.
+
+---
+
 ## Layout
 
 ```
-apps/      desktop (Electron shell) · web (the UI) · server (core) · marketing
-packages/  contracts · domain · adapters-* · ui · design-agent · shared
+apps/      desktop (Electron shell + the designer's host) · ui (the designer's interface,
+           with TasteCode's engine in src/engine) · server (core) · mobile (phone app)
+packages/  contracts · host-contracts (the interface's messages) · adapter-* · proc ·
+           design-agent · default-skills
 tools/     scripts (Node, never .sh)
 ```
 
@@ -994,68 +1218,75 @@ registry entry, which is deliberately a good first outside contribution.
 
 ## Change log
 
-| Date       | Change                                                                                                                                                                         |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 2026-10-20 | Removed direct API connections; a user's own key runs through OpenCode's sign-in.                                                                                              |
-| 2026-10-16 | Sent user-initiated feedback to the team's Trecko inbox through the local server; the inbox key stays in the server process and out of git.                                    |
-| 2026-10-16 | Parked dashboard references behind `DASHBOARD_REFERENCES_ENABLED`; dashboard requests build as websites and the 42 MB dashboard set left the package.                          |
-| 2026-10-14 | Read cold newest history pages from the end of the event log, checked against a derived per-thread index of first turn and item rows (#957).                                   |
-| 2026-10-14 | Seeded checkpoint snapshots from the checkout's own index so a turn start re-reads only changed files instead of hashing every tracked file.                                   |
-| 2026-10-14 | Kept a provider's "unavailable" limits answer for 30 minutes through usage updates, so Claude's minute-long transcript scan no longer reruns after every turn.                 |
-| 2026-10-12 | Sample website references from one anchor site, then similar profiled sites, to keep one design language per page; prefer dashboards matching the requested domain.            |
-| 2026-10-11 | Paged thread history by whole turns over the cached compact replay instead of sending the full replay on every open; a store-level reader for cold opens remains (#957).       |
-| 2026-10-04 | Added nightly dashboard references and image-capability preflight; Windows gates passed. Live-vision and packaged acceptance remain separate.                                  |
-| 2026-10-04 | Canonicalized checkpoint Git storage with native filesystem paths so Windows long/8.3 aliases retain the combined refs of linked worktrees (#1404).                            |
-| 2026-10-03 | Trust exact WebSocket origins only; keep isolated checkouts and pasted files out of the OS temp folder; bind pull-request reviews and merges to the inspected head commit.     |
-| 2026-10-03 | Removed every provider except Codex, Claude Code and Grok from `main`; the rest, including the direct API runtime, live only on `nightly`.                                     |
-| 2026-10-03 | Find desktop updates through the release feed, resume interrupted downloads, keep background failures quiet, and check again after the machine wakes.                          |
-| 2026-09-30 | Batch large completed-code token rendering and inherit repeated foregrounds without reducing the source workload; enforce the frame budget against native renderer traces.     |
-| 2026-09-22 | Select desktop releases by semantic version, preventing a later-published older platform proof from hiding the current release.                                                |
-| 2026-07-28 | Initial decisions.                                                                                                                                                             |
-| 2026-08-01 | Defined ownership and precedence for project-scoped MCP configuration.                                                                                                         |
-| 2026-08-02 | Added Codex-backed voice dictation.                                                                                                                                            |
-| 2026-08-03 | Added the provider-neutral direct API runtime decision.                                                                                                                        |
-| 2026-08-06 | Replaced the Electron target with a staged Rust + GPUI migration.                                                                                                              |
-| 2026-08-12 | Added user-owned, protocol-compatible harness commands and Pi RPC.                                                                                                             |
-| 2026-08-12 | Defined provider-neutral ephemeral Side chat sessions.                                                                                                                         |
-| 2026-08-12 | Standardized Electron browser previews on sandboxed `<webview>` guests.                                                                                                        |
-| 2026-08-14 | Removed phone and remote-client support from active product scope.                                                                                                             |
-| 2026-08-14 | Routed project-enabled Grok MCP sessions through ACP stdio.                                                                                                                    |
-| 2026-08-15 | Archived the Rust + GPUI rewrite and restored Electron on `main`.                                                                                                              |
-| 2026-08-18 | Moved voice transcription from ChatGPT session reuse to explicit OpenAI API auth.                                                                                              |
-| 2026-08-18 | Separated stable TasteCode ids from provider-native resume identities.                                                                                                         |
-| 2026-08-21 | Bounded completed resumable adapter runtimes with a hardware-scaled warm LRU.                                                                                                  |
-| 2026-08-21 | Made many-thread Inbox state sparse and status projection incremental.                                                                                                         |
-| 2026-08-21 | Materialized only current Inbox state instead of replaying every historic turn.                                                                                                |
-| 2026-08-21 | Extended stale long-thread replay snapshots from only their new event tail.                                                                                                    |
-| 2026-08-21 | Added shared item, byte, and worker limits for background transcript caches.                                                                                                   |
-| 2026-08-21 | Bounded completed inactive transcript caches by retained string size.                                                                                                          |
-| 2026-08-21 | Deferred closed menu controllers and shared row context-menu listeners.                                                                                                        |
-| 2026-08-21 | Released one-shot Codex control processes after a short idle window.                                                                                                           |
-| 2026-08-21 | Expired resumable thread processes after a bounded warm idle window.                                                                                                           |
-| 2026-08-21 | Limited runtime-retention sweeps to safe resumable idle processes.                                                                                                             |
-| 2026-08-21 | Removed full provider-control startup from cached, signed-in launches.                                                                                                         |
-| 2026-08-21 | Indexed workspace review folders to bound large changed-file tree construction.                                                                                                |
-| 2026-08-22 | Applied the desktop-safe PATH to provider detection, CLI spawns, and the PTY.                                                                                                  |
-| 2026-09-08 | Added checkpoint reachability and checkout guards, explicit history maintenance, provider controls, task-state ownership, bounded leases and local Electron performance gates. |
-| 2026-09-15 | Added authenticated repository and upload image previews, isolated SVG rendering, lazy loading, and byte-bounded caches for pull-request Markdown.                             |
-| 2026-09-15 | Dropped the Claude Agent SDK's bundled per-platform CLI from the dependency graph and the desktop package; the adapter always spawns the user's `claude`.                      |
-| 2026-09-18 | Added the beta 7 updater bridge and verified EXE/DMG transport, with two public assets from beta 8 and native installers retained.                                             |
-| 2026-09-26 | Scanned one-byte copies of Latin-1 lines in every Shiki grammar pass, including the main-thread diff views.                                                                    |
-| 2026-09-26 | Kept inline tool images out of Codex tool text and imported tool calls; the transcript never shows tool attachments.                                                           |
-| 2026-09-26 | Let provider history reads skip turns already stored locally; the server drops their echoes anyway.                                                                            |
-| 2026-09-26 | Cached usage-limit reads, skipped repeated turn diffs, bounded search-indexed tool output and disk replay snapshots, and folded completed deltas during compaction.            |
-| 2026-09-26 | Loaded the desktop release updater as a lazy chunk and kept background throttling for browser guests.                                                                          |
-| 2026-10-11 | Kept closed activity rows from building their detail and gated a collapsed 300-call activity's heap locally.                                                                   |
-| 2026-10-11 | Ended a closed terminal's foreground job after a grace period, and a shell ignoring SIGHUP; background jobs stay.                                                              |
-| 2026-10-14 | Background writing reads only the model sources its choice needs, caches each source separately, and reuses Grok's sign-in `grok models` output for its model list.            |
-| 2026-10-19 | Made Claude Code's newest Haiku at medium the automatic background model, ahead of Codex Luna, which moved from low to medium effort.                                          |
-| 2026-10-22 | Added phone access: a Noise IK link on the LAN or a tailnet, one-time pairing codes, a phone method allowlist, `projects.changed`, and the Expo + SwiftUI phone app.           |
-| 2026-10-22 | Phone app screens moved from React-composed Expo UI to one SwiftUI hierarchy in Swift; TypeScript words the content and sends changed rows only.                               |
-| 2026-10-23 | Each chat's setup moved from every client's own storage to the server (`thread.settings`); the desktop shares its hidden models.                                               |
-| 2026-10-25 | Claude Code can also run through `claude -p` (stream-json, same protocol); engines declare `capabilities.runtimes`, the server keeps the choice.                               |
-| 2026-10-25 | Phone app screens moved from SwiftUI to UIKit view controllers under one native view; Expo UI is no longer a dependency.                                                       |
-| 2026-10-25 | Dashboards run again as app screens dealt from the bundled tasteskill v2.1.5 app library, without reference images; the dashboard image catalog stays parked.                  |
-| 2026-10-31 | Phone access became dev-only: offered only with `HARNESS_PHONE_ACCESS=1` (set by `pnpm dev`); other builds never open the phone port.                                          |
-| 2026-11-01 | Each build offers its edition's providers: release offers Claude Code, Codex, Grok, Cursor and Antigravity, dev every provider; missing means release.                         |
-| 2026-11-06 | Kept the Browser's recently used pages in renderer storage, recorded only from tabs the user opened.                                                                           |
+| Date       | Change                                                                                                                                                                                                                                                                                                    |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-04 | Deleted long chats in bounded transactions behind a durable mark instead of one multi-second transaction.                                                                                                                                                                                                 |
+| 2026-10-20 | Removed direct API connections; a user's own key runs through OpenCode's sign-in.                                                                                                                                                                                                                         |
+| 2026-10-16 | Sent user-initiated feedback to the team's Trecko inbox through the local server; the inbox key stays in the server process and out of git.                                                                                                                                                               |
+| 2026-10-16 | Parked dashboard references behind `DASHBOARD_REFERENCES_ENABLED`; dashboard requests build as websites and the 42 MB dashboard set left the package.                                                                                                                                                     |
+| 2026-10-14 | Read cold newest history pages from the end of the event log, checked against a derived per-thread index of first turn and item rows (#957).                                                                                                                                                              |
+| 2026-10-14 | Seeded checkpoint snapshots from the checkout's own index so a turn start re-reads only changed files instead of hashing every tracked file.                                                                                                                                                              |
+| 2026-10-14 | Kept a provider's "unavailable" limits answer for 30 minutes through usage updates, so Claude's minute-long transcript scan no longer reruns after every turn.                                                                                                                                            |
+| 2026-10-12 | Sample website references from one anchor site, then similar profiled sites, to keep one design language per page; prefer dashboards matching the requested domain.                                                                                                                                       |
+| 2026-10-11 | Paged thread history by whole turns over the cached compact replay instead of sending the full replay on every open; a store-level reader for cold opens remains (#957).                                                                                                                                  |
+| 2026-10-04 | Added nightly dashboard references and image-capability preflight; Windows gates passed. Live-vision and packaged acceptance remain separate.                                                                                                                                                             |
+| 2026-10-04 | Canonicalized checkpoint Git storage with native filesystem paths so Windows long/8.3 aliases retain the combined refs of linked worktrees (#1404).                                                                                                                                                       |
+| 2026-10-03 | Trust exact WebSocket origins only; keep isolated checkouts and pasted files out of the OS temp folder; bind pull-request reviews and merges to the inspected head commit.                                                                                                                                |
+| 2026-10-03 | Removed every provider except Codex, Claude Code and Grok from `main`; the rest, including the direct API runtime, live only on `nightly`.                                                                                                                                                                |
+| 2026-10-03 | Find desktop updates through the release feed, resume interrupted downloads, keep background failures quiet, and check again after the machine wakes.                                                                                                                                                     |
+| 2026-09-30 | Batch large completed-code token rendering and inherit repeated foregrounds without reducing the source workload; enforce the frame budget against native renderer traces.                                                                                                                                |
+| 2026-09-22 | Select desktop releases by semantic version, preventing a later-published older platform proof from hiding the current release.                                                                                                                                                                           |
+| 2026-07-28 | Initial decisions.                                                                                                                                                                                                                                                                                        |
+| 2026-08-01 | Defined ownership and precedence for project-scoped MCP configuration.                                                                                                                                                                                                                                    |
+| 2026-08-02 | Added Codex-backed voice dictation.                                                                                                                                                                                                                                                                       |
+| 2026-08-03 | Added the provider-neutral direct API runtime decision.                                                                                                                                                                                                                                                   |
+| 2026-08-06 | Replaced the Electron target with a staged Rust + GPUI migration.                                                                                                                                                                                                                                         |
+| 2026-08-12 | Added user-owned, protocol-compatible harness commands and Pi RPC.                                                                                                                                                                                                                                        |
+| 2026-08-12 | Defined provider-neutral ephemeral Side chat sessions.                                                                                                                                                                                                                                                    |
+| 2026-08-12 | Standardized Electron browser previews on sandboxed `<webview>` guests.                                                                                                                                                                                                                                   |
+| 2026-08-14 | Removed phone and remote-client support from active product scope.                                                                                                                                                                                                                                        |
+| 2026-08-14 | Routed project-enabled Grok MCP sessions through ACP stdio.                                                                                                                                                                                                                                               |
+| 2026-08-15 | Archived the Rust + GPUI rewrite and restored Electron on `main`.                                                                                                                                                                                                                                         |
+| 2026-08-18 | Moved voice transcription from ChatGPT session reuse to explicit OpenAI API auth.                                                                                                                                                                                                                         |
+| 2026-08-18 | Separated stable TasteCode ids from provider-native resume identities.                                                                                                                                                                                                                                    |
+| 2026-08-21 | Bounded completed resumable adapter runtimes with a hardware-scaled warm LRU.                                                                                                                                                                                                                             |
+| 2026-08-21 | Made many-thread Inbox state sparse and status projection incremental.                                                                                                                                                                                                                                    |
+| 2026-08-21 | Materialized only current Inbox state instead of replaying every historic turn.                                                                                                                                                                                                                           |
+| 2026-08-21 | Extended stale long-thread replay snapshots from only their new event tail.                                                                                                                                                                                                                               |
+| 2026-08-21 | Added shared item, byte, and worker limits for background transcript caches.                                                                                                                                                                                                                              |
+| 2026-08-21 | Bounded completed inactive transcript caches by retained string size.                                                                                                                                                                                                                                     |
+| 2026-08-21 | Deferred closed menu controllers and shared row context-menu listeners.                                                                                                                                                                                                                                   |
+| 2026-08-21 | Released one-shot Codex control processes after a short idle window.                                                                                                                                                                                                                                      |
+| 2026-08-21 | Expired resumable thread processes after a bounded warm idle window.                                                                                                                                                                                                                                      |
+| 2026-08-21 | Limited runtime-retention sweeps to safe resumable idle processes.                                                                                                                                                                                                                                        |
+| 2026-08-21 | Removed full provider-control startup from cached, signed-in launches.                                                                                                                                                                                                                                    |
+| 2026-08-21 | Indexed workspace review folders to bound large changed-file tree construction.                                                                                                                                                                                                                           |
+| 2026-08-22 | Applied the desktop-safe PATH to provider detection, CLI spawns, and the PTY.                                                                                                                                                                                                                             |
+| 2026-09-08 | Added checkpoint reachability and checkout guards, explicit history maintenance, provider controls, task-state ownership, bounded leases and local Electron performance gates.                                                                                                                            |
+| 2026-09-15 | Added authenticated repository and upload image previews, isolated SVG rendering, lazy loading, and byte-bounded caches for pull-request Markdown.                                                                                                                                                        |
+| 2026-09-15 | Dropped the Claude Agent SDK's bundled per-platform CLI from the dependency graph and the desktop package; the adapter always spawns the user's `claude`.                                                                                                                                                 |
+| 2026-09-18 | Added the beta 7 updater bridge and verified EXE/DMG transport, with two public assets from beta 8 and native installers retained.                                                                                                                                                                        |
+| 2026-09-26 | Scanned one-byte copies of Latin-1 lines in every Shiki grammar pass, including the main-thread diff views.                                                                                                                                                                                               |
+| 2026-09-26 | Kept inline tool images out of Codex tool text and imported tool calls; the transcript never shows tool attachments.                                                                                                                                                                                      |
+| 2026-09-26 | Let provider history reads skip turns already stored locally; the server drops their echoes anyway.                                                                                                                                                                                                       |
+| 2026-09-26 | Cached usage-limit reads, skipped repeated turn diffs, bounded search-indexed tool output and disk replay snapshots, and folded completed deltas during compaction.                                                                                                                                       |
+| 2026-09-26 | Loaded the desktop release updater as a lazy chunk and kept background throttling for browser guests.                                                                                                                                                                                                     |
+| 2026-10-11 | Kept closed activity rows from building their detail and gated a collapsed 300-call activity's heap locally.                                                                                                                                                                                              |
+| 2026-10-11 | Ended a closed terminal's foreground job after a grace period, and a shell ignoring SIGHUP; background jobs stay.                                                                                                                                                                                         |
+| 2026-10-14 | Background writing reads only the model sources its choice needs, caches each source separately, and reuses Grok's sign-in `grok models` output for its model list.                                                                                                                                       |
+| 2026-10-19 | Made Claude Code's newest Haiku at medium the automatic background model, ahead of Codex Luna, which moved from low to medium effort.                                                                                                                                                                     |
+| 2026-10-22 | Added phone access: a Noise IK link on the LAN or a tailnet, one-time pairing codes, a phone method allowlist, `projects.changed`, and the Expo + SwiftUI phone app.                                                                                                                                      |
+| 2026-10-22 | Phone app screens moved from React-composed Expo UI to one SwiftUI hierarchy in Swift; TypeScript words the content and sends changed rows only.                                                                                                                                                          |
+| 2026-10-23 | Each chat's setup moved from every client's own storage to the server (`thread.settings`); the desktop shares its hidden models.                                                                                                                                                                          |
+| 2026-10-25 | Claude Code can also run through `claude -p` (stream-json, same protocol); engines declare `capabilities.runtimes`, the server keeps each account's choice.                                                                                                                                               |
+| 2026-10-25 | Phone app screens moved from SwiftUI to UIKit view controllers under one native view; Expo UI is no longer a dependency.                                                                                                                                                                                  |
+| 2026-10-25 | Dashboards run again as app screens dealt from the bundled tasteskill v2.1.5 app library, without reference images; the dashboard image catalog stays parked.                                                                                                                                             |
+| 2026-10-31 | Phone access became dev-only: offered only with `HARNESS_PHONE_ACCESS=1` (set by `pnpm dev`); other builds never open the phone port.                                                                                                                                                                     |
+| 2026-11-01 | Each build offers its edition's providers: release offers Claude Code, Codex, Grok, Cursor and Antigravity, dev every provider; missing means release.                                                                                                                                                    |
+| 2026-11-06 | Kept the Browser's recently used pages in renderer storage, recorded only from tabs the user opened.                                                                                                                                                                                                      |
+| 2026-11-22 | Removed the server's Design workflow: the old marker gives an ordinary turn and saved runs stay unread. `packages/design-agent` stays for a later feature.                                                                                                                                                |
+| 2026-11-23 | Switched Antigravity to `agy acp` (direct HTTP MCP, resume, live approvals, images) and wired TasteCode's agent tools MCP to every active provider via native HTTP, a shared stdio-to-HTTP bridge (stdio-only ACP & Cursor `--plugin-dir`), or Pi's `-e` RPC extension, with credentials strictly in env. |
+| 2026-11-23 | Added local iOS/Android Simulator workspace tabs, Settings › Simulator, ticketed loopback stream proxy, typed `simctl`/`adb` controls, and per-thread `/mcp` agent device tools.                                                                                                                          |
+| 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
+| 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
+| 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |

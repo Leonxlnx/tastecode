@@ -14,6 +14,9 @@ function fixture(
   status = 'preparing',
   serverSupervisor?: { stop: () => Promise<void> },
   runningAgents = 0,
+  mainWindow?: { isDestroyed: () => boolean; hide: () => void; isFullScreen?: () => boolean },
+  platform: NodeJS.Platform = 'win32',
+  luneriHost?: { running: boolean; stop: () => Promise<void> },
 ) {
   const events: Array<{ preventDefault: ReturnType<typeof vi.fn> }> = []
   const app = Object.assign(new EventEmitter(), {
@@ -33,10 +36,16 @@ function fixture(
     runningAgents,
     waitingForUpdateCleanup: false,
     waitingForServerShutdown: false,
+    waitingForHostShutdown: false,
     serverSupervisor,
+    luneriHost,
     appIsQuitting: false,
     previewCaptures: { cancelAll: vi.fn() },
+    browserPopups: { closeAll: vi.fn() },
     mainWindowStatePersistence: { saveAndStop: vi.fn() },
+    mainWindow,
+    console: { warn: vi.fn() },
+    process: { platform },
     Promise,
   }
   vm.runInNewContext(main.slice(start, end), context)
@@ -97,6 +106,28 @@ describe('quit during an app update', () => {
     },
   )
 
+  it('destroys every pop-up window first, on every quit request, before the server stops', async () => {
+    let finish!: () => void
+    const order: string[] = []
+    const stop = vi.fn(() => {
+      order.push('server stop')
+      return new Promise<void>((resolve) => (finish = resolve))
+    })
+    const mainWindow = { isDestroyed: () => false, hide: vi.fn(() => order.push('hide')) }
+    const { app, browserPopups } = fixture(() => {}, 'idle', { stop }, 0, mainWindow)
+    browserPopups.closeAll.mockImplementation(() => order.push('pop-ups'))
+    app.quit()
+    await flush()
+    // A page in a pop-up can't hold up the quit after the window is hidden and the server stops.
+    expect(order).toEqual(['pop-ups', 'hide', 'server stop'])
+    // All of them: no app window is named.
+    expect(browserPopups.closeAll).toHaveBeenCalledWith()
+    finish()
+    await flush()
+    expect(app.quit).toHaveBeenCalledTimes(2)
+    expect(browserPopups.closeAll).toHaveBeenCalledTimes(2)
+  })
+
   it('allows an ordinary quit without starting update cleanup', () => {
     const { app, appUpdater, events } = fixture(() => {}, 'idle')
     app.quit()
@@ -124,8 +155,129 @@ describe('quit during an app update', () => {
     expect(events).toHaveLength(3)
     expect(events[2]!.preventDefault).not.toHaveBeenCalled()
     expect(context.waitingForServerShutdown).toBe(false)
-    expect(mainWindowStatePersistence.saveAndStop).toHaveBeenCalledOnce()
+    // Saved before the server stopped; the final quit's call is a no-op in the real persistence.
+    expect(mainWindowStatePersistence.saveAndStop).toHaveBeenCalledTimes(2)
   })
+
+  it('hides the window, after saving its state, before the server stops', async () => {
+    const calls: string[] = []
+    const stop = vi.fn(() => {
+      calls.push('server')
+      return new Promise<void>(() => {})
+    })
+    const window = {
+      isDestroyed: () => false,
+      hide: vi.fn(() => {
+        calls.push('hide')
+      }),
+    }
+    const { app, events, mainWindowStatePersistence } = fixture(
+      () => {},
+      'idle',
+      { stop },
+      0,
+      window,
+    )
+    mainWindowStatePersistence.saveAndStop.mockImplementation(() => {
+      calls.push('save')
+    })
+    app.quit()
+    // At once, not after the server: a stop that never settles still leaves no window up.
+    expect(calls).toEqual(['save', 'hide'])
+    await flush()
+    expect(calls).toEqual(['save', 'hide', 'server'])
+    expect(events).toHaveLength(1)
+    app.quit()
+    expect(window.hide).toHaveBeenCalledOnce()
+  })
+
+  it('quits without a window to hide', async () => {
+    const stop = vi.fn(async () => {})
+    const destroyed = { isDestroyed: () => true, hide: vi.fn() }
+    const closed = fixture(() => {}, 'idle', { stop }, 0, destroyed)
+    expect(() => closed.app.quit()).not.toThrow()
+    expect(destroyed.hide).not.toHaveBeenCalled()
+    await flush()
+    expect(closed.events).toHaveLength(2)
+
+    const none = fixture(() => {}, 'idle', { stop: vi.fn(async () => {}) })
+    expect(() => none.app.quit()).not.toThrow()
+    await flush()
+    expect(none.events).toHaveLength(2)
+  })
+
+  it.each([
+    ['darwin', true, false],
+    ['darwin', false, true],
+    ['win32', true, true],
+  ] as const)(
+    'on %s with full screen %s hides the window: %s',
+    async (platform, fullScreen, hidden) => {
+      const calls: string[] = []
+      const stop = vi.fn(async () => {
+        calls.push('server')
+      })
+      const window = {
+        isDestroyed: () => false,
+        isFullScreen: () => fullScreen,
+        hide: vi.fn(() => {
+          calls.push('hide')
+        }),
+      }
+      const { app, events, mainWindowStatePersistence } = fixture(
+        () => {},
+        'idle',
+        { stop },
+        0,
+        window,
+        platform,
+      )
+      // The final quit's call is a no-op in the real persistence.
+      mainWindowStatePersistence.saveAndStop.mockImplementationOnce(() => {
+        calls.push('save')
+      })
+      app.quit()
+      await flush()
+      // A native full-screen window on macOS stays up while the server stops, as before.
+      expect(calls).toEqual(hidden ? ['save', 'hide', 'server'] : ['save', 'server'])
+      expect(events).toHaveLength(2)
+      expect(events[1]!.preventDefault).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['save', 'hide'])(
+    'still stops the server and quits when the %s fails',
+    async (failing) => {
+      const stop = vi.fn(async () => {})
+      const window = {
+        isDestroyed: () => false,
+        hide: vi.fn(() => {
+          if (failing === 'hide') throw new Error('hide failed')
+        }),
+      }
+      const { app, events, context, mainWindowStatePersistence } = fixture(
+        () => {},
+        'idle',
+        { stop },
+        0,
+        window,
+      )
+      if (failing === 'save') {
+        mainWindowStatePersistence.saveAndStop.mockImplementation(() => {
+          throw new Error('save failed')
+        })
+      }
+      expect(() => app.quit()).not.toThrow()
+      expect(context.console.warn).toHaveBeenCalledOnce()
+      await flush()
+      expect(stop).toHaveBeenCalledOnce()
+      expect(events).toHaveLength(2)
+      expect(events[1]!.preventDefault).not.toHaveBeenCalled()
+      expect(context.waitingForServerShutdown).toBe(false)
+      // A save that keeps failing is tried once more by the final quit, which still goes through.
+      expect(context.console.warn).toHaveBeenCalledTimes(failing === 'save' ? 2 : 1)
+    },
+  )
 
   it('tells the updater whether agents ran before the server stops them', async () => {
     const calls: string[] = []
@@ -148,22 +300,139 @@ describe('quit during an app update', () => {
     expect(idle.appUpdater.prepareForQuit).toHaveBeenCalledWith(false)
   })
 
-  it('detaches an update before waiting for server shutdown', async () => {
+  it('detaches an update before hiding the window and waiting for server shutdown', async () => {
     const calls: string[] = []
     const stop = vi.fn(async () => {
       calls.push('server')
     })
+    const window = {
+      isDestroyed: () => false,
+      hide: () => {
+        calls.push('hide')
+      },
+    }
     const { app, events } = fixture(
       async () => {
         calls.push('update')
       },
       'preparing',
       { stop },
+      0,
+      window,
     )
     app.quit()
     await flush()
-    expect(calls).toEqual(['update', 'server'])
+    expect(calls).toEqual(['update', 'hide', 'server'])
     expect(events).toHaveLength(3)
     expect(events[2]!.preventDefault).not.toHaveBeenCalled()
+  })
+})
+
+describe('quit with the interface host running', () => {
+  it('waits for the host to end its terminals when no server is owned', async () => {
+    let finish!: () => void
+    const stopped = new Promise<void>((resolve) => (finish = resolve))
+    const host = { running: true, stop: vi.fn(() => stopped) }
+    const { app, events, context } = fixture(
+      () => {},
+      'idle',
+      undefined,
+      0,
+      undefined,
+      'win32',
+      host,
+    )
+    app.quit()
+    expect(events[0]!.preventDefault).toHaveBeenCalledOnce()
+    await flush()
+    expect(host.stop).toHaveBeenCalledOnce()
+    app.quit()
+    expect(events[1]!.preventDefault).toHaveBeenCalledOnce()
+    host.running = false
+    finish()
+    await flush()
+    await flush()
+    expect(context.waitingForHostShutdown).toBe(false)
+    expect(app.quit).toHaveBeenCalledTimes(3)
+    expect(events[2]!.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('stops the host together with the owned server', async () => {
+    const host = {
+      running: true,
+      stop: vi.fn(async () => {
+        host.running = false
+      }),
+    }
+    const server = { stop: vi.fn(async () => {}) }
+    const { app, events } = fixture(() => {}, 'idle', server, 0, undefined, 'win32', host)
+    app.quit()
+    expect(server.stop).not.toHaveBeenCalled()
+    await flush()
+    expect(server.stop).toHaveBeenCalledOnce()
+    expect(host.stop).toHaveBeenCalledOnce()
+    await flush()
+    expect(events.at(-1)!.preventDefault).not.toHaveBeenCalled()
+  })
+})
+
+describe('while the app quits', () => {
+  it('does not bring the hidden window back', () => {
+    const source = main.slice(
+      main.indexOf('function showMainWindow(): void {'),
+      main.indexOf('\nfunction createBackgroundTray'),
+    )
+    const window = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      restore: vi.fn(),
+      show: vi.fn(),
+      focus: vi.fn(),
+    }
+    const context = {
+      appIsQuitting: true,
+      mainWindow: window as typeof window | undefined,
+      createWindow: vi.fn(),
+      restoreMainWindowPresence: vi.fn(),
+      process,
+      app: {},
+    }
+    // Drop the one return type annotation so the slice runs as JavaScript.
+    vm.runInNewContext(`${source.replace('(): void', '()')}\nshowMainWindow()`, context)
+    expect(window.show).not.toHaveBeenCalled()
+    expect(context.createWindow).not.toHaveBeenCalled()
+
+    context.appIsQuitting = false
+    vm.runInNewContext('showMainWindow()', context)
+    expect(window.show).toHaveBeenCalledOnce()
+    context.mainWindow = undefined
+    vm.runInNewContext('showMainWindow()', context)
+    expect(context.createWindow).toHaveBeenCalledOnce()
+  })
+
+  it('announces none of the chats the quit stops', () => {
+    const start = main.indexOf("ipcMain.on('harness:chatAttention'")
+    const source = main.slice(
+      start,
+      main.indexOf("\nipcMain.on('harness:suspendMenuShortcuts'", start),
+    )
+    let handler!: (event: { sender: unknown }, report: unknown) => void
+    const page = { send: vi.fn() }
+    const context = {
+      ipcMain: { on: (_channel: string, listener: typeof handler) => (handler = listener) },
+      isOwnRenderer: () => true,
+      mainWindow: { webContents: page },
+      chatNotifier: { report: vi.fn() },
+      chatToOpen: undefined,
+      appIsQuitting: false,
+    }
+    // Drop the handler's one type annotation so the slice runs as JavaScript.
+    vm.runInNewContext(source.replace('report: unknown', 'report'), context)
+    const report = { mode: 'needs-you-or-finished', chats: [] }
+    handler({ sender: page }, report)
+    expect(context.chatNotifier.report).toHaveBeenCalledExactlyOnceWith(report)
+    context.appIsQuitting = true
+    handler({ sender: page }, report)
+    expect(context.chatNotifier.report).toHaveBeenCalledOnce()
   })
 })

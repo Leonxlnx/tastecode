@@ -18,6 +18,8 @@ export type StateIndex = {
   byId: Map<string, IndexedSession | null>
   /** Usable entries by their resolved rollout path. */
   byFile: Map<string, IndexedSession>
+  /** The same entries by `rolloutKey`, which finds a rollout listed in another case on Windows. */
+  byKey: Map<string, IndexedSession>
   rows: number
   /** Archiving moves a rollout without touching updated_at_ms. */
   archived: string
@@ -105,6 +107,7 @@ export async function readStateIndex(
         sources: columns.has('source'),
         byId: new Map(),
         byFile: new Map(),
+        byKey: new Map(),
         rows,
         archived,
         readAt: now,
@@ -171,12 +174,15 @@ function merge(index: StateIndex, rows: Row[], count: number): Set<string> {
     const beforeFile = before?.session.locator && path.resolve(before.session.locator)
     if (beforeFile && index.byFile.get(beforeFile) === before) {
       index.byFile.delete(beforeFile)
+      const beforeKey = rolloutKey(beforeFile)
+      if (index.byKey.get(beforeKey) === before) index.byKey.delete(beforeKey)
       changedFiles.add(beforeFile)
     }
     index.byId.set(row.id, after)
     if (after) {
       const file = path.resolve(after.session.locator!)
       index.byFile.set(file, after)
+      index.byKey.set(rolloutKey(file), after)
       changedFiles.add(file)
     }
   }
@@ -193,6 +199,8 @@ function compare(previous: StateIndex | undefined, next: StateIndex): Set<string
       next.byId.set(id, before)
       const file = path.resolve(after.session.locator!)
       if (next.byFile.get(file) === after) next.byFile.set(file, before)
+      const key = rolloutKey(file)
+      if (next.byKey.get(key) === after) next.byKey.set(key, before)
     }
   const changedFiles = new Set<string>()
   for (const file of new Set([...(previous?.byFile.keys() ?? []), ...next.byFile.keys()]))
@@ -217,9 +225,28 @@ function entry(row: Row, sources: boolean): IndexedSession | null {
       createdAt: Number(row.created),
       updatedAt: Number(row.updated),
       revision: String(row.updated),
-      locator: row.rollout_path,
+      locator: withoutExtendedPrefix(row.rollout_path),
     },
   }
+}
+
+/**
+ * How the index and the rollouts found on disk name one rollout file. Windows compares
+ * paths without case, and Codex can record a drive or folder in another case than the
+ * one the files are listed under (`e:\\…` for `E:\\…`); the indexed title would be lost.
+ */
+export function rolloutKey(file: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? path.win32.resolve(file).toLowerCase() : path.resolve(file)
+}
+
+/**
+ * A Windows rollout path in its plain form. Threads started through Codex's app server can
+ * record the extended-length form (`\\?\E:\…`, `\\?\UNC\server\…`); `path.resolve` keeps
+ * that prefix, so the row matched no listed rollout and its title and name went unused.
+ */
+function withoutExtendedPrefix(file: string): string {
+  if (file.startsWith('\\\\?\\UNC\\')) return `\\\\${file.slice(8)}`
+  return file.startsWith('\\\\?\\') ? file.slice(4) : file
 }
 
 function sameEntry(a: IndexedSession | null, b: IndexedSession | null): boolean {

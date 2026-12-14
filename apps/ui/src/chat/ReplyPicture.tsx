@@ -1,0 +1,115 @@
+/**
+ * A picture an agent shows in its reply: a Markdown image on a line of its own
+ * (`![The header](C:\shots\header.png)`), as agents show the screenshots they take. A picture
+ * on this computer comes through TasteCode's server (`chat.image`, which hands out only a
+ * picture the chat's replies show), read once it comes into view; drawn in the reply at up to
+ * 320px high and pressed to open large (Lightbox.tsx). A picture on the web isn't fetched
+ * (the page's CSP lets in none): its line stays the words it was.
+ *
+ * Which chat a reply is in comes from `PictureChat`, which the chat view provides.
+ */
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { host } from '../host'
+import { whenSeen } from './highlight'
+import { Lightbox, pictureNow, pictureOf } from './Lightbox'
+import '../styles/features/code.css'
+
+/** The chat what's drawn is in, for reading its pictures. */
+export const PictureChat = createContext<string | undefined>(undefined)
+
+const IMAGE_LINE = /^!\[([^\]\n]*)\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)$/
+
+/** A Markdown image source as a path on the computer the chat runs on: `/tmp/a.png`,
+    `C:\Shots\a.png`, a `file:` URL; nothing for a web address. */
+export function localPath(source: string): string | undefined {
+  if (/^file:/i.test(source)) {
+    try {
+      const url = new URL(source)
+      if (url.host && url.host !== 'localhost') return undefined
+      const file = decodeURIComponent(url.pathname)
+      return /^\/[a-z]:\//i.test(file) ? file.slice(1) : file
+    } catch {
+      return undefined
+    }
+  }
+  let decoded = source
+  try {
+    decoded = decodeURIComponent(source)
+  } catch {
+    // A stray % in a real file name: the path as written.
+  }
+  if (decoded.startsWith('//')) return undefined
+  return decoded.startsWith('/') || /^[a-z]:[\\/]/i.test(decoded) ? decoded : undefined
+}
+
+/** The pictures a paragraph is made of, one per line, if that's all it is and they're on
+    this computer; otherwise nothing, and the paragraph is drawn as words. */
+export function picturesOf(text: string): { alt: string; path: string }[] | null {
+  if (!text.trimStart().startsWith('![')) return null
+  const lines = text.split('\n').map((line) => line.trim())
+  const found: { alt: string; path: string }[] = []
+  for (const line of lines) {
+    const match = IMAGE_LINE.exec(line)
+    const path = match && localPath(match[2]!)
+    if (!match || !path) return null
+    found.push({ alt: match[1]!, path })
+  }
+  return found.length ? found : null
+}
+
+const fileOf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || 'Picture'
+const nameOf = (alt: string, path: string) => alt.trim() || fileOf(path)
+
+function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: string }) {
+  const box = useRef<HTMLButtonElement>(null)
+  const [url, setUrl] = useState<string | null | undefined>(() => pictureNow(chat, path))
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    let alive = true
+    const stop = whenSeen(el, () => {
+      void pictureOf(chat, path).then((got) => {
+        if (alive) setUrl(got)
+      })
+    })
+    return () => {
+      alive = false
+      stop()
+    }
+  }, [chat, path])
+  const name = nameOf(alt, path)
+  return (
+    <>
+      <button
+        ref={box}
+        className="f-code-shot"
+        aria-label={name}
+        aria-haspopup="dialog"
+        disabled={!url}
+        data-state={url === undefined ? 'wait' : url ? undefined : 'failed'}
+        onClick={() => setOpen(true)}
+      >
+        {url ? <img src={url} alt={name} /> : <span>{name}</span>}
+      </button>
+      {open && url && (
+        <Lightbox file={fileOf(path)} name={name} src={url} onClose={() => setOpen(false)} />
+      )}
+    </>
+  )
+}
+
+/** A paragraph of pictures, drawn as pictures where the chat's server can read them;
+    otherwise the paragraph as words (`children`). */
+export function ReplyPictures({ text, children }: { text: string; children: ReactNode }) {
+  const chat = useContext(PictureChat)
+  const pictures = chat && host.engine ? picturesOf(text) : null
+  if (!chat || !pictures) return children
+  return (
+    <p className="f-code-shots">
+      {pictures.map((one, i) => (
+        <ReplyPicture key={i} chat={chat} alt={one.alt} path={one.path} />
+      ))}
+    </p>
+  )
+}

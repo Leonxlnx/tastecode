@@ -7,12 +7,14 @@ import { parseCodexHistory } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
 import { allowedFile, jsonLines, stateFiles } from './rollout-files.js'
 import { transcriptRecords } from './rollout-records.js'
+import { liveCodexSessions, type CodexLiveCache } from './live-sessions.js'
 import { readCodexSubagentTranscript } from './subagent-transcript.js'
 import {
   previewTitle,
   readStateIndex,
   type IndexedSession,
   type StateIndex,
+  rolloutKey,
 } from './state-index.js'
 
 type SavedFile = { file: string; archived: boolean; size: number; mtimeMs: number }
@@ -43,6 +45,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
   const results = new Map<string, { inputs: readonly unknown[]; session: ProviderHistorySession }>()
   let stats: { at: number; files: Map<string, SavedFile> } | undefined
   let listing: Promise<ProviderHistorySession[]> | undefined
+  const liveCache: CodexLiveCache = new Map()
 
   async function list(): Promise<ProviderHistorySession[]> {
     const databases = await stateFiles(home)
@@ -59,7 +62,9 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       changedFiles = read.changedFiles
       index = { ...indexFiles, state: read.index }
     }
-    const byFile = index.state?.byFile ?? new Map<string, IndexedSession>()
+    // By `rolloutKey`: Codex can record a rollout in another case than the one it is listed in.
+    const byKey = index.state?.byKey ?? new Map<string, IndexedSession>()
+    const changedKeys = new Set([...changedFiles].map((file) => rolloutKey(file)))
     const namesFile = await filesSignature(home, [SESSION_NAMES_FILE])
     if (sidecar?.signature !== namesFile.signature || sidecar.racy)
       sidecar = { ...namesFile, names: await sessionNames(home) }
@@ -69,9 +74,11 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       databases.length > 0 && stats && now - stats.at < INDEXED_STAT_REUSE_MS
         ? stats.files
         : undefined
-    const files = await savedFiles(home, (file) =>
-      reusable && byFile.has(file) && !changedFiles.has(file) ? reusable.get(file) : undefined,
-    )
+    const files = await savedFiles(home, (file) => {
+      if (!reusable) return undefined
+      const key = rolloutKey(file)
+      return byKey.has(key) && !changedKeys.has(key) ? reusable.get(file) : undefined
+    })
     if (!reusable) stats = { at: now, files: new Map() }
     for (const saved of files) stats!.files.set(saved.file, saved)
     const sessions = new Map<string, ProviderHistorySession>()
@@ -80,7 +87,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       await Promise.all(
         files.slice(offset, offset + 32).map(async (saved) => {
           const revision = `${saved.size}:${saved.mtimeMs}`
-          const indexed = byFile.get(saved.file)
+          const indexed = byKey.get(rolloutKey(saved.file))
           // Opening every rollout at startup read the first chunk of thousands of
           // transcripts. The index already carries everything the header would add.
           let header: ProviderHistorySession | null | undefined
@@ -129,12 +136,16 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     },
     // Each sub-agent runs in a Codex thread of its own, whose id its snapshot carries;
     // the parent's session is not needed to find its rollout.
+    live() {
+      return liveCodexSessions(home, known.values(), liveCache)
+    },
     readSubagentTranscript(_session, item) {
       const id = item.subagent?.transcriptId ?? item.subagent?.id
       return id ? readCodexSubagentTranscript(home, id) : Promise.resolve([])
     },
     dispose() {
       known.clear()
+      liveCache.clear()
       headers.clear()
       results.clear()
       index = undefined

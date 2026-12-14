@@ -4,12 +4,16 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
 import { startServer } from './server.js'
+import type { Store } from './store.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
+
+type ThreadRunFlag = Parameters<Store['markThreadThisRun']>[1]
 
 const state = vi.hoisted(() => ({
   servers: [] as WebSocketServer[],
@@ -20,8 +24,8 @@ const state = vi.hoisted(() => ({
   >(),
   historyPage: vi.fn(),
   historyEvents: [] as unknown[],
+  queuedTurns: [] as Array<{ id: string; text: string; attachments: string[]; createdAt: number }>,
   read: [] as string[],
-  reservedPreviewPorts: [] as Array<ReadonlySet<number> | undefined>,
   shutdown: [] as string[],
   historyClosed: Promise.resolve(),
   historySources: [] as string[][],
@@ -38,8 +42,14 @@ const state = vi.hoisted(() => ({
   recovered: 0,
   historyScans: new Map<string, Promise<void>>(),
   historyCopies: new Set<string>(),
+  /** Chats the history mock reports as running outside TasteCode. */
+  historyElsewhere: new Set<string>(),
+  turnRunning: true,
   idleCheckouts: [] as string[],
   handled: [] as string[],
+  /** What had been handled each time the store was asked to finish deletes. */
+  deletesFinished: [] as string[][],
+  finishDeletesError: undefined as Error | undefined,
   accountCalls: [] as unknown[][],
   accountList: [] as unknown[],
   usageHistory: undefined as { accountHomes?: () => unknown } | undefined,
@@ -53,9 +63,17 @@ const state = vi.hoisted(() => ({
   approvals: new Map<string, string>(),
   hiddenModels: [] as string[],
   providerRoster: null as string[] | null,
+  composerDefaults: null as Record<string, unknown> | null,
   phoneAccessState: undefined as string | undefined,
+  simulatorSettings: undefined as string | undefined,
   /** Threads with a prompt on its way, as the orchestrator was told. */
   submitting: [] as string[],
+  /** Who sent each prompt, as the server told the orchestrator. */
+  origins: [] as string[],
+  /** The real computer-use broker's answer rule, which the server feeds with who answered. */
+  computerUse: undefined as
+    | undefined
+    | { answer(threadId: string, approvalId: string, decision: never, client: never): boolean },
 }))
 const temporary: string[] = []
 
@@ -76,6 +94,8 @@ vi.mock('./credentials.js', () => ({
 vi.mock('@harness/proc/desktop-path', () => ({ applyDesktopPath: () => undefined }))
 vi.mock('./store.js', () => ({
   Store: class {
+    #runFlags = new Map<string, Partial<Record<ThreadRunFlag, true>>>()
+
     providerExecutablePaths() {
       return {}
     }
@@ -85,6 +105,12 @@ vi.mock('./store.js', () => ({
     }
     thread(id: string) {
       return state.threads.get(id)
+    }
+    markThreadThisRun(id: string, flag: ThreadRunFlag) {
+      if (this.thread(id)) this.#runFlags.set(id, { ...this.#runFlags.get(id), [flag]: true })
+    }
+    threadMarkedThisRun(id: string, flag: ThreadRunFlag) {
+      return this.#runFlags.get(id)?.[flag] === true
     }
     usageSummary() {
       const none = {
@@ -112,6 +138,12 @@ vi.mock('./store.js', () => ({
     }
     setProviderRoster(keys: string[]) {
       state.providerRoster = keys
+    }
+    composerDefaults() {
+      return state.composerDefaults
+    }
+    setComposerDefaults(defaults: Record<string, unknown>) {
+      state.composerDefaults = defaults
     }
     threadSettings(threadId: string) {
       const approval = state.approvals.get(threadId)
@@ -146,20 +178,58 @@ vi.mock('./store.js', () => ({
     setPhoneAccessState(value: string) {
       state.phoneAccessState = value
     }
+    simulatorSettings() {
+      return state.simulatorSettings
+    }
+    setSimulatorSettings(value: string) {
+      state.simulatorSettings = value
+    }
     renameThread(threadId: string) {
       state.renamed.push(threadId)
     }
-    deleteThread(threadId: string, options?: { keepSessionOut?: boolean }) {
-      state.handled.push(`store.deleteThread(${threadId}, ${JSON.stringify(options)})`)
+    beginThreadDelete(threadId: string, options?: { keepSessionOut?: boolean }) {
+      state.threads.delete(threadId)
+      this.#runFlags.delete(threadId)
+      state.handled.push(`store.beginThreadDelete(${threadId}, ${JSON.stringify(options)})`)
     }
-    close() {}
+    async finishThreadDeletes() {
+      state.deletesFinished.push([...state.handled])
+      if (state.finishDeletesError) throw state.finishDeletesError
+    }
+    close() {
+      this.#runFlags.clear()
+    }
   },
 }))
 vi.mock('./orchestrator.js', () => ({
   resolveWorkspacePath: (workspace: string) => workspace,
   Orchestrator: class {
-    constructor(_store: unknown, handlers: { reservedPreviewPorts?: ReadonlySet<number> }) {
-      state.reservedPreviewPorts.push(handlers.reservedPreviewPorts)
+    respondToApproval(threadId: string, approvalId: string, decision: string, client: string) {
+      state.handled.push(`respondToApproval(${threadId}, ${approvalId}, ${decision}, ${client})`)
+      state.computerUse?.answer(threadId, approvalId, decision as never, client as never)
+    }
+    withdrawComputerUse(threadId: string) {
+      state.handled.push(`withdrawComputerUse(${threadId})`)
+    }
+    async changeProvider(threadId: string) {
+      state.handled.push(`changeProvider(${threadId})`)
+    }
+    async steerQueuedTurn(threadId: string, queuedTurnId: string, origin: string) {
+      state.handled.push(`steerQueuedTurn(${threadId}, ${queuedTurnId}, ${origin})`)
+    }
+    respondToUserInput(threadId: string, requestId: string, _answers: unknown, origin: string) {
+      state.handled.push(`respondToUserInput(${threadId}, ${requestId}, ${origin})`)
+    }
+    setComputerUseEnabled(enabled: boolean) {
+      state.handled.push(`setComputerUseEnabled(${enabled})`)
+      return { available: true, enabled, controlling: [] }
+    }
+    computerUseStatus() {
+      return { available: true, enabled: false, controlling: [] }
+    }
+    stopComputerUse(threadId?: string) {
+      state.handled.push(`stopComputerUse(${threadId ?? ''})`)
+      return { available: true, enabled: false, controlling: [] }
     }
     async protectStoredCheckpoints() {}
     refreshLifecycle() {}
@@ -169,12 +239,17 @@ vi.mock('./orchestrator.js', () => ({
     async closeAllTerminals() {
       state.shutdown.push('terminals')
     }
+    // The server hands every closed socket to this, for its Temporary chat views.
+    disconnectSideChatViews() {}
     async disposeAll() {}
     historyPage(threadId: string, page: unknown) {
       return state.historyPage(threadId, page) as unknown
     }
     async history() {
       return state.historyEvents
+    }
+    queue() {
+      return { items: state.queuedTurns, canSteer: false }
     }
     async historyForResponse(_threadId: string, afterSeq: number) {
       state.historyReads.push(afterSeq)
@@ -195,7 +270,7 @@ vi.mock('./orchestrator.js', () => ({
       state.handled.push(`orchestrator.forgetDeletedThread(${threadId})`)
     }
     isTurnRunning() {
-      return true
+      return state.turnRunning
     }
     markThreadRead(threadId: string) {
       state.read.push(threadId)
@@ -203,7 +278,9 @@ vi.mock('./orchestrator.js', () => ({
     invalidateImportedHistory(threadId: string) {
       state.invalidated.push(threadId)
     }
-    async submitTurn() {
+    async submitTurn(...args: unknown[]) {
+      // The sixth argument says who sent it, for computer use.
+      state.origins.push(`submitTurn(${String(args[0])}, ${String(args[5])})`)
       return { queued: false, turnId: 'turn' }
     }
     trackSubmission<T>(threadId: string, submit: () => Promise<T>) {
@@ -286,6 +363,8 @@ vi.mock('./providers.js', () => ({
     state.prewarmed += 1
   },
   launchCommandFor: async (provider: string) => `${provider} login`,
+  // The launch scan's saved reads are covered in providers.test.ts.
+  keepScanIn: () => undefined,
 }))
 // The registry's own rules are covered in provider-accounts.test.ts; this is its wiring.
 vi.mock('./provider-accounts.js', () => ({
@@ -355,6 +434,10 @@ vi.mock('./runtime-loader.js', () => ({
   },
 }))
 vi.mock('./provider-history.js', () => ({
+  withOpenTurn: <T extends { event: { type: string; turnId?: string } }>(
+    events: T[],
+    turnId: string | undefined,
+  ) => events.filter(({ event }) => !(event.type === 'turn.completed' && event.turnId === turnId)),
   ProviderHistory: class {
     constructor(_store: unknown, sources: Array<{ provider: string }>) {
       if (state.failHistoryService) throw new Error('history service failed')
@@ -376,6 +459,16 @@ vi.mock('./provider-history.js', () => ({
     readSubagentTranscript(threadId: string, itemId: string) {
       return state.subagentTranscript(threadId, itemId)
     }
+    runningElsewhere(threadId: string) {
+      return state.historyElsewhere.has(threadId)
+    }
+    openTurn(threadId: string) {
+      return state.historyElsewhere.has(threadId) ? 'turn' : undefined
+    }
+    pollLive() {
+      return Promise.resolve([])
+    }
+    ranHere() {}
     async close() {
       state.shutdown.push('history')
       await state.historyClosed
@@ -384,6 +477,12 @@ vi.mock('./provider-history.js', () => ({
 }))
 vi.mock('@harness/adapter-codex', () => ({ createCodexHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-claude-code', () => ({ createClaudeHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-opencode/history', () => ({ createOpenCodeHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-cursor/history', () => ({ createCursorHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-pi/history', () => ({ createPiHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-antigravity/history', () => ({
+  createAntigravityHistorySource: () => ({}),
+}))
 vi.mock('@harness/adapter-grok', () => ({
   createGrokHistorySource: () => {
     if (state.failGrokHistory) throw new Error('grok history failed')
@@ -422,8 +521,8 @@ afterEach(async () => {
   state.threads.clear()
   state.historyPage.mockReset()
   state.historyEvents.length = 0
+  state.queuedTurns.length = 0
   state.read.length = 0
-  state.reservedPreviewPorts.length = 0
   state.shutdown.length = 0
   state.historyClosed = Promise.resolve()
   state.historySources.length = 0
@@ -436,12 +535,17 @@ afterEach(async () => {
   state.historyReads.length = 0
   state.historyRefresh = Promise.resolve()
   state.historyChanged.clear()
+  state.historyElsewhere.clear()
+  state.turnRunning = true
   state.prewarmed = 0
   state.recovered = 0
   state.historyScans.clear()
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
   state.handled.length = 0
+  state.origins.length = 0
+  state.deletesFinished.length = 0
+  state.finishDeletesError = undefined
   state.accountCalls.length = 0
   state.accountList = []
   state.usageHistory = undefined
@@ -452,7 +556,9 @@ afterEach(async () => {
   state.approvals.clear()
   state.hiddenModels = []
   state.providerRoster = null
+  state.composerDefaults = null
   state.phoneAccessState = undefined
+  state.simulatorSettings = undefined
   state.submitting.length = 0
   vi.unstubAllEnvs()
   await Promise.all(
@@ -503,7 +609,7 @@ describe('rejected websocket connections', () => {
   )
 
   it.each([
-    { origin: 'http://127.0.0.1:5183', accessToken: undefined },
+    { origin: 'http://127.0.0.1:5184', accessToken: undefined },
     { origin: 'https://remote.example', accessToken: 'test-only' },
     { origin: 'http://127.0.0.1:3000', accessToken: 'test-only' },
   ])(
@@ -542,7 +648,7 @@ describe('rejected websocket connections', () => {
       try {
         const [code, reason] = await once(other, 'close')
         expect(code).toBe(1008)
-        expect(String(reason)).toBe('Another TasteCode window')
+        expect(String(reason)).toBe(`Another ${PRODUCT_NAME} window`)
         expect(messages).toEqual([])
       } finally {
         other.terminate()
@@ -563,7 +669,7 @@ describe('rejected websocket connections', () => {
       allowed.terminate()
     }
     const rejected = new WebSocket(`ws://127.0.0.1:${port}`, {
-      origin: 'http://127.0.0.1:5183',
+      origin: 'http://127.0.0.1:5184',
     })
     try {
       const [code] = await once(rejected, 'close')
@@ -576,10 +682,10 @@ describe('rejected websocket connections', () => {
   it('keeps an unconfigured HTTP surface out of a file-only desktop server', async () => {
     vi.stubEnv('HARNESS_RENDERER_ORIGIN', 'file://')
     const { port } = await listen()
-    for (const origin of [undefined, 'file://', 'http://127.0.0.1:5183']) {
+    for (const origin of [undefined, 'file://', 'http://127.0.0.1:5184']) {
       const client = new WebSocket(`ws://127.0.0.1:${port}`, origin ? { origin } : {})
       try {
-        if (origin === 'http://127.0.0.1:5183') {
+        if (origin === 'http://127.0.0.1:5184') {
           const [code] = await once(client, 'close')
           expect(code).toBe(1008)
         } else {
@@ -590,17 +696,6 @@ describe('rejected websocket connections', () => {
         client.terminate()
       }
     }
-  })
-
-  it('keeps Design previews off the control port and the trusted renderer port', async () => {
-    vi.stubEnv('HARNESS_RENDERER_ORIGIN', 'http://127.0.0.1:6100')
-    await listen()
-    await running?.close()
-    vi.stubEnv('HARNESS_RENDERER_ORIGIN', 'file://')
-    await listen()
-
-    // `listen` asks for port 0, so that is the control port reserved here.
-    expect(state.reservedPreviewPorts).toEqual([new Set([0, 6100]), new Set([0])])
   })
 
   it('rejects a malformed authentication URL without throwing from the listener', async () => {
@@ -674,90 +769,6 @@ describe('rejected websocket connections', () => {
     } finally {
       healthy.terminate()
     }
-  })
-})
-
-describe('workspace search requests', () => {
-  async function fixture() {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'harness-workspace-search-rpc-'))
-    temporary.push(root)
-    const projectPath = path.join(root, 'project')
-    const worktreePath = path.join(root, 'isolated')
-    await mkdir(path.join(projectPath, 'nested'), { recursive: true })
-    await mkdir(path.join(worktreePath, 'nested'), { recursive: true })
-    await writeFile(path.join(projectPath, 'nested', 'project-match.txt'), 'project')
-    await writeFile(path.join(worktreePath, 'nested', 'isolated-match.txt'), 'isolated')
-    state.projects.push({ path: projectPath })
-    state.threads.set('isolated-thread', { projectPath, worktreePath })
-    return { projectPath, worktreePath }
-  }
-
-  async function search(port: number, params: unknown) {
-    const client = new WebSocket(`ws://127.0.0.1:${port}`)
-    try {
-      await once(client, 'message')
-      const reply = once(client, 'message')
-      client.send(JSON.stringify({ id: 'search', method: 'workspace.searchFiles', params }))
-      const [message] = await reply
-      return JSON.parse(String(message)) as unknown
-    } finally {
-      client.terminate()
-    }
-  }
-
-  it('searches unopened folders in a registered project', async () => {
-    const { projectPath } = await fixture()
-    const { port } = await listen()
-    expect(await search(port, { projectPath, query: ' MATCH ' })).toMatchObject({
-      id: 'search',
-      result: {
-        entries: [{ name: 'project-match.txt', path: 'nested/project-match.txt' }],
-        truncated: false,
-      },
-    })
-  })
-
-  it('uses the session checkout instead of the project root', async () => {
-    const { projectPath } = await fixture()
-    const { port } = await listen()
-    expect(
-      await search(port, { projectPath, threadId: 'isolated-thread', query: 'match' }),
-    ).toMatchObject({
-      result: {
-        entries: [{ name: 'isolated-match.txt', path: 'nested/isolated-match.txt' }],
-        truncated: false,
-      },
-    })
-  })
-
-  it('applies the listing registration and session ownership gates', async () => {
-    const { projectPath, worktreePath } = await fixture()
-    const { port } = await listen()
-    expect(await search(port, { projectPath: worktreePath, query: 'match' })).toMatchObject({
-      error: { message: 'project is not registered' },
-    })
-    expect(await search(port, { projectPath, threadId: 'missing', query: 'match' })).toMatchObject({
-      error: { message: 'thread is not in this project' },
-    })
-    state.threads.set('foreign-thread', { projectPath: worktreePath })
-    expect(
-      await search(port, { projectPath, threadId: 'foreign-thread', query: 'match' }),
-    ).toMatchObject({
-      error: { message: 'thread is not in this project' },
-    })
-  })
-
-  it.each([
-    { query: '  ' },
-    { query: 'x'.repeat(257) },
-    { query: 'match', limit: 0 },
-    { query: 'match', limit: 501 },
-  ])('validates the search contract before walking: %j', async (params) => {
-    const { projectPath } = await fixture()
-    const { port } = await listen()
-    expect(await search(port, { projectPath, ...params })).toMatchObject({
-      error: { message: 'invalid params for workspace.searchFiles' },
-    })
   })
 })
 
@@ -1186,6 +1197,23 @@ describe('git writes in a chat checkout', () => {
   // Every step spawns git, which takes a while on a busy Windows machine.
 }, 60_000)
 
+describe('the ready line', () => {
+  it('says the server listens only once its port is bound', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    try {
+      const ready = () =>
+        log.mock.calls.filter(([line]) => String(line).startsWith('[server] listening on '))
+      running = startServer({ port: 0 })
+      const listener = state.servers.at(-1)!
+      expect(ready()).toHaveLength(0)
+      await once(listener, 'listening')
+      expect(ready()).toHaveLength(1)
+    } finally {
+      log.mockRestore()
+    }
+  })
+})
+
 describe('server shutdown', () => {
   it('starts closing terminals before it waits on provider history', async () => {
     let finishHistory: () => void = () => {}
@@ -1249,6 +1277,26 @@ describe('attached images', () => {
       })
       const { port } = await listen()
       expect(await read(port, { threadId: 't', path: attached })).toMatchObject({
+        result: { mimeType: 'image/png', data: Buffer.from('png bytes').toString('base64') },
+      })
+      expect((await read(port, { threadId: 't', path: other })).error?.message).toContain(
+        'no such image',
+      )
+    } finally {
+      await rm(directory, { recursive: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('reads a picture a message still waiting in the chat’s queue attached', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'queued-'))
+    try {
+      const waiting = path.join(directory, 'paste.png')
+      const other = path.join(directory, 'other.png')
+      await writeFile(waiting, Buffer.from('png bytes'))
+      await writeFile(other, Buffer.from('secret'))
+      state.queuedTurns.push({ id: 'local:1', text: 'look', attachments: [waiting], createdAt: 1 })
+      const { port } = await listen()
+      expect(await read(port, { threadId: 't', path: waiting })).toMatchObject({
         result: { mimeType: 'image/png', data: Buffer.from('png bytes').toString('base64') },
       })
       expect((await read(port, { threadId: 't', path: other })).error?.message).toContain(
@@ -1338,6 +1386,39 @@ describe('paged history requests', () => {
     expect(state.read).toEqual(['t'])
   })
 
+  it('keeps a turn running outside TasteCode open, and refuses to send to it or stop it', async () => {
+    const id = 'external:claude-code:native'
+    state.turnRunning = false
+    state.historyElsewhere.add(id)
+    const end = { seq: 8, event: { type: 'turn.completed', turnId: 'turn', status: 'interrupted' } }
+    state.historyPage.mockResolvedValue({
+      events: [turn, end],
+      page: { olderCursor: null, snapshotSeq: 8 },
+    })
+    const { port } = await listen()
+    expect(await history(port, { threadId: id, page: { turnLimit: 10 } })).toMatchObject({
+      result: { events: [turn], running: false, runningElsewhere: true },
+    })
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    try {
+      await once(client, 'message')
+      const ask = async (method: string, params: unknown) => {
+        const reply = once(client, 'message')
+        client.send(JSON.stringify({ id: method, method, params }))
+        return JSON.parse(String((await reply)[0])) as { error?: { message: string } }
+      }
+      expect(
+        (await ask('thread.sendTurn', { threadId: id, text: 'more', attachments: [] })).error
+          ?.message,
+      ).toMatch(/running in .* right now/)
+      expect((await ask('thread.interrupt', { threadId: id })).error?.message).toMatch(
+        /Stop it there/,
+      )
+    } finally {
+      client.terminate()
+    }
+  })
+
   it('passes a reset through and leaves read state alone for older pages', async () => {
     state.historyPage.mockResolvedValue({
       events: [turn],
@@ -1380,6 +1461,7 @@ describe('unavailable provider history', () => {
   const sent = { id: 'request', result: { queued: false, turnId: 'turn' } }
 
   it('keeps every other chat working when one provider source cannot load', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.failGrokHistory = true
     state.historyPage.mockResolvedValue(opened.result)
     const { port } = await listen()
@@ -1397,11 +1479,14 @@ describe('unavailable provider history', () => {
     expect(
       await request(port, 'thread.sendTurn', { threadId: 'external:grok:s', text: 'hi' }),
     ).toMatchObject({ error: { message: 'grok history failed' } })
-    expect(state.historySources).toEqual([['codex', 'claude-code']])
+    expect(state.historySources).toEqual([
+      ['codex', 'claude-code', 'opencode', 'cursor', 'pi', 'antigravity'],
+    ])
     expect(state.historyLoads).toEqual(['local', 'local', 'external:codex:s'])
   })
 
   it('opens a local chat before the startup history scan finishes', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     let finishScan!: () => void
     state.historyRefresh = new Promise((resolve) => (finishScan = resolve))
     state.historyChanged.add('local')
@@ -1440,6 +1525,7 @@ describe('unavailable provider history', () => {
     }
   })
   it('fails only imported chats when the history service cannot start', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.failHistoryService = true
     state.historyPage.mockResolvedValue(opened.result)
     const { port } = await listen()
@@ -1465,6 +1551,7 @@ describe('chat history during the first provider scan', () => {
   const opened = { events: [], page: { olderCursor: null, snapshotSeq: 0 } }
 
   it('answers a native chat before the scan ends and imports it right after', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     let finishScan!: () => void
     state.historyRefresh = new Promise<void>((resolve) => {
       finishScan = resolve
@@ -1638,6 +1725,7 @@ describe('chat history during the first provider scan', () => {
   })
 
   it('imports before reading once the scan is done, as before', async () => {
+    state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.historyPage.mockResolvedValue(opened)
     const { port } = await listen()
     await askForProjects(port)
@@ -1909,11 +1997,50 @@ describe('chat deletes', () => {
       id: 'delete',
       result: {},
     })
-    expect(state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))).toEqual([
+    const calls = state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))
+    expect(calls).toEqual([
       'orchestrator.close(t)',
-      'store.deleteThread(t, {"keepSessionOut":true})',
+      'store.beginThreadDelete(t, {"keepSessionOut":true})',
       'orchestrator.forgetDeletedThread(t)',
     ])
+    // The reply comes after the store was asked to finish removing the chat's rows.
+    expect(
+      state.deletesFinished.some((handled) =>
+        handled.includes('orchestrator.forgetDeletedThread(t)'),
+      ),
+    ).toBe(true)
+  })
+
+  it('answers a delete as done once the chat is hidden, even when removing its rows fails', async () => {
+    // The chat is gone for every reader after the hide; the rows are under a durable
+    // mark and go at the next delete or start. Reporting a failure would ask for a
+    // retry on a chat the user no longer has.
+    state.threads.set('t', { projectPath: '/project', provider: 'claude-code' })
+    state.finishDeletesError = new Error('database or disk is full')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const messages: unknown[] = []
+    client.on('message', (message) => messages.push(JSON.parse(String(message))))
+    try {
+      await once(client, 'message')
+      client.send(
+        JSON.stringify({ id: 'delete', method: 'thread.delete', params: { threadId: 't' } }),
+      )
+      await vi.waitFor(() => expect(messages).toContainEqual({ id: 'delete', result: {} }))
+      await vi.waitFor(() =>
+        expect(messages).toContainEqual(
+          expect.objectContaining({ channel: 'projects.changed', data: {} }),
+        ),
+      )
+      expect(state.handled.filter((entry) => entry.startsWith('store.beginThreadDelete'))).toEqual([
+        'store.beginThreadDelete(t, {"keepSessionOut":true})',
+      ])
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining('database or disk is full'))
+    } finally {
+      client.terminate()
+      logged.mockRestore()
+    }
   })
 })
 
@@ -1978,8 +2105,28 @@ describe('feedback routes', () => {
 })
 
 describe('phone links', () => {
-  async function desktopClient(port: number) {
-    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+  beforeAll(async () => {
+    const { ComputerUseBroker } = await import('./computer-use/broker.js')
+    state.computerUse = new ComputerUseBroker(
+      {
+        turnOf: () => 'turn',
+        record: () => {},
+        interrupt: async () => {},
+        enabled: () => true,
+        setEnabled: () => {},
+        changed: () => {},
+      },
+      undefined,
+    )
+  })
+
+  /** A local client; with `windowToken`, the app's own window, which presents it. */
+  async function desktopClient(port: number, windowToken?: string) {
+    const client = windowToken
+      ? new WebSocket(`ws://127.0.0.1:${port}`, ['tastecode', `tastecode.${windowToken}`], {
+          origin: 'file://',
+        })
+      : new WebSocket(`ws://127.0.0.1:${port}`)
     const messages: Array<Record<string, unknown>> = []
     client.on('message', (message) => messages.push(JSON.parse(String(message))))
     await once(client, 'message')
@@ -2149,6 +2296,232 @@ describe('phone links', () => {
     }
   })
 
+  it('lets only the desktop allow computer use; a phone may say no, and its messages take back an allow', async () => {
+    vi.stubEnv('HARNESS_PHONE_PORT', '0')
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
+    const { port } = await listen(undefined, 'window-a')
+    const desktop = await desktopClient(port, 'window-a')
+    try {
+      desktop.client.send(JSON.stringify({ id: 'pair', method: 'phone.startPairing', params: {} }))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'pair')).toBeDefined(),
+      )
+      const reply = desktop.messages.find((message) => message['id'] === 'pair') as {
+        result: { status: { port: number }; pairing: { uri: string } }
+      }
+      const encoded = new URL(reply.result.pairing.uri).searchParams.get('p') ?? ''
+      const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString()) as {
+        key: string
+        secret: string
+      }
+      const phone = await phoneLink(reply.result.status.port, payload.key, {
+        v: 1,
+        name: 'iPhone',
+        pair: payload.secret,
+      })
+      await vi.waitFor(() => expect(phone.frames[0]).toMatchObject({ channel: 'server.welcome' }))
+
+      const answer = (id: string, approvalId: string, decision: string) => ({
+        id,
+        method: 'thread.respondToApproval',
+        params: { threadId: 't', approvalId, decision },
+      })
+      send(phone, answer('allow', 'computer-use-1', 'approve'))
+      send(phone, answer('always', 'computer-use-1', 'approve-session'))
+      send(phone, answer('deny', 'computer-use-1', 'deny'))
+      send(phone, answer('stop', 'computer-use-1', 'abort'))
+      send(phone, answer('agent', 'codex-approval-1', 'approve'))
+      send(phone, {
+        id: 'send',
+        method: 'thread.sendTurn',
+        params: { threadId: 't', text: 'go on' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(6))
+      const answers = Object.fromEntries(
+        phone.frames.filter((frame) => 'id' in frame).map((frame) => [frame['id'], frame]),
+      )
+      expect(answers['allow']).toMatchObject({
+        error: { code: 'forbidden', message: 'Computer use can only be allowed on the computer.' },
+      })
+      expect(answers['always']).toMatchObject({ error: { code: 'forbidden' } })
+      expect(answers['deny']).toMatchObject({ result: {} })
+      expect(answers['stop']).toMatchObject({ result: {} })
+      // The agent's own approvals stay the phone's to answer.
+      expect(answers['agent']).toMatchObject({ result: {} })
+      expect(answers['send']).toMatchObject({ result: {} })
+      expect(state.handled).toEqual(
+        expect.arrayContaining([
+          'respondToApproval(t, computer-use-1, approve, phone)',
+          'respondToApproval(t, computer-use-1, approve-session, phone)',
+          'withdrawComputerUse(t)',
+        ]),
+      )
+
+      desktop.client.send(JSON.stringify(answer('desk', 'computer-use-1', 'approve')))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'desk')).toMatchObject({
+          result: {},
+        }),
+      )
+      expect(state.handled).toContain('respondToApproval(t, computer-use-1, approve, desktop)')
+      // A phone's yes to the agent's own approval is the phone's doing: the chat's computer-use
+      // permission goes before the answer reaches the agent.
+      const before = (line: string) => state.handled[state.handled.indexOf(line) - 1]
+      expect(before('respondToApproval(t, codex-approval-1, approve, phone)')).toBe(
+        'withdrawComputerUse(t)',
+      )
+      // Its no or stop to the computer-use ask itself is that ask's answer and withdraws nothing.
+      expect(before('respondToApproval(t, computer-use-1, deny, phone)')).not.toBe(
+        'withdrawComputerUse(t)',
+      )
+      // Only what a phone sends takes an allow back: its answer to the agent, and its prompt.
+      expect(state.handled.filter((line) => line.startsWith('withdraw'))).toHaveLength(2)
+      expect(state.origins).toEqual(['submitTurn(t, phone)'])
+
+      // A phone's steer and answer reach the orchestrator as the phone's, which takes back
+      // computer use there; computer use's own methods are not the phone's at all.
+      send(phone, {
+        id: 'steer',
+        method: 'thread.steerQueuedTurn',
+        params: { threadId: 't', queuedTurnId: 'q1' },
+      })
+      send(phone, {
+        id: 'input',
+        method: 'thread.respondToUserInput',
+        params: { threadId: 't', requestId: 'r1', answers: { a: ['b'] } },
+      })
+      send(phone, { id: 'cu-status', method: 'computerUse.status', params: {} })
+      send(phone, { id: 'cu-on', method: 'computerUse.setEnabled', params: { enabled: true } })
+      send(phone, { id: 'cu-stop', method: 'computerUse.stop', params: {} })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(11))
+      const more = Object.fromEntries(
+        phone.frames.filter((frame) => 'id' in frame).map((frame) => [frame['id'], frame]),
+      )
+      expect(state.handled).toEqual(
+        expect.arrayContaining([
+          'steerQueuedTurn(t, q1, phone)',
+          'respondToUserInput(t, r1, phone)',
+        ]),
+      )
+      for (const id of ['cu-status', 'cu-on', 'cu-stop']) {
+        expect(more[id]).toMatchObject({ error: { code: 'forbidden' } })
+      }
+      expect(state.handled).not.toContain('setComputerUseEnabled(true)')
+      expect(before('steerQueuedTurn(t, q1, phone)')).toBe('withdrawComputerUse(t)')
+      expect(before('respondToUserInput(t, r1, phone)')).toBe('withdrawComputerUse(t)')
+
+      // A phone that changes the chat's provider, settings or access mode takes its "Always"
+      // back first; reading the chat takes nothing.
+      state.threads.set('t', { projectPath: '/p', provider: 'codex' })
+      const withdrawn = () => state.handled.filter((line) => line.startsWith('withdraw')).length
+      const earlier = withdrawn()
+      send(phone, { id: 'read', method: 'thread.settings', params: { threadId: 't' } })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(12))
+      expect(withdrawn()).toBe(earlier)
+      send(phone, {
+        id: 'provider',
+        method: 'thread.changeProvider',
+        params: { threadId: 't', provider: 'claude-code' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(13))
+      expect(before('changeProvider(t)')).toBe('withdrawComputerUse(t)')
+      send(phone, { id: 'settings', method: 'thread.setSettings', params: { threadId: 't' } })
+      send(phone, {
+        id: 'mode',
+        method: 'thread.setApproval',
+        params: { threadId: 't', approval: 'full' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(15))
+      expect(withdrawn()).toBe(earlier + 3)
+
+      // The proven window may turn it on.
+      desktop.client.send(
+        JSON.stringify({
+          id: 'desk-on',
+          method: 'computerUse.setEnabled',
+          params: { enabled: true },
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'desk-on')).toMatchObject({
+          result: { enabled: true },
+        }),
+      )
+      phone.socket.terminate()
+    } finally {
+      desktop.client.terminate()
+    }
+  })
+
+  it('counts a local client without the window token as not the desktop: no allow, no setting', async () => {
+    // As under `pnpm dev`, or a headless server: no window token exists.
+    const { port } = await listen()
+    const local = await desktopClient(port)
+    try {
+      const call = (id: string, method: string, params: Record<string, unknown>) =>
+        local.client.send(JSON.stringify({ id, method, params }))
+      call('allow', 'thread.respondToApproval', {
+        threadId: 't',
+        approvalId: 'computer-use-1',
+        decision: 'approve',
+      })
+      call('always', 'thread.respondToApproval', {
+        threadId: 't',
+        approvalId: 'computer-use-1',
+        decision: 'approve-session',
+      })
+      call('on', 'computerUse.setEnabled', { enabled: true })
+      call('send', 'thread.sendTurn', { threadId: 't', text: 'hi' })
+      await vi.waitFor(() =>
+        expect(local.messages.filter((message) => 'id' in message)).toHaveLength(4),
+      )
+      const replies = Object.fromEntries(
+        local.messages.filter((message) => 'id' in message).map((m) => [m['id'], m]),
+      )
+      for (const id of ['allow', 'always', 'on']) {
+        expect(replies[id]).toMatchObject({
+          error: {
+            code: 'forbidden',
+            message: 'Computer use can only be allowed on the computer.',
+          },
+        })
+      }
+      expect(state.handled).toEqual(
+        expect.arrayContaining([
+          'respondToApproval(t, computer-use-1, approve, unknown)',
+          'respondToApproval(t, computer-use-1, approve-session, unknown)',
+          'withdrawComputerUse(t)',
+        ]),
+      )
+      expect(state.handled).not.toContain('setComputerUseEnabled(true)')
+      expect(state.origins).toEqual(['submitTurn(t, unknown)'])
+    } finally {
+      local.client.terminate()
+    }
+    // Its socket closing stops nothing: it was never the window.
+    await vi.waitFor(() => expect(local.client.readyState).toBe(WebSocket.CLOSED))
+    expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([])
+  })
+
+  it('stops computer use when the last proven window disconnects', async () => {
+    const { port } = await listen(undefined, 'window-b')
+    const first = await desktopClient(port, 'window-b')
+    const second = await desktopClient(port, 'window-b')
+    first.client.close()
+    await once(first.client, 'close')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([])
+    second.client.terminate()
+    await vi.waitFor(() =>
+      expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([
+        'stopComputerUse()',
+      ]),
+    )
+    // The desktop process's own stop (its key, its main window closing) needs no window.
+    running!.stopComputerUse()
+    expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toHaveLength(2)
+  })
+
   it('keeps one setup per chat that the phone and the desktop both follow', async () => {
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
@@ -2278,6 +2651,45 @@ describe('phone links', () => {
       send(phone, { id: 'set-roster', method: 'providers.setRoster', params: { keys: [] } })
       await vi.waitFor(() =>
         expect(phone.frames.find((frame) => frame['id'] === 'set-roster')).toMatchObject({
+          error: { code: 'forbidden' },
+        }),
+      )
+
+      // So do the desktop's latest model and permission; the phone reads them, never sets them.
+      send(phone, { id: 'no-defaults', method: 'composer.defaults', params: {} })
+      await vi.waitFor(() =>
+        expect(phone.frames.find((frame) => frame['id'] === 'no-defaults')).toMatchObject({
+          result: { defaults: null },
+        }),
+      )
+      const shared = {
+        provider: 'claude-code',
+        model: 'claude-opus-5-5',
+        effort: 'xhigh',
+        approval: 'full',
+      }
+      desktop.client.send(
+        JSON.stringify({
+          id: 'defaults',
+          method: 'composer.setDefaults',
+          params: { defaults: shared },
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(phone.frames).toContainEqual(
+          expect.objectContaining({
+            channel: 'composer.defaults',
+            data: { defaults: shared },
+          }),
+        ),
+      )
+      send(phone, {
+        id: 'set-defaults',
+        method: 'composer.setDefaults',
+        params: { defaults: shared },
+      })
+      await vi.waitFor(() =>
+        expect(phone.frames.find((frame) => frame['id'] === 'set-defaults')).toMatchObject({
           error: { code: 'forbidden' },
         }),
       )

@@ -677,8 +677,8 @@ test('real ASAR resources retain every reference byte, license file, and the res
     )
     await writeFile(path.join(resources, name), `Current ${name}`)
   }
-  await mkdir(path.join(resources, 'web'))
-  await writeFile(path.join(resources, 'web', 'index.html'), '<html>Packaged renderer</html>')
+  await mkdir(path.join(resources, 'ui'))
+  await writeFile(path.join(resources, 'ui', 'index.html'), '<html>Packaged renderer</html>')
   const updater = {
     ...releaseConfig.publish,
     channel: releaseConfig.updaterChannel,

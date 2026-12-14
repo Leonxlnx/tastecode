@@ -71,6 +71,8 @@ type Entry = {
   probeStartedAt: number
   /** Invalidated during the probe, so its answer may predate the change. */
   dirty: boolean
+  /** TasteCode changed the servers itself: the held list is known to be wrong. */
+  outdated: boolean
   /** Parts a reader was told are loading; they hear when the probe ends. */
   awaited: Set<ProjectInventoryPart>
   failedAt?: number | undefined
@@ -153,6 +155,43 @@ export class ProjectInventoryCache {
     if (entry.skills) entry.skills = { ...entry.skills, at: Number.NEGATIVE_INFINITY }
     entry.failedAt = undefined
     return true
+  }
+
+  /**
+   * TasteCode changed the provider's own servers (signed in or out, removed
+   * one), so the held list is known to be wrong rather than merely old: reads
+   * still answer it, marked as loading, until a probe replaces it. When a
+   * server was just removed, drop it from the held list right away so it does
+   * not linger until the probe finishes. Another project that lists a server
+   * with that name is read again, not edited: it may be the same server, from
+   * the provider's own settings every project inherits, or that project's own
+   * server of the same name (Claude Code reports both as global), and only a
+   * fresh read can tell.
+   */
+  outdateServers(projectPath: string, removedServerId?: string): void {
+    if (removedServerId !== undefined) {
+      for (const [other, entry] of this.#entries) {
+        if (
+          other !== projectPath &&
+          entry.servers?.value.some((server) => server.id === removedServerId)
+        ) {
+          this.outdateServers(other)
+          // A window already showing that project's list reads it again.
+          this.#options.onChanged(other, ['mcp'])
+        }
+      }
+    }
+    if (!this.invalidate(projectPath)) return
+    const entry = this.#entries.get(projectPath)!
+    if (entry.servers) {
+      if (removedServerId !== undefined) {
+        entry.servers = {
+          ...entry.servers,
+          value: entry.servers.value.filter((server) => server.id !== removedServerId),
+        }
+      }
+      entry.outdated = true
+    }
   }
 
   /** A live chat answers first; without one, the cache or a probe does. */
@@ -257,7 +296,8 @@ export class ProjectInventoryCache {
     const retry = entry.failedAt === undefined || now - entry.failedAt >= this.#retryMs
     if (!current && entry.state === 'idle' && retry) this.#enqueue(projectPath, entry)
     const loading =
-      entry.state !== 'idle' && (held === undefined || (part === 'mcp' && entry.partial))
+      entry.state !== 'idle' &&
+      (held === undefined || (part === 'mcp' && (entry.partial || entry.outdated)))
     if (loading) entry.awaited.add(part)
     const failed = held === undefined && !loading && entry.failedAt !== undefined
     return { value: held?.value as PartValue[P] | undefined, loading, failed }
@@ -269,6 +309,7 @@ export class ProjectInventoryCache {
     if (part === 'mcp') {
       entry.servers = held as Held<McpServer[]>
       entry.partial = false
+      entry.outdated = false
     } else entry.commands = held as Held<ProviderCommand[]>
   }
 
@@ -283,6 +324,7 @@ export class ProjectInventoryCache {
         state: 'idle',
         probeStartedAt: 0,
         dirty: false,
+        outdated: false,
         awaited: new Set(),
       }
     }
@@ -389,6 +431,8 @@ export class ProjectInventoryCache {
       ))
         changed.add(part)
     } else entry.failedAt = Date.now()
+    // A failed probe ends the wait too; the next read tries again after the delay.
+    if (!again) entry.outdated = false
     entry.dirty = false
     if (changed.size) this.#options.onChanged(projectPath, [...changed])
     if (again && this.#entries.get(projectPath) === entry && entry.state === 'idle')

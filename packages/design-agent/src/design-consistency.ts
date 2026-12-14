@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import type { BrandSystem } from './brand.js'
 import type { VisualReview } from './review-phase.js'
 import { designSourceFiles } from './source-quality.js'
@@ -170,7 +171,7 @@ export function enforceDesignConsistencyFindings(
   return {
     ...review,
     verdict: 'repair',
-    summary: `${review.summary} TasteCode source audit found ${automated.length} design-language finding${automated.length === 1 ? '' : 's'}.`,
+    summary: `${review.summary} ${PRODUCT_NAME} source audit found ${automated.length} design-language finding${automated.length === 1 ? '' : 's'}.`,
     findings: [...review.findings.filter(({ id }) => !owned.has(id)), ...automated],
   }
 }

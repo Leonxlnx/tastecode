@@ -43,6 +43,16 @@ describe('ChatNotifier', () => {
     expect(host.setBadge).toHaveBeenLastCalledWith(1)
   })
 
+  it('shows nothing but keeps the badge when the page notifies by itself', () => {
+    const { host, notifier, shown } = setup()
+    notifier.report({ mode: 'badge-only', chats: [working('a')] })
+    notifier.report({ mode: 'badge-only', chats: [waiting('a', 'approval')] })
+    expect(shown).toEqual([])
+    expect(host.setBadge).toHaveBeenLastCalledWith(1)
+    notifier.windowFocused()
+    expect(host.setBadge).toHaveBeenLastCalledWith(0)
+  })
+
   it('opens the chat when its notification is clicked', () => {
     const { host, notifier, shown } = setup()
     notifier.report({ mode: 'needs-you', chats: [working('a')] })

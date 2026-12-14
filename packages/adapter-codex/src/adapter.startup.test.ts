@@ -150,3 +150,117 @@ describe('Codex initialization recovery', () => {
     expect(peers.spawned).toBe(1)
   })
 })
+
+describe('Codex refusing to start', () => {
+  // codex-cli 0.166 started with CODEX_HOME naming a folder that does not exist (QA bug 29):
+  // stderr as captured from the binary (it quotes the path with doubled backslashes), then exit
+  // code 1 before initialize is answered.
+  const home = String.raw`E:\\run\\home\\.codex`
+  /** A process that writes `chunks` to stderr as they come, then ends with `exit`. */
+  const refusing = (chunks: string[], exit = new Error('Codex exited (code 1)')) => {
+    const peer: FakeCodexRpc = new FakeCodexRpc(() => {
+      for (const chunk of chunks) peer.emitStderr(chunk)
+      return Promise.reject(exit)
+    })
+    return peer
+  }
+
+  it("names Codex's own reason when the process exits instead of starting", async () => {
+    peers.queued.push(
+      refusing([
+        `WARNING: proceeding, even though we could not create PATH aliases: CODEX_HOME points to "${home}", but that path does not exist\n`,
+        // A pipe may hand one line over in two chunks.
+        'Error: CODEX_HOME points to "',
+        `${home}", but that path does not exist\n`,
+      ]),
+    )
+    const adapter = new CodexAdapter()
+    const logs: string[] = []
+    adapter.on('log', (line) => logs.push(line))
+    const error = await adapter.start().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toBe(
+      `Codex exited (code 1): CODEX_HOME points to "${home}", but that path does not exist`,
+    )
+    expect((error as Error).cause).toEqual(new Error('Codex exited (code 1)'))
+    expect(peers.spawned).toBe(1)
+    expect(logs).toContainEqual(expect.stringContaining('Error: CODEX_HOME points to'))
+    await adapter.dispose()
+  })
+
+  it("takes clap's lowercase error line and ignores the usage text after it", async () => {
+    peers.queued.push(
+      refusing(
+        [
+          "error: unexpected argument '--enable' found\n\nUsage: codex app-server [OPTIONS]\n\nFor more information, try '--help'.\n",
+        ],
+        new Error('Codex exited (code 2)'),
+      ),
+    )
+    const adapter = new CodexAdapter()
+    await expect(adapter.start()).rejects.toThrow(
+      "Codex exited (code 2): unexpected argument '--enable' found",
+    )
+    await adapter.dispose()
+  })
+
+  it('keeps the bare exit when Codex gave no reason, and other failures as they are', async () => {
+    peers.queued.push(refusing(['some startup noise\n']))
+    const quiet = new CodexAdapter()
+    const bare = await quiet.start().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    expect((bare as Error).message).toBe('Codex exited (code 1)')
+    // The server says the chat's agent couldn't start from this code, with its last line.
+    expect(bare).toMatchObject({ startExitCode: 1, startExitDetail: 'some startup noise' })
+    await quiet.dispose()
+
+    peers.queued.push(refusing(['Error: not the reason\n'], new Error('unsupported client')))
+    const other = new CodexAdapter()
+    const unsupported = await other.start().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    expect(unsupported).toEqual(new Error('unsupported client'))
+    expect(unsupported).not.toHaveProperty('startExitCode')
+    await other.dispose()
+  })
+
+  it('marks the code alone when Codex wrote nothing, and keeps the last coloured line plain', async () => {
+    peers.queued.push(refusing([]))
+    const silent = new CodexAdapter()
+    const quiet = await silent.start().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    expect(quiet).toMatchObject({ startExitCode: 1 })
+    expect(quiet).not.toHaveProperty('startExitDetail')
+    await silent.dispose()
+
+    peers.queued.push(
+      refusing(['\u001b[2mloading\u001b[0m\n', '\u001b[31mthread panicked\u001b[0m\n\n']),
+    )
+    const loud = new CodexAdapter()
+    const said = await loud.start().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    expect(said).toMatchObject({ startExitCode: 1, startExitDetail: 'thread panicked' })
+    await loud.dispose()
+  })
+
+  it('marks no exit code when Codex gave its reason', async () => {
+    peers.queued.push(refusing(["error: unexpected argument '--enable' found\n"]))
+    const adapter = new CodexAdapter()
+    const error = await adapter.start().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    expect(error).not.toHaveProperty('startExitCode')
+    await adapter.dispose()
+  })
+})

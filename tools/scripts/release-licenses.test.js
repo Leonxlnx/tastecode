@@ -13,6 +13,7 @@ import {
   verifyDirectRuntimeTable,
   verifyProjectLicense,
 } from './release-licenses.js'
+import { readProduct } from './product-name.js'
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 let fixtureRoot
@@ -105,6 +106,7 @@ test('the installed graph report includes transitives and license-file evidence'
   assert.deepEqual(report.packages[0].licenseFiles, ['LICENSE.fixture'])
   assert.match(licenseBundle, /external-web@1\.0\.0/)
   assert.match(licenseBundle, /fixture license/)
+  assert.ok(licenseBundle.startsWith(`${readProduct().name} third-party license texts\n`))
 })
 
 test('unknown license metadata fails closed', async () => {

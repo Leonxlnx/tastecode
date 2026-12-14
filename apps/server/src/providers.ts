@@ -15,7 +15,7 @@ import { GROK_UPDATES, grokInstallCommand } from '@harness/adapter-grok/updates'
 import type { CliUpdateSource } from '@harness/proc/updates'
 import type { ProviderSetup, ProviderSourceShape, ProviderStatus } from '@harness/contracts'
 import { refreshWindowsPath } from '@harness/proc/desktop-path'
-import { cliProbe } from './cli-probe.js'
+import { cliProbe, type CliVersionSnapshot } from './cli-probe.js'
 import { PROVIDER_COMMANDS } from './provider-commands.js'
 import { assertProviderOffered, providerOffered } from './provider-edition.js'
 
@@ -208,21 +208,51 @@ const LISTING_AUTH_WAIT_MS = 250
 
 type AuthStatus = ProviderStatus['auth']
 
+/** Where the install-time sign-in checks' last answers are kept for the next launch. */
+export type SignInCheckSnapshot = {
+  read(): string | undefined
+  write(value: string): void
+}
+
 /**
  * Install-time sign-in checks that answer a listing within `waitMs`. A check
  * that takes longer goes on, and a later listing gets its answer; one check
  * per provider runs at a time.
+ *
+ * With a snapshot, each check's last answer is kept for the next launch,
+ * whose first listing answers with it at once while the check runs behind
+ * it: that listing is what the app waits for before it asks anything else.
+ * The account read (`auth.status`) stays what decides whether a chat can run.
  */
 export class SignInChecks {
   #checks = new Map<
     ProviderStatus['id'],
-    { last?: AuthStatus | undefined; running?: Promise<AuthStatus> | undefined }
+    {
+      last?: AuthStatus | undefined
+      running?: Promise<AuthStatus> | undefined
+      /** `last` came from the last launch and no check has answered since. */
+      kept?: boolean
+    }
   >()
+  #snapshot: SignInCheckSnapshot | undefined
 
   constructor(
     private readonly check: (provider: ProviderStatus['id']) => Promise<AuthStatus>,
     private readonly waitMs: number,
   ) {}
+
+  keepIn(snapshot: SignInCheckSnapshot): void {
+    this.#snapshot = snapshot
+    let raw: string | undefined
+    try {
+      raw = snapshot.read()
+    } catch {
+      return
+    }
+    for (const [provider, last] of parseKeptSignIns(raw)) {
+      if (!this.#checks.has(provider)) this.#checks.set(provider, { last, kept: true })
+    }
+  }
 
   read(provider: ProviderStatus['id']): Promise<AuthStatus> {
     let entry = this.#checks.get(provider)
@@ -232,17 +262,26 @@ export class SignInChecks {
     }
     const current = entry
     if (!current.running) {
-      const running = this.check(provider).then(
+      // Kept from the last launch, the answer goes out first: the check starts
+      // its CLI on this turn otherwise, ahead of the listing that waits for it.
+      const keptAnswer = current.kept && current.last !== undefined
+      const checking = keptAnswer
+        ? new Promise<void>((resolve) => setImmediate(resolve)).then(() => this.check(provider))
+        : this.check(provider)
+      const running = checking.then(
         (value) => value,
         (): AuthStatus => 'unknown',
       )
       current.running = running
       void running.then((value) => {
         current.last = value
+        current.kept = false
         if (current.running === running) current.running = undefined
+        if (value !== 'unknown') this.#keep()
       })
     }
     const running = current.running
+    if (current.kept && current.last !== undefined) return Promise.resolve(current.last)
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(current.last ?? 'unknown'), this.waitMs)
       void running.then((value) => {
@@ -251,9 +290,53 @@ export class SignInChecks {
       })
     })
   }
+
+  #keep(): void {
+    if (!this.#snapshot) return
+    const signIns: Record<string, AuthStatus> = {}
+    for (const [provider, { last }] of this.#checks) {
+      if (last !== undefined && last !== 'unknown') signIns[provider] = last
+    }
+    try {
+      this.#snapshot.write(JSON.stringify({ version: 1, signIns }))
+    } catch {
+      // The next launch's first listing waits for the check, as before.
+    }
+  }
+}
+
+function parseKeptSignIns(raw: string | undefined): Map<ProviderStatus['id'], AuthStatus> {
+  const kept = new Map<ProviderStatus['id'], AuthStatus>()
+  if (!raw) return kept
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return kept
+  }
+  if (typeof parsed !== 'object' || parsed === null) return kept
+  const { version, signIns } = parsed as { version?: unknown; signIns?: unknown }
+  if (version !== 1 || typeof signIns !== 'object' || signIns === null) return kept
+  for (const [provider, last] of Object.entries(signIns)) {
+    const probe = PROBES.find((entry) => entry.id === provider)
+    if (probe && (last === 'authenticated' || last === 'unauthenticated')) kept.set(probe.id, last)
+  }
+  return kept
 }
 
 const signInChecks = new SignInChecks((provider) => installTimeAuth(provider), LISTING_AUTH_WAIT_MS)
+
+/**
+ * Keeps what the launch scan reads (CLI versions, install-time sign-in
+ * checks) for the next launch, whose first listing answers from it at once.
+ */
+export function keepScanIn(snapshots: {
+  versions: CliVersionSnapshot
+  signIns: SignInCheckSnapshot
+}): void {
+  cliProbe.keepVersionsIn(snapshots.versions)
+  signInChecks.keepIn(snapshots.signIns)
+}
 
 const REAL_SYSTEM: SystemProbe = {
   isInstalled: (command) => cliProbe.installed(command),

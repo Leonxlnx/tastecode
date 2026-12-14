@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ChatImportJobSchema, ChatImportScanSchema } from './chat-import.js'
+import { ComputerUseStatusSchema } from './computer.js'
 import {
   ModelConnectionListSchema,
   ModelConnectionModelsSchema,
@@ -25,6 +26,7 @@ import {
   ProviderSetupSchema,
   ProviderStatusSchema,
   ProviderUpdateSchema,
+  SubagentAccountsSchema,
   SubagentSchema,
   SubagentSettingsSchema,
   UsageSchema,
@@ -44,6 +46,18 @@ import {
   PullRequestListResultSchema,
   PullRequestMetadataOptionsSchema,
 } from './pull-requests.js'
+import {
+  SimulatorActionInputSchema,
+  SimulatorDetailSchema,
+  SimulatorDeviceIdSchema,
+  SimulatorDeviceSchema,
+  SimulatorHubAccessSchema,
+  SimulatorNewOptionsSchema,
+  SimulatorOpenedEventSchema,
+  SimulatorPlatformSchema,
+  SimulatorSessionSchema,
+  SimulatorStateSchema,
+} from './simulator.js'
 
 /**
  * The wire protocol between the desktop renderer, web client, and local core
@@ -94,6 +108,8 @@ export const QueuedTurnSchema = z.object({
   text: z.string(),
   attachments: z.array(z.string()),
   createdAt: z.number(),
+  /** It goes as a plan turn (`thread.sendTurn` with `plan`). Absent: an ordinary one. */
+  plan: z.boolean().optional(),
 })
 export type QueuedTurn = z.infer<typeof QueuedTurnSchema>
 
@@ -342,6 +358,24 @@ export type McpTransport = z.infer<typeof McpTransportSchema>
 export const McpServerScopeSchema = z.enum(['project', 'global'])
 export type McpServerScope = z.infer<typeof McpServerScopeSchema>
 
+/**
+ * Where the provider loads an inherited (`global`) server from: its user
+ * settings, for every project (`user`); a file in the project that everyone
+ * who opens it shares, such as `.mcp.json` (`project`); the user's own
+ * settings for this project only (`local`); a plugin (`plugin`); a hosted
+ * connector of the user's account (`connector`); or settings an organization
+ * manages (`managed`).
+ */
+export const McpServerOriginSchema = z.enum([
+  'user',
+  'project',
+  'local',
+  'plugin',
+  'connector',
+  'managed',
+])
+export type McpServerOrigin = z.infer<typeof McpServerOriginSchema>
+
 export const McpAuthSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('unsupported') }),
   z.object({ status: z.literal('not_required') }),
@@ -404,6 +438,11 @@ export const McpServerSchema = z.object({
   description: z.string().optional(),
   version: z.string().min(1).optional(),
   scope: McpServerScopeSchema,
+  /**
+   * Where the provider loads an inherited server from. Absent: the provider
+   * does not say, or the server is TasteCode's own (`project` scope).
+   */
+  origin: McpServerOriginSchema.optional(),
   enabled: z.boolean(),
   /** Vendor-global inventory may not expose its underlying transport. */
   transport: McpTransportSchema.optional(),
@@ -411,6 +450,19 @@ export const McpServerSchema = z.object({
   auth: McpAuthSchema.optional(),
   /** Older live provider adapters may not report startup state yet. */
   startup: McpStartupStatusSchema.optional(),
+  /**
+   * True: the provider signs in to this server with OAuth, so signing in again
+   * or out applies even when `auth` cannot say whether a sign-in is stored.
+   * False: the sign-in happens somewhere `mcp.startOAuth` cannot start, such
+   * as a claude.ai connector, which is connected on claude.ai.
+   */
+  oauth: z.boolean().optional(),
+  /**
+   * False when the provider cannot remove this inherited server from its own
+   * configuration (a plugin's, an organization's, a connector's). Absent: the
+   * provider's `removeInherited` capability decides.
+   */
+  removable: z.boolean().optional(),
   tools: z.array(McpToolSchema),
   resources: z.array(McpResourceSchema),
   resourceTemplates: z.array(McpResourceTemplateSchema),
@@ -430,6 +482,15 @@ export const McpCapabilitiesSchema = z.object({
    * hidden for this project. Absent means the legacy rule: `add && inventory`.
    */
   hideInherited: z.boolean().optional(),
+  /** `mcp.signOut` clears a server's stored sign-in. Absent means it cannot. */
+  signOut: z.boolean().optional(),
+  /** `mcp.reconnect` restarts one server's connection. Absent means it cannot. */
+  reconnect: z.boolean().optional(),
+  /**
+   * `mcp.removeInherited` removes a server from the provider's own
+   * configuration, for every project. Absent means it cannot.
+   */
+  removeInherited: z.boolean().optional(),
 })
 export type McpCapabilities = z.infer<typeof McpCapabilitiesSchema>
 
@@ -565,8 +626,9 @@ export const ProviderContextSettingsMapSchema = z.partialRecord(
 export type ProviderContextSettingsMap = z.infer<typeof ProviderContextSettingsMapSchema>
 
 /**
- * The runtime each provider runs through, by id from its declared `runtimes`.
- * A provider without an entry runs through its default.
+ * The runtime each provider's default account runs through, by id from the
+ * provider's declared `runtimes`. A provider without an entry runs through its
+ * default.
  */
 export const ProviderRuntimeSettingsSchema = z.partialRecord(ProviderIdSchema, z.string().min(1))
 export type ProviderRuntimeSettings = z.infer<typeof ProviderRuntimeSettingsSchema>
@@ -581,6 +643,17 @@ export const AccountContextSettingsSchema = z.object({
   settings: ProviderContextSettingsSchema,
 })
 export type AccountContextSettings = z.infer<typeof AccountContextSettingsSchema>
+
+/**
+ * A further provider account's own runtime. An account without an entry runs
+ * through the provider's default runtime, whatever another account chose.
+ */
+export const AccountRuntimeSettingSchema = z.object({
+  provider: ProviderIdSchema,
+  accountId: AccountIdSchema,
+  runtime: z.string().min(1),
+})
+export type AccountRuntimeSetting = z.infer<typeof AccountRuntimeSettingSchema>
 
 export const SidebarSettingsSchema = z.object({
   mode: z.enum(['classic', 'inbox']),
@@ -1049,6 +1122,23 @@ export const ThreadSubagentSchema = z.object({
 })
 export type ThreadSubagent = z.infer<typeof ThreadSubagentSchema>
 
+/**
+ * The desktop's latest new-chat model and permission selection, mirrored to
+ * the server so paired phones seed New Chat with the same source, model,
+ * reasoning effort, service tier and access level.
+ */
+export const ComposerDefaultsSchema = z.object({
+  provider: ProviderIdSchema,
+  agent: z.string().min(1).max(200).optional(),
+  connectionId: z.string().min(1).max(200).optional(),
+  accountId: AccountIdSchema.optional(),
+  model: z.string().min(1).max(200).optional(),
+  effort: z.string().min(1).max(80).optional(),
+  serviceTier: z.string().min(1).max(80).optional(),
+  approval: ApprovalModeSchema,
+})
+export type ComposerDefaults = z.infer<typeof ComposerDefaultsSchema>
+
 export const methods = {
   'client.capabilities': {
     params: z.object({
@@ -1145,18 +1235,31 @@ export const methods = {
     }),
     result: ProviderContextSettingsMapSchema,
   },
-  /** The runtime each provider's sessions launch through; applies to every account. */
+  /** The runtime each provider's default account launches through. */
   'providers.runtimeSettings': {
     params: z.object({}),
     result: ProviderRuntimeSettingsSchema,
   },
   /**
-   * Chooses one of the provider's declared runtimes; null returns it to its
-   * default. Sessions already running keep theirs.
+   * Chooses one of the provider's declared runtimes for its default account;
+   * null returns it to the default runtime. Sessions already running keep theirs.
    */
   'providers.updateRuntimeSettings': {
     params: z.object({ provider: ProviderIdSchema, runtime: z.string().min(1).nullable() }),
     result: ProviderRuntimeSettingsSchema,
+  },
+  /** Every further account that has chosen a runtime of its own. */
+  'providers.accountRuntimeSettings': {
+    params: z.object({}),
+    result: z.object({ accounts: z.array(AccountRuntimeSettingSchema) }),
+  },
+  /**
+   * Chooses one of the provider's declared runtimes for a further account; null
+   * returns it to the default runtime. Sessions already running keep theirs.
+   */
+  'providers.updateAccountRuntimeSetting': {
+    params: AccountRuntimeSettingSchema.extend({ runtime: z.string().min(1).nullable() }),
+    result: z.object({ accounts: z.array(AccountRuntimeSettingSchema) }),
   },
   /** Custom executables for built-in CLI providers, keyed by roster entry. */
   'providers.executablePaths': {
@@ -1272,8 +1375,23 @@ export const methods = {
     params: z.object({ connectionId: z.string().min(1) }),
     result: ModelConnectionModelsSchema,
   },
+  /**
+   * `accountId` on `mcp.list`, `mcp.startOAuth`, `mcp.signOut`, `mcp.reconnect`
+   * and `mcp.removeInherited` names one of the provider's accounts; absent
+   * means the default account. The servers the provider inherits, their
+   * sign-ins and its own configuration are that account's, read and changed in
+   * its config folder, and only the project's chats on that account answer or
+   * reconnect. TasteCode's own project servers (`mcp.add`, `mcp.update`,
+   * `mcp.remove`) belong to the project and reach chats on every account, so
+   * those calls name none. Older servers ignore the field and answer for the
+   * default account.
+   */
   'mcp.list': {
-    params: z.object({ provider: ProviderIdSchema, projectPath: z.string().min(1) }),
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
+    }),
     result: z.object({
       capabilities: McpCapabilitiesSchema,
       servers: z.array(McpServerSchema),
@@ -1334,6 +1452,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ loginId: z.string().min(1), authUrl: HttpUrlSchema }),
   },
@@ -1346,8 +1465,53 @@ export const methods = {
     }),
     result: z.object({}),
   },
+  /** Clears the server's stored sign-in in the provider. An `mcp.changed` push follows. */
+  'mcp.signOut': {
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
+    }),
+    result: z.object({}),
+  },
+  /** Restarts the server's connection in the project's running chats. */
+  'mcp.reconnect': {
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
+    }),
+    result: z.object({}),
+  },
+  /**
+   * Removes an inherited server from the provider's own configuration, which
+   * every project and the provider's own tools share.
+   */
+  'mcp.removeInherited': {
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
+    }),
+    result: z.object({}),
+  },
+  /**
+   * `accountId` on the `skills.*` calls names one of the provider's accounts;
+   * absent means the default account. The provider's own skills and their
+   * on/off settings are that account's, read and written in its config folder.
+   * `skills.installFromFolder` copies into the project, for every account, and
+   * finds the new skill in that account's list. Older servers ignore the field
+   * and answer for the default account.
+   */
   'skills.list': {
-    params: z.object({ provider: ProviderIdSchema, projectPath: z.string().min(1) }),
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
+    }),
     result: z.object({
       capabilities: SkillCapabilitiesSchema,
       skills: z.array(SkillSchema),
@@ -1360,6 +1524,7 @@ export const methods = {
       projectPath: z.string().min(1),
       skillId: z.string().min(1),
       enabled: z.boolean(),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ enabled: z.boolean() }),
   },
@@ -1368,6 +1533,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       folderPath: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ skill: SkillSchema }),
   },
@@ -1665,76 +1831,6 @@ export const methods = {
       remote: z.string().min(1),
     }),
   },
-  /** Lazily list one folder in a registered project or a session's isolated checkout. */
-  'workspace.listDirectory': {
-    params: z.object({
-      projectPath: z.string().min(1),
-      threadId: z.string().min(1).optional(),
-      directory: z.string().max(4096).optional(),
-    }),
-    result: z.object({
-      path: z.string(),
-      /**
-       * The absolute folder every path here is relative to: the project, or the session's
-       * isolated checkout, so a client can show a file where it really is. Absent from servers
-       * that predate it.
-       */
-      root: z.string().min(1).optional(),
-      entries: z.array(
-        z.object({
-          name: z.string().min(1),
-          path: z.string(),
-          kind: z.enum(['directory', 'file']),
-          size: z.number().nonnegative(),
-          modifiedAt: z.number().nonnegative(),
-          restricted: z.boolean(),
-        }),
-      ),
-    }),
-  },
-  /**
-   * Find files and folders by name anywhere in a registered project or a session's isolated
-   * checkout, including folders the client has not opened yet. Follows the same visibility
-   * rules as `workspace.listDirectory`.
-   */
-  'workspace.searchFiles': {
-    params: z.object({
-      projectPath: z.string().min(1),
-      threadId: z.string().min(1).optional(),
-      query: z.string().trim().min(1).max(256),
-      limit: z.number().int().min(1).max(500).optional(),
-    }),
-    result: z.object({
-      entries: z.array(
-        z.object({
-          name: z.string().min(1),
-          path: z.string(),
-          kind: z.enum(['directory', 'file']),
-          size: z.number().nonnegative(),
-          modifiedAt: z.number().nonnegative(),
-          restricted: z.boolean(),
-        }),
-      ),
-      /** More matches exist than were returned, or the walk stopped at its bound. */
-      truncated: z.boolean(),
-    }),
-  },
-  /** Read a bounded public text file without exposing renderer filesystem access. */
-  'workspace.readFile': {
-    params: z.object({
-      projectPath: z.string().min(1),
-      threadId: z.string().min(1).optional(),
-      path: z.string().min(1).max(4096),
-    }),
-    result: z.object({
-      name: z.string().min(1),
-      path: z.string().min(1),
-      size: z.number().nonnegative(),
-      binary: z.boolean(),
-      truncated: z.boolean(),
-      content: z.string().optional(),
-    }),
-  },
   /** `accountId` asks as that account, whose plan may offer other models. Absent means default. */
   'models.list': {
     params: z.object({
@@ -1771,6 +1867,18 @@ export const methods = {
   },
   'providers.setRoster': {
     params: z.object({ keys: z.array(z.string().min(1).max(200)).max(1_000) }),
+    result: z.object({}),
+  },
+  /**
+   * The desktop's latest new-chat model and permission selection. `null` until
+   * a desktop saved one; paired phones seed New Chat from it.
+   */
+  'composer.defaults': {
+    params: z.object({}),
+    result: z.object({ defaults: ComposerDefaultsSchema.nullable() }),
+  },
+  'composer.setDefaults': {
+    params: z.object({ defaults: ComposerDefaultsSchema }),
     result: z.object({}),
   },
   /** Model policy for short product-owned writing tasks. */
@@ -1889,6 +1997,12 @@ export const methods = {
           name: z.string(),
           pinned: z.boolean(),
           createdAt: z.number(),
+          /**
+           * A folder the server made for a chat started without a project
+           * (`projects.createChatFolder`). Clients list its chats on their own
+           * rather than as a project of their own.
+           */
+          chat: z.boolean().optional(),
           sessions: z.array(
             z.object({
               id: z.string(),
@@ -1907,11 +2021,22 @@ export const methods = {
               createdAt: z.number(),
               /** True while the agent is actively working on a turn. */
               running: z.boolean(),
+              /**
+               * A turn of this chat is running outside TasteCode, in the provider's
+               * CLI or its own app. TasteCode shows it but cannot stop or steer it.
+               */
+              runningElsewhere: z.boolean().optional(),
               /** Pinned chats appear in the rail's shared Pinned section. */
               pinned: z.boolean().optional(),
               /** Richer server-derived state for the inbox sidebar. */
               status: ThreadInboxStatusSchema.optional(),
               unread: z.boolean().optional(),
+              /**
+               * Its last turn was cut when the app closed (the server ended it as
+               * interrupted as it started again): the chat reads as stopped until
+               * another turn ends. Absent from servers that predate it.
+               */
+              stopped: z.boolean().optional(),
               /** Absent until the server supports the inbox lifecycle. */
               lifecycle: ThreadLifecycleSchema.optional(),
               closedAt: z.number().optional(),
@@ -1950,6 +2075,21 @@ export const methods = {
       name: z.string(),
       pinned: z.boolean(),
       createdAt: z.number(),
+    }),
+  },
+  /**
+   * Make a new, empty folder for a chat that belongs to no project and
+   * register it as a project, so the chat can start there. The server names
+   * it after the date and two random words, inside its own data folder.
+   */
+  'projects.createChatFolder': {
+    params: z.object({}),
+    result: z.object({
+      path: z.string(),
+      name: z.string(),
+      pinned: z.boolean(),
+      createdAt: z.number(),
+      chat: z.literal(true),
     }),
   },
   'projects.pin': {
@@ -2006,12 +2146,17 @@ export const methods = {
       exitCode: z.number().int().nullable(),
     }),
   },
-  /** Renew short provider notification leases while a settings view is visible. */
+  /**
+   * Renew short provider notification leases while a settings view is visible.
+   * `accountId` watches that account's own skills and servers, as `skills.list`
+   * and `mcp.list` read them; absent means the default account.
+   */
   'providers.watch': {
     params: z.object({
       provider: ProviderIdSchema,
       projectPath: z.string(),
       targets: z.array(z.enum(['skills', 'mcp', 'commands'])).max(3),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ expiresInMs: z.number().int().positive() }),
   },
@@ -2077,6 +2222,11 @@ export const methods = {
       .object({
         threadId: z.string(),
         afterSeq: z.number().optional(),
+        /**
+         * Read without marking the chat read, as a prefetch before the user opens
+         * it does. A server that does not know it marks the chat read as before.
+         */
+        peek: z.boolean().optional(),
         /** Opt in to complete-turn pages. Omit before for the newest page. */
         page: z
           .object({
@@ -2091,6 +2241,8 @@ export const methods = {
     result: z.object({
       events: z.array(z.object({ seq: z.number(), event: DomainEventSchema })),
       running: z.boolean(),
+      /** The chat's last turn is running outside TasteCode (see the sidebar's `runningElsewhere`). */
+      runningElsewhere: z.boolean().optional(),
       /** Older provider turns were found; replace the partial client history. */
       reset: z.boolean().optional(),
       /** Effective access mode used when this task resumes. */
@@ -2374,6 +2526,12 @@ export const methods = {
       model: z.string().optional(),
       effort: z.string().optional(),
       serviceTier: z.string().optional(),
+      /**
+       * Plan first: the agent explores and writes a plan but changes no files. Only for an
+       * engine whose capabilities declare `plan`; the server refuses it for any other. The
+       * turn that runs it carries `plan` on its `turn.started`.
+       */
+      plan: z.boolean().optional(),
     }),
     result: z.discriminatedUnion('queued', [
       z.object({ queued: z.literal(false), turnId: z.string() }),
@@ -2491,6 +2649,25 @@ export const methods = {
     params: z.object({ deviceId: z.string().min(1) }),
     result: PhoneAccessStatusSchema,
   },
+  /** Whether computer use is available here, turned on, and which chats control the computer. */
+  'computerUse.status': {
+    params: z.object({}),
+    result: ComputerUseStatusSchema,
+  },
+  /** Turning computer use off also ends every chat's control at once. */
+  'computerUse.setEnabled': {
+    params: z.object({ enabled: z.boolean() }),
+    result: ComputerUseStatusSchema,
+  },
+  /**
+   * End a chat's control of the computer: the action under way is cancelled,
+   * the chat's turn stops, and its next action asks the user again. Without
+   * `threadId`, every chat's.
+   */
+  'computerUse.stop': {
+    params: z.object({ threadId: z.string().min(1).optional() }),
+    result: ComputerUseStatusSchema,
+  },
   'sidebar.updateSettings': {
     params: SidebarSettingsSchema.partial(),
     result: SidebarSettingsSchema,
@@ -2500,9 +2677,124 @@ export const methods = {
     params: z.object({}),
     result: SubagentSettingsSchema,
   },
+  /**
+   * Send the current `otherProviders` with a change of `accounts`; an absent
+   * `accounts` leaves it as it was.
+   */
   'subagents.updateSettings': {
-    params: z.object({ otherProviders: z.boolean() }),
+    params: z.object({
+      otherProviders: z.boolean(),
+      accounts: SubagentAccountsSchema.optional(),
+    }),
     result: SubagentSettingsSchema,
+  },
+  /** Current local simulator hub status, platform availability, devices and open sessions. */
+  'simulator.state': {
+    params: z.object({}),
+    result: SimulatorStateSchema,
+  },
+  /** Enable or disable simulator support, agent control, or complete first-run setup. */
+  'simulator.configure': {
+    params: z.object({
+      enabled: z.boolean().optional(),
+      agentAccessEnabled: z.boolean().optional(),
+      onboardingCompleted: z.boolean().optional(),
+    }),
+    result: SimulatorStateSchema,
+  },
+  /** Ensure the simulator hub is running (when enabled) and refresh the available device list. */
+  'simulator.list': {
+    params: z.object({}),
+    result: SimulatorStateSchema,
+  },
+  /** Boot (if needed) and attach a simulator/emulator to a thread's Simulator panel. */
+  'simulator.open': {
+    params: z.object({
+      threadId: z.string().min(1),
+      deviceId: SimulatorDeviceIdSchema,
+      platform: SimulatorPlatformSchema.optional(),
+    }),
+    result: z.object({
+      session: SimulatorSessionSchema,
+      device: SimulatorDeviceSchema,
+    }),
+  },
+  /** Stop watching a simulator in a thread (and optionally shut it down). */
+  'simulator.close': {
+    params: z.object({
+      threadId: z.string().min(1),
+      deviceId: SimulatorDeviceIdSchema.optional(),
+      shutdown: z.boolean().optional(),
+    }),
+    result: z.object({}),
+  },
+  /** Power off a simulator/emulator directly and close any thread sessions watching it. */
+  'simulator.shutdown': {
+    params: z.object({
+      deviceId: SimulatorDeviceIdSchema,
+    }),
+    result: z.object({}),
+  },
+  /** Mint an authenticated short-lived loopback proxy ticket for simulator video and input streams. */
+  'simulator.hubAccess': {
+    params: z.object({}),
+    result: SimulatorHubAccessSchema,
+  },
+  /** Read current simulator settings, foreground app and supported host actions. */
+  'simulator.detail': {
+    params: z.object({
+      deviceId: SimulatorDeviceIdSchema,
+    }),
+    result: SimulatorDetailSchema,
+  },
+  /** Run a typed simulator host action (`simctl` / `adb`) and return refreshed details. */
+  'simulator.action': {
+    params: SimulatorActionInputSchema,
+    result: SimulatorDetailSchema,
+  },
+  /** List available runtimes, system images and device profiles for creating new simulators. */
+  'simulator.newOptions': {
+    params: z.object({}),
+    result: SimulatorNewOptionsSchema,
+  },
+  /** Create a new local iOS Simulator or Android Virtual Device and optionally boot it. */
+  'simulator.create': {
+    params: z.object({
+      platform: SimulatorPlatformSchema,
+      name: z.string().trim().min(1).max(128),
+      runtime: z.string().trim().min(1).max(256),
+      deviceType: z.string().trim().min(1).max(256),
+      boot: z.boolean().optional(),
+    }),
+    result: z.object({
+      device: SimulatorDeviceSchema,
+      state: SimulatorStateSchema,
+    }),
+  },
+  /** Shut down (if running) and permanently remove a local iOS Simulator or Android Emulator AVD. */
+  'simulator.remove': {
+    params: z.object({
+      platform: SimulatorPlatformSchema,
+      deviceId: SimulatorDeviceIdSchema,
+      name: z.string().trim().min(1).max(256).optional(),
+    }),
+    result: SimulatorStateSchema,
+  },
+  /** Install missing Android SDK tools (`cmdline-tools`, `platform-tools`, `emulator`) and a system image. */
+  'simulator.installAndroid': {
+    params: z.object({
+      systemImage: z.string().trim().min(1).max(256).optional(),
+      sdkRoot: z.string().trim().min(1).max(512).optional(),
+      createDefaultAvd: z.boolean().optional(),
+    }),
+    result: SimulatorStateSchema,
+  },
+  /** Uninstall an installed Android system image (`system-images;...`) to reclaim disk space. */
+  'simulator.uninstallAndroidImage': {
+    params: z.object({
+      packageId: z.string().trim().min(1).max(256),
+    }),
+    result: SimulatorStateSchema,
   },
 } as const
 
@@ -2545,6 +2837,7 @@ export const channels = {
     success: z.boolean(),
     error: z.string().nullable(),
   }),
+  /** `accountId`: the account the sign-in ran as; absent means the default account. */
   'mcp.oauth': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
@@ -2552,14 +2845,23 @@ export const channels = {
     loginId: z.string().min(1),
     success: z.boolean(),
     error: z.string().nullable(),
+    accountId: AccountIdSchema.optional(),
   }),
+  /**
+   * `accountId` on `mcp.changed` and `skills.changed` names the one account
+   * whose list changed. Absent: the change may concern every account's list
+   * for the project (TasteCode's own project servers changed, or an older
+   * server sent it), so clients read each of the provider's lists again.
+   */
   'mcp.changed': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
+    accountId: AccountIdSchema.optional(),
   }),
   'skills.changed': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
+    accountId: AccountIdSchema.optional(),
   }),
   'commands.changed': z.object({
     provider: ProviderIdSchema,
@@ -2637,6 +2939,8 @@ export const channels = {
   'models.hidden': z.object({ keys: z.array(z.string()) }),
   /** The desktop added or removed a provider. */
   'providers.roster': z.object({ keys: z.array(z.string()) }),
+  /** The desktop's latest new-chat model or permission changed. */
+  'composer.defaults': z.object({ defaults: ComposerDefaultsSchema }),
   /** A chat's setup changed on some client, or a turn or provider change moved it. */
   'thread.settings': z.object({ threadId: z.string(), settings: ThreadSettingsSchema }),
   'thread.lifecycle': z.object({
@@ -2653,6 +2957,8 @@ export const channels = {
   'projects.changed': z.object({}),
   /** Phone access changed: turned on or off, a phone paired, connected or left. */
   'phone.changed': PhoneAccessStatusSchema,
+  /** Computer use was turned on or off, or a chat began or ended controlling the computer. */
+  'computerUse.changed': ComputerUseStatusSchema,
   'terminal.output': z.object({
     terminalId: TerminalIdSchema,
     data: z.string(),
@@ -2663,6 +2969,10 @@ export const channels = {
     /** Null when the platform reports termination without a numeric status. */
     exitCode: z.number().int().nullable(),
   }),
+  /** Simulator hub status, available devices or open thread sessions changed. */
+  'simulator.changed': SimulatorStateSchema,
+  /** A simulator was opened for a thread (for example by an agent calling `device_open`). */
+  'simulator.opened': SimulatorOpenedEventSchema,
 } as const
 
 export type ChannelName = keyof typeof channels

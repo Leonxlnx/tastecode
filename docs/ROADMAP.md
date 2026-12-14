@@ -5,6 +5,16 @@ Order matters; dates do not.
 
 **Rule: every milestone ends with something we actually use ourselves.**
 
+**Interface change on `dev`, 2026-12-08.** M0–M3 were built in TasteCode's classic client
+(`apps/web`). On `dev` that client is deleted: the interface is the designer's (`apps/ui`, see
+[luneri-ui-import.md](./luneri-ui-import.md)), running on the same server, adapters and store.
+The server side of every milestone below stays; the classic UI for some of it is not in the new
+interface yet (for example syntax highlighting, turn navigation, checkpoint restore, per-hunk
+review, the Creatify chip, Settings › Phone and the dark theme). Those features return in his
+design as separate draft pull requests; [feature-inventory.html](./feature-inventory.html) marks
+what the new interface has and [dashboard.html](./dashboard.html) lists what is open. `main` and
+`nightly` keep the classic client until `dev` is promoted.
+
 ---
 
 ### M0 — Skeleton ✅
@@ -91,8 +101,12 @@ Windows and macOS CI.
 ### M4 — Design agent
 
 TasteSkill integrated, preview pane, screenshot + critique loop, direction gallery, token
-editor, reference board. The provider-neutral Design mode entry point is already in the
-prompt bar; TasteSkill v2 runtime work continues separately.
+editor, reference board. TasteSkill v2 runtime work continues separately.
+Since 2026-11-22 the prompt bar has Creatify in place of the Design button: the agent applies
+the bundled creative skill that fits (TasteSkill, Cinetic, Cook) in an ordinary turn. The
+server's multi-phase Design workflow is removed; `packages/design-agent` and its reference
+library stay for a later feature, and the unused preview-capture protocol goes with a later
+contracts change.
 → _It builds our own landing page. If it can't, it isn't done._
 
 ### M5 — Visual pass
@@ -100,6 +114,11 @@ prompt bar; TasteSkill v2 runtime work continues separately.
 Full design system, every screen redesigned, empty/loading/error states, both themes,
 density modes, keybindings, command palette, brand and icon.
 → _A screenshot is convincing with no explanation._
+
+Started on `dev` 2026-12-08 with the designer's interface (above). Light theme only for now
+(Leon's call); the dark theme needs a dark token set from the designer. The visible product
+name lives in one constant, `PRODUCT_NAME` in `apps/ui/src/product.ts`, because a rename is
+coming (open question 2). Keybindings are a fixed, read-only list in the new interface so far.
 
 ### M6 — Ship Windows
 

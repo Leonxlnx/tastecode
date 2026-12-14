@@ -8,6 +8,24 @@ remains before M4 is complete.
 It is not a live ownership tracker. Before changing code, read `AGENTS.md`, the linked rules,
 `docs/ARCHITECTURE.md`, and the current GitHub issues and pull requests.
 
+> **Status, 2026-11-22.** The Design button is gone from the prompt bar. Creatify took its place:
+> it lets the agent apply the bundled creative skill that fits instead of running this workflow
+> (see `apps/server/src/creatify.ts`). The server's Design workflow is removed: no prompt starts,
+> resumes or restores a run. A prompt that still carries the old Design marker is an ordinary
+> turn with the marker taken off, `continue` in a chat with a saved run is an ordinary prompt,
+> and saved `design_runs` rows are left in place unread. What remains:
+>
+> - `packages/design-agent`, unchanged, including the reference library and its loader, kept for a
+>   later feature and for the release packaging checks.
+> - In the server, the follow-up notice for projects with `.taste/brief.json`
+>   (`DESIGN_FOLLOW_UP_NOTICE`) and the provider-history filters that hide Design phase prompts of
+>   old and imported chats.
+> - The `preview.*` capture protocol, the `previewCapture` capability and the desktop capture
+>   window. Nothing uses them any more; they go with a later contracts change.
+>
+> The rest of this document describes the workflow as it was, for that history and for the later
+> feature, not what the code does.
+
 ## Product goal
 
 The v0.5 implementation and local catalog configuration are documented in
@@ -847,22 +865,17 @@ The implementation should not silently decide these product questions:
 
 ## Implementation map
 
-| Area                                                    | Files                                                                                    |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Artifact types, parsers, writers, phase prompts         | `packages/design-agent/src/`                                                             |
-| Design flow state, phase routing, recovery, corrections | `apps/server/src/orchestrator.ts`                                                        |
-| Preview plan execution and command safety               | `apps/server/src/design-preview-runner.ts`                                               |
-| Desktop capture coordination                            | `apps/server/src/preview-capture.ts`, `apps/server/src/server.ts`                        |
-| Typed capture and structured-input protocol             | `packages/contracts/src/`                                                                |
-| Desktop hidden capture window                           | `apps/desktop/src/main.ts`, `apps/desktop/src/preload.ts`                                |
-| Visible Design preview routing                          | `apps/web/src/ui/workspace/WorkspacePanel.tsx`, `WorkspaceBrowser.tsx`, `browser-url.ts` |
-| Design attachment and briefing UI                       | `apps/web/src/design-agent/`                                                             |
-| Design toggle and capability gate                       | `apps/web/src/App.tsx`, `apps/web/src/ui/Composer.tsx`                                   |
-| Persisted renderer questions                            | `apps/web/src/thread-store.ts`, `apps/web/src/ui/Thread.tsx`                             |
-| Activity presentation                                   | `apps/web/src/ui/Thread.tsx`                                                             |
-| Client capture relay                                    | `apps/web/src/bridge.ts`, `apps/web/src/transport.ts`                                    |
-| ACP screenshot prompt blocks                            | `packages/adapter-acp/src/`                                                              |
-| Durable product scope                                   | `docs/ROADMAP.md`, `docs/FEATURES.md`, this document                                     |
+| Area                                                    | Files                                                                            |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Artifact types, parsers, writers, phase prompts         | `packages/design-agent/src/`                                                     |
+| Design flow state, phase routing, recovery, corrections | `apps/server/src/orchestrator.ts`                                                |
+| Preview plan execution and command safety               | `apps/server/src/design-preview-runner.ts`                                       |
+| Desktop capture coordination                            | `apps/server/src/preview-capture.ts`, `apps/server/src/server.ts`                |
+| Typed capture and structured-input protocol             | `packages/contracts/src/`                                                        |
+| Desktop hidden capture window                           | `apps/desktop/src/main.ts`, `apps/desktop/src/preload.ts`                        |
+| Client capture relay                                    | `apps/ui/src/engine/lib/server-bridge.ts`, `apps/ui/src/engine/lib/transport.ts` |
+| ACP screenshot prompt blocks                            | `packages/adapter-acp/src/`                                                      |
+| Durable product scope                                   | `docs/ROADMAP.md`, `docs/FEATURES.md`, this document                             |
 
 Tests are colocated with each package or application. Important coverage includes artifact parser
 tests, phase-prompt parsing, briefing continuation, question navigation, thread-store persistence,

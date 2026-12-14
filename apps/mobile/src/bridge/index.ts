@@ -24,6 +24,7 @@ function linkView(): LinkView {
     phase: status.phase,
     host: status.phase === 'open' ? status.host : null,
     error: status.phase === 'waiting' || status.phase === 'refused' ? status.error : null,
+    retryAt: status.phase === 'waiting' ? status.retryAt : null,
     computerKey: current ? fingerprint(current.key) : null,
     phoneKey: fingerprint(TasteLink.deviceKey()),
   }

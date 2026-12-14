@@ -12,6 +12,7 @@ import {
   type SystemProbe,
 } from './providers.js'
 import { providerRuntime } from './runtime-loader.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const everything = (): SystemProbe => ({
   isInstalled: async () => true,
@@ -49,7 +50,7 @@ describe('build edition', () => {
   it('leaves Antigravity out of a release build', async () => {
     takeEdition({ HARNESS_EDITION: 'release' })
     await expect(installCommandFor('antigravity')).rejects.toThrow(
-      'not part of this TasteCode build',
+      `not part of this ${PRODUCT_NAME} build`,
     )
   })
 
@@ -69,11 +70,13 @@ describe('build edition', () => {
 
   it('refuses to install, sign in to or start a provider the build does not offer', async () => {
     takeEdition({ HARNESS_EDITION: 'release' })
-    await expect(installCommandFor('opencode')).rejects.toThrow('not part of this TasteCode build')
-    await expect(launchCommandFor('acp', 'gemini')).rejects.toThrow(
-      'not part of this TasteCode build',
+    await expect(installCommandFor('opencode')).rejects.toThrow(
+      `not part of this ${PRODUCT_NAME} build`,
     )
-    expect(() => providerRuntime('pi', () => {})).toThrow('not part of this TasteCode build')
+    await expect(launchCommandFor('acp', 'gemini')).rejects.toThrow(
+      `not part of this ${PRODUCT_NAME} build`,
+    )
+    expect(() => providerRuntime('pi', () => {})).toThrow(`not part of this ${PRODUCT_NAME} build`)
     expect(() => providerRuntime('grok', () => {})).not.toThrow()
   })
 
@@ -92,7 +95,7 @@ describe('build edition', () => {
 
     expect(store.list()).toEqual([])
     expect(() => store.upsert({ ...hidden, provider: 'opencode' })).toThrow(
-      'not part of this TasteCode build',
+      `not part of this ${PRODUCT_NAME} build`,
     )
     store.upsert({ id: 'fork', displayName: 'Fork', provider: 'codex', command: 'c', args: [] })
     expect(JSON.parse(readFileSync(location, 'utf8')).harnesses).toContainEqual(hidden)

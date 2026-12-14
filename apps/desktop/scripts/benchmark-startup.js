@@ -207,16 +207,10 @@ export async function measure(executable, index, environment = {}, arguments_ = 
     const ready = Number(READY_PATTERN.exec(output)?.[1])
     const server = Number(SERVER_PATTERN.exec(output)?.[1])
     const settledMatch = SETTLED_PATTERN.exec(output)
-    if (
-      !Number.isFinite(preload) ||
-      !Number.isFinite(moduleLoaded) ||
-      !Number.isFinite(reactCommit) ||
-      !Number.isFinite(firstFrame) ||
-      !Number.isFinite(hydrated) ||
-      !Number.isFinite(catalog) ||
-      !Number.isFinite(ready) ||
-      !Number.isFinite(server)
-    ) {
+    // The page's own marks (module-loaded to catalog-ready) were the classic client's; the
+    // designer's interface reports none of them yet, so only the shell's marks are required and
+    // an absent page mark reads NaN. Its startup budgets are to be measured.
+    if (!Number.isFinite(preload) || !Number.isFinite(ready) || !Number.isFinite(server)) {
       throw new Error(
         `startup markers are missing (exit ${result.code ?? result.signal ?? 'unknown'})\n${output.slice(-4000)}`,
       )
@@ -241,7 +235,9 @@ export async function measure(executable, index, environment = {}, arguments_ = 
       catalog,
       ready,
       server,
-      interactive: Math.max(firstFrame, hydrated, catalog, ready, server),
+      interactive: Math.max(
+        ...[firstFrame, hydrated, catalog, ready, server].filter((mark) => Number.isFinite(mark)),
+      ),
       ...(threadCount === undefined ? {} : { fixture: { threadCount, projectCount } }),
       ...(settled === undefined ? {} : { settled }),
     }

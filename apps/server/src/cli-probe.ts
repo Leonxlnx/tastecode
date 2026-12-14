@@ -33,17 +33,57 @@ const REAL_SYSTEM: CliProbeSystem = {
 const VERSION_TTL_MS = 5 * 60_000
 /** A CLI that would not say its version is asked again sooner. */
 const MISSING_VERSION_TTL_MS = 60_000
+/**
+ * How long after a launch the versions kept from the last one answer without
+ * their CLIs being started: the launch's own work (sign-in reads, model
+ * lists) gets the machine first. A later request reads them again in the
+ * background, as it does any version older than `VERSION_TTL_MS`.
+ */
+export const KEPT_VERSION_LAUNCH_MS = 20_000
 
-type Entry = { stamp: string; version: string | undefined; readAt: number }
+/** Where the versions read in one launch are kept for the next. */
+export type CliVersionSnapshot = {
+  read(): string | undefined
+  write(value: string): void
+}
+
+type Entry = { stamp: string; version: string | undefined; readAt: number; kept?: boolean }
 type Read = { stamp: string; generation: number; version: Promise<string | undefined> }
+
+const SNAPSHOT_VERSION = 1
+const MAX_KEPT = 64
 
 export class CliProbe {
   #entries = new Map<string, Entry>()
   #reads = new Map<string, Read>()
   #generations = new Map<string, number>()
   #beforeRead: (() => Promise<void>) | undefined
+  #snapshot: CliVersionSnapshot | undefined
+  /** Until when versions kept from the last launch answer without a read. */
+  #keptUntil = 0
 
   constructor(private readonly system: CliProbeSystem = REAL_SYSTEM) {}
+
+  /**
+   * Keeps every version read in `snapshot`, and answers from the versions it
+   * holds while the binary that gave each is the one installed (same path,
+   * size and modification time). Starting each CLI for `--version` took
+   * 0.2-4 s apiece at launch, beside the sign-in and model reads the window
+   * waits for. Versions already read in this process are kept.
+   */
+  keepVersionsIn(snapshot: CliVersionSnapshot, now = Date.now()): void {
+    this.#snapshot = snapshot
+    this.#keptUntil = now + KEPT_VERSION_LAUNCH_MS
+    let raw: string | undefined
+    try {
+      raw = snapshot.read()
+    } catch {
+      return
+    }
+    for (const [command, entry] of parseKeptVersions(raw)) {
+      if (!this.#entries.has(command)) this.#entries.set(command, { ...entry, kept: true })
+    }
+  }
 
   /**
    * Starting a CLI for its version blocks the event loop for a moment. The
@@ -77,6 +117,7 @@ export class CliProbe {
     const known = entry?.stamp === stamp ? entry : undefined
     const ttl = known?.version === undefined ? MISSING_VERSION_TTL_MS : VERSION_TTL_MS
     if (known && Date.now() - known.readAt < ttl) return known.version
+    if (known?.kept && Date.now() < this.#keptUntil) return known.version
     // Only a refresh of a known answer is background work; a first read is awaited.
     const read = this.#read(command, stamp, known ? this.#beforeRead : undefined)
     // The same binary answered before: serve that while it is asked again.
@@ -109,6 +150,21 @@ export class CliProbe {
       this.#entries.delete(name)
       this.#reads.delete(name)
     }
+    this.#keep()
+  }
+
+  /** Writes the versions read so far for the next launch; one that could not be read is left out. */
+  #keep(): void {
+    if (!this.#snapshot) return
+    const entries = [...this.#entries]
+      .filter(([, entry]) => entry.version !== undefined)
+      .slice(-MAX_KEPT)
+      .map(([command, { stamp, version, readAt }]) => ({ command, stamp, version, readAt }))
+    try {
+      this.#snapshot.write(JSON.stringify({ version: SNAPSHOT_VERSION, entries }))
+    } catch {
+      // The next launch reads those versions again, as before.
+    }
   }
 
   #generation(command: string): number {
@@ -137,11 +193,45 @@ export class CliProbe {
       // A read that began before an invalidation must not answer for after it.
       if (this.#generation(command) === generation) {
         this.#entries.set(command, { stamp, version: value, readAt: Date.now() })
+        if (value !== undefined) this.#keep()
       }
       if (this.#reads.get(command) === read) this.#reads.delete(command)
     })
     return version
   }
+}
+
+/** The versions a snapshot holds, by command; anything malformed is left out. */
+function parseKeptVersions(raw: string | undefined): Map<string, Entry> {
+  const kept = new Map<string, Entry>()
+  if (!raw) return kept
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return kept
+  }
+  if (typeof parsed !== 'object' || parsed === null) return kept
+  const { version, entries } = parsed as { version?: unknown; entries?: unknown }
+  if (version !== SNAPSHOT_VERSION || !Array.isArray(entries)) return kept
+  for (const candidate of entries.slice(0, MAX_KEPT)) {
+    if (typeof candidate !== 'object' || candidate === null) continue
+    const { command, stamp, version: value, readAt } = candidate as Record<string, unknown>
+    if (
+      typeof command !== 'string' ||
+      !command ||
+      typeof stamp !== 'string' ||
+      !stamp ||
+      typeof value !== 'string' ||
+      !value ||
+      value.length > 512 ||
+      typeof readAt !== 'number' ||
+      !Number.isFinite(readAt)
+    )
+      continue
+    kept.set(command, { stamp, version: value, readAt })
+  }
+  return kept
 }
 
 function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {

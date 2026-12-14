@@ -52,6 +52,27 @@ describe('Codex usage history', () => {
     })
   })
 
+  it('finds usage and short Unicode context after large unrelated prefixes', async () => {
+    const file = await usageFile([])
+    const count = tokenCount('2026-06-02T10:01:00.000Z', { input_tokens: 10, total_tokens: 10 })
+    const rows = [
+      { type: 'session_meta', payload: { id: 'fixture' } },
+      { padding: '€'.repeat(1_000_000), type: 'turn_context', payload: { model: 'unicode' } },
+      {
+        padding: 'x'.repeat(7 * 1024 * 1024),
+        type: 'turn_context',
+        payload: { model: 'too long' },
+      },
+      { padding: 'x'.repeat(8 * 1024 * 1024), ...count },
+    ]
+    await writeFile(file, rows.map((row) => JSON.stringify(row)).join('\r\n') + '\r\n')
+    const result = await resumeCodexUsageHistory(file)
+    expect(result.entries).toMatchObject([
+      { sessionId: 'fixture', model: 'unicode', tokens: { processedTokens: 10 } },
+    ])
+    expect(result.checkpoint?.state).toMatchObject({ currentModel: 'unicode' })
+  })
+
   it('uses nested cache details and last usage after a cumulative rollback', async () => {
     const filePath = await usageFile([
       tokenCount('2026-06-02T10:01:00.000Z', {

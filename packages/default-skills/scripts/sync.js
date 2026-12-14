@@ -8,7 +8,7 @@
 //   node scripts/sync.js --update   fetch and write the measured hashes into
 //                                   skills.json (after moving a pin on purpose)
 //
-// The bundle is gitignored: the skill files are about 13 MB, so only the pins
+// The bundle is gitignored: the skill files are about 16 MB, so only the pins
 // and their hashes live in the repository. A skill's `omit` entry leaves files
 // out of the bundle, and its `patch` entry swaps upstream files for TasteCode's
 // copies in patches/<folder>/ (see the README there). Nothing else is fetched
@@ -122,7 +122,7 @@ export async function verifyBundle(manifest, root = bundleRoot, patches = patche
     for (const relative of Object.keys(skill.patch?.files ?? {})) {
       const shipped = files.get(relative)
       if (!shipped?.equals(await readFile(patchPath(skill, relative, patches))))
-        problems.push(`${skill.folder}: ${relative} is not TasteCode's patched copy`)
+        problems.push(`${skill.folder}: ${relative} is not the patched copy in patches/`)
       files.delete(relative)
     }
     const digest = digestFiles(files)

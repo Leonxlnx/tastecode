@@ -5,6 +5,11 @@ build it. This exists so nothing gets forgotten and so we can argue about scope 
 
 `v1` ships in the first public release · `v2` comes after · `?` undecided
 
+Since 2026-12-08 the interface on `dev` is the designer's (`apps/ui`); the classic client
+(`apps/web`) is deleted there. Which of the features below the new interface has, and which
+still need their UI rebuilt in his design, is marked line by line in
+[feature-inventory.html](./feature-inventory.html).
+
 ---
 
 ## Projects & sessions
@@ -117,6 +122,9 @@ Implementation lanes and release criteria: [PROVIDERS.md](./PROVIDERS.md).
 - [ ] `v2` Desktop notifications when a turn completes
 
 ## Phone — `nightly`
+
+On `dev` the desktop side of pairing (Settings › Phone) is not in the designer's interface yet;
+it returns as its own draft pull request. The phone app and the server side are unchanged.
 
 - [x] Pair by scanning a code in Settings › Phone, or by pasting its link; end-to-end encrypted link pinned to the computer
 - [x] Reach the computer over Wi-Fi or Tailscale, reconnecting on its own

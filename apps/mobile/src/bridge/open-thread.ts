@@ -221,6 +221,7 @@ export class OpenThread {
       status: screen.status,
       error: screen.error ?? null,
       running: view.running,
+      elsewhere: view.running && screen.elsewhere ? (source?.name ?? 'another app') : null,
       waiting: view.running && !streaming && last?.kind !== 'steps' && !approval && !question,
       hasOlder: screen.olderCursor !== undefined,
       loadingOlder: screen.loadingOlder,

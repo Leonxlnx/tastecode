@@ -5,9 +5,11 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -20,6 +22,7 @@ import {
   checkpointRepository,
   clearSnapshotRefs,
   NotARepositoryForCheckpoint,
+  patchSince,
   retainCheckpoint,
   retainCheckpoints,
   restoreSnapshot,
@@ -49,7 +52,9 @@ const read = (file: string) => readFileSync(path.join(repo, file), 'utf8')
 const write = (file: string, text: string) => writeFileSync(path.join(repo, file), text)
 
 // One committed repository with tracked.txt, copied for each test (git-fixture.test-support).
-const template = gitRepositoryTemplate('harness-cp-', { 'tracked.txt': 'original\n' })
+const template = gitRepositoryTemplate('harness-cp-', {
+  'tracked.txt': 'original\n',
+})
 
 beforeEach(() => {
   repo = template.create()
@@ -115,7 +120,12 @@ describe('takeSnapshot', () => {
   it('refuses a folder that is not a repository', async () => {
     const plain = mkdtempSync(path.join(os.tmpdir(), 'harness-plain-'))
     await expect(takeSnapshot(plain)).rejects.toBeInstanceOf(NotARepositoryForCheckpoint)
-    rmSync(plain, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    rmSync(plain, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    })
   })
 
   it('says git refuses a repository another user owns, not that there is none', async () => {
@@ -133,7 +143,12 @@ describe('takeSnapshot', () => {
       expect((refused as DubiousOwnership).message).toContain(repo)
     } finally {
       vi.unstubAllEnvs()
-      rmSync(configDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      rmSync(configDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      })
     }
   })
 
@@ -149,7 +164,9 @@ describe('takeSnapshot', () => {
     const fresh = mkdtempSync(path.join(os.tmpdir(), 'harness-cp-unborn-'))
     try {
       execFileSync('git', ['init', '-b', 'main', fresh], { windowsHide: true })
-      execFileSync('git', ['-C', fresh, 'config', 'core.autocrlf', 'false'], { windowsHide: true })
+      execFileSync('git', ['-C', fresh, 'config', 'core.autocrlf', 'false'], {
+        windowsHide: true,
+      })
       expect((await takeSnapshot(fresh)).clean).toBe(true)
       writeFileSync(path.join(fresh, 'first.txt'), 'before the agent\n')
       const snapshot = await takeSnapshot(fresh)
@@ -162,10 +179,18 @@ describe('takeSnapshot', () => {
       expect(readFileSync(path.join(fresh, 'first.txt'), 'utf8')).toBe('before the agent\n')
       expect(existsSync(path.join(fresh, 'agent.txt'))).toBe(false)
       expect(() =>
-        execFileSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: fresh, stdio: 'ignore' }),
+        execFileSync('git', ['rev-parse', '--verify', 'HEAD'], {
+          cwd: fresh,
+          stdio: 'ignore',
+        }),
       ).toThrow()
     } finally {
-      rmSync(fresh, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      rmSync(fresh, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      })
     }
   })
 
@@ -178,6 +203,43 @@ describe('takeSnapshot', () => {
     expect(git('log', '-1', '--format=%an <%ae>', snapshot.commit).trim()).toBe(
       'TasteCode checkpoint <checkpoint@tastecode.invalid>',
     )
+  })
+})
+
+describe('patchSince', () => {
+  it('gives Undo a patch git can apply back, whatever the diff settings', async () => {
+    // A user's own setting; a textconv driver would change the contents the same way.
+    git('config', 'diff.noprefix', 'true')
+    const before = await takeSnapshot(repo)
+    write('tracked.txt', 'changed\n')
+    writeFileSync(path.join(repo, 'image.bin'), Buffer.from([0, 1, 2, 255, 254, 0, 9, 10, 0, 7]))
+
+    const patch = await patchSince(repo, before.commit, ['tracked.txt', 'image.bin'])
+
+    expect(patch).toContain('diff --git a/tracked.txt b/tracked.txt')
+    expect(patch).toContain('GIT binary patch')
+    // What Undo does with it: reverse the edit block's changes.
+    execFileSync('git', ['apply', '-R', '--check', '-'], {
+      cwd: repo,
+      input: patch,
+      windowsHide: true,
+    })
+  })
+})
+
+describe('patchSince in a project inside a repository', () => {
+  it('names files by absolute path, so Undo knows they are in the project', async () => {
+    mkdirSync(path.join(repo, 'pkg'))
+    const project = path.join(repo, 'pkg')
+    writeFileSync(path.join(project, 'app.txt'), 'before\n')
+    const before = await takeSnapshot(project)
+    writeFileSync(path.join(project, 'app.txt'), 'after\n')
+
+    const patch = await patchSince(project, before.commit, ['app.txt'])
+
+    const absolute = realpathSync(project).split(path.sep).join('/')
+    expect(patch).toContain(`--- a/${absolute}/app.txt`)
+    expect(patch).toContain(`+++ b/${absolute}/app.txt`)
   })
 })
 
@@ -195,7 +257,10 @@ describe('takeSnapshot from the checkout index', () => {
       const checkout = linked ? mkdtempSync(path.join(os.tmpdir(), 'harness-cp-linked-')) : repo
       if (linked) git('worktree', 'add', '--detach', checkout, 'HEAD')
       const inCheckout = (...args: string[]) =>
-        execFileSync('git', args, { cwd: checkout, windowsHide: true }).toString()
+        execFileSync('git', args, {
+          cwd: checkout,
+          windowsHide: true,
+        }).toString()
       const tracked = path.join(checkout, 'tracked.txt')
       // Revoking read access changes ctime, which git would otherwise compare.
       git('config', 'core.trustctime', 'false')
@@ -212,7 +277,12 @@ describe('takeSnapshot from the checkout index', () => {
         chmodSync(tracked, 0o644)
         if (linked) {
           git('worktree', 'remove', '--force', checkout)
-          rmSync(checkout, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+          rmSync(checkout, {
+            recursive: true,
+            force: true,
+            maxRetries: 5,
+            retryDelay: 100,
+          })
         }
       }
     },
@@ -267,7 +337,11 @@ describe('takeSnapshot from the checkout index', () => {
     write('tracked.txt', 'main\n')
     git('commit', '-q', '-am', 'main')
     expect(() =>
-      execFileSync('git', ['merge', 'side'], { cwd: repo, stdio: 'ignore', windowsHide: true }),
+      execFileSync('git', ['merge', 'side'], {
+        cwd: repo,
+        stdio: 'ignore',
+        windowsHide: true,
+      }),
     ).toThrow()
     const conflicted = read('tracked.txt')
 
@@ -292,7 +366,14 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
         ? readFileSync(trace, 'utf8')
             .split('\n')
             .filter(Boolean)
-            .map((line) => JSON.parse(line) as { event: string; sid: string; name?: string })
+            .map(
+              (line) =>
+                JSON.parse(line) as {
+                  event: string
+                  sid: string
+                  name?: string
+                },
+            )
             // Top-level runs only; a git that starts another git nests its session id.
             .filter((event) => event.event === 'cmd_name' && !event.sid.includes('/'))
             .map((event) => event.name ?? '')
@@ -300,7 +381,12 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
       return { result, commands }
     } finally {
       vi.unstubAllEnvs()
-      rmSync(traceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      rmSync(traceDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      })
     }
   }
   /**
@@ -311,7 +397,10 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
   function fullSnapshotTree(): string {
     const indexDir = mkdtempSync(path.join(os.tmpdir(), 'harness-cp-index-'))
     try {
-      const env = { ...process.env, GIT_INDEX_FILE: path.join(indexDir, 'index') }
+      const env = {
+        ...process.env,
+        GIT_INDEX_FILE: path.join(indexDir, 'index'),
+      }
       const run = (...args: string[]) =>
         execFileSync('git', args, { cwd: repo, env, windowsHide: true }).toString().trim()
       const trackedIgnored = git('ls-files', '--cached', '--ignored', '--exclude-standard', '-z')
@@ -322,7 +411,12 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
       if (trackedIgnored.length) run('add', '-f', '--', ...trackedIgnored)
       return run('write-tree')
     } finally {
-      rmSync(indexDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      rmSync(indexDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      })
     }
   }
   const treeOf = (commit: string) => git('rev-parse', `${commit}^{tree}`).trim()
@@ -331,7 +425,10 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
   it('records HEAD with a status instead of rebuilding the tree', async () => {
     const { result: snapshot, commands } = await gitCommands(() => takeSnapshot(repo))
 
-    expect(snapshot).toEqual({ commit: git('rev-parse', 'HEAD').trim(), clean: true })
+    expect(snapshot).toEqual({
+      commit: git('rev-parse', 'HEAD').trim(),
+      clean: true,
+    })
     expect(treeOf(snapshot.commit)).toBe(fullSnapshotTree())
     expect(commands).toContain('status')
     expect(commands).not.toEqual(expect.arrayContaining(FULL_PATH))
@@ -460,6 +557,63 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
 })
 
 describe('restoreSnapshot', () => {
+  it('puts back only the files it is given, and the others stay', async () => {
+    write('deleted.txt', 'committed\n')
+    git('add', '.')
+    git('commit', '-m', 'second')
+    const before = await takeSnapshot(repo)
+    write('tracked.txt', 'chat edit\n')
+    write('made.txt', 'chat file\n')
+    rmSync(path.join(repo, 'deleted.txt'))
+    write('foreign.txt', 'someone else\n')
+    write('.gitignore', 'ignored-by-someone\n')
+
+    const replaced = await restoreSnapshot(repo, before.commit, undefined, [
+      'tracked.txt',
+      'made.txt',
+      'deleted.txt',
+      'unchanged.txt',
+    ])
+    expect(replaced.files?.sort()).toEqual(['deleted.txt', 'made.txt', 'tracked.txt'])
+    expect(read('tracked.txt')).toBe('original\n')
+    expect(existsSync(path.join(repo, 'made.txt'))).toBe(false)
+    expect(read('deleted.txt')).toBe('committed\n')
+    expect(read('foreign.txt')).toBe('someone else\n')
+    expect(read('.gitignore')).toBe('ignored-by-someone\n')
+
+    write('foreign.txt', 'someone else again\n')
+    const undone = await restoreSnapshot(repo, replaced.commit, undefined, replaced.files)
+    expect(undone.files?.sort()).toEqual(['deleted.txt', 'made.txt', 'tracked.txt'])
+    expect(read('tracked.txt')).toBe('chat edit\n')
+    expect(read('made.txt')).toBe('chat file\n')
+    expect(existsSync(path.join(repo, 'deleted.txt'))).toBe(false)
+    expect(read('foreign.txt')).toBe('someone else again\n')
+  })
+
+  it('leaves a commit made since alone and puts back only the given files of it', async () => {
+    const before = await takeSnapshot(repo)
+    write('tracked.txt', 'chat edit\n')
+    write('foreign.txt', 'someone else\n')
+    git('add', '.')
+    git('commit', '-m', 'after the checkpoint')
+    const head = git('rev-parse', 'HEAD')
+
+    await restoreSnapshot(repo, before.commit, undefined, ['tracked.txt'])
+    expect(git('rev-parse', 'HEAD')).toBe(head)
+    expect(read('tracked.txt')).toBe('original\n')
+    expect(read('foreign.txt')).toBe('someone else\n')
+    expect(git('status', '--porcelain')).toBe(' M tracked.txt\n')
+  })
+
+  it('touches no file when none of the given ones changed', async () => {
+    const before = await takeSnapshot(repo)
+    write('foreign.txt', 'someone else\n')
+    const replaced = await restoreSnapshot(repo, before.commit, undefined, ['tracked.txt'])
+    expect(replaced.files).toEqual([])
+    expect(read('foreign.txt')).toBe('someone else\n')
+    expect(read('tracked.txt')).toBe('original\n')
+  })
+
   it('preserves leading whitespace in Git paths and leaves ignored lookalikes alone', async () => {
     write('.gitignore', 'victim.txt\n')
     git('add', '.gitignore')
@@ -473,6 +627,115 @@ describe('restoreSnapshot', () => {
     expect(read('victim.txt')).toBe('private ignored file\n')
     await restoreSnapshot(repo, replaced.commit)
     expect(read(' victim.txt')).toBe('agent file\n')
+  })
+
+  it('backs up a file that became ignored after the checkpoint before overwriting it', async () => {
+    write('.env', 'checkpoint secret\n')
+    const before = await takeSnapshot(repo)
+    write('.gitignore', '.env\n')
+    write('.env', 'newer secret\n')
+
+    const replaced = await restoreSnapshot(repo, before.commit)
+    expect(read('.env')).toBe('checkpoint secret\n')
+    expect(existsSync(path.join(repo, '.gitignore'))).toBe(false)
+    expect(git('show', `${replaced.commit}:.env`)).toBe('newer secret\n')
+
+    await restoreSnapshot(repo, replaced.commit)
+    expect(read('.env')).toBe('newer secret\n')
+    expect(read('.gitignore')).toBe('.env\n')
+  })
+
+  it('backs up an ignored file standing where the checkpoint has a folder', async () => {
+    mkdirSync(path.join(repo, 'config'))
+    write('config/tracked', 'checkpoint\n')
+    git('add', 'config/tracked')
+    git('commit', '-m', 'config folder')
+    const before = await takeSnapshot(repo)
+    git('rm', '-q', 'config/tracked')
+    write('.gitignore', 'config\n')
+    write('config', 'unsaved settings\n')
+
+    const replaced = await restoreSnapshot(repo, before.commit)
+    expect(read('config/tracked')).toBe('checkpoint\n')
+    expect(git('show', `${replaced.commit}:config`)).toBe('unsaved settings\n')
+
+    await restoreSnapshot(repo, replaced.commit)
+    expect(read('config')).toBe('unsaved settings\n')
+  })
+
+  it('restores a project folder to the moment before its first file', async () => {
+    mkdirSync(path.join(repo, 'empty-project'))
+    const project = path.join(repo, 'empty-project')
+    const before = await takeSnapshot(project)
+    writeFileSync(path.join(project, 'first.js'), 'agent change\n')
+
+    await restoreSnapshot(project, before.commit)
+    expect(existsSync(path.join(project, 'first.js'))).toBe(false)
+    expect(read('tracked.txt')).toBe('original\n')
+  })
+
+  // Windows file names cannot hold a colon.
+  it.skipIf(process.platform === 'win32')(
+    'restores a project folder whose name starts with a colon',
+    async () => {
+      const project = path.join(repo, ':work')
+      mkdirSync(project)
+      writeFileSync(path.join(project, 'file.txt'), 'original\n')
+      git('add', '.')
+      git('commit', '-m', 'colon folder')
+      const before = await takeSnapshot(project)
+      writeFileSync(path.join(project, 'file.txt'), 'agent change\n')
+
+      await restoreSnapshot(project, before.commit)
+      expect(readFileSync(path.join(project, 'file.txt'), 'utf8')).toBe('original\n')
+    },
+  )
+
+  it('restores a file marked skip-worktree and leaves the mark in place', async () => {
+    const before = await takeSnapshot(repo)
+    git('update-index', '--skip-worktree', 'tracked.txt')
+    write('tracked.txt', 'agent change\n')
+
+    const replaced = await restoreSnapshot(repo, before.commit)
+    expect(read('tracked.txt')).toBe('original\n')
+    expect(git('ls-files', '-v', 'tracked.txt')).toMatch(/^S /)
+    expect(git('show', `${replaced.commit}:tracked.txt`)).toBe('agent change\n')
+  })
+
+  it('leaves the folders a sparse checkout excludes off the disk', async () => {
+    mkdirSync(path.join(repo, 'keep'))
+    mkdirSync(path.join(repo, 'dir'))
+    write('keep/kept.txt', 'kept\n')
+    write('dir/excluded.txt', 'excluded\n')
+    git('add', '.')
+    git('commit', '-m', 'two folders')
+    git('sparse-checkout', 'set', '--cone', 'keep')
+    expect(existsSync(path.join(repo, 'dir'))).toBe(false)
+    const before = await takeSnapshot(repo)
+    write('keep/kept.txt', 'agent change\n')
+
+    await restoreSnapshot(repo, before.commit)
+    expect(read('keep/kept.txt')).toBe('kept\n')
+    expect(existsSync(path.join(repo, 'dir'))).toBe(false)
+  })
+
+  it('still restores when a checkpointed folder became a link to another folder', async (context) => {
+    mkdirSync(path.join(repo, 'assets'))
+    write('assets/logo.txt', 'checkpoint\n')
+    write('notes.txt', 'checkpoint\n')
+    const before = await takeSnapshot(repo)
+    renameSync(path.join(repo, 'assets'), path.join(repo, 'shared'))
+    try {
+      symlinkSync('shared', path.join(repo, 'assets'), 'dir')
+    } catch {
+      // Windows without Developer Mode or admin rights cannot create one.
+      context.skip()
+    }
+    write('notes.txt', 'agent\n')
+
+    await restoreSnapshot(repo, before.commit)
+
+    expect(read('notes.txt')).toBe('checkpoint\n')
   })
 
   it('backs up working edits to force-staged ignored files without changing their index', async () => {
@@ -694,7 +957,10 @@ describe('nested repositories', () => {
   // outer repository only sees such a folder as a gitlink, so it can neither
   // snapshot its files nor bring them back, and must not break because of it.
   const nestedGit = (...args: string[]) =>
-    execFileSync('git', args, { cwd: path.join(repo, 'app'), windowsHide: true }).toString()
+    execFileSync('git', args, {
+      cwd: path.join(repo, 'app'),
+      windowsHide: true,
+    }).toString()
 
   const initNested = (commit: boolean) => {
     mkdirSync(path.join(repo, 'app'))
@@ -752,6 +1018,64 @@ describe('nested repositories', () => {
     write('tracked.txt', 'agent edit\n')
 
     expect(await changedSince(repo, checkpoint.commit)).toEqual(['tracked.txt'])
+  })
+
+  it('refuses to restore a file where a nested repository now has its folder', async () => {
+    write('app', 'a file at the checkpoint\n')
+    const checkpoint = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'app'))
+    initNested(true)
+    write('tracked.txt', 'agent edit\n')
+
+    await expect(restoreSnapshot(repo, checkpoint.commit)).rejects.toThrow('"app" is a folder now')
+
+    expect(nestedGit('log', '--format=%s')).toBe('scaffold\n')
+    expect(read(path.join('app', 'index.js'))).toBe('x\n')
+    expect(read('tracked.txt')).toBe('agent edit\n')
+  })
+
+  it('refuses to restore a file where a committed submodule now has its folder', async () => {
+    write('app', 'a file at the checkpoint\n')
+    git('add', 'app')
+    git('commit', '-q', '-m', 'app file')
+    const checkpoint = await takeSnapshot(repo)
+    git('rm', '-q', 'app')
+    initNested(true)
+    git('add', 'app')
+    git('commit', '-q', '-m', 'app repository')
+
+    await expect(restoreSnapshot(repo, checkpoint.commit)).rejects.toThrow('"app" is a folder now')
+
+    expect(nestedGit('log', '--format=%s')).toBe('scaffold\n')
+  })
+
+  it('refuses to restore a file where a folder now holds ignored files', async () => {
+    write('.gitignore', '*.log\n')
+    git('add', '.gitignore')
+    git('commit', '-q', '-m', 'ignore logs')
+    write('tool', 'a file at the checkpoint\n')
+    const checkpoint = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'tool'))
+    mkdirSync(path.join(repo, 'tool'))
+    write(path.join('tool', 'run.log'), 'ignored\n')
+
+    await expect(restoreSnapshot(repo, checkpoint.commit)).rejects.toThrow('"tool" is a folder now')
+
+    expect(read(path.join('tool', 'run.log'))).toBe('ignored\n')
+  })
+
+  it('restores a file over a folder whose files the undo brings back', async () => {
+    write('tool', 'a file at the checkpoint\n')
+    const checkpoint = await takeSnapshot(repo)
+    rmSync(path.join(repo, 'tool'))
+    mkdirSync(path.join(repo, 'tool'))
+    write(path.join('tool', 'main.js'), 'agent\n')
+
+    const replaced = await restoreSnapshot(repo, checkpoint.commit)
+    expect(read('tool')).toBe('a file at the checkpoint\n')
+
+    await restoreSnapshot(repo, replaced.commit)
+    expect(read(path.join('tool', 'main.js'))).toBe('agent\n')
   })
 })
 
@@ -811,10 +1135,20 @@ it.each(['checkout', 'git-directory'])(
       store = new Store(location)
       store.addProject(repo)
       for (const id of ['old', 'retained']) {
-        store.addThread({ id, projectPath: repo, provider: 'codex', title: id })
+        store.addThread({
+          id,
+          projectPath: repo,
+          provider: 'codex',
+          title: id,
+        })
         write('tracked.txt', `${id}\n`)
         const snapshot = await takeSnapshot(repo)
-        store.addCheckpoint({ threadId: id, seq: 0, commit: snapshot.commit, label: id })
+        store.addCheckpoint({
+          threadId: id,
+          seq: 0,
+          commit: snapshot.commit,
+          label: id,
+        })
         await retainCheckpoint(repo, store.checkpointNamespace, snapshot.commit)
       }
       store.closeThread('old')
@@ -858,7 +1192,12 @@ it.each(['checkout', 'git-directory'])(
       expect(git('show', `${retained}:tracked.txt`)).toBe('retained\n')
     } finally {
       store?.close()
-      rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      rmSync(data, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      })
     }
   },
 )

@@ -235,7 +235,7 @@ final class DocumentView: UIView {
 
   private func take(_ type: ObjectIdentifier, for content: DocLayout.Content) -> UIView {
     if let view = spare[type]?.popLast() {
-      view.isHidden = false
+      view.setHiddenIfChanged(false)
       return view
     }
     let view: UIView
@@ -256,7 +256,7 @@ final class DocumentView: UIView {
     Self.clearText(view)
     let type = ObjectIdentifier(Swift.type(of: view))
     if spare[type, default: []].count < 6 {
-      view.isHidden = true
+      view.setHiddenIfChanged(true)
       spare[type, default: []].append(view)
     } else {
       view.removeFromSuperview()
@@ -541,30 +541,30 @@ final class ImageBlockView: UIView {
         }
       }
       picture.frame = layout.frame
-      picture.isHidden = false
-      placeholder.isHidden = true
-      spinner.stopAnimating()
-      icon.isHidden = true
-      label.isHidden = true
+      picture.setHiddenIfChanged(false)
+      placeholder.setHiddenIfChanged(true)
+      spinner.setAnimating(false)
+      icon.setHiddenIfChanged(true)
+      label.setHiddenIfChanged(true)
       accessibilityTraits = [.image, .button]
     case .loading:
-      picture.isHidden = true
+      picture.setHiddenIfChanged(true)
       picture.image = nil
       picture.alpha = 0
-      placeholder.isHidden = false
+      placeholder.setHiddenIfChanged(false)
       placeholder.frame = layout.frame
       spinner.center = CGPoint(x: layout.frame.midX, y: layout.frame.midY)
-      spinner.startAnimating()
-      icon.isHidden = true
-      label.isHidden = true
+      spinner.setAnimating(true)
+      icon.setHiddenIfChanged(true)
+      label.setHiddenIfChanged(true)
       accessibilityTraits = .image
       context?.loadImage(layout)
     case .missing:
-      picture.isHidden = true
-      placeholder.isHidden = true
-      spinner.stopAnimating()
-      icon.isHidden = false
-      label.isHidden = false
+      picture.setHiddenIfChanged(true)
+      placeholder.setHiddenIfChanged(true)
+      spinner.setAnimating(false)
+      icon.setHiddenIfChanged(false)
+      label.setHiddenIfChanged(false)
       label.text = layout.label
       label.frame = layout.frame
       icon.frame = CGRect(x: 0, y: layout.frame.minY, width: 20, height: max(layout.frame.height, 18))

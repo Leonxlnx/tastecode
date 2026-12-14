@@ -208,7 +208,7 @@ test('bundles the patched copies, no library, and nothing that fetches one', asy
     )
     assert.match(
       (await verifyBundle(pinned, root, patches)).join('\n'),
-      /SKILL\.md is not TasteCode's patched copy/,
+      /SKILL\.md is not the patched copy in patches\//,
     )
   } finally {
     await rm(temp, { recursive: true, force: true })

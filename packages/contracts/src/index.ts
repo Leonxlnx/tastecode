@@ -1,12 +1,17 @@
 export * from './chat-import.js'
+export * from './computer.js'
+export * from './computer-stop-key.js'
 export * from './connections.js'
 export * from './domain.js'
 export * from './phone.js'
+export * from './product.js'
 export * from './protocol.js'
 export * from './pull-requests.js'
+export * from './simulator.js'
 export * from './usage-history.js'
 export type {
   ProviderHistoryListOptions,
   ProviderHistorySession,
+  ProviderLiveSession,
   ProviderHistorySource,
 } from './provider-history.js'

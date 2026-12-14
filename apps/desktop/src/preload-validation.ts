@@ -40,6 +40,17 @@ export function isOwnServerToken(value: unknown): value is string {
   return typeof value === 'string' && /^[\w-]{16,128}$/.test(value)
 }
 
+/** Why the app's server failed to start, as main sends it: exactly one of its two shapes. */
+export function isServerStartFailure(
+  value: unknown,
+): value is { kind: 'port-taken'; port: number } | { kind: 'failed'; reason: string } {
+  if (typeof value !== 'object' || value === null) return false
+  const failure = value as { kind?: unknown; port?: unknown; reason?: unknown }
+  if (failure.kind === 'port-taken')
+    return Number.isInteger(failure.port) && (failure.port as number) > 0
+  return failure.kind === 'failed' && typeof failure.reason === 'string'
+}
+
 export function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }

@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type {
@@ -22,11 +23,21 @@ import {
   claudeUserMessage,
 } from './adapter.js'
 import type { ClaudeQueryFactory, ClaudeQueryRuntime } from './sdk-runtime.js'
+import { transcriptEvents } from './history.js'
 import { createClaudeMcpBootstrap } from './mcp-bootstrap.js'
 import { claudeProjectFolder } from './session-copy.js'
 import { Store } from '../../../apps/server/src/store.js'
-import { reduce, emptyThread } from '../../../apps/web/src/thread-store.js'
-import { projectThreadItems } from '../../../apps/web/src/ui/turns.js'
+import { reduce, emptyThread } from '../../../apps/ui/src/engine/lib/thread-store.js'
+import { projectThreadItems } from '../../../apps/ui/src/engine/lib/turns.js'
+
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, readFileSync: vi.fn(fs.readFileSync) }
+})
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, readFile: vi.fn(fs.readFile) }
+})
 
 vi.mock('./mcp-bootstrap.js', async (original) => ({
   ...(await original<typeof import('./mcp-bootstrap.js')>()),
@@ -804,6 +815,75 @@ describe('Claude Agent SDK session', () => {
     }
   })
 
+  it('resumes a session started in Code Mode with Code Mode on for that session only', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        // From a Claude Code error report (#2656): resuming a Code Mode session
+        // fails during startup unless its env setting is on.
+        if (
+          input.options.resume &&
+          !JSON.stringify(input.options.settings ?? {}).includes('CODE_MODE')
+        ) {
+          vi.spyOn(query, 'initializationResult').mockRejectedValue(
+            new Error(
+              "Claude Code returned an error result: Failed to resume session: This session was started in Code Mode (experimental), which is off in this run, so it can't be resumed. To resume it, set CLAUDE_CODE_EXPERIMENTAL_CODE_MODE to 1 in the env block of --settings (the Agent SDK's settings option).",
+            ),
+          )
+        }
+        return query
+      },
+    })
+    const sessionId = crypto.randomUUID()
+    try {
+      const thread = await adapter.resumeThread(`claude-${sessionId}`, '/repo', {
+        effort: 'ultracode',
+      })
+
+      expect(fake.inputs.map(({ options }) => [options.resume, options.settings])).toEqual([
+        [sessionId, { ultracode: true }],
+        [sessionId, { ultracode: true, env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } }],
+      ])
+      expect(fake.queries[0]!.closed).toBe(true)
+      // A restart of the same session keeps the setting; the next session never gets it.
+      await adapter.prepareTurn(thread.id, { effort: 'high' })
+      expect(fake.inputs.map(({ options }) => [options.resume, options.settings])[2]).toEqual([
+        sessionId,
+        { env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: '1' } },
+      ])
+      await adapter.dispose()
+      await adapter.startThread('/repo')
+      expect(fake.inputs.at(-1)!.options.settings).toBeUndefined()
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it.each([
+    'Failed to resume session: This session was started by a newer version of Claude Code.',
+    'Failed to resume session: This session was started in Code Mode (experimental), which this build does not include.',
+  ])('does not start again for another resume refusal: %s', async (refusal) => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        vi.spyOn(query, 'initializationResult').mockRejectedValue(
+          new Error(`Claude Code returned an error result: ${refusal}`),
+        )
+        return query
+      },
+    })
+    try {
+      await expect(adapter.resumeThread(`claude-${crypto.randomUUID()}`, '/repo')).rejects.toThrow(
+        refusal,
+      )
+      expect(fake.inputs).toHaveLength(1)
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   describe('a session carried on from a saved one', () => {
     const SAVED = '44444444-4444-4444-8444-444444444444'
     const savedIn = () => {
@@ -1116,6 +1196,96 @@ describe('Claude Agent SDK session', () => {
     },
   )
 
+  it('marks the exit code of a process that ended before it started, and nothing else', async () => {
+    const fake = harness()
+    let failure = 'Claude Code process exited with code 1'
+    const adapter = new ClaudeCodeAdapter({
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        vi.spyOn(query, 'initializationResult').mockRejectedValue(new Error(failure))
+        return query
+      },
+    })
+    try {
+      const exit = await adapter.startThread('/repo').catch((error: unknown) => error)
+      // The words stay the process's own; the server names the chat's agent from the code.
+      expect(exit).toBeInstanceOf(Error)
+      expect((exit as Error).message).toBe('Claude Code process exited with code 1')
+      expect((exit as { startExitCode?: unknown }).startExitCode).toBe(1)
+
+      expect(exit).not.toHaveProperty('startExitDetail')
+
+      // The SDK adds the tail of stderr: its last line goes with the code.
+      failure =
+        'Claude Code process exited with code 2. stderr: Starting…\nInvalid API key · Please run /login\n'
+      const tail = await adapter.startThread('/repo').catch((error: unknown) => error)
+      expect(tail).toMatchObject({
+        startExitCode: 2,
+        startExitDetail: 'Invalid API key · Please run /login',
+      })
+
+      failure = 'Claude Code returned an error result: Invalid API key'
+      const other = await adapter.startThread('/repo').catch((error: unknown) => error)
+      expect(other).toEqual(new Error(failure))
+      expect(other).not.toHaveProperty('startExitCode')
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('takes the last stderr line it read itself when the exit message has none', async () => {
+    const fake = harness()
+    const { PassThrough } = await import('node:stream')
+    const { EventEmitter } = await import('node:events')
+    const spawn = (() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        pid: undefined,
+        killed: false,
+        exitCode: 1,
+        signalCode: null,
+        kill: () => true,
+      })
+      setTimeout(() => {
+        child.stderr.write('Starting\nInvalid API key · Please run /login\n')
+        child.stderr.end()
+      }, 0)
+      return child
+    }) as unknown as ConstructorParameters<typeof ClaudeCodeAdapter>[0] extends infer O
+      ? O extends { spawn?: infer S }
+        ? S
+        : never
+      : never
+    const adapter = new ClaudeCodeAdapter({
+      spawn,
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        input.options?.spawnClaudeCodeProcess?.({
+          command: 'claude',
+          args: [],
+          env: {},
+          signal: new AbortController().signal,
+        } as never)
+        vi.spyOn(query, 'initializationResult').mockRejectedValue(
+          new Error('Claude Code process exited with code 1'),
+        )
+        return query
+      },
+    })
+    try {
+      const exit = await adapter.startThread('/repo').catch((error: unknown) => error)
+      expect(exit).toMatchObject({
+        message: 'Claude Code process exited with code 1',
+        startExitCode: 1,
+        startExitDetail: 'Invalid API key · Please run /login',
+      })
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   it('streams assistant text through one started/delta/completed lifecycle', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
@@ -1348,6 +1518,92 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  // From a Claude Code 2.1.333 error report (#2658): a run that ended without an answer
+  // gives an error result whose only error is Claude Code's own diagnostic line.
+  const diagnosticResult = (terminalReason: string, errors: string[] = []) =>
+    ({
+      ...(resultMessage(true) as object),
+      terminal_reason: terminalReason,
+      errors: [
+        '[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null',
+        ...errors,
+      ],
+    }) as SDKMessage
+
+  it.each([
+    ['aborted_streaming', 'interrupted', []],
+    ['aborted_tools', 'interrupted', []],
+    ['completed', 'failed', ['Claude Code ended the turn without an answer.']],
+  ] as const)(
+    'never shows the diagnostic of a turn that ended %s without Stop',
+    async (terminalReason, status, shown) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      const logs: string[] = []
+      adapter.on('event', (event) => events.push(event))
+      adapter.on('log', (line) => logs.push(line))
+      try {
+        const thread = await adapter.startThread('/repo')
+        await adapter.sendTurn(thread.id, 'Run tests')
+        fake.queries[0]!.emitMessage(diagnosticResult(terminalReason))
+        await tick()
+        expect(events.find((event) => event.type === 'turn.completed')).toMatchObject({ status })
+        expect(
+          events.flatMap((event) => (event.type === 'thread.error' ? [event.message] : [])),
+        ).toEqual(shown)
+        expect(logs.some((line) => line.includes('[ede_diagnostic] result_type=user'))).toBe(true)
+      } finally {
+        await adapter.dispose()
+      }
+    },
+  )
+
+  it('shows an error entry that is not text instead of failing on it', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    try {
+      const thread = await adapter.startThread('/repo')
+      await adapter.sendTurn(thread.id, 'Run tests')
+      fake.queries[0]!.emitMessage({
+        ...(resultMessage(true) as object),
+        errors: [42],
+      } as unknown as SDKMessage)
+      await tick()
+      expect(events.find((event) => event.type === 'turn.completed')).toMatchObject({
+        status: 'failed',
+      })
+      expect(
+        events.flatMap((event) => (event.type === 'thread.error' ? [event.message] : [])),
+      ).toEqual(['42'])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('shows the real errors of a failed turn without its diagnostic line', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    try {
+      const thread = await adapter.startThread('/repo')
+      await adapter.sendTurn(thread.id, 'Run tests')
+      fake.queries[0]!.emitMessage(diagnosticResult('model_error', ['API Error: 529 Overloaded']))
+      await tick()
+      expect(events.find((event) => event.type === 'turn.completed')).toMatchObject({
+        status: 'failed',
+      })
+      expect(
+        events.flatMap((event) => (event.type === 'thread.error' ? [event.message] : [])),
+      ).toEqual(['API Error: 529 Overloaded'])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   it.each(['receipt first', 'result first'] as const)(
     'keeps a stopped turn open for a steer that outlives it (%s)',
     async (order) => {
@@ -1577,6 +1833,313 @@ describe('Claude Agent SDK session', () => {
     expect(events.find((event) => event.type === 'thread.error')).toMatchObject({
       message: 'API error: overloaded',
     })
+    adapter.dispose()
+  })
+
+  it('shows a turn that ended on an API error as an error, as its saved history does', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    const turnId = await adapter.sendTurn(thread.id, 'Hello')
+    const text =
+      'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.","details":{"error_code":"claude_code_version_too_old"}}}'
+    // Claude Code answers a refused request with a synthetic assistant message that
+    // names the error, then a `success` result with is_error and the same text.
+    fake.queries[0]!.emitMessage(apiErrorMessage(text, 'invalid_request'))
+    fake.queries[0]!.emitMessage(apiErrorResult(text))
+    await tick()
+
+    // The chat gets the API's own message in a sentence, not its JSON.
+    const shown =
+      'Claude refused the request: Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.'
+    expect(messageTexts(events)).toEqual([])
+    expect(
+      events.flatMap((event) =>
+        event.type === 'item.completed' && event.item.type === 'error' ? [event.item] : [],
+      ),
+    ).toEqual([
+      expect.objectContaining({ turnId, type: 'error', status: 'completed', text: shown }),
+    ])
+    expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
+      { type: 'turn.completed', turnId, status: 'failed' },
+    ])
+    // The chat shows it as its error, with the offers that come with one.
+    expect(events.reduce(reduce, emptyThread).error?.message).toBe(shown)
+    adapter.dispose()
+  })
+
+  it.each([
+    ['an API error', true, false],
+    ['an API error the user stopped', true, true],
+    ['no API error', false, false],
+  ])(
+    'shows one error when the session ends before the result of a run with %s',
+    async (_case, apiError, stopped) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      const thread = await adapter.startThread('/repo')
+      const turnId = await adapter.sendTurn(thread.id, 'Hello')
+      const text = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+      const shown = 'Claude is overloaded right now. Try again in a few minutes.'
+      if (apiError) fake.queries[0]!.emitMessage(apiErrorMessage(text, 'overloaded'))
+      await tick()
+      if (stopped) await adapter.interrupt()
+      fake.queries[0]!.close()
+      await tick()
+
+      // The run ended on the API error, so that is the turn's one error, not the session's
+      // end after it. After a Stop the turn ends as stopped; the text stays the answer it was,
+      // in its sentence.
+      const ended = 'Claude Code session ended before the turn completed.'
+      const error = apiError && !stopped ? shown : ended
+      expect(messageTexts(events)).toEqual(stopped ? [{ turnId, text: shown }] : [])
+      expect(events.filter((event) => event.type === 'thread.error')).toEqual([
+        expect.objectContaining({ message: error }),
+      ])
+      expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
+        { type: 'turn.completed', turnId, status: stopped ? 'interrupted' : 'failed' },
+      ])
+      const state = events.reduce(reduce, emptyThread)
+      expect(state.items.filter((item) => item.type === 'error').map((item) => item.text)).toEqual([
+        error,
+      ])
+      expect(state.error?.message).toBe(error)
+      adapter.dispose()
+    },
+  )
+
+  it.each([
+    ['a result that says the run succeeded', false],
+    ['an answer after it', true],
+  ] as const)(
+    'keeps an API error that the turn went on from as a message, in a sentence (%s)',
+    async (_variant, answered) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      const thread = await adapter.startThread('/repo')
+      const turnId = await adapter.sendTurn(thread.id, 'Hello')
+      const text = 'API Error: 500 {"type":"error","error":{"type":"api_error"}}'
+      fake.queries[0]!.emitMessage(apiErrorMessage(text, 'server_error'))
+      if (answered) fake.queries[0]!.emitMessage(assistantMessage('message-b', 'Done'))
+      fake.queries[0]!.emitMessage(resultMessage(false))
+      await tick()
+
+      expect(messageTexts(events)).toEqual([
+        { turnId, text: "Claude's servers had a problem (error 500). Try again in a few minutes." },
+        ...(answered ? [{ turnId, text: 'Done' }] : []),
+      ])
+      expect(
+        events.some((event) => event.type === 'item.completed' && event.item.type === 'error'),
+      ).toBe(false)
+      expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
+        { type: 'turn.completed', turnId, status: 'completed' },
+      ])
+      expect(events.reduce(reduce, emptyThread).error).toBeUndefined()
+      adapter.dispose()
+    },
+  )
+
+  it.each([
+    ['the steer runs', true],
+    ['the steer is cancelled without a run', false],
+  ] as const)(
+    'shows an API error that ended a run as the turn error unless a steer carries the turn on (%s)',
+    async (_variant, steerRuns) => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo')
+        const query = fake.queries[0]!
+        const prompts = fake.inputs[0]!.prompt[Symbol.asyncIterator]()
+        query.emitMessage(initMessage(['msg_lifecycle_v1']))
+        const turnId = await adapter.sendTurn(thread.id, 'A')
+        const prompt = (await prompts.next()).value!
+        await adapter.steer(thread.id, 'B')
+        const steer = (await prompts.next()).value!
+        const text = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+        const shown = 'Claude is overloaded right now. Try again in a few minutes.'
+        query.emitMessage(lifecycle(steer.uuid!, 'queued'))
+        query.emitMessage(apiErrorMessage(text, 'overloaded'))
+        query.emitMessage(apiErrorResult(text))
+        query.emitMessage(lifecycle(prompt.uuid!, 'cancelled'))
+        if (steerRuns) {
+          query.emitMessage(lifecycle(steer.uuid!, 'started'))
+          query.emitMessage(assistantMessage('message-b', 'Answer to B'))
+          query.emitMessage(resultMessage(false))
+          query.emitMessage(lifecycle(steer.uuid!, 'completed'))
+        } else {
+          query.emitMessage(lifecycle(steer.uuid!, 'cancelled'))
+        }
+        await tick()
+
+        const errors = events.flatMap((event) =>
+          event.type === 'item.completed' && event.item.type === 'error' ? [event.item.text] : [],
+        )
+        expect(messageTexts(events)).toEqual(
+          steerRuns
+            ? [
+                { turnId, text: shown },
+                { turnId, text: 'Answer to B' },
+              ]
+            : [],
+        )
+        expect(errors).toEqual(steerRuns ? [] : [shown])
+        expect(events.filter((event) => event.type === 'turn.completed')).toEqual([
+          { type: 'turn.completed', turnId, status: steerRuns ? 'completed' : 'failed' },
+        ])
+        expect(events.reduce(reduce, emptyThread).error?.message).toBe(
+          steerRuns ? undefined : shown,
+        )
+      } finally {
+        await adapter.dispose()
+      }
+    },
+  )
+
+  it('shows a turn that ended on an API error as its saved transcript does', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const live: DomainEvent[] = []
+    adapter.on('event', (event) => live.push(event))
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Hello')
+    const text =
+      'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.","details":{"error_code":"claude_code_version_too_old"}}}'
+    fake.queries[0]!.emitMessage(assistantMessage('message-a', 'Reading the files'))
+    fake.queries[0]!.emitMessage(apiErrorMessage(text, 'invalid_request'))
+    fake.queries[0]!.emitMessage(apiErrorResult(text))
+    await tick()
+    adapter.dispose()
+
+    // The same turn as claude 2.1.332 saves it: the made-up message carries
+    // isApiErrorMessage, its `error` and the model `<synthetic>`.
+    const session = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const at = Date.parse('2026-12-05T10:00:00.000Z')
+    const saved = (
+      uuid: string,
+      parentUuid: string | null,
+      type: 'user' | 'assistant',
+      message: Record<string, unknown>,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      type,
+      uuid,
+      parentUuid,
+      sessionId: session,
+      cwd: '/repo',
+      timestamp: new Date(at).toISOString(),
+      message: { role: type, ...message },
+      ...extra,
+    })
+    const dir = mkdtempSync(path.join(tmpdir(), 'claude-api-error-'))
+    try {
+      const file = path.join(dir, `${session}.jsonl`)
+      const rows = [
+        saved('u1', null, 'user', { content: 'Hello' }),
+        saved('a1', 'u1', 'assistant', {
+          id: 'message-a',
+          model: 'claude-opus-5',
+          content: [{ type: 'text', text: 'Reading the files' }],
+          stop_reason: null,
+        }),
+        saved(
+          'a2',
+          'a1',
+          'assistant',
+          {
+            id: 'synthetic-1',
+            model: '<synthetic>',
+            type: 'message',
+            content: [{ type: 'text', text }],
+            stop_reason: 'stop_sequence',
+            usage: { input_tokens: 0, output_tokens: 0 },
+          },
+          { error: 'invalid_request', isApiErrorMessage: true },
+        ),
+      ]
+      writeFileSync(file, rows.map((row) => JSON.stringify(row)).join('\n') + '\n')
+      const replay = await transcriptEvents(file, {
+        id: session,
+        locator: file,
+        revision: 'r',
+        workspacePath: '/repo',
+        title: 'Hello',
+        createdAt: at,
+        updatedAt: at,
+      })
+
+      // What the chat shows: the answer's rows (the server adds the prompt to a live
+      // turn), the turn's outcome and the chat's error.
+      const shown = (events: DomainEvent[]) => {
+        const state = events.reduce(reduce, emptyThread)
+        return {
+          items: state.items
+            .filter((item) => item.role !== 'user')
+            .map(({ type, role, status, text }) => ({ type, role, status, text })),
+          turns: events.flatMap((event) => (event.type === 'turn.completed' ? [event.status] : [])),
+          error: state.error?.message,
+          running: state.running,
+        }
+      }
+      // Both in the same sentence, not the API's JSON.
+      const sentence =
+        'Claude refused the request: Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.'
+      expect(shown(live)).toEqual(shown(replay))
+      expect(shown(live)).toEqual({
+        items: [
+          { type: 'message', role: 'assistant', status: 'completed', text: 'Reading the files' },
+          { type: 'error', role: 'assistant', status: 'completed', text: sentence },
+        ],
+        turns: ['failed'],
+        error: sentence,
+        running: false,
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps an API error that a Stop caused as the answer it was', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    const turnId = await adapter.sendTurn(thread.id, 'Hello')
+    await adapter.interrupt()
+    fake.queries[0]!.emitMessage(apiErrorMessage('API Error: Request was aborted.', 'unknown'))
+    await tick()
+
+    expect(messageTexts(events)).toEqual([{ turnId, text: 'API Error: Request was aborted.' }])
+    expect(
+      events.some((event) => event.type === 'item.completed' && event.item.type === 'error'),
+    ).toBe(false)
+    adapter.dispose()
+  })
+
+  it('books a turn that ended on an API error to the model that ran it', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Hello')
+    fake.queries[0]!.emitMessage(assistantMessage('message-a', 'Reading the files'))
+    fake.queries[0]!.emitMessage(apiErrorMessage('API Error: 529 overloaded', 'overloaded'))
+    fake.queries[0]!.emitMessage(apiErrorResult('API Error: 529 overloaded'))
+    await tick()
+
+    expect(events.filter((event) => event.type === 'usage.updated')).toEqual([
+      { type: 'usage.updated', usage: expect.objectContaining({ model: 'claude-opus-5' }) },
+    ])
     adapter.dispose()
   })
 
@@ -1831,6 +2394,122 @@ describe('Claude Agent SDK session', () => {
       store.close()
       adapter.dispose()
     }
+  })
+
+  describe('the cost of a session that carries on in a new process', () => {
+    /** A result whose running total is `total`, from the session `sessionId`. */
+    const result = (sessionId: string, total: number, isError = false) =>
+      ({
+        ...(resultMessage(isError) as object),
+        total_cost_usd: total,
+        session_id: sessionId,
+      }) as SDKMessage
+    const costs = (events: DomainEvent[]) =>
+      events.flatMap((event) =>
+        event.type === 'usage.updated' && event.usage.contextWindow === undefined
+          ? [event.usage]
+          : [],
+      )
+    const adapters: ClaudeCodeAdapter[] = []
+    afterEach(async () => {
+      await Promise.all(adapters.splice(0).map((adapter) => adapter.dispose()))
+    })
+    /** Its own config folder, so a resume reads no real transcript. */
+    const open = () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({
+        createQuery: fake.createQuery,
+        accountHome: mkdtempSync(path.join(tmpdir(), 'harness-claude-account-')),
+      })
+      adapters.push(adapter)
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      /** One turn that ends with `result`. */
+      const turn = async (threadId: string, message: SDKMessage) => {
+        await adapter.sendTurn(threadId, 'Work')
+        fake.queries.at(-1)!.emitMessage(message)
+        await tick()
+      }
+      return { adapter, events, turn }
+    }
+
+    it('books none of the earlier turns a resumed session reports in its first result', async () => {
+      const sessionId = crypto.randomUUID()
+      const { adapter, events, turn } = open()
+      const thread = await adapter.resumeThread(`claude-${sessionId}`, '/repo')
+      // Claude Code restored this conversation's running total, which TasteCode never saw.
+      await turn(thread.id, result(sessionId, 204.3))
+      await turn(thread.id, result(sessionId, 204.5))
+
+      expect(costs(events).map((usage) => usage.costUsd?.toFixed(2))).toEqual([undefined, '0.20'])
+      // Its own cost is unknown, not $0: left out, the usage history can still estimate it.
+      expect(costs(events)[0]).not.toHaveProperty('costUsd')
+      // Its tokens still count.
+      expect(costs(events)[0]).toMatchObject({ inputTokens: 1, outputTokens: 1 })
+    })
+
+    it('counts on from the total the previous process of the session reached', async () => {
+      const first = open()
+      const thread = await first.adapter.startThread('/repo')
+      const sessionId = thread.id.slice('claude-'.length)
+      await first.turn(thread.id, result(sessionId, 0.1))
+      await first.turn(thread.id, result(sessionId, 0.25))
+      // The idle chat's process is released, and its next prompt resumes it.
+      await first.adapter.dispose()
+
+      const next = open()
+      await next.adapter.resumeThread(thread.id, '/repo')
+      await next.turn(thread.id, result(sessionId, 0.3))
+      expect(costs(next.events).map((usage) => usage.costUsd?.toFixed(2))).toEqual(['0.05'])
+    })
+
+    it('counts on from the total of the session a fork copies', async () => {
+      const source = crypto.randomUUID()
+      const from = mkdtempSync(path.join(tmpdir(), 'harness-claude-saved-'))
+      mkdirSync(path.join(from, 'projects', '-elsewhere'), { recursive: true })
+      writeFileSync(
+        path.join(from, 'projects', '-elsewhere', `${source}.jsonl`),
+        `${JSON.stringify({ type: 'user', uuid: 'u1', sessionId: source, message: { role: 'user', content: 'PLUM-42' } })}\n`,
+      )
+      const before = open()
+      await before.adapter.resumeThread(`claude-${source}`, '/repo')
+      await before.turn(`claude-${source}`, result(source, 1))
+      await before.turn(`claude-${source}`, result(source, 2))
+      await before.adapter.dispose()
+
+      // The chat moves to another account, which carries on a copy of the session.
+      const accountHome = mkdtempSync(path.join(tmpdir(), 'harness-claude-account-'))
+      const fake = harness()
+      const moved = new ClaudeCodeAdapter({ createQuery: fake.createQuery, accountHome })
+      adapters.push(moved)
+      const events: DomainEvent[] = []
+      moved.on('event', (event) => events.push(event))
+      const thread = await moved.forkThread('/repo', {
+        threadId: `claude-${source}`,
+        accountHome: from,
+      })
+      await moved.sendTurn(thread.id, 'Work')
+      fake.queries[0]!.emitMessage(result(thread.id.slice('claude-'.length), 2.5))
+      await tick()
+      expect(costs(events).map((usage) => usage.costUsd?.toFixed(2))).toEqual(['0.50'])
+    })
+
+    it('does not let a zeroed result restart the count', async () => {
+      const { adapter, events, turn } = open()
+      const thread = await adapter.startThread('/repo')
+      const sessionId = thread.id.slice('claude-'.length)
+      await turn(thread.id, result(sessionId, 0.1))
+      // A crash or startup error may report a zeroed total.
+      await turn(thread.id, result(sessionId, 0, true))
+      await turn(thread.id, result(sessionId, 0.25))
+      expect(costs(events).map((usage) => usage.costUsd?.toFixed(2))).toEqual([
+        '0.10',
+        undefined,
+        '0.15',
+      ])
+      // A zeroed total tells nothing about that turn's cost either.
+      expect(costs(events)[1]).not.toHaveProperty('costUsd')
+    })
   })
 
   it('reports what the main chain holds in context after each turn', async () => {
@@ -2665,10 +3344,48 @@ describe('Claude task plan', () => {
   })
 
   it.each([
-    [{ PATH: '/usr/bin' }, { PATH: '/usr/bin', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' }],
+    [{ PATH: '/usr/bin' }, { PATH: '/usr/bin', NO_PROXY: '127.0.0.1' }],
+    [
+      { https_proxy: 'http://proxy:8080', no_proxy: 'corp.example' },
+      { https_proxy: 'http://proxy:8080', no_proxy: 'corp.example,127.0.0.1' },
+    ],
+    [
+      { HTTP_PROXY: 'http://proxy:8080', No_Proxy: 'corp.example 127.0.0.1' },
+      { HTTP_PROXY: 'http://proxy:8080', No_Proxy: 'corp.example 127.0.0.1' },
+    ],
+    [
+      { HTTPS_PROXY: 'http://proxy:8080', NO_PROXY: '*' },
+      { HTTPS_PROXY: 'http://proxy:8080', NO_PROXY: '*' },
+    ],
+  ] as const)(
+    'keeps the 127.0.0.1 MCP servers outside a proxy for %j',
+    async (environment, expected) => {
+      // Claude Code 2.1.332 sends MCP HTTP requests through HTTPS_PROXY or HTTP_PROXY,
+      // loopback included, unless NO_PROXY names the host.
+      const fake = harness()
+      const given = { ...environment }
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery, environment: given })
+      try {
+        await adapter.startThread('/repo')
+        expect(fake.inputs[0]!.options.env).toEqual({
+          ...expected,
+          CLAUDE_CODE_ENABLE_TODO_TOOLS: '1',
+        })
+        expect(given).toEqual(environment)
+      } finally {
+        await adapter.dispose()
+      }
+    },
+  )
+
+  it.each([
+    [
+      { PATH: '/usr/bin' },
+      { PATH: '/usr/bin', NO_PROXY: '127.0.0.1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
+    ],
     [
       { PATH: '/usr/bin', CLAUDE_CODE_ENABLE_TODO_TOOLS: '0' },
-      { PATH: '/usr/bin', CLAUDE_CODE_ENABLE_TODO_TOOLS: '0' },
+      { PATH: '/usr/bin', NO_PROXY: '127.0.0.1', CLAUDE_CODE_ENABLE_TODO_TOOLS: '0' },
     ],
   ] as const)(
     'passes CLAUDE_CODE_ENABLE_TODO_TOOLS through the session environment as %j',
@@ -2691,22 +3408,74 @@ describe('Claude task plan', () => {
 })
 
 describe('Claude SDK user messages', () => {
-  it('keeps long unicode and multiline prompts in the SDK message body', () => {
+  it('prepares image steers in order while another prompt can run', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const other = new ClaudeCodeAdapter({ createQuery: harness().createQuery })
+    const dir = mkdtempSync(path.join(tmpdir(), 'harness-steer-input-'))
+    const image = path.join(dir, 'frame.png')
+    writeFileSync(image, Buffer.from([1, 2, 3]))
+    let release!: (value: string) => void
+    const delayed = new Promise<string>((resolve) => {
+      release = resolve
+    })
+    try {
+      const firstThread = await adapter.startThread(dir)
+      const otherThread = await other.startThread(dir)
+      const prompts = fake.inputs[0]!.prompt[Symbol.asyncIterator]()
+      await adapter.sendTurn(firstThread.id, 'start')
+      await prompts.next()
+      const reader = vi
+        .mocked(readFile)
+        .mockClear()
+        .mockImplementationOnce(() => delayed)
+      const a = adapter.steer(firstThread.id, 'first', [image])
+      const b = adapter.steer(firstThread.id, 'second')
+      await other.sendTurn(otherThread.id, 'independent')
+      expect(vi.mocked(readFileSync).mock.calls.filter(([file]) => file === image)).toHaveLength(0)
+      expect(reader.mock.calls.filter(([file]) => file === image)).toHaveLength(1)
+      release('AQID')
+      await Promise.all([a, b])
+      expect((await prompts.next()).value?.message.content).toMatchObject([
+        { text: 'first' },
+        { source: { data: 'AQID' } },
+      ])
+      expect((await prompts.next()).value?.message.content).toMatchObject([{ text: 'second' }])
+      let finish!: (value: string) => void
+      const late = new Promise<string>((resolve) => {
+        finish = resolve
+      })
+      reader.mockImplementationOnce(() => late)
+      const abandoned = adapter.steer(firstThread.id, 'late', [image])
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      await adapter.dispose()
+      finish('AQID')
+      await expect(abandoned).rejects.toThrow()
+    } finally {
+      release('AQID')
+      await Promise.all([adapter.dispose(), other.dispose()])
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps long unicode and multiline prompts in the SDK message body', async () => {
     const text = ` Grüße 🧪\n${'x'.repeat(40_000)}`
-    expect(claudeUserMessage(text).message).toEqual({
+    expect((await claudeUserMessage(text)).message).toEqual({
       role: 'user',
       content: [{ type: 'text', text }],
     })
   })
 
-  it('embeds images and keeps other selected files readable by path', () => {
+  it('embeds images and keeps other selected files readable by path', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'harness-claude-attachment-'))
     try {
       const image = path.join(directory, 'sample.png')
       const document = path.join(directory, 'notes.txt')
       writeFileSync(image, 'image bytes')
       writeFileSync(document, 'notes')
-      expect(claudeUserMessage('Describe these.', [image, document]).message.content).toEqual([
+      expect(
+        (await claudeUserMessage('Describe these.', [image, document])).message.content,
+      ).toEqual([
         {
           type: 'text',
           text: `Describe these.\n\nAttached file paths:\n- ${JSON.stringify(document)}`,
@@ -2919,6 +3688,31 @@ function assistantMessage(id: string, text: string): SDKMessage {
   } as unknown as SDKMessage
 }
 
+/** The assistant message Claude Code makes up for a request the API refused. */
+function apiErrorMessage(text: string, error: string): SDKMessage {
+  // SAFETY: The adapter reads only the envelope, error, message id, model and content.
+  return {
+    type: 'assistant',
+    parent_tool_use_id: null,
+    error,
+    uuid: crypto.randomUUID(),
+    session_id: 'session-1',
+    message: {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      model: '<synthetic>',
+      type: 'message',
+      content: [{ type: 'text', text }],
+    },
+  } as unknown as SDKMessage
+}
+
+/** The `success` result that ends a run on an API error: is_error, its text, no `errors`. */
+function apiErrorResult(text: string): SDKMessage {
+  const { errors: _errors, ...result } = resultMessage(false) as SDKMessage & { errors?: unknown }
+  return { ...result, is_error: true, result: text } as SDKMessage
+}
+
 /** One assistant message that starts parallel Bash calls, as Claude sends them. */
 function bashCalls(id: string, commands: string[]): SDKMessage {
   // SAFETY: The adapter reads only the envelope, message id, model and content of this fixture.
@@ -3046,5 +3840,238 @@ describe('Claude plan-limit events', () => {
     ])
     expect(logs.filter((line) => line.startsWith('rate limit'))).toEqual([])
     await adapter.dispose()
+  })
+})
+
+describe('Claude scheduled wake-ups', () => {
+  const MINUTE = 60_000
+  const adapters: ClaudeCodeAdapter[] = []
+
+  afterEach(async () => {
+    await Promise.all(adapters.splice(0).map((adapter) => adapter.dispose()))
+    vi.useRealTimers()
+  })
+
+  /** A local time on Friday 4 December 2026. */
+  const at = (hours: number, minutes: number, day = 4) =>
+    new Date(2026, 11, day, hours, minutes).getTime()
+
+  /** A session whose turns each make one call and get `result` back, as /loop does. At 12:03. */
+  async function looping() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    vi.setSystemTime(at(12, 3))
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    adapters.push(adapter)
+    const changes: boolean[] = []
+    adapter.on('backgroundWorkChanged', () => changes.push(adapter.hasBackgroundWork()))
+    const thread = await adapter.startThread('/repo')
+    const query = fake.queries[0]!
+    const call = async (
+      id: string,
+      name: string,
+      input: Record<string, unknown>,
+      result: unknown,
+      isError = false,
+    ) => {
+      await adapter.sendTurn(thread.id, 'Loop')
+      query.emitMessage(taskToolUse(id, name, input))
+      const reply = taskToolResult(id, isError ? 'failed' : 'ok', result) as unknown as {
+        message: { content: Array<Record<string, unknown>> }
+      }
+      if (isError) reply.message.content[0]!.is_error = true
+      query.emitMessage(reply as unknown as SDKMessage)
+      query.emitMessage(resultMessage(false))
+      await tick()
+    }
+    const scheduleWakeup = (id: string, at: number) =>
+      call(
+        id,
+        'ScheduleWakeup',
+        { delaySeconds: 300, reason: 'CI takes a while', prompt: '/loop check CI' },
+        { scheduledFor: at, clampedDelaySeconds: 300, wasClamped: false },
+      )
+    return { adapter, changes, query, call, scheduleWakeup }
+  }
+
+  it('holds the process until a little after the wake-up a loop scheduled', async () => {
+    const { adapter, changes, scheduleWakeup } = await looping()
+    await scheduleWakeup('wake-1', Date.now() + 5 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    expect(changes).toEqual([true])
+
+    // Looked for two minutes past its time, then taken as gone.
+    await vi.advanceTimersByTimeAsync(7 * MINUTE - 1)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(changes).toEqual([true, false])
+  })
+
+  it('keeps holding while each run of the loop schedules the next', async () => {
+    const { adapter, changes, scheduleWakeup } = await looping()
+    await scheduleWakeup('wake-1', Date.now() + 5 * MINUTE)
+    await vi.advanceTimersByTimeAsync(5 * MINUTE)
+    // The wake-up starts a run, which schedules the next one.
+    await scheduleWakeup('wake-2', Date.now() + 5 * MINUTE)
+    await vi.advanceTimersByTimeAsync(6 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    expect(changes).toEqual([true])
+  })
+
+  it('lets the process go once the agent ends the loop', async () => {
+    const { adapter, changes, call, scheduleWakeup } = await looping()
+    await scheduleWakeup('wake-1', Date.now() + 5 * MINUTE)
+    await call(
+      'wake-2',
+      'ScheduleWakeup',
+      { stop: true },
+      { scheduledFor: 0, clampedDelaySeconds: 0, wasClamped: false, stopped: true },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(changes).toEqual([true, false])
+  })
+
+  it('holds for a scheduled task only in the hour before it fires', async () => {
+    const { adapter, changes, call } = await looping()
+    await call(
+      'cron-1',
+      'CronCreate',
+      { cron: '0 15 * * *', prompt: 'check again', recurring: false },
+      { id: 'c1', humanSchedule: 'at 3pm', recurring: false, nextFireAt: at(15, 0) },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    await vi.advanceTimersByTimeAsync(at(14, 0) - Date.now() - 1)
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+
+    await call('cron-2', 'CronDelete', { id: 'c1' }, { id: 'c1' })
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(changes).toEqual([true, false])
+  })
+
+  it('holds a recurring task from its cron expression, again after each fire', async () => {
+    const { adapter, changes, call } = await looping()
+    // `/loop 5m check CI`, on a CLI that does not report the next fire.
+    await call(
+      'cron-1',
+      'CronCreate',
+      { cron: '*/5 * * * *', prompt: 'check CI', recurring: true },
+      { id: 'c1', humanSchedule: 'every 5 minutes', recurring: true },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(2 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    // 12:05 has passed; 12:10 is next.
+    await vi.advanceTimersByTimeAsync(4 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(3 * 60 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    expect(changes).toEqual([true])
+
+    await call('cron-2', 'CronDelete', { id: 'c1' }, { id: 'c1' })
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(changes).toEqual([true, false])
+  })
+
+  it('lets a recurring task go when it expires after seven days', async () => {
+    const { adapter, changes, call } = await looping()
+    await call(
+      'cron-1',
+      'CronCreate',
+      { cron: '0 * * * *', prompt: 'check CI', recurring: true },
+      { id: 'c1', humanSchedule: 'hourly', recurring: true },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(7 * 24 * 60 * MINUTE - 2 * 60 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(2 * 60 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(changes).toEqual([true, false])
+  })
+
+  it("finds a one-shot task's time from its expression and does not repeat it", async () => {
+    const { adapter, changes, call } = await looping()
+    await call(
+      'cron-1',
+      'CronCreate',
+      { cron: '30 14 * * *', prompt: 'check again', recurring: false },
+      { id: 'c1', humanSchedule: 'at 2:30pm', recurring: false },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    await vi.advanceTimersByTimeAsync(at(13, 30) - Date.now())
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(at(14, 32) - Date.now())
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    await vi.advanceTimersByTimeAsync(24 * 60 * MINUTE)
+    expect(changes).toEqual([true, false])
+  })
+
+  it('keeps to the reported time when it cannot read the expression', async () => {
+    const { adapter, changes, call } = await looping()
+    // Nothing reported, nothing read: nothing to hold for.
+    await call(
+      'cron-1',
+      'CronCreate',
+      { cron: '0 9 * * MON', prompt: 'check', recurring: true },
+      { id: 'c1', humanSchedule: 'Mondays at 9am', recurring: true },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    // Reported: held until two minutes past it, and not again.
+    await call(
+      'cron-2',
+      'CronCreate',
+      { cron: '@hourly', prompt: 'check', recurring: true },
+      { id: 'c2', humanSchedule: 'hourly', recurring: true, nextFireAt: at(13, 0) },
+    )
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(at(13, 2) - Date.now())
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(changes).toEqual([true, false])
+  })
+
+  it('ignores a call that failed', async () => {
+    const { adapter, changes, call } = await looping()
+    await call(
+      'wake-1',
+      'ScheduleWakeup',
+      { delaySeconds: 300, reason: 'CI', prompt: '/loop check CI' },
+      { scheduledFor: Date.now() + 5 * MINUTE, clampedDelaySeconds: 300, wasClamped: false },
+      true,
+    )
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(changes).toEqual([])
+  })
+
+  it('counts a wake-up and a background task as one piece of work', async () => {
+    const { adapter, changes, query, scheduleWakeup } = await looping()
+    const tasks = (...ids: string[]) =>
+      ({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: ids.map((task_id) => ({ task_id, task_type: 'local_bash', description: 'Check' })),
+        uuid: crypto.randomUUID(),
+        session_id: 'session-1',
+      }) as unknown as SDKMessage
+    query.emitMessage(tasks('check'))
+    await tick()
+    await scheduleWakeup('wake-1', Date.now() + 5 * MINUTE)
+    query.emitMessage(tasks())
+    await tick()
+    expect(adapter.hasBackgroundWork()).toBe(true)
+    await vi.advanceTimersByTimeAsync(7 * MINUTE)
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    expect(changes).toEqual([true, false])
+  })
+
+  it('ends the hold with the process that kept the schedule', async () => {
+    const { adapter, changes, query, scheduleWakeup } = await looping()
+    await scheduleWakeup('wake-1', Date.now() + 5 * MINUTE)
+    query.close()
+    await tick()
+    expect(adapter.hasBackgroundWork()).toBe(false)
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    expect(changes).toEqual([true, false])
   })
 })

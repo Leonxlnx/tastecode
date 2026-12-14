@@ -7,6 +7,18 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./ids": {
+      "types": "./dist/ids.d.ts",
+      "default": "./dist/ids.js"
+    },
+    "./computer-stop-key": {
+      "types": "./dist/computer-stop-key.d.ts",
+      "default": "./dist/computer-stop-key.js"
+    },
+    "./product": {
+      "types": "./dist/product.d.ts",
+      "default": "./dist/product.js"
     }
   },
   "main": "./dist/index.js",

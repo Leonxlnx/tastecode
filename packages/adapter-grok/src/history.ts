@@ -3,8 +3,12 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import type { ProviderHistorySession, ProviderHistorySource } from '@harness/contracts'
 import { grokHistoryEvents, record, text } from './history-transcript.js'
+import { liveGrokSessions, type GrokLiveCache } from './live-sessions.js'
 
 export type GrokHistoryOptions = { root?: string }
+
+/** How the ACP adapter names a Grok chat's thread (adapter-acp: `acp-<agent>-<session>`). */
+const ACP_THREAD = 'acp-grok-'
 
 /** Read Grok's local session store without launching the CLI or modifying its files. */
 export function createGrokHistorySource(options: GrokHistoryOptions = {}): ProviderHistorySource {
@@ -13,7 +17,15 @@ export function createGrokHistorySource(options: GrokHistoryOptions = {}): Provi
   // Background refreshes list every session again. An unchanged summary file
   // keeps its parsed contents instead of being resolved, read and parsed again.
   const summaries = new Map<string, { revision: string; summary: Record<string, unknown> }>()
+  // What the last listing found, for the frequent check of which sessions run.
+  let known: ProviderHistorySession[] = []
+  const liveCache: GrokLiveCache = new Map()
   return {
+    // A chat TasteCode runs over ACP (Grok with MCP servers) is named after its session:
+    // `acp-grok-<id>`, with no session reported apart from it. Without this its saved
+    // session was imported again as a second chat.
+    resolveSessionId: (threadId) =>
+      threadId.startsWith(ACP_THREAD) ? threadId.slice(ACP_THREAD.length) : threadId,
     async list() {
       const sessions: ProviderHistorySession[] = []
       const listed = new Set<string>()
@@ -96,7 +108,11 @@ export function createGrokHistorySource(options: GrokHistoryOptions = {}): Provi
       for (const directory of summaries.keys()) {
         if (!listed.has(directory)) summaries.delete(directory)
       }
+      known = sessions
       return sessions.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+    },
+    live() {
+      return liveGrokSessions(known, liveCache)
     },
     async read(session) {
       if (!session.locator) return []

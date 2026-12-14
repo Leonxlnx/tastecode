@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import { acquireDataLease } from './data-lease.js'
 import { storeLocation } from './data-location.js'
 import { DatabaseSync } from './sqlite.js'
@@ -56,7 +57,7 @@ describe('database location migration', () => {
     const current = path.join(root, 'tastecode.db')
     const release = acquireDataLease(owner === 'legacy' ? legacy : current)
     try {
-      expect(() => storeLocation({ HARNESS_DATA_DIR: root })).toThrow(/Close TasteCode/)
+      expect(() => storeLocation({ HARNESS_DATA_DIR: root })).toThrow(`Close ${PRODUCT_NAME}`)
       expect(existsSync(legacy)).toBe(true)
       expect(existsSync(current)).toBe(false)
     } finally {

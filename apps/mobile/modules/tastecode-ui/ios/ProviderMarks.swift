@@ -1,5 +1,5 @@
 
-// The desktop's provider marks (apps/web/src/ui/ProviderIcon.tsx and
+// The desktop's provider marks (apps/ui/src/engine/lib/ProviderIcon.tsx and
 // agent-marks.ts), as SVG path data. Copied, not shared: the phone has its own
 // build. Keep both in step when a mark changes.
 

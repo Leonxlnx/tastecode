@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -97,6 +97,31 @@ describe('sub-agent chats in the store', () => {
       reopened.append('child', message('answer after restart'))
       expect(reopened.searchSessions({ query: 'answer after restart' }).results).toEqual([])
       expect(reopened.subagents.ofParent('main')).toEqual([run()])
+    } finally {
+      reopened.close()
+    }
+  })
+
+  it('keeps the account a run was placed on across a restart, in its snapshot', () => {
+    const seeded = new Store(file)
+    seed(seeded)
+    const placed = run({
+      accountId: 'work',
+      snapshot: { id: 'a1', state: 'running', threadId: 'child', accountId: 'work' },
+    })
+    seeded.subagents.add(placed)
+    seeded.subagents.add(run({ itemId: 'subagent-2', shortId: 'a2', threadId: 'other' }))
+    seeded.close()
+
+    const reopened = new Store(file)
+    try {
+      expect(reopened.subagents.get('subagent-1')).toEqual(placed)
+      expect(reopened.subagents.get('subagent-2')).not.toHaveProperty('accountId')
+      const settled = reopened.subagents.interruptUnfinished(50)
+      expect(settled.find((entry) => entry.itemId === 'subagent-1')?.snapshot).toMatchObject({
+        state: 'interrupted',
+        accountId: 'work',
+      })
     } finally {
       reopened.close()
     }
@@ -202,6 +227,22 @@ describe('sub-agent chats in the store', () => {
     store.close()
   })
 
+  it('prunes a closed chat’s sub-agent chats with it, and archives them', () => {
+    const store = new Store(':memory:')
+    seed(store)
+    store.subagents.add(run())
+    store.closeThread('main')
+    const archive = path.join(dir, 'pruned.ndjson')
+    // One closed chat: its sub-agent chat is part of it, not a second one.
+    expect(store.pruneHistory(Date.now() + 1_000, archive)).toBe(1)
+    expect(store.thread('main')).toBeUndefined()
+    expect(store.thread('child')).toBeUndefined()
+    expect(store.history('child')).toEqual([])
+    expect(store.subagents.ofParent('main')).toEqual([])
+    expect(readFileSync(archive, 'utf8')).toContain('private sub-agent answer')
+    store.close()
+  })
+
   it('adds the owner column to a database written before it existed', () => {
     const seeded = new Store(file)
     seeded.addProject('/repo')
@@ -256,5 +297,19 @@ describe('sub-agent settings', () => {
     expect(store.subagentSettings()).toEqual({ otherProviders: true })
     store.setSubagentOtherProviders(false)
     expect(store.subagentSettings()).toEqual({ otherProviders: false })
+  })
+
+  it('keeps the account choice apart from the provider answer', () => {
+    const store = new Store(':memory:')
+    expect(store.setSubagentAccounts('same')).toEqual({ accounts: 'same' })
+    expect(store.setSubagentOtherProviders(true)).toEqual({
+      otherProviders: true,
+      accounts: 'same',
+    })
+    expect(store.setSubagentAccounts('spread')).toEqual({
+      otherProviders: true,
+      accounts: 'spread',
+    })
+    expect(store.subagentSettings()).toEqual({ otherProviders: true, accounts: 'spread' })
   })
 })

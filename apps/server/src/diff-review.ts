@@ -9,16 +9,16 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { snapshotBase, takeSnapshot } from './checkpoint.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
+import { readFilePatch, readReviewPatches } from './review-patches.js'
 import type { Store } from './store.js'
+import { gitEnvironment } from './git-environment.js'
 
 const run = promisify(execFile)
 
 type ParsedHunk = { value: DiffHunk; patch: string }
 type ParsedFile = { value: DiffFile; patch: string; targetId: string; hunks: ParsedHunk[] }
 type ParsedDiff = { value: SessionDiff; files: ParsedFile[] }
-type DecisionReader = Pick<Store, 'diffDecision'>
-
-const NO_DECISIONS: DecisionReader = { diffDecision: () => undefined }
+type DecisionReader = Pick<Store, 'diffDecisions'>
 
 export class StaleDiffSnapshotError extends Error {
   constructor() {
@@ -37,7 +37,7 @@ export async function readSessionDiff(
 
 /** Read the current checkout against HEAD without enabling destructive review actions. */
 export async function readWorkspaceDiff(repoPath: string): Promise<SessionDiff> {
-  return (await parseDiff(repoPath, `workspace-${digest(repoPath)}`, NO_DECISIONS)).value
+  return (await parseDiff(repoPath, `workspace-${digest(repoPath)}`)).value
 }
 
 export async function reviewDiffHunk(
@@ -90,10 +90,11 @@ async function currentDiff(
 async function parseDiff(
   repoPath: string,
   threadId: string,
-  store: DecisionReader,
+  store?: DecisionReader,
 ): Promise<ParsedDiff> {
   const root = canonicalCheckoutRoot(repoPath)
-  const scope = path.relative(root, realpathSync(repoPath)) || '.'
+  // Git's top-level literal pathspecs use '/' even on Windows.
+  const scope = path.relative(root, realpathSync(repoPath)).split(path.sep).join('/') || '.'
   // Before the first commit, changes are shown against the empty tree.
   const snapshotFrom = await snapshotBase(root)
   const base = snapshotFrom.head ?? snapshotFrom.tree
@@ -101,9 +102,31 @@ async function parseDiff(
   repoPath = root
   const tree = (await git(repoPath, ['rev-parse', `${snapshot.commit}^{tree}`])).trim()
   const version = digest(`${base}\0${tree}`)
-  const files = await changedFiles(repoPath, base, snapshot.commit, scope)
-  // Bounded fan-out: a formatter sweep can touch thousands of files, and one
-  // git process per file all at once hits Windows process-creation limits.
+  const parsed = await parseReviewFiles(repoPath, threadId, store, base, snapshot.commit, scope)
+  return {
+    value: { threadId, version, files: parsed.map((file) => file.value) },
+    files: parsed,
+  }
+}
+
+/** Parse the immutable trees captured for this refresh, including patches used by reject. */
+export async function parseReviewFiles(
+  repoPath: string,
+  threadId: string,
+  store: DecisionReader | undefined,
+  base: string,
+  commit: string,
+  scope = '.',
+): Promise<ParsedFile[]> {
+  const files = await changedFiles(repoPath, base, commit, scope)
+  // Only a Review with decisions can reject a file and needs the payload that restores it.
+  // The read-only workspace Review shows a binary change as a label, so Git summarizes it.
+  const binary = store !== undefined
+  const patches =
+    files.length > 1
+      ? await readReviewPatches(git, repoPath, base, commit, scope, binary)
+      : new Map<string, string>()
+  // Bound concurrent Git processes when several paths require the individual reader.
   const parsed: ParsedFile[] = []
   const batch = 8
   for (let offset = 0; offset < files.length; offset += batch) {
@@ -113,45 +136,37 @@ async function parseDiff(
   async function parseFile(
     file: Awaited<ReturnType<typeof changedFiles>>[number],
   ): Promise<ParsedFile> {
-    const paths = file.previousPath ? [file.previousPath, file.path] : [file.path]
-    const patch = await git(repoPath, [
-      'diff',
-      '--binary',
-      '--no-color',
-      '--no-ext-diff',
-      '--no-textconv',
-      '--src-prefix=a/',
-      '--dst-prefix=b/',
-      '--find-renames',
-      '--unified=3',
-      base,
-      snapshot.commit,
-      '--',
-      // A pathspec also matches everything below a folder of the same name,
-      // such as foo/bar.ts added where the file foo was deleted.
-      ...paths.flatMap((file) => [`:(top,literal)${file}`, `:(top,literal,exclude)${file}/`]),
-    ])
+    const patch =
+      patches.get(file.path) ?? (await readFilePatch(git, repoPath, base, commit, file, binary))
     const hunks = parseHunks(file.path, patch, file.status === 'renamed')
     const targetId = digest(`file\0${file.path}\0${patch}`)
-    const fileDecision = store.diffDecision(threadId, fileTarget(targetId))
     const value: DiffFile = {
       path: file.path,
       ...(file.previousPath ? { previousPath: file.previousPath } : {}),
       status: file.status,
       binary: isBinaryPatch(patch),
-      hunks: hunks.map((hunk) => {
-        const decision = store.diffDecision(threadId, hunkTarget(hunk.value.id))
-        return { ...hunk.value, ...(decision ? { decision } : {}) }
-      }),
-      ...(fileDecision ? { decision: fileDecision } : {}),
+      hunks: hunks.map((hunk) => hunk.value),
     }
     return { value, patch, targetId, hunks }
   }
 
-  return {
-    value: { threadId, version, files: parsed.map((file) => file.value) },
-    files: parsed,
+  if (store) {
+    const targets = parsed.flatMap((file) => [
+      fileTarget(file.targetId),
+      ...file.hunks.map((hunk) => hunkTarget(hunk.value.id)),
+    ])
+    const decisions = store.diffDecisions(threadId, targets)
+    for (const file of parsed) {
+      const decision = decisions.get(fileTarget(file.targetId))
+      if (decision) file.value.decision = decision
+      for (const hunk of file.value.hunks) {
+        const decision = decisions.get(hunkTarget(hunk.id))
+        if (decision) hunk.decision = decision
+      }
+    }
   }
+
+  return parsed
 }
 
 /** Only the header can say a file is binary; its own text may quote these markers. */
@@ -277,6 +292,9 @@ export async function reverseUnifiedDiff(repoPath: string, patch: string): Promi
   let oldLeft = 0
   let newLeft = 0
   const lines = patch.split('\n')
+  // How many file paths the patch names, and how many of them were absolute
+  // paths inside the project folder.
+  const named = { paths: 0, inProject: 0 }
   const relative = lines
     .flatMap((line, index) => {
       if (line.startsWith('diff --git ')) {
@@ -284,7 +302,7 @@ export async function reverseUnifiedDiff(repoPath: string, patch: string): Promi
         binary = false
         missingMode = true
         oldLeft = newLeft = 0
-        return relativePatchPath(line, roots)
+        return relativePatchPath(line, roots, named)
       }
       // Older imported Codex turns joined files with a blank line, which
       // `--recount` would read as one more context line of the previous hunk.
@@ -329,27 +347,56 @@ export async function reverseUnifiedDiff(repoPath: string, patch: string): Promi
         line.startsWith('copy to ') ||
         line.startsWith('Binary files ')
       ) {
-        return relativePatchPath(line, roots)
+        return relativePatchPath(line, roots, named)
       }
       return line
     })
     .join('\n')
 
-  const child = spawnCli(
-    'git',
-    ['apply', '--reverse', '--binary', '--recount', '--whitespace=nowarn', '-'],
-    { cwd: repoPath },
-  )
-  const captured = captureCli(child, 30_000)
-  child.stdin.on('error', () => undefined)
-  child.stdin.end(relative)
-  const result = await captured
-  if (result.code !== 0)
-    // Git's own reason stays out of the message the user sees, but goes along as the
-    // cause, so a log or a failed test says which file and line did not apply.
-    throw new Error('Could not apply diff decision. Check the working tree and retry.', {
+  const apply = (extra: readonly string[]) => {
+    const child = spawnCli(
+      'git',
+      ['apply', '--reverse', '--binary', '--recount', '--whitespace=nowarn', ...extra, '-'],
+      // Untranslated, so the checks below can read Git's verbose lines.
+      { cwd: repoPath, env: gitEnvironment({ LC_ALL: 'C' }) },
+    )
+    const captured = captureCli(child, 30_000)
+    child.stdin.on('error', () => undefined)
+    child.stdin.end(relative)
+    return captured
+  }
+  // Git's own reason stays out of the message the user sees, but goes along as the
+  // cause, so a log or a failed test says which file and line did not apply.
+  const failure = (result: { code: number | null; stderr: string }) =>
+    new Error('Could not apply diff decision. Check the working tree and retry.', {
       cause: new Error(result.stderr.trim() || `git apply exited with ${result.code}`),
     })
+
+  // In a subfolder, Git reads a Git patch's paths from the repository root and
+  // skips, without failing, every file outside the folder. Checkpoint diffs and
+  // imported Codex turns name files from the project folder instead, so check
+  // which reading applies before changing anything.
+  const scope = gitPath(path.relative(canonicalCheckoutRoot(repoPath), realpathSync(repoPath)))
+  let extra: string[] = []
+  // Absolute paths in the project folder say which reading is meant; relative ones
+  // can match files from either, so they are checked first.
+  if (scope !== '' && named.paths > 0 && named.inProject === named.paths)
+    extra = [`--directory=${scope}`]
+  else if (scope !== '') {
+    const applies = (result: { code: number | null; stderr: string }) =>
+      result.code === 0 && !/^Skipped patch /m.test(result.stderr)
+    const fromRoot = await apply(['--check', '--verbose'])
+    if (!applies(fromRoot)) {
+      const fromFolder = [`--directory=${scope}`]
+      if (applies(await apply(['--check', '--verbose', ...fromFolder]))) extra = fromFolder
+      // A patch that also edited files outside the folder still reverses the
+      // ones inside it, as before.
+      else if (fromRoot.code !== 0 || !/^Checking patch /m.test(fromRoot.stderr))
+        throw failure(fromRoot)
+    }
+  }
+  const result = await apply(extra)
+  if (result.code !== 0) throw failure(result)
 }
 
 function gitPath(value: string): string {
@@ -357,8 +404,14 @@ function gitPath(value: string): string {
   return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized
 }
 
-function relativePatchPath(line: string, roots: ReadonlySet<string>): string {
+function relativePatchPath(
+  line: string,
+  roots: ReadonlySet<string>,
+  named: { paths: number; inProject: number },
+): string {
   const relative = (value: string): string => {
+    if (/^"?(?:[ab]\/)?\/dev\/null"?$/.test(value)) return value
+    named.paths += 1
     const quoted = value.startsWith('"')
     const start = quoted ? '"' : ''
     for (const root of roots) {
@@ -369,7 +422,10 @@ function relativePatchPath(line: string, roots: ReadonlySet<string>): string {
       for (const spelling of spellings) {
         for (const prefix of ['a/', 'b/', '']) {
           const absolute = `${start}${prefix}${spelling}/`
-          if (value.startsWith(absolute)) return `${start}${prefix}${value.slice(absolute.length)}`
+          if (value.startsWith(absolute)) {
+            named.inProject += 1
+            return `${start}${prefix}${value.slice(absolute.length)}`
+          }
         }
       }
     }
@@ -408,6 +464,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
     // default, and ENOBUFS would break review for exactly those sessions.
     const { stdout } = await run('git', args, {
       cwd,
+      env: gitEnvironment(),
       windowsHide: true,
       timeout: 20_000,
       maxBuffer: 64 * 1024 * 1024,

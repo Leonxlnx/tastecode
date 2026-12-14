@@ -1,0 +1,95 @@
+/* ---------- Every agent's MCP servers and skills (settings/McpServers.tsx, SkillList.tsx) ----------
+   The groups under his Connections and Skills lists, built from his Settings parts
+   (`yl-set__*`, `yl-chip`, `yl-switch`); only what those parts don't have is here, in his
+   tokens and literal values. */
+
+/* The heading's tools: the agent chip, then the refresh, together at its end. */
+.f-mcp-tools-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* With one agent there's nothing to pick: its name, as quiet as the heading. */
+.f-mcp-agent {
+  padding: 0 8px;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 1 var(--font-ui);
+}
+
+/* A server's tools, once its row is open: each on a line, its name then what it does. */
+.f-mcp-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.f-mcp-tool {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  font: 400 12px / 16px var(--font-ui);
+}
+
+.f-mcp-tool__name {
+  flex: none;
+  color: var(--nd-text-2);
+  font-weight: 500;
+}
+
+.f-mcp-tool__about {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Who a form's change is for, where the Segments sit in his forms' foot. */
+.f-mcp-for {
+  padding-left: 6px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+}
+
+/* A second tray row sits right under the first: no gap of its own above it. */
+.yl-set__add + .yl-acc + .f-mcp-add2 {
+  margin-top: 0;
+}
+
+/* Errors that belong to the group, not a row: in his error colour, on the hint's line. */
+.f-mcp-error {
+  color: #c4372b;
+}
+
+p.f-mcp-error:not(.yl-set__hint--after) {
+  margin-top: 6px;
+}
+
+.f-mcp-tray-error {
+  padding: 0 14px 10px;
+}
+
+/* A skill's switch beside its row, in the row's line (like his account's button there). */
+.f-mcp-switch {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 32px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.f-mcp-switch:disabled {
+  opacity: 0.6;
+}
+
+.f-mcp-switch:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}

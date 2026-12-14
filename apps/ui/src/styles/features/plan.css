@@ -1,0 +1,8 @@
+/* ---------- A plan to build or change (chat/PlanCard.tsx) ----------
+   The designer's wrap-up box (.yl-wrap) holding a plan instead of a recap: the card has no
+   close button, so the plan runs to the card's right edge as it does on its left. Nothing of
+   his is restyled here. */
+
+.yl-wrap[data-plan] > .yl-wrap__card {
+  padding-right: 16px;
+}

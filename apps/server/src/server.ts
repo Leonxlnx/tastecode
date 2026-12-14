@@ -1,3 +1,5 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import os from 'node:os'
 import path from 'node:path'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { isIPv4 } from 'node:net'
@@ -12,6 +14,7 @@ import {
   type ProviderId,
   type ProviderStatus,
   type ThreadSettings,
+  PRODUCT_NAME,
 } from '@harness/contracts'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
@@ -31,6 +34,10 @@ import { PushBus } from './push-bus.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
+import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
+import { chatChangedBy } from './computer-use/chat-changes.js'
+import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
+import { DesktopIndicator, type IndicatorNotice } from './computer-use/indicator.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
 import type { CheckoutPullRequests } from './checkout-pull-request.js'
 import type { PullRequestService } from './pull-requests.js'
@@ -41,6 +48,8 @@ import { DEFAULT_PORT } from './server-config.js'
 import { Store } from './store.js'
 import { createProjectListProjector, type ProjectListState } from './project-list.js'
 import { browseFolders } from './project-browser.js'
+import { createChatFolder, isChatFolder, repositoryCandidates } from './chat-folder.js'
+import { chatFoldersRoot } from './product-paths.js'
 import {
   DEFAULT_PHONE_PORT,
   PHONE_METHODS,
@@ -56,24 +65,26 @@ import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import { commitCheckout, pushCheckout } from './workspace-git.js'
-import {
-  listWorkspaceDirectory,
-  readWorkspaceTextFile,
-  searchWorkspaceFiles,
-} from './workspace-files.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { createSerializedResultCache, serializeSuccessResponse } from './response-serializer.js'
-import { ChatImportService, openCodeChatReader } from './chat-import.js'
+import { ChatImportService } from './chat-import.js'
 import { createT3CodeReader } from './chat-import-t3.js'
-import { ProviderHistory } from './provider-history.js'
+import { SimulatorService } from './simulator/service.js'
+import { createSimulatorHubProxy } from './simulator/proxy.js'
+import {
+  SIMULATOR_AGENT_INSTRUCTIONS,
+  SIMULATOR_MCP_SERVER_ID,
+  SimulatorMcpServer,
+} from './simulator/mcp.js'
+import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-history.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
 import { STREAM_QUIET_BACKGROUND_WAIT_MS, StreamQuiet } from './stream-quiet.js'
 
 const SERVER_VERSION = '0.0.0'
-const DEFAULT_RENDERER_ORIGIN = 'http://127.0.0.1:5183'
+const DEFAULT_RENDERER_ORIGIN = 'http://127.0.0.1:5184'
 /** When no client has asked for its projects by then, background work starts anyway. */
 const BACKGROUND_WORK_DELAY_MS = 1_500
 /**
@@ -115,12 +126,23 @@ const LIST_CHANGES: ReadonlySet<MethodName> = new Set<MethodName>([
   'thread.delete',
   'thread.changeProvider',
   'projects.add',
+  'projects.createChatFolder',
   'projects.pin',
   'projects.rename',
   'projects.remove',
 ])
 /** A connection the server answers: a renderer's WebSocket or a paired phone's link. */
 type ClientSocket = PushSocket
+
+export function sideViewScope(requestId: string): string | undefined {
+  return /^(side-view:[\w-]+)\/\d+$/.exec(requestId)?.[1]
+}
+
+/** The view a reconnected window re-attaches. Such a request never starts a Side chat. */
+export function sideReclaimScope(requestId: string): string | undefined {
+  const view = /^side-reclaim:([\w-]+)\/\d+$/.exec(requestId)?.[1]
+  return view ? `side-view:${view}` : undefined
+}
 export { DEFAULT_PORT } from './server-config.js'
 
 const startupStartedAt = Number(process.env['HARNESS_STARTUP_STARTED_AT'])
@@ -154,6 +176,11 @@ export function startServer(
     rendererOrigin?: string
     /** Resolved by the entry point, which also removes it from the environment. */
     feedback?: FeedbackConfig
+    /**
+     * Sends to the desktop process over its private channel (the utility process's parent
+     * port, or Node IPC); only a server the desktop app started has one.
+     */
+    toDesktop?: (notice: IndicatorNotice) => void
   } = {},
 ) {
   applyDesktopPath()
@@ -173,11 +200,25 @@ export function startServer(
   }
   restoreProviderExecutablePaths(store)
   const ownWindow = options.instanceToken ? instanceProtocol(options.instanceToken) : undefined
+  const toDesktop = options.toDesktop
+  const computerIndicator = toDesktop ? new DesktopIndicator(toDesktop) : undefined
+  let httpServer: ReturnType<typeof createServer>
   let wss: WebSocketServer
+  let handleHttpRequest: (req: IncomingMessage, res: ServerResponse) => Promise<void> = async (
+    _req,
+    res,
+  ) => {
+    res.writeHead(404).end('Not Found')
+  }
   try {
+    httpServer = createServer((req, res) => {
+      void handleHttpRequest(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(500).end('Internal Server Error')
+        else res.destroy()
+      })
+    })
     wss = new WebSocketServer({
-      port,
-      host,
+      noServer: true,
       // Another window's handshake still completes, so it hears why it is closed.
       ...(ownWindow
         ? {
@@ -186,6 +227,11 @@ export function startServer(
           }
         : {}),
     })
+    // Preserve listener event and address contracts on `wss` for callers and tests.
+    Object.defineProperty(wss, 'address', { value: () => httpServer.address() })
+    httpServer.on('listening', () => wss.emit('listening'))
+    httpServer.on('error', (error) => wss.emit('error', error))
+    httpServer.listen(port, host)
   } catch (error) {
     try {
       store.close()
@@ -194,7 +240,45 @@ export function startServer(
     }
     throw error
   }
+  const boundPort = () => {
+    const address = httpServer.address()
+    return address && typeof address !== 'string' ? address.port : port
+  }
   const push = new PushBus<ClientSocket>()
+  const simulatorDataRoot =
+    databasePath === ':memory:'
+      ? path.join(os.tmpdir(), 'tastecode-simulator-memory')
+      : path.dirname(databasePath)
+  const simulator = new SimulatorService({
+    dataRoot: simulatorDataRoot,
+    settings: {
+      read: () => store.simulatorSettings(),
+      write: (value) => store.setSimulatorSettings(value),
+    },
+    serverOrigin: () => ({
+      httpOrigin: `http://${host}:${boundPort()}`,
+      wsOrigin: `ws://${host}:${boundPort()}`,
+    }),
+    onStateChanged: (state) => push.broadcast('simulator.changed', state),
+    onOpened: (event) => push.broadcast('simulator.opened', event),
+    onLog: (line) => console.log(`[simulator] ${line}`),
+  })
+  const simulatorProxy = createSimulatorHubProxy({
+    simulator,
+    allowedOrigin: (origin) => allowedOrigin(origin, options.accessToken, rendererOrigin),
+  })
+  const simulatorMcp = new SimulatorMcpServer(simulator, () => `http://${host}:${boundPort()}`)
+  handleHttpRequest = async (req, res) => {
+    if (await simulatorMcp.handleHttp(req, res)) return
+    if (await simulatorProxy.handleHttp(req, res)) return
+    res.writeHead(404, { 'content-type': 'text/plain' }).end('Not Found')
+  }
+  httpServer.on('upgrade', (request, socket, head) => {
+    if (simulatorProxy.handleUpgrade(request, socket, head)) return
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit('connection', ws, request)
+    })
+  })
   const accounts = new ProviderAccounts(store, {
     root: path.join(path.dirname(databasePath), 'accounts'),
     onChanged: (provider) => push.broadcast('accounts.changed', { provider }),
@@ -206,7 +290,20 @@ export function startServer(
     setupTerminals.add(terminalId)
     return terminalId
   }
-  const providerService = import('./providers.js')
+  // The launch scan answers from what the last launch read while it reads again.
+  const providerService = import('./providers.js').then((providers) => {
+    providers.keepScanIn({
+      versions: {
+        read: () => store.cliVersionSnapshot(),
+        write: (value) => store.setCliVersionSnapshot(value),
+      },
+      signIns: {
+        read: () => store.installSignInSnapshot(),
+        write: (value) => store.setInstallSignInSnapshot(value),
+      },
+    })
+    return providers
+  })
   let updatesService: Promise<import('./provider-updates.js').ProviderUpdateService> | undefined
   const providerUpdates = () =>
     (updatesService ??= import('./provider-updates.js').then(
@@ -229,7 +326,7 @@ export function startServer(
   wss.on('error', (error: NodeJS.ErrnoException) => {
     if (error.code === 'EADDRINUSE') {
       console.error(
-        `[server] port ${port} is already in use — another TasteCode server is ` +
+        `[server] port ${port} is already in use — another ${PRODUCT_NAME} server is ` +
           `probably still running. Stop it, or set HARNESS_PORT to a free port.`,
       )
       process.exit(1)
@@ -239,7 +336,12 @@ export function startServer(
   })
 
   reportStartupMilestone('server-store-ready')
-  store.recoverInterruptedThreads()
+  // Chats TasteCode ran a turn in that ended before the history service existed, a restart
+  // first: their saved sessions may still show that turn as under way.
+  const ownTurnsBeforeHistory = new Set<string>(store.recoverInterruptedThreads())
+  let ownTurnEnded = (threadId: string) => {
+    ownTurnsBeforeHistory.add(threadId)
+  }
   reportStartupMilestone('server-recovery-ready')
   let pullRequests: Promise<PullRequestService> | undefined
   const pullRequestService = () =>
@@ -298,6 +400,7 @@ export function startServer(
       if (event.type === 'item.delta') streamQuiet.noteDelta()
       else if (event.type === 'turn.completed') {
         turnEndedInCheckout(threadId)
+        ownTurnEnded(threadId)
         // A stopped or finished turn ends its browser commands and clears the window's bar.
         browserCommands.cancelThread(threadId)
         if (orchestrator.awaitsProviderTitle(threadId)) void nameUnnamedChat(threadId)
@@ -328,6 +431,37 @@ export function startServer(
     browserTools: {
       run: (caller, request, signal) => browserCommands.run(caller.threadId, request, signal),
     },
+    // Computer use drives this machine's screen: Windows for now (macOS needs its own driver).
+    // Only the desktop app's own server has it: without the window token (`pnpm dev`,
+    // headless or CLI mode) no client can prove it is the person at the computer, so nobody
+    // could allow it. It also needs the desktop process's own channel: the desktop shows the
+    // pill and the stop key from there, and confirms them before any action runs.
+    ...(process.platform === 'win32' && ownWindow && computerIndicator
+      ? {
+          computerDriver: new WindowsComputerDriver({
+            helperDir: path.join(simulatorDataRoot, 'computer-use'),
+            // The app's own windows belong to the desktop process that started this server.
+            protectedPids: appProcessIds(process),
+          }),
+          computerIndicator,
+        }
+      : {
+          computerUseUnavailable:
+            ownWindow && computerIndicator
+              ? `Computer use is not available on this computer's system yet. Continue without it.`
+              : `Computer use works only in the ${PRODUCT_NAME} desktop app. Continue without it.`,
+        }),
+    onComputerUseChanged: (status) => push.broadcast('computerUse.changed', status),
+    simulatorAgent: {
+      serverId: SIMULATOR_MCP_SERVER_ID,
+      instructions: SIMULATOR_AGENT_INSTRUCTIONS,
+      mcpConfigForThread: (threadId) => simulatorMcp.mcpConfigForThread(threadId),
+      rebindThread: (fromId, toThreadId) => simulatorMcp.rebindThread(fromId, toThreadId),
+      onThreadClosed: (threadId) => {
+        simulatorMcp.revokeThread(threadId)
+        void simulator.closeThreadSessions(threadId).catch(() => undefined)
+      },
+    },
     onQueue: (threadId, state) => push.broadcast('thread.queue', { threadId, ...state }),
     onLog: (line) => console.log(`[agent] ${line}`),
     onLogin: (provider, result, accountId) => {
@@ -340,12 +474,21 @@ export function startServer(
           .catch(() => undefined)
       }
     },
-    onMcpOAuth: (provider, projectPath, result) =>
-      push.broadcast('mcp.oauth', { provider, projectPath, ...result }),
-    onMcpChanged: (provider, projectPath) =>
-      push.broadcast('mcp.changed', { provider, projectPath }),
-    onSkillsChanged: (provider, projectPath) =>
-      push.broadcast('skills.changed', { provider, projectPath }),
+    onMcpOAuth: (provider, projectPath, result, accountId) =>
+      push.broadcast('mcp.oauth', {
+        provider,
+        projectPath,
+        ...result,
+        ...(accountId ? { accountId } : {}),
+      }),
+    onMcpChanged: (provider, projectPath, accountId) =>
+      push.broadcast('mcp.changed', { provider, projectPath, ...(accountId ? { accountId } : {}) }),
+    onSkillsChanged: (provider, projectPath, accountId) =>
+      push.broadcast('skills.changed', {
+        provider,
+        projectPath,
+        ...(accountId ? { accountId } : {}),
+      }),
     onCommandsChanged: (provider, projectPath) =>
       push.broadcast('commands.changed', { provider, projectPath }),
     onUsageChanged: (provider, accountId) =>
@@ -369,13 +512,6 @@ export function startServer(
       if (setupTerminals.delete(terminalId)) invalidateCliProbes()
       push.broadcast('terminal.exit', { terminalId, exitCode })
     },
-    capturePreview: (url, viewports, signal, threadId) =>
-      previewCapture.available
-        ? previewCapture.capture(url, viewports, signal, threadId)
-        : Promise.resolve(undefined),
-    // A preview on the control port or the trusted renderer's port would pass
-    // the Origin check whenever nothing else holds that port.
-    reservedPreviewPorts: new Set([port, ...httpOriginPort(rendererOrigin)]),
     beforeLimitRead: () => streamQuiet.whenQuiet(),
     accounts,
   })
@@ -401,8 +537,10 @@ export function startServer(
     },
   })
   const checkpointProtection = orchestrator.protectStoredCheckpoints()
+  const chatFolders = chatFoldersRoot()
   const projectList = createProjectListProjector({
     includeDefaults: process.env['HARNESS_PROJECT_LIST_INCLUDE_DEFAULTS'] === '1',
+    isChatFolder: (projectPath) => isChatFolder(chatFolders, projectPath),
   })
   const serializeProjectList = createSerializedResultCache()
   const historyResponse = createHistoryResponseProjector()
@@ -410,6 +548,8 @@ export function startServer(
   const projectListState: ProjectListState = {
     isTurnRunning: (threadId) => orchestrator.isTurnRunning(threadId),
     inboxStatus: (threadId, queued, unread) => orchestrator.inboxStatus(threadId, queued, unread),
+    isRunningElsewhere: (threadId) => providerHistoryReady?.runningElsewhere(threadId) ?? false,
+    isStopped: (threadId) => orchestrator.isStopped(threadId),
     revision: () => orchestrator.sidebarStatusRevision(),
     changesSince: (revision) => orchestrator.sidebarStatusChangesSince(revision),
   }
@@ -452,9 +592,40 @@ export function startServer(
           accountHome === undefined ? {} : { root: accountHome },
         ),
     },
+    {
+      provider: 'opencode',
+      name: 'OpenCode',
+      load: async (accountHome?: string) =>
+        (await import('@harness/adapter-opencode/history')).createOpenCodeHistorySource(
+          accountHome === undefined ? {} : { root: accountHome },
+        ),
+    },
+    {
+      provider: 'cursor',
+      name: 'Cursor',
+      load: async () =>
+        (await import('@harness/adapter-cursor/history')).createCursorHistorySource(),
+    },
+    {
+      provider: 'pi',
+      name: 'Pi',
+      // TasteCode cannot reopen a Pi session; an imported chat goes on in a new one.
+      resumes: false,
+      load: async () => (await import('@harness/adapter-pi/history')).createPiHistorySource(),
+    },
+    {
+      provider: 'antigravity',
+      name: 'Antigravity',
+      // TasteCode cannot reopen an Antigravity conversation; an imported chat goes on in a new one.
+      resumes: false,
+      load: async () =>
+        (await import('@harness/adapter-antigravity/history')).createAntigravityHistorySource(),
+    },
   ] satisfies Array<{
     provider: ProviderId
     name: string
+    /** False when TasteCode cannot reopen the provider's saved sessions. */
+    resumes?: boolean
     load(accountHome?: string): Promise<ProviderHistorySource>
   }>
   /** Why a source failed to load, keyed by the id prefix of the chats it imports. */
@@ -464,22 +635,35 @@ export function startServer(
       (results) =>
         new ProviderHistory(
           store,
-          historySources.flatMap(({ provider, load }, index) => {
+          historySources.flatMap((source, index) => {
+            const { provider, load } = source
             const result = results[index]!
             if (result.status === 'fulfilled')
-              return [{ provider, history: result.value, forAccount: load }]
+              return [
+                {
+                  provider,
+                  history: result.value,
+                  forAccount: load,
+                  ...('resumes' in source ? { resumes: source.resumes } : {}),
+                },
+              ]
             unavailableHistory.set(`external:${provider}:`, result.reason)
             console.log(`[history] ${provider} history could not be loaded`)
             return []
           }),
           {
             isBusy: (threadId) => orchestrator.isTurnRunning(threadId),
+            worksInBackground: (threadId) => orchestrator.hasBackgroundWork(threadId),
             canImport: () => historySessionStarts === 0,
             changed: (threadIds) => {
               if (!historyClosing) {
                 lifecycleScheduler.changed()
                 push.broadcast('providerHistory.changed', { threadIds })
               }
+            },
+            // An open chat reads what its running session saved since; the others wait.
+            grew: (threadIds) => {
+              if (!historyClosing) push.broadcast('providerHistory.changed', { threadIds })
             },
             log: (message) => console.log(`[history] ${message}`),
             accountHome: (threadId) => {
@@ -494,18 +678,43 @@ export function startServer(
   let providerHistory: Promise<ProviderHistory> | undefined
   /** The same service once it exists, for checks that must not wait for it. */
   let providerHistoryReady: ProviderHistory | undefined
-  /**
-   * Chats this server run started. Their provider sessions began after the
-   * launch, so until a scan links one to its saved session there are no turns
-   * taken outside TasteCode to merge, and a turn need not wait for the scan.
-   */
-  const startedThisRun = new Set<string>()
   const historySchedule = new HistoryRefreshSchedule(async () => {
     if (historyClosing || !providerHistory) return false
     // A timed refresh can read an index for hundreds of milliseconds; not mid-stream.
     await streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS)
     return historyClosing ? false : (await providerHistory).refresh()
   })
+  // A chat whose turn runs outside TasteCode, in its provider's CLI or app, shows as
+  // working, and its transcript is read again as the provider saves more of it.
+  const LIVE_POLL_MS = 3_000
+  let livePoll: ReturnType<typeof setTimeout> | undefined
+  const scheduleLivePoll = () => {
+    clearTimeout(livePoll)
+    livePoll = setTimeout(() => {
+      void pollLiveSessions().finally(() => {
+        if (!historyClosing) scheduleLivePoll()
+      })
+    }, LIVE_POLL_MS)
+  }
+  async function pollLiveSessions(): Promise<void> {
+    const history = providerHistoryReady
+    if (!history || historyClosing) return
+    try {
+      const changed = await history.pollLive()
+      if (!changed.length || historyClosing) return
+      for (const threadId of changed) orchestrator.invalidateImportedHistory(threadId)
+      lifecycleScheduler.changed()
+      push.broadcast('providerHistory.changed', { threadIds: changed })
+      announceListChange()
+    } catch {
+      // The next poll asks again.
+    }
+  }
+  /** The name of the app a chat's outside turn runs in, for messages. */
+  const elsewhereName = (threadId: string) => {
+    const provider = store.thread(threadId)?.provider
+    return historySources.find((source) => source.provider === provider)?.name ?? 'another app'
+  }
   const refreshProviderHistory = () => {
     // Before background work starts, its first scan will pick the change up.
     if (historyClosing) return
@@ -526,10 +735,20 @@ export function startServer(
     // before adapter revisions and ownership have been refreshed.
     const initial = service.then(async (history) => {
       providerHistoryReady = history
+      history.ranHere(ownTurnsBeforeHistory)
+      ownTurnsBeforeHistory.clear()
+      ownTurnEnded = (threadId) => history.ranHere([threadId])
       await history.refresh()
       return history
     })
     historySchedule.start()
+    void initial.then(
+      () => {
+        if (!historyClosing) scheduleLivePoll()
+      },
+      // A history service that could not start has nothing to poll.
+      () => undefined,
+    )
     void initial
       .then(async (history) => {
         initialProviderHistorySettled = true
@@ -579,6 +798,10 @@ export function startServer(
     // are gone. Clearing that up at startup means the next session on that path
     // starts instead of failing with a message about our own leftovers.
     void orchestrator.recoverWorktrees().catch(() => undefined)
+    // Chats deleted before a quit or crash are already hidden; their rows go now.
+    void store.finishThreadDeletes().catch((error: unknown) => {
+      if (!historyClosing) console.error(`[server] deleting chats failed: ${messageOf(error)}`)
+    })
   }
 
   /** Import outside changes before a history read, without holding a native chat on the first scan. */
@@ -596,7 +819,12 @@ export function startServer(
     historySchedule.activity()
     // A first scan of a large history took minutes, and a new chat's first
     // message waited for it although it had nothing to merge.
-    if (startedThisRun.has(threadId) && !providerHistoryReady?.hasCopy(threadId)) return
+    if (
+      !providerHistoryReady?.hasCopy(threadId) &&
+      (store.threadMarkedThisRun(threadId, 'started') ||
+        (!threadId.startsWith('external:') && !store.thread(threadId)))
+    )
+      return
     let history: ProviderHistory
     try {
       if (!providerHistory) throw new Error('Provider history is closed')
@@ -624,11 +852,16 @@ export function startServer(
       return providerHistory ?? Promise.reject(new Error('Provider history is closed'))
     },
     providerNames: new Map(historySources.map(({ provider, name }) => [provider, name])),
+    copiedProviders: new Set(
+      historySources.flatMap((source) =>
+        'resumes' in source && source.resumes === false ? [source.provider] : [],
+      ),
+    ),
     readers: [
+      // OpenCode's saved chats come from its history source, like the other providers'.
       createT3CodeReader({
         attachmentsDir: path.join(path.dirname(databasePath), 'imported-attachments'),
       }),
-      openCodeChatReader(),
     ],
     changed: (threadIds) => {
       lifecycleScheduler.changed()
@@ -659,9 +892,11 @@ export function startServer(
     }
     // Another TasteCode's window, whose own server could not take the port.
     if (ownWindow && socket.protocol !== ownWindow) {
-      socket.close(1008, 'Another TasteCode window')
+      socket.close(1008, `Another ${PRODUCT_NAME} window`)
       return
     }
+    // Only a connection that presented this launch's window token is the app's own window.
+    if (ownWindow && socket.protocol === ownWindow) provenWindows.add(socket)
     acceptConnection(socket, (message, closed) => {
       socket.on('message', (raw) => message(raw.toString()))
       socket.on('close', closed)
@@ -671,6 +906,19 @@ export function startServer(
 
   /** Phone links may call only `PHONE_METHODS`. */
   const phoneLinks = new WeakSet<ClientSocket>()
+  /** Connections that proved they are this launch's own app window (the instance token). */
+  const provenWindows = new WeakSet<ClientSocket>()
+  let provenWindowCount = 0
+  /**
+   * Where a request came from, for computer use: only a proven window is the desktop. A
+   * phone link is a phone; anything else (no window token: `pnpm dev`, headless or CLI
+   * mode, a remote browser with an access token) is unknown and counts as not the desktop.
+   */
+  function clientKind(socket: ClientSocket): ApprovalClient {
+    if (provenWindows.has(socket)) return 'desktop'
+    if (phoneLinks.has(socket)) return 'phone'
+    return 'unknown'
+  }
   // One identity per data folder: a second profile pairs its own phones.
   const phoneKeyCredential = `phone-link.server-key.${createHash('sha256').update(databasePath).digest('hex').slice(0, 12)}`
   const phoneAccess = new PhoneAccess({
@@ -701,7 +949,6 @@ export function startServer(
   })
 
   let listChange: ReturnType<typeof setTimeout> | undefined
-  /** Coalesces a burst (a new chat is started, renamed and titled within moments). */
   /**
    * A chat left for its provider to name still has its stand-in title after a
    * turn: history is read first, so a name the provider did write wins, and
@@ -716,6 +963,7 @@ export function startServer(
     }
   }
 
+  /** Coalesces a burst (a new chat is started, renamed and titled within moments). */
   function announceListChange(): void {
     listChange ??= setTimeout(() => {
       listChange = undefined
@@ -759,10 +1007,20 @@ export function startServer(
 
     push.add(socket)
     push.send(socket, 'server.welcome', welcome)
+    const proven = provenWindows.has(socket)
+    if (proven) provenWindowCount += 1
 
+    let counted = proven
     const removeSocket = () => {
+      // With the app's last window gone, nobody at the computer can see or stop an agent
+      // that uses it: computer use stops.
+      if (counted) {
+        counted = false
+        if (--provenWindowCount === 0) orchestrator.stopComputerUse()
+      }
       previewCapture.remove(socket)
       browserCommands.remove(socket)
+      orchestrator.disconnectSideChatViews(socket)
       push.remove(socket)
     }
     listen(
@@ -801,12 +1059,19 @@ export function startServer(
       respondError(socket, id, ErrorCode.FORBIDDEN, `${method} is not available from a phone`)
       return
     }
+    // Whatever anything but the proven window does to a chat (a prompt, an answer to any
+    // approval or question, its provider, settings or access mode) is not covered by computer
+    // use allowed at the computer: that permission goes first. See CHAT_READS.
+    const changedChat = chatChangedBy(method, params)
+    if (changedChat !== undefined && clientKind(socket) !== 'desktop') {
+      orchestrator.withdrawComputerUse(changedChat)
+    }
     // Store reads that arrived in the same batch answer first; see PROVIDER_READS.
     if (PROVIDER_READS.has(method)) await new Promise<void>((resolve) => setImmediate(resolve))
     const createsSession = method === 'thread.start' || method === 'sideChat.start'
     if (createsSession) historySessionStarts += 1
     try {
-      const result = await route(socket, method, params)
+      const result = await route(socket, method, params, id)
       if (LIST_CHANGES.has(method) || titleApplied(method, result)) announceListChange()
       if (socket.readyState === socket.OPEN) {
         push.reply(socket, serializeSuccessResponse(id, result))
@@ -823,6 +1088,10 @@ export function startServer(
       }
       if (error instanceof InvalidHistoryCursorError) {
         respondError(socket, id, ErrorCode.BAD_REQUEST, error.message)
+        return
+      }
+      if (error instanceof ComputerUseAllowRefusedError) {
+        respondError(socket, id, ErrorCode.FORBIDDEN, error.message)
         return
       }
       respondError(
@@ -842,6 +1111,7 @@ export function startServer(
     socket: ClientSocket,
     method: MethodName,
     params: unknown,
+    requestId: string,
   ): Promise<unknown> {
     switch (method) {
       case 'client.capabilities': {
@@ -891,7 +1161,10 @@ export function startServer(
       case 'pullRequests.list': {
         const p = parseParams(method, params)
         return (await pullRequestService()).list(
-          store.projects().map((project) => project.path),
+          repositoryCandidates(
+            chatFolders,
+            store.projects().map((project) => project.path),
+          ),
           p.refresh ?? false,
         )
       }
@@ -914,7 +1187,10 @@ export function startServer(
         return (await pullRequestService()).detail(
           p.repository,
           p.number,
-          store.projects().map((project) => project.path),
+          repositoryCandidates(
+            chatFolders,
+            store.projects().map((project) => project.path),
+          ),
           p.refresh ?? false,
         )
       }
@@ -996,6 +1272,19 @@ export function startServer(
       case 'providers.updateRuntimeSettings': {
         const p = parseParams(method, params)
         return orchestrator.updateRuntimeSettings(p.provider, p.runtime)
+      }
+
+      case 'providers.accountRuntimeSettings':
+        parseParams(method, params)
+        return { accounts: [...orchestrator.accountRuntimeSettings()] }
+
+      case 'providers.updateAccountRuntimeSetting': {
+        const p = parseParams(method, params)
+        return {
+          accounts: [
+            ...orchestrator.updateAccountRuntimeSetting(p.provider, p.accountId, p.runtime),
+          ],
+        }
       }
 
       case 'providers.accountContextSettings':
@@ -1090,7 +1379,7 @@ export function startServer(
 
       case 'mcp.list': {
         const p = parseParams(method, params)
-        return orchestrator.listMcpServers(p.provider, p.projectPath)
+        return orchestrator.listMcpServers(p.provider, p.projectPath, p.accountId)
       }
 
       case 'commands.list': {
@@ -1124,7 +1413,7 @@ export function startServer(
 
       case 'mcp.startOAuth': {
         const p = parseParams(method, params)
-        return orchestrator.startMcpOAuth(p.provider, p.projectPath, p.serverId)
+        return orchestrator.startMcpOAuth(p.provider, p.projectPath, p.serverId, p.accountId)
       }
 
       case 'mcp.cancelOAuth': {
@@ -1132,9 +1421,32 @@ export function startServer(
         return orchestrator.cancelMcpOAuth(p.provider)
       }
 
+      case 'mcp.signOut': {
+        const p = parseParams(method, params)
+        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
+        return {}
+      }
+
+      case 'mcp.reconnect': {
+        const p = parseParams(method, params)
+        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
+        return {}
+      }
+
+      case 'mcp.removeInherited': {
+        const p = parseParams(method, params)
+        await orchestrator.removeInheritedMcpServer(
+          p.provider,
+          p.projectPath,
+          p.serverId,
+          p.accountId,
+        )
+        return {}
+      }
+
       case 'skills.list': {
         const p = parseParams(method, params)
-        return orchestrator.listSkills(p.provider, p.projectPath)
+        return orchestrator.listSkills(p.provider, p.projectPath, p.accountId)
       }
 
       case 'skills.setEnabled': {
@@ -1145,6 +1457,7 @@ export function startServer(
             p.projectPath,
             p.skillId,
             p.enabled,
+            p.accountId,
           ),
         }
       }
@@ -1152,7 +1465,12 @@ export function startServer(
       case 'skills.installFromFolder': {
         const p = parseParams(method, params)
         return {
-          skill: await orchestrator.installSkillFromFolder(p.provider, p.projectPath, p.folderPath),
+          skill: await orchestrator.installSkillFromFolder(
+            p.provider,
+            p.projectPath,
+            p.folderPath,
+            p.accountId,
+          ),
         }
       }
 
@@ -1275,21 +1593,6 @@ export function startServer(
         }
       }
 
-      case 'workspace.listDirectory': {
-        const p = parseParams(method, params)
-        return listWorkspaceDirectory(workspaceForRequest(store, p), p.directory)
-      }
-
-      case 'workspace.searchFiles': {
-        const p = parseParams(method, params)
-        return searchWorkspaceFiles(workspaceForRequest(store, p), p.query, p.limit)
-      }
-
-      case 'workspace.readFile': {
-        const p = parseParams(method, params)
-        return readWorkspaceTextFile(workspaceForRequest(store, p), p.path)
-      }
-
       case 'models.list': {
         const p = parseParams(method, params)
         return { models: await orchestrator.listModels(p.provider, p.agent, p.accountId) }
@@ -1381,9 +1684,14 @@ export function startServer(
 
       case 'projects.add': {
         const p = parseParams(method, params)
-        const project = store.addProject(p.path, p.name)
+        const project = addProjectFolder(store, p.path, p.name)
         refreshProviderHistory()
         return project
+      }
+
+      case 'projects.createChatFolder': {
+        const project = store.addProject(createChatFolder(chatFolders))
+        return { ...project, chat: true as const }
       }
 
       case 'projects.pin': {
@@ -1445,7 +1753,7 @@ export function startServer(
 
       case 'providers.watch': {
         const p = parseParams(method, params)
-        return orchestrator.watchProvider(p.provider, p.projectPath, p.targets)
+        return orchestrator.watchProvider(p.provider, p.projectPath, p.targets, p.accountId)
       }
 
       case 'terminal.resize': {
@@ -1485,7 +1793,12 @@ export function startServer(
             showsImage(item.text ?? '', p.path)
           )
         })
-        if (!named) throw new Error('This chat has no such image.')
+        // A message of this chat's still waiting in its queue is not in its log yet; Edit
+        // reads its pictures back from there.
+        const waiting =
+          !named &&
+          orchestrator.queue(p.threadId).items.some((item) => item.attachments.includes(p.path))
+        if (!named && !waiting) throw new Error('This chat has no such image.')
         return readAttachmentImage(p.path)
       }
 
@@ -1534,9 +1847,17 @@ export function startServer(
         // Closing ends a running turn, so nothing the provider still writes can
         // land in the chat; its saved session is kept out of history imports.
         await orchestrator.close(p.threadId)
-        store.deleteThread(p.threadId, { keepSessionOut: true })
+        store.beginThreadDelete(p.threadId, { keepSessionOut: true })
         orchestrator.forgetDeletedThread(p.threadId)
         lifecycleScheduler.changed()
+        // The chat is gone for every reader, so every client hears it now, not
+        // after a long chat's rows. Those go in small transactions, with other
+        // requests answered between them. A failure leaves them under a durable
+        // mark for the next delete or start; the user has no chat left to retry.
+        announceListChange()
+        await store.finishThreadDeletes().catch((error: unknown) => {
+          console.error(`[server] removing a deleted chat's rows failed: ${messageOf(error)}`)
+        })
         return {}
       }
 
@@ -1544,14 +1865,20 @@ export function startServer(
         const p = parseParams(method, params)
         historySchedule.activity()
         await loadProviderHistoryForRead(p.threadId)
+        // A turn running outside TasteCode keeps no end until its provider saves one.
+        const elsewhere =
+          !orchestrator.isTurnRunning(p.threadId) &&
+          providerHistoryReady?.runningElsewhere(p.threadId) === true
+        const openTurn = elsewhere ? providerHistoryReady?.openTurn(p.threadId) : undefined
         if (p.page) {
           const history = await orchestrator.historyPage(p.threadId, p.page)
           const running = orchestrator.isTurnRunning(p.threadId)
           const approval = store.threadApproval(p.threadId) ?? 'ask'
           if (p.page.before === undefined) orchestrator.markThreadRead(p.threadId)
           return {
-            events: history.events,
+            events: withOpenTurn(history.events, openTurn),
             running,
+            ...(elsewhere ? { runningElsewhere: true } : {}),
             approval,
             ...(history.reset ? { reset: true } : {}),
             page: history.page,
@@ -1569,6 +1896,13 @@ export function startServer(
         const approval = store.threadApproval(p.threadId) ?? 'ask'
         const result = historyResponse(history.events, running, approval)
         orchestrator.markThreadRead(p.threadId)
+        if (elsewhere)
+          return {
+            ...result,
+            events: withOpenTurn(history.events, openTurn),
+            runningElsewhere: true,
+            ...(reset ? { reset: true } : {}),
+          }
         if (reset) return { ...result, reset: true }
         return serializeHistory(
           result,
@@ -1673,19 +2007,28 @@ export function startServer(
 
       case 'sideChat.start': {
         const p = parseParams(method, params)
-        const thread = await orchestrator.startSideThread(p.parentThreadId, {
-          model: p.model,
-          serviceTier: p.serviceTier,
-          effort: p.effort,
-          approval: p.approval,
-        })
-        startedThisRun.add(thread.id)
+        const reclaim = sideReclaimScope(requestId)
+        // A renderer can release its start claim even when the thread ID reply was lost.
+        const thread = reclaim
+          ? await orchestrator.reclaimSideThread(p.parentThreadId, reclaim, socket)
+          : await orchestrator.startSideThread(
+              p.parentThreadId,
+              {
+                model: p.model,
+                serviceTier: p.serviceTier,
+                effort: p.effort,
+                approval: p.approval,
+              },
+              sideViewScope(requestId),
+              socket,
+            )
+        store.markThreadThisRun(thread.id, 'started')
         return { threadId: thread.id }
       }
 
       case 'sideChat.close': {
         const p = parseParams(method, params)
-        await orchestrator.closeSideThread(p.threadId)
+        await orchestrator.closeSideThread(p.threadId, sideViewScope(requestId))
         return {}
       }
 
@@ -1702,7 +2045,7 @@ export function startServer(
           continueFrom: p.continueFrom,
           isolate: p.isolate,
         })
-        startedThisRun.add(thread.id)
+        store.markThreadThisRun(thread.id, 'started')
         store.setThreadSettings(thread.id, p)
         const earlierChanges = orchestrator.earlierChanges(thread.id)
         return { threadId: thread.id, ...(earlierChanges ? { earlierChanges } : {}) }
@@ -1724,7 +2067,7 @@ export function startServer(
         // not run now: it reads every saved session, and the first turn on
         // the new provider is about to start.
         providerHistoryReady?.forget(p.threadId)
-        startedThisRun.add(p.threadId)
+        store.markThreadThisRun(p.threadId, 'started')
         historySchedule.activity()
         store.setThreadSettings(p.threadId, p)
         announceSettings(p.threadId)
@@ -1780,6 +2123,13 @@ export function startServer(
 
       case 'thread.sendTurn': {
         const p = parseParams(method, params)
+        // Where it came from goes with the prompt; from anywhere but the proven window it has
+        // already taken back the chat's computer use (handleMessage).
+        const origin = clientKind(socket)
+        if (providerHistoryReady?.runningElsewhere(p.threadId))
+          throw new Error(
+            `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
+          )
         // A Stop sent right behind the prompt waits for it, history read included.
         const result = await orchestrator.trackSubmission(p.threadId, async () => {
           await loadProviderHistory(p.threadId)
@@ -1791,8 +2141,10 @@ export function startServer(
               model: p.model,
               effort: p.effort,
               serviceTier: p.serviceTier,
+              ...(p.plan ? { plan: true } : {}),
             },
             p.clientSubmissionId,
+            origin,
           )
         })
         // A client that names its model sent with that setup; the others follow it.
@@ -1819,24 +2171,27 @@ export function startServer(
 
       case 'thread.steerQueuedTurn': {
         const p = parseParams(method, params)
-        await orchestrator.steerQueuedTurn(p.threadId, p.queuedTurnId)
+        await orchestrator.steerQueuedTurn(p.threadId, p.queuedTurnId, clientKind(socket))
         return {}
       }
 
       case 'thread.respondToApproval': {
         const p = parseParams(method, params)
-        orchestrator.respondToApproval(p.threadId, p.approvalId, p.decision)
+        // Computer use may be allowed only from a proven window; see clientKind.
+        orchestrator.respondToApproval(p.threadId, p.approvalId, p.decision, clientKind(socket))
         return {}
       }
 
       case 'thread.respondToUserInput': {
         const p = parseParams(method, params)
-        orchestrator.respondToUserInput(p.threadId, p.requestId, p.answers)
+        orchestrator.respondToUserInput(p.threadId, p.requestId, p.answers, clientKind(socket))
         return {}
       }
 
       case 'thread.interrupt': {
         const p = parseParams(method, params)
+        if (providerHistoryReady?.runningElsewhere(p.threadId))
+          throw new Error(`This turn runs in ${elsewhereName(p.threadId)}. Stop it there.`)
         await orchestrator.interrupt(p.threadId)
         return {}
       }
@@ -1874,6 +2229,18 @@ export function startServer(
         return {}
       }
 
+      case 'composer.defaults':
+        return { defaults: store.composerDefaults() }
+
+      case 'composer.setDefaults': {
+        const { defaults } = parseParams(method, params)
+        if (JSON.stringify(defaults) !== JSON.stringify(store.composerDefaults())) {
+          store.setComposerDefaults(defaults)
+          push.broadcast('composer.defaults', { defaults })
+        }
+        return {}
+      }
+
       case 'thread.settings': {
         const p = parseParams(method, params)
         return store.threadSettings(p.threadId)
@@ -1898,8 +2265,13 @@ export function startServer(
       case 'subagents.settings':
         return store.subagentSettings()
 
-      case 'subagents.updateSettings':
-        return store.setSubagentOtherProviders(parseParams(method, params).otherProviders)
+      case 'subagents.updateSettings': {
+        const p = parseParams(method, params)
+        store.setSubagentOtherProviders(p.otherProviders)
+        return p.accounts === undefined
+          ? store.subagentSettings()
+          : store.setSubagentAccounts(p.accounts)
+      }
 
       case 'phone.status':
         return phoneAccess.status()
@@ -1916,6 +2288,19 @@ export function startServer(
       case 'phone.removeDevice':
         return phoneAccess.removeDevice(parseParams(method, params).deviceId)
 
+      case 'computerUse.status':
+        return orchestrator.computerUseStatus()
+
+      case 'computerUse.setEnabled': {
+        const p = parseParams(method, params)
+        // The setting is the computer's to change, as allowing it is.
+        if (clientKind(socket) !== 'desktop') throw new ComputerUseAllowRefusedError()
+        return orchestrator.setComputerUseEnabled(p.enabled)
+      }
+
+      case 'computerUse.stop':
+        return orchestrator.stopComputerUse(parseParams(method, params).threadId)
+
       case 'sidebar.updateSettings': {
         const update = parseParams(method, params)
         const settings = store.updateSidebarSettings({
@@ -1926,6 +2311,50 @@ export function startServer(
         lifecycleScheduler.refreshNow()
         return settings
       }
+
+      case 'simulator.state':
+        return simulator.state()
+
+      case 'simulator.configure':
+        return simulator.configure(parseParams(method, params))
+
+      case 'simulator.list':
+        return simulator.list()
+
+      case 'simulator.open':
+        return simulator.open({ ...parseParams(method, params), openedBy: 'user' })
+
+      case 'simulator.close':
+        await simulator.close(parseParams(method, params))
+        return {}
+
+      case 'simulator.shutdown':
+        await simulator.shutdown(parseParams(method, params).deviceId)
+        return {}
+
+      case 'simulator.hubAccess':
+        return simulator.mintHubAccess()
+
+      case 'simulator.detail':
+        return simulator.detail(parseParams(method, params).deviceId)
+
+      case 'simulator.action':
+        return simulator.action(parseParams(method, params))
+
+      case 'simulator.newOptions':
+        return simulator.newOptions()
+
+      case 'simulator.create':
+        return simulator.create(parseParams(method, params))
+
+      case 'simulator.remove':
+        return simulator.remove(parseParams(method, params))
+
+      case 'simulator.installAndroid':
+        return simulator.installAndroid(parseParams(method, params))
+
+      case 'simulator.uninstallAndroidImage':
+        return simulator.uninstallAndroidImage(parseParams(method, params).packageId)
 
       default:
         // The contract can declare a method before this server routes it (a
@@ -1952,14 +2381,29 @@ export function startServer(
     )
   }
 
-  console.log(`[server] listening on ws://${host}:${port}`)
+  // The desktop opens its window's socket on this line. Printed when the
+  // port is bound, not when listen() was asked for: a socket dialed in
+  // between is refused, and on Windows Chromium retries it only ~0.5 s later.
+  wss.once('listening', () => console.log(`[server] listening on ws://${host}:${port}`))
 
   return {
     port,
+    /**
+     * The desktop's stop key, or its main window closing: every chat's computer use stops.
+     * The desktop process asks for it directly, so it works when the window's page does not.
+     */
+    stopComputerUse: () => {
+      orchestrator.stopComputerUse()
+    },
+    /** The desktop process's answer: it shows (or cannot show) the pill for notice `seq`. */
+    computerUseShown: (seq: number, shown: boolean) => {
+      computerIndicator?.confirm(seq, shown)
+    },
     close: async () => {
       historyClosing = true
       clearTimeout(backgroundTimer)
       historySchedule.stop()
+      clearTimeout(livePoll)
       cliProbe.waitBeforeReads(undefined)
       // Terminal jobs get a fixed shutdown budget; waiting on provider history
       // first would spend it. disposeAll below waits for the same close.
@@ -1972,12 +2416,19 @@ export function startServer(
       const orchestratorClosed = orchestrator.disposeAll()
       clearTimeout(listChange)
       await phoneAccess.close().catch(() => undefined)
+      simulatorProxy.close()
+      simulatorMcp.clear()
       for (const socket of wss.clients) socket.terminate()
       const results = await Promise.allSettled([
         orchestratorClosed,
+        simulator.dispose(),
         stopModelListings(),
         checkpointProtection,
         new Promise<void>((resolve) => wss.close(() => resolve())),
+        new Promise<void>((resolve) => {
+          httpServer.closeAllConnections()
+          httpServer.close(() => resolve())
+        }),
       ])
       try {
         store.close()
@@ -2015,7 +2466,7 @@ function titleApplied(method: MethodName, result: unknown): boolean {
  * Browsers always send Origin on an upgrade; an empty or opaque one is not
  * equivalent to the missing header of a non-browser client.
  *
- * The dev renderer defaults to http://127.0.0.1:5183. HARNESS_RENDERER_ORIGIN
+ * The dev renderer defaults to http://127.0.0.1:5184. HARNESS_RENDERER_ORIGIN
  * replaces it for a custom renderer port; desktop-owned servers set file://
  * so a packaged app does not trust an unrelated HTTP server on the dev port.
  *
@@ -2045,11 +2496,6 @@ export function allowedOrigin(
     return false
   }
   return Boolean(accessToken) || origin === rendererOrigin
-}
-
-function httpOriginPort(origin: string): number[] {
-  const url = URL.parse(origin)
-  return url?.protocol === 'http:' ? [Number(url.port || 80)] : []
 }
 
 function workspaceForRequest(
@@ -2151,7 +2597,7 @@ export function hasAccess(requestUrl: string | undefined, expected: string | und
  * The subprotocol that proves a window and the desktop-owned server belong
  * together. The window offers `tastecode` first: a server without this check,
  * such as an older build that holds the port, selects that one, and the window
- * refuses it. Mirrored in apps/web/src/transport.ts.
+ * refuses it. Mirrored in apps/ui/src/engine/lib/transport.ts.
  */
 export function instanceProtocol(token: string): string {
   return `tastecode.${token}`

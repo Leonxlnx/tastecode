@@ -19,10 +19,10 @@ default. This is a public promise and it constrains future cloud or team product
 Accept that now, or renegotiate it explicitly with users later.
 
 **User-initiated feedback is the one exception.** It is sent only when the user presses Send
-in the feedback dialog, after the dialog has shown the exact payload. Details TasteCode
+in the feedback dialog, after the dialog has shown the exact payload. Details Syntax
 attaches on its own never contain prompts, source code, file paths or keys: paths and
 secret-shaped strings are redacted, and the user's own text is sent as typed apart from
-secret-shaped strings and the home folder name. It goes to the TasteCode team's Trecko inbox.
+secret-shaped strings and the home folder name. It goes to the Syntax team's Trecko inbox.
 Nothing is ever sent in the background, on a crash, or automatically after an error.
 
 ## Loopback is not a trust boundary
@@ -35,7 +35,7 @@ terminal — it could do too.
 
 The gate is the `Origin` header. Allowed: absent (non-browser clients — the CLI and tests),
 `file://` (the packaged renderer), and exactly one HTTP renderer origin: the dev renderer
-`http://127.0.0.1:5183` by default, or the value of `HARNESS_RENDERER_ORIGIN` when set.
+`http://127.0.0.1:5184` by default, or the value of `HARNESS_RENDERER_ORIGIN` when set.
 Desktop-owned servers set it to `file://` so a packaged app trusts no HTTP page at all.
 Anything else is refused with 1008, **including other loopback ports**: the Design preview,
 the user's own dev server and any site an agent builds all run on loopback, and none of

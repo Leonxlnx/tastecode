@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Account } from '@harness/contracts'
 import { probeAgentSession } from './adapter.js'
-import { captureCli, findAgentSpec } from './agents.js'
+import { captureCli, findAgentSpec, type AcpAgentSpec } from './agents.js'
 
 /** A status command may take a moment while the CLI refreshes its token. */
 const STATUS_TIMEOUT_MS = 10_000
@@ -17,7 +17,11 @@ const STATUS_TIMEOUT_MS = 10_000
  * of them the state is unknown and reported as signed-out, which keeps the
  * sign-in flow reachable.
  */
-export async function acpAccount(agentId: string, home = homedir()): Promise<Account> {
+export async function acpAccount(
+  agentId: string,
+  home = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Account> {
   const spec = findAgentSpec(agentId)
   if (!spec) return { signedIn: false }
   if (spec.authStatus) {
@@ -26,7 +30,7 @@ export async function acpAccount(agentId: string, home = homedir()): Promise<Acc
     })
     return { signedIn: spec.authStatus.signedIn.test(output) }
   }
-  if (spec.credentialProbe) return { signedIn: existsSync(join(home, spec.credentialProbe)) }
+  if (spec.credentialProbe) return { signedIn: existsSync(credentialFile(spec, home, env)) }
   if (spec.sessionModels) return { signedIn: (await probeAgentSession(agentId)).signedIn }
   return { signedIn: false }
 }
@@ -37,7 +41,11 @@ export async function acpAccount(agentId: string, home = homedir()): Promise<Acc
  * one would do by hand. The file is removed, never read. Throws for agents
  * with neither, so the UI knows not to offer the action.
  */
-export async function acpSignOut(agentId: string, home = homedir()): Promise<void> {
+export async function acpSignOut(
+  agentId: string,
+  home = homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
   const spec = findAgentSpec(agentId)
   if (spec?.logoutArgs) {
     await captureCli(spec.command, spec.logoutArgs, STATUS_TIMEOUT_MS)
@@ -46,5 +54,14 @@ export async function acpSignOut(agentId: string, home = homedir()): Promise<voi
   if (!spec?.credentialProbe) {
     throw new Error(`${spec?.name ?? agentId} does not support signing out from here`)
   }
-  rmSync(join(home, spec.credentialProbe), { force: true })
+  rmSync(credentialFile(spec, home, env), { force: true })
+}
+
+function credentialFile(
+  spec: { credentialProbe?: AcpAgentSpec['credentialProbe'] },
+  home: string,
+  env: NodeJS.ProcessEnv,
+): string {
+  const probe = spec.credentialProbe
+  return typeof probe === 'function' ? probe(home, env) : join(home, probe ?? '')
 }

@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from '@harness/contracts'
 import { spawnCli, StdioJsonRpc } from '@harness/proc'
 import { runCli } from '@harness/proc/cli'
 import { z } from 'zod'
@@ -93,7 +94,11 @@ async function resolveAccountToken(refreshToken: boolean, signal?: AbortSignal):
     await rpc.request(
       'initialize',
       {
-        clientInfo: { name: 'tastecode_dictation', title: 'TasteCode dictation', version: '1.0.0' },
+        clientInfo: {
+          name: 'tastecode_dictation',
+          title: `${PRODUCT_NAME} dictation`,
+          version: '1.0.0',
+        },
       },
       { timeoutMs: 10_000 },
     )

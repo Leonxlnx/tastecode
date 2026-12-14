@@ -10,7 +10,11 @@ import { compactHistoryReplay } from './history-replay.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { importedEvents } from './provider-history.js'
-import { CONTINUE_CONTEXT_NOTICE, HANDOVER_CONTEXT_NOTICE } from './provider-session.js'
+import {
+  CONTINUE_CONTEXT_NOTICE,
+  HANDOVER_CONTEXT_NOTICE,
+  lostTasksNotice,
+} from './provider-session.js'
 import { withoutContinuationContext } from './side-chat.js'
 import { Store } from './store.js'
 
@@ -35,6 +39,8 @@ type FakeSession = AgentSession & {
   sent: string[]
   /** Finishes the running turn, with an answer when one is given. */
   finish(answer?: string, status?: 'completed' | 'interrupted' | 'failed'): void
+  /** Fails the running turn on an error item, as an engine reports a refused request. */
+  failWith(error: string): void
 }
 
 type Launch = {
@@ -55,6 +61,7 @@ function setup(
     startGate?: Promise<void>
     /** How many times the first session refuses to stop before it does. */
     stopFailures?: number
+    lostOnDispose?: string[]
     /** Context sizes an engine knows per model, as OpenCode lists them. */
     modelWindows?: Partial<Record<ProviderId, Record<string, number>>>
     /** An engine whose model lookup never answers. */
@@ -71,6 +78,7 @@ function setup(
   let opened = 0
   const open = (provider: ProviderId): FakeSession => {
     const listeners: Array<(event: DomainEvent) => void> = []
+    let reportLost: ((tasks: readonly string[]) => void) | undefined
     let running: string | undefined
     const emit = (event: DomainEvent) => {
       for (const listener of listeners) listener(event)
@@ -130,13 +138,34 @@ function setup(
         emit({ type: 'turn.completed', turnId, status })
         running = undefined
       },
+      failWith: (error) => {
+        const turnId = running!
+        emit({
+          type: 'item.completed',
+          item: {
+            id: `${turnId}-error`,
+            turnId,
+            type: 'error',
+            status: 'completed',
+            text: error,
+            createdAt: Date.now(),
+          },
+        })
+        emit({ type: 'turn.completed', turnId, status: 'failed' })
+        running = undefined
+      },
       interrupt: async () => {},
       respondToApproval: () => {},
+      onBackgroundTasksLost: (listener) => {
+        reportLost = listener
+      },
       dispose: () => {
         if (sessions[0] === created && (behaviour.stopFailures ?? 0) > 0) {
           behaviour.stopFailures! -= 1
           throw new Error('kill EPERM')
         }
+        if (sessions[0] === created && behaviour.lostOnDispose)
+          reportLost?.(behaviour.lostOnDispose)
         created.disposed = true
       },
       on: (event: 'event' | 'log', listener: (value: never) => void) => {
@@ -409,15 +438,16 @@ describe('moving a chat to another provider', () => {
     const repo = repository()
     const { store, orchestrator, sessions, launches } = setup()
     store.addProject(repo)
-    store.addImportedThread('imported:t3-code:one', 'codex', {
-      title: 'Copied from another app',
-      projectPath: repo,
-      createdAt: 1000,
-      updatedAt: 2000,
-    })
-    store.mergeProviderHistory(
+    store.addImportedThread(
       'imported:t3-code:one',
-      '1',
+      'codex',
+      {
+        title: 'Copied from another app',
+        projectPath: repo,
+        createdAt: 1000,
+        updatedAt: 2000,
+        revision: '1',
+      },
       importedEvents(
         [
           {
@@ -454,7 +484,6 @@ describe('moving a chat to another provider', () => {
         [],
       ),
     )
-    store.rearmThreadHandover('imported:t3-code:one')
 
     await send(orchestrator, 'imported:t3-code:one', 'Now update the tests')
 
@@ -490,6 +519,29 @@ describe('moving a chat to another provider', () => {
     sessions[1]!.finish('Partly done.', 'failed')
     await send(orchestrator, chat.id, 'Finish it')
     expect(sessions[1]!.sent[2]).toBe('Finish it')
+    await orchestrator.disposeAll()
+  })
+
+  it('carries the handover again when the first turn there fails on an error item', async () => {
+    const repo = repository()
+    const { orchestrator, sessions } = setup()
+    const chat = await orchestrator.startThread('codex', repo)
+    await send(orchestrator, chat.id, 'Rename the config loader')
+    await settle()
+    sessions[0]!.finish('Renamed.')
+    await orchestrator.changeProvider(chat.id, { provider: 'claude-code' })
+
+    // A refused request (Claude Code's API errors arrive as an error item, #2644) is no
+    // answer: as for every engine, the next prompt carries the handover again. Chosen on
+    // purpose; an engine-declared "the request reached the model" signal would be needed
+    // to tell a refused handover from an unrelated 429 or 529.
+    await send(orchestrator, chat.id, 'Go on')
+    await settle()
+    sessions[1]!.failWith('API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}')
+    await send(orchestrator, chat.id, 'Go on, please')
+    expect(sessions[1]!.sent[1]!.startsWith(HANDOVER_CONTEXT_NOTICE)).toBe(true)
+    expect(sessions[1]!.sent[1]).toContain('Rename the config loader')
+    expect(sessions[1]!.sent[1]!.endsWith('User request:\nGo on, please')).toBe(true)
     await orchestrator.disposeAll()
   })
 
@@ -623,6 +675,21 @@ describe('another account of the same provider', () => {
     await send(orchestrator, chat.id, 'Now update the tests')
     expect(sessions[1]!.sent).toEqual(['Now update the tests'])
     await orchestrator.disposeAll()
+  })
+
+  it('carries lost background tasks to the new account under the original chat ID', async () => {
+    const tasks = ['Check types']
+    const { orchestrator, sessions, chat } = await chatWithAnswer({
+      forks: ['codex'],
+      lostOnDispose: tasks,
+    })
+    try {
+      await orchestrator.changeProvider(chat.id, { provider: 'codex', accountId: 'work' })
+      await send(orchestrator, chat.id, 'Continue')
+      expect(sessions[1]!.sent).toEqual([lostTasksNotice(tasks) + 'Continue'])
+    } finally {
+      await orchestrator.disposeAll()
+    }
   })
 
   it('hands the conversation over when the provider cannot carry its session on', async () => {

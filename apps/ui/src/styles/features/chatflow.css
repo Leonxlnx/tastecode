@@ -1,0 +1,103 @@
+/* ---------- Waiting messages and going back (chat/Queued.tsx, chat/Restore.tsx) ----------
+   TasteCode's queue, steer, restore and undo, in the designer's chat. Almost all of it is his
+   own parts used as they are: a waiting message's controls are his message controls
+   (.yl-msg__acts, .yl-act); Restore's card is his files card (.yl-files) with his tray
+   buttons; the line after a restore is his turn line (.yl-turn). What's here is only what
+   those parts don't say: a chevron turned up, the card's few lines of words, the button
+   whose running mark takes its verb's place, and the error colour. */
+
+/* Move up: his chevron, turned. */
+.f-chatflow-up {
+  rotate: 180deg;
+}
+
+/* Restore's card: the words over the files, lined up with the files card's rows (34px in,
+   under the title), and the files' own rows (not buttons: nothing to open). */
+.f-chatflow-restore__line {
+  margin: 0;
+  padding: 0 10px 6px 34px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  text-wrap: pretty;
+}
+
+/* Reading what changed: his running mark before the words, as his loading lines have it. */
+.f-chatflow-restore__line[data-loading] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding-bottom: 4px;
+  padding-left: 32px;
+  color: var(--nd-text-3);
+}
+
+.f-chatflow-restore__line[data-loading] .yl-run {
+  width: 14px;
+  height: 14px;
+}
+
+.f-chatflow-restore__more {
+  margin: 0;
+  padding: 2px 10px 6px 34px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+}
+
+/* On the tray, before Cancel and Restore, as a question card's tray says what to do (16px
+   in, as there: the files card's tray starts 8px in, for its white buttons). */
+.f-chatflow-restore__hint {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding-left: 8px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  text-wrap: pretty;
+}
+
+/* A button's verb and, while it works, the running mark in one place: the button keeps its
+   width (his confirm buttons do the same, .yl-cm__btn--ink). */
+.f-chatflow-verb {
+  display: inline-grid;
+  place-items: center;
+}
+
+.f-chatflow-verb > * {
+  grid-area: 1 / 1;
+}
+
+.f-chatflow-verb > [data-hidden] {
+  visibility: hidden;
+}
+
+.f-chatflow-verb .yl-run {
+  width: 14px;
+  height: 14px;
+}
+
+/* After a restore: his turn line, its words kept to one line. */
+.f-chatflow-restored__words {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+
+/* A turn's changes undone: said quietly where Undo was. */
+.f-chatflow-undone {
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+/* Undo that didn't work: its own line at the foot of the files card's tray. */
+.f-chatflow-undo-error {
+  flex: 1 0 100%;
+  order: 1;
+  font: 400 12.5px / 16px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.f-chatflow-error {
+  color: #c4372b;
+}

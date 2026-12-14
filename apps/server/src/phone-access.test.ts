@@ -1,4 +1,4 @@
-import { Server } from 'node:net'
+import { connect, Server } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { PhonePairingPayloadSchema, type PhoneAccessStatus } from '@harness/contracts'
@@ -16,6 +16,7 @@ import {
   type NoiseKeyPair,
   type NoiseSession,
 } from './phone-noise.js'
+import { PushBus } from './push-bus.js'
 
 const lanInterfaces = () => ({
   en0: [
@@ -165,6 +166,29 @@ describe('phone access', () => {
     server!.send('{"channel":"thread.event","sequence":2,"data":{}}')
     // The phone never hears its own pairing state.
     expect(await frame).toBe('{"channel":"thread.event","sequence":2,"data":{}}')
+
+    // Nor does a hidden push use up a number: a gap would make the phone resync everything.
+    const bus = new PushBus<PhoneLinkSocket>()
+    bus.add(server!)
+    const numbered = nextFrame(linked)
+    bus.broadcast('phone.changed', access.status())
+    bus.broadcast('skills.changed', { provider: 'codex', projectPath: '/repo' })
+    expect(await numbered).toBe(
+      '{"channel":"skills.changed","sequence":1,"data":{"provider":"codex","projectPath":"/repo"}}',
+    )
+    // Simulator pushes are desktop-only as well.
+    const afterSimulator = nextFrame(linked)
+    bus.broadcast('simulator.opened', {
+      threadId: 'thread',
+      deviceId: 'device',
+      platform: 'ios',
+      name: 'iPhone',
+      openedBy: 'user',
+    })
+    bus.broadcast('skills.changed', { provider: 'codex', projectPath: '/repo' })
+    expect(await afterSimulator).toBe(
+      '{"channel":"skills.changed","sequence":2,"data":{"provider":"codex","projectPath":"/repo"}}',
+    )
     linked.socket.close()
   })
 
@@ -214,6 +238,31 @@ describe('phone access', () => {
         { Origin: 'https://example.com' },
       ),
     ).rejects.toThrow(/403/)
+  })
+
+  it('refuses a request target that does not parse instead of throwing', async () => {
+    const { access } = harness()
+    const { status } = await access.startPairing()
+    const socket = connect(status.port, '127.0.0.1')
+    const answer = new Promise<string>((resolve, reject) => {
+      let received = ''
+      socket.on('data', (chunk: Buffer) => (received += chunk.toString()))
+      socket.once('close', () => resolve(received))
+      socket.once('error', reject)
+    })
+    socket.write(
+      [
+        'GET // HTTP/1.1',
+        'Host: 127.0.0.1',
+        'Connection: Upgrade',
+        'Upgrade: websocket',
+        'Sec-WebSocket-Version: 13',
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+        '',
+        '',
+      ].join('\r\n'),
+    )
+    expect(await answer).toMatch(/^HTTP\/1\.1 403 /)
   })
 
   it('closes a removed phone and does not let it back in', async () => {

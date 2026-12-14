@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import type { AssetManifest, DesignAsset } from './assets.js'
 import type { BrandSystem } from './brand.js'
 import type { PageBlueprint } from './page.js'
@@ -204,7 +205,7 @@ async function downloadFamily(
     writeFileSync(path.join(staging, license.file), license.text)
     writeFileSync(
       path.join(staging, `${slug}.css`),
-      `/* ${family}, self-hosted from Google Fonts by TasteCode. ${license.name}: ${license.file}. */\n\n${stylesheet}\n`,
+      `/* ${family}, self-hosted from Google Fonts by ${PRODUCT_NAME}. ${license.name}: ${license.file}. */\n\n${stylesheet}\n`,
     )
     rmSync(target, { recursive: true, force: true })
     renameSync(staging, target)
@@ -343,7 +344,7 @@ export function validateBrandFontsResolved(
   const reasons = missing.map((family) => {
     const font = fonts.find((entry) => entry.family === family)
     return font?.status === 'failed'
-      ? `${family} (TasteCode could not download it: ${font.reason})`
+      ? `${family} (${PRODUCT_NAME} could not download it: ${font.reason})`
       : family
   })
   throw new Error(

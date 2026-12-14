@@ -1,0 +1,74 @@
+/**
+ * Messages the host didn't take (`chat.draft`), waiting for the box they were written in:
+ * a chat's own, or, for a chat that wasn't started after all, New chat's. Nothing typed is
+ * lost: the words and attachments go back into that box as they were sent
+ * (DraftBack.tsx), as TasteCode's classic client hands a refused prompt back to its
+ * composer.
+ */
+import type { ChatDraftMessage, ChatPart } from '@yolren/contracts'
+import { host } from '../../host'
+import { keepPath } from './paths'
+
+// Holds the window's state: a hot update reloads the page instead (the chat store does).
+if (import.meta.hot) import.meta.hot.accept(() => location.reload())
+
+/** New chat's box: the key for a chat that wasn't started. */
+const NEW_CHAT = ''
+
+const waiting = new Map<string, ChatDraftMessage>()
+const listeners = new Set<() => void>()
+
+/** Two refused before the box took the first: one after the other, a blank line between. */
+function joined(first: ChatDraftMessage, then: ChatDraftMessage): ChatDraftMessage {
+  return { ...then, parts: [...first.parts, { text: '\n\n' }, ...then.parts] }
+}
+
+/** A refused message heard: kept for its box. (Exported for the tests.) */
+export function handedBack(message: ChatDraftMessage) {
+  if (!Array.isArray(message.parts) || message.parts.length === 0) return
+  // A side chat's or the editor's has a box of its own, which doesn't take one back yet: it
+  // stays out of New chat's.
+  const key = message.gone
+    ? message.kind
+      ? `${message.kind}:${message.chat}`
+      : NEW_CHAT
+    : message.chat
+  const was = waiting.get(key)
+  waiting.set(key, was ? joined(was, message) : message)
+  for (const listener of listeners) listener()
+}
+
+host.on((message) => {
+  if (message.type === 'chat.draft') handedBack(message)
+})
+
+/** The message waiting for a box (`chat`: the chat's; none: New chat's), taken: once. */
+export function takeBack(chat: string | null): ChatDraftMessage | undefined {
+  const key = chat ?? NEW_CHAT
+  const draft = waiting.get(key)
+  waiting.delete(key)
+  return draft
+}
+
+export function onHandedBack(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
+
+/** A part of a message as the file the box holds: an image from its bytes, a file by its path,
+    a pasted one from its text. */
+export function fileOf(part: Exclude<ChatPart, { text: string }>): File {
+  if ('image' in part) {
+    const binary = atob(part.image.data)
+    const bytes = new Uint8Array(binary.length)
+    for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at)
+    return new File([bytes], part.image.name, { type: part.image.mime })
+  }
+  const { name, path, text } = part.file
+  const file = new File(text === undefined ? [] : [text], name, {
+    type: text === undefined ? '' : 'text/plain',
+  })
+  // Sent again by its path, as it went the first time.
+  if (path) keepPath(file, path)
+  return file
+}
