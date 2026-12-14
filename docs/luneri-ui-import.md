@@ -575,6 +575,13 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
 
+### `apps/ui/src`: Ask first on an agent that can't ask (2026-12-14)
+
+- `Composer.tsx` (S03-09): `composerNote(...)` gets `cantAsk` (`askLost(permission, mode.id,
+  plan)`, `chat/composerNote.ts`, ours), and the note line has one more branch that says
+  `cantAsk(runner.name)` (`engine/agents/words.ts`, ours). Why: a chat set to Ask first that
+  moved to an agent whose declared modes leave Ask first out showed Auto-approve with no word.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
