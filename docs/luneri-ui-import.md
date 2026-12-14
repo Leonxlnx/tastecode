@@ -537,15 +537,6 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
-<<<<<<< HEAD
-### `apps/ui/src`: the Browser's address field (2026-12-14)
-
-- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__session`, S05-03): while the page on
-  screen runs in the agent's session, the address field starts with the word Agent in
-  `--nd-text-2`, outside the input (not editable or selectable with the address), with a tooltip
-  and the same words in the field's name and description. Why: since #2878 the user can stay and
-  sign in on an agent's page, which the agent can then use, and nothing said whose session it was.
-=======
 ### `apps/ui/src`: Settings without Claude Code's own lists (2026-12-14)
 
 - `Settings.tsx` (S07-03): `Connections` and `Skills` render only `McpServers` and `SkillList`
@@ -555,7 +546,14 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
->>>>>>> origin/dev
+
+### `apps/ui/src`: the Browser's address field (2026-12-14)
+
+- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__session`, S05-03): while the page on
+  screen runs in the agent's session, the address field starts with the word Agent in
+  `--nd-text-2`, outside the input (not editable or selectable with the address), with a tooltip
+  and the same words in the field's name and description. Why: since #2878 the user can stay and
+  sign in on an agent's page, which the agent can then use, and nothing said whose session it was.
 
 ### Removed here (13)
 
