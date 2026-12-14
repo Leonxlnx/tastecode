@@ -157,14 +157,25 @@ describe('a message sent before the agents have answered (the first seconds afte
 })
 
 /** A box as Composer uses the hook: its form sends when it can, holds when it can't yet. */
-function Box({ ready, settled, onSend }: { ready: boolean; settled: boolean; onSend: () => void }) {
+function Box({
+  ready,
+  settled,
+  onSend,
+  failed = false,
+}: {
+  ready: boolean
+  settled: boolean
+  onSend: () => void
+  failed?: boolean
+}) {
   const form = useRef<HTMLFormElement>(null)
   const [text, setText] = useState('hi')
   const parts = text ? [{ text }] : []
-  const hold = useHeldSend({ parts, ready, settled, form })
+  const { hold, unsent } = useHeldSend({ parts, ready, settled, form, failed })
   return (
     <form
       ref={form}
+      data-unsent={unsent || undefined}
       onSubmit={(e) => {
         e.preventDefault()
         if (!ready) return hold()
@@ -178,6 +189,31 @@ function Box({ ready, settled, onSend }: { ready: boolean; settled: boolean; onS
 
 describe('holding a send', () => {
   const submit = () => act(async () => host.querySelector('form')!.requestSubmit())
+  const unsent = () => host.querySelector('form')!.hasAttribute('data-unsent')
+
+  it('holds nothing while the server could not start, and says the words were not sent', async () => {
+    const onSend = vi.fn()
+    await act(async () => root.render(<Box ready={false} settled={false} failed onSend={onSend} />))
+    await submit()
+    expect(unsent()).toBe(true)
+    expect(host.querySelector('input')!.value).toBe('hi')
+    // The server comes back: nothing goes by itself, the words stay, and the note goes.
+    await act(async () => root.render(<Box ready settled onSend={onSend} />))
+    expect(onSend).not.toHaveBeenCalled()
+    expect(unsent()).toBe(false)
+    expect(host.querySelector('input')!.value).toBe('hi')
+  })
+
+  it('ends a hold made before the server failed without sending it', async () => {
+    const onSend = vi.fn()
+    await act(async () => root.render(<Box ready={false} settled={false} onSend={onSend} />))
+    await submit()
+    expect(unsent()).toBe(false)
+    await act(async () => root.render(<Box ready={false} settled={false} failed onSend={onSend} />))
+    expect(unsent()).toBe(true)
+    await act(async () => root.render(<Box ready settled onSend={onSend} />))
+    expect(onSend).not.toHaveBeenCalled()
+  })
 
   it('sends a held press once, as soon as the box can send', async () => {
     const onSend = vi.fn()

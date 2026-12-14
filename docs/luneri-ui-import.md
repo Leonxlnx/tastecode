@@ -662,6 +662,45 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   `cantAsk(runner.name)` (`engine/agents/words.ts`, ours). Why: a chat set to Ask first that
   moved to an agent whose declared modes leave Ask first out showed Auto-approve with no word.
 
+### The server could not start (2026-12-14)
+
+- `Composer.tsx`: `useHeldSend` returns `{ hold, unsent }` and gets `failed` from
+  `features/sidebar/server-start.ts` (ours); a note "This message wasn’t sent: … server isn’t
+  running." above the box while `unsent`. Why: a message typed while the app's server could not
+  start (its port taken) was held silently for good (QA round 10, qa10c bug 5).
+
+### pps/ui/src: focus after New chat opens and Settings closes (2026-12-14)
+
+- pages/NewDesign.tsx (qa10c bug 3): ocusBox skips the box while the first-run sheet is up
+  (shownChatBox, pages/focusReturn.ts, ours); the sidebar's New chat, a chat's New chat and
+  New project's Done call it too; Settings keeps what opened it and, when it closes, gives the
+  focus back to that or to the shown page's chat box (fterSettings, mayMoveFocus).
+- Welcome.tsx: onDone, called after Done (New chat puts the focus in its chat box).
+  Why: the focus fell to the page body, so the next Tab started at the sidebar's first button.
+
+### `apps/ui/src`: the box's note in a darker grey (2026-12-14)
+
+- `styles/desktop.css`: `.yl-chat__note` is `--nd-text-2` (was `--nd-text-3`). Why: its 13 px
+  text had 3.43:1 on white, below WCAG AA's 4.5:1; `--nd-text-2` has about 5.3:1. The git
+  error note keeps its red (`.nd .f-git-error`).
+
+### `apps/ui/src`: a chat on an agent this build leaves out (2026-12-14)
+
+- `packages/host-contracts/src/agents-extra.ts`: `AgentsStateExtras.offered?: string[]`.
+- `agents.ts` (QA round 10, bug 4): the store keeps `offered` from `agents.state`.
+- `Composer.tsx`: `composerNote(...)` gets `notInBuild` (from `notInBuild` in
+  `chat/ownModel.ts`, ours, which also keeps such a chat's own agent and model in the chips),
+  and the note line has one more branch that says `notInBuildNote(name)`
+  (`engine/agents/words.ts`, ours). Why: an OpenCode chat in the release edition said "Claude
+  Code doesn't list Opus 5.5 now" under an Opus 5.5 chip.
+
+### `apps/ui/src`: the box says when no agent is set up (2026-12-14)
+
+- `Composer.tsx` (QA round 10, bug 2): `composerNote(...)` gets `noAgent` (the full roster is
+  in and no agent that can run lists a model, `usable`), and the note line has one more branch that says `NO_AGENT`
+  (`engine/agents/words.ts`, ours). Why: with no agent installed, Enter on New chat did nothing
+  and said nothing.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

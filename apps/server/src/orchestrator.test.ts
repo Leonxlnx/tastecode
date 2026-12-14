@@ -5817,6 +5817,149 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    describe('in the server log', () => {
+      const queueLines = (logs: string[], threadId: string) =>
+        logs.filter((line) => line.startsWith(`queue of ${threadId}: `))
+
+      it('say a Stop held them, who asked, and how many, without their words', async () => {
+        const { orchestrator, thread, logs } = await stoppedWithQueue()
+        const lines = queueLines(logs, thread.id)
+        expect(lines).toContain(`queue of ${thread.id}: held 1 prompt(s) on a Stop by client`)
+        // The stopped turn ended: the queue would have gone, and says why it did not.
+        expect(lines).toContain(
+          `queue of ${thread.id}: not sending its next of 1 prompt(s): held by a Stop`,
+        )
+        expect(lines.join('\n')).not.toContain('sent by accident')
+        await orchestrator.disposeAll()
+      })
+
+      it('say a new prompt released them', async () => {
+        const { orchestrator, thread, logs } = await stoppedWithQueue()
+        await orchestrator.submitTurn(thread.id, 'next')
+        expect(queueLines(logs, thread.id)).toContain(
+          `queue of ${thread.id}: released 1 held prompt(s) by a new prompt`,
+        )
+        await orchestrator.disposeAll()
+      })
+
+      it('say the user released them by sending a held one', async () => {
+        const { orchestrator, thread, logs, queuedId } = await stoppedWithQueue()
+        await orchestrator.steerQueuedTurn(thread.id, queuedId)
+        expect(queueLines(logs, thread.id)).toContain(
+          `queue of ${thread.id}: released 1 held prompt(s) by the user sending held prompt ${queuedId}`,
+        )
+        await orchestrator.disposeAll()
+      })
+
+      it('name a Stop that came from elsewhere than a client', async () => {
+        const context = harness()
+        const { sessions, orchestrator, logs } = context
+        const thread = await orchestrator.startThread('codex', '/repo')
+        sessions[0]!.turnIds = ['t1']
+        await orchestrator.submitTurn(thread.id, 'running')
+        await orchestrator.submitTurn(thread.id, 'waiting')
+        await orchestrator.interrupt(thread.id, 'computer use')
+        expect(queueLines(logs, thread.id)).toContain(
+          `queue of ${thread.id}: held 1 prompt(s) on a Stop by computer use`,
+        )
+        await orchestrator.disposeAll()
+      })
+
+      it('say nothing about a chat with nothing queued', async () => {
+        const context = harness()
+        const { sessions, orchestrator, logs } = context
+        const thread = await orchestrator.startThread('codex', '/repo')
+        sessions[0]!.turnIds = ['t1']
+        await orchestrator.submitTurn(thread.id, 'running')
+        await orchestrator.interrupt(thread.id)
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 't1', status: 'interrupted' })
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        expect(queueLines(logs, thread.id)).toEqual([])
+        await orchestrator.disposeAll()
+      })
+    })
+
+    describe('released by a prompt the user sends into the stopped chat', () => {
+      type Timing = 'after' | 'during' | 'startedDuring'
+      /** An agent that answers every prompt at once: its turn starts and ends around the send. */
+      function answersAtOnce(session: FakeSession, threadId: string, timing: Timing) {
+        const send = session.sendTurn.bind(session)
+        let n = 0
+        const started = (id: string): DomainEvent => ({
+          type: 'turn.started',
+          turn: { id, threadId, status: 'running', createdAt: Date.now() },
+        })
+        const completed = (id: string): DomainEvent => ({
+          type: 'turn.completed',
+          turnId: id,
+          status: 'completed',
+        })
+        session.sendTurn = async (...args: Parameters<FakeSession['sendTurn']>) => {
+          const id = `fast-${++n}`
+          session.turnIds.unshift(id)
+          if (timing === 'during' || timing === 'startedDuring') {
+            session.emit(started(id))
+            if (timing === 'during') session.emit(completed(id))
+          }
+          const turnId = await send(...args)
+          if (timing === 'after') session.emit(started(turnId))
+          if (timing !== 'during') setTimeout(() => session.emit(completed(turnId)), 0)
+          return turnId
+        }
+      }
+
+      async function heldTwo(timing: Timing, settled = true) {
+        const context = harness()
+        const { sessions, orchestrator } = context
+        const thread = await orchestrator.startThread('codex', '/repo')
+        const session = sessions[0]!
+        session.turnIds = ['t1']
+        await orchestrator.submitTurn(thread.id, 'running')
+        await orchestrator.submitTurn(thread.id, 'B')
+        await orchestrator.submitTurn(thread.id, 'C')
+        let confirm: () => void = () => {}
+        if (!settled) session.interruptBarrier = new Promise<void>((done) => (confirm = done))
+        const stopping = orchestrator.interrupt(thread.id)
+        if (settled) {
+          await stopping
+          session.emit({ type: 'turn.completed', turnId: 't1', status: 'interrupted' })
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        answersAtOnce(session, thread.id, timing)
+        return {
+          ...context,
+          thread,
+          session,
+          settle: async () => {
+            session.emit({ type: 'turn.completed', turnId: 't1', status: 'interrupted' })
+            confirm()
+            await stopping
+          },
+        }
+      }
+
+      for (const timing of ['after', 'during', 'startedDuring'] as const) {
+        it(`sends the held ones and then it, in order (the agent's turn ends ${timing} the send)`, async () => {
+          const { orchestrator, thread, session } = await heldTwo(timing)
+          await orchestrator.submitTurn(thread.id, 'D')
+          await vi.waitFor(() => expect(session.sent).toEqual(['running', 'B', 'C', 'D']))
+          await vi.waitFor(() => expect(orchestrator.queue(thread.id).items).toEqual([]))
+          await orchestrator.disposeAll()
+        })
+
+        it(`sends them in order when it comes while the agent still ends the stopped turn (${timing})`, async () => {
+          const { orchestrator, thread, session, settle } = await heldTwo(timing, false)
+          const sent = orchestrator.submitTurn(thread.id, 'D')
+          await new Promise((resolve) => setTimeout(resolve, 10))
+          await settle()
+          await sent
+          await vi.waitFor(() => expect(session.sent).toEqual(['running', 'B', 'C', 'D']))
+          await vi.waitFor(() => expect(orchestrator.queue(thread.id).items).toEqual([]))
+          await orchestrator.disposeAll()
+        })
+      }
+    })
+
     it('go out one at a time when the user sends a held one', async () => {
       const { orchestrator, thread, session, queuedId } = await stoppedWithQueue()
 

@@ -39,6 +39,41 @@ describe('composerNote', () => {
   })
 })
 
+describe('no agent at all', () => {
+  // QA round 10, bug 2: with no agent installed the box said nothing.
+  it('says no agent is set up when none is named for the model', () => {
+    expect(composerNote({ ...ready, agent: false, runner: false, noAgent: true })).toBe('no-agent')
+  })
+
+  it("keeps a named agent's own reason (not installed, signed out)", () => {
+    expect(composerNote({ ...ready, agent: false, runner: true, noAgent: true })).toBe('cant-run')
+  })
+
+  it("keeps git's reason first", () => {
+    expect(
+      composerNote({ ...ready, agent: false, runner: false, noAgent: true, switchFailed: true }),
+    ).toBe('switch-failed')
+  })
+})
+
+describe('an agent this build does not offer', () => {
+  // QA round 10, bug 4.
+  it('says so when no agent of the build is named for the model', () => {
+    expect(composerNote({ ...ready, agent: false, runner: false, notInBuild: true })).toBe(
+      'not-in-build',
+    )
+    expect(
+      composerNote({ ...ready, agent: false, runner: false, notInBuild: true, switchFailed: true }),
+    ).toBe('switch-failed')
+  })
+
+  it('names the chat’s own agent before saying no agent is set up', () => {
+    expect(
+      composerNote({ ...ready, agent: false, runner: false, notInBuild: true, noAgent: true }),
+    ).toBe('not-in-build')
+  })
+})
+
 describe('askLost', () => {
   it('is true only when Ask first was chosen and the chat runs in another mode', () => {
     expect(askLost('ask', 'auto', false)).toBe(true)

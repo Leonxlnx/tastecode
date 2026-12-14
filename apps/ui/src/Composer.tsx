@@ -51,6 +51,8 @@ import type { ChatCommand, ChatInfo, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
 import { useHeldSend } from './features/composer/held'
+import { useServerStartFailure } from './features/sidebar/server-start'
+import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
@@ -112,7 +114,7 @@ import {
 import { ModelPicker } from './ModelPicker'
 import { tierFor } from './features/agentset/fast'
 import { onChoicesSeeded } from './features/defaults/choices'
-import { ownModel, ownModelKey, ownRuns } from './chat/ownModel'
+import { notInBuild, ownModel, ownModelKey, ownRuns } from './chat/ownModel'
 import {
   canRun,
   carryEffort,
@@ -121,9 +123,10 @@ import {
   modelById,
   rememberModel,
   startModel,
+  usable,
   versionOf,
 } from './models'
-import { cantAsk, cantRun } from './engine/agents/words'
+import { cantAsk, cantRun, NO_AGENT, notInBuildNote } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
@@ -320,6 +323,8 @@ export function Composer({
   // at all (in a plain browser the stand-in agent needs neither).
   const agent = chat ? ownRuns(model) : runs(model)
   const folder = chat ? chat.cwd : here.opened || none || !host.available ? here.id : null
+  // The model's agent isn't offered by this build (a chat from an older profile): its name.
+  const withheld = roster.complete ? notInBuild(inUse.provider.id, roster.offered) : undefined
   // Why this can't be sent as it is, or git's reason a branch pick failed (chat/composerNote).
   const note = composerNote({
     agent: !!agent,
@@ -328,6 +333,10 @@ export function Composer({
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
     // The agent can't ask first: say so rather than only showing another chip.
     cantAsk: !!runner && askLost(permission, mode.id, plan),
+    // No agent can take a chat (none that can run lists a model): say so rather than leave
+    // Enter doing nothing.
+    noAgent: roster.known && roster.complete && usable(agents, true).length === 0,
+    notInBuild: !runner && !!withheld,
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
@@ -365,11 +374,13 @@ export function Composer({
   // TasteCode's: sent before the agents have all answered, it goes once they have and, in a
   // chat, once the chat (its own model) is read (features/composer/held.ts).
   const chatRead = !chat || info !== null
-  const hold = useHeldSend({
+  const serverFailed = useServerStartFailure() !== null
+  const { hold, unsent } = useHeldSend({
     parts,
     ready: ready && chatRead,
     settled: roster.complete && chatRead,
     form,
+    failed: serverFailed,
   })
   // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
   const extras = useComposerExtras({
@@ -789,7 +800,11 @@ export function Composer({
         />
       )}
       {/* Why this can't be sent as it is, when it can't. */}
-      {note === 'cant-run' && runner ? (
+      {unsent ? (
+        <p className="yl-chat__note" role="alert">
+          This message wasn’t sent: {PRODUCT_NAME}’s server isn’t running.
+        </p>
+      ) : note === 'cant-run' && runner ? (
         <p className="yl-chat__note">
           {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner)}
         </p>
@@ -800,6 +815,10 @@ export function Composer({
             Open folder…
           </button>
         </p>
+      ) : note === 'not-in-build' && withheld ? (
+        <p className="yl-chat__note">{notInBuildNote(withheld)}</p>
+      ) : note === 'no-agent' ? (
+        <p className="yl-chat__note">{NO_AGENT}</p>
       ) : note === 'cant-ask' && runner ? (
         <p className="yl-chat__note">{cantAsk(runner.name)}</p>
       ) : note === 'switch-failed' && switchError ? (

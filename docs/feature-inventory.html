@@ -1138,8 +1138,11 @@
                   resumed chats on them are refused; custom harnesses on them stay in the shared
                   file but are not listed; an old chat on one stays readable, and a new turn there
                   is refused. The renderer shows ACP agents, custom harnesses and model rows only
-                  for providers that providers.list returns. The release asset check refuses a
-                  package that records any edition other than release</span
+                  for providers that providers.list returns; agents.state names those providers
+                  (offered), and an old chat on another one says "&lt;Agent&gt; is not part of this
+                  build. This chat stays readable." in the chat box's note, with its own agent and
+                  model in the chips. The release asset check refuses a package that records any
+                  edition other than release</span
                 ></span
               ></label
             >
@@ -1655,7 +1658,7 @@
                 dismissal preserves the draft and send guards, and new failures appear again
                 <span
                   class="ui ui-part"
-                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); an Enter pressed before the agents have all answered is held and sent once the box can send, unless the words changed, with nothing shown while it waits (#2867); no red shelf with a dismiss button."
+                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); an Enter pressed before the agents have all answered is held and sent once the box can send, unless the words changed, with nothing shown while it waits (#2867); once all agents have answered and none can take a chat, the box&#8217;s note says &#8220;No agent is set up yet. Add one in Settings › Agents.&#8221; (QA round 10, bug 2); no red shelf with a dismiss button."
                   >new UI: partial, gap 11</span
                 >
                 <span class="d"
@@ -1686,21 +1689,23 @@
                   while the chat's mode is still loading; in a narrow chat column + and the Design
                   chip keep their size, the model button stops short of Send with its name ending in
                   an ellipsis while the effort keeps its name; the floating composer's dock paints
-                  the pane background, so the transcript never shows under or beside it; the
-                  placeholder says Stopping… while a turn stops; window toasts open above the docked
-                  composer and its Jump to latest lane, right-aligned with the composer box, instead
-                  of over the model button and Send, and follow it while open when a chat or split
-                  opens, focus moves to the other pane or the chat comes back from another view; in
-                  a split whose focused pane is a new chat they sit above the right pane's composer,
-                  which keeps the window corner; the in-pane header names the current session or New
-                  chat and exposes the shared session menu plus direct Workspace and Terminal
-                  controls, and its Rename opens a visible bordered field with the title selected,
-                  handing focus back to the chat menu afterwards; the Design chip takes the same
-                  hover tint as the other composer chips instead of fading; Arrow Up in an empty
-                  composer puts the last prompt sent in the chat back to edit, and Escape clears it
-                  again; each newly submitted queued turn gets a stable transcript anchor; the
-                  prompt takes focus only for a new focus request, so a finished Stop no longer
-                  pulls focus back from the terminal, a rename field or find</span
+                  the pane background, so the transcript never shows under or beside it; the note
+                  above the box is drawn in --nd-text-2 (about 5.3:1 on white, WCAG AA for its 13
+                  px; it was 3.43:1); the placeholder says Stopping… while a turn stops; window
+                  toasts open above the docked composer and its Jump to latest lane, right-aligned
+                  with the composer box, instead of over the model button and Send, and follow it
+                  while open when a chat or split opens, focus moves to the other pane or the chat
+                  comes back from another view; in a split whose focused pane is a new chat they sit
+                  above the right pane's composer, which keeps the window corner; the in-pane header
+                  names the current session or New chat and exposes the shared session menu plus
+                  direct Workspace and Terminal controls, and its Rename opens a visible bordered
+                  field with the title selected, handing focus back to the chat menu afterwards; the
+                  Design chip takes the same hover tint as the other composer chips instead of
+                  fading; Arrow Up in an empty composer puts the last prompt sent in the chat back
+                  to edit, and Escape clears it again; each newly submitted queued turn gets a
+                  stable transcript anchor; the prompt takes focus only for a new focus request, so
+                  a finished Stop no longer pulls focus back from the terminal, a rename field or
+                  find</span
                 ></span
               ></label
             >
@@ -4244,6 +4249,24 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >The keyboard's focus lands in the chat box, not on the page
+                <span class="ui ui-yes" title="pages/focusReturn.ts, pages/NewDesign.tsx"
+                  >new UI</span
+                >
+                <span class="d"
+                  >every way that opens New chat (the sidebar's New chat, a new tab, a project's new
+                  chat, a chat's own New chat, the palette) puts the focus in its chat box, except
+                  while the first-run sheet is up, which keeps it; the sheet's Done puts it in the
+                  box; Settings closing (Escape, Done, its tab or key) gives it back to what opened
+                  Settings while that can still take it, else to the shown page's chat box, never
+                  away from a field the user is typing in, and without scrolling</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Color only ever means something
                 <span class="ui ui-na">not compared</span>
                 <span class="d">running, error, success, attention, never decoration</span></span
@@ -4948,7 +4971,11 @@
                   without one, so a busy server keeps its socket and the requests in flight; a reply
                   over the validation budget fails only its own request instead of restarting the
                   socket, which looped on large threads, and one reply larger than the whole budget
-                  is still admitted when no other reply waits</span
+                  is still admitted when no other reply waits; when the desktop's own server cannot
+                  start, the sidebar line says why instead of "Connecting…" (another program holds
+                  its port, or the server's last error line) with Retry, the supervisor stops
+                  restarting after a taken port, and a message sent meanwhile stays in its box,
+                  marked as not sent</span
                 ></span
               ></label
             >
