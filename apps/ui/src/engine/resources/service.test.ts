@@ -245,17 +245,62 @@ describe('the box’s lists in the engine', () => {
     ])
   })
 
-  it('has none for no folder, an ACP agent or an API connection, without asking', async () => {
+  it('has none for no folder, an API connection or an agent’s servers, without asking', async () => {
     const t = setup((method) => {
       throw new Error(`unexpected ${method}`)
     })
     t.service.handle({ type: 'resources.read', cwd: '', kind: 'skills', agent: 'codex' })
-    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'skills', agent: 'acp:gemini' })
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'skills', agent: 'api:work' })
     t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'api:work' })
+    t.service.handle({
+      type: 'resources.read',
+      cwd: CWD,
+      kind: 'servers',
+      agent: 'claude-code:qa7-fake',
+    })
     await settle()
     expect(t.requests()).toEqual([])
-    expect(t.lists.map((list) => list.items)).toEqual([[], [], []])
+    expect(t.lists.map((list) => list.items)).toEqual([[], [], [], []])
     expect(t.lists.every((list) => !list.failed && !list.loading)).toBe(true)
+  })
+
+  // QA round 10 (qa10b bug 4): a custom agent's chats start with the skills that come with
+  // the app, as every agent's do, but `$` in them said "No skills for this project yet".
+  it('lists for an agent of a provider only the skills that come with the app', async () => {
+    const included = {
+      id: 'tastecode:cinetic',
+      name: 'cinetic',
+      description: 'Motion design',
+      source: { type: 'provider' as const },
+      scope: 'system' as const,
+      enabled: true,
+      dependencyErrors: [],
+    }
+    const t = setup(
+      (method) => {
+        if (method === 'skills.list') return { ...SKILLS, skills: [...SKILLS.skills, included] }
+        throw new Error(`unexpected ${method}`)
+      },
+      { active: { 'claude-code': 'work' } },
+    )
+    t.service.handle({
+      type: 'resources.read',
+      cwd: CWD,
+      kind: 'skills',
+      agent: 'claude-code:qa7-fake',
+    })
+    t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'skills', agent: 'acp:gemini' })
+    await settle()
+    // The same on every account, so read as the default one's.
+    expect(t.requests()).toEqual([
+      { method: 'skills.list', params: { provider: 'claude-code', projectPath: CWD } },
+      { method: 'skills.list', params: { provider: 'acp', projectPath: CWD } },
+    ])
+    expect(t.lists.map((list) => list.items.map((item) => item.token))).toEqual([
+      ['$cinetic'],
+      ['$cinetic'],
+    ])
+    expect(t.lists[0]).toMatchObject({ agent: 'claude-code:qa7-fake', kind: 'skills' })
   })
 
   it('shows the last list at once when asked again, and keeps it when a read fails', async () => {

@@ -10,13 +10,16 @@
  * picked; a failed read keeps the last list. The window's message may name no agent (the
  * folder's newest chat's, else a new chat's), as `chat.commands` does, and no account (the
  * one the agent's new chats start on): an agent's own skills and servers live in one of its
- * accounts' folders, so a chat lists its own account's, not the default one's. An ACP agent, a
- * custom harness or an API connection has neither list on the server: theirs are empty.
+ * accounts' folders, so a chat lists its own account's, not the default one's. An ACP agent or
+ * a custom harness has no list of its own on the server, but its chats start with the skills
+ * that come with the app, as every agent's do: under `$` it lists those, read from the provider
+ * it runs on, and no servers. An API connection lists neither.
  */
 import type { ClientMessage, ResourceItem, ResourceKind, ResourceList } from '@yolren/contracts'
 import type { ProviderId, ResultOf } from '../core/dev'
 import { parseSourceId, sourceId } from '../core/sources'
 import { accountField, accountOf, pushedFor } from '../mcp/agents'
+import { isIncluded } from '../skills/service'
 import type {
   Connection,
   Emit,
@@ -89,6 +92,8 @@ type Asked = {
   provider?: ProviderId
   /** The provider's account it was read as; undefined: the default one. */
   account?: string | undefined
+  /** An agent of the provider's: only the skills that come with the app are its. */
+  included?: boolean
   items: ResourceItem[]
   /** Reads under way, so only the newest one's answer counts. */
   read: number
@@ -146,7 +151,9 @@ export function createResourcesService(deps: {
       if (entry.kind === 'skills') {
         const answer = await connection.request('skills.list', params)
         if (at !== entry.read) return
-        entry.items = answer.skills.map(skillItem)
+        entry.items = (entry.included ? answer.skills.filter(isIncluded) : answer.skills).map(
+          skillItem,
+        )
         tell(entry)
       } else {
         const answer = await connection.request('mcp.list', params)
@@ -167,21 +174,30 @@ export function createResourcesService(deps: {
     const named = typeof message.account === 'string' ? message.account : ''
     const key = keyOf(kind, agent, cwd, named)
     let entry = asked.get(key)
-    // The provider the lists come from: only a provider's own, not one of its agents' or a
-    // connection's.
+    // The provider the lists come from: a provider's own; for one of its agents only the
+    // skills that come with the app (read from the provider it runs on); none for a connection.
     const source = cwd ? (agent ? agent : sourceFor(cwd)) : undefined
     const ref = source ? parseSourceId(source) : undefined
-    const provider = ref && !ref.agent && !ref.connectionId ? ref.provider : undefined
+    const included = ref?.agent !== undefined && !ref.connectionId
+    const provider =
+      ref && !ref.connectionId && (!ref.agent || kind === 'skills') ? ref.provider : undefined
     // Its own skills and servers are one of its accounts': the chat's, else the one new
-    // chats start on.
-    const account = accountOf(roster, provider, named)
+    // chats start on. The skills that come with the app are the same on every account.
+    const account = included ? undefined : accountOf(roster, provider, named)
     if (!entry) {
       entry = { cwd, agent, named, kind, items: [], read: 0 }
       asked.set(key, entry)
-    } else if (entry.provider !== provider || entry.account !== account) entry.items = []
+    } else if (
+      entry.provider !== provider ||
+      entry.account !== account ||
+      (entry.included ?? false) !== included
+    )
+      entry.items = []
     if (provider) entry.provider = provider
     else delete entry.provider
     entry.account = account
+    if (included) entry.included = true
+    else delete entry.included
     // The last list at once, then the one read now.
     if (entry.items.length > 0) tell(entry, { loading: true })
     void read(entry)
