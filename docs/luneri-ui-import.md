@@ -575,6 +575,12 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
 
+### `apps/ui/src`: the Latest pill above the box's note (2026-12-14)
+
+- `chat/ChatView.tsx` and `styles/chat.css`: the Latest pill (`.yl-thread__jump`) gets
+  `--yl-note-room` (the reach `useNoteRoom` already measures) and adds it to its `bottom`.
+  Why: scrolled up while the box showed a note, the pill sat on the note at 905 and 1003 px.
+
 ### `apps/ui/src`: a chat cut by quitting reads Stopped (2026-12-14)
 
 - `packages/host-contracts/src/index.ts`: `ChatSummary.stopped?: boolean`.
