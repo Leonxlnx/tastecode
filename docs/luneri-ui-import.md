@@ -537,6 +537,13 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
+### `apps/ui/src`: opening a chat reads it (2026-12-14)
+
+- `chat/store.ts` (S01-11): `seen()` sends `chat.read` for a chat just opened
+  (`setCurrentChat`, or the chat put back at start once the list brings it) without asking
+  `document.hasFocus()`; list changes still need the focus. Why: Leon decided opening a chat
+  counts as read, as in 0.5.1; a chat opened in an unfocused window stayed new.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
