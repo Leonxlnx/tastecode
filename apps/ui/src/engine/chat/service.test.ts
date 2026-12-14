@@ -7,7 +7,7 @@ import { createConnection } from '../core/connection'
 import type { DomainEvent, MethodName, ResultOf } from '../core/dev'
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
-import { createChatService, FLUSH_MS, picks } from './service'
+import { createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
 
@@ -1394,5 +1394,115 @@ describe('picks', () => {
     expect(picks('Blue, deep, Red', ['Red', 'Blue, deep', 'Blue'])).toEqual(['Red', 'Blue, deep'])
     expect(picks('A, something else', ['A', 'B'])).toEqual(['A', 'something else'])
     expect(picks('free words', [])).toEqual(['free words'])
+  })
+})
+
+describe('a message on its way before its turn starts', () => {
+  const setup = { agent: 'codex', model: '', effort: '', mode: 'ask' as const }
+  const stateOf = (of: ReturnType<typeof engine>['of'], id: string) =>
+    of('chat.list')
+      .at(-1)
+      ?.chats.find((chat) => chat.id === id)?.state
+
+  /** A chat at rest whose agent takes its time to start: sendTurn answers when told. */
+  async function slow(answer: () => unknown = () => ({ queued: false, turnId: 't1' })) {
+    let take: () => void = () => {}
+    const run = engine({
+      'thread.sendTurn': () => new Promise((resolve) => (take = () => resolve(answer()))),
+      'thread.interrupt': () => ({}),
+    })
+    run.service.handle({ type: 'chat.watch' })
+    await wait()
+    run.service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    run.service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'wait please' }], setup })
+    await wait()
+    return { ...run, take: () => take() }
+  }
+
+  it('counts the chat as working from the send until its turn starts', async () => {
+    const { of, take, transport } = await slow()
+    expect(stateOf(of, 'th-1')).toBe('running')
+    take()
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('running')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed', completedAt: 2000 },
+      seq: 2,
+    })
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
+  })
+
+  it('is at rest again when the message was not sent', async () => {
+    // The server refuses it: nothing starts.
+    const refused = engine({ 'thread.sendTurn': () => Promise.reject(new Error('no')) })
+    refused.service.handle({ type: 'chat.watch' })
+    await wait()
+    refused.service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    refused.service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'x' }], setup })
+    await wait(FLUSH_MS)
+    expect(stateOf(refused.of, 'th-1')).toBe('idle')
+  })
+
+  it('is at rest again when the message only waits (a Stop held the queue)', async () => {
+    const { of, take } = await slow(() => ({
+      queued: true,
+      queuedTurn: { id: 'q1', text: 'wait please', attachments: [], createdAt: 5 },
+    }))
+    expect(stateOf(of, 'th-1')).toBe('running')
+    take()
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
+  })
+
+  it('is at rest again after STARTED_MS when no turn start comes', async () => {
+    const { of, take } = await slow()
+    take()
+    await wait(STARTED_MS)
+    expect(stateOf(of, 'th-1')).toBe('idle')
+  })
+
+  it('keeps a Stop pressed meanwhile and sends it once the server has the message', async () => {
+    const { service, asked, take } = await slow()
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    // Sent now, it could reach the server before the message and find nothing to stop.
+    expect(asked('thread.interrupt')).toEqual([])
+    take()
+    await wait()
+    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
+  })
+
+  it('stops a turn that runs at once, also with a message on its way', async () => {
+    const { service, asked, transport } = await slow()
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
+  })
+
+  it('forgets a Stop for a message that was not sent', async () => {
+    let fail = true
+    const { service, asked } = engine({
+      'thread.sendTurn': () =>
+        fail ? Promise.reject(new Error('no')) : { queued: false, turnId: 't2' },
+      'thread.interrupt': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'x' }], setup })
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    fail = false
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'y' }], setup })
+    await wait()
+    expect(asked('thread.sendTurn')).toHaveLength(2)
+    expect(asked('thread.interrupt')).toEqual([])
   })
 })
