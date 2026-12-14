@@ -236,6 +236,20 @@
   text-wrap: pretty;
 }
 
+/* An error a line for each of its lines; a git command to type in the note's code look, on
+   its own line, wrapping where the panel is narrow. */
+.f-commit-line,
+.f-commit-cmd {
+  display: block;
+}
+
+.f-commit-note .f-commit-cmd {
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
 .f-commit-head + .f-commit-note {
   margin-top: 0;
 }
