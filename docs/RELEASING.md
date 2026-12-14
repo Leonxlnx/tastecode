@@ -29,10 +29,7 @@ fails when one differs.
 The identity installed copies rely on does not follow the name: the app id
 `dev.tastecode.desktop` (also the Windows AppUserModelId and the macOS bundle id), the Windows
 installer GUID (pinned in `apps/desktop/package.json` to the value every earlier installer
-derived from that app id; another GUID installs a second copy), the Windows exe file name
-`Taste Code.exe` (`win.executableName`: an in-app update keeps the shortcuts, renaming them to
-the new name, and the taskbar pin only while the exe it installs already exists at the old path;
-it also names a fresh install's folder), the data folders (`%APPDATA%\TasteCode`,
+derived from that app id; another GUID installs a second copy), the data folders (`%APPDATA%\TasteCode`,
 `~/.tastecode`), the release repository and the `TasteCode-<version>-…` installer names that
 installed copies look up. Never rename the repository or the installer assets: every installed
 copy up to 0.5.1 would stop finding updates. Prompts stored in chats keep the wording of their
@@ -41,6 +38,13 @@ accept. `node tools/scripts/check-product-name.js` (also part of `pnpm test`) li
 that still writes the earlier name and fails on one that `tools/scripts/product-name-allowlist.json`
 does not explain: `identity` stays for good, `kept` waits for a decision named in its reason, and
 `pending` fails once product.json names something new, until that text reads the new name.
+
+The Windows exe follows the name (`Syntax.exe`; up to 0.5.1 it was `Taste Code.exe`). An
+existing install keeps its folder (the installer reads `InstallLocation` from the GUID's
+registry key). Because no exe of the new name exists there yet, the installer does not ask the
+old uninstaller to keep shortcuts (`installUtil.nsh`, `installSection.nsh`): an update or a
+manual install over an earlier copy removes the old shortcuts and the taskbar pin and creates
+`Syntax` shortcuts, so people pin the app again once.
 
 ## How installs find a release
 
@@ -136,7 +140,7 @@ windows` and `node tools/scripts/stage-release-assets.js release <staged-dir> wi
      or Codex turn in the new interface by 2026-12-10);
    - Settings › Agents › Computer use is off after the update (Windows; it is new and off by
      default), and a page the agent opens in the Browser is not signed in where the user is;
-   - quit leaves no Syntax process (`Taste Code.exe` on Windows); the app starts again;
+   - quit leaves no Syntax process (`Syntax.exe` on Windows; `Taste Code.exe` up to 0.5.1); the app starts again;
    - **Settings > About > Check for updates** answers "up to date".
 2. **macOS (Karol)**: the same on an installed 0.5.1 for arm64, and a start of the Intel app
    (0.5.1's report did not say whether the Intel app was started).
