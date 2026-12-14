@@ -575,6 +575,12 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
 
+### `apps/ui/src`: the agents card and the chat box agree (2026-12-14)
+
+- `AgentsCard.tsx` (S01-03): "Connect your agents" shows only while no agent passes
+  `canRun` (`models.ts`, the chat box's rule), not while none reads signed in for sure.
+  Why: Leon decided the card hides when any chat source can run.
+
 ### `apps/ui/src`: a 100 % zoom is kept (2026-12-14)
 
 - `zoom.ts` (S07-10): `zoomTo` keeps every level in `yolren.zoom`, 1 included (it removed
