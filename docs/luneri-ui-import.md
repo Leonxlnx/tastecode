@@ -662,6 +662,15 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   `cantAsk(runner.name)` (`engine/agents/words.ts`, ours). Why: a chat set to Ask first that
   moved to an agent whose declared modes leave Ask first out showed Auto-approve with no word.
 
+### pps/ui/src: focus after New chat opens and Settings closes (2026-12-14)
+
+- pages/NewDesign.tsx (qa10c bug 3): ocusBox skips the box while the first-run sheet is up
+  (shownChatBox, pages/focusReturn.ts, ours); the sidebar's New chat, a chat's New chat and
+  New project's Done call it too; Settings keeps what opened it and, when it closes, gives the
+  focus back to that or to the shown page's chat box (fterSettings, mayMoveFocus).
+- Welcome.tsx: onDone, called after Done (New chat puts the focus in its chat box).
+  Why: the focus fell to the page body, so the next Tab started at the sidebar's first button.
+
 ### `apps/ui/src`: the box's note in a darker grey (2026-12-14)
 
 - `styles/desktop.css`: `.yl-chat__note` is `--nd-text-2` (was `--nd-text-3`). Why: its 13 px

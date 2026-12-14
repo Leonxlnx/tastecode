@@ -1,0 +1,203 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// The window's shell with stand-ins that keep only what the focus rules need: a chat box on
+// New chat and on a chat, the sidebar's New chat, the first-run sheet with Done, Settings
+// with Done. Where the focus goes is NewDesign's own.
+const nothing = () => null
+const box = (id: string) => (
+  <div className="yl-chat">
+    <div className="yl-chat__field" contentEditable suppressContentEditableWarning id={id} />
+  </div>
+)
+const welcome = vi.hoisted(() => ({ up: false }))
+vi.mock('../chat/ChatView', () => ({
+  ChatView: ({ onNew }: { onNew: () => void }) => (
+    <>
+      {box('chat-box')}
+      <button id="chat-new" onClick={onNew}>
+        New chat from the chat
+      </button>
+    </>
+  ),
+}))
+vi.mock('../Composer', () => ({ Composer: () => box('home-box') }))
+vi.mock('../ChatList', () => ({ ChatList: nothing }))
+vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
+vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
+vi.mock('../Welcome', async () => {
+  const { useState } = await import('react')
+  return {
+    Welcome: ({ onDone }: { onDone?: () => void }) => {
+      const [gone, setGone] = useState(!welcome.up)
+      if (gone) return null
+      return (
+        <section className="f-agentset-welcome">
+          <button
+            id="welcome-done"
+            onClick={() => {
+              welcome.up = false
+              setGone(true)
+              onDone?.()
+            }}
+          >
+            Done
+          </button>
+        </section>
+      )
+    },
+  }
+})
+vi.mock('../ModuleNav', () => ({
+  ModuleNav: ({ onSelect }: { onSelect: (page: string) => void }) => (
+    <button id="nav-new" onClick={() => onSelect('new-chat')}>
+      New chat
+    </button>
+  ),
+}))
+vi.mock('../Settings', () => ({
+  Settings: ({ onClose }: { onClose: () => void }) => (
+    <button id="settings-done" onClick={onClose}>
+      Done
+    </button>
+  ),
+}))
+vi.mock('../Palette', () => ({ Palette: nothing }))
+vi.mock('../features/sidebar/ConnectionLine', () => ({ ConnectionLine: nothing }))
+vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
+vi.mock('../ImagePeek', () => ({ ImagePeek: nothing }))
+vi.mock('../ProfileMenu', () => ({ ProfileMenu: nothing }))
+vi.mock('../UpdateButton', () => ({ UpdateButton: nothing }))
+vi.mock('../WindowControls', () => ({ WindowControls: nothing }))
+vi.mock('../Tip', () => ({ Tip: nothing }))
+
+const { NewDesign } = await import('./NewDesign')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let root: Root
+let host: HTMLElement
+
+const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+proto['getAnimations'] ??= () => []
+proto['animate'] ??= () => ({
+  finished: Promise.resolve(),
+  cancel: () => {},
+  finish: () => {},
+  addEventListener: () => {},
+  onfinish: null,
+})
+
+beforeEach(() => {
+  welcome.up = false
+  localStorage.clear()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  document.body.innerHTML = ''
+})
+
+const MAC = /Mac/.test(navigator.platform)
+const press = (key: string, code = `Key${key.toUpperCase()}`) =>
+  act(async () => {
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        code,
+        ctrlKey: !MAC,
+        metaKey: MAC,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+/** Lets the lazy pages load and the next frames run. */
+const settle = () => act(async () => new Promise((done) => setTimeout(done, 60)))
+const click = async (id: string) => {
+  const el = document.getElementById(id)!
+  el.focus()
+  await act(async () => el.click())
+  await settle()
+}
+const focused = () => document.activeElement?.id || document.activeElement?.tagName
+
+const onChat = () =>
+  localStorage.setItem('yolren.tabs', JSON.stringify({ tabs: [{ page: 'chat:abc' }], on: 0 }))
+
+describe('opening New chat puts the focus in its chat box', () => {
+  it('from the sidebar’s New chat', async () => {
+    onChat()
+    await act(async () => root.render(<NewDesign />))
+    await click('nav-new')
+    expect(focused()).toBe('home-box')
+  })
+
+  it('from a new tab (Ctrl+T, the menu’s New Chat)', async () => {
+    onChat()
+    await act(async () => root.render(<NewDesign />))
+    await press('t')
+    await settle()
+    expect(focused()).toBe('home-box')
+  })
+
+  it('from a chat’s own New chat', async () => {
+    onChat()
+    await act(async () => root.render(<NewDesign />))
+    await settle()
+    await click('chat-new')
+    expect(focused()).toBe('home-box')
+  })
+
+  it('not while the first-run sheet is up; into the box once Done puts it away', async () => {
+    welcome.up = true
+    onChat()
+    await act(async () => root.render(<NewDesign />))
+    await click('nav-new')
+    expect(focused()).toBe('nav-new')
+    await click('welcome-done')
+    expect(focused()).toBe('home-box')
+  })
+})
+
+describe('Settings closing gives the focus back', () => {
+  it('to what opened it while it is still there', async () => {
+    await act(async () => root.render(<NewDesign />))
+    document.getElementById('nav-new')!.focus()
+    await press(',', 'Comma')
+    await settle()
+    expect(document.getElementById('settings-done')).toBeTruthy()
+    await click('settings-done')
+    expect(focused()).toBe('nav-new')
+  })
+
+  it('to the shown page’s chat box when nothing that can take it opened it', async () => {
+    onChat()
+    await act(async () => root.render(<NewDesign />))
+    await settle()
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    await press(',', 'Comma')
+    await settle()
+    await click('settings-done')
+    expect(focused()).toBe('chat-box')
+  })
+
+  it('not away from a field the user is typing in elsewhere', async () => {
+    await act(async () => root.render(<NewDesign />))
+    document.getElementById('nav-new')!.focus()
+    await press(',', 'Comma')
+    await settle()
+    const field = document.createElement('input')
+    field.id = 'elsewhere'
+    document.body.append(field)
+    await act(async () => document.getElementById('settings-done')!.click())
+    field.focus()
+    await settle()
+    expect(focused()).toBe('elsewhere')
+  })
+})
