@@ -8,7 +8,7 @@
 //   node scripts/sync.js --update   fetch and write the measured hashes into
 //                                   skills.json (after moving a pin on purpose)
 //
-// The bundle is gitignored: the skill files are about 13 MB, so only the pins
+// The bundle is gitignored: the skill files are about 16 MB, so only the pins
 // and their hashes live in the repository. A skill's `omit` entry leaves files
 // out of the bundle, and its `patch` entry swaps upstream files for TasteCode's
 // copies in patches/<folder>/ (see the README there). Nothing else is fetched

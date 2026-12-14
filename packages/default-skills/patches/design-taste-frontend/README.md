@@ -9,18 +9,28 @@ Two parts in `packages/default-skills/skills.json` do this:
 
 - `omit` lists the files that are never bundled: the upstream photo library, the sample photographs
   of the demos and hero templates, the demo icon sets, the objects kit's sample posters
-  (`assets/objects/*/fallback*.png`) and sample product specs (`product-render/specs/`), and their
-  credits files. Pages and scripts in those folders still ship. The bundled skill holds no picture.
+  (`assets/objects/*/fallback*.png`) and sample product specs (`product-render/specs/`), the sample
+  film and poster of the video part's demo (`assets/motion/parts/video-inview/`), the sample
+  pictures of the toolbox demo pages (`tools/*.png`, `tools/*.svg`), and their credits files. Pages
+  and scripts in those folders still ship. The bundled skill holds no photograph or sample picture;
+  its only pictures are the SVG worked examples its sub-skills draw in code (`subskills/*/example/`).
 - `patch` lists the upstream files that the files in this folder replace, each with the sha256 of the
-  upstream file it was written against:
-  - `SKILL.md`: the upstream text plus a section, "In TasteCode: no picture library". It also says
-    that a product render is built from a spec for the client's own product, and that every object
-    a page uses gets its posters made for that page. The place plan,
-    the photographs row of the asset table, run steps 3, 5 and 7 now point to the user's own pictures
-    and client slots instead of the library, the draft path and stand-ins.
-  - `references/photos.md`: the upstream reference without the library, the draft path and the
-    `photos.mjs` commands. The rules for placing, showing and crediting pictures are kept.
-  - `scripts/photos.mjs`: a stub. It prints where pictures come from and exits 1.
+  upstream file it was written against (v2.5.4 since 2026-12-14):
+  - `SKILL.md`: the upstream text plus a section, "In Syntax: no picture library". It says that
+    `photos.mjs` deals no library frame and runs no live search, that a section without the user's
+    picture gets a drawn stand-in (`assets/craft/pairs/photo-stand-in.html`) or a client slot, that
+    sample media a kit file points to or loads from the web (the scene demos, the toolbox lab's
+    previews) is never content, and that a product render is built from a spec for the client's own
+    product with posters made for that page. House rule 6 takes a stand-in photograph only from the
+    user's own files; step 5's credits line and the "Pictures and stand-ins" row of the reading
+    table point to the user's own files instead of `photos.mjs`.
+  - `references/photos.md`: the upstream reference without the library, the live search on
+    Wikimedia Commons and the `photos.mjs` commands ("Live search" and "Pick and fetch" are gone;
+    "Where to find a photograph", "Show them", "Credits and words" and "Never" are reworded for the
+    user's own files). The picture ladder, the drawn stand-in and the rules for placing, showing and
+    crediting pictures are kept.
+  - `scripts/photos.mjs`: a stub. It prints where pictures come from and exits 1. No other upstream
+    script runs it (`start.mjs` and `gate.mjs` only name it in messages).
 
 When a pin moves, `sync.js` refuses to build while any patched upstream file differs from its
 recorded sha256. Compare the new upstream file with the patch here, carry the patch over, then run
