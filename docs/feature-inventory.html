@@ -2421,7 +2421,11 @@
             <label
               ><input type="checkbox" /><span
                 >Immediate optimistic first message before the provider responds
-                <span class="ui ui-yes">new UI</span>
+                <span
+                  class="ui ui-yes"
+                  title="The chat counts as working from the moment a message leaves until its turn starts, it waits in the queue or the send fails, so the working line and Stop show at once, also while the agent's process starts on a chat's first message after the app starts (G-12); a Stop pressed then puts the chat at rest at the click and is sent once the server has the message, which ends that turn as stopped."
+                  >new UI</span
+                >
                 <span class="d"
                   >new tasks show the user row plus exactly one stable Working and Stop surface
                   before the next paint; a reopened 1,513-event Desktop trace captured the same
@@ -4189,19 +4193,38 @@
                 >Animated background behind New chat, from Sable
                 <span
                   class="ui ui-yes"
-                  title="#2839. Off by default. Not ported: Sable's image source and effect, the band behind a chat's composer, beats on send and done, the per-agent colours."
+                  title="#2839; on by default as the Quiet preset since the PR that made it the default (a background switched off stays off). Not ported: Sable's image source and effect, the band behind a chat's composer, beats on send and done, the per-agent colours."
                   >new UI</span
                 >
                 <span class="d"
-                  >Settings › Appearance › Animated background (off by default) draws Sable's light
-                  field over the New chat page's white card: Streaks, Tubes, Tiles or Aurora as
-                  Dither, ASCII, Halftone or Soft, in Ember, Iris, Mint, Forest, Spectrum, Mono or a
-                  custom hue, with Amount, Reach, Detail, Speed and Angle steppers, a live miniature
-                  whose focus point can be dragged, and Sable's eight presets as live swatches. It
-                  draws in a worker on an OffscreenCanvas, holds still while the window is hidden or
-                  out of focus, its page tab is in the background or the wide panel covers it, rests
-                  after 20 s without input, is one still frame with reduced motion, and lowers its
-                  own quality when the machine is busy; the light can follow the pointer</span
+                  >Settings › Appearance › Animated background (on by default as the Quiet preset,
+                  shown as picked; Reset returns to it) draws Sable's light field over the New chat
+                  page's white card: Streaks, Tubes, Tiles or Aurora as Dither, ASCII, Halftone or
+                  Soft, in Ember, Iris, Mint, Forest, Spectrum, Mono or a custom hue, with Amount,
+                  Reach, Detail, Speed and Angle steppers, a live miniature whose focus point can be
+                  dragged, and Sable's eight presets as live swatches. It draws in a worker on an
+                  OffscreenCanvas, holds still while the window is hidden or out of focus, its page
+                  tab is in the background or the wide panel covers it, rests after 20 s without
+                  input, is one still frame with reduced motion, and lowers its own quality when the
+                  machine is busy; the light can follow the pointer</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A line above the chat box on New chat, from Sable
+                <span class="ui ui-yes" title="Wording and placement are open look choices."
+                  >new UI</span
+                >
+                <span class="d"
+                  >New chat asks "What are we building?" as a heading over its chat box, centred, in
+                  the interface's sans at 24 px regular; the chat box stays where it stood and room
+                  is kept for the box's note, so nothing moves when a note comes or goes. Not shown
+                  while the first-run sheet is up or where the page is too low for it; arrives with
+                  a short rise the first time New chat shows in a window (none with reduced
+                  motion)</span
                 ></span
               ></label
             >

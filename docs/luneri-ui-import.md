@@ -460,6 +460,15 @@ fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is
   came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
   behind the agent at an even pace.
 
+### `apps/ui/src`: a line above the chat box on New chat (2026-12-14)
+
+The line is ours (`features/home/HomeLine.tsx`, `styles/features/home.css`).
+
+- `pages/NewDesign.tsx`: `<HomeLine />` in the New chat page's body after `<Welcome />`, and its
+  import. Why: the user asked for a sentence above the chat box as Sable has it. Its CSS gives
+  the page's grid three rows only while the line is there and the first-run sheet is not; the
+  chat box keeps its exact place and his rules are not changed.
+
 ### `apps/ui/src`: the animated background (2026-12-11)
 
 Ported from Sable into `features/backdrop/` (ours) and `styles/features/backdrop.css` (ours).

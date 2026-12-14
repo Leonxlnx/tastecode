@@ -105,6 +105,7 @@ import { onSettingsAsk } from '../settingsAsk'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
 import { HomeBackdrop } from '../features/backdrop/home'
+import { HomeLine } from '../features/home/HomeLine'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import logo from '../assets/logo.png'
@@ -936,6 +937,7 @@ export function NewDesign() {
             >
               {tab.page === 'new-chat' && <HomeBackdrop />}
               {tab.page === 'new-chat' && <Welcome />}
+              {tab.page === 'new-chat' && <HomeLine />}
               {tab.page === 'new-chat' && <Composer onSent={(sent) => turn(`chat:${sent}`)} />}
               {id && (
                 <ChatView
