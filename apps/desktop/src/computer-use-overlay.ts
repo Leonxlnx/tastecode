@@ -12,11 +12,13 @@
  * process answers that the pill is up.
  */
 import type { Rectangle } from 'electron'
+import { COMPUTER_USE_STOP_KEY } from '@harness/contracts/computer-stop-key'
 
-/** Stops every chat's use of the computer. Not one Windows or common apps use. */
-export const COMPUTER_USE_STOP_KEY = 'Control+Alt+Escape'
-/** How the key is written on the pill. */
-export const COMPUTER_USE_STOP_LABEL = 'Ctrl+Alt+Esc'
+/** The key and how the pill writes it; the settings and the chat name it the same way. */
+export {
+  COMPUTER_USE_STOP_KEY,
+  COMPUTER_USE_STOP_LABEL,
+} from '@harness/contracts/computer-stop-key'
 export const OVERLAY_SIZE = { width: 360, height: 34 } as const
 /** An opaque window: a transparent one loses resizing and redraws on Windows. */
 export const OVERLAY_BACKGROUND = '#181818'

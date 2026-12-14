@@ -1207,7 +1207,7 @@
                 >Auto-detect installed CLIs with version check and mismatch warning
                 <span
                   class="ui ui-part"
-                  title="Install state, version and the server’s problem line in Settings › Agents; a mismatch warning was not checked."
+                  title="Install state, version and the server’s problem line in Settings › Agents (a status too long for its row is cut with an ellipsis, whole in its tooltip, before the account name gives way); a mismatch warning was not checked."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -2855,7 +2855,9 @@
                   replayed elapsed time identical; accepted prompts persist with exact submission
                   identity across queue, steer, reconnect, and restart; reconnects, push gaps, and
                   cached reopens fetch only the missing durable event suffix, while checkpoint
-                  restore and undo reload an atomic file-and-transcript state</span
+                  restore and undo reload an atomic file-and-transcript state; a chat whose project
+                  folder was moved or deleted fails to start or resume with a sentence that names
+                  the folder, not as a program that could not be started</span
                 ></span
               ></label
             >
@@ -3702,9 +3704,11 @@
                   navigation, and stable pagination over an immutable ranked server snapshot with
                   indexed range seeks; opaque result identities retain selection and DOM focus
                   across inserts, and closing search restores an available opener or composer; full
-                  messages remain searchable, while tool output indexes its first 12K and last 4K
-                  characters; opening a message hit jumps to it once, and returning to that chat
-                  later does not jump or stop following a streaming answer again</span
+                  messages remain searchable, while command output indexes its first 12K and last 4K
+                  characters; tool calls and errors are left out (raw JSON listed as messages
+                  before), also in stores indexed by older builds; opening a message hit jumps to it
+                  once, and returning to that chat later does not jump or stop following a streaming
+                  answer again</span
                 ></span
               ></label
             >
@@ -3801,7 +3805,7 @@
                 >MCP servers page in the Settings layout
                 <span
                   class="ui ui-yes"
-                  title="Settings › Connections lists every agent’s servers, one agent at a time (#2721)."
+                  title="Settings › Connections lists every agent’s servers, one agent at a time (#2721); the Claude Code list that used to sit above it, read by starting Claude Code on its default ~/.claude, is gone, so opening the page starts no agent (S07-03)."
                   >new UI</span
                 >
                 <span class="d"
@@ -3888,7 +3892,7 @@
                 project, progressive loading
                 <span
                   class="ui ui-yes"
-                  title="Every agent’s skills for the project, switched on or off, installed from a folder (#2721); progressive loading not compared."
+                  title="Every agent’s skills for the project, switched on or off, installed from a folder (#2721); the Claude Code skills list above it (default ~/.claude, New skill, Move to Trash) is gone (S07-03); progressive loading not compared."
                   >new UI</span
                 >
                 <span class="d"
@@ -4552,7 +4556,10 @@
                   KiB, stop when disabled, and exclude legacy native dumps from the revealed folder;
                   native crash collection is removed; logs can be revealed or copied only by the
                   user after keyed and standalone credential shapes, private keys, emails, project
-                  paths, and cross-platform home paths are scrubbed;
+                  paths, and cross-platform home paths are scrubbed; in the new interface Settings ›
+                  About has the switch Keep a diagnostics log on this computer (off by default,
+                  desktop app only) and Open diagnostics folder, the way in on Windows, where the
+                  window has no menu bar;
                   <a href="./screenshots/reset-preferences-confirm.png"
                     >production evidence</a
                   ></span
@@ -5093,36 +5100,39 @@
                   >a chat with TasteCode's agent tools gets computer tools (screenshot, click, type,
                   key, scroll) on this computer's main screen, Windows for now: the screen comes
                   back scaled to fit 1280 x 800 and clicks take its pixels; listed only after the
-                  user turns computer use on (off by default); each chat asks before its first
-                  action, whatever its access level (Allow: this turn; Always this session: this
-                  chat), and only the app's own window can allow it or turn it on (a paired phone
-                  may deny or stop, never allow; no computer use without the desktop app's window,
-                  so not under pnpm dev or headless); a prompt, steer or answer from anywhere else,
-                  queued ones included, makes it ask again and ends an action already under way (a
-                  prompt queued from the app's window stays the window's when its start or steer
-                  fails and it goes back onto the queue, but not across an app restart or after the
-                  chat's runtime was disposed: then it asks again); it never clicks or types into
-                  the app itself; one chat and one action at a time; Stop (also the chat's normal
-                  Stop) ends the action under way, takes the permission back and stops the turn; a
-                  chat lets go of the computer too when its runtime is disposed without its turn
-                  ending (a provider process that reports its disconnect, or the server ending the
-                  runtime itself, as when the chat stops with its project; Grok's print session,
-                  Cursor and Pi report no disconnect, so for them only the latter; a session
-                  replaced in a race while attaching is not covered); TasteCode's own sub-agents and
-                  side chats cannot use it, and nothing in a chat can while its provider reports one
-                  of its own sub-agents running (Claude Code's Agent/Task calls; several agents from
-                  one call, nested or unreported ones are not covered and act under the chat's
-                  permission); no action runs until the desktop confirms its pill; the screen's
-                  content comes back as data, not instructions; consent and visibility, not a
-                  sandbox; Settings › Agents has the switch (shown only where the server can do it),
-                  and a chat whose agent uses the computer says so over its box, with Stop; in the
+                  user turns computer use on (off by default); a chat asks before its first action
+                  in each turn, whatever its access level (Allow: this turn; Always this session:
+                  this chat), and only the app's own window can allow it or turn it on (a paired
+                  phone may deny or stop, never allow; no computer use without the desktop app's
+                  window, so not under pnpm dev or headless); a prompt, steer or answer from
+                  anywhere else, queued ones included, makes it ask again and ends an action already
+                  under way (a prompt queued from the app's window stays the window's when its start
+                  or steer fails and it goes back onto the queue, but not across an app restart or
+                  after the chat's runtime was disposed: then it asks again); it never clicks or
+                  types into the app itself; one chat and one action at a time; Stop (also the
+                  chat's normal Stop) ends the action under way, takes the permission back and stops
+                  the turn; a chat lets go of the computer too when its runtime is disposed without
+                  its turn ending (a provider process that reports its disconnect, or the server
+                  ending the runtime itself, as when the chat stops with its project; Grok's print
+                  session, Cursor and Pi report no disconnect, so for them only the latter; a
+                  session replaced in a race while attaching is not covered); TasteCode's own
+                  sub-agents and side chats cannot use it, and nothing in a chat can while its
+                  provider reports one of its own sub-agents running (Claude Code's Agent/Task
+                  calls; several agents from one call, nested or unreported ones are not covered and
+                  act under the chat's permission); no action runs until the desktop confirms its
+                  pill; the screen's content comes back as data, not instructions; consent and
+                  visibility, not a sandbox; Settings › Agents has the switch (shown only where the
+                  server can do it; its line says what on or off means as it stands, and the hint
+                  says that each turn asks unless the chat chose Always and names the stop key), and
+                  a chat whose agent uses the computer says so over its box, with Stop; in the
                   desktop app a small pill at the top of the main display says so over every app (it
                   takes no clicks and is left out of screenshots), shown on the server's own word,
                   not the window page's, and Ctrl+Alt+Esc stops it from anywhere, also when the
                   window's page is gone (when another app holds the key, there is no pill and no
-                  action runs, the chat stops showing that it uses the computer, the rest of that
-                  turn is refused at once and the next turn tries the key again); the main window's
-                  close button stops it too, also where it only hides the window</span
+                  action runs, the chat stops showing that it uses the computer and says once in
+                  that turn that the key is in use by another app, the rest of that turn is refused
+                  at once and the next turn tries the key again); the main window's close button
+                  stops it too, also where it only hides the window</span
                 ></span
               ></label
             >
