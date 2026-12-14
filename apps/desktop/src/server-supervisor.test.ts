@@ -8,6 +8,8 @@ import {
   SERVER_TREE_STOP_BUDGET_MS,
   restartDelayMs,
   ServerSupervisor,
+  takenPortIn,
+  type ServerStartFailure,
   type SupervisedServerProcess,
 } from './server-supervisor.js'
 
@@ -496,5 +498,128 @@ describe('ServerSupervisor', () => {
     child.emit('exit', 0, null)
     await stopped
     expect(child.wasKilled).toBe(false)
+  })
+})
+
+describe('ServerSupervisor start failures', () => {
+  const TAKEN =
+    '[server] port 4311 is already in use — another Syntax server is probably still running. Stop it, or set HARNESS_PORT to a free port.'
+  const READY = '[server] listening on ws://127.0.0.1:4311'
+
+  function failingSupervisor() {
+    const children: FakeChild[] = []
+    const failures: ServerStartFailure[] = []
+    const onGaveUp = vi.fn()
+    const sup = new ServerSupervisor({
+      command: 'node',
+      args: ['server.js'],
+      env: {},
+      onLog: vi.fn(),
+      onGaveUp,
+      onStartFailed: (failure) => failures.push(failure),
+      isReadyLine: (line) => line.startsWith('[server] listening on '),
+      spawnFn: () => {
+        const child = new FakeChild()
+        children.push(child)
+        return child
+      },
+    })
+    return { sup, children, failures, onGaveUp }
+  }
+
+  /** The child writes a line on stderr and exits as the server does. */
+  async function failWith(child: FakeChild, line: string) {
+    child.stderr.write(`${line}\n`)
+    await vi.advanceTimersByTimeAsync(0)
+    child.emit('exit', 1, null)
+  }
+
+  it('reads the port from the server’s own line, and nothing else', () => {
+    expect(takenPortIn(TAKEN)).toBe(4311)
+    expect(takenPortIn(READY)).toBeUndefined()
+    expect(
+      takenPortIn('[server] Phone port 4312 is already in use, so phones cannot connect'),
+    ).toBeUndefined()
+  })
+
+  it('stops after the first start that found its port taken, until Retry', async () => {
+    const { sup, children, failures, onGaveUp } = failingSupervisor()
+    sup.start()
+    await failWith(children[0]!, TAKEN)
+    expect(failures).toEqual([{ kind: 'port-taken', port: 4311 }])
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(children).toHaveLength(1)
+    expect(sup.gaveUp).toBe(true)
+    // Not the "keeps crashing" dialog: the window says why.
+    expect(onGaveUp).not.toHaveBeenCalled()
+
+    expect(sup.retryNow()).toBe(true)
+    expect(children).toHaveLength(2)
+    children[1]!.stdout.write(`${READY}\n`)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sup.gaveUp).toBe(false)
+    expect(failures).toHaveLength(1)
+    void sup.stop()
+    children[1]!.emit('exit', 0, null)
+  })
+
+  it('passes on the server’s last error line for any other failed start, and keeps restarting', async () => {
+    const { sup, children, failures } = failingSupervisor()
+    sup.start()
+    await failWith(children[0]!, '[server] Error: Cannot open the database: EPERM')
+    expect(failures).toEqual([{ kind: 'failed', reason: 'Error: Cannot open the database: EPERM' }])
+    await vi.advanceTimersByTimeAsync(restartDelayMs(1))
+    expect(children).toHaveLength(2)
+    children[1]!.emit('exit', 3, null)
+    expect(failures[1]).toEqual({ kind: 'failed', reason: 'it exited with code 3' })
+    // Retry does not wait for the next restart.
+    expect(sup.retryNow()).toBe(true)
+    expect(children).toHaveLength(3)
+    void sup.stop()
+    children[2]!.emit('exit', 0, null)
+  })
+
+  it('takes the message of an uncaught error, not its stack', async () => {
+    const { sup, children, failures } = failingSupervisor()
+    sup.start()
+    const child = children[0]!
+    child.stderr.write(
+      [
+        'file:///E:/app/resources/app.asar/node_modules/@harness/server/dist/data-lease.js:27',
+        '        throw new Error(',
+        '        ^',
+        '',
+        'Error: Close Syntax and its core server before running history maintenance or opening this data folder again.',
+        '    at acquireDataLease (file:///E:/app/data-lease.js:27:15)',
+        '    at startServer (file:///E:/app/server.js:193:28)',
+        '',
+        'Node.js v22.20.0',
+        '',
+      ].join('\n'),
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    child.emit('exit', 1, null)
+    expect(failures).toEqual([
+      {
+        kind: 'failed',
+        reason:
+          'Error: Close Syntax and its core server before running history maintenance or opening this data folder again.',
+      },
+    ])
+    void sup.stop()
+    await vi.advanceTimersByTimeAsync(restartDelayMs(1))
+  })
+
+  it('reports nothing for a server that listened and stopped later', async () => {
+    const { sup, children, failures } = failingSupervisor()
+    sup.start()
+    children[0]!.stdout.write(`${READY}\n`)
+    await vi.advanceTimersByTimeAsync(0)
+    await failWith(children[0]!, '[server] something went wrong later')
+    expect(failures).toEqual([])
+    await vi.advanceTimersByTimeAsync(restartDelayMs(1))
+    expect(children).toHaveLength(2)
+    void sup.stop()
+    children[1]!.emit('exit', 0, null)
   })
 })

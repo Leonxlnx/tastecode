@@ -662,6 +662,13 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   `cantAsk(runner.name)` (`engine/agents/words.ts`, ours). Why: a chat set to Ask first that
   moved to an agent whose declared modes leave Ask first out showed Auto-approve with no word.
 
+### The server could not start (2026-12-14)
+
+- `Composer.tsx`: `useHeldSend` returns `{ hold, unsent }` and gets `failed` from
+  `features/sidebar/server-start.ts` (ours); a note "This message wasn’t sent: … server isn’t
+  running." above the box while `unsent`. Why: a message typed while the app's server could not
+  start (its port taken) was held silently for good (QA round 10, qa10c bug 5).
+
 ### pps/ui/src: focus after New chat opens and Settings closes (2026-12-14)
 
 - pages/NewDesign.tsx (qa10c bug 3): ocusBox skips the box while the first-run sheet is up

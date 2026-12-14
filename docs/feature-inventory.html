@@ -4971,7 +4971,11 @@
                   without one, so a busy server keeps its socket and the requests in flight; a reply
                   over the validation budget fails only its own request instead of restarting the
                   socket, which looped on large threads, and one reply larger than the whole budget
-                  is still admitted when no other reply waits</span
+                  is still admitted when no other reply waits; when the desktop's own server cannot
+                  start, the sidebar line says why instead of "Connecting…" (another program holds
+                  its port, or the server's last error line) with Retry, the supervisor stops
+                  restarting after a taken port, and a message sent meanwhile stays in its box,
+                  marked as not sent</span
                 ></span
               ></label
             >

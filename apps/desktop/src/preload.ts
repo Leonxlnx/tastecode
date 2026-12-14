@@ -18,7 +18,9 @@ import {
   isAppUpdateState,
   isFiniteNumber,
   isOwnServerToken,
+  isServerStartFailure,
 } from './preload-validation.js'
+import type { ServerStartFailure } from './server-supervisor.js'
 import type { WindowChrome } from './window-theme.js'
 import type { WindowMaterialSupport } from './window-material.js'
 
@@ -223,6 +225,29 @@ const api = {
   /** Proves the server this window reaches is its own app's; absent when the desktop owns none. */
   ...(isOwnServerToken(ownServerToken) ? { ownServerToken } : {}),
   ...(ownServerListening ? { ownServerListening: (): Promise<void> => ownServerListening } : {}),
+  /** Why this app's server last failed to start (null while none did), and Retry for it. */
+  ...(isOwnServerToken(ownServerToken)
+    ? {
+        ownServerFailure: (): Promise<ServerStartFailure | null> =>
+          Promise.resolve(ipcRenderer.invoke('harness:ownServerFailure')).then(
+            (failure: unknown) => (isServerStartFailure(failure) ? failure : null),
+            () => null,
+          ),
+        onOwnServerFailure: (
+          listener: (failure: ServerStartFailure | null) => void,
+        ): (() => void) => {
+          const handler = (_event: IpcRendererEvent, failure: unknown) =>
+            listener(isServerStartFailure(failure) ? failure : null)
+          ipcRenderer.on('harness:ownServerFailure', handler)
+          return () => ipcRenderer.removeListener('harness:ownServerFailure', handler)
+        },
+        retryOwnServer: (): Promise<boolean> =>
+          Promise.resolve(ipcRenderer.invoke('harness:retryOwnServer')).then(
+            (started: unknown) => started === true,
+            () => false,
+          ),
+      }
+    : {}),
   isDesktop: true,
 }
 

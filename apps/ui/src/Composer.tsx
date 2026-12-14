@@ -51,6 +51,8 @@ import type { ChatCommand, ChatInfo, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
 import { useHeldSend } from './features/composer/held'
+import { useServerStartFailure } from './features/sidebar/server-start'
+import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
@@ -372,11 +374,13 @@ export function Composer({
   // TasteCode's: sent before the agents have all answered, it goes once they have and, in a
   // chat, once the chat (its own model) is read (features/composer/held.ts).
   const chatRead = !chat || info !== null
-  const hold = useHeldSend({
+  const serverFailed = useServerStartFailure() !== null
+  const { hold, unsent } = useHeldSend({
     parts,
     ready: ready && chatRead,
     settled: roster.complete && chatRead,
     form,
+    failed: serverFailed,
   })
   // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
   const extras = useComposerExtras({
@@ -796,7 +800,11 @@ export function Composer({
         />
       )}
       {/* Why this can't be sent as it is, when it can't. */}
-      {note === 'cant-run' && runner ? (
+      {unsent ? (
+        <p className="yl-chat__note" role="alert">
+          This message wasn’t sent: {PRODUCT_NAME}’s server isn’t running.
+        </p>
+      ) : note === 'cant-run' && runner ? (
         <p className="yl-chat__note">
           {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner)}
         </p>
