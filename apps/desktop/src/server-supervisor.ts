@@ -82,6 +82,16 @@ export function takenPortIn(line: string): number | undefined {
 /** The longest reason passed on from a line the server wrote. */
 const MAX_REASON = 300
 
+/**
+ * Whether a stderr line can say why the server stopped. An uncaught error prints its source
+ * line, a caret, its message, its stack and Node's version; only the message says why.
+ */
+export function reasonLine(line: string): boolean {
+  return !/^\s+at |^\s*\^+\s*$|^Node\.js v\d|^\s*[{}]\s*$|^\s+[\w$]+: |^file:\/\/\/|^\s*throw\b/.test(
+    line,
+  )
+}
+
 type SupervisorCallbacks = {
   onLog: (line: string) => void
   /**
@@ -281,7 +291,7 @@ export class ServerSupervisor {
         this.#options.onLog(line)
         if (this.#child === child && !this.#ready) {
           this.#takenPort ??= takenPortIn(line)
-          if (errors)
+          if (errors && reasonLine(line))
             this.#lastError = line
               .trim()
               .replace(/^\[server\]\s*/, '')

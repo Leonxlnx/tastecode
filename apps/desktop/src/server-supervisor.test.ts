@@ -579,6 +579,37 @@ describe('ServerSupervisor start failures', () => {
     children[2]!.emit('exit', 0, null)
   })
 
+  it('takes the message of an uncaught error, not its stack', async () => {
+    const { sup, children, failures } = failingSupervisor()
+    sup.start()
+    const child = children[0]!
+    child.stderr.write(
+      [
+        'file:///E:/app/resources/app.asar/node_modules/@harness/server/dist/data-lease.js:27',
+        '        throw new Error(',
+        '        ^',
+        '',
+        'Error: Close Syntax and its core server before running history maintenance or opening this data folder again.',
+        '    at acquireDataLease (file:///E:/app/data-lease.js:27:15)',
+        '    at startServer (file:///E:/app/server.js:193:28)',
+        '',
+        'Node.js v22.20.0',
+        '',
+      ].join('\n'),
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    child.emit('exit', 1, null)
+    expect(failures).toEqual([
+      {
+        kind: 'failed',
+        reason:
+          'Error: Close Syntax and its core server before running history maintenance or opening this data folder again.',
+      },
+    ])
+    void sup.stop()
+    await vi.advanceTimersByTimeAsync(restartDelayMs(1))
+  })
+
   it('reports nothing for a server that listened and stopped later', async () => {
     const { sup, children, failures } = failingSupervisor()
     sup.start()
