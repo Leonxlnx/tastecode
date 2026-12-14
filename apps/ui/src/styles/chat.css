@@ -85,6 +85,45 @@
   text-overflow: ellipsis;
 }
 
+/* A name in the head is readable or absent, never a letter or two and an ellipsis: the title
+   keeps about four letters, and a folder or branch chip with less room than that for its name
+   wraps the name onto a second line its height cuts off, leaving the icon (the name stays in
+   the chip's label). The chips give way before the title. */
+.yl-thread__title {
+  min-width: calc-size(max-content, min(size, 3.8em));
+}
+
+.yl-thread__where {
+  flex-shrink: 100000;
+  min-width: 29px;
+}
+
+.yl-thread__where:has(> .yl-thread__chip + .yl-thread__chip) {
+  min-width: 60px;
+}
+
+.yl-thread__chip {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 20px;
+  min-width: 29px;
+  padding-block: 4px;
+  overflow: hidden;
+}
+
+.yl-thread__where > .yl-thread__chip:first-child {
+  flex-shrink: 100000;
+}
+
+.yl-thread__chip > .nd-icon {
+  margin-block: 2px;
+}
+
+.yl-thread__chip > .yl-thread__name {
+  flex: 1 1 3.8em;
+  max-width: calc-size(max-content, min(size, 26ch));
+}
+
 button.yl-thread__chip:is(:hover, :focus-visible),
 button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text);

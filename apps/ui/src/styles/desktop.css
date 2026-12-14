@@ -1581,6 +1581,59 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: none;
 }
 
+/* In a narrow box the model's line sits on its own line, above the band Send stands on, so it
+   takes the row's whole width. Its two buttons' words are readable or absent, never a letter
+   or two and an ellipsis: the effort's word gives way first, then the model's; a word with
+   less room than about four letters and the ellipsis wraps onto a second line the button's
+   height cuts off, leaving the chevron (the word stays in the button's label). The chevron is
+   first in the flow and drawn last (row-reverse), so it is the one that stays. */
+@container yl-chat (width < 300px) {
+  .yl-chat__model {
+    max-width: 100%;
+    margin-right: 0;
+  }
+
+  /* Three pixels more under the row, so the model's line ends above Send's top. */
+  .yl-chat__row {
+    padding-bottom: 11px;
+  }
+}
+
+.yl-chat__model .yl-chat__part--model,
+.yl-chat__model .nd-effort-trigger {
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-content: flex-start;
+  row-gap: 20px;
+  padding-block: 9px;
+  overflow: hidden;
+}
+
+.yl-chat__model .yl-chat__part--model > :not(.nd-swap),
+.yl-chat__model .nd-effort-trigger > :not(.nd-swap) {
+  order: -1;
+}
+
+.yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]),
+.yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) {
+  display: block;
+  flex: 1 1 3.8em;
+  min-width: 0;
+  max-width: max-content;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) > .nd-swap__word {
+  display: inline;
+}
+
+.yl-chat__model > .nd-effort-trigger {
+  flex: 0 100000 auto;
+  min-width: 30px;
+}
+
 .yl-chat__part,
 .yl-chat__model .nd-effort-trigger {
   display: inline-flex;
@@ -1603,7 +1656,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-chat__model .nd-effort-trigger {
-  padding: 0 7px 0 9px;
+  row-gap: 20px;
+  padding: 9px 7px 9px 9px;
   color: var(--nd-text-3);
   font-weight: 450;
 }
