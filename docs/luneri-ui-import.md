@@ -662,6 +662,13 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   `cantAsk(runner.name)` (`engine/agents/words.ts`, ours). Why: a chat set to Ask first that
   moved to an agent whose declared modes leave Ask first out showed Auto-approve with no word.
 
+### `apps/ui/src`: the box says when no agent is set up (2026-12-14)
+
+- `Composer.tsx` (QA round 10, bug 2): `composerNote(...)` gets `noAgent` (the full roster is
+  in and no agent passes `canRun`), and the note line has one more branch that says `NO_AGENT`
+  (`engine/agents/words.ts`, ours). Why: with no agent installed, Enter on New chat did nothing
+  and said nothing.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
