@@ -64,6 +64,18 @@ export function workOf(helper: ChatHelper): string[] {
   ].filter(Boolean)
 }
 
+/** Why a failed helper failed: its report (the error it ended on), whole and its first line
+    with words in it; nothing for one that didn't fail or said nothing. */
+export function failureOf(helper: ChatHelper): { line: string; whole: string } | undefined {
+  if (helper.state !== 'failed') return undefined
+  const whole = helper.report?.trim()
+  const line = whole
+    ?.split(/\r?\n/)
+    .map((one) => one.trim())
+    .find(Boolean)
+  return whole && line ? { line, whole } : undefined
+}
+
 /** Its name, or what to call one that has none. */
 export const nameOf = (helper: ChatHelper) => helper.name || 'Helper'
 

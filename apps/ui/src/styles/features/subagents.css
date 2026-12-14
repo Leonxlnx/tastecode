@@ -147,6 +147,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A failed one's reason follows how it ended, cut with an ellipsis where it doesn't fit. */
+.f-subagents-when[data-reason] {
+  flex: 0 1 auto;
+  max-width: 70%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* ---------- One helper ---------- */
 .f-subagents-crumb {
   min-width: 0;
