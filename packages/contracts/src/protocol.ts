@@ -2031,6 +2031,12 @@ export const methods = {
               /** Richer server-derived state for the inbox sidebar. */
               status: ThreadInboxStatusSchema.optional(),
               unread: z.boolean().optional(),
+              /**
+               * Its last turn was cut when the app closed (the server ended it as
+               * interrupted as it started again): the chat reads as stopped until
+               * another turn ends. Absent from servers that predate it.
+               */
+              stopped: z.boolean().optional(),
               /** Absent until the server supports the inbox lifecycle. */
               lifecycle: ThreadLifecycleSchema.optional(),
               closedAt: z.number().optional(),
