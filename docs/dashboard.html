@@ -293,14 +293,14 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-14 dev cc868056e, the code of the final build (49aed8af2) plus docs (in the night
-          to December 14, 65 pull requests merged up to the last build, version 0.6.0 and the
-          release notes among them, then this dashboard follow-up; QA round 10 on the
-          release-edition build: no blocker, its one major and ten of its twelve minor bugs fixed
-          since; QA round 11 on the final build: no blocker, no major), on dev since 3317d2ad6 the
-          luneri-ui landing (PR #2712, base 26f261e61) · launch Tuesday 2026-12-15 or Wednesday
-          2026-12-16 · parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f · main
-          dd8f4264</span
+          >2026-12-14 dev 581195cd5; the final build is final build 4, of dev 581195cd5 (the code QA
+          round 11 tested, 49aed8af2, plus #2976) (in the night to December 14, 68 pull requests
+          merged, version 0.6.0, the release notes and the Send-now fix #2976 among them; QA round
+          10 on the release-edition build: no blocker, its one major and ten of its twelve minor
+          bugs fixed since; QA round 11: no blocker, no major; the major found after it fixed by
+          #2976), on dev since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · launch
+          Tuesday 2026-12-15 or Wednesday 2026-12-16 · parallel runs #2806, #2808, #2809 after the
+          launch · nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -593,10 +593,11 @@
           the fix.
         </p>
         <p class="sub">
-          The night to December 14, dev 49aed8af2: with Leon's go ("finish up basically launch
-          ready"; the coordinator decided and landed), 65 pull requests merged up to the last build,
-          #2970 the last code change; this paragraph covers the first 53, up to the first final
-          build (#2957 the last code change among them), then the release notes
+          The night to December 14, dev 581195cd5: with Leon's go ("finish up basically launch
+          ready"; the coordinator decided and landed), 68 pull requests merged: 65 up to the build
+          QA round 11 tested (#2970 the last code change), then the docs #2971 and #2974 and the fix
+          #2976 (below); this paragraph covers the first 53, up to the first final build (#2957 the
+          last code change among them), then the release notes
           <a href="https://github.com/Leonxlnx/tastecode/pull/2903">#2903</a> and this entry
           <a href="https://github.com/Leonxlnx/tastecode/pull/2958">#2958</a>; the second fix round
           follows below. Release: version 0.6.0
@@ -828,15 +829,72 @@
           Windows and macOS.
         </p>
         <p class="sub">
+          After round 11 (13:30 to 17:00): the fixer found that no message stays unsent. After a
+          Stop and a new message the server sent every waiting message once, in order, in 12 of 12
+          runs; what is wrong is the card's note. Two drafts change it:
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2973">#2973</a> (head c09bf4f0e) adds
+          an optional flag to contracts saying a chat's waiting messages are held, and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2975">#2975</a> (head fef3bcc63) on
+          top of it has the server set the flag and the card's note read it, now with the note
+          flipping at once at the window's own Stop. Both have a green hosted CI run and wait for
+          Leon (contracts and host-contracts). A comparison pass ran a candidate build (the tested
+          code plus the two drafts, made from 14:03 to 14:06) against the final one on copies: the
+          note said the messages wait for you while the server sent them in 0 of 6 rounds against 6
+          of 6, and in ordinary queueing with no Stop in 0 of 134 samples against 46 of 127. It
+          found a bug in both builds: after a restart, Send now on a waiting message did nothing,
+          and the chat got the server's raw line "That message wasn't sent: no such thread: …".
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2976">#2976</a> fixed it (landed; on a
+          check build Send now after a restart sent the message in 6 of 6 rounds); the other waiting
+          messages then follow in order, as after a Stop. The build of 10:57 (dev 49aed8af2) and the
+          first candidate are superseded. Final build 4 is the release edition of dev 581195cd5,
+          made from 15:04 to 15:08: an unpacked app of 1,941 files (394,499,593 bytes; app.asar
+          SHA-256 C3895CCE3AA9E273F3DE01302F49ED57279DD7DD3BE49384819D4DE1EC4F099B) and an unsigned
+          installer file TasteCode-0.6.0-win-x64.exe (144,067,248 bytes; SHA-256
+          FB0BECFFA7699E4979F60E072402927CA2FFA862668D5DE1A1AD7133D10FC509), under
+          installer\final-581195cd5; it is the build for Leon now. Candidate build 2 is the release
+          edition of #2975's head fef3bcc63 (dev 581195cd5 plus the two drafts), made from 15:25 to
+          15:29: 1,941 files (394,501,157 bytes; app.asar SHA-256
+          C0636F538741B4A2B2F5EA581145A8651E70565F3821CF8F148D6321CA948E10) and an unsigned
+          installer file (144,067,569 bytes; SHA-256
+          16CF6616002F3675B048D04FD07653410EE0EC3A641CD3E103E037D73CACD3AB), under
+          installer\cand-fef3bcc63; it is not the build for Leon unless he approves the contracts
+          change. Both are in the coordination folder outside the repository; neither installer was
+          run, nothing was installed, and neither is a release. Recheck 2 ran on copies of both. R1,
+          Send now after a restart, works on both: the clicked message reaches the agent once 0.93
+          to 1.10 s after the click, the other follows 0.7 to 1.1 s later, and "no such thread"
+          showed in 0 of 10 rounds. R2, the card's note on candidate 2: wrong in 0 of 4 rounds of
+          the Stop steps (final 4: 2 of 2) and in 0 of 140 samples of plain queueing (final 4: 22 of
+          65); after the window's Stop 0 of 236 samples said the messages send when the agent
+          finishes; the real hold reads "wait until you send again" at 12 s in 4 of 4 rounds and
+          after a restart in 36 of 36 samples. R3, the smoke steps not reached before, pass the same
+          on both: streamed answers whole (4 of 4 per build), the Changes diff with a line comment
+          and a commit, a user page in the Browser, the computer-use switch, 11 Settings pages with
+          no console error, About 0.6.0, every quit with exit 0. Not reached: the Browser's agent
+          page, push and pull request with the stand-in gh.
+        </p>
+        <p class="sub">
+          The start check: over the day, 4 of 280 test starts with the test driver attached never
+          made a window in 90 s (main process idle, no renderer, the server's port answering). 250
+          of 250 starts of final build 4 with no inspector and no driver, on a separate hidden
+          desktop, made one, median 2.4 s (1.7 to 6.0 s). At 16:56 the counts did not decide it; the
+          evidence leaned to the driver, and a test of the mechanism was running.
+        </p>
+        <p class="sub">
           Open after the night: the drafts #2909 (the program file named Syntax.exe), #2939 (the
           background's band behind a chat, not for the launch), #2925 (the dormant design-agent
           copy), #2916 (the README for launch day) and #2881; the two drafts for the waiting card's
-          note, <a href="https://github.com/Leonxlnx/tastecode/pull/2973">#2973</a> (contracts: an
-          optional flag saying a chat's waiting messages are held) and
-          <a href="https://github.com/Leonxlnx/tastecode/pull/2975">#2975</a> on top of it (the
-          server sets the flag, the card's note reads it), both waiting for Leon because #2973
-          changes contracts; the release itself (promote dev to nightly to main, build from main,
-          Leon publishes); a real-use pass on a real machine and on a Mac. Nothing was installed,
+          note, <a href="https://github.com/Leonxlnx/tastecode/pull/2973">#2973</a> (head c09bf4f0e;
+          contracts: an optional flag saying a chat's waiting messages are held) and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2975">#2975</a> on top of it (head
+          fef3bcc63; the server sets the flag, the card's note reads it), both waiting for Leon
+          because they change contracts and host-contracts; the release itself (promote dev to
+          nightly to main, build from main, Leon publishes; the promote draft
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2972">#2972</a> is pinned at
+          581195cd5); for Leon's list, found during the start check and not changed: a start
+          sequence that throws after the server has started leaves no window and no trace while the
+          diagnostics switch is off (<code>apps/desktop/src/main.ts</code>, the
+          <code>app.whenReady().then</code> chain; <code>local-diagnostics.ts:79</code> and
+          <code>:111</code>); a real-use pass on a real machine and on a Mac. Nothing was installed,
           released or published. Not verified on this dev: a real turn with a real agent, a real
           install and a real update from 0.5.1, macOS beyond the hosted unit tests, notifications,
           packaged Linux builds.
@@ -1606,7 +1664,7 @@
           </div>
 
           <div class="lane l-done">
-            <header>Merged in the night to December 14 <span class="count">65</span></header>
+            <header>Merged in the night to December 14 <span class="count">68</span></header>
             <ul>
               <li>
                 <i class="tick">✓</i>
@@ -1719,8 +1777,15 @@
               <li>
                 <i class="tick">✓</i>
                 <span
-                  >Docs: this entry and the release notes' follow-up
-                  <span class="d">#2958, #2969</span>
+                  >Docs: this entry and its follow-ups, the release notes' follow-up
+                  <span class="d">#2958, #2971, #2974, #2969</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >After round 11: Send now on a waiting message works after a restart
+                  <span class="d">#2976 (in final build 4)</span>
                 </span>
               </li>
             </ul>
@@ -1729,7 +1794,7 @@
           <div class="lane l-todo">
             <header>
               Open after the night to December 14
-              <span class="count">6</span>
+              <span class="count">7</span>
             </header>
             <ul>
               <li>
@@ -1737,9 +1802,10 @@
                 <span
                   >The waiting card's note, two drafts
                   <span class="d"
-                    >#2973 (contracts: an optional flag saying a chat's waiting messages are held)
-                    and #2975 on top of it (the server sets the flag, the card's note reads it);
-                    both wait for Leon (contracts)</span
+                    >#2973 head c09bf4f0e (contracts: an optional flag saying a chat's waiting
+                    messages are held) and #2975 head fef3bcc63 on top of it (the server sets the
+                    flag, the card's note reads it, and flips at once at the window's own Stop); CI
+                    green; both wait for Leon (contracts and host-contracts)</span
                   >
                 </span>
               </li>
@@ -1748,7 +1814,20 @@
                 <span
                   >The release itself
                   <span class="d"
-                    >promote dev to nightly to main, build from main, Leon publishes</span
+                    >promote dev to nightly to main, build from main, Leon publishes; the promote
+                    draft #2972 is pinned at 581195cd5</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >For Leon's list: a start that fails leaves no trace
+                  <span class="d"
+                    >a start sequence that throws after the server has started leaves no window and
+                    no trace while the diagnostics switch is off (apps/desktop/src/main.ts, the
+                    app.whenReady().then chain; local-diagnostics.ts:79/111); found during the start
+                    check, not changed</span
                   >
                 </span>
               </li>
@@ -1914,9 +1993,10 @@
                   >After the night to December 14
                   <span class="d"
                     >the release (publishing is the point of no return); the drafts #2909, #2939,
-                    #2925, #2916, #2881; #2973 and #2975 on top of it (contracts); looks the
-                    coordinator decided under his go (the line above the chat box, the background on
-                    by default, the update card); QA round 10's unfixed minor findings</span
+                    #2925, #2916, #2881; #2973 and #2975 on top of it (contracts and
+                    host-contracts); the promote draft #2972; looks the coordinator decided under
+                    his go (the line above the chat box, the background on by default, the update
+                    card); QA round 10's unfixed minor findings</span
                   >
                 </span>
               </li>
