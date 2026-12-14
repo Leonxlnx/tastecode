@@ -553,6 +553,16 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   "Start a repository here" and shows its error in place of the detail. Why: a folder without git
   had no way to start one from the app (G-03).
 
+### `apps/ui/src`: Settings without Claude Code's own lists (2026-12-14)
+
+- `Settings.tsx` (S07-03): `Connections` and `Skills` render only `McpServers` and `SkillList`
+  (ours); his host-backed "MCP servers" and "Skills and commands" groups above them (with
+  `ServerRow`, `SkillRow`, `MenuChip`, `NewCard`, `Note`, `SCOPE_NAME`, `serverState`) are
+  removed. Why: the host answered them by starting the `claude` on PATH on its default
+  configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
+  read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
+  the chats may not load. The per-agent lists cover each agent and account.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

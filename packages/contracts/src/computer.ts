@@ -3,8 +3,9 @@ import { z } from 'zod'
 /**
  * Computer use: TasteCode's own agent tools that let a chat's agent see this
  * computer's screen and work its mouse and keyboard (screenshot, click, type,
- * key, scroll). It is off until the user turns it on, and even then every chat
- * asks the user before its first action. These schemas are what a window shows
+ * key, scroll). It is off until the user turns it on, and even then a chat asks
+ * the user before its first action in each turn, unless the user allowed it for
+ * the whole chat ("Always"). These schemas are what a window shows
  * and changes about it; the tools themselves are served to agents over MCP.
  */
 
