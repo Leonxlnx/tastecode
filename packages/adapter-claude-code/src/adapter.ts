@@ -2887,8 +2887,12 @@ const CLAUDE_STOP_TIMEOUT_MS = 15_000
 
 type ClaudeStartupPhase = 'start' | 'mcp'
 
-/** The SDK's and the CLI runtime's words for a process that ended with nothing else to say. */
-const CLAUDE_PROCESS_EXIT = /^Claude Code process exited with code (-?\d+)$/
+/**
+ * The SDK's and the CLI runtime's words for a process that ended with an exit code. The SDK
+ * adds the tail of what the process wrote to stderr (". stderr: …"), which the log already
+ * holds line by line.
+ */
+const CLAUDE_PROCESS_EXIT = /^Claude Code process exited with code (-?\d+)(?:\. stderr: [\s\S]*)?$/
 
 /**
  * `message` as a new error. A start whose process ended before it answered, and said no more

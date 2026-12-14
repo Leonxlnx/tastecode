@@ -1213,6 +1213,11 @@ describe('Claude Agent SDK session', () => {
       expect((exit as Error).message).toBe('Claude Code process exited with code 1')
       expect((exit as { startExitCode?: unknown }).startExitCode).toBe(1)
 
+      // The SDK adds the tail of stderr; the process still ended before it started.
+      failure = 'Claude Code process exited with code 2. stderr: node: bad option'
+      const tail = await adapter.startThread('/repo').catch((error: unknown) => error)
+      expect((tail as { startExitCode?: unknown }).startExitCode).toBe(2)
+
       failure = 'Claude Code returned an error result: Invalid API key'
       const other = await adapter.startThread('/repo').catch((error: unknown) => error)
       expect(other).toEqual(new Error(failure))
