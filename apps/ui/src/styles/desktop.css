@@ -1880,7 +1880,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   justify-content: center;
   gap: 8px;
   margin: 0;
-  color: var(--nd-text-3);
+  /* --nd-text-2: about 5.3:1 on white, where --nd-text-3 had 3.43:1 (below WCAG AA's 4.5:1 for
+     13 px). A note in an error's tone keeps its own colour (.f-git-error). */
+  color: var(--nd-text-2);
   font: 400 13px / 18px var(--font-ui);
   text-align: center;
   text-wrap: pretty;
