@@ -219,6 +219,29 @@ describe('waiting messages', () => {
     })
   })
 
+  it('tells whether a Stop holds them, as the server says, and nothing where it does not say', async () => {
+    const { service, transport, of } = engine({
+      'thread.queue': () => ({ items: [queued('q1', 'one')], canSteer: true, held: true }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: true })
+    // The user sent again: the server sends them one per turn now.
+    transport.emit('thread.queue', {
+      threadId: 'th-1',
+      items: [queued('q1', 'one')],
+      canSteer: true,
+      held: false,
+    })
+    await wait(FLUSH_MS)
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: false })
+    // An older server does not say.
+    transport.emit('thread.queue', { threadId: 'th-1', items: [], canSteer: false })
+    await wait(FLUSH_MS)
+    expect(of('chat.queue').at(-1)).not.toHaveProperty('held')
+  })
+
   it('takes one back: the server forgets it, its row goes, and the window hears it went', async () => {
     const { service, asked, of, items } = engine({
       ...running,

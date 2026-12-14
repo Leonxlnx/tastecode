@@ -441,12 +441,13 @@ export function createChatService(deps: {
     return heard && (!read || heard.heard > read.heard) ? heard : read
   }
 
-  connection.on('thread.queue', ({ threadId, items, canSteer }) => {
+  connection.on('thread.queue', ({ threadId, items, canSteer, held }) => {
     const chat = threads.get(threadId)
     if (chat && !chat.loading) queued(chat, items)
     // Being read: the read applies it when it ends, if it's newer than what the read asked.
-    else if (chat) chat.queueWhileRead = heardQueue({ items, canSteer })
-    if (chat) waitList.tell(chat, items, canSteer)
+    else if (chat)
+      chat.queueWhileRead = heardQueue({ items, canSteer, ...(held === undefined ? {} : { held }) })
+    if (chat) waitList.tell(chat, items, canSteer, held)
   })
 
   connection.on('thread.settings', ({ threadId, settings }) => {
@@ -609,7 +610,7 @@ export function createChatService(deps: {
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       chat.loading = false
       sendHistory(chat)
-      if (queue) waitList.tell(chat, queue.items, queue.canSteer)
+      if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
     } catch (error) {
       chat.loading = false
       chat.buffer = []
@@ -660,7 +661,7 @@ export function createChatService(deps: {
       if (queue) queued(chat, queue.items)
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       flush(chat)
-      if (queue) waitList.tell(chat, queue.items, queue.canSteer)
+      if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
     } catch {
       // Still no connection: the next one tries again.
       chat.loading = false

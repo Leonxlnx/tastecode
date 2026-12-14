@@ -39,9 +39,16 @@ export function createQueue<C extends Queued>(deps: {
   const steerable = new Map<string, boolean>()
 
   /** The server's list of a chat's waiting messages, as the window takes it. */
-  function tell(chat: C, items: readonly QueuedTurn[], steer: boolean) {
+  function tell(chat: C, items: readonly QueuedTurn[], steer: boolean, held?: boolean) {
     steerable.set(chat.ui, steer)
-    emit({ type: 'chat.queue', chat: chat.ui, items: items.map((item) => item.id), steer })
+    emit({
+      type: 'chat.queue',
+      chat: chat.ui,
+      items: items.map((item) => item.id),
+      steer,
+      // Whether a Stop holds them, where the server says.
+      ...(held === undefined ? {} : { held }),
+    })
   }
 
   /** Hands a waiting message to the agent now. Refused, it goes on waiting (the server puts
