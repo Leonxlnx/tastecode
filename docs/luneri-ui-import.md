@@ -537,16 +537,6 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
-<<<<<<< HEAD
-### `apps/ui/src`: the Browser's address field (2026-12-14)
-
-- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__box`, `.yl-address__rest`, S05-06): at
-  rest, the page's own address is drawn over the (then transparent) field as its host and its
-  path; the path is cut at its end, the host never (when even the host doesn't fit, its start goes
-  and its end stays). Focused, the field shows the whole address as before. Why: the input cut a
-  long host at its end, so "accounts.google.com.example…" could hide the real site; pop-up titles
-  already keep the end of the host (apps/desktop browser-popups.ts).
-=======
 ### `apps/ui/src`: Settings without Claude Code's own lists (2026-12-14)
 
 - `Settings.tsx` (S07-03): `Connections` and `Skills` render only `McpServers` and `SkillList`
@@ -556,7 +546,15 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
->>>>>>> origin/dev
+
+### `apps/ui/src`: the Browser's address field (2026-12-14)
+
+- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__box`, `.yl-address__rest`, S05-06): at
+  rest, the page's own address is drawn over the (then transparent) field as its host and its
+  path; the path is cut at its end, the host never (when even the host doesn't fit, its start goes
+  and its end stays). Focused, the field shows the whole address as before. Why: the input cut a
+  long host at its end, so "accounts.google.com.example…" could hide the real site; pop-up titles
+  already keep the end of the host (apps/desktop browser-popups.ts).
 
 ### Removed here (13)
 
