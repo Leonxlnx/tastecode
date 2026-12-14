@@ -1,0 +1,192 @@
+{
+ "dist": "E:/tcw/tmp/home10/ui-app",
+ "config": "default",
+ "sizes": {
+  "1234x800": {
+   "regions": {
+    "line": {
+     "x": 618,
+     "y": 234,
+     "w": 229,
+     "h": 30,
+     "color": "rgb(31, 31, 34)"
+    },
+    "note": {
+     "x": 377,
+     "y": 280,
+     "w": 712,
+     "h": 18,
+     "color": "rgb(138, 138, 144)"
+    },
+    "placeholder": {
+     "x": 389,
+     "y": 324,
+     "w": 152,
+     "h": 22,
+     "color": "rgba(0, 0, 0, 0.38)"
+    }
+   },
+   "measured": {
+    "line": {
+     "color": "rgb(31, 31, 34)",
+     "frames": 15,
+     "plainWhite": 16.44,
+     "darkest": {
+      "rgb": [
+       255,
+       255,
+       255
+      ],
+      "contrast": 16.44
+     },
+     "mostColoured": {
+      "rgb": [
+       255,
+       255,
+       255
+      ],
+      "contrast": 16.44
+     },
+     "meanLuminance": 1
+    },
+    "note": {
+     "color": "rgb(138, 138, 144)",
+     "frames": 15,
+     "plainWhite": 3.43,
+     "darkest": {
+      "rgb": [
+       255,
+       249,
+       246
+      ],
+      "contrast": 3.29
+     },
+     "mostColoured": {
+      "rgb": [
+       255,
+       249,
+       246
+      ],
+      "contrast": 3.29
+     },
+     "meanLuminance": 1
+    },
+    "placeholder": {
+     "color": "rgba(0, 0, 0, 0.38)",
+     "frames": 15,
+     "plainWhite": 2.68,
+     "darkest": {
+      "rgb": [
+       255,
+       255,
+       255
+      ],
+      "contrast": 2.68
+     },
+     "mostColoured": {
+      "rgb": [
+       255,
+       255,
+       255
+      ],
+      "contrast": 2.68
+     },
+     "meanLuminance": 1
+    }
+   }
+  },
+  "1500x900": {
+   "regions": {
+    "line": {
+     "x": 751,
+     "y": 284,
+     "w": 229,
+     "h": 30,
+     "color": "rgb(31, 31, 34)"
+    },
+    "note": {
+     "x": 510,
+     "y": 330,
+     "w": 712,
+     "h": 18,
+     "color": "rgb(138, 138, 144)"
+    },
+    "placeholder": {
+     "x": 522,
+     "y": 374,
+     "w": 152,
+     "h": 22,
+     "color": "rgba(0, 0, 0, 0.38)"
+    }
+   },
+   "measured": {
+    "line": {
+     "color": "rgb(31, 31, 34)",
+     "frames": 15,
+     "plainWhite": 16.44,
+     "darkest": {
+      "rgb": [
+       255,
+       249,
+       246
+      ],
+      "contrast": 15.76
+     },
+     "mostColoured": {
+      "rgb": [
+       255,
+       249,
+       246
+      ],
+      "contrast": 15.76
+     },
+     "meanLuminance": 1
+    },
+    "note": {
+     "color": "rgb(138, 138, 144)",
+     "frames": 15,
+     "plainWhite": 3.43,
+     "darkest": {
+      "rgb": [
+       255,
+       249,
+       246
+      ],
+      "contrast": 3.29
+     },
+     "mostColoured": {
+      "rgb": [
+       255,
+       249,
+       246
+      ],
+      "contrast": 3.29
+     },
+     "meanLuminance": 0.9998
+    },
+    "placeholder": {
+     "color": "rgba(0, 0, 0, 0.38)",
+     "frames": 15,
+     "plainWhite": 2.68,
+     "darkest": {
+      "rgb": [
+       255,
+       255,
+       255
+      ],
+      "contrast": 2.68
+     },
+     "mostColoured": {
+      "rgb": [
+       255,
+       255,
+       255
+      ],
+      "contrast": 2.68
+     },
+     "meanLuminance": 1
+    }
+   }
+  }
+ }
+}
