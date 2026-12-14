@@ -6,6 +6,7 @@ import {
   MENU_COMMANDS,
   menuCommandOf,
   onMenuCommand,
+  shownProjectChip,
   steppedTab,
 } from './desktopMenu'
 
@@ -64,7 +65,27 @@ describe('desktop menu commands', () => {
       'archiveSession',
       'toggleFastMode',
       'toggleDesignMode',
+      'switchProject',
     ])
+  })
+
+  it('finds the project picker of the shown page’s chat box, where it can be used', () => {
+    const root = document.createElement('div')
+    root.innerHTML = `
+      <div class="yl-page" data-on><button class="yl-chat__chip" aria-label="Project: shop"></button>
+        <button class="yl-chat__chip" aria-label="Branch: main"></button></div>
+      <div class="yl-page"><button class="yl-chat__chip" aria-label="Project: other"></button></div>`
+    expect(shownProjectChip(root)?.getAttribute('aria-label')).toBe('Project: shop')
+    // An open chat's project is fixed: its chip is off.
+    root.querySelector<HTMLButtonElement>('[data-on] .yl-chat__chip')!.disabled = true
+    expect(shownProjectChip(root)).toBeNull()
+    root.querySelector<HTMLButtonElement>('[data-on] .yl-chat__chip')!.disabled = false
+    // The first-run sheet keeps the page.
+    root
+      .querySelector('[data-on]')!
+      .insertAdjacentHTML('beforeend', '<div class="f-agentset-welcome"></div>')
+    expect(shownProjectChip(root)).toBeNull()
+    expect(shownProjectChip(null)).toBeNull()
   })
 
   it('flips Creatify in the chat box that is up, and none elsewhere', () => {
