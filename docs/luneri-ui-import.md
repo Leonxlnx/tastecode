@@ -537,14 +537,6 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
-<<<<<<< HEAD
-### `apps/ui/src`: the Browser's address field (2026-12-14)
-
-- `panel/Browser.tsx` (`shownIn`, S05-16): the address field shows nothing for the empty page an
-  agent's new view starts on (`AGENT_BLANK`, in the agent's session) until the shell has loaded
-  the agent's address, also on focus, leaving the field and Escape. Why: it flashed
-  "about:blank" while the agent's page started. The user's own about:blank still shows.
-=======
 ### `apps/ui/src`: Settings without Claude Code's own lists (2026-12-14)
 
 - `Settings.tsx` (S07-03): `Connections` and `Skills` render only `McpServers` and `SkillList`
@@ -554,7 +546,13 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
->>>>>>> origin/dev
+
+### `apps/ui/src`: the Browser's address field (2026-12-14)
+
+- `panel/Browser.tsx` (`shownIn`, S05-16): the address field shows nothing for the empty page an
+  agent's new view starts on (`AGENT_BLANK`, in the agent's session) until the shell has loaded
+  the agent's address, also on focus, leaving the field and Escape. Why: it flashed
+  "about:blank" while the agent's page started. The user's own about:blank still shows.
 
 ### Removed here (13)
 
