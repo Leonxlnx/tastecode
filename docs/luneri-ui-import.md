@@ -537,6 +537,15 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
+### `apps/ui/src`: a chat cut by quitting reads Stopped (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `ChatSummary.stopped?: boolean`.
+- `chats.ts` (S01-09): `ChatStatus` has `stopped`; `listed` gives it to a resting chat
+  with `stopped` ahead of the unread mark; Activity lists it under Earlier.
+- `ChatList.tsx`: `SAID.stopped = 'Stopped'`; no mark of its own.
+  Why: Leon decided a chat whose turn was cut by quitting reads as stopped, the chat page's
+  word, and does not come back as new.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
