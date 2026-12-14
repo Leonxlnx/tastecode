@@ -9,7 +9,7 @@ import type { Capabilities, Model, ProviderId } from '../core/dev'
 import { DEFAULT_ACCOUNT, type ProviderAccount, type SourceDetail } from '../core/roster'
 import type { Source } from '../core/types'
 import { limitsOf, rowsOf, standingOf, type LimitSource } from './limits'
-import { PROVIDER_DEFAULT } from './words'
+import { givenLabel, PROVIDER_DEFAULT } from './words'
 
 /** What `auth.status` said for one account, or why it could not say. */
 export type AuthRead = { signedIn: boolean; email?: string; plan?: string } | { problem: string }
@@ -91,6 +91,7 @@ function accountOf(
         : null
   const email = (read && 'email' in read ? read.email : undefined) ?? listed?.email
   const plan = (read && 'plan' in read ? read.plan : undefined) ?? listed?.plan
+  const label = givenLabel(id, listed?.label)
   const held =
     detail.kind === 'provider' ? input.limits.get(limitKey(source.ref.provider, id)) : undefined
   const limits = signedIn && !metered ? limitsOf(rowsOf(held?.source)) : []
@@ -98,6 +99,7 @@ function accountOf(
     id,
     builtIn: id === DEFAULT_ACCOUNT,
     signedIn,
+    ...(label ? { label } : {}),
     ...(email ? { email } : {}),
     ...(plan ? { plan } : {}),
     ...(metered ? { metered: true } : {}),

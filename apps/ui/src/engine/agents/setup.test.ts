@@ -457,4 +457,21 @@ describe('agents setup', () => {
     ])
     expect(heard).toContainEqual({ type: 'agents.done', id: 'ask-1', ok: true })
   })
+
+  it('takes a name away by giving the account the label it was made with', async () => {
+    const { setup, asked } = start()
+    setup.handle({
+      type: 'agents.rename',
+      id: 'ask-1',
+      agent: 'codex',
+      account: 'default',
+      name: ' ',
+    })
+    setup.handle({ type: 'agents.rename', id: 'ask-2', agent: 'codex', account: 'acc-2', name: '' })
+    await settle()
+    expect(asked('accounts.rename')).toEqual([
+      { provider: 'codex', accountId: 'default', label: 'Default' },
+      { provider: 'codex', accountId: 'acc-2', label: expect.stringMatching(/^Account \d+$/) },
+    ])
+  })
 })

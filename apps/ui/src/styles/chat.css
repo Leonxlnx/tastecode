@@ -149,7 +149,8 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-thread__jump {
   position: absolute;
   z-index: 2;
-  bottom: calc(100% + 10px);
+  /* --yl-note-room: how far the box's note reaches up over the dock (ChatView's useNoteRoom). */
+  bottom: calc(100% + 10px + var(--yl-note-room, 0px));
   left: 50%;
   display: inline-flex;
   align-items: center;

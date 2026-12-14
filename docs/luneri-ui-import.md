@@ -558,6 +558,20 @@ A one-time card for installs that ran 0.5.1 (`features/upgrade/NewLook.tsx`, our
   It renders nothing on a fresh install. Why: after the update the app looks different and
   nothing said so (w10 gap G-11).
 
+### Account names (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `AgentAccount` is `{…} & AgentAccountExtras`
+  (`agents-extra.ts`, ours: an optional `label`), and its import. Why: the name a user gave an
+  account (0.5.1's "Work", "Ultra2") reaches the window; the engine fills it from
+  `accounts.list`, leaving out the server's own "Default" and "Account <n>".
+- `agents.ts`: `nameOf` returns the label first. Why: an account is called by its name
+  wherever one is named (Settings > Agents rows, the account chip, the limit notes).
+- `Settings.tsx` (`AccountRow`): Rename in the row's detail (with the default account's note
+  too, for an agent that has further accounts), an inline field over the row as the sidebar's
+  rename has (`.f-agentset-rename`, `styles/features/agentset.css`, ours) calling
+  `renameAccount`; a named account's e-mail as a note in its detail. Why: there was no way to
+  name an account, and the e-mail would otherwise leave the row once a name stands there.
+
 ### Changes when git is missing, and starting a repository (2026-12-14)
 
 Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
@@ -583,6 +597,41 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
+
+### `apps/ui/src`: the agents card and the chat box agree (2026-12-14)
+
+- `AgentsCard.tsx` (S01-03): "Connect your agents" shows only while no agent passes
+  `canRun` (`models.ts`, the chat box's rule), not while none reads signed in for sure.
+  Why: Leon decided the card hides when any chat source can run.
+
+### `apps/ui/src`: a 100 % zoom is kept (2026-12-14)
+
+- `zoom.ts` (S07-10): `zoomTo` keeps every level in `yolren.zoom`, 1 included (it removed
+  the key for 1), and `startZoom` opens at `DEFAULT_ZOOM` (110 %) while nothing is kept (was
+  1, which the desktop shell then turned into 110 %). The shell no longer sets a zoom on load.
+  Why: Leon decided 100 % chosen with Ctrl+0 is kept like any level.
+
+### `apps/ui/src`: opening a chat reads it (2026-12-14)
+
+- `chat/store.ts` (S01-11): `seen()` sends `chat.read` for a chat just opened
+  (`setCurrentChat`, or the chat put back at start once the list brings it) without asking
+  `document.hasFocus()`; list changes still need the focus. Why: Leon decided opening a chat
+  counts as read, as in 0.5.1; a chat opened in an unfocused window stayed new.
+
+### `apps/ui/src`: the Latest pill above the box's note (2026-12-14)
+
+- `chat/ChatView.tsx` and `styles/chat.css`: the Latest pill (`.yl-thread__jump`) gets
+  `--yl-note-room` (the reach `useNoteRoom` already measures) and adds it to its `bottom`.
+  Why: scrolled up while the box showed a note, the pill sat on the note at 905 and 1003 px.
+
+### `apps/ui/src`: a chat cut by quitting reads Stopped (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `ChatSummary.stopped?: boolean`.
+- `chats.ts` (S01-09): `ChatStatus` has `stopped`; `listed` gives it to a resting chat
+  with `stopped` ahead of the unread mark; Activity lists it under Earlier.
+- `ChatList.tsx`: `SAID.stopped = 'Stopped'`; no mark of its own.
+  Why: Leon decided a chat whose turn was cut by quitting reads as stopped, the chat page's
+  word, and does not come back as new.
 
 ### Removed here (13)
 
