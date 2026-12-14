@@ -1,4 +1,8 @@
-import type { ComputerUseStatus, DomainEvent } from '@harness/contracts'
+import {
+  COMPUTER_USE_STOP_LABEL,
+  type ComputerUseStatus,
+  type DomainEvent,
+} from '@harness/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentToolError } from '../agent-tools-mcp.js'
 import {
@@ -6,6 +10,7 @@ import {
   COMPUTER_ALLOW_ON_DESKTOP_ONLY,
   COMPUTER_APPROVAL_PREFIX,
   COMPUTER_INDICATOR_REFUSED,
+  COMPUTER_STOP_KEY_TAKEN,
   ComputerUseAllowRefusedError,
   ComputerUseBroker,
   type ComputerUseHost,
@@ -38,6 +43,15 @@ function fakeDriver(overrides: Partial<ComputerDriver> = {}) {
     ...overrides,
   }
   return { driver, calls }
+}
+
+/** The lines the broker put on chats for the user: error items, with their turn and words. */
+function stopKeyLines(events: Array<{ threadId: string; event: DomainEvent }>) {
+  return events.flatMap(({ threadId, event }) =>
+    event.type === 'item.completed' && event.item.type === 'error'
+      ? [{ threadId, turnId: event.item.turnId, text: event.item.text }]
+      : [],
+  )
 }
 
 /** The desktop's side of the indicator: answers every notice at once, as shown. */
@@ -197,13 +211,18 @@ describe('computer use broker', () => {
         if (notice.using && refuse) queueMicrotask(() => desktop.confirm(notice.seq, false))
         if (notice.using && !refuse) queueMicrotask(() => desktop.confirm(notice.seq, true))
       }, 5_000)
-      const { broker, signal, answerNext, calls, asks, statuses, turns } = setup({
+      const { broker, signal, answerNext, calls, asks, statuses, turns, events } = setup({
         indicator: desktop,
       })
+      const lines = () => stopKeyLines(events)
       answerNext('approve')
       await expect(
         broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
       ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      // The chat tells the user why, in the turn.
+      expect(lines()).toEqual([
+        { threadId: 'chat-a', turnId: 'turn-1', text: COMPUTER_STOP_KEY_TAKEN },
+      ])
       // The chat does not keep saying it uses the computer, and the desktop is told so.
       expect(broker.status().controlling).toEqual([])
       expect(statuses.at(-1)?.controlling).toEqual([])
@@ -222,6 +241,8 @@ describe('computer use broker', () => {
       expect(asks()).toHaveLength(1)
       expect(broker.status().controlling).toEqual([])
       expect(calls).toEqual([])
+      // Said once per turn, not per refused action.
+      expect(lines()).toHaveLength(1)
 
       // The next turn tries the desktop again.
       broker.turnEnded('chat-a')
@@ -230,6 +251,46 @@ describe('computer use broker', () => {
       await broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'x' }, signal)
       expect(notices.at(-1)).toEqual({ type: 'harness:computerUseIndicator', seq: 3, using: true })
       expect(calls).toEqual([['type', 'x']])
+      expect(lines()).toHaveLength(1)
+    })
+
+    it('tells the user once in each turn whose stop key the desktop could not take', async () => {
+      const desktop: DesktopIndicator = new DesktopIndicator((notice) => {
+        if (notice.using) queueMicrotask(() => desktop.confirm(notice.seq, false))
+      }, 5_000)
+      const { broker, signal, answerNext, calls, turns, events } = setup({ indicator: desktop })
+      answerNext('approve-session')
+      for (const action of ['screenshot', 'screenshot', 'screenshot'] as const) {
+        await expect(broker.run({ threadId: 'chat-a' }, { action }, signal)).rejects.toThrow(
+          COMPUTER_INDICATOR_REFUSED,
+        )
+      }
+      broker.turnEnded('chat-a')
+      turns.set('chat-a', 'turn-2')
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(stopKeyLines(events)).toEqual([
+        { threadId: 'chat-a', turnId: 'turn-1', text: COMPUTER_STOP_KEY_TAKEN },
+        { threadId: 'chat-a', turnId: 'turn-2', text: COMPUTER_STOP_KEY_TAKEN },
+      ])
+      expect(calls).toEqual([])
+    })
+
+    it('says nothing about the key when the desktop merely did not answer in time', async () => {
+      const silent = new DesktopIndicator(() => {}, 50)
+      const { broker, signal, answerNext, events } = setup({ indicator: silent })
+      answerNext('approve')
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(stopKeyLines(events)).toEqual([])
+    })
+
+    it('names the key with the label the desktop pill uses', () => {
+      expect(COMPUTER_STOP_KEY_TAKEN).toBe(
+        `${COMPUTER_USE_STOP_LABEL} is in use by another app, so computer use is off for this turn.`,
+      )
     })
 
     it('an action queued behind the refused one is refused after the lock, without a new notice', async () => {

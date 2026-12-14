@@ -1,9 +1,8 @@
 /**
- * Settings › Skills, under the host's own "Skills and commands" group (Claude Code's, read
- * from its folders): every agent's skills for the project as TasteCode's server finds them,
- * and the skills that come with TasteCode, which every agent's chats can use. Built from the
- * page's own parts (a sheet, rows that open downwards to what they are, a form that unfolds
- * in the tray), so the groups read as one page.
+ * Settings › Skills: every agent's skills for the project as TasteCode's server finds them,
+ * and the skills that come with TasteCode, which every agent's chats can use; the page's only
+ * lists. Built from the page's own parts (a sheet, rows that open downwards to what they are,
+ * a form that unfolds in the tray).
  *
  * One agent at a time, picked from the chip in the heading (Connections shows the same one).
  * A skill turns on or off with the switch beside its row where the agent lets TasteCode
