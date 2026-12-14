@@ -662,6 +662,12 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   `cantAsk(runner.name)` (`engine/agents/words.ts`, ours). Why: a chat set to Ask first that
   moved to an agent whose declared modes leave Ask first out showed Auto-approve with no word.
 
+### `apps/ui/src`: the box's note in a darker grey (2026-12-14)
+
+- `styles/desktop.css`: `.yl-chat__note` is `--nd-text-2` (was `--nd-text-3`). Why: its 13 px
+  text had 3.43:1 on white, below WCAG AA's 4.5:1; `--nd-text-2` has about 5.3:1. The git
+  error note keeps its red (`.nd .f-git-error`).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
