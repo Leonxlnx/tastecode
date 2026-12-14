@@ -213,6 +213,8 @@
 
 .f-agentset-rename {
   position: absolute;
+  /* Over the row's own button at its end (Use, Sign in), which is positioned too. */
+  z-index: 1;
   inset: 2px 4px 2px 30px;
   box-sizing: border-box;
   min-width: 0;
