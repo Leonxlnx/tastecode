@@ -646,6 +646,13 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   and the same words in the field's name and description. Why: since #2878 the user can stay and
   sign in on an agent's page, which the agent can then use, and nothing said whose session it was.
 
+### `apps/ui/src`: Ask first on an agent that can't ask (2026-12-14)
+
+- `Composer.tsx` (S03-09): `composerNote(...)` gets `cantAsk` (from `askLost` in
+  `chat/composerNote.ts`, ours), and the note line has one more branch that says
+  `cantAsk(runner.name)` (`engine/agents/words.ts`, ours). Why: a chat set to Ask first that
+  moved to an agent whose declared modes leave Ask first out showed Auto-approve with no word.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

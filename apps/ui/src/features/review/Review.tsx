@@ -60,7 +60,8 @@ export const REVIEW_WORDS = {
   left: (n: number) => `${n === 1 ? 'A comment' : `${n} comments`} on files no longer in Changes`,
   number: (n: number) => `Comment on line ${n}`,
   count: (n: number) => `${n} ${n === 1 ? 'comment' : 'comments'}`,
-  ask: (n: number) => `Discard ${n === 1 ? 'this comment' : `these ${n} comments`}?`,
+  /** Short enough for a 320 px panel ("Discard these 12 comments?" was cut off). */
+  ask: (n: number) => `Discard ${n} ${n === 1 ? 'comment' : 'comments'}?`,
   sendHint: 'Send to the chat',
 } as const
 

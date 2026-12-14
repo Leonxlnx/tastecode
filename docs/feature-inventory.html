@@ -2029,8 +2029,10 @@
                 <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >ask, auto, auto-review, and full; each provider remembers its own last choice;
-                  Auto-review says a reviewer checks elevated actions without naming a
-                  provider</span
+                  Auto-review says a reviewer checks elevated actions without naming a provider; Ask
+                  first on an agent whose declared modes leave it out shows the most careful mode it
+                  has and says "&lt;Agent&gt; can’t ask first. It runs without asking." in the chat
+                  box's note line, and Ask first comes back with an agent that can ask</span
                 ></span
               ></label
             >
@@ -2551,12 +2553,13 @@
                   Shift for a range; Enter keeps, Shift+Enter a new line, Esc cancels); kept
                   comments sit under their lines with Edit and Remove (a comment whose file left
                   Changes, committed or undone, sits after the list, saying its file); a row over
-                  the commit box counts the pending review, Discard asks in place, Send puts one
-                  plain-text message in the chat (file:line as seen from the chat's folder, the
-                  quoted lines with their diff sign, the comment) and clears it; kept per chat like
-                  an unsent draft, so it survives switching chats and a relaunch; an open box keeps
-                  what was typed when you switch chats or fold its file; only with a chat on the
-                  card (<code>features/review</code>)</span
+                  the commit box counts the pending review, Discard asks in place ("Discard 2
+                  comments?", short enough for a 320 px panel), Send puts one plain-text message in
+                  the chat (file:line as seen from the chat's folder, the quoted lines with their
+                  diff sign, the comment) and clears it; kept per chat like an unsent draft, so it
+                  survives switching chats and a relaunch; an open box keeps what was typed when you
+                  switch chats or fold its file; only with a chat on the card
+                  (<code>features/review</code>)</span
                 ></span
               ></label
             >
@@ -2666,8 +2669,8 @@
                   A restore puts back only the files the chat changed since that checkpoint (what
                   its agent and the sub-agents it started reported writing: file changes and turn
                   diffs); files other chats, the user, editors or generators changed stay as they
-                  are, the confirmation lists only the chat's files, and Undo puts back the same
-                  files</span
+                  are, the confirmation lists only the chat's files (with none, it says "None of
+                  this chat’s files changed since."), and Undo puts back the same files</span
                 ></span
               ></label
             >
@@ -3292,7 +3295,9 @@
                   >the engine's own subagents and the ones TasteCode started on another provider, a
                   Running group above a Finished group, newest first; each row shows its name, the
                   engine and model for another provider, its task, tools, tokens and time, and
-                  "Needs approval" while it waits; rows on transcript pages not loaded yet come from
+                  "Needs approval" while it waits; a failed one's row ends with the first line of
+                  its error after "Failed · &lt;ago&gt;", cut with an ellipsis, and the whole error
+                  in the row's tooltip; rows on transcript pages not loaded yet come from
                   thread.subagents; a hidden tab neither subscribes nor asks, and streamed text
                   never rescans the list</span
                 ></span
@@ -3339,10 +3344,12 @@
                 >
                 <span class="d"
                   >a chat in Ask mode asks once per start (Allow once, Always this session, Deny,
-                  Stop the turn), and an unanswered start ends with its turn; stopping the chat
-                  stops its subagents, closing it ends them, deleting it deletes them, and Stop all
-                  settles them as stopped; after a restart an unfinished one shows as interrupted;
-                  results the agent never read go in front of the chat's next prompt, once</span
+                  Stop the turn), naming the agent and model as the model picker does ("Start a
+                  subagent on Kimi (Kimi K3)"), and an unanswered start ends with its turn; stopping
+                  the chat stops its subagents, closing it ends them, deleting it deletes them, and
+                  Stop all settles them as stopped; after a restart an unfinished one shows as
+                  interrupted; results the agent never read go in front of the chat's next prompt,
+                  once</span
                 ></span
               ></label
             >

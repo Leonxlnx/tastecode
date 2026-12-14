@@ -1007,7 +1007,14 @@ export class SubagentBroker implements AgentToolsBroker {
   #ask(live: LiveRun, approvalId: string): void {
     this.#startApprovals.set(approvalId, live)
     const { run } = live
-    const target = `${run.agent ?? run.provider}${run.model ? ` (${run.model})` : ''}`
+    // Named as the model picker names them (the lists `choices` holds); ids only for one
+    // no list names.
+    const choice = this.#host.choices().find((one) => sameSource(one, run))
+    const agent = choice?.name ?? run.agent ?? run.provider
+    const model = run.model
+      ? (choice?.models.find((one) => one.id === run.model)?.name ?? run.model)
+      : undefined
+    const target = `${agent}${model ? ` (${model})` : ''}`
     this.#host.recordOnParent(run.parentThreadId, {
       type: 'approval.requested',
       request: {
