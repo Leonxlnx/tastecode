@@ -17,6 +17,9 @@ Downloads, Verification) so its first part can be pasted into the release body.
 
 ## New
 
+- **TasteCode is now called Syntax.** It is the same app: your chats, projects, accounts and
+  settings are read from the same place as before. The download files and the GitHub
+  repository keep the name TasteCode for now.
 - **A new interface.** Syntax looks and works differently: a new sidebar, chat, chat box,
   right panel and Settings. Your chats, projects, accounts and limits are the same ones, read
   from the same place on your computer.
@@ -58,7 +61,7 @@ Downloads, Verification) so its first part can be pasted into the release body.
   sign-ins, site data or extensions, and empty at every start. A pop-up a site opens when you
   click, such as a sign-in window, opens as a small window of its own.
 - **Computer use (Windows).** An agent can look at your screen and click, type and scroll, once
-  you turn it on in Settings › Agents; it is off until then. Each chat asks first, and only the
+  you turn it on in Settings › Agents; it is off until then. An agent asks before it first uses the computer in a turn (unless you chose Always for that chat), and only the
   window on your computer can allow it, not a paired phone. While an agent uses the computer, a
   small pill at the top of the screen says so, and Ctrl+Alt+Esc or Stop ends it.
 - **While agents work**, your computer does not go to sleep (the screen still may). This ends
@@ -109,6 +112,8 @@ shown.
 Existing installations update on their own: TasteCode checks shortly after start and every
 hour, downloads in the background and installs when you quit, unless a chat is still running.
 You can also use **Settings > About > Check for updates** and **Restart to update**.
+On Windows, a taskbar pin made before the update keeps working but can still be labelled
+Taste Code; unpin it and pin Syntax again to rename it.
 
 ## Downloads
 

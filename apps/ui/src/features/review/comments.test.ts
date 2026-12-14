@@ -28,6 +28,16 @@ describe('a chat’s pending review', () => {
     expect(again.reviewOf('c3')).toHaveLength(0)
   })
 
+  it('tells the comments on files Changes no longer lists', async () => {
+    const review = await load()
+    review.addComment('c1', 'a.ts', [line('add', 1, 'x')], 'on a listed file')
+    review.addComment('c1', 'gone.ts', [line('add', 2, 'y')], 'on a committed file')
+    const all = review.reviewOf('c1')
+    expect(review.leftOf(all, ['a.ts']).map((one) => one.text)).toEqual(['on a committed file'])
+    expect(review.leftOf(all, ['a.ts', 'gone.ts'])).toEqual([])
+    expect(review.leftOf(all, []).map((one) => one.file)).toEqual(['a.ts', 'gone.ts'])
+  })
+
   it('changes and removes comments; a chat with none keeps nothing', async () => {
     const review = await load()
     const a = review.addComment('c1', 'a.ts', [line('add', 1, 'x')], 'one')

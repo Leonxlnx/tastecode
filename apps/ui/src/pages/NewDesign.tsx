@@ -25,7 +25,9 @@ import {
 } from '../chat/store'
 import { Composer } from '../Composer'
 import { host } from '../host'
-import { onMenuCommand, steppedTab } from '../desktopMenu'
+import { creatifyBoxOf, onMenuCommand, steppedTab } from '../desktopMenu'
+import { toggleFast } from '../features/agentset/fast'
+import { isCreatify, setCreatify } from '../features/composer/creatify'
 import {
   ChatIcon,
   HideChatIcon,
@@ -790,12 +792,17 @@ export function NewDesign() {
     return () => document.removeEventListener('keydown', onKey)
   })
 
-  // The desktop menu's items that have no key here (desktopMenu.ts); Pin is ChatList's.
+  // The desktop menu's items that have no key here (desktopMenu.ts); Pin and Archive are
+  // ChatList's. Fast and Creatify flip what the model picker's and the chat box's switches do.
   useEffect(() =>
     onMenuCommand((command) => {
       if (command === 'focusComposer') focusBox()
       else if (command === 'openPullRequests') go('pull-requests')
-      else if (command === 'newProject')
+      else if (command === 'toggleFastMode') toggleFast()
+      else if (command === 'toggleDesignMode') {
+        const box = creatifyBoxOf(active, chat, panel.open && panel.wide)
+        if (box !== undefined) setCreatify(box, !isCreatify(box))
+      } else if (command === 'newProject')
         void openFolder().then(() => {
           go('new-chat')
           focusBox()

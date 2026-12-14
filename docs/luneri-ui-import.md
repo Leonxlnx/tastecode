@@ -234,9 +234,13 @@ Each entry names the step of the base work that made the edit:
 - `ChatList.tsx` (panels): `EXAMPLES = host.demo` (was `!host.available`); the desktop menu's
   Pin or Unpin Chat through `onMenuCommand` (`desktopMenu.ts`); the delete confirmation reads
   `PRODUCT_NAME`. Why: example chats were listed next to the server's in a browser with the
-  engine; the menu item did nothing; the product's name.
+  engine; the menu item did nothing; the product's name. Also the menu's Archive Chat for the
+  chat that's up, where `archivable` (`desktopMenu.ts`, the row menu's rule) allows it. Why:
+  the menu item was left out because nothing in the page answered it.
 - `pages/NewDesign.tsx` (panels, shell): the menu's keyless commands through `onMenuCommand`
-  (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`);
+  (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`;
+  Toggle Fast Mode with `toggleFast`, Toggle Creatify with `setCreatify` for the box
+  `creatifyBoxOf` names);
   the sidebar name reads `PRODUCT_NAME`; `<UpdateButton />` in `.nd-top__actions` and a
   `useEffect(() => watchChats(...))` (shell). Why: those menu items did nothing; the product's
   name; updates in the sidebar's top bar, and the shell hears which chats work or need you.
@@ -541,6 +545,16 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   last picture, so every later address or Reload went to a page that no longer existed ("Invalid
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
+
+### `apps/ui/src`: Settings without Claude Code's own lists (2026-12-14)
+
+- `Settings.tsx` (S07-03): `Connections` and `Skills` render only `McpServers` and `SkillList`
+  (ours); his host-backed "MCP servers" and "Skills and commands" groups above them (with
+  `ServerRow`, `SkillRow`, `MenuChip`, `NewCard`, `Note`, `SCOPE_NAME`, `serverState`) are
+  removed. Why: the host answered them by starting the `claude` on PATH on its default
+  configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
+  read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
+  the chats may not load. The per-agent lists cover each agent and account.
 
 ### Removed here (13)
 
