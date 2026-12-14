@@ -624,6 +624,28 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   Why: Leon decided a chat whose turn was cut by quitting reads as stopped, the chat page's
   word, and does not come back as new.
 
+### `apps/ui/src`: the Browser's address field (2026-12-14)
+
+- `panel/Browser.tsx` (`submit`): the field is left before the address opens, not after. Why:
+  leaving it put back the address of the render before, so after Enter on a typed address that
+  opened a new view, the field showed the previous page's address (an agent's, over a page in
+  the user's session) until the new view navigated, and for good when its load failed.
+- `panel/Browser.tsx` (`shownIn`, S05-16): the address field shows nothing for the empty page an
+  agent's new view starts on (`AGENT_BLANK`, in the agent's session) until the shell has loaded
+  the agent's address, also on focus, leaving the field and Escape. Why: it flashed
+  "about:blank" while the agent's page started. The user's own about:blank still shows.
+- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__box`, `.yl-address__rest`, S05-06): at
+  rest, the page's own address is drawn over the (then transparent) field as its host and its
+  path; the path is cut at its end, the host never (when even the host doesn't fit, its start goes
+  and its end stays). Focused, the field shows the whole address as before. Why: the input cut a
+  long host at its end, so "accounts.google.com.example…" could hide the real site; pop-up titles
+  already keep the end of the host (apps/desktop browser-popups.ts).
+- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__session`, S05-03): while the page on
+  screen runs in the agent's session, the address field starts with the word Agent in
+  `--nd-text-2`, outside the input (not editable or selectable with the address), with a tooltip
+  and the same words in the field's name and description. Why: since #2878 the user can stay and
+  sign in on an agent's page, which the agent can then use, and nothing said whose session it was.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
