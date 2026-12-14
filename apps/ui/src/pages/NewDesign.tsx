@@ -823,14 +823,20 @@ export function NewDesign() {
         // The project picker of New chat's box, where a chat's project is chosen; from any
         // other page New chat comes up first. Not while the right panel covers the page.
         if (panel.open && panel.wide) return
-        if (active !== 'new-chat') go('new-chat')
-        // Once New chat is drawn; a picker already open stays open.
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            const chip = shownProjectChip(shell.current)
-            if (chip && chip.getAttribute('aria-expanded') !== 'true') chip.click()
-          }),
-        )
+        // A picker already open stays open. Timers, not frames: a window in the background
+        // draws no frames, and the menu works there too.
+        const open = (tries: number) => {
+          const chip = shownProjectChip(shell.current)
+          if (chip) {
+            if (chip.getAttribute('aria-expanded') !== 'true') chip.click()
+          } else if (tries > 0) window.setTimeout(() => open(tries - 1), 50)
+        }
+        if (active === 'new-chat') open(0)
+        else {
+          go('new-chat')
+          // Once New chat is drawn.
+          window.setTimeout(() => open(20), 0)
+        }
       } else if (command === 'previousChat' || command === 'nextChat') {
         // As Ctrl+Tab: not while the chat is hidden behind the right panel.
         if (panel.open && panel.wide) return
