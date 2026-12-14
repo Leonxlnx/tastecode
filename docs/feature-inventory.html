@@ -2543,7 +2543,11 @@
                   and body from the last commit, a Draft toggle, into the default branch
                   (pullRequests.create through gh, base always set, body on stdin), then a PR chip
                   in the Review toolbar (pullRequests.forCheckout, keeping the branch, upstream and
-                  ahead count when GitHub cannot be asked or the remote is another host)</span
+                  ahead count when GitHub cannot be asked or the remote is another host). An error
+                  under the box shows each of its lines, a git command as one to copy; a commit git
+                  refuses for want of a name and e-mail says "Git doesn’t know your name and e-mail
+                  yet. Set them once in a terminal, then commit again:" with the two git config
+                  commands (QA round 10, bug 7)</span
                 ></span
               ></label
             >

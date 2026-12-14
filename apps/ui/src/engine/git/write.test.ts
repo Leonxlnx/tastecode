@@ -9,7 +9,7 @@ import type { MethodName, ResultOf } from '../core/dev'
 import type { CheckoutPullRequestResult } from '../core/dev-git'
 import { createProjectsStore } from '../core/projects'
 import type { Kept } from '../core/types'
-import { createRepoService, REPO_WORDS, said, stateOf } from './write'
+import { createRepoService, noIdentity, REPO_WORDS, said, stateOf } from './write'
 
 type Projects = ResultOf<'projects.list'>['projects']
 
@@ -245,6 +245,40 @@ describe('the repo.* messages against the server', () => {
     expect(await ask({ type: 'repo.commit', id: 'c1', path: 'E:/work/app', message: 'A' })).toEqual(
       { type: 'repo.committed', id: 'c1', error: 'There is nothing to commit.' },
     )
+  })
+
+  // QA round 10, bug 7: git's own answer, as the server passes it on (its first four lines).
+  const NO_IDENTITY = [
+    'Author identity unknown',
+    '*** Please tell me who you are.',
+    'Run',
+    'git config --global user.email "you@example.com"',
+  ].join('\n')
+
+  it('says how to set a name and e-mail when git has none', async () => {
+    const { ask } = engine({
+      'workspace.commit': () => {
+        throw new Error(NO_IDENTITY)
+      },
+    })
+    expect(await ask({ type: 'repo.commit', id: 'c1', path: 'E:/work/app', message: 'A' })).toEqual(
+      { type: 'repo.committed', id: 'c1', error: REPO_WORDS.identity },
+    )
+    expect(REPO_WORDS.identity.split('\n')).toEqual([
+      'Git doesn’t know your name and e-mail yet. Set them once in a terminal, then commit again:',
+      'git config --global user.name "Your Name"',
+      'git config --global user.email "you@example.com"',
+    ])
+  })
+
+  it('knows git’s answers for a missing identity, and only those', () => {
+    expect(noIdentity(NO_IDENTITY)).toBe(true)
+    expect(noIdentity("fatal: unable to auto-detect email address (got 'leon@PC.(none)')")).toBe(
+      true,
+    )
+    expect(noIdentity('fatal: empty ident name (for <>) not allowed')).toBe(true)
+    expect(noIdentity('There is nothing to commit.')).toBe(false)
+    expect(noIdentity('error: pathspec did not match')).toBe(false)
   })
 
   it('says why a push was refused, and when there’s no remote', async () => {
