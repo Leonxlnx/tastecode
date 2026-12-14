@@ -397,6 +397,9 @@ the comments in his files are mostly gone; the code was checked to be the same.
 - `chat/ChatView.tsx` (#2788, #2800): queued messages leave the thread for his card over the
   chat box; our queue (`useQueue`, `chat/Queued.tsx`: Edit, Move, Remove) stays wired but has no
   queued rows to draw. The `Turn` drawn by our `ChatRow` gets his `agent` and `account` props.
+  Each row of his card ends with our `QueueRowActs` (`chat/Queued.tsx`: Edit and Remove, with
+  his `Act` buttons and icons), and `styles/chat.css` has `.yl-queue__acts` after his
+  `.yl-queue__one` rules (G-10). Why: a waiting message could not be taken back or edited.
 - `Settings.tsx` (#2779, #2794, #2788): `Segments` and `Field` stay, exported, after his new
   `Note`; `ArchiveSetting` stays first after the notifications in General, then his Chat and
   While an agent works sections. Why: `settings/McpServers.tsx`, `SkillList.tsx`,
