@@ -1138,8 +1138,11 @@
                   resumed chats on them are refused; custom harnesses on them stay in the shared
                   file but are not listed; an old chat on one stays readable, and a new turn there
                   is refused. The renderer shows ACP agents, custom harnesses and model rows only
-                  for providers that providers.list returns. The release asset check refuses a
-                  package that records any edition other than release</span
+                  for providers that providers.list returns; agents.state names those providers
+                  (offered), and an old chat on another one says "&lt;Agent&gt; is not part of this
+                  build. This chat stays readable." in the chat box's note, with its own agent and
+                  model in the chips. The release asset check refuses a package that records any
+                  edition other than release</span
                 ></span
               ></label
             >
@@ -1655,7 +1658,7 @@
                 dismissal preserves the draft and send guards, and new failures appear again
                 <span
                   class="ui ui-part"
-                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); an Enter pressed before the agents have all answered is held and sent once the box can send, unless the words changed, with nothing shown while it waits (#2867); no red shelf with a dismiss button."
+                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); an Enter pressed before the agents have all answered is held and sent once the box can send, unless the words changed, with nothing shown while it waits (#2867); once all agents have answered and none can take a chat, the box&#8217;s note says &#8220;No agent is set up yet. Add one in Settings › Agents.&#8221; (QA round 10, bug 2); no red shelf with a dismiss button."
                   >new UI: partial, gap 11</span
                 >
                 <span class="d"
@@ -1686,21 +1689,23 @@
                   while the chat's mode is still loading; in a narrow chat column + and the Design
                   chip keep their size, the model button stops short of Send with its name ending in
                   an ellipsis while the effort keeps its name; the floating composer's dock paints
-                  the pane background, so the transcript never shows under or beside it; the
-                  placeholder says Stopping… while a turn stops; window toasts open above the docked
-                  composer and its Jump to latest lane, right-aligned with the composer box, instead
-                  of over the model button and Send, and follow it while open when a chat or split
-                  opens, focus moves to the other pane or the chat comes back from another view; in
-                  a split whose focused pane is a new chat they sit above the right pane's composer,
-                  which keeps the window corner; the in-pane header names the current session or New
-                  chat and exposes the shared session menu plus direct Workspace and Terminal
-                  controls, and its Rename opens a visible bordered field with the title selected,
-                  handing focus back to the chat menu afterwards; the Design chip takes the same
-                  hover tint as the other composer chips instead of fading; Arrow Up in an empty
-                  composer puts the last prompt sent in the chat back to edit, and Escape clears it
-                  again; each newly submitted queued turn gets a stable transcript anchor; the
-                  prompt takes focus only for a new focus request, so a finished Stop no longer
-                  pulls focus back from the terminal, a rename field or find</span
+                  the pane background, so the transcript never shows under or beside it; the note
+                  above the box is drawn in --nd-text-2 (about 5.3:1 on white, WCAG AA for its 13
+                  px; it was 3.43:1); the placeholder says Stopping… while a turn stops; window
+                  toasts open above the docked composer and its Jump to latest lane, right-aligned
+                  with the composer box, instead of over the model button and Send, and follow it
+                  while open when a chat or split opens, focus moves to the other pane or the chat
+                  comes back from another view; in a split whose focused pane is a new chat they sit
+                  above the right pane's composer, which keeps the window corner; the in-pane header
+                  names the current session or New chat and exposes the shared session menu plus
+                  direct Workspace and Terminal controls, and its Rename opens a visible bordered
+                  field with the title selected, handing focus back to the chat menu afterwards; the
+                  Design chip takes the same hover tint as the other composer chips instead of
+                  fading; Arrow Up in an empty composer puts the last prompt sent in the chat back
+                  to edit, and Escape clears it again; each newly submitted queued turn gets a
+                  stable transcript anchor; the prompt takes focus only for a new focus request, so
+                  a finished Stop no longer pulls focus back from the terminal, a rename field or
+                  find</span
                 ></span
               ></label
             >

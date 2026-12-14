@@ -112,7 +112,7 @@ import {
 import { ModelPicker } from './ModelPicker'
 import { tierFor } from './features/agentset/fast'
 import { onChoicesSeeded } from './features/defaults/choices'
-import { ownModel, ownModelKey, ownRuns } from './chat/ownModel'
+import { notInBuild, ownModel, ownModelKey, ownRuns } from './chat/ownModel'
 import {
   canRun,
   carryEffort,
@@ -121,9 +121,10 @@ import {
   modelById,
   rememberModel,
   startModel,
+  usable,
   versionOf,
 } from './models'
-import { cantAsk, cantRun } from './engine/agents/words'
+import { cantAsk, cantRun, NO_AGENT, notInBuildNote } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
@@ -320,6 +321,8 @@ export function Composer({
   // at all (in a plain browser the stand-in agent needs neither).
   const agent = chat ? ownRuns(model) : runs(model)
   const folder = chat ? chat.cwd : here.opened || none || !host.available ? here.id : null
+  // The model's agent isn't offered by this build (a chat from an older profile): its name.
+  const withheld = roster.complete ? notInBuild(inUse.provider.id, roster.offered) : undefined
   // Why this can't be sent as it is, or git's reason a branch pick failed (chat/composerNote).
   const note = composerNote({
     agent: !!agent,
@@ -328,6 +331,10 @@ export function Composer({
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
     // The agent can't ask first: say so rather than only showing another chip.
     cantAsk: !!runner && askLost(permission, mode.id, plan),
+    // No agent can take a chat (none that can run lists a model): say so rather than leave
+    // Enter doing nothing.
+    noAgent: roster.known && roster.complete && usable(agents, true).length === 0,
+    notInBuild: !runner && !!withheld,
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
@@ -800,6 +807,10 @@ export function Composer({
             Open folder…
           </button>
         </p>
+      ) : note === 'not-in-build' && withheld ? (
+        <p className="yl-chat__note">{notInBuildNote(withheld)}</p>
+      ) : note === 'no-agent' ? (
+        <p className="yl-chat__note">{NO_AGENT}</p>
       ) : note === 'cant-ask' && runner ? (
         <p className="yl-chat__note">{cantAsk(runner.name)}</p>
       ) : note === 'switch-failed' && switchError ? (
