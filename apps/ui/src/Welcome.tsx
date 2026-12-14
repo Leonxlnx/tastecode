@@ -18,7 +18,7 @@ const WelcomeSheet = lazy(() =>
 const KEY = 'yolren.welcome'
 
 /** Whether the sheet was put away with Done on this computer. */
-export function welcomeDone(): boolean {
+function welcomeDone(): boolean {
   try {
     return localStorage.getItem(KEY) === 'done'
   } catch {
@@ -26,7 +26,9 @@ export function welcomeDone(): boolean {
   }
 }
 
-/* How many sheets are up now (each New chat tab draws its own), for whoever must wait for it. */
+/* For whoever must wait for the sheet: how many sheets are up now (each New chat tab draws
+   its own), and whether it was put away. Both are hooks, so a sheet that goes draws them
+   again (a plain read of the storage while drawing can be memoized away). */
 let showing = 0
 const watchers = new Set<() => void>()
 const tell = (by: number) => {
@@ -40,6 +42,9 @@ const watch = (watcher: () => void) => {
 
 /** Whether the Welcome sheet is up anywhere in this window. */
 export const useWelcomeUp = () => useSyncExternalStore(watch, () => showing > 0)
+
+/** Whether the Welcome sheet was put away with Done on this computer. */
+export const useWelcomeDone = () => useSyncExternalStore(watch, welcomeDone)
 
 export function Welcome() {
   const [gone, setGone] = useState(welcomeDone)

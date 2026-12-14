@@ -21,8 +21,16 @@ vi.mock('../../agents', () => {
       accounts: [{ id: 'a', signedIn: fake.signedIn } satisfies Account],
     },
   ]
+  // The same object while nothing changed, as the real store gives: the React Compiler keeps
+  // what it drew from it, so the card must not depend on a new object to notice a change.
+  const kept = new Map<string, unknown>()
+  const now = () => {
+    const key = `${fake.known}|${fake.signedIn}`
+    if (!kept.has(key)) kept.set(key, { known: fake.known, complete: fake.known, agents: agents() })
+    return kept.get(key)
+  }
   return {
-    useAgents: () => ({ known: fake.known, complete: fake.known, agents: agents() }),
+    useAgents: now,
     settled: () => fake.known && fake.signedIn !== null,
     connected: (list: { accounts: Account[] }[]) =>
       list.some((agent) => agent.accounts.some((account) => account.signedIn)),

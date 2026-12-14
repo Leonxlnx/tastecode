@@ -16,7 +16,7 @@ import { connected, useAgents } from '../../agents'
 import { openLink } from '../../chat/store'
 import { HELP_LINKS } from '../../help'
 import { PRODUCT_NAME } from '../../product'
-import { welcomeDone, useWelcomeUp } from '../../Welcome'
+import { useWelcomeDone, useWelcomeUp } from '../../Welcome'
 import { canSetUp } from '../agentset/store'
 import '../../styles/features/upgrade.css'
 
@@ -52,10 +52,11 @@ export function NewLook() {
   const [closed, setClosed] = useState(false)
   const agents = useAgents()
   const welcomeUp = useWelcomeUp()
+  const welcomeDone = useWelcomeDone()
   if (!mine) return null
 
   // The Welcome sheet comes up while no agent is signed in (Welcome.tsx): wait until it can't.
-  const welcomeMay = canSetUp() && !welcomeDone() && !connected(agents.agents)
+  const welcomeMay = canSetUp() && !welcomeDone && !connected(agents.agents)
   const open = !closed && agents.known && !welcomeUp && !welcomeMay
 
   const close = () => {
