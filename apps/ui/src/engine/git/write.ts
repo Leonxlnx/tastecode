@@ -30,7 +30,22 @@ export const REPO_WORDS = {
   push: 'It couldn’t be pushed.',
   pr: 'The pull request couldn’t be opened.',
   read: 'The branch couldn’t be read.',
+  /** A commit git refused for want of a name and e-mail: what to do, then the two commands,
+      each on a line of its own (the commit box shows them so). QA round 10, bug 7. */
+  identity: [
+    'Git doesn’t know your name and e-mail yet. Set them once in a terminal, then commit again:',
+    'git config --global user.name "Your Name"',
+    'git config --global user.email "you@example.com"',
+  ].join('\n'),
 } as const
+
+/** Git's own answer when it has no user.name or user.email to sign a commit with (its ident.c:
+    "Author identity unknown", "*** Please tell me who you are.", "unable to auto-detect email
+    address", "empty ident name"). */
+export const noIdentity = (text: string): boolean =>
+  /Author identity unknown|Please tell me who you are|unable to auto-detect email address|empty ident name/i.test(
+    text,
+  )
 
 /** Where the server's lookup couldn't reach a branch at all: nothing to push or open. */
 const NO_BRANCH = new Set(['not_git', 'no_branch', 'detached'])
@@ -211,7 +226,12 @@ export function createRepoService(deps: {
         ...(done.branch ? { branch: done.branch } : {}),
       })
     } catch (error) {
-      answer({ type: 'repo.committed', id: message.id, error: said(error, REPO_WORDS.commit) })
+      const text = said(error, REPO_WORDS.commit)
+      answer({
+        type: 'repo.committed',
+        id: message.id,
+        error: noIdentity(text) ? REPO_WORDS.identity : text,
+      })
     }
   }
 

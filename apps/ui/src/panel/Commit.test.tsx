@@ -148,6 +148,31 @@ describe('the commit box at the foot of Changes', () => {
     expect(changed).toBe(0)
   })
 
+  // QA round 10, bug 7: git's answer ran on into one line, and what to type was cut.
+  it('shows every line of the error, a git command as one to copy', async () => {
+    engine.answers['repo.commit'] = () => ({
+      error: [
+        'Git doesn’t know your name and e-mail yet. Set them once in a terminal, then commit again:',
+        'git config --global user.name "Your Name"',
+        'git config --global user.email "you@example.com"',
+      ].join('\n'),
+    })
+    await draw(changes())
+    await settle()
+    await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'Fix')
+    await click(button('Commit 3 files'))
+    await settle()
+    const alert = $('[role=alert]')!
+    expect([...alert.children].map((one) => [one.tagName, one.textContent])).toEqual([
+      [
+        'SPAN',
+        'Git doesn’t know your name and e-mail yet. Set them once in a terminal, then commit again:',
+      ],
+      ['CODE', 'git config --global user.name "Your Name"'],
+      ['CODE', 'git config --global user.email "you@example.com"'],
+    ])
+  })
+
   it('drafts a message, and drops it when the changes move on unless it was edited', async () => {
     engine.answers['repo.draft'] = () => ({ message: 'fix: keep the thing' })
     await draw(changes())
