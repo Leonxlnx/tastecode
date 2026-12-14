@@ -28,12 +28,12 @@ describe("the desktop app's name", () => {
     )
   })
 
-  it('keeps the Windows exe file name of installed copies, whatever the name', () => {
-    // electron-builder names the exe and a fresh install's folder after executableName. An
-    // update only keeps desktop and Start menu shortcuts (renamed to the new name) and taskbar
-    // pins when the exe it installs already exists at the old path (installUtil.nsh), so this
-    // stays "Taste Code" and does not follow product.json.
-    expect(manifest.build.win.executableName).toBe('Taste Code')
+  it('names the Windows exe after the product', () => {
+    // Without executableName electron-builder names the exe (and a fresh install's folder)
+    // after productName. An update from a copy whose exe had another name does not keep its
+    // shortcuts: the installer finds no exe of the new name at the old path (installUtil.nsh),
+    // so the old uninstaller removes the shortcuts and taskbar pin and new ones are made.
+    expect(manifest.build.win.executableName).toBeUndefined()
   })
 
   it('titles the update window with the name text uses', () => {
