@@ -85,26 +85,28 @@ const press = (el: HTMLElement | null) =>
   act(async () => {
     el?.click()
   })
+const checkedPreset = () =>
+  page.querySelector('.yl-bg__preset[aria-checked="true"] .yl-bg__preset-name')?.textContent ?? null
 const named = (role: string, name: string) =>
   [...page.querySelectorAll<HTMLElement>(`[role="${role}"]`)].find(
     (el) => el.getAttribute('aria-label') === name || el.textContent?.trim() === name,
   ) ?? null
 
 describe('Settings › Appearance', () => {
-  it('starts off with only the switch, and turning it on shows the presets and the look', async () => {
+  it('starts on with Quiet picked, and switching it off leaves only the switch and is kept', async () => {
     const config = await open()
-    expect(config.backdrop().source).toBe('off')
-    expect(q('.yl-bg__presets')).toBeNull()
-    await press(named('switch', 'Animated background'))
     expect(config.backdrop().source).toBe('pattern')
     expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(8)
+    expect(checkedPreset()).toBe('Quiet')
     expect(named('radiogroup', 'Pattern')).not.toBeNull()
-    expect(localStorage.getItem('yolren.backdrop')).toContain('"source":"pattern"')
+    await press(named('switch', 'Animated background'))
+    expect(config.backdrop().source).toBe('off')
+    expect(q('.yl-bg__presets')).toBeNull()
+    expect(localStorage.getItem('yolren.backdrop')).toContain('"source":"off"')
   })
 
   it('takes a preset whole and shows it as the chosen one', async () => {
     const config = await open()
-    await press(named('switch', 'Animated background'))
     const vivid = [...page.querySelectorAll<HTMLElement>('.yl-bg__preset')].find((el) =>
       el.textContent?.includes('Vivid'),
     )!
@@ -120,7 +122,6 @@ describe('Settings › Appearance', () => {
 
   it('steps numbers within their range, landing on the step grid from an odd value', async () => {
     const config = await open()
-    await press(named('switch', 'Animated background'))
     // Streaks: amount 22.
     await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][1]!)
     expect(config.backdrop().amount).toBe(22)
@@ -135,7 +136,6 @@ describe('Settings › Appearance', () => {
 
   it('offers hue and saturation only for a custom colour, and the angle only for directional patterns', async () => {
     await open()
-    await press(named('switch', 'Animated background'))
     expect(q('[aria-label="Hue"]')).toBeNull()
     await press(named('radio', 'Custom'))
     expect(q('[aria-label="Hue"]')).not.toBeNull()
@@ -145,16 +145,19 @@ describe('Settings › Appearance', () => {
     expect(q('[aria-label="Angle"]')).toBeNull()
   })
 
-  it('resets to the default, which is off', async () => {
+  it('resets to the default, which is on with Quiet picked', async () => {
     const config = await open()
     await press(named('switch', 'Animated background'))
+    await press(named('switch', 'Animated background'))
     await press(named('radio', 'Mint'))
+    expect(checkedPreset()).toBeNull()
     await press(
       [...page.querySelectorAll<HTMLButtonElement>('button')].find(
         (b) => b.textContent === 'Reset',
       )!,
     )
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
-    expect(q('.yl-bg__presets')).toBeNull()
+    expect(config.backdrop().source).toBe('pattern')
+    expect(checkedPreset()).toBe('Quiet')
   })
 })

@@ -8,7 +8,8 @@ import type { ChatSummary, Place } from '@yolren/contracts'
 import type { RunningKind } from './icons'
 import { EXAMPLE_PROJECTS, NO_FOLDER, type Project } from './places'
 
-export type ChatStatus = 'idle' | 'running' | 'waiting' | 'failed' | 'ready'
+/** stopped: at rest after its last turn was cut when the app closed (not new, not failed). */
+export type ChatStatus = 'idle' | 'running' | 'waiting' | 'failed' | 'ready' | 'stopped'
 
 export type Chat = {
   id: string
@@ -32,7 +33,14 @@ export function listed(chat: ChatSummary): Chat {
     project: chat.cwd,
     created: chat.created,
     updated: chat.updated,
-    status: chat.state === 'idle' ? (chat.unread ? 'ready' : 'idle') : chat.state,
+    status:
+      chat.state === 'idle'
+        ? chat.stopped
+          ? 'stopped'
+          : chat.unread
+            ? 'ready'
+            : 'idle'
+        : chat.state,
     real: true,
     ...(chat.pinned === undefined ? {} : { pinned: chat.pinned }),
     ...(chat.archived === undefined ? {} : { archived: chat.archived }),
@@ -237,7 +245,7 @@ const ACTIVITY: { key: string; label: string; holds: ChatStatus[] }[] = [
   { key: 'needs', label: 'Needs you', holds: ['waiting', 'failed'] },
   { key: 'running', label: 'Running', holds: ['running'] },
   { key: 'ready', label: 'Ready', holds: ['ready'] },
-  { key: 'earlier', label: 'Earlier', holds: ['idle'] },
+  { key: 'earlier', label: 'Earlier', holds: ['idle', 'stopped'] },
 ]
 
 const DAYS = ['Today', 'Yesterday', 'Previous 7 days', 'Earlier'] as const

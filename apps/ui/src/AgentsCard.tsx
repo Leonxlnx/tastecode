@@ -2,7 +2,6 @@ import { useState } from 'react'
 import type { Agent, AgentId } from '@yolren/contracts'
 import {
   accountOf,
-  connected,
   logoFor,
   nameOf,
   settled,
@@ -12,6 +11,7 @@ import {
   when,
   type Agents,
 } from './agents'
+import { canRun } from './models'
 import { ProviderLogo } from './ProviderLogo'
 
 const SEEN_KEY = 'yolren.agents.seen'
@@ -63,7 +63,9 @@ function wordsFor(state: Agents, seen: number, now: number): Words | null {
     }
   }
 
-  if (!connected(agents)) {
+  // Only while no chat source can take a chat (the chat box's own rule, `canRun`): a source
+  // whose sign-in its tool couldn't tell, as a custom harness's or an agent's can be, still runs.
+  if (!agents.some(canRun)) {
     if (!settled(state)) return null
     const have = agents.filter((agent) => agent.installed)
     const waiting = agents.some((agent) => agent.accounts.some((account) => account.signingIn))
