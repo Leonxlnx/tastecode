@@ -1684,6 +1684,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     let bootstrapReady: ReturnType<typeof createClaudeMcpBootstrap> | undefined
     // One budget covers the whole start; the message names the step that stalled.
     let phase: ClaudeStartupPhase = 'start'
+    // What the process writes to stderr (redacted), for a start it ends by exiting.
+    const stderr = new StderrTail()
     try {
       await withTimeout(
         (async () => {
@@ -1731,6 +1733,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
                 ...(resume ? { resume } : this.#sessionId ? { sessionId: this.#sessionId } : {}),
               },
               redactor,
+              stderr,
             ),
           })
           const generation = ++this.#queryGeneration
@@ -1756,11 +1759,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       )
     } catch (error) {
       abort.abort()
-      throw claudeStartError(
-        redactor.redact(error instanceof Error ? error.message : String(error)),
-        error,
-        true,
-      )
+      const message = redactor.redact(error instanceof Error ? error.message : String(error))
+      // The process may still be handing over what it wrote; a moment at most.
+      if (CLAUDE_PROCESS_EXIT.test(message)) await stderr.settled(STDERR_SETTLE_MS)
+      throw claudeStartError(message, error, true, stderr.lastLine())
     } finally {
       try {
         await bootstrapReady?.then(
@@ -1776,8 +1778,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #queryOptions(
     overrides: ClaudeQueryOptions,
     redactor = new ClaudeMcpRedactor(),
+    stderr?: StderrTail,
   ): ClaudeQueryOptions {
     const log = (chunk: string) => {
+      stderr?.add(chunk)
       const line = chunk.trimEnd()
       if (line) this.emit('log', line)
     }
@@ -1797,7 +1801,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
             )
           })
         },
-        () => log(redactor.finish()),
+        () => {
+          log(redactor.finish())
+          stderr?.end()
+        },
       ),
       ...overrides,
     }
@@ -2895,6 +2902,47 @@ type ClaudeStartupPhase = 'start' | 'mcp'
 const CLAUDE_PROCESS_EXIT =
   /^Claude Code process exited with code (-?\d+)(?:\. stderr: ([\s\S]*))?$/
 
+/** How long a start that ended by exiting waits for the rest of the process's stderr. */
+const STDERR_SETTLE_MS = 500
+/** How much of the end of stderr a start keeps. */
+const STDERR_TAIL_CHARS = 4096
+
+/**
+ * The end of what one process wrote to stderr, as the log got it (redacted). The SDK's own
+ * exit message carries no tail when the adapter's spawner reads stderr itself.
+ */
+class StderrTail {
+  #text = ''
+  #ended = false
+  #waiters: Array<() => void> = []
+
+  add(chunk: string): void {
+    this.#text = (this.#text + chunk).slice(-STDERR_TAIL_CHARS)
+  }
+
+  end(): void {
+    this.#ended = true
+    for (const wake of this.#waiters.splice(0)) wake()
+  }
+
+  /** Until stderr has ended, `ms` at most. */
+  settled(ms: number): Promise<void> {
+    if (this.#ended) return Promise.resolve()
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms)
+      timer.unref?.()
+      this.#waiters.push(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+  }
+
+  lastLine(): string | undefined {
+    return lastLine(this.#text)
+  }
+}
+
 /** The last line with something on it, if any. */
 const lastLine = (text: string | undefined) =>
   text
@@ -2908,11 +2956,17 @@ const lastLine = (text: string | undefined) =>
  * one, as `startExitDetail`: the server names the chat's agent, what it said and where to
  * check it. Passed through every later rethrow, which keeps only the message.
  */
-function claudeStartError(message: string, cause: unknown, starting = false): Error {
+function claudeStartError(
+  message: string,
+  cause: unknown,
+  starting = false,
+  /** The last line the process wrote to stderr as the adapter read it, when the message has none. */
+  written?: string,
+): Error {
   const error = new Error(message)
   const exit = starting ? CLAUDE_PROCESS_EXIT.exec(message) : null
   if (exit) {
-    const detail = lastLine(exit[2])
+    const detail = lastLine(exit[2]) ?? written
     return Object.assign(error, {
       startExitCode: Number(exit[1]),
       ...(detail ? { startExitDetail: detail } : {}),
