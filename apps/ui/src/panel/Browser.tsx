@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
   appZoom,
   Downloads,
@@ -55,6 +55,10 @@ function toUrl(text: string) {
 
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
+/** What the address field says of a page in the agent's session, before its address. */
+const AGENT_WORD = 'Agent'
+const AGENT_TIP = "This page runs in the agent's own browser session, without your sign-ins."
+
 /**
  * Whether what the address field holds is the page's own address, in any spelling of it: the
  * host in any case, with or without a slash at the end of the path, and without a scheme when the
@@ -85,6 +89,10 @@ export function BrowserPane({ active, close }: PaneProps) {
   const mounts = useRef(0)
   const first = page?.url ?? null
   const session = page?.session ?? 'user'
+  // The page on screen runs in the agent's session: the field says so in every state, and stops
+  // saying it as soon as the page is closed or replaced by one in the user's session.
+  const agentPage = !!page && page.session === 'agent'
+  const tipId = useId()
   const [url, setUrl] = useState('')
   const [address, setAddress] = useState('')
   const [editing, setEditing] = useState(false)
@@ -333,6 +341,11 @@ export function BrowserPane({ active, close }: PaneProps) {
         <form className="yl-address" data-editing={editing || undefined} onSubmit={submit}>
           {line && <span ref={progress} className="yl-progress" key={runs} />}
           <BrowserIcon size={14} />
+          {agentPage && (
+            <span className="yl-address__session" title={AGENT_TIP} aria-hidden>
+              {AGENT_WORD}
+            </span>
+          )}
           <input
             ref={field}
             className="yl-address__field"
@@ -340,7 +353,8 @@ export function BrowserPane({ active, close }: PaneProps) {
             placeholder="Search or enter address"
             spellCheck={false}
             autoCapitalize="off"
-            aria-label="Address"
+            aria-label={agentPage ? `Address (${AGENT_WORD})` : 'Address'}
+            aria-describedby={agentPage ? tipId : undefined}
             onChange={(e) => {
               typed.current = true
               setAddress(e.target.value)
@@ -362,6 +376,11 @@ export function BrowserPane({ active, close }: PaneProps) {
               }
             }}
           />
+          {agentPage && (
+            <span id={tipId} className="yl-sr">
+              {AGENT_TIP}
+            </span>
+          )}
           {first && !editing && <ZoomLevel factor={zoom} onReset={() => zoomPage('zoomReset')} />}
         </form>
         <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>

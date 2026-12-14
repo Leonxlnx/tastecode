@@ -108,7 +108,7 @@ const view = () => {
   const el = host.querySelector('webview')
   return el ? fakeView(el) : null
 }
-const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Address"]')!
+const field = () => host.querySelector<HTMLInputElement>('input.yl-address__field')!
 
 /** The right panel's part that lets a chat's link ask for the Browser (it is already up). */
 function PanelOpener() {
@@ -343,5 +343,159 @@ describe('Enter in the address field of an agent’s page', () => {
     expect(view()).toBe(users)
     expect(users.getAttribute('partition')).toBe(SESSION_PARTITION.user)
     expect(users.loadURL).toHaveBeenCalledWith('http://127.0.0.1:4703/page')
+  })
+})
+
+describe('the address field says whose session the page runs in', () => {
+  const TIP = "This page runs in the agent's own browser session, without your sign-ins."
+  const word = () => host.querySelector<HTMLElement>('.yl-address__session')
+  /** The word shown, the field's name and its description, in one breath. */
+  const said = () => {
+    const described = field().getAttribute('aria-describedby')
+    return {
+      word: word()?.textContent ?? null,
+      tip: word()?.getAttribute('title') ?? null,
+      name: field().getAttribute('aria-label'),
+      description: described ? (document.getElementById(described)?.textContent ?? null) : null,
+    }
+  }
+  const AGENT = { word: 'Agent', tip: TIP, name: 'Address (Agent)', description: TIP }
+  const USER = { word: null, tip: null, name: 'Address', description: null }
+
+  async function agentOpens(url: string) {
+    await act(async () => agent.open!(url, 'agent'))
+    const el = view()!
+    await act(async () => el.dispatchEvent(new Event('dom-ready')))
+    expect(el.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
+    return el
+  }
+  const navigate = (el: Element, url: string) =>
+    act(async () => {
+      el.dispatchEvent(Object.assign(new Event('did-navigate'), { url, isMainFrame: true }))
+    })
+  const typeAndPress = async (text: string) => {
+    await act(async () => field().focus())
+    await openAddress(text)
+  }
+
+  it('says nothing on the start page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    expect(said()).toEqual(USER)
+  })
+
+  it('says nothing on a page the user opened', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage('http://127.0.0.1:4703/page')
+    expect(said()).toEqual(USER)
+    await act(async () => field().focus())
+    expect(said()).toEqual(USER)
+  })
+
+  it('says Agent on the agent’s page, at rest, focused, typed over and after its page moves', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const agents = await agentOpens('https://shop.test/cart')
+    expect(said()).toEqual(AGENT)
+    // The word is not the field's text.
+    expect(field().value).toBe('shop.test/cart')
+    await act(async () => field().focus())
+    expect(said()).toEqual(AGENT)
+    expect(field().value).toBe('https://shop.test/cart')
+    await act(async () => {
+      const input = field()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'x')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    // Typed over, the page on screen is still the agent's.
+    expect(said()).toEqual(AGENT)
+    await act(async () => field().blur())
+    await navigate(agents, 'https://shop.test/checkout')
+    expect(said()).toEqual(AGENT)
+    expect(word()!.nextElementSibling).toBe(field())
+  })
+
+  it('keeps saying Agent when Enter loads the agent’s address again in its session', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const agents = await agentOpens('https://shop.test/cart')
+    await act(async () => field().focus())
+    await act(async () => {
+      field().form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(view()).toBe(agents)
+    expect(said()).toEqual(AGENT)
+  })
+
+  it('keeps saying Agent while the agent’s page failed to load', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const agents = await agentOpens('https://shop.test/cart')
+    await act(async () => {
+      agents.dispatchEvent(
+        Object.assign(new Event('did-fail-load'), {
+          errorCode: -105,
+          errorDescription: 'ERR_NAME_NOT_RESOLVED',
+          validatedURL: 'https://shop.test/cart',
+          isMainFrame: true,
+        }),
+      )
+    })
+    expect(host.textContent).toContain("Can't reach this page")
+    expect(said()).toEqual(AGENT)
+  })
+
+  it('stops saying it once the user types another address and the page moves to his session', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await agentOpens('https://shop.test/cart')
+    await typeAndPress('other.test')
+    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    expect(said()).toEqual(USER)
+  })
+
+  it('stops saying it when the user opens a chat’s link over the agent’s page', async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <PanelOpener />
+          <BrowserPane active />
+        </>,
+      ),
+    )
+    await agentOpens('https://shop.test/cart')
+    await act(async () => void askPanel({ tool: 'browser', url: 'http://127.0.0.1:4703/notes' }))
+    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    expect(said()).toEqual(USER)
+  })
+
+  it('starts saying it when the agent opens a page over the user’s', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage('http://127.0.0.1:4703/page')
+    expect(said()).toEqual(USER)
+    await agentOpens('https://shop.test/cart')
+    expect(said()).toEqual(AGENT)
+  })
+
+  it('stops saying it when the page is closed with Close page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await agentOpens('https://shop.test/cart')
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Close page"]')!.click(),
+    )
+    expect(view()).toBeNull()
+    expect(said()).toEqual(USER)
+  })
+
+  it('stops saying it when the agent’s page closes itself', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const agents = await agentOpens('https://shop.test/cart')
+    await act(async () => agents.closeItself())
+    expect(view()).toBeNull()
+    expect(said()).toEqual(USER)
+  })
+
+  it('says it again for the agent’s next page after the user’s', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await agentOpens('https://shop.test/cart')
+    await typeAndPress('other.test')
+    expect(said()).toEqual(USER)
+    await agentOpens('https://shop.test/again')
+    expect(said()).toEqual(AGENT)
   })
 })
