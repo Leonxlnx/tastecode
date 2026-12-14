@@ -12,14 +12,14 @@
       "summary": "cinematic videos and motion design made in code",
       "repository": "Leonxlnx/cinetic",
       "ref": "main",
-      "commit": "ecfa6605de1adb9345ce937724810dc32267d068",
+      "commit": "95252313ff821e8c450455e13bdf013acb557369",
       "path": "skills/cinetic",
       "license": "MIT",
       "licenseFile": "LICENSE",
-      "archiveSha256": "c613676f9adbf163ff3cb1c88ab597eac7fd67c884e3d0fcc5348507f1ff0cca",
-      "treeSha256": "f935393e436ca7bba81bd1b2da5de72a47236ee9b9e3e44129f271e3327cc82e",
-      "files": 147,
-      "bytes": 2749108
+      "archiveSha256": "e3f6efb65edba04ea7831c796b35c1d4b0d55faaaed9e768a43150fe116786f8",
+      "treeSha256": "6bccd311b7bec480e6482a4b934cbda33dabab6b8f09bf3475d01c4bf8b67eb7",
+      "files": 373,
+      "bytes": 4019020
     },
     {
       "folder": "design-taste-frontend",

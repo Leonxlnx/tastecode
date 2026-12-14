@@ -24,7 +24,7 @@ vi.mock('./tools', () => tools)
 
 const { forgetGitForTests, gitFile, gitGuardEnvironment, guardedArgs, runGit } =
   await import('./git')
-const { listAllFiles, readChanges, readPatch } = await import('./panel')
+const { listAllFiles, readChanges, readPatch, startRepository } = await import('./panel')
 const { cloneProject } = await import('./projects')
 const { checkoutPullRequest } = await import('./github')
 
@@ -104,6 +104,30 @@ describe('host git', () => {
     expect(execFile).not.toHaveBeenCalled()
   })
 
+  it('tells Changes that git is missing rather than that the folder has no repository', async () => {
+    locateCommand.mockResolvedValue(undefined)
+    await expect(readChanges(project)).resolves.toEqual({
+      repo: false,
+      root: project,
+      branch: null,
+      files: [],
+      git: 'missing',
+    })
+  })
+
+  it('says nothing about git for a folder outside any repository', async () => {
+    locateCommand.mockResolvedValue(GIT)
+    execFile.mockImplementation((_file, _args, _options, done) => {
+      done(Object.assign(new Error('not a git repository'), { code: 128 }), '', 'fatal')
+    })
+    await expect(readChanges(project)).resolves.toEqual({
+      repo: false,
+      root: project,
+      branch: null,
+      files: [],
+    })
+  })
+
   it('runs every panel git command by its full path', async () => {
     locateCommand.mockResolvedValue(GIT)
     execFile.mockImplementation((_file, args, _options, done) => {
@@ -112,6 +136,54 @@ describe('host git', () => {
     await readChanges(project)
     expect(execFile.mock.calls.length).toBeGreaterThan(3)
     for (const [file] of execFile.mock.calls) expect(file).toBe(GIT)
+  })
+})
+
+describe('starting a repository from Changes', () => {
+  const notARepository = Object.assign(new Error('not a git repository'), { code: 128 })
+  let folder = ''
+  beforeEach(async () => {
+    folder = await mkdtemp(path.join(tmpdir(), 'host-git-init-'))
+    return () => rm(folder, { recursive: true, force: true })
+  })
+
+  it('runs git init on main in the folder, guarded, by git’s full path', async () => {
+    locateCommand.mockResolvedValue(GIT)
+    execFile.mockImplementation((_file, args, _options, done) => {
+      if (args.includes('rev-parse')) done(notARepository, '', '')
+      else done(null, '', '')
+    })
+    await expect(startRepository(folder)).resolves.toEqual({ ok: true })
+    const init = execFile.mock.calls.at(-1)!
+    expect(init[0]).toBe(GIT)
+    expect(init[1].slice(4)).toEqual(['init', '-b', 'main'])
+    expect(init[2]).toMatchObject({ cwd: folder, windowsHide: true })
+  })
+
+  it('falls back to a plain init on a git without -b', async () => {
+    locateCommand.mockResolvedValue(GIT)
+    execFile.mockImplementation((_file, args, _options, done) => {
+      if (args.includes('rev-parse') || args.includes('-b')) done(notARepository, '', 'unknown')
+      else done(null, '', '')
+    })
+    await expect(startRepository(folder)).resolves.toEqual({ ok: true })
+    expect(execFile.mock.calls.at(-1)![1].slice(4)).toEqual(['init'])
+  })
+
+  it('starts nothing inside a repository, without git, or in a folder that is gone', async () => {
+    locateCommand.mockResolvedValue(GIT)
+    execFile.mockImplementation((_file, _args, _options, done) => done(null, `${folder}\n`, ''))
+    await expect(startRepository(folder)).resolves.toMatchObject({ ok: false })
+    expect(execFile.mock.calls.some((call) => call[1].includes('init'))).toBe(false)
+
+    forgetGitForTests()
+    locateCommand.mockResolvedValue(undefined)
+    await expect(startRepository(folder)).resolves.toEqual({
+      ok: false,
+      error: 'Git isn’t installed.',
+    })
+    await expect(startRepository(path.join(folder, 'gone'))).resolves.toMatchObject({ ok: false })
+    expect(execFile.mock.calls.some((call) => call[1].includes('init'))).toBe(false)
   })
 })
 

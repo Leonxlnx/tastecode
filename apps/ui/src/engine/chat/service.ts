@@ -44,7 +44,7 @@ import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
 import type { PlacesService } from './places'
-import { atRest, summaryOf, track, type Live } from './summary'
+import { atRest, sending, stopping, summaryOf, track, type Live } from './summary'
 import {
   ACCOUNT_LATER,
   FILE_NOT_ATTACHED,
@@ -90,6 +90,10 @@ const ARCHIVED_BY_YOU: Pick<PlacesService, 'archived' | 'subscribe'> = {
 
 /** A waiting message that left the server's list becomes an item about now, or was taken back. */
 const LEFT_QUEUE_MS = 1500
+
+/** A message the server took without queueing it has its turn by now: the chat counts as
+    working until that turn's start comes, and no longer than this if it never does. */
+export const STARTED_MS = 10_000
 /** The most of a pasted file sent as text (the host's limit). */
 const PASTED_MAX = 200_000
 
@@ -149,8 +153,12 @@ type Open = {
   account: string | undefined
   /** What it's sent goes in order, one at a time. */
   chain: Promise<void>
-  /** Stop was pressed before the server had the chat. */
+  /** Stop was pressed before the server had the chat, or while a message to it was on its
+      way with no turn running: it's sent once the server has the message. */
   stop: boolean
+  /** How many messages to it are on their way: sent from the window, not yet answered by the
+      server. */
+  onTheWay: number
   /** Setup changed before the server had the chat. */
   later: Partial<ChatSetup> | undefined
   /** Messages whose sending may or may not have reached the server. */
@@ -235,6 +243,11 @@ export function createChatService(deps: {
     })
   }
 
+  /** A message of yours on its way to a chat's thread, or no longer: the list says so. */
+  function working(threadId: string, on: boolean) {
+    if (sending(lives, threadId, on)) tellList()
+  }
+
   // Settled chats by themselves count as put away, or not (the sidebar's mode changed).
   places.subscribe(tellList)
 
@@ -315,6 +328,7 @@ export function createChatService(deps: {
       account: undefined,
       chain: Promise.resolve(),
       stop: false,
+      onTheWay: 0,
       later: undefined,
       unsure: new Set(),
       elsewhere: false,
@@ -872,8 +886,17 @@ export function createChatService(deps: {
     setup: ChatSetup,
     steer = false,
   ) {
+    let started: string | undefined = chat.thread
+    let owed = true
     try {
       const threadId = chat.thread ?? (await start(chat, setup, parts))
+      // A new chat counted as working from its own row; from here its thread does.
+      if (!started) {
+        working(threadId, true)
+        // Stopped while it was being made: at rest, and its turn stopped as it starts.
+        if (chat.stop && stopping(lives, threadId, true)) tellList()
+      }
+      started = threadId
       // The interface's own two agents (before its pickers knew the server's): its setup
       // says nothing about a chat that runs on something else.
       const says =
@@ -890,17 +913,41 @@ export function createChatService(deps: {
         // than the message running as one that may change files.
         ...(setup.plan ? { plan: true } : {}),
       })
+      owed = false
+      chat.onTheWay--
       chat.mirror.setQueued(id, result.queued)
+      // Waiting in the queue: the turn under way says whether the chat works. Started: its
+      // `turn.started` ends the wait (and, should it never come, `STARTED_MS` does).
+      if (result.queued) working(threadId, false)
+      else
+        setTimeout(() => {
+          if (lives.get(threadId)?.running !== true) working(threadId, false)
+        }, STARTED_MS)
       // Sent to steer: it waits only until the agent is handed it (where it can be; else it
       // waits its turn, as the classic client's).
       if (steer && result.queued && waitList.canSteer(chat))
         await waitList.steer(chat, result.queuedTurn.id)
       if (chat.stop) {
         chat.stop = false
-        await request('thread.interrupt', { threadId }).catch(() => undefined)
+        // The server ends the stopped turn before it answers (Stopped by you); refused, the
+        // chat shows its turn running again and says why.
+        await request('thread.interrupt', { threadId }).catch((error: unknown) =>
+          note(chat, notStopped(why(error))),
+        )
+        if (stopping(lives, threadId, false)) tellList()
       }
       schedule(chat)
     } catch (error) {
+      if (owed) {
+        chat.onTheWay--
+        // Not sent (or not known to be): nothing starts for it, and a Stop pressed for it has
+        // nothing to stop.
+        if (chat.onTheWay === 0) chat.stop = false
+        if (started) {
+          working(started, false)
+          if (chat.onTheWay === 0 && stopping(lives, started, false)) tellList()
+        }
+      }
       // It may have got there: the reconnect says.
       if (isIndeterminate(error) && chat.thread) {
         chat.unsure.add(id)
@@ -1001,6 +1048,9 @@ export function createChatService(deps: {
     const waits = target.mirror.running || lives.get(target.thread ?? '')?.running === true
     target.mirror.addUser(id, shownParts(parts), Date.now(), waits)
     schedule(target)
+    target.onTheWay++
+    // Working from now: the agent may take seconds to start (a new chat's own row says so).
+    if (target.thread) working(target.thread, true)
     const steer = message.steer === true
     target.chain = target.chain.then(() => deliver(target, id, parts, setup, steer))
   }
@@ -1009,9 +1059,16 @@ export function createChatService(deps: {
 
   function stop(ui: string) {
     const chat = chats.get(ui)
-    // Not made on the server yet: stopped as soon as it has the message.
-    if (chat && !chat.thread) {
+    // Not made on the server yet, or a message on its way with no turn running: stopped as
+    // soon as the server has the message. A Stop sent before it could find nothing to stop
+    // (the agent still starting) and be lost, and the turn would run.
+    const busy = chat?.thread
+      ? lives.get(chat.thread)?.running === true || chat.mirror.running
+      : false
+    if (chat && (!chat.thread || (chat.onTheWay > 0 && !busy))) {
       chat.stop = true
+      // At rest from the click, as a Stop of a running turn is (its line and Stop go now).
+      if (chat.thread && stopping(lives, chat.thread, true)) tellList()
       return
     }
     const threadId = chat?.thread ?? threadOf(ui)

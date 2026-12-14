@@ -1,8 +1,7 @@
 /**
- * Settings › Connections, under the host's own "MCP servers" group (Claude Code's, read from
- * its own configuration): every agent's MCP servers as TasteCode's server keeps them. Built
- * from the page's own parts (a sheet: a white card on a grey tray; rows that open downwards;
- * a form that unfolds in the tray) so the two groups read as one page.
+ * Settings › Connections: every agent's MCP servers as TasteCode's server keeps them, the
+ * page's only list. Built from the page's own parts (a sheet: a white card on a grey tray;
+ * rows that open downwards; a form that unfolds in the tray).
  *
  * One agent at a time, picked from the chip in the heading (Skills shows the same one): the
  * servers added here for its chats in this project, and the ones it loads from its own

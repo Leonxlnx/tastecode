@@ -29,11 +29,13 @@ import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extr
 import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
+import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
 
 export * from './agents-extra'
 export * from './agentset-extra'
 export * from './answers-extra'
 export * from './browser-extra'
+export * from './changes-extra'
 export * from './chat-extra'
 export * from './computer-extra'
 export * from './image-extra'
@@ -197,6 +199,7 @@ export type ClientMessage =
   | AgentBrowserClientMessage
   | DevicesClientMessage
   | ComputerClientMessage
+  | ChangesClientMessage
 
 export type HostMessage =
   | { type: 'ready'; platform: string; shell: string }
@@ -225,14 +228,14 @@ export type HostMessage =
       mtime?: number
     }
   | { type: 'fs.done'; id: string; ok: boolean; error?: string; mtime?: number }
-  | {
+  | ({
       type: 'git.changes'
       id: string
       repo: boolean
       root: string
       branch: string | null
       files: Change[]
-    }
+    } & ChangesExtras)
   | { type: 'git.patch'; id: string; patch: string | null; truncated?: boolean }
   | { type: 'ports.info'; id: string; ports: { port: number; command: string }[] }
   | {

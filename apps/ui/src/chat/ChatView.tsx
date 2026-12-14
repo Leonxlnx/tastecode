@@ -44,7 +44,7 @@ import { followEnd, type Follower } from './follow'
 import { Folds, imageNumber, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
 import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
-import { useQueue, type Queue } from './Queued'
+import { QueueRowActs, useQueue, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
 import {
   folderOf,
@@ -357,7 +357,7 @@ export function ChatView({
   const queued = data.items.filter((item) => item.kind === 'user' && item.queued)
   // TasteCode's: where the chat can go back to (Restore.tsx). Its waiting-messages queue (Queued.tsx:
   // Edit, Move, Remove in the thread) stays wired but draws nothing while the designer's card over
-  // the chat box shows them (an open choice, see docs/luneri-ui-import.md).
+  // the chat box shows them; each of the card's rows has Edit and Remove (QueueRowActs).
   const queue = useQueue(id)
   const points = useCheckpoints(id, working, data.items[0]?.id)
   const lastTurn = data.items.findLast((item) => item.kind === 'turn')?.id
@@ -793,6 +793,7 @@ export function ChatView({
                           Send now
                         </button>
                       )}
+                      <QueueRowActs chat={id} item={item} />
                     </div>
                   ) : null,
                 )}
