@@ -1793,7 +1793,12 @@ export function startServer(
             showsImage(item.text ?? '', p.path)
           )
         })
-        if (!named) throw new Error('This chat has no such image.')
+        // A message of this chat's still waiting in its queue is not in its log yet; Edit
+        // reads its pictures back from there.
+        const waiting =
+          !named &&
+          orchestrator.queue(p.threadId).items.some((item) => item.attachments.includes(p.path))
+        if (!named && !waiting) throw new Error('This chat has no such image.')
         return readAttachmentImage(p.path)
       }
 
