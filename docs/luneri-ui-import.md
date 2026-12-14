@@ -537,6 +537,12 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
+### `apps/ui/src`: the agents card and the chat box agree (2026-12-14)
+
+- `AgentsCard.tsx` (S01-03): "Connect your agents" shows only while no agent passes
+  `canRun` (`models.ts`, the chat box's rule), not while none reads signed in for sure.
+  Why: Leon decided the card hides when any chat source can run.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
