@@ -44,12 +44,9 @@ export interface BackdropConfig {
   chatAmount: number
 }
 
-/**
- * Off until someone turns it on: the interface looks as it did, and nothing is drawn. The rest is
- * Sable's default look (its "Quiet"), so turning it on starts there.
- */
-export const DEFAULT_BACKDROP: BackdropConfig = {
-  source: 'off',
+/** Sable's default look, the ground every preset is made from. */
+const BASE: BackdropConfig = {
+  source: 'pattern',
   pattern: 'streaks',
   style: 'dither',
   amount: 8,
@@ -90,7 +87,7 @@ export interface BackdropPreset {
 const preset = (id: string, name: string, patch: Partial<BackdropConfig>): BackdropPreset => ({
   id,
   name,
-  config: { ...DEFAULT_BACKDROP, source: 'pattern', ...patch },
+  config: { ...BASE, ...patch },
 })
 
 /** The whole page evenly (the default keeps its light low on the page instead). */
@@ -126,6 +123,15 @@ export const BACKDROP_PRESETS: readonly BackdropPreset[] = [
   preset('mono', 'Mono', { ...FULL, colour: 'mono', pattern: 'tubes', amount: 30 }),
   preset('vivid', 'Vivid', { ...FULL, amount: 60, detail: 82, speed: 50 }),
 ]
+
+/**
+ * On, as Quiet exactly, until someone changes it: what was kept wins, so a background switched
+ * off stays off. Being one preset exactly, Settings shows Quiet as the chosen one, also after Reset.
+ */
+export const DEFAULT_BACKDROP: BackdropConfig = {
+  ...BACKDROP_PRESETS[0]!.config,
+  focus: { ...BACKDROP_PRESETS[0]!.config.focus },
+}
 
 const clamp = (v: unknown, lo: number, hi: number, fallback: number) => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN

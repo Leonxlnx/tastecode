@@ -584,6 +584,41 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
 
+### `apps/ui/src`: the agents card and the chat box agree (2026-12-14)
+
+- `AgentsCard.tsx` (S01-03): "Connect your agents" shows only while no agent passes
+  `canRun` (`models.ts`, the chat box's rule), not while none reads signed in for sure.
+  Why: Leon decided the card hides when any chat source can run.
+
+### `apps/ui/src`: a 100 % zoom is kept (2026-12-14)
+
+- `zoom.ts` (S07-10): `zoomTo` keeps every level in `yolren.zoom`, 1 included (it removed
+  the key for 1), and `startZoom` opens at `DEFAULT_ZOOM` (110 %) while nothing is kept (was
+  1, which the desktop shell then turned into 110 %). The shell no longer sets a zoom on load.
+  Why: Leon decided 100 % chosen with Ctrl+0 is kept like any level.
+
+### `apps/ui/src`: opening a chat reads it (2026-12-14)
+
+- `chat/store.ts` (S01-11): `seen()` sends `chat.read` for a chat just opened
+  (`setCurrentChat`, or the chat put back at start once the list brings it) without asking
+  `document.hasFocus()`; list changes still need the focus. Why: Leon decided opening a chat
+  counts as read, as in 0.5.1; a chat opened in an unfocused window stayed new.
+
+### `apps/ui/src`: the Latest pill above the box's note (2026-12-14)
+
+- `chat/ChatView.tsx` and `styles/chat.css`: the Latest pill (`.yl-thread__jump`) gets
+  `--yl-note-room` (the reach `useNoteRoom` already measures) and adds it to its `bottom`.
+  Why: scrolled up while the box showed a note, the pill sat on the note at 905 and 1003 px.
+
+### `apps/ui/src`: a chat cut by quitting reads Stopped (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `ChatSummary.stopped?: boolean`.
+- `chats.ts` (S01-09): `ChatStatus` has `stopped`; `listed` gives it to a resting chat
+  with `stopped` ahead of the unread mark; Activity lists it under Earlier.
+- `ChatList.tsx`: `SAID.stopped = 'Stopped'`; no mark of its own.
+  Why: Leon decided a chat whose turn was cut by quitting reads as stopped, the chat page's
+  word, and does not come back as new.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

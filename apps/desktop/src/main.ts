@@ -128,12 +128,7 @@ import {
   windowThemeSource,
 } from './window-theme.js'
 import { windowBackgroundColor, windowMaterialSupport } from './window-material.js'
-import {
-  isZoomAction,
-  nextZoomFactor,
-  startupZoomFactor,
-  type ZoomAction,
-} from './zoom-shortcuts.js'
+import { isZoomAction, nextZoomFactor, type ZoomAction } from './zoom-shortcuts.js'
 import { nativeAttachment, PickedImagePaths, viewedImagePath } from './viewed-image-path.js'
 import { LUNERI_ARGUMENT } from './interface-mode.js'
 import { LUNERI_CHANNELS } from './luneri-channels.js'
@@ -791,10 +786,6 @@ function createWindow(): void {
   })
   mainWindow = window
   windowBackgrounds.set(window, initialBackground)
-  window.webContents.once('did-finish-load', () => {
-    const factor = startupZoomFactor(window.webContents.getZoomFactor())
-    if (factor !== undefined) window.webContents.setZoomFactor(factor)
-  })
   window.webContents.on('render-process-gone', () => nativeMenuDispatch.reset(window.webContents))
   // A page that is gone cannot report its chats ending, so it stops holding off sleep.
   window.webContents.on('render-process-gone', () => keepAwake.pageGone())

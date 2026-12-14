@@ -21,6 +21,7 @@ const project = {
       pinned: true,
       status: 'ready',
       unread: false,
+      stopped: true,
       closedAt: 5,
       worktreeBranch: 'work',
       lifecycle: { state: 'active', keepActive: true, wokeAt: 3 },

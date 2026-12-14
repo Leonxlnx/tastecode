@@ -549,6 +549,7 @@ export function startServer(
     isTurnRunning: (threadId) => orchestrator.isTurnRunning(threadId),
     inboxStatus: (threadId, queued, unread) => orchestrator.inboxStatus(threadId, queued, unread),
     isRunningElsewhere: (threadId) => providerHistoryReady?.runningElsewhere(threadId) ?? false,
+    isStopped: (threadId) => orchestrator.isStopped(threadId),
     revision: () => orchestrator.sidebarStatusRevision(),
     changesSince: (revision) => orchestrator.sidebarStatusChangesSince(revision),
   }
