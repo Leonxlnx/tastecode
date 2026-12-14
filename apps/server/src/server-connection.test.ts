@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   >(),
   historyPage: vi.fn(),
   historyEvents: [] as unknown[],
+  queuedTurns: [] as Array<{ id: string; text: string; attachments: string[]; createdAt: number }>,
   read: [] as string[],
   shutdown: [] as string[],
   historyClosed: Promise.resolve(),
@@ -246,6 +247,9 @@ vi.mock('./orchestrator.js', () => ({
     }
     async history() {
       return state.historyEvents
+    }
+    queue() {
+      return { items: state.queuedTurns, canSteer: false }
     }
     async historyForResponse(_threadId: string, afterSeq: number) {
       state.historyReads.push(afterSeq)
@@ -517,6 +521,7 @@ afterEach(async () => {
   state.threads.clear()
   state.historyPage.mockReset()
   state.historyEvents.length = 0
+  state.queuedTurns.length = 0
   state.read.length = 0
   state.shutdown.length = 0
   state.historyClosed = Promise.resolve()
@@ -1272,6 +1277,26 @@ describe('attached images', () => {
       })
       const { port } = await listen()
       expect(await read(port, { threadId: 't', path: attached })).toMatchObject({
+        result: { mimeType: 'image/png', data: Buffer.from('png bytes').toString('base64') },
+      })
+      expect((await read(port, { threadId: 't', path: other })).error?.message).toContain(
+        'no such image',
+      )
+    } finally {
+      await rm(directory, { recursive: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('reads a picture a message still waiting in the chat’s queue attached', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'queued-'))
+    try {
+      const waiting = path.join(directory, 'paste.png')
+      const other = path.join(directory, 'other.png')
+      await writeFile(waiting, Buffer.from('png bytes'))
+      await writeFile(other, Buffer.from('secret'))
+      state.queuedTurns.push({ id: 'local:1', text: 'look', attachments: [waiting], createdAt: 1 })
+      const { port } = await listen()
+      expect(await read(port, { threadId: 't', path: waiting })).toMatchObject({
         result: { mimeType: 'image/png', data: Buffer.from('png bytes').toString('base64') },
       })
       expect((await read(port, { threadId: 't', path: other })).error?.message).toContain(

@@ -120,6 +120,10 @@ const why = (error: unknown) =>
 
 const DEFAULT_SETUP: ChatSetup = { agent: '', model: '', effort: '', mode: 'ask' }
 
+/** A list of a chat's waiting messages as the server gave it, numbered in the order the
+    window heard such lists (`heard`): the higher one is the newer. */
+type Heard = ResultOf<'thread.queue'> & { heard: number }
+
 /** A chat the window has opened (or is starting). */
 type Open = {
   /** The id the window knows it by. */
@@ -134,6 +138,9 @@ type Open = {
   /** That read, while it's under way: a read that has to come after it waits for it. */
   reading?: Promise<void>
   buffer: Entry[]
+  /** The server's newest list of its waiting messages heard while its log was read, and when
+      (`heardQueue`): the read's own answer may be older. */
+  queueWhileRead?: Heard
   /** The window has it (`chat.history` went out): events may follow. */
   sent: boolean
   /** The window asked for it (`chat.open`). */
@@ -419,9 +426,26 @@ export function createChatService(deps: {
     }
   })
 
+  /** How many lists of waiting messages the window has heard (`Heard`). */
+  let heardQueues = 0
+  const heardQueue = (queue: ResultOf<'thread.queue'>): Heard => ({
+    ...queue,
+    heard: ++heardQueues,
+  })
+  /** The newer of the list a read of the chat asked for and one heard while it ran. A message
+      sent as the read began may be on the second only: with the first, its row would miss the
+      paths of its pictures (and so its Edit) until the next list, which may never come. */
+  function newestQueue(chat: Open, read: Heard | undefined): Heard | undefined {
+    const heard = chat.queueWhileRead
+    chat.queueWhileRead = undefined
+    return heard && (!read || heard.heard > read.heard) ? heard : read
+  }
+
   connection.on('thread.queue', ({ threadId, items, canSteer }) => {
     const chat = threads.get(threadId)
     if (chat && !chat.loading) queued(chat, items)
+    // Being read: the read applies it when it ends, if it's newer than what the read asked.
+    else if (chat) chat.queueWhileRead = heardQueue({ items, canSteer })
     if (chat) waitList.tell(chat, items, canSteer)
   })
 
@@ -555,12 +579,14 @@ export function createChatService(deps: {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     chat.loading = true
+    chat.queueWhileRead = undefined
     try {
-      const [history, settings, queue] = await Promise.all([
+      const [history, settings, asked] = await Promise.all([
         request('thread.history', { threadId, page: { turnLimit: NEWEST_TURNS } }),
         request('thread.settings', { threadId }).catch((): ThreadSettings => ({})),
-        request('thread.queue', { threadId }).catch(() => undefined),
+        request('thread.queue', { threadId }).then(heardQueue, () => undefined),
       ])
+      const queue = newestQueue(chat, asked)
       // Read anew: what was here (a reload after a reconnect) is replaced.
       const mirror = new ChatMirror({
         cwd: chat.cwd,
@@ -618,11 +644,13 @@ export function createChatService(deps: {
     const { cursor, lost } = chat.mirror
     if (cursor === undefined || lost) return load(chat)
     chat.loading = true
+    chat.queueWhileRead = undefined
     try {
-      const [tail, queue] = await Promise.all([
+      const [tail, asked] = await Promise.all([
         request('thread.history', { threadId, afterSeq: cursor }),
-        request('thread.queue', { threadId }).catch(() => undefined),
+        request('thread.queue', { threadId }).then(heardQueue, () => undefined),
       ])
+      const queue = newestQueue(chat, asked)
       chat.loading = false
       // The server found the conversation changed under it: what's here is no longer it.
       if (tail.reset) return load(chat)

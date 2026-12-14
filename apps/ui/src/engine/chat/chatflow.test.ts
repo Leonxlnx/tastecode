@@ -341,6 +341,60 @@ describe('waiting messages', () => {
     expect(asked('thread.steerQueuedTurn')).toHaveLength(1)
   })
 
+  it('a picture’s saved path listed while the chat is read again still reaches its row', async () => {
+    // The order qa10a saw: the read asks for the list before the message is queued, the
+    // server lists it (with its picture's path) while the read runs, then the read ends.
+    let gate: (() => void) | undefined
+    let reads = 0
+    const { service, transport, items, asked } = engine({
+      'thread.history': async () => {
+        reads++
+        if (reads > 1) await new Promise<void>((resolve) => (gate = resolve))
+        return {
+          events: reads > 1 ? [] : [{ seq: 1, event: started('t1') }],
+          running: true,
+          page: { olderCursor: null, snapshotSeq: 1 },
+        }
+      },
+      'attachments.saveImage': () => ({ path: 'E:/data/att/paste.png' }),
+      'thread.sendTurn': (params: { clientSubmissionId: string; text: string }) => ({
+        queued: true,
+        queuedTurn: {
+          ...queued(params.clientSubmissionId, params.text),
+          attachments: ['E:/data/att/paste.png'],
+        },
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    // The agent's own app wrote to the chat: it's read again, and its list asked now.
+    transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'look' }, { image: { name: 'paste.png', mime: 'image/png', data: 'AAAA' } }],
+      setup,
+    })
+    await wait()
+    const [sent] = asked('thread.sendTurn') as { clientSubmissionId: string }[]
+    const id = sent!.clientSubmissionId
+    transport.emit('thread.queue', {
+      threadId: 'th-1',
+      items: [{ ...queued(id, 'look'), attachments: ['E:/data/att/paste.png'] }],
+      canSteer: false,
+    })
+    await wait()
+    gate?.()
+    await wait(FLUSH_MS)
+    const row = items().find((item) => item.id === id)
+    expect(row).toMatchObject({ kind: 'user', queued: true })
+    expect(row?.kind === 'user' && row.parts).toContainEqual(
+      expect.objectContaining({ image: 'paste.png', path: 'E:/data/att/paste.png' }),
+    )
+  })
+
   it('one that waited is drawn where the server says it, after what the agent did meanwhile', () => {
     const mirror = new ChatMirror({ cwd: 'E:/work/app', setup, now: () => 3000 })
     mirror.apply(started('t1'), 1)
