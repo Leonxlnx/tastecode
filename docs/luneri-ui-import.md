@@ -702,6 +702,24 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   (`engine/agents/words.ts`, ours). Why: with no agent installed, Enter on New chat did nothing
   and said nothing.
 
+### `apps/ui/src`: the chat box's foot at a narrow width (2026-12-14)
+
+- `styles/desktop.css` (QA round 10, qa10a bug 2): the tray's groups and chips shrink (the
+  folder chip first, by a large weight), each chip down to its icon (`min-width: 33px`), their
+  words cut with an ellipsis and laid out as a block at rest; `.yl-chat__model` gets a
+  `max-width` that keeps it out of send's column, and the model's name gives way inside it.
+  Why: at a 900-905 px window the folder name ran into Local and the effort chip into Send.
+- `Composer.tsx` (same): the project chip's `title` is the chat's folder or the project's name
+  (was the chat's folder only); the branch and place chips get a `title` with their word.
+
+### `apps/ui/src`: two unnamed accounts on one plan (2026-12-14)
+
+- `agents.ts` (QA round 10, qa10b bug 2): `nameOf` numbers the second and later accounts of
+  one agent that would read alike without a label or an address ("Max", "Max 2"), in the
+  order of the agent's accounts. Why: two such accounts both read "Max".
+- `Settings.tsx` (same): the rename field's placeholder asks `nameOf` (label left out) instead
+  of its own `email ?? plan ?? agent name`, so one place decides the name.
+
 ### `apps/ui/src`: a new project made without git says so (2026-12-14)
 
 - `packages/host-contracts/src/index.ts`: `project.made` gets `note?: string`.

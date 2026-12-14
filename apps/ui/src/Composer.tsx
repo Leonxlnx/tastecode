@@ -1057,7 +1057,7 @@ export function Composer({
             aria-haspopup="dialog"
             aria-expanded={tray?.which === 'project' || undefined}
             disabled={!!chat}
-            title={chat?.cwd || undefined}
+            title={chat?.cwd || place}
             onClick={openTray('project')}
           >
             <span
@@ -1075,6 +1075,7 @@ export function Composer({
               type="button"
               className="yl-chat__chip"
               aria-label={`Branch: ${chat?.branch ?? branch}`}
+              title={chat?.branch ?? held?.branch ?? branch}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'branch' || undefined}
               disabled={!!chat}
@@ -1096,6 +1097,7 @@ export function Composer({
               type="button"
               className="yl-chat__chip yl-chat__chip--account"
               aria-label={`Account: ${onAccount ? accountName(onAccount.id) : 'in use'}`}
+              title={account ? accountName(account) : 'Account in use'}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'account' || undefined}
               onClick={openTray('account')}
@@ -1115,6 +1117,7 @@ export function Composer({
             type="button"
             className="yl-chat__chip"
             aria-label={`Runs: ${space.label}`}
+            title={space.label}
             aria-haspopup="dialog"
             aria-expanded={tray?.which === 'workspace' || undefined}
             disabled={!!chat}

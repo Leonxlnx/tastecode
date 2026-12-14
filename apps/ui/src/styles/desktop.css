@@ -1545,6 +1545,42 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   margin-left: auto;
 }
 
+/* However narrow the box, the model and its effort stay out of send's column: the model's
+   name gives way (cut with an ellipsis; its button's label and its menu name it whole). */
+.yl-chat__model {
+  min-width: 0;
+  max-width: calc(100% - var(--yl-send) - var(--yl-send-gap) + 2px);
+}
+
+.yl-chat__model > * {
+  flex: none;
+}
+
+.yl-chat__model > .yl-chat__part--model {
+  flex: 0 1 auto;
+  min-width: 31px;
+}
+
+.yl-chat__part--model > .nd-swap {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* At rest the name reads from its start and is cut at its end, whichever side its last change
+   grew from (SwapText keeps `data-anchor='end'`, which lines a word up on the right). */
+.yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]) {
+  display: block;
+}
+
+.yl-chat__part--model > .nd-swap:not([data-easing]) > .nd-swap__word {
+  display: inline;
+}
+
+.yl-chat__part--model > :not(.nd-swap) {
+  flex: none;
+}
+
 .yl-chat__part,
 .yl-chat__model .nd-effort-trigger {
   display: inline-flex;
@@ -1851,6 +1887,69 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   padding: 0 9px 0 8px;
   color: var(--nd-text-2);
   font: 450 13px / 1 var(--font-ui);
+}
+
+/* In a narrow box the tray's chips never run into each other or out of the box: the folder's
+   name gives way first (cut with an ellipsis, whole in its tooltip), then the branch's, then
+   the account's and the place's words; every chip keeps its icon. As wide as they fit,
+   nothing changes. The folder's weight is large so the others give up not even a fraction of
+   a pixel while it still can: any fraction would already show their ellipsis. */
+.yl-chat__tray > .yl-chat__group {
+  flex: 0 100000 auto;
+  min-width: 33px;
+}
+
+.yl-chat__tray > .yl-chat__group + .yl-chat__group {
+  flex-shrink: 1;
+}
+
+/* Two chips in a group: each keeps its icon (33 + 2 + 33). */
+.yl-chat__tray > .yl-chat__group:has(> .yl-chat__fold[data-shown]),
+.yl-chat__tray > .yl-chat__group:has(> .yl-chat__chip + .yl-chat__chip) {
+  min-width: 68px;
+}
+
+/* A chip goes no narrower than its icon and padding (8 + 16 + 9). Its word is readable or
+   absent, never a letter or two and an ellipsis: the chip wraps, and a word with less room than
+   about four letters and the ellipsis (3.8em; a shorter word needs its own width) moves to a
+   second line, which the chip's height cuts off. The word stays in its tooltip and label. */
+.yl-chat__tray .yl-chat__chip {
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 20px;
+  min-width: 33px;
+  padding-block: 6px;
+  overflow: hidden;
+}
+
+.yl-chat__tray .yl-chat__fold[data-shown] {
+  flex-shrink: 1;
+  min-width: 33px;
+}
+
+.yl-chat__tray > .yl-chat__group:first-child > .yl-chat__chip {
+  flex-shrink: 100000;
+}
+
+.yl-chat__tray .yl-chat__chip > .nd-swap {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yl-chat__tray .yl-chat__group .yl-chat__chip > .nd-swap:not([data-easing]) {
+  display: block;
+  flex: 1 1 3.8em;
+  max-width: max-content;
+}
+
+.yl-chat__tray .yl-chat__chip > .nd-swap:not([data-easing]) > .nd-swap__word {
+  display: inline;
+}
+
+.yl-chat__tray .yl-chat__chip > :not(.nd-swap) {
+  flex: none;
 }
 
 .yl-chat__chip:hover {
