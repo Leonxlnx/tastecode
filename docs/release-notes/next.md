@@ -3,7 +3,8 @@
 Draft for Leon. Written 2026-12-10 from `dev` at `1036fae8d`, brought up to date on 2026-12-12
 (`05ef2bb2f`, `7dde4e57a`, `49cf5ba88`) and on 2026-12-14 for version 0.6.0 from `dev` at
 `24e34cc0a`, then checked line by line against `dev` at `7fdef8d92` (the 42 pull requests of
-the night to December 14 included). Every word users see is Leon's to change. The release is cut from `dev` with the
+the night to December 14 included) and brought to `dev` at `21e211536` with QA round 10's
+findings. Every word users see is Leon's to change. The release is cut from `dev` with the
 new interface (`apps/ui`); the latest public release before it is v0.5.1. Until 0.5.1 the
 notes were written straight into the GitHub release body (`gh release view v0.5.1`); this file
 keeps their form (New, Fixes, Update, Downloads, Verification), so everything above the line
@@ -34,7 +35,9 @@ keeps their form (New, Fixes, Update, Downloads, Verification), so everything ab
   chat, also after a restart. A chat can be copied as Markdown from its menu in the sidebar.
   Web links in replies open in the app's Browser, and file names open in Files at their line.
   Agents can draw charts, steps and comparisons in the chat. Answers stream in at an even
-  pace. A turn cut off by closing Syntax can be continued with one click.
+  pace. A turn cut off by closing Syntax can be continued with one click. New chat says when
+  no agent is set up yet, and a chat of an agent this version doesn't offer stays readable and
+  says so.
 - **Plan mode.** Ask the agent to plan first: it changes no files, and the plan comes back as
   a card with Build it and Revise.
 - **Chat box.** Type `$` for skills and `@` for MCP servers. Creatify and voice dictation are
@@ -92,6 +95,8 @@ keeps their form (New, Fixes, Update, Downloads, Verification), so everything ab
   restart its chat reads Stopped in the sidebar, not failed or new.
 - A chat whose project folder was moved or deleted says so and names the folder, instead of
   sending you to check the agent's installation.
+- When another program holds the port Syntax's server needs, the window says so, with Retry,
+  instead of trying to connect for ever. A message typed meanwhile stays in the chat box.
 - Codex says why it refused to start instead of only an exit code.
 - When Claude's service refuses a Claude Code request (for example a rate limit or an
   overload), the chat shows it once, as an error in a sentence, instead of as Claude's answer.
@@ -129,11 +134,17 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
 
 ## Known problems
 
+- Rarely, a message typed right after a Stop stays waiting until you press Send now on it.
+- In a narrow window with the right panel open, the folder and "Local" labels under the chat
+  box can overlap.
+- `$` in a chat of a custom agent doesn't list the skills that come with Syntax.
+- Two accounts on the same plan with no name and no e-mail look alike. Rename one of them in
+  Settings › Agents to tell them apart.
+- Clearing the Browser's address and pressing Enter leaves the field empty.
 - Rarely, a program an agent started keeps running after Syntax quits.
 - Turning computer use on reaches chats started after that, not a chat whose agent is already
   running.
-- Grok can't ask before it acts. With Ask first chosen, the chat box says that Grok runs
-  without asking.
+- Grok can't ask first. With Ask first chosen, the chat box says so: Grok runs without asking.
 - Uninstalling Syntax keeps your chats, projects and settings on the computer.
 - Computer use is for Windows only. There is no Linux build.
 
@@ -213,7 +224,21 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   `approvals: false`; the note from #2940), uninstall keeping data
   (`apps/desktop/package.json:161` `deleteAppDataOnUninstall: false`; w10-gaps LATER). Kept:
   the program left running after quit (w9-inventory S01-01, no change in `packages/proc`),
-  Windows only / no Linux build. QA round 10's findings are not in yet.
+  Windows only / no Linux build.
+- QA round 10 (release-edition build of `dev` at `7fdef8d92`, packaged Windows copies, fake
+  agents; reports\w10-qa10a.md, w10-qa10b.md, w10-qa10c.md) confirmed every line added on
+  2026-12-14 except two it could not or not always see: account names in limit notes (not
+  checkable with the fake agent; the notes do not claim it separately) and Edit on a waiting
+  message with a pasted picture (missing once in four tries; the general sentence stays).
+  Known problems added from round 10, not fixed tonight: the held message after a Stop
+  (qa10a BUG 1, 1 of 3, not reproduced in 10 more rounds; log lines #2955), the foot labels
+  at 905 px with a panel (qa10a BUG 2), `$` in a custom agent's chat (qa10b BUG 4), two
+  unnamed accounts on one plan (qa10b BUG 2), the empty Browser address (qa10b BUG 1, as
+  round 9). Not listed, for Leon's list: File › Switch Project opens the chat search (qa10c
+  BUG 6; the window menu shows on macOS only), an agent that cannot start reads "process
+  exited with code 1" (qa10c BUG 2). Added from what landed after round 10's build: the port
+  line (#2953), the no-agent and not-in-build notes (#2949, #2950, in #2954). Focus returning
+  to the chat box (#2947) got no line.
 
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
@@ -325,6 +350,9 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | Not there yet / not taken over                                          | `apps/ui/src/features/backdrop/Appearance.tsx` (Appearance = background only); qa.md bug 3 |
 | One-time card after the update                                          | #2926                                                                                      |
 | Known problems (2026-12-14, second pass)                                | w9-inventory S01-01, S06-03; #2940; `apps/desktop/package.json:161`                        |
+| Known problems from QA round 10                                         | w10-qa10a.md BUG 1, 2; w10-qa10b.md BUG 1, 2, 4                                            |
+| Port in use, with Retry                                                 | #2953                                                                                      |
+| No agent set up; agent not in this build                                | #2949, #2950 (in #2954)                                                                    |
 
 ## Wording choices left to you
 
