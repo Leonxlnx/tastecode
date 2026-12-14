@@ -153,9 +153,13 @@ export function BrowserPane({ active, close }: PaneProps) {
     // Enter on the page's own address (not typed over, or typed in any spelling of it) loads it again in
     // the page's session: an agent's address never loads with the user's sign-ins just because
     // he pressed Enter on it. Only an address he typed goes to his session.
-    if (url && (!typed.current || sameAddress(address, url))) go(url, session)
-    else go(target)
+    const again = !!url && (!typed.current || sameAddress(address, url))
+    // Leaving the field puts the page's address back, the one this render knows: it goes first,
+    // so the address just opened is what the field keeps, also while a new view hasn't navigated
+    // (or never does, when its load fails).
     field.current?.blur()
+    if (again) go(url, session)
+    else go(target)
   }
 
   const closePage = () => {
