@@ -101,7 +101,6 @@ describe('the new-look card', () => {
     ).toEqual([
       'Your chats, projects and accounts are all here.',
       'It is light only for now. Dark mode comes back in a later update.',
-      'Font, colours and shortcuts start fresh.',
     ])
   })
 

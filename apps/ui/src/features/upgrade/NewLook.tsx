@@ -77,7 +77,6 @@ export function NewLook() {
           <div className="yl-agents__line">
             It is light only for now. Dark mode comes back in a later update.
           </div>
-          <div className="yl-agents__line">Font, colours and shortcuts start fresh.</div>
           <div className="yl-newlook__acts">
             <button className="yl-agents__go" onClick={() => openLink(WHATS_NEW)}>
               What’s new
