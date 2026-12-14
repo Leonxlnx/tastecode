@@ -952,7 +952,7 @@ export function Composer({
             <button
               ref={permissionButton}
               type="button"
-              className="yl-chat__btn"
+              className="yl-chat__btn yl-chat__btn--mode"
               aria-label={`Permissions: ${chip.label}`}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'permission' || undefined}

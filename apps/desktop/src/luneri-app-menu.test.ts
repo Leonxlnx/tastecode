@@ -47,19 +47,14 @@ describe('application menu in the luneri interface', () => {
 
   it('leaves out the hidden items, the menu they empty and the separators they strand', () => {
     const { items } = template(false, hidden)
-    for (const label of [
-      'Delete Current Chat…',
-      'Open Restore Points…',
-      'Toggle Fast Mode',
-      'Toggle Creatify',
-      'Toggle Isolated Checkout',
-    ])
+    for (const label of ['Open Restore Points…', 'Toggle Isolated Checkout'])
       expect(labels(items)).not.toContain(label)
     expect(items.map((item) => item.label ?? item.role)).toEqual([
       'File',
       'Edit',
       'View',
       'Chat',
+      'Workspace',
       'Window',
       'help',
     ])
@@ -81,6 +76,13 @@ describe('application menu in the luneri interface', () => {
       'Next Chat',
       'separator',
       'Pin or Unpin Chat',
+      'Archive Chat',
+    ])
+    const workspace = (items.find((menu) => menu.label === 'Workspace')?.submenu ??
+      []) as MenuItemConstructorOptions[]
+    expect(workspace.map((item) => item.label ?? item.type)).toEqual([
+      'Toggle Fast Mode',
+      'Toggle Creatify',
     ])
   })
 
