@@ -135,6 +135,16 @@ function putInBox(box: HTMLElement, words: string) {
   document.execCommand('insertText', false, typed ? `${words}\n\n` : words)
 }
 
+/** Takes a waiting message back from the server's queue; whether it was. Not taken back (it
+    went to the agent meanwhile): the chat says so. */
+export async function unqueue(chat: string, item: string): Promise<boolean> {
+  const { ok } = await request(
+    (id) => ({ type: 'chat.unqueue', id, chat, item }),
+    'chat.unqueued',
+  )
+  return ok
+}
+
 /**
  * A waiting message's controls (they stand where a sent one's Copy, Edit and Fork do).
  * `place`: where it is in the order (-1: not listed yet); `count`: how many wait.
@@ -159,10 +169,7 @@ export function QueuedActs({
   const takeBack = async (then?: () => void) => {
     if (busy) return
     setBusy(true)
-    const { ok } = await request(
-      (id) => ({ type: 'chat.unqueue', id, chat, item: item.id }),
-      'chat.unqueued',
-    )
+    const ok = await unqueue(chat, item.id)
     setBusy(false)
     // Not taken back (it went to the agent meanwhile): the chat says so, and no copy is made.
     if (ok) then?.()
