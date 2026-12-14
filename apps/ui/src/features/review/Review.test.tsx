@@ -70,6 +70,7 @@ vi.mock('../../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../../Tip', () => ({ Tip: () => null }))
 
 const { ChangesPane } = await import('../../panel/Changes')
+const { REVIEW_WORDS } = await import('./Review')
 
 let root: Root
 let place: HTMLDivElement
@@ -279,7 +280,7 @@ describe('comments on lines in Changes', () => {
     await type(field(), 'Keep or not')
     await press(field(), 'Enter')
     await click(button('Discard'))
-    expect($('.f-review-bar')?.textContent).toContain('Discard this comment?')
+    expect($('.f-review-bar')?.textContent).toContain('Discard 1 comment?')
     await click(button('Cancel'))
     expect($('.f-review-card')).not.toBeNull()
     await click(button('Discard'))
@@ -287,6 +288,12 @@ describe('comments on lines in Changes', () => {
     expect($('.f-review-card')).toBeNull()
     expect($('.f-review-bar')).toBeNull()
     expect(sent).toHaveLength(0)
+  })
+
+  // S04-08: "Discard these N comments?" was cut off at a 320 px panel.
+  it('Discard asks in few words', () => {
+    expect(REVIEW_WORDS.ask(1)).toBe('Discard 1 comment?')
+    expect(REVIEW_WORDS.ask(12)).toBe('Discard 12 comments?')
   })
 
   it('a review stays with its chat: away to another and back, the comments are there', async () => {
