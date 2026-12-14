@@ -339,6 +339,8 @@ const SEARCH_SNAPSHOT_TTL_MS = 5 * 60 * 1_000
 // result arrays for the full five-minute cursor lifetime.
 const MAX_SEARCH_SNAPSHOTS = 8
 const MAX_SEARCH_PAGE_SIZE = 100
+/** The most ranked rows one read takes while it skips rows search no longer shows. */
+const MAX_SEARCH_SKIP_PAGE_SIZE = 2_000
 const SEARCH_TOKEN = /[\p{L}\p{N}][\p{L}\p{N}\p{M}_]*/gu
 const ASCII_SEARCH_TOKEN = /^\p{ASCII}+$/u
 const ASCII_SEARCH_TEXT = /^\p{ASCII}*$/u
@@ -1463,6 +1465,15 @@ export class Store {
        JOIN session_search ON session_search.rowid = CAST(page.value AS INTEGER)
        JOIN threads ON threads.id = session_search.thread_id
        JOIN projects ON projects.path = threads.project_path
+       LEFT JOIN events ON events.seq = session_search.event_seq
+       -- Stores written before tool and error text left the index still hold it.
+       WHERE COALESCE(
+               json_extract(
+                 CASE WHEN json_valid(events.payload) THEN events.payload END,
+                 '$.item.type'
+               ),
+               ''
+             ) NOT IN ('tool_call', 'error')
        ORDER BY CAST(page.key AS INTEGER)
        `,
     )
@@ -4702,18 +4713,23 @@ export class Store {
 
     let position = cursor?.position ?? 0
     const rows: SearchResultRow[] = []
+    let pageSize = limit + 1
     // A retained ranking may outlive a project, thread, or indexed event.
     // Advance through its positions until there is a full visible page plus lookahead.
     while (rows.length <= limit && position < snapshot.rowIds.length) {
-      const pageRowIds = searchRowIdPage(snapshot.rowIds, position, position + limit + 1)
-      rows.push(
-        ...sqliteRows<SearchResultRow>(
-          this.#readSearchResults,
-          position,
-          JSON.stringify(pageRowIds),
-        ).filter((row) => toProviderId(row.provider) !== undefined),
-      )
+      const pageRowIds = searchRowIdPage(snapshot.rowIds, position, position + pageSize)
+      const visible = sqliteRows<SearchResultRow>(
+        this.#readSearchResults,
+        position,
+        JSON.stringify(pageRowIds),
+      ).filter((row) => toProviderId(row.provider) !== undefined)
+      rows.push(...visible)
       position += pageRowIds.length
+      // An older store's tool output can fill long runs of the ranking; reading
+      // those page by page took hundreds of queries before the first message.
+      if (visible.length < pageRowIds.length) {
+        pageSize = Math.min(pageSize * 4, MAX_SEARCH_SKIP_PAGE_SIZE)
+      }
     }
 
     const page = rows.slice(0, limit)
@@ -5731,6 +5747,11 @@ export class Store {
   }
 }
 
+/**
+ * What search finds of an event: messages and commands. Tool calls and errors
+ * stay out: their text is raw JSON or an engine's error, listed as if it were a
+ * message, and opening such a hit found nothing the chat draws.
+ */
 function searchableEntry(event: DomainEvent): SearchableEntry | undefined {
   if (event.type !== 'item.completed') return undefined
   const { item } = event
@@ -5739,9 +5760,7 @@ function searchableEntry(event: DomainEvent): SearchableEntry | undefined {
       ? item.text
       : item.type === 'command'
         ? [item.command, item.text].filter(Boolean).join('\n')
-        : item.type === 'tool_call' || item.type === 'error'
-          ? item.text
-          : undefined
+        : undefined
   if (!text?.trim()) return undefined
   return {
     turnId: item.turnId,

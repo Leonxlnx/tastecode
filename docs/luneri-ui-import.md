@@ -537,6 +537,16 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
+### `apps/ui/src`: Settings without Claude Code's own lists (2026-12-14)
+
+- `Settings.tsx` (S07-03): `Connections` and `Skills` render only `McpServers` and `SkillList`
+  (ours); his host-backed "MCP servers" and "Skills and commands" groups above them (with
+  `ServerRow`, `SkillRow`, `MenuChip`, `NewCard`, `Note`, `SCOPE_NAME`, `serverState`) are
+  removed. Why: the host answered them by starting the `claude` on PATH on its default
+  configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
+  read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
+  the chats may not load. The per-agent lists cover each agent and account.
+
 ### `apps/ui/src`: a 100 % zoom is kept (2026-12-14)
 
 - `zoom.ts` (S07-10): `zoomTo` keeps every level in `yolren.zoom`, 1 included (it removed
