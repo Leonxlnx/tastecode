@@ -1,0 +1,1047 @@
+{
+ "900": {
+  "inner": 900,
+  "rows": [
+   {
+    "label": "Pattern",
+    "card": {
+     "l": 506,
+     "r": 850,
+     "t": 706,
+     "b": 847
+    },
+    "label_": {
+     "l": 524,
+     "r": 594,
+     "t": 723,
+     "b": 741
+    },
+    "control": {
+     "l": 610,
+     "r": 834,
+     "t": 716,
+     "b": 748
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Style",
+    "card": {
+     "l": 506,
+     "r": 850,
+     "t": 706,
+     "b": 847
+    },
+    "label_": {
+     "l": 524,
+     "r": 594,
+     "t": 767,
+     "b": 785
+    },
+    "control": {
+     "l": 610,
+     "r": 834,
+     "t": 760,
+     "b": 792
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Colour",
+    "card": {
+     "l": 506,
+     "r": 850,
+     "t": 706,
+     "b": 847
+    },
+    "label_": {
+     "l": 524,
+     "r": 524,
+     "t": 811,
+     "b": 829
+    },
+    "control": {
+     "l": 540,
+     "r": 932,
+     "t": 804,
+     "b": 836
+    },
+    "outRight": 82,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": false
+   },
+   {
+    "label": "Amount",
+    "card": {
+     "l": 506,
+     "r": 850,
+     "t": 905,
+     "b": 1189
+    },
+    "label_": {
+     "l": 524,
+     "r": 736,
+     "t": 922,
+     "b": 940
+    },
+    "control": {
+     "l": 752,
+     "r": 834,
+     "t": 920,
+     "b": 942
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Reach",
+    "card": {
+     "l": 506,
+     "r": 850,
+     "t": 905,
+     "b": 1189
+    },
+    "label_": {
+     "l": 524,
+     "r": 736,
+     "t": 966,
+     "b": 984
+    },
+    "control": {
+     "l": 752,
+     "r": 834,
+     "t": 964,
+     "b": 986
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Detail",
+    "card": {
+     "l": 506,
+     "r": 850,
+     "t": 905,
+     "b": 1189
+    },
+    "label_": {
+     "l": 524,
+     "r": 736,
+     "t": 1010,
+     "b": 1028
+    },
+    "control": {
+     "l": 752,
+     "r": 834,
+     "t": 1008,
+     "b": 1030
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Speed",
+    "card": {
+     "l": 506,
+     "r": 850,
+     "t": 905,
+     "b": 1189
+    },
+    "label_": {
+     "l": 524,
+     "r": 736,
+     "t": 1054,
+     "b": 1072
+    },
+    "control": {
+     "l": 752,
+     "r": 834,
+     "t": 1052,
+     "b": 1074
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Angle",
+    "card": {
+     "l": 506,
+     "r": 850,
+     "t": 905,
+     "b": 1189
+    },
+    "label_": {
+     "l": 524,
+     "r": 736,
+     "t": 1098,
+     "b": 1116
+    },
+    "control": {
+     "l": 752,
+     "r": 834,
+     "t": 1096,
+     "b": 1118
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   }
+  ],
+  "previewInCard": true,
+  "presetsInCard": true,
+  "presetNamesWhole": true,
+  "docOverflowX": false
+ },
+ "950": {
+  "inner": 950,
+  "rows": [
+   {
+    "label": "Pattern",
+    "card": {
+     "l": 506,
+     "r": 900,
+     "t": 722,
+     "b": 863
+    },
+    "label_": {
+     "l": 524,
+     "r": 644,
+     "t": 739,
+     "b": 757
+    },
+    "control": {
+     "l": 660,
+     "r": 884,
+     "t": 732,
+     "b": 764
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Style",
+    "card": {
+     "l": 506,
+     "r": 900,
+     "t": 722,
+     "b": 863
+    },
+    "label_": {
+     "l": 524,
+     "r": 644,
+     "t": 783,
+     "b": 801
+    },
+    "control": {
+     "l": 660,
+     "r": 884,
+     "t": 776,
+     "b": 808
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Colour",
+    "card": {
+     "l": 506,
+     "r": 900,
+     "t": 722,
+     "b": 863
+    },
+    "label_": {
+     "l": 524,
+     "r": 524,
+     "t": 827,
+     "b": 845
+    },
+    "control": {
+     "l": 540,
+     "r": 932,
+     "t": 820,
+     "b": 852
+    },
+    "outRight": 32,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": false
+   },
+   {
+    "label": "Amount",
+    "card": {
+     "l": 506,
+     "r": 900,
+     "t": 921,
+     "b": 1205
+    },
+    "label_": {
+     "l": 524,
+     "r": 786,
+     "t": 938,
+     "b": 956
+    },
+    "control": {
+     "l": 802,
+     "r": 884,
+     "t": 936,
+     "b": 958
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Reach",
+    "card": {
+     "l": 506,
+     "r": 900,
+     "t": 921,
+     "b": 1205
+    },
+    "label_": {
+     "l": 524,
+     "r": 786,
+     "t": 982,
+     "b": 1000
+    },
+    "control": {
+     "l": 802,
+     "r": 884,
+     "t": 980,
+     "b": 1002
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Detail",
+    "card": {
+     "l": 506,
+     "r": 900,
+     "t": 921,
+     "b": 1205
+    },
+    "label_": {
+     "l": 524,
+     "r": 786,
+     "t": 1026,
+     "b": 1044
+    },
+    "control": {
+     "l": 802,
+     "r": 884,
+     "t": 1024,
+     "b": 1046
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Speed",
+    "card": {
+     "l": 506,
+     "r": 900,
+     "t": 921,
+     "b": 1205
+    },
+    "label_": {
+     "l": 524,
+     "r": 786,
+     "t": 1070,
+     "b": 1088
+    },
+    "control": {
+     "l": 802,
+     "r": 884,
+     "t": 1068,
+     "b": 1090
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Angle",
+    "card": {
+     "l": 506,
+     "r": 900,
+     "t": 921,
+     "b": 1205
+    },
+    "label_": {
+     "l": 524,
+     "r": 786,
+     "t": 1114,
+     "b": 1132
+    },
+    "control": {
+     "l": 802,
+     "r": 884,
+     "t": 1112,
+     "b": 1134
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   }
+  ],
+  "previewInCard": true,
+  "presetsInCard": true,
+  "presetNamesWhole": true,
+  "docOverflowX": false
+ },
+ "1003": {
+  "inner": 1003,
+  "rows": [
+   {
+    "label": "Pattern",
+    "card": {
+     "l": 506,
+     "r": 953,
+     "t": 722,
+     "b": 863
+    },
+    "label_": {
+     "l": 524,
+     "r": 697,
+     "t": 739,
+     "b": 757
+    },
+    "control": {
+     "l": 713,
+     "r": 937,
+     "t": 732,
+     "b": 764
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Style",
+    "card": {
+     "l": 506,
+     "r": 953,
+     "t": 722,
+     "b": 863
+    },
+    "label_": {
+     "l": 524,
+     "r": 697,
+     "t": 783,
+     "b": 801
+    },
+    "control": {
+     "l": 713,
+     "r": 937,
+     "t": 776,
+     "b": 808
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Colour",
+    "card": {
+     "l": 506,
+     "r": 953,
+     "t": 722,
+     "b": 863
+    },
+    "label_": {
+     "l": 524,
+     "r": 529,
+     "t": 827,
+     "b": 845
+    },
+    "control": {
+     "l": 545,
+     "r": 937,
+     "t": 820,
+     "b": 852
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Amount",
+    "card": {
+     "l": 506,
+     "r": 953,
+     "t": 921,
+     "b": 1205
+    },
+    "label_": {
+     "l": 524,
+     "r": 839,
+     "t": 938,
+     "b": 956
+    },
+    "control": {
+     "l": 855,
+     "r": 937,
+     "t": 936,
+     "b": 958
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Reach",
+    "card": {
+     "l": 506,
+     "r": 953,
+     "t": 921,
+     "b": 1205
+    },
+    "label_": {
+     "l": 524,
+     "r": 839,
+     "t": 982,
+     "b": 1000
+    },
+    "control": {
+     "l": 855,
+     "r": 937,
+     "t": 980,
+     "b": 1002
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Detail",
+    "card": {
+     "l": 506,
+     "r": 953,
+     "t": 921,
+     "b": 1205
+    },
+    "label_": {
+     "l": 524,
+     "r": 839,
+     "t": 1026,
+     "b": 1044
+    },
+    "control": {
+     "l": 855,
+     "r": 937,
+     "t": 1024,
+     "b": 1046
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Speed",
+    "card": {
+     "l": 506,
+     "r": 953,
+     "t": 921,
+     "b": 1205
+    },
+    "label_": {
+     "l": 524,
+     "r": 839,
+     "t": 1070,
+     "b": 1088
+    },
+    "control": {
+     "l": 855,
+     "r": 937,
+     "t": 1068,
+     "b": 1090
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Angle",
+    "card": {
+     "l": 506,
+     "r": 953,
+     "t": 921,
+     "b": 1205
+    },
+    "label_": {
+     "l": 524,
+     "r": 839,
+     "t": 1114,
+     "b": 1132
+    },
+    "control": {
+     "l": 855,
+     "r": 937,
+     "t": 1112,
+     "b": 1134
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   }
+  ],
+  "previewInCard": true,
+  "presetsInCard": true,
+  "presetNamesWhole": true,
+  "docOverflowX": false
+ },
+ "1100": {
+  "inner": 1100,
+  "rows": [
+   {
+    "label": "Pattern",
+    "card": {
+     "l": 506,
+     "r": 1050,
+     "t": 753,
+     "b": 894
+    },
+    "label_": {
+     "l": 524,
+     "r": 794,
+     "t": 770,
+     "b": 788
+    },
+    "control": {
+     "l": 810,
+     "r": 1034,
+     "t": 763,
+     "b": 795
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Style",
+    "card": {
+     "l": 506,
+     "r": 1050,
+     "t": 753,
+     "b": 894
+    },
+    "label_": {
+     "l": 524,
+     "r": 794,
+     "t": 814,
+     "b": 832
+    },
+    "control": {
+     "l": 810,
+     "r": 1034,
+     "t": 807,
+     "b": 839
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Colour",
+    "card": {
+     "l": 506,
+     "r": 1050,
+     "t": 753,
+     "b": 894
+    },
+    "label_": {
+     "l": 524,
+     "r": 626,
+     "t": 858,
+     "b": 876
+    },
+    "control": {
+     "l": 642,
+     "r": 1034,
+     "t": 851,
+     "b": 883
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Amount",
+    "card": {
+     "l": 506,
+     "r": 1050,
+     "t": 952,
+     "b": 1236
+    },
+    "label_": {
+     "l": 524,
+     "r": 936,
+     "t": 969,
+     "b": 987
+    },
+    "control": {
+     "l": 952,
+     "r": 1034,
+     "t": 967,
+     "b": 989
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Reach",
+    "card": {
+     "l": 506,
+     "r": 1050,
+     "t": 952,
+     "b": 1236
+    },
+    "label_": {
+     "l": 524,
+     "r": 936,
+     "t": 1013,
+     "b": 1031
+    },
+    "control": {
+     "l": 952,
+     "r": 1034,
+     "t": 1011,
+     "b": 1033
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Detail",
+    "card": {
+     "l": 506,
+     "r": 1050,
+     "t": 952,
+     "b": 1236
+    },
+    "label_": {
+     "l": 524,
+     "r": 936,
+     "t": 1057,
+     "b": 1075
+    },
+    "control": {
+     "l": 952,
+     "r": 1034,
+     "t": 1055,
+     "b": 1077
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Speed",
+    "card": {
+     "l": 506,
+     "r": 1050,
+     "t": 952,
+     "b": 1236
+    },
+    "label_": {
+     "l": 524,
+     "r": 936,
+     "t": 1101,
+     "b": 1119
+    },
+    "control": {
+     "l": 952,
+     "r": 1034,
+     "t": 1099,
+     "b": 1121
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Angle",
+    "card": {
+     "l": 506,
+     "r": 1050,
+     "t": 952,
+     "b": 1236
+    },
+    "label_": {
+     "l": 524,
+     "r": 936,
+     "t": 1145,
+     "b": 1163
+    },
+    "control": {
+     "l": 952,
+     "r": 1034,
+     "t": 1143,
+     "b": 1165
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   }
+  ],
+  "previewInCard": true,
+  "presetsInCard": true,
+  "presetNamesWhole": true,
+  "docOverflowX": false
+ },
+ "1283": {
+  "inner": 1283,
+  "rows": [
+   {
+    "label": "Pattern",
+    "card": {
+     "l": 573,
+     "r": 1167,
+     "t": 768,
+     "b": 909
+    },
+    "label_": {
+     "l": 591,
+     "r": 911,
+     "t": 785,
+     "b": 803
+    },
+    "control": {
+     "l": 927,
+     "r": 1151,
+     "t": 778,
+     "b": 810
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Style",
+    "card": {
+     "l": 573,
+     "r": 1167,
+     "t": 768,
+     "b": 909
+    },
+    "label_": {
+     "l": 591,
+     "r": 910,
+     "t": 829,
+     "b": 847
+    },
+    "control": {
+     "l": 926,
+     "r": 1151,
+     "t": 822,
+     "b": 854
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Colour",
+    "card": {
+     "l": 573,
+     "r": 1167,
+     "t": 768,
+     "b": 909
+    },
+    "label_": {
+     "l": 591,
+     "r": 742,
+     "t": 873,
+     "b": 891
+    },
+    "control": {
+     "l": 758,
+     "r": 1151,
+     "t": 866,
+     "b": 898
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Amount",
+    "card": {
+     "l": 573,
+     "r": 1167,
+     "t": 967,
+     "b": 1251
+    },
+    "label_": {
+     "l": 591,
+     "r": 1053,
+     "t": 984,
+     "b": 1002
+    },
+    "control": {
+     "l": 1069,
+     "r": 1151,
+     "t": 982,
+     "b": 1004
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Reach",
+    "card": {
+     "l": 573,
+     "r": 1167,
+     "t": 967,
+     "b": 1251
+    },
+    "label_": {
+     "l": 591,
+     "r": 1053,
+     "t": 1028,
+     "b": 1046
+    },
+    "control": {
+     "l": 1069,
+     "r": 1151,
+     "t": 1026,
+     "b": 1048
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Detail",
+    "card": {
+     "l": 573,
+     "r": 1167,
+     "t": 967,
+     "b": 1251
+    },
+    "label_": {
+     "l": 591,
+     "r": 1053,
+     "t": 1072,
+     "b": 1090
+    },
+    "control": {
+     "l": 1069,
+     "r": 1151,
+     "t": 1070,
+     "b": 1092
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Speed",
+    "card": {
+     "l": 573,
+     "r": 1167,
+     "t": 967,
+     "b": 1251
+    },
+    "label_": {
+     "l": 591,
+     "r": 1053,
+     "t": 1116,
+     "b": 1134
+    },
+    "control": {
+     "l": 1069,
+     "r": 1151,
+     "t": 1114,
+     "b": 1136
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   },
+   {
+    "label": "Angle",
+    "card": {
+     "l": 573,
+     "r": 1167,
+     "t": 967,
+     "b": 1251
+    },
+    "label_": {
+     "l": 591,
+     "r": 1053,
+     "t": 1160,
+     "b": 1178
+    },
+    "control": {
+     "l": 1069,
+     "r": 1151,
+     "t": 1158,
+     "b": 1180
+    },
+    "outRight": 0,
+    "outLeft": 0,
+    "overLabel": false,
+    "ok": true
+   }
+  ],
+  "previewInCard": true,
+  "presetsInCard": true,
+  "presetNamesWhole": true,
+  "docOverflowX": false
+ }
+}
