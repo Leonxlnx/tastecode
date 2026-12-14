@@ -1,22 +1,27 @@
-# Release notes draft: the release after 0.5.1
+# Release notes draft: 0.6.0
 
-Draft for Leon, written 2026-12-10 from `dev` at `1036fae8d` and brought up to date on
-2026-12-12 from `dev` at `05ef2bb2f`, then again that morning from `dev` at `7dde4e57a` and `49cf5ba88`. Every word users see is Leon's to change. The release
-is planned for Tuesday 2026-12-15, cut from `dev` with the new interface (`apps/ui`); the
-latest public release before it is v0.5.1. The repository had no release-notes file: until
-now the notes were written straight into the GitHub release body (see
-`gh release view v0.5.1`). This file follows the form of the 0.5.1 notes (New, Fixes, Update,
-Downloads, Verification) so its first part can be pasted into the release body.
+Draft for Leon. Written 2026-12-10 from `dev` at `1036fae8d`, brought up to date on 2026-12-12
+(`05ef2bb2f`, `7dde4e57a`, `49cf5ba88`) and on 2026-12-14 for version 0.6.0 from `dev` at
+`24e34cc0a`. Every word users see is Leon's to change. The release is cut from `dev` with the
+new interface (`apps/ui`); the latest public release before it is v0.5.1. Until 0.5.1 the
+notes were written straight into the GitHub release body (`gh release view v0.5.1`); this file
+keeps their form (New, Fixes, Update, Downloads, Verification), so everything above the line
+"For Leon" can be pasted into the release body of v0.6.0.
 
-- The version number is not chosen (Leon's call; 0.6.0 is proposed). It is written `<version>`.
-- The product is called Syntax since #2836. The text says "TasteCode" only where it names the 0.5.1 app that updates, the repository or download file names.
-- Only merged pull requests are described. The second part, "For Leon", is not for the release
-  page: it lists what was not seen working in a packaged app, and where each claim comes from.
+- The version is 0.6.0 (PR `chore(release): 0.6.0`, chosen by the coordinator).
+- The product is called Syntax since #2836. The text says "TasteCode" only where it names the
+  0.5.1 app that updates, the old taskbar name, or the download file names.
+- Only merged pull requests are described. Fixes of things that are new in this release are
+  folded into their feature's line, not listed as fixes: 0.5.1 users never met those bugs.
+- The second part, "For Leon", is not for the release page: it lists what was not seen working
+  in a packaged app, and where each line comes from.
 
 ---
 
 ## New
 
+- **Syntax.** TasteCode is now called Syntax. Your chats, projects, accounts and settings stay
+  where they were, and updates keep coming from the same place.
 - **A new interface.** Syntax looks and works differently: a new sidebar, chat, chat box,
   right panel and Settings. Your chats, projects, accounts and limits are the same ones, read
   from the same place on your computer.
@@ -32,7 +37,8 @@ Downloads, Verification) so its first part can be pasted into the release body.
   a card with Build it and Revise.
 - **Chat box.** Type `$` for skills and `@` for MCP servers. Creatify and voice dictation are
   in the chat box. `/status` shows the chat's account, limits and context, and `/goal` keeps
-  a goal in sight. Pick the account a chat runs on right in the chat box.
+  a goal in sight. Pick the account a chat runs on right in the chat box, and the `/` menu
+  lists that account's own commands.
 - **Agents and accounts.** Add, install and update agents from Settings, hide models you don't
   use, and pick the Fast tier where an agent offers it. A failed chat can carry on in another
   agent, or as another signed-in account of the same agent. Helpers (sub-agents) an agent starts
@@ -41,12 +47,12 @@ Downloads, Verification) so its first part can be pasted into the release body.
   agent you set up, by default on its own. When a turn stops at a usage limit, a card says
   which account ran out and when it is back, and Syntax lets you know when an account runs
   out. An agent that has sent nothing for a minute is marked as quiet.
-- **Projects and Git.** Switch a folder's branch from the chat box, start a chat in a private
-  checkout, and commit, push and open a pull request from Changes. Pull requests can be merged
-  and reviewed from Syntax. Changes shows a pull request's checks and review, and Fix CI
-  hands a failed check to the chat's agent. Comment on lines in Changes and send the comments
-  to the chat. Chats can be archived; pins are kept with your chats, and projects have their
-  own menu with Rename.
+- **Projects, Git and pull requests.** Switch a folder's branch from the chat box, start a chat
+  in a private checkout, and commit, push and open a pull request from Changes. Pull requests
+  can be merged and reviewed from Syntax. Changes shows a pull request's checks and review, and
+  Fix CI hands a failed check to the chat's agent. Comment on lines in Changes and send the
+  comments to the chat. Chats can be archived; pins are kept with your chats, and projects have
+  their own menu with Rename.
 - **Settings.** Every agent's MCP servers and skills in one place, with sign in, sign out,
   reconnect and remove per server. A usage page by agent, model and account over a period you
   choose. Feedback from the app. An animated background, off until you turn it on in
@@ -54,34 +60,40 @@ Downloads, Verification) so its first part can be pasted into the release body.
 - **Browser.** The chat's agent can use the Browser in the right panel, and you can stop it
   from the bar above the page. The Browser keeps your sign-ins, runs Chrome extensions, asks
   before a site uses the camera, microphone or notifications, saves downloads, and can find
-  and zoom. Pages the agent opens run in a browser session of their own, without your
-  sign-ins, site data or extensions, and empty at every start. A pop-up a site opens when you
-  click, such as a sign-in window, opens as a small window of its own.
+  and zoom. Clear browsing data also forgets what you allowed sites to do. Pages the agent
+  opens run in a browser session of their own, without your sign-ins, site data or extensions,
+  and empty at every start; pressing Enter on such a page's address keeps it there. A pop-up a
+  site opens when you click, such as a sign-in window, opens as a small window of its own, and
+  a page that asks for a window without a click gets none.
 - **Computer use (Windows).** An agent can look at your screen and click, type and scroll, once
   you turn it on in Settings › Agents; it is off until then. Each chat asks first, and only the
   window on your computer can allow it, not a paired phone. While an agent uses the computer, a
-  small pill at the top of the screen says so, and Ctrl+Alt+Esc or Stop ends it.
+  small pill at the top of the screen says so, and Ctrl+Alt+Esc or Stop ends it. A message that
+  reaches the chat from somewhere else ends the action under way and asks again.
 - **While agents work**, your computer does not go to sleep (the screen still may). This ends
   a minute after the last agent stops.
 - **Faster start.** The chat box is ready sooner when Syntax starts.
 
 ## Fixes
 
-- A turn cut off by quitting Syntax ends as stopped, with its real duration.
+- A turn cut off by quitting Syntax ends as stopped, with its real duration, and its chat is not
+  listed as failed after the restart.
 - Codex says why it refused to start instead of only an exit code.
 - When Claude's service refuses a Claude Code request (for example a rate limit or an
-  overload), the chat shows it as an error instead of as Claude's answer.
+  overload), the chat shows it once, as an error in a sentence, instead of as Claude's answer.
 - Grok keeps its full model list when a check runs while Grok is signed out.
 - Cursor turns no longer show twice, and Cursor's tool calls show in the chat.
 - A Claude Code chat whose background tasks were lost when its process ended tells the agent
   about them with your next message.
-- The window no longer grows a few pixels on every start.
+- The window no longer grows a few pixels on every start, and it shows up even when its page
+  never reports that it is ready.
 - The recovery screen's Reload works.
 - A project in a folder named like a temporary folder is treated as a normal project.
 - The helper script for MCP servers is written again when the system removed it.
-- A chat on a second account lists that account's skills and MCP servers, not the default
-  account's.
+- A chat on a second account lists that account's skills, MCP servers and commands, not the
+  default account's.
 - A server shared through a project's `.mcp.json` is no longer labelled as Claude Code's own.
+- A side chat with no model picked starts on the agents' default.
 
 ## What changes when you update from 0.5.1
 
@@ -95,28 +107,36 @@ of projects in the sidebar, the effort you picked per model and the permission y
 agent, terminal height and panel widths. The names you gave your accounts in 0.5.1 are not
 shown.
 
+On Windows, a taskbar pin made before the update keeps the old name "Taste Code" and still
+starts Syntax. To see the new name, unpin it and pin Syntax again.
+
 ## Known problems
 
+- With the right panel open, the chat box's buttons can overlap, also at the default window
+  size.
 - The note "not signed in" can cover the last line of a chat.
-- With the right panel open and a narrow chat, the chat box's buttons can overlap.
-- A chat you already read can show as new again after a restart.
+- In a narrow window, a long agent status in Settings › Agents can run out of its row.
+- A chat cut off by closing Syntax can show as new after the restart.
+- The Browser does not yet show whether a tab runs in your session or in the agent's.
 - Search (Ctrl+K) can find text inside an agent's tool calls and open a chat where the find
   bar then shows nothing.
 - Rarely, a program an agent started keeps running after Syntax quits.
+- Computer use is for Windows only. There is no Linux build.
 
 ## Update
 
-Existing installations update on their own: TasteCode checks shortly after start and every
+Existing installations update on their own: TasteCode 0.5.1 checks shortly after start and every
 hour, downloads in the background and installs when you quit, unless a chat is still running.
-You can also use **Settings > About > Check for updates** and **Restart to update**.
+You can also use **Settings > About > Check for updates** and **Restart to update**. After the
+update the app opens as Syntax.
 
 ## Downloads
 
-- [Windows x64 installer](https://github.com/Leonxlnx/tastecode/releases/download/v<version>/TasteCode-<version>-win-x64.exe).
+- [Windows x64 installer](https://github.com/Leonxlnx/tastecode/releases/download/v0.6.0/TasteCode-0.6.0-win-x64.exe).
   This build is unsigned, so Windows may show an unknown-publisher warning.
-- [macOS Apple Silicon installer](https://github.com/Leonxlnx/tastecode/releases/download/v<version>/TasteCode-<version>-mac-arm64.dmg),
+- [macOS Apple Silicon installer](https://github.com/Leonxlnx/tastecode/releases/download/v0.6.0/TasteCode-0.6.0-mac-arm64.dmg),
   signed and notarized.
-- [macOS Intel installer](https://github.com/Leonxlnx/tastecode/releases/download/v<version>/TasteCode-<version>-mac-x64.dmg),
+- [macOS Intel installer](https://github.com/Leonxlnx/tastecode/releases/download/v0.6.0/TasteCode-0.6.0-mac-x64.dmg),
   signed and notarized.
 
 ## Verification
@@ -126,9 +146,9 @@ All installers were built from `<full commit SHA>`.
 SHA-256:
 
 ```text
-<sha256>  TasteCode-<version>-win-x64.exe
-<sha256>  TasteCode-<version>-mac-arm64.dmg
-<sha256>  TasteCode-<version>-mac-x64.dmg
+<sha256>  TasteCode-0.6.0-win-x64.exe
+<sha256>  TasteCode-0.6.0-mac-arm64.dmg
+<sha256>  TasteCode-0.6.0-mac-x64.dmg
 ```
 
 ---
@@ -140,8 +160,28 @@ SHA-256:
 QA ran on unpacked Windows builds (`dist:dir`, the dev edition, which offers every provider)
 with copies of real data. Nothing below was seen working in a release-edition installer
 (`dist:release`), nor after a real update of an installed 0.5.1 through its updater. macOS was
-not tested at all. Drop a line from the notes if it is not seen working by Sunday 2026-12-13
-evening.
+not tested at all. Drop a line from the notes if it is not seen working before the release.
+
+- Added on 2026-12-14 from what merged into `dev` in the nights to December 13 and 14 (#2866
+  to #2880, #2882, #2884 to #2889, #2895, #2896, #2899, #2900, #2878): the Browser's
+  permissions forgotten with browsing data (#2869), no window without a click (#2871), Enter
+  on an agent page's address (#2878), computer use ending an action when input comes from
+  elsewhere (#2880), the `/` menu per account (#2875, #2886), the window showing without
+  ready-to-show (#2885), the cut-off chat not listed as failed (#2884), the side chat's model
+  (#2888), the Claude error shown once (#2868), the name Syntax and the taskbar line (#2836,
+  #2872; taskbar from the A8 research, reports\w9-polish.md, not tested on a real pin). QA
+  round 9 ran on `dev` at 07:00 on 2026-12-13 (packaged Windows copy, fake agents); the fixes
+  after it were checked one by one in their PRs, not again together. Fixes for things new in
+  this release (Changes' extra diff line, review paths, comment boxes, the Browser tab after
+  its page closed, pop-up keys, the quit crash with an extension, computer-use control,
+  `/goal`'s full stop, Enter while agents load, the Delete confirm) are not listed: 0.5.1
+  users never had those.
+- Known problems on 2026-12-14: the chip overlap (QA round 9 bug 1; options #2890 to #2892),
+  the note over the last line (#2893, #2894), the agent status in a narrow Settings window
+  (#2898), the cut-off chat shown as new (QA round 9, open), the Browser not showing a tab's
+  session (#2878's own limit). "A chat you already read can show as new" was dropped: #2877
+  fixed it. The Ctrl+K search line is carried over from the 2026-12-10 draft (qa.md bug 33);
+  no PR fixing it was found, but it was not rechecked.
 
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
@@ -232,6 +272,15 @@ evening.
 | Kept on update                                                          | #2726, #2731, #2733, #2745, #2746, #2752, #2719; qa.md bug 3 server-side per-chat settings |
 | Not kept on update                                                      | qa.md bug 3 (rest after #2746), bug 8                                                      |
 | Known problems                                                          | qa.md bugs 5, 22/39, 16, 33; decisions.md section 7 13:39 (quit leftovers)                 |
+| Syntax; taskbar pin                                                     | #2836, #2872; reports\w9-polish.md "A8 finding"                                            |
+| `/` menu per account                                                    | #2875, #2886                                                                               |
+| Clear browsing data forgets permissions; no window without a click      | #2869, #2871                                                                               |
+| Enter on an agent page's address                                        | #2878                                                                                      |
+| Computer use: input from elsewhere ends the action                      | #2880, #2882, #2895, #2896                                                                 |
+| Claude error shown once                                                 | #2868                                                                                      |
+| Window shows without ready-to-show; cut-off chat not failed             | #2885, #2884                                                                               |
+| Side chat's model                                                       | #2888                                                                                      |
+| Known problems (2026-12-14)                                             | QA round 9 (reports\w9-qa9a.md bugs 1, 2; w9-qa9b.md S07); #2890 to #2894, #2898; #2878    |
 
 ## Wording choices left to you
 
@@ -244,3 +293,9 @@ evening.
 - The lines added on 2026-12-12 (listed in the pull requests) are new copy in the draft's
   voice; shorten or drop any of them.
 - Whether the known problems belong on the release page.
+- The release title (the draft uploader sets `Syntax 0.6.0 — packaging proof`; earlier
+  releases were titled by version).
+- Whether the "Syntax" line should say why the name changed, and whether it should mention
+  that the Windows program file is still `Taste Code.exe` (it is, on purpose: see
+  `docs/RELEASING.md`, "The product's name").
+- The taskbar line: keep it under "What changes", move it to Known problems, or drop it.
