@@ -460,6 +460,15 @@ fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is
   came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
   behind the agent at an even pace.
 
+### `apps/ui/src`: the band behind a chat's chat box (2026-12-14, draft)
+
+The band is ours (`features/backdrop/chat.tsx`, its rules in `styles/features/backdrop.css`).
+
+- `chat/ChatView.tsx`: `<ChatBackdrop working={working} />` first in `.yl-thread`, and its import. It
+  renders nothing unless Settings › Appearance › Behind a chat has an amount (0 by default). Why:
+  Sable draws a band of its field behind a session's composer, and the user asked for the
+  background as Sable has it.
+
 ### `apps/ui/src`: a line above the chat box on New chat (2026-12-14)
 
 The line is ours (`features/home/HomeLine.tsx`, `styles/features/home.css`).
