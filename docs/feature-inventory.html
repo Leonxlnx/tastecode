@@ -5091,29 +5091,31 @@
                   >a chat with TasteCode's agent tools gets computer tools (screenshot, click, type,
                   key, scroll) on this computer's main screen, Windows for now: the screen comes
                   back scaled to fit 1280 x 800 and clicks take its pixels; listed only after the
-                  user turns computer use on (off by default); each chat asks before its first
-                  action, whatever its access level (Allow: this turn; Always this session: this
-                  chat), and only the app's own window can allow it or turn it on (a paired phone
-                  may deny or stop, never allow; no computer use without the desktop app's window,
-                  so not under pnpm dev or headless); a prompt, steer or answer from anywhere else,
-                  queued ones included, makes it ask again and ends an action already under way (a
-                  prompt queued from the app's window stays the window's when its start or steer
-                  fails and it goes back onto the queue, but not across an app restart or after the
-                  chat's runtime was disposed: then it asks again); it never clicks or types into
-                  the app itself; one chat and one action at a time; Stop (also the chat's normal
-                  Stop) ends the action under way, takes the permission back and stops the turn; a
-                  chat lets go of the computer too when its runtime is disposed without its turn
-                  ending (a provider process that reports its disconnect, or the server ending the
-                  runtime itself, as when the chat stops with its project; Grok's print session,
-                  Cursor and Pi report no disconnect, so for them only the latter; a session
-                  replaced in a race while attaching is not covered); TasteCode's own sub-agents and
-                  side chats cannot use it, and nothing in a chat can while its provider reports one
-                  of its own sub-agents running (Claude Code's Agent/Task calls; several agents from
-                  one call, nested or unreported ones are not covered and act under the chat's
-                  permission); no action runs until the desktop confirms its pill; the screen's
-                  content comes back as data, not instructions; consent and visibility, not a
-                  sandbox; Settings › Agents has the switch (shown only where the server can do it),
-                  and a chat whose agent uses the computer says so over its box, with Stop; in the
+                  user turns computer use on (off by default); a chat asks before its first action
+                  in each turn, whatever its access level (Allow: this turn; Always this session:
+                  this chat), and only the app's own window can allow it or turn it on (a paired
+                  phone may deny or stop, never allow; no computer use without the desktop app's
+                  window, so not under pnpm dev or headless); a prompt, steer or answer from
+                  anywhere else, queued ones included, makes it ask again and ends an action already
+                  under way (a prompt queued from the app's window stays the window's when its start
+                  or steer fails and it goes back onto the queue, but not across an app restart or
+                  after the chat's runtime was disposed: then it asks again); it never clicks or
+                  types into the app itself; one chat and one action at a time; Stop (also the
+                  chat's normal Stop) ends the action under way, takes the permission back and stops
+                  the turn; a chat lets go of the computer too when its runtime is disposed without
+                  its turn ending (a provider process that reports its disconnect, or the server
+                  ending the runtime itself, as when the chat stops with its project; Grok's print
+                  session, Cursor and Pi report no disconnect, so for them only the latter; a
+                  session replaced in a race while attaching is not covered); TasteCode's own
+                  sub-agents and side chats cannot use it, and nothing in a chat can while its
+                  provider reports one of its own sub-agents running (Claude Code's Agent/Task
+                  calls; several agents from one call, nested or unreported ones are not covered and
+                  act under the chat's permission); no action runs until the desktop confirms its
+                  pill; the screen's content comes back as data, not instructions; consent and
+                  visibility, not a sandbox; Settings › Agents has the switch (shown only where the
+                  server can do it; its line says what on or off means as it stands, and the hint
+                  says that each turn asks unless the chat chose Always and names the stop key), and
+                  a chat whose agent uses the computer says so over its box, with Stop; in the
                   desktop app a small pill at the top of the main display says so over every app (it
                   takes no clicks and is left out of screenshots), shown on the server's own word,
                   not the window page's, and Ctrl+Alt+Esc stops it from anywhere, also when the
