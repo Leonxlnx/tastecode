@@ -11,7 +11,8 @@
  * - Diagnostics, in the desktop app only: whether the shell keeps its local log of the window's
  *   crashes, hangs and errors (off until turned on), and its folder, to find the log and send it
  *   along when something broke. The window has no menu bar on Windows, so this is the way in.
- * - Source: the repository on GitHub, opened in your browser.
+ * - Source: the repository on GitHub, opened in your browser; in the desktop app also the
+ *   folder of the open-source licences that ship with it.
  *
  * The sidebar's update button offers the same (UpdateButton.tsx); both follow signals.ts.
  */
@@ -20,7 +21,7 @@ import type { SourceCheck } from '@yolren/contracts'
 import { openLink } from '../chat/store'
 import { host } from '../host'
 import { UpdateIcon } from '../features/shell/icons'
-import { ExternalIcon, GitHubIcon, InfoIcon, RunningIcon } from '../icons'
+import { ExternalIcon, FileIcon, GitHubIcon, InfoIcon, RunningIcon } from '../icons'
 import { Heading, Toggle } from '../Settings'
 import { inDesktop, shellBridge } from '../shell'
 import { updates, useInstall, useUpdate } from '../signals'
@@ -307,8 +308,37 @@ export function About() {
               </button>
             </div>
           </div>
+          <Licences />
         </div>
       </div>
     </>
+  )
+}
+
+/**
+ * The open-source licences that ship with the desktop app: a row whose button opens their
+ * folder (the shell's `openLicences`). Not in a plain browser, or a shell without it.
+ */
+function Licences() {
+  const shell = shellBridge()
+  if (!inDesktop() || !shell?.openLicences) return null
+  return (
+    <div className="yl-set__account">
+      <div className="yl-set__line">
+        <div className="yl-set__row" data-still="">
+          <span className="yl-set__icon">
+            <FileIcon />
+          </span>
+          <span className="yl-set__name">Open-source licences</span>
+        </div>
+        <button
+          className="yl-set__btn"
+          aria-label="Open the folder of the open-source licences"
+          onClick={() => void shell.openLicences?.().catch(() => {})}
+        >
+          Open folder
+        </button>
+      </div>
+    </div>
   )
 }

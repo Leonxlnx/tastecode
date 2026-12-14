@@ -57,6 +57,7 @@ import {
 } from './app-updater.js'
 import type { UpdateProgressWindowController, UpdateWindowState } from './update-window.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
+import { noticesFile, openNotices } from './licence-notices.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
 import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
 import { clipboardText } from './clipboard-text.js'
@@ -1357,6 +1358,13 @@ ipcMain.handle('harness:setDiagnosticsEnabled', (event, enabled: unknown) => {
 ipcMain.handle('harness:openDiagnostics', async (event) => {
   requireOwnRenderer(event.sender)
   return openDiagnosticsDirectory()
+})
+
+ipcMain.handle('harness:openLicences', async (event) => {
+  requireOwnRenderer(event.sender)
+  return openNotices(noticesFile(app.isPackaged, process.resourcesPath, app.getAppPath()), (file) =>
+    shell.showItemInFolder(file),
+  )
 })
 
 ipcMain.handle('harness:crashAgents', async (event) => {

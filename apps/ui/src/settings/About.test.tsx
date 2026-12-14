@@ -40,6 +40,7 @@ const bridge = () => ({
   getDiagnosticsEnabled: vi.fn(async () => false),
   setDiagnosticsEnabled: vi.fn(async (enabled: boolean) => enabled),
   openDiagnostics: vi.fn(async () => true),
+  openLicences: vi.fn(async () => true),
 })
 let shell: ReturnType<typeof bridge> | undefined
 
@@ -110,5 +111,34 @@ describe('Settings › About › diagnostics', () => {
     expect(toggle()).toBeNull()
     expect(button('Open diagnostics folder')).toBeUndefined()
     expect(host.textContent).toContain('Browser')
+  })
+})
+
+describe('Settings › About › open-source licences', () => {
+  it('has a row under Source whose button opens the licences’ folder through the shell', async () => {
+    act(() => root.render(<About />))
+    await settle()
+    const headings = [...host.querySelectorAll('h2')].map((one) => one.textContent)
+    expect(headings.at(-1)).toBe('Source')
+    expect(host.textContent).toContain('Open-source licences')
+    act(() => button('Open folder')!.click())
+    await settle()
+    expect(shell!.openLicences).toHaveBeenCalledOnce()
+  })
+
+  it('is not there outside the desktop app, or in a shell that cannot open the folder', async () => {
+    delete (globalThis as { harness?: unknown }).harness
+    act(() => root.render(<About />))
+    await settle()
+    expect(button('Open folder')).toBeUndefined()
+    act(() => root.unmount())
+    root = createRoot(host)
+    const older = bridge() as Partial<ReturnType<typeof bridge>>
+    delete older.openLicences
+    ;(globalThis as { harness?: unknown }).harness = older
+    act(() => root.render(<About />))
+    await settle()
+    expect(button('Open folder')).toBeUndefined()
+    expect(host.textContent).not.toContain('Open-source licences')
   })
 })
