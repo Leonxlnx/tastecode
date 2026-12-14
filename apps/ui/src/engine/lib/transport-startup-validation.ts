@@ -175,6 +175,7 @@ const isSession = objectValidator<Project['sessions'][number]>({
   pinned: optional(isBoolean),
   status: optional(isInboxStatus),
   unread: optional(isBoolean),
+  stopped: optional(isBoolean),
   lifecycle: optional(isLifecycle),
   closedAt: optional(isFiniteNumber),
   worktreeBranch: optional(isString),
