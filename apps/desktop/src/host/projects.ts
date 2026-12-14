@@ -63,12 +63,19 @@ export async function createProject(parent: string, name: string, git: boolean) 
   if (git) {
     try {
       await runGit(['init', '-b', 'main'], { cwd: path, timeout: 10_000 })
-    } catch {
+    } catch (error) {
+      // The project is made either way; without git it says so (Changes says how to get git).
+      if (gitMissing(error))
+        return { path, note: `Git isn’t installed, so ${trimmed} was made without a repository.` }
       await runGit(['init'], { cwd: path, timeout: 10_000 }).catch(() => undefined)
     }
   }
   return { path }
 }
+
+/** runGit's failure when there is no git to run (git.ts `missing`, or execFile's own). */
+const gitMissing = (error: unknown) =>
+  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT'
 
 function nameOf(url: string) {
   return (
