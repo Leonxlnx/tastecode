@@ -38,6 +38,7 @@ import { ChevronIcon, FolderIcon } from '../pages/NavIcons'
 import { SwapText } from '../pages/SwapText'
 import { Tool as HeadTool, ToolFold } from '../panel/parts'
 import { runningLook } from '../chats'
+import { ChatBackdrop } from '../features/backdrop/chat'
 import { Tip } from '../Tip'
 import { FindBar } from './FindBar'
 import { followEnd, type Follower } from './follow'
@@ -627,6 +628,7 @@ export function ChatView({
         stopChat(id)
       }}
     >
+      <ChatBackdrop working={working} />
       <header className="yl-thread__head">
         <h1 className="yl-thread__title">{summary.title}</h1>
         <div className="yl-thread__where">

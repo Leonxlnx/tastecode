@@ -201,3 +201,19 @@
 .yl-bg__preset-name {
   padding-left: 2px;
 }
+
+/* ── the band behind a chat's chat box (features/backdrop/chat.tsx) ── */
+
+.yl-thread:has(> .f-chat-band) {
+  isolation: isolate;
+}
+
+.f-chat-band {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  height: 280px;
+  pointer-events: none;
+}

@@ -14,6 +14,7 @@ import {
   DEFAULT_BACKDROP,
   DIRECTIONAL,
   sameBackdrop,
+  sameLook,
   setBackdrop,
   useBackdrop,
   type BackdropColour,
@@ -137,6 +138,11 @@ export function Appearance() {
                 label="Amount"
                 value={cfg.amount}
                 onChange={(amount) => setBackdrop({ amount })}
+              />
+              <Stepper
+                label="Behind a chat"
+                value={cfg.chatAmount}
+                onChange={(chatAmount) => setBackdrop({ chatAmount })}
               />
               <Stepper
                 label="Reach"
@@ -355,7 +361,7 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
   return (
     <div className="yl-bg__presets" role="radiogroup" aria-label="Presets">
       {BACKDROP_PRESETS.map((p) => {
-        const on = sameBackdrop(cfg, p.config)
+        const on = sameLook(cfg, p.config)
         return (
           <button
             key={p.id}
@@ -363,7 +369,7 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
             role="radio"
             aria-checked={on}
             className="yl-bg__preset"
-            onClick={() => setBackdrop(p.config)}
+            onClick={() => setBackdrop({ ...p.config, chatAmount: cfg.chatAmount })}
           >
             <span className="yl-bg__swatch">
               <Suspense fallback={null}>

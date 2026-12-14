@@ -40,6 +40,8 @@ export interface BackdropConfig {
   saturation: number
   /** The light leans toward the pointer and follows it. */
   react: boolean
+  /** Strength of the band behind a chat's chat box, 0-100; 0 (the default) draws nothing there. Not part of a preset. */
+  chatAmount: number
 }
 
 /**
@@ -60,6 +62,7 @@ export const DEFAULT_BACKDROP: BackdropConfig = {
   hue: 28,
   saturation: 70,
   react: true,
+  chatAmount: 0,
 }
 
 const SOURCES: readonly BackdropSource[] = ['pattern', 'off']
@@ -161,6 +164,7 @@ export function normalizeBackdrop(input: unknown): BackdropConfig {
     hue: round(o['hue'], 0, 360, d.hue),
     saturation: round(o['saturation'], 0, 100, d.saturation),
     react: typeof o['react'] === 'boolean' ? o['react'] : d.react,
+    chatAmount: round(o['chatAmount'], 0, 100, d.chatAmount),
   }
 }
 
@@ -176,7 +180,11 @@ export function sameBackdrop(a: BackdropConfig, b: BackdropConfig): boolean {
 
 /** The preset a config is, if it is one exactly. */
 export const presetOf = (cfg: BackdropConfig) =>
-  BACKDROP_PRESETS.find((one) => sameBackdrop(one.config, cfg))
+  BACKDROP_PRESETS.find((one) => sameLook(one.config, cfg))
+
+/** Whether two configs give New chat the same look (a preset leaves the band behind a chat as it is). */
+export const sameLook = (a: BackdropConfig, b: BackdropConfig) =>
+  sameBackdrop({ ...a, chatAmount: 0 }, { ...b, chatAmount: 0 })
 
 /** Cell size in CSS px for the dither texture (detail 100 = 3px, 0 = 14px). */
 export const backdropCell = (detail: number) => Math.round(3 + ((100 - detail) / 100) * 11)
