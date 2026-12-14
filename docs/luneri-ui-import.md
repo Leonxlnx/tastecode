@@ -537,6 +537,20 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
+### Account names (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `AgentAccount` is `{…} & AgentAccountExtras`
+  (`agents-extra.ts`, ours: an optional `label`), and its import. Why: the name a user gave an
+  account (0.5.1's "Work", "Ultra2") reaches the window; the engine fills it from
+  `accounts.list`, leaving out the server's own "Default" and "Account <n>".
+- `agents.ts`: `nameOf` returns the label first. Why: an account is called by its name
+  wherever one is named (Settings > Agents rows, the account chip, the limit notes).
+- `Settings.tsx` (`AccountRow`): Rename in the row's detail (with the default account's note
+  too, for an agent that has further accounts), an inline field over the row as the sidebar's
+  rename has (`.f-agentset-rename`, `styles/features/agentset.css`, ours) calling
+  `renameAccount`; a named account's e-mail as a note in its detail. Why: there was no way to
+  name an account, and the e-mail would otherwise leave the row once a name stands there.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
