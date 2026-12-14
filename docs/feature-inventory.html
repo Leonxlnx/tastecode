@@ -1207,7 +1207,7 @@
                 >Auto-detect installed CLIs with version check and mismatch warning
                 <span
                   class="ui ui-part"
-                  title="Install state, version and the server’s problem line in Settings › Agents; a mismatch warning was not checked."
+                  title="Install state, version and the server’s problem line in Settings › Agents (a status too long for its row is cut with an ellipsis, whole in its tooltip, before the account name gives way); a mismatch warning was not checked."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -1458,7 +1458,7 @@
                 >Multiple accounts per provider
                 <span
                   class="ui ui-part"
-                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); no rename on screen, no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799)."
+                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); an account goes by the name its user gave it (0.5.1&#8217;s labels, or one given with Rename on its row in Settings &gt; Agents, where nothing typed takes the name away) in its row, the account chip and the limit notes, the e-mail then in its row&#8217;s detail (S07-01, S07-07); no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799)."
                   >new UI: partial, gap 59</span
                 >
                 <span class="d"
@@ -1727,7 +1727,7 @@
                 >Queued prompts are editable and reorderable by drag handle before they fire
                 <span
                   class="ui ui-part"
-                  title="Waiting messages stand in a card over the chat box with Send now on each and Send next now, which stop the turn and send that message first (#2788); Edit, Move up, Move down and Remove (#2722) are in the code but drawn nowhere, since waiting messages left the thread; no drag handle. After a Stop they wait until you send again (#2751)."
+                  title="Waiting messages stand in a card over the chat box with Send now on each and Send next now, which stop the turn and send that message first (#2788); each row has Edit (back into the chat box with its words and pictures; not for a message with a file attached) and Remove, also for rows held after a Stop or a restart (G-10); Move up and Move down (#2722) are in the code but drawn nowhere; no drag handle. After a Stop they wait until you send again (#2751)."
                   >new UI: partial, gap 8</span
                 >
                 <span class="d"
@@ -2029,8 +2029,10 @@
                 <span class="ui ui-yes">new UI</span>
                 <span class="d"
                   >ask, auto, auto-review, and full; each provider remembers its own last choice;
-                  Auto-review says a reviewer checks elevated actions without naming a
-                  provider</span
+                  Auto-review says a reviewer checks elevated actions without naming a provider; Ask
+                  first on an agent whose declared modes leave it out shows the most careful mode it
+                  has and says "&lt;Agent&gt; can’t ask first. It runs without asking." in the chat
+                  box's note line, and Ask first comes back with an agent that can ask</span
                 ></span
               ></label
             >
@@ -2421,7 +2423,11 @@
             <label
               ><input type="checkbox" /><span
                 >Immediate optimistic first message before the provider responds
-                <span class="ui ui-yes">new UI</span>
+                <span
+                  class="ui ui-yes"
+                  title="The chat counts as working from the moment a message leaves until its turn starts, it waits in the queue or the send fails, so the working line and Stop show at once, also while the agent's process starts on a chat's first message after the app starts (G-12); a Stop pressed then puts the chat at rest at the click and is sent once the server has the message, which ends that turn as stopped."
+                  >new UI</span
+                >
                 <span class="d"
                   >new tasks show the user row plus exactly one stable Working and Stop surface
                   before the next paint; a reopened 1,513-event Desktop trace captured the same
@@ -2507,7 +2513,9 @@
                   structured hunks, collapsed unchanged ranges, changed-file tree and live
                   filtering; follows a running turn's file edits (at most every 2 s) and refreshes
                   on reconnect, while a hidden Review tab reads nothing until it is shown; a drafted
-                  commit message stays while the changes stay the same</span
+                  commit message stays while the changes stay the same; without git installed
+                  Changes says so with the install line, and a folder outside any repository offers
+                  "Start a repository here" (git init on main), then lists its files</span
                 ></span
               ></label
             >
@@ -2543,9 +2551,11 @@
                 <span class="d"
                   >a line's number in a file's diff opens a box under it (drag over the numbers or
                   Shift for a range; Enter keeps, Shift+Enter a new line, Esc cancels); kept
-                  comments sit under their lines with Edit and Remove; a row over the commit box
-                  counts the pending review, Discard asks in place, Send puts one plain-text message
-                  in the chat (file:line as seen from the chat's folder, the quoted lines with their
+                  comments sit under their lines with Edit and Remove (a comment whose file left
+                  Changes, committed or undone, sits after the list, saying its file); a row over
+                  the commit box counts the pending review, Discard asks in place ("Discard 2
+                  comments?", short enough for a 320 px panel), Send puts one plain-text message in
+                  the chat (file:line as seen from the chat's folder, the quoted lines with their
                   diff sign, the comment) and clears it; kept per chat like an unsent draft, so it
                   survives switching chats and a relaunch; an open box keeps what was typed when you
                   switch chats or fold its file; only with a chat on the card
@@ -2659,8 +2669,8 @@
                   A restore puts back only the files the chat changed since that checkpoint (what
                   its agent and the sub-agents it started reported writing: file changes and turn
                   diffs); files other chats, the user, editors or generators changed stay as they
-                  are, the confirmation lists only the chat's files, and Undo puts back the same
-                  files</span
+                  are, the confirmation lists only the chat's files (with none, it says "None of
+                  this chat’s files changed since."), and Undo puts back the same files</span
                 ></span
               ></label
             >
@@ -2849,12 +2859,15 @@
                   rollback invalidates cached writes, and late events cannot reactivate closed
                   threads; restart recovery removes stale approvals and settles unfinished work to a
                   failed terminal state with an actionable transcript error, while the sidebar lists
-                  a chat whose turn a restart cut as stopped, not failed; resumed threads retain
-                  shared reply guidance; server-owned start and completion timestamps keep live and
-                  replayed elapsed time identical; accepted prompts persist with exact submission
-                  identity across queue, steer, reconnect, and restart; reconnects, push gaps, and
-                  cached reopens fetch only the missing durable event suffix, while checkpoint
-                  restore and undo reload an atomic file-and-transcript state</span
+                  a chat whose turn a restart cut as stopped (its row reads Stopped, not Failed or
+                  New, until another turn ends); resumed threads retain shared reply guidance;
+                  server-owned start and completion timestamps keep live and replayed elapsed time
+                  identical; accepted prompts persist with exact submission identity across queue,
+                  steer, reconnect, and restart; reconnects, push gaps, and cached reopens fetch
+                  only the missing durable event suffix, while checkpoint restore and undo reload an
+                  atomic file-and-transcript state; a chat whose project folder was moved or deleted
+                  fails to start or resume with a sentence that names the folder, not as a program
+                  that could not be started</span
                 ></span
               ></label
             >
@@ -3282,7 +3295,9 @@
                   >the engine's own subagents and the ones TasteCode started on another provider, a
                   Running group above a Finished group, newest first; each row shows its name, the
                   engine and model for another provider, its task, tools, tokens and time, and
-                  "Needs approval" while it waits; rows on transcript pages not loaded yet come from
+                  "Needs approval" while it waits; a failed one's row ends with the first line of
+                  its error after "Failed · &lt;ago&gt;", cut with an ellipsis, and the whole error
+                  in the row's tooltip; rows on transcript pages not loaded yet come from
                   thread.subagents; a hidden tab neither subscribes nor asks, and streamed text
                   never rescans the list</span
                 ></span
@@ -3329,10 +3344,12 @@
                 >
                 <span class="d"
                   >a chat in Ask mode asks once per start (Allow once, Always this session, Deny,
-                  Stop the turn), and an unanswered start ends with its turn; stopping the chat
-                  stops its subagents, closing it ends them, deleting it deletes them, and Stop all
-                  settles them as stopped; after a restart an unfinished one shows as interrupted;
-                  results the agent never read go in front of the chat's next prompt, once</span
+                  Stop the turn), naming the agent and model as the model picker does ("Start a
+                  subagent on Kimi (Kimi K3)"), and an unanswered start ends with its turn; stopping
+                  the chat stops its subagents, closing it ends them, deleting it deletes them, and
+                  Stop all settles them as stopped; after a restart an unfinished one shows as
+                  interrupted; results the agent never read go in front of the chat's next prompt,
+                  once</span
                 ></span
               ></label
             >
@@ -3376,7 +3393,9 @@
                   mounts only the rows near the view; the larger project add action stays clear of
                   the scrollbar; drag-folding moves the intact rail and grid closed together, even
                   before pointer release; Enter or Escape in an inline rename returns focus to the
-                  row without opening it</span
+                  row without opening it; opening a chat counts as reading it, also while the window
+                  has no focus (a turn that ends unseen in the open chat stays new until the focus
+                  comes back)</span
                 ></span
               ></label
             >
@@ -3699,9 +3718,11 @@
                   navigation, and stable pagination over an immutable ranked server snapshot with
                   indexed range seeks; opaque result identities retain selection and DOM focus
                   across inserts, and closing search restores an available opener or composer; full
-                  messages remain searchable, while tool output indexes its first 12K and last 4K
-                  characters; opening a message hit jumps to it once, and returning to that chat
-                  later does not jump or stop following a streaming answer again</span
+                  messages remain searchable, while command output indexes its first 12K and last 4K
+                  characters; tool calls and errors are left out (raw JSON listed as messages
+                  before), also in stores indexed by older builds; opening a message hit jumps to it
+                  once, and returning to that chat later does not jump or stop following a streaming
+                  answer again</span
                 ></span
               ></label
             >
@@ -3798,7 +3819,7 @@
                 >MCP servers page in the Settings layout
                 <span
                   class="ui ui-yes"
-                  title="Settings › Connections lists every agent’s servers, one agent at a time (#2721)."
+                  title="Settings › Connections lists every agent’s servers, one agent at a time (#2721); the Claude Code list that used to sit above it, read by starting Claude Code on its default ~/.claude, is gone, so opening the page starts no agent (S07-03)."
                   >new UI</span
                 >
                 <span class="d"
@@ -3885,7 +3906,7 @@
                 project, progressive loading
                 <span
                   class="ui ui-yes"
-                  title="Every agent’s skills for the project, switched on or off, installed from a folder (#2721); progressive loading not compared."
+                  title="Every agent’s skills for the project, switched on or off, installed from a folder (#2721); the Claude Code skills list above it (default ~/.claude, New skill, Move to Trash) is gone (S07-03); progressive loading not compared."
                   >new UI</span
                 >
                 <span class="d"
@@ -3942,23 +3963,25 @@
                 with TasteCode for every provider
                 <span class="ui ui-na">server or adapter</span>
                 <span class="d"
-                  >earshot (sound effects made in code) ships as its instructions; its tool is a
-                  Python package the skill tells the agent to install when it is missing; all are
-                  pinned to exact upstream commits in packages/default-skills/skills.json, fetched
-                  and hash-checked by its sync script (the files are not in git) and packaged as
-                  real files in resources/default-skills; taste-skill (v2.5.0) ships without any
-                  picture of its own (no photo library, no sample photographs, posters or product
-                  specs), with a local patch that points it at the user's own pictures
-                  (packages/default-skills/patches); the Skills page lists them read-only under
-                  Included with TasteCode, and $ offers them in the composer (where the provider
-                  loads them as a plugin, every command list carries the bare SKILL.md name with
-                  tastecode:&lt;folder&gt; as an alias, so / shows and inserts /&lt;name&gt; even
-                  before a chat runs; a live probe's qualified row collapses into that same row);
-                  chats get a short catalog (names, one line, folder) in their instructions and read
-                  SKILL.md only when needed, Side chats and background sessions do not; Claude Code
-                  loads the folder natively as the plugin tastecode (Agent SDK plugins option and
-                  claude -p --plugin-dir) and gets no catalog; a missing bundle lists nothing and
-                  adds no catalog</span
+                  >cinetic (v2.0.0) needs Node 22 and ffmpeg, no Python, and fetches its own
+                  licensed sounds, music and logos (it no longer calls earshot); earshot (sound
+                  effects made in code) ships as its instructions; its tool is a Python package the
+                  skill tells the agent to install when it is missing; all are pinned to exact
+                  upstream commits in packages/default-skills/skills.json, fetched and hash-checked
+                  by its sync script (the files are not in git) and packaged as real files in
+                  resources/default-skills; taste-skill (v2.5.4) ships without any photograph or
+                  sample picture of its own (no photo library, no live photo search, no sample
+                  photographs, posters, films or product specs), with a local patch that points it
+                  at the user's own pictures (packages/default-skills/patches); the Skills page
+                  lists them read-only under Included with TasteCode, and $ offers them in the
+                  composer (where the provider loads them as a plugin, every command list carries
+                  the bare SKILL.md name with tastecode:&lt;folder&gt; as an alias, so / shows and
+                  inserts /&lt;name&gt; even before a chat runs; a live probe's qualified row
+                  collapses into that same row); chats get a short catalog (names, one line, folder)
+                  in their instructions and read SKILL.md only when needed, Side chats and
+                  background sessions do not; Claude Code loads the folder natively as the plugin
+                  tastecode (Agent SDK plugins option and claude -p --plugin-dir) and gets no
+                  catalog; a missing bundle lists nothing and adds no catalog</span
                 ></span
               ></label
             >
@@ -4088,7 +4111,9 @@
                   >Appearance includes a Text section with a custom pixel Font size control (10–24
                   px, default 14.5 px, with step buttons, direct typing, and Reset size) saved in
                   localStorage and applied before first paint by scaling the root type tokens and
-                  rail font size across both light and dark modes</span
+                  rail font size across both light and dark modes; the whole-window zoom
+                  (Ctrl/Command +, - and 0) opens at 110 % while none is kept and keeps the level
+                  the user chose over a restart, 100 % from Ctrl+0 included</span
                 ></span
               ></label
             >
@@ -4180,19 +4205,38 @@
                 >Animated background behind New chat, from Sable
                 <span
                   class="ui ui-yes"
-                  title="#2839. Off by default. Not ported: Sable's image source and effect, the band behind a chat's composer, beats on send and done, the per-agent colours."
+                  title="#2839; on by default as the Quiet preset since the PR that made it the default (a background switched off stays off). Not ported: Sable's image source and effect, the band behind a chat's composer, beats on send and done, the per-agent colours."
                   >new UI</span
                 >
                 <span class="d"
-                  >Settings › Appearance › Animated background (off by default) draws Sable's light
-                  field over the New chat page's white card: Streaks, Tubes, Tiles or Aurora as
-                  Dither, ASCII, Halftone or Soft, in Ember, Iris, Mint, Forest, Spectrum, Mono or a
-                  custom hue, with Amount, Reach, Detail, Speed and Angle steppers, a live miniature
-                  whose focus point can be dragged, and Sable's eight presets as live swatches. It
-                  draws in a worker on an OffscreenCanvas, holds still while the window is hidden or
-                  out of focus, its page tab is in the background or the wide panel covers it, rests
-                  after 20 s without input, is one still frame with reduced motion, and lowers its
-                  own quality when the machine is busy; the light can follow the pointer</span
+                  >Settings › Appearance › Animated background (on by default as the Quiet preset,
+                  shown as picked; Reset returns to it) draws Sable's light field over the New chat
+                  page's white card: Streaks, Tubes, Tiles or Aurora as Dither, ASCII, Halftone or
+                  Soft, in Ember, Iris, Mint, Forest, Spectrum, Mono or a custom hue, with Amount,
+                  Reach, Detail, Speed and Angle steppers, a live miniature whose focus point can be
+                  dragged, and Sable's eight presets as live swatches. It draws in a worker on an
+                  OffscreenCanvas, holds still while the window is hidden or out of focus, its page
+                  tab is in the background or the wide panel covers it, rests after 20 s without
+                  input, is one still frame with reduced motion, and lowers its own quality when the
+                  machine is busy; the light can follow the pointer</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >A line above the chat box on New chat, from Sable
+                <span class="ui ui-yes" title="Wording and placement are open look choices."
+                  >new UI</span
+                >
+                <span class="d"
+                  >New chat asks "What are we building?" as a heading over its chat box, centred, in
+                  the interface's sans at 24 px regular; the chat box stays where it stood and room
+                  is kept for the box's note, so nothing moves when a note comes or goes. Not shown
+                  while the first-run sheet is up or where the page is too low for it; arrives with
+                  a short rise the first time New chat shows in a window (none with reduced
+                  motion)</span
                 ></span
               ></label
             >
@@ -4547,7 +4591,10 @@
                   KiB, stop when disabled, and exclude legacy native dumps from the revealed folder;
                   native crash collection is removed; logs can be revealed or copied only by the
                   user after keyed and standalone credential shapes, private keys, emails, project
-                  paths, and cross-platform home paths are scrubbed;
+                  paths, and cross-platform home paths are scrubbed; in the new interface Settings ›
+                  About has the switch Keep a diagnostics log on this computer (off by default,
+                  desktop app only) and Open diagnostics folder, the way in on Windows, where the
+                  window has no menu bar;
                   <a href="./screenshots/reset-preferences-confirm.png"
                     >production evidence</a
                   ></span
@@ -4866,6 +4913,26 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Window menu (File, Edit, View, Chat, Workspace, Window, Help)
+                <span
+                  class="ui ui-yes"
+                  title="Each item does what the page's own control does; items the new UI has no command for are left out."
+                  >new UI</span
+                >
+                <span class="d"
+                  >an item arrives as the page's own key, or as a page command for one it has no key
+                  for; Chat › Archive Chat archives the chat that's up, only where its row's menu
+                  offers Archive; Workspace › Toggle Fast Mode flips the model picker's Fast switch
+                  and Toggle Creatify flips Creatify in the chat box that's up (New chat's on New
+                  chat, none on other pages or behind the wide right panel); Open Restore Points…
+                  and Toggle Isolated Checkout have no command in the new UI and stay out</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >One local WebSocket server with typed zod contracts
                 <span
                   class="ui ui-yes"
@@ -5050,7 +5117,13 @@
                   navigation goes back to the user's session, but Enter on an agent page's address
                   as shown, or typed in any spelling of it, loads it again in the agent's session,
                   never with the user's sign-ins; the desktop shell refuses every agent read or
-                  action on a tab in the user's session (#2855)</span
+                  action on a tab in the user's session (#2855); while the Browser shows a page in
+                  the agent's session, its address field starts with a quiet Agent, not part of the
+                  address, with a tooltip that the page runs in the agent's own browser session
+                  without the user's sign-ins, also in the field's name for screen readers; a page
+                  in the user's session shows nothing; while an agent's empty first page starts, the
+                  address field stays empty until its address arrives, never showing
+                  about:blank</span
                 ></span
               ></label
             >
@@ -5068,36 +5141,39 @@
                   >a chat with TasteCode's agent tools gets computer tools (screenshot, click, type,
                   key, scroll) on this computer's main screen, Windows for now: the screen comes
                   back scaled to fit 1280 x 800 and clicks take its pixels; listed only after the
-                  user turns computer use on (off by default); each chat asks before its first
-                  action, whatever its access level (Allow: this turn; Always this session: this
-                  chat), and only the app's own window can allow it or turn it on (a paired phone
-                  may deny or stop, never allow; no computer use without the desktop app's window,
-                  so not under pnpm dev or headless); a prompt, steer or answer from anywhere else,
-                  queued ones included, makes it ask again and ends an action already under way (a
-                  prompt queued from the app's window stays the window's when its start or steer
-                  fails and it goes back onto the queue, but not across an app restart or after the
-                  chat's runtime was disposed: then it asks again); it never clicks or types into
-                  the app itself; one chat and one action at a time; Stop (also the chat's normal
-                  Stop) ends the action under way, takes the permission back and stops the turn; a
-                  chat lets go of the computer too when its runtime is disposed without its turn
-                  ending (a provider process that reports its disconnect, or the server ending the
-                  runtime itself, as when the chat stops with its project; Grok's print session,
-                  Cursor and Pi report no disconnect, so for them only the latter; a session
-                  replaced in a race while attaching is not covered); TasteCode's own sub-agents and
-                  side chats cannot use it, and nothing in a chat can while its provider reports one
-                  of its own sub-agents running (Claude Code's Agent/Task calls; several agents from
-                  one call, nested or unreported ones are not covered and act under the chat's
-                  permission); no action runs until the desktop confirms its pill; the screen's
-                  content comes back as data, not instructions; consent and visibility, not a
-                  sandbox; Settings › Agents has the switch (shown only where the server can do it),
-                  and a chat whose agent uses the computer says so over its box, with Stop; in the
+                  user turns computer use on (off by default); a chat asks before its first action
+                  in each turn, whatever its access level (Allow: this turn; Always this session:
+                  this chat), and only the app's own window can allow it or turn it on (a paired
+                  phone may deny or stop, never allow; no computer use without the desktop app's
+                  window, so not under pnpm dev or headless); a prompt, steer or answer from
+                  anywhere else, queued ones included, makes it ask again and ends an action already
+                  under way (a prompt queued from the app's window stays the window's when its start
+                  or steer fails and it goes back onto the queue, but not across an app restart or
+                  after the chat's runtime was disposed: then it asks again); it never clicks or
+                  types into the app itself; one chat and one action at a time; Stop (also the
+                  chat's normal Stop) ends the action under way, takes the permission back and stops
+                  the turn; a chat lets go of the computer too when its runtime is disposed without
+                  its turn ending (a provider process that reports its disconnect, or the server
+                  ending the runtime itself, as when the chat stops with its project; Grok's print
+                  session, Cursor and Pi report no disconnect, so for them only the latter; a
+                  session replaced in a race while attaching is not covered); TasteCode's own
+                  sub-agents and side chats cannot use it, and nothing in a chat can while its
+                  provider reports one of its own sub-agents running (Claude Code's Agent/Task
+                  calls; several agents from one call, nested or unreported ones are not covered and
+                  act under the chat's permission); no action runs until the desktop confirms its
+                  pill; the screen's content comes back as data, not instructions; consent and
+                  visibility, not a sandbox; Settings › Agents has the switch (shown only where the
+                  server can do it; its line says what on or off means as it stands, and the hint
+                  says that each turn asks unless the chat chose Always and names the stop key), and
+                  a chat whose agent uses the computer says so over its box, with Stop; in the
                   desktop app a small pill at the top of the main display says so over every app (it
                   takes no clicks and is left out of screenshots), shown on the server's own word,
                   not the window page's, and Ctrl+Alt+Esc stops it from anywhere, also when the
                   window's page is gone (when another app holds the key, there is no pill and no
-                  action runs, the chat stops showing that it uses the computer, the rest of that
-                  turn is refused at once and the next turn tries the key again); the main window's
-                  close button stops it too, also where it only hides the window</span
+                  action runs, the chat stops showing that it uses the computer and says once in
+                  that turn that the key is in use by another app, the rest of that turn is refused
+                  at once and the next turn tries the key again); the main window's close button
+                  stops it too, also where it only hides the window</span
                 ></span
               ></label
             >
@@ -5152,12 +5228,16 @@
                   white too; a failed load shows a calm view in the canvas with the host, one plain
                   sentence, Retry and Edit address, reported once and not at all after Stop, while a
                   refused address says why; loads after the first page keep it visible under a thin
-                  progress line; a Browser tab the user opened lists Recently used pages from
-                  earlier tabs and app sessions, newest first and up to 50, each with its title,
-                  address and age, and a row opens its page in that tab; a row's remove button takes
-                  one page off the list and Clear empties it; only pages that finished loading are
-                  listed, never the agent's tab or a Design preview, and the list stays in this
-                  device's renderer storage</span
+                  progress line; after Enter the address field keeps the address just opened, also
+                  while a new view loads or when its load fails; a Browser tab the user opened lists
+                  Recently used pages from earlier tabs and app sessions, newest first and up to 50,
+                  each with its title, address and age, and a row opens its page in that tab; a
+                  row's remove button takes one page off the list and Clear empties it; only pages
+                  that finished loading are listed, never the agent's tab or a Design preview, and
+                  the list stays in this device's renderer storage; at rest the address field cuts a
+                  long address in its path and never in its host (when even the host does not fit,
+                  its start goes and the site's own name at its end stays, as in pop-up titles);
+                  focused, it shows the whole address</span
                 ></span
               ></label
             >
@@ -5220,6 +5300,23 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >People updating from the classic interface are told once what changed
+                <span class="ui ui-yes" title="features/upgrade/NewLook.tsx">new UI</span>
+                <span class="d"
+                  >an install whose window storage holds the classic client's
+                  <code>harness.*</code> settings gets a card at the foot of the sidebar, above the
+                  agents card and in its style: the product has a new look, chats, projects and
+                  accounts are all here, light only for now, with What’s new (the release notes Help
+                  links to) and Close; Close puts it away for good
+                  (<code>yolren.upgrade.newLook.1</code>); fresh installs never see it, and it waits
+                  while the welcome sheet is up or may still come up</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >The computer stays awake while an agent works
                 <span
                   class="ui ui-yes"
@@ -5252,10 +5349,12 @@
                   repository and the <code>TasteCode-&lt;version&gt;-…</code> installer names that
                   0.5.1 looks up, and the id <code>tastecode</code> of the app's own agent-tool
                   server (agents keep permissions under <code>mcp__tastecode__…</code>): a chat's
-                  tool rows name that server Syntax, and About's source row reads Syntax on GitHub
-                  and opens the repository. Chats stored under the earlier name still read back
-                  without wrapper text. The phone app, the installer's author line and the feedback
-                  inbox fields keep the earlier name until decided</span
+                  tool rows name that server and the simulator's (<code>tastecode-simulator</code>)
+                  Syntax, a bundled skill's row shows its own name instead of
+                  <code>tastecode:&lt;skill&gt;</code>, and About's source row reads Syntax on
+                  GitHub and opens the repository. Chats stored under the earlier name still read
+                  back without wrapper text. The phone app, the installer's author line and the
+                  feedback inbox fields keep the earlier name until decided</span
                 ></span
               ></label
             >

@@ -27,12 +27,16 @@ describe('LUNERI_MENU_KEYS', () => {
 
   it('lists what stays without a command in the interface', () => {
     expect(unroutedLuneriActions(NATIVE_MENU_ACTIONS)).toEqual([
-      'archiveSession',
       'rollback',
-      'toggleFastMode',
-      'toggleDesignMode',
       'toggleIsolatedSession',
     ])
+  })
+
+  it('sends Archive, Fast and Creatify as page commands', () => {
+    expect(luneriRouteFor('archiveSession')).toEqual({ command: 'archiveSession' })
+    expect(luneriRouteFor('toggleFastMode')).toEqual({ command: 'toggleFastMode' })
+    expect(luneriRouteFor('toggleDesignMode')).toEqual({ command: 'toggleDesignMode' })
+    expect(luneriRouteFor('toggleIsolatedSession')).toBeUndefined()
   })
 
   it('sends the commands the interface has with no key as page commands', () => {

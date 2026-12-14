@@ -1,11 +1,11 @@
 import type { Change } from '@yolren/contracts'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { play, snapshot, type Snapshot } from '../flip'
-import { readChanges, readPatch, type Changes } from '../host'
+import { readChanges, readPatch, startRepository, type Changes } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
-import { ReviewBar, useLineComments } from '../features/review/Review'
+import { LeftComments, ReviewBar, useLineComments } from '../features/review/Review'
 import { CommitBox } from './Commit'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
@@ -13,6 +13,7 @@ const POLL_MS = 4000
 const FOLD_MS = 240
 const FIRST_ROWS = 400
 const FIRST_LINES = 1200
+const MAC = navigator.userAgent.includes('Mac')
 
 const LETTER: Record<Change['status'], string> = {
   modified: 'M',
@@ -50,12 +51,17 @@ export function ChangesPane({ active }: PaneProps) {
   const list = useRef<HTMLDivElement>(null)
   const flipFrom = useRef<Snapshot | null>(null)
   const last = useRef('')
+  const [startError, setStartError] = useState<string | null>(null)
+  const starting = useRef(false)
+  const shownPath = useRef(folder.path)
 
   useEffect(() => {
     setData(null)
     setOpenFiles([])
     setPatches({})
+    setStartError(null)
     last.current = ''
+    shownPath.current = folder.path
   }, [folder.path])
 
   useEffect(() => {
@@ -104,6 +110,7 @@ export function ChangesPane({ active }: PaneProps) {
   const added = files.reduce((sum, one) => sum + one.added, 0)
   const removed = files.reduce((sum, one) => sum + one.removed, 0)
   const shown = more ? files : files.slice(0, FIRST_ROWS)
+  const listed = files.map((one) => one.file)
 
   return (
     <>
@@ -135,15 +142,44 @@ export function ChangesPane({ active }: PaneProps) {
           <NoFolder what="changes" />
         ) : !data ? (
           <Skeleton />
+        ) : data.git === 'missing' ? (
+          <Empty
+            title="Git isn't installed."
+            detail={
+              <>
+                Install it in a terminal, then check again:{' '}
+                <code>{MAC ? 'xcode-select --install' : 'winget install Git.Git'}</code>
+              </>
+            }
+          />
         ) : !data.repo ? (
           <Empty
             title="Not a git repository"
-            detail={`${folder.display} has no git history to compare with.`}
+            detail={startError ?? `${folder.display} has no git history to compare with.`}
+            action={{
+              label: 'Start a repository here',
+              onClick: () => {
+                const path = folder.path
+                if (!path || starting.current) return
+                starting.current = true
+                void startRepository(path).then((done) => {
+                  starting.current = false
+                  if (shownPath.current !== path) return
+                  setStartError(done.ok ? null : (done.error ?? 'git couldn’t start one here.'))
+                  if (done.ok) setSpins((n) => n + 1)
+                })
+              },
+            }}
           />
         ) : files.length === 0 ? (
-          <Empty
-            title="No changes"
-            detail={`Everything is committed${data.branch ? ` on ${data.branch}` : ''}.`}
+          <LeftComments
+            files={listed}
+            empty={
+              <Empty
+                title="No changes"
+                detail={`Everything is committed${data.branch ? ` on ${data.branch}` : ''}.`}
+              />
+            }
           />
         ) : (
           <div className="yl-chgs" ref={list}>
@@ -161,6 +197,7 @@ export function ChangesPane({ active }: PaneProps) {
                 Show {files.length - FIRST_ROWS} more
               </button>
             )}
+            <LeftComments files={listed} />
           </div>
         )}
       </div>

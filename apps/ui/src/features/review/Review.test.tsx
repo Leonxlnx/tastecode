@@ -70,6 +70,7 @@ vi.mock('../../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../../Tip', () => ({ Tip: () => null }))
 
 const { ChangesPane } = await import('../../panel/Changes')
+const { REVIEW_WORDS } = await import('./Review')
 
 let root: Root
 let place: HTMLDivElement
@@ -279,7 +280,7 @@ describe('comments on lines in Changes', () => {
     await type(field(), 'Keep or not')
     await press(field(), 'Enter')
     await click(button('Discard'))
-    expect($('.f-review-bar')?.textContent).toContain('Discard this comment?')
+    expect($('.f-review-bar')?.textContent).toContain('Discard 1 comment?')
     await click(button('Cancel'))
     expect($('.f-review-card')).not.toBeNull()
     await click(button('Discard'))
@@ -287,6 +288,12 @@ describe('comments on lines in Changes', () => {
     expect($('.f-review-card')).toBeNull()
     expect($('.f-review-bar')).toBeNull()
     expect(sent).toHaveLength(0)
+  })
+
+  // S04-08: "Discard these N comments?" was cut off at a 320 px panel.
+  it('Discard asks in few words', () => {
+    expect(REVIEW_WORDS.ask(1)).toBe('Discard 1 comment?')
+    expect(REVIEW_WORDS.ask(12)).toBe('Discard 12 comments?')
   })
 
   it('a review stays with its chat: away to another and back, the comments are there', async () => {
@@ -360,6 +367,65 @@ describe('comments on lines in Changes', () => {
     await click(button('1 comment'))
     await settle()
     expect($('.yl-chg__row')?.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('a comment whose file left Changes is drawn after the list, saying its file', async () => {
+    const files = CHANGES.files
+    try {
+      await draw()
+      await unfold()
+      await number(4)
+      await type(field(), 'Return the count instead')
+      await press(field(), 'Enter')
+      expect($('.f-review-left')).toBeNull()
+      // The file is committed: Changes lists nothing, the comment is still pending.
+      CHANGES.files = []
+      await click(button('Refresh'))
+      await settle()
+      expect($('.yl-chg__row')).toBeNull()
+      // "No changes" still says so, held to its own height so the comment shows under it.
+      expect($('.yl-empty__title')?.textContent).toBe('No changes')
+      expect($('.yl-empty')?.parentElement?.className).toBe('')
+      expect($('.f-review-bar')?.textContent).toContain('1 comment')
+      const card = $('.f-review-left .f-review-card')!
+      expect(card.querySelector('.f-review-text')?.textContent).toBe('Return the count instead')
+      expect(card.querySelector('.f-review-where')?.textContent).toBe('src/app.ts · Line 4')
+      // Edit and Remove work as under a line.
+      await click(button('Edit'))
+      await type(field(), 'Return the count')
+      await press(field(), 'Enter')
+      expect($('.f-review-left .f-review-text')?.textContent).toBe('Return the count')
+      expect(kept().c1.comments[0].text).toBe('Return the count')
+      await click(button('Remove'))
+      expect($('.f-review-left')).toBeNull()
+      expect($('.f-review-bar')).toBeNull()
+    } finally {
+      CHANGES.files = files
+    }
+  })
+
+  it('a comment moves after the list when its file leaves Changes, and back when it returns', async () => {
+    const files = CHANGES.files
+    try {
+      await draw()
+      await unfold()
+      await number(2)
+      await type(field(), 'On a file still here')
+      await press(field(), 'Enter')
+      CHANGES.files = [{ file: 'src/other.ts', status: 'modified', added: 1, removed: 0 }]
+      await click(button('Refresh'))
+      await settle()
+      expect($$('.f-review-left .f-review-text').map((one) => one.textContent)).toEqual([
+        'On a file still here',
+      ])
+      // The file is back in Changes: the comment goes back under its line, not after the list.
+      CHANGES.files = files
+      await click(button('Refresh'))
+      await settle()
+      expect($('.f-review-left')).toBeNull()
+    } finally {
+      CHANGES.files = files
+    }
   })
 
   it('with no chat on the card, numbers stay numbers', async () => {

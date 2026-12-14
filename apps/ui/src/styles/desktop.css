@@ -1452,13 +1452,50 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   visibility: hidden;
 }
 
+/* In a narrow box (a chat beside the open right panel in a small window) the row's buttons
+   never run into each other: Creatify shows its palette only, and what still doesn't fit
+   goes to a second line, the model and its effort at the right as on the first. Only the
+   model's line keeps clear of send's pocket, so the first line can use the box's width once
+   the model has gone below it. As wide as they fit, everything stays where it was. The box
+   is measured as a container (its width never came from what's in it). */
 .yl-chat__row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px calc(var(--yl-send) + var(--yl-send-gap) + 6px) 8px 8px;
+  gap: 2px 8px;
+  padding: 4px 8px 8px;
   cursor: default;
+}
+
+.yl-chat {
+  container: yl-chat / inline-size;
+}
+
+@container yl-chat (width < 460px) {
+  .yl-chat__row .f-composer-creatify {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+  }
+
+  .yl-chat__row .f-composer-creatify .yl-chat__name {
+    display: none;
+  }
+}
+
+/* Narrower still, the permissions show their mode's icon only (its name stays the button's
+   label for a screen reader, and the menu says it). */
+@container yl-chat (width < 400px) {
+  .yl-chat__row .yl-chat__btn--mode {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+  }
+
+  .yl-chat__row .yl-chat__btn--mode > .nd-swap {
+    display: none;
+  }
 }
 
 .yl-chat__group {
@@ -1504,6 +1541,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: none;
   align-items: center;
   gap: 4px;
+  margin-right: calc(var(--yl-send) + var(--yl-send-gap) - 2px);
+  margin-left: auto;
 }
 
 .yl-chat__part,
@@ -3820,6 +3859,24 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-set__state[data-high] {
   color: #b77f00;
+}
+
+/* A status longer than its row has room for (a CLI's error sentence in a narrow window) gives
+   way first: it's cut with an ellipsis, its whole text in the tooltip, so the name, the button
+   and the chevron stay inside the card. The name keeps its whole width first: the status starts
+   from no width and takes only the room the name leaves, kept to the right, so the name is cut
+   only when it does not fit its row on its own. A status that fits sits where it did. */
+.yl-set__state:has(> .yl-set__state-text) {
+  flex: 1 1 0;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.yl-set__state-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .yl-set__row .yl-dd__chevron {

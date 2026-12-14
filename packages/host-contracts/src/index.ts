@@ -2,7 +2,7 @@
  * Messages between the window and the host process. They cross a MessagePort as structured
  * clones, and both ends are ours, so there is no runtime schema check on this hot path.
  */
-import type { AgentExtras, AgentsStateExtras } from './agents-extra'
+import type { AgentAccountExtras, AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
 import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
 import type { ChatCan, ChatSendExtras, ChatSetupExtras, ChatTextExtras } from './chat-extra'
@@ -29,11 +29,13 @@ import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extr
 import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
+import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
 
 export * from './agents-extra'
 export * from './agentset-extra'
 export * from './answers-extra'
 export * from './browser-extra'
+export * from './changes-extra'
 export * from './chat-extra'
 export * from './computer-extra'
 export * from './image-extra'
@@ -197,6 +199,7 @@ export type ClientMessage =
   | AgentBrowserClientMessage
   | DevicesClientMessage
   | ComputerClientMessage
+  | ChangesClientMessage
 
 export type HostMessage =
   | { type: 'ready'; platform: string; shell: string }
@@ -225,14 +228,14 @@ export type HostMessage =
       mtime?: number
     }
   | { type: 'fs.done'; id: string; ok: boolean; error?: string; mtime?: number }
-  | {
+  | ({
       type: 'git.changes'
       id: string
       repo: boolean
       root: string
       branch: string | null
       files: Change[]
-    }
+    } & ChangesExtras)
   | { type: 'git.patch'; id: string; patch: string | null; truncated?: boolean }
   | { type: 'ports.info'; id: string; ports: { port: number; command: string }[] }
   | {
@@ -335,7 +338,7 @@ export type AgentAccount = {
   until?: number
   signingIn?: 'starting' | 'browser'
   problem?: string
-}
+} & AgentAccountExtras
 
 export type Agent = {
   id: AgentId
@@ -395,6 +398,8 @@ export type ChatSummary = {
   updated: number
   state: ChatState
   unread: boolean
+  /** At rest after its last turn was cut when the app closed: it reads as stopped. */
+  stopped?: boolean
   kind?: ChatKind
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity

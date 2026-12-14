@@ -10,6 +10,7 @@ import {
 import { flushSync } from 'react-dom'
 import '../styles/new-design.css'
 import { AgentsCard } from '../AgentsCard'
+import { NewLook } from '../features/upgrade/NewLook'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { Welcome } from '../Welcome'
 import { ChatView } from '../chat/ChatView'
@@ -25,7 +26,9 @@ import {
 } from '../chat/store'
 import { Composer } from '../Composer'
 import { host } from '../host'
-import { onMenuCommand, steppedTab } from '../desktopMenu'
+import { creatifyBoxOf, onMenuCommand, steppedTab } from '../desktopMenu'
+import { toggleFast } from '../features/agentset/fast'
+import { isCreatify, setCreatify } from '../features/composer/creatify'
 import {
   ChatIcon,
   HideChatIcon,
@@ -102,6 +105,7 @@ import { onSettingsAsk } from '../settingsAsk'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
 import { HomeBackdrop } from '../features/backdrop/home'
+import { HomeLine } from '../features/home/HomeLine'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
 import logo from '../assets/logo.png'
@@ -789,12 +793,17 @@ export function NewDesign() {
     return () => document.removeEventListener('keydown', onKey)
   })
 
-  // The desktop menu's items that have no key here (desktopMenu.ts); Pin is ChatList's.
+  // The desktop menu's items that have no key here (desktopMenu.ts); Pin and Archive are
+  // ChatList's. Fast and Creatify flip what the model picker's and the chat box's switches do.
   useEffect(() =>
     onMenuCommand((command) => {
       if (command === 'focusComposer') focusBox()
       else if (command === 'openPullRequests') go('pull-requests')
-      else if (command === 'newProject')
+      else if (command === 'toggleFastMode') toggleFast()
+      else if (command === 'toggleDesignMode') {
+        const box = creatifyBoxOf(active, chat, panel.open && panel.wide)
+        if (box !== undefined) setCreatify(box, !isCreatify(box))
+      } else if (command === 'newProject')
         void openFolder().then(() => {
           go('new-chat')
           focusBox()
@@ -900,6 +909,8 @@ export function NewDesign() {
           />
           {/* How the line to the server is doing (features/sidebar). */}
           <ConnectionLine />
+          {/* Once, after the classic interface: what changed (features/upgrade/NewLook.tsx). */}
+          <NewLook />
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
           <AgentsCard onOpen={openSettings} />
         </div>
@@ -926,6 +937,7 @@ export function NewDesign() {
             >
               {tab.page === 'new-chat' && <HomeBackdrop />}
               {tab.page === 'new-chat' && <Welcome />}
+              {tab.page === 'new-chat' && <HomeLine />}
               {tab.page === 'new-chat' && <Composer onSent={(sent) => turn(`chat:${sent}`)} />}
               {id && (
                 <ChatView

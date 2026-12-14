@@ -1,0 +1,71 @@
+/* The line above the chat box on New chat (features/home/HomeLine.tsx).
+   The page's grid gets three rows: the line hangs from the bottom of the first, the chat box
+   keeps the middle one, and the two outer rows share what is left, so the box stays exactly where
+   it stood without the line. While the first-run sheet is up the page keeps its own layout and
+   the line is not shown. */
+
+.nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome)) {
+  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome)) > .yl-chat {
+  grid-row: 2;
+}
+
+.f-home-line {
+  container: f-home-line / size;
+  grid-row: 1;
+  grid-column: 1;
+  align-self: stretch;
+  justify-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  min-width: 0;
+}
+
+.nd-body:has(> .f-agentset-welcome) > .f-home-line {
+  display: none;
+}
+
+/* The bottom margin keeps the room of the chat box's note (one line of `.yl-chat__note`, two
+   where the box is narrow), so a note coming or going moves nothing. */
+.f-home-line__text {
+  margin: 0 0 44px;
+  color: var(--nd-text);
+  font: 400 24px / 30px var(--font-ui);
+  letter-spacing: -0.015em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+@container f-home-line (width < 520px) {
+  .f-home-line__text {
+    margin-bottom: 58px;
+  }
+}
+
+/* Too low for the line and the note's room: the chat box wins. */
+@container f-home-line (height < 96px) {
+  .f-home-line__text {
+    visibility: hidden;
+  }
+}
+
+.f-home-line__text[data-arrive] {
+  animation: f-home-line-in 400ms var(--nd-glide) backwards;
+}
+
+@keyframes f-home-line-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-home-line__text[data-arrive] {
+    animation: none;
+  }
+}

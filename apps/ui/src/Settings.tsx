@@ -1,12 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type {
-  Agent,
-  AgentAccount,
-  GitHubStatus,
-  McpScope,
-  McpServer,
-  Skill,
-} from '@yolren/contracts'
+import type { Agent, AgentAccount, GitHubStatus } from '@yolren/contracts'
 import {
   addAccount,
   cancelSignIn,
@@ -36,53 +29,37 @@ import {
 } from './chat/store'
 import { Avatar } from './Avatar'
 import {
-  addServer,
-  createSkill,
   githubStatus,
-  listServers,
-  listSkills,
-  removeServer,
   setGitHubPrefs,
   switchGitHub,
-  trashSkill,
   useGitHubAccount,
   useGitHubPrefs,
 } from './connect'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { GitHubSignIn } from './GitHubSignIn'
-import { host, revealEntry } from './host'
+import { host } from './host'
 import {
   AgentsIcon,
   BrowserIcon,
-  FailedIcon,
   GitHubIcon,
-  GlobeIcon,
   InfoIcon,
   KeyboardIcon,
-  KeyIcon,
-  LaptopIcon,
   PlugIcon,
   PlusIcon,
   RefreshIcon,
   RunningIcon,
   SettingsIcon,
-  SlashIcon,
-  TerminalIcon,
   ToolIcon,
 } from './icons'
 import { projectOf, useWorkspace } from './workspace'
 import { panelTools } from './RightPanel'
-import { ChoiceMenu, type Choice } from './ChoiceMenu'
-import { ChevronIcon, FolderIcon } from './pages/NavIcons'
-import { SwapText } from './pages/SwapText'
-import { joinPath, shortPath } from './paths'
+import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Phone, PhoneNavIcon } from './settings/Phone'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
-import { SHOW_IN, TRASH } from './system'
 import { Tip } from './Tip'
 import { AddAgentsTool } from './settings/AddAgents'
 import { AgentGroups } from './settings/AgentGroups'
@@ -92,6 +69,7 @@ import { About } from './settings/About'
 import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance, AppearanceNavIcon } from './features/backdrop/Appearance'
+import { renameAccount } from './features/agentset/store'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -116,9 +94,29 @@ function standingText(account: AgentAccount, now: number): { text: string; high?
 function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccount; now: number }) {
   const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
+  // TasteCode's: the account's name, changed in place on its row (as a chat's is in the
+  // sidebar); nothing typed takes it back to its address.
+  const [renaming, setRenaming] = useState(false)
+  const [renameError, setRenameError] = useState('')
+  const editing = useRef(false)
   const inUse = agent.active === account.id
   const state = standingText(account, now)
   const name = nameOf(agent, account)
+  const canRename = agent.can?.accounts === true
+  const startRename = () => {
+    editing.current = true
+    setRenameError('')
+    setRenaming(true)
+  }
+  const endRename = (value: string | null) => {
+    if (!editing.current) return
+    editing.current = false
+    setRenaming(false)
+    if (value === null) return
+    const next = value.trim()
+    if (next === (account.label ?? '')) return
+    void renameAccount(agent.id, account.id, next).then((error) => setRenameError(error ?? ''))
+  }
 
   // The one thing to do with it now, at the row's end (signing in only where the agent can
   // be signed in from here).
@@ -147,12 +145,39 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           <span className="yl-set__name">{name}</span>
           {account.plan && <span className="yl-set__plan">{account.plan}</span>}
           {inUse && account.signedIn && <span className="yl-set__tag">In use</span>}
-          <span className="yl-set__state" data-high={state.high ? '' : undefined}>
+          <span
+            className="yl-set__state"
+            data-high={state.high ? '' : undefined}
+            title={state.text}
+          >
             {account.signingIn && <RunningIcon kind="chase" />}
-            {state.text}
+            <span className="yl-set__state-text">{state.text}</span>
           </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
+        {renaming && (
+          <input
+            className="f-agentset-rename"
+            aria-label="Account name"
+            defaultValue={account.label ?? ''}
+            placeholder={account.email ?? account.plan ?? agent.name}
+            maxLength={80}
+            spellCheck={false}
+            autoComplete="off"
+            ref={(input) => {
+              if (input && document.activeElement !== input) {
+                input.focus({ preventScroll: true })
+                input.select()
+              }
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Enter') endRename(e.currentTarget.value)
+              else if (e.key === 'Escape') endRename(null)
+            }}
+            onBlur={(e) => endRename(e.currentTarget.value)}
+          />
+        )}
         {act && (
           <button className="yl-set__btn" data-ink={act.ink ? '' : undefined} onClick={act.run}>
             {act.label}
@@ -193,11 +218,22 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                   : 'Its limits haven’t been read yet.'}
               </p>
             )}
+            {account.label && account.email && <p className="yl-set__note">{account.email}</p>}
             {account.org && <p className="yl-set__note">{account.org}</p>}
+            {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
             {account.builtIn ? (
-              <p className="yl-set__note">
-                {agent.name}’s own sign-in on this computer. Sign it out in {agent.name}.
-              </p>
+              <>
+                <p className="yl-set__note">
+                  {agent.name}’s own sign-in on this computer. Sign it out in {agent.name}.
+                </p>
+                {canRename && (
+                  <div className="yl-set__ask">
+                    <button className="yl-set__btn" onClick={startRename}>
+                      Rename
+                    </button>
+                  </div>
+                )}
+              </>
             ) : removing ? (
               <div className="yl-set__ask">
                 <span>Remove this account and its settings from {PRODUCT_NAME}?</span>
@@ -214,6 +250,11 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
               </div>
             ) : (
               <div className="yl-set__ask">
+                {canRename && (
+                  <button className="yl-set__btn" onClick={startRename}>
+                    Rename
+                  </button>
+                )}
                 {account.signedIn && (
                   <button className="yl-set__btn" onClick={() => signOut(agent.id, account.id)}>
                     Sign out
@@ -500,137 +541,6 @@ function Agents() {
   )
 }
 
-function MenuChip<T extends string>({
-  label,
-  value,
-  choices,
-  width,
-  disabled,
-  onPick,
-}: {
-  label: string
-  value: T
-  choices: (Choice & { id: T })[]
-  width: number
-  disabled?: boolean
-  onPick: (id: T) => void
-}) {
-  const chip = useRef<HTMLButtonElement>(null)
-  const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
-  const [changed, setChanged] = useState(false)
-  const on = choices.find((one) => one.id === value) ?? choices[0]!
-  return (
-    <>
-      <button
-        ref={chip}
-        type="button"
-        className="yl-chat__chip yl-set__chip"
-        aria-label={`${label}: ${on.label}`}
-        aria-haspopup="dialog"
-        aria-expanded={!!menu}
-        disabled={disabled}
-        onClick={(e) => setMenu((open) => (open ? null : { fromKeys: e.detail === 0 }))}
-      >
-        <span key={on.id} className="yl-chat__chip-icon" data-fresh={changed || undefined}>
-          {on.icon}
-        </span>
-        <SwapText text={on.label} />
-        <ChevronIcon size={12} className="yl-np__kind-chevron" />
-      </button>
-      <ChoiceMenu
-        open={!!menu}
-        fromKeys={menu?.fromKeys ?? false}
-        anchor={chip}
-        label={label}
-        width={width}
-        twoLine
-        choices={choices}
-        value={value}
-        onPick={(id) => {
-          if (id !== value) setChanged(true)
-          onPick(id as T)
-        }}
-        onClose={(returnFocus) => {
-          setMenu(null)
-          if (returnFocus) chip.current?.focus({ preventScroll: true })
-        }}
-      />
-    </>
-  )
-}
-
-function NewCard({
-  icon,
-  name,
-  namePlaceholder,
-  detail,
-  detailPlaceholder,
-  mono,
-  focus,
-  onName,
-  onDetail,
-}: {
-  icon: ReactNode
-  name: string
-  namePlaceholder: string
-  detail: string
-  detailPlaceholder: string
-  mono?: boolean
-  focus: boolean
-  onName: (value: string) => void
-  onDetail: (value: string) => void
-}) {
-  const field = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (!focus) return
-    const timer = setTimeout(() => field.current?.focus({ preventScroll: true }), 60)
-    return () => clearTimeout(timer)
-  }, [focus])
-  return (
-    <div className="yl-set__new">
-      <span className="yl-np__glyph yl-set__glyph" aria-hidden>
-        {icon}
-      </span>
-      <div className="yl-set__new-words">
-        <input
-          ref={field}
-          className="yl-np__title yl-set__new-name"
-          value={name}
-          placeholder={namePlaceholder}
-          aria-label="Name"
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(e) => onName(e.target.value)}
-        />
-        <input
-          className="yl-set__new-detail"
-          data-mono={mono || undefined}
-          value={detail}
-          placeholder={detailPlaceholder}
-          aria-label={detailPlaceholder}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(e) => onDetail(e.target.value)}
-        />
-      </div>
-    </div>
-  )
-}
-
-function Note({ text }: { text: string }) {
-  const [shown, setShown] = useState(text)
-  if (text && text !== shown) setShown(text)
-  return (
-    <div className="yl-acc" data-open={text ? '' : undefined}>
-      <div className="yl-acc__inner">
-        <p className="yl-np__error yl-set__new-note" role="alert">
-          {shown}
-        </p>
-      </div>
-    </div>
-  )
-}
-
 // TasteCode's: dev's own Settings modules (settings/McpServers.tsx, SkillList.tsx,
 // ApiConnection.tsx, pr/Review.tsx) still use these two of his earlier helpers.
 /** A segmented choice: a grey well, the one picked on a white pill that glides there. */
@@ -726,575 +636,19 @@ function useFolder() {
   return { cwd: real?.id ?? '', name: real?.name ?? null }
 }
 
-const SCOPE_NAME: Record<McpServer['scope'], string> = {
-  user: 'Yours',
-  project: 'Project',
-  local: 'Just you here',
-  plugin: 'Plugin',
-  'claude.ai': 'claude.ai',
-  managed: 'Your organization',
-  other: '',
-}
-
-function serverState(server: McpServer) {
-  switch (server.status) {
-    case 'connected':
-      return server.tools ? `${server.tools} tool${server.tools === 1 ? '' : 's'}` : 'Connected'
-    case 'needs-auth':
-      return 'Needs sign-in'
-    case 'failed':
-      return 'Failed'
-    case 'pending':
-      return 'Connecting'
-    case 'disabled':
-      return 'Off'
-  }
-}
-
-function ServerRow({
-  server,
-  cwd,
-  onGone,
-}: {
-  server: McpServer
-  cwd: string
-  onGone: () => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [removing, setRemoving] = useState<'ask' | 'busy' | null>(null)
-  const [error, setError] = useState('')
-  const own = server.scope === 'user' || server.scope === 'project' || server.scope === 'local'
-  const high = server.status === 'failed' || server.status === 'needs-auth'
-  const remove = async () => {
-    setRemoving('busy')
-    const done = await removeServer(cwd, server.name, server.scope as McpScope)
-    if (done.ok) onGone()
-    else {
-      setRemoving(null)
-      setError(done.error ?? 'It couldn’t be removed.')
-    }
-  }
-  return (
-    <div className="yl-set__account" data-open={open || undefined} data-flip={server.name}>
-      <div className="yl-set__line">
-        <button className="yl-set__row" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="yl-set__icon yl-set__status" data-status={server.status}>
-            {server.status === 'failed' ? (
-              <FailedIcon />
-            ) : server.status === 'pending' ? (
-              <RunningIcon kind="chase" />
-            ) : (
-              <span className="yl-set__dot" />
-            )}
-          </span>
-          <span className="yl-set__name">{server.name}</span>
-          {server.detail && <span className="yl-set__plan">{server.detail}</span>}
-          {SCOPE_NAME[server.scope] && (
-            <span className="yl-set__tag">{SCOPE_NAME[server.scope]}</span>
-          )}
-          <span className="yl-set__state" data-high={high || undefined}>
-            {serverState(server)}
-          </span>
-          <ChevronIcon className="yl-dd__chevron" />
-        </button>
-      </div>
-      <div className="yl-acc" data-open={open || undefined} inert={!open}>
-        <div className="yl-acc__inner">
-          <div className="yl-set__detail">
-            {server.error && <p className="yl-set__note yl-set__note--error">{server.error}</p>}
-            {server.status === 'needs-auth' && (
-              <p className="yl-set__note">
-                It needs you to sign in. In a terminal, run <code>claude</code>, then{' '}
-                <code>/mcp</code> and pick it.
-              </p>
-            )}
-            <p className="yl-set__note">
-              {server.transport === 'stdio'
-                ? `Runs ${server.detail ?? 'a command'} on this computer.`
-                : server.detail
-                  ? `Calls ${server.detail}.`
-                  : `Set outside ${PRODUCT_NAME}.`}{' '}
-              {server.scope === 'user'
-                ? 'Yours, in every project.'
-                : server.scope === 'project'
-                  ? 'Shared with the project in its .mcp.json.'
-                  : server.scope === 'local'
-                    ? 'Only for you, in this project.'
-                    : 'Set where it came from, so it’s changed there.'}
-            </p>
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
-            {own &&
-              (removing ? (
-                <div className="yl-set__ask">
-                  <span>Remove {server.name} from Claude Code?</span>
-                  <button
-                    className="yl-set__btn"
-                    disabled={removing === 'busy'}
-                    onClick={() => setRemoving(null)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    className="yl-set__btn"
-                    data-ink=""
-                    disabled={removing === 'busy'}
-                    onClick={() => void remove()}
-                  >
-                    {removing === 'busy' && <RunningIcon kind="chase" />}
-                    Remove
-                  </button>
-                </div>
-              ) : (
-                <div className="yl-set__ask">
-                  <button className="yl-set__btn" onClick={() => setRemoving('ask')}>
-                    Remove
-                  </button>
-                </div>
-              ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
+// Each page shows only what every agent's chats load, per agent and account, as TasteCode's
+// server reads it (settings/McpServers.tsx, settings/SkillList.tsx). An earlier group above
+// them asked the host to start Claude Code on its default configuration (~/.claude), so it
+// showed and changed a configuration the chats might not use at all, and told a user without
+// Claude Code that it wasn't installed.
 function Connections() {
   const { cwd, name } = useFolder()
-  const [servers, setServers] = useState<McpServer[] | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [adding, setAdding] = useState(false)
-  const [form, setForm] = useState({
-    name: '',
-    transport: 'http' as 'http' | 'stdio',
-    target: '',
-    scope: 'user' as McpScope,
-  })
-  const [busy, setBusy] = useState(false)
-  const [formError, setFormError] = useState('')
-  const [run, setRun] = useState(0)
-
-  useEffect(() => {
-    let live = true
-    setLoading(true)
-    void listServers(cwd).then((answer) => {
-      if (!live) return
-      setServers(answer.servers)
-      setError(answer.error ?? '')
-      setLoading(false)
-    })
-    return () => {
-      live = false
-    }
-  }, [cwd, run])
-
-  const nameOk = /^[\w.-]{1,64}$/.test(form.name)
-  const nameNote =
-    form.name && !nameOk ? 'A name is letters, numbers, dots, dashes and underscores.' : ''
-  const targetOk =
-    form.transport === 'http' ? /^https?:\/\/\S+$/.test(form.target.trim()) : !!form.target.trim()
-  const add = async () => {
-    if (!nameOk || !targetOk || busy) return
-    setBusy(true)
-    setFormError('')
-    const done = await addServer(cwd, form.name, form.scope, form.transport, form.target.trim())
-    setBusy(false)
-    if (!done.ok) return setFormError(done.error ?? 'It couldn’t be added.')
-    setAdding(false)
-    setForm({ name: '', transport: 'http', target: '', scope: 'user' })
-    setRun(run + 1)
-  }
-
-  return (
-    <>
-      <Heading title="MCP servers">
-        <button
-          className="yl-tool yl-set__spin"
-          aria-label="Check again"
-          data-spinning={loading || undefined}
-          onClick={() => setRun(run + 1)}
-        >
-          <RefreshIcon />
-          <Tip label="Check again" end />
-        </button>
-      </Heading>
-      <p className="yl-set__hint">
-        Tools your agents can use, as Claude Code sees them
-        {name ? ` in ${name}` : ''}. Yours work in every project; a project’s are shared in its
-        .mcp.json.
-      </p>
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          {servers === null ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Asking Claude Code…
-            </p>
-          ) : servers.length === 0 ? (
-            <p className="yl-set__loading">{error || 'No MCP servers yet.'}</p>
-          ) : (
-            servers.map((server) => (
-              <ServerRow
-                key={`${server.scope}:${server.name}`}
-                server={server}
-                cwd={cwd}
-                onGone={() => setRun(run + 1)}
-              />
-            ))
-          )}
-        </div>
-        <button
-          className="yl-set__add"
-          aria-expanded={adding}
-          onClick={() => {
-            setAdding(!adding)
-            setFormError('')
-          }}
-        >
-          <span className="yl-set__icon yl-set__plus" data-open={adding || undefined}>
-            <PlusIcon />
-          </span>
-          Add a server
-        </button>
-        <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
-          <div className="yl-acc__inner">
-            <form
-              className="yl-set__new-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void add()
-              }}
-            >
-              <NewCard
-                icon={
-                  <span key={form.transport} className="yl-np__glyph-in" data-fresh="">
-                    {form.transport === 'http' ? <GlobeIcon /> : <TerminalIcon />}
-                  </span>
-                }
-                name={form.name}
-                namePlaceholder="Name, like github"
-                detail={form.target}
-                detailPlaceholder={
-                  form.transport === 'http'
-                    ? 'https://mcp.example.com/mcp'
-                    : 'npx -y @modelcontextprotocol/server-filesystem ~/Documents'
-                }
-                mono
-                focus={adding}
-                onName={(value) => {
-                  setForm({ ...form, name: value })
-                  setFormError('')
-                }}
-                onDetail={(value) => {
-                  setForm({ ...form, target: value })
-                  setFormError('')
-                }}
-              />
-              <Note text={formError || nameNote} />
-              <div className="yl-np__foot yl-set__new-foot">
-                <div className="yl-set__chips">
-                  <MenuChip
-                    label="Kind"
-                    value={form.transport}
-                    width={256}
-                    disabled={busy}
-                    choices={[
-                      {
-                        id: 'http',
-                        label: 'URL',
-                        detail: 'A server reached over the web',
-                        icon: <GlobeIcon />,
-                      },
-                      {
-                        id: 'stdio',
-                        label: 'Command',
-                        detail: 'A program Claude Code starts',
-                        icon: <TerminalIcon />,
-                      },
-                    ]}
-                    onPick={(transport) => setForm({ ...form, transport })}
-                  />
-                  <MenuChip
-                    label="Where"
-                    value={form.scope}
-                    width={280}
-                    disabled={busy}
-                    choices={[
-                      {
-                        id: 'user',
-                        label: 'Every project',
-                        detail: 'Yours, wherever you work',
-                        icon: <LaptopIcon />,
-                      },
-                      ...(cwd
-                        ? [
-                            {
-                              id: 'project' as const,
-                              label: 'Shared here',
-                              detail: `In ${name}’s .mcp.json, for everyone`,
-                              icon: <FolderIcon />,
-                            },
-                            {
-                              id: 'local' as const,
-                              label: 'Just me here',
-                              detail: `Only you, only in ${name}`,
-                              icon: <KeyIcon />,
-                            },
-                          ]
-                        : []),
-                    ]}
-                    onPick={(scope) => setForm({ ...form, scope })}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="yl-np__go"
-                  data-ready={(nameOk && targetOk) || busy || undefined}
-                  aria-disabled={!nameOk || !targetOk}
-                  aria-busy={busy || undefined}
-                >
-                  {busy && <RunningIcon kind="chase" />}
-                  <SwapText text={busy ? 'Adding…' : 'Add'} />
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      </div>
-      <McpServers cwd={cwd} project={name} />
-    </>
-  )
-}
-
-function SkillRow({ skill, onGone }: { skill: Skill; onGone: () => void }) {
-  const [open, setOpen] = useState(false)
-  const [trashing, setTrashing] = useState(false)
-  const shownPath = shortPath(skill.path)
-  return (
-    <div className="yl-set__account" data-open={open || undefined}>
-      <div className="yl-set__line">
-        <button
-          className="yl-set__row yl-set__row--two"
-          aria-expanded={open}
-          onClick={() => {
-            setOpen(!open)
-            setTrashing(false)
-          }}
-        >
-          <span className="yl-set__icon">
-            {skill.kind === 'skill' ? <ToolIcon /> : <SlashIcon />}
-          </span>
-          <span className="yl-set__words">
-            <span className="yl-set__name">
-              {skill.kind === 'command' ? `/${skill.name}` : skill.name}
-            </span>
-            {skill.description && <span className="yl-set__about">{skill.description}</span>}
-          </span>
-          <span className="yl-set__tag">{skill.where === 'project' ? 'Project' : 'Yours'}</span>
-          <ChevronIcon className="yl-dd__chevron" />
-        </button>
-      </div>
-      <div className="yl-acc" data-open={open || undefined} inert={!open}>
-        <div className="yl-acc__inner">
-          <div className="yl-set__detail">
-            <p className="yl-set__note">
-              {skill.kind === 'skill'
-                ? 'A skill: Claude Code uses it when what you ask fits what it says it does.'
-                : `A command: it runs when you type /${skill.name} in a chat.`}{' '}
-              <span className="yl-set__path">{shownPath}</span>
-            </p>
-            {trashing ? (
-              <div className="yl-set__ask">
-                <span>
-                  Put {skill.name} in the {TRASH}?
-                </span>
-                <button className="yl-set__btn" onClick={() => setTrashing(false)}>
-                  Cancel
-                </button>
-                <button
-                  className="yl-set__btn"
-                  data-ink=""
-                  onClick={() => void trashSkill(skill).then((ok) => ok && onGone())}
-                >
-                  Move to {TRASH}
-                </button>
-              </div>
-            ) : (
-              <div className="yl-set__ask">
-                {host.available && (
-                  <button className="yl-set__btn" onClick={() => revealEntry(skill.path)}>
-                    {SHOW_IN}
-                  </button>
-                )}
-                <button className="yl-set__btn" onClick={() => setTrashing(true)}>
-                  Move to {TRASH}
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
+  return <McpServers cwd={cwd} project={name} />
 }
 
 function Skills() {
   const { cwd, name } = useFolder()
-  const [skills, setSkills] = useState<Skill[] | null>(null)
-  const [run, setRun] = useState(0)
-  const [adding, setAdding] = useState(false)
-  const [form, setForm] = useState({
-    name: '',
-    description: '',
-    where: 'user' as 'user' | 'project',
-  })
-  const [busy, setBusy] = useState(false)
-  const [made, setMade] = useState<{ path?: string; error?: string } | null>(null)
-
-  useEffect(() => {
-    let live = true
-    void listSkills(cwd).then((list) => live && setSkills(list))
-    return () => {
-      live = false
-    }
-  }, [cwd, run])
-
-  const ok = !!form.name.trim() && !!form.description.trim()
-  const create = async () => {
-    if (!ok || busy) return
-    setBusy(true)
-    const done = await createSkill(cwd, form.where, form.name, form.description)
-    setBusy(false)
-    setMade(done)
-    if (done.path) {
-      setAdding(false)
-      setForm({ name: '', description: '', where: 'user' })
-      setRun(run + 1)
-    }
-  }
-
-  const project = skills?.filter((one) => one.where === 'project') ?? []
-  const yours = skills?.filter((one) => one.where === 'user') ?? []
-
-  return (
-    <>
-      <Heading title="Skills and commands">
-        <button className="yl-tool" aria-label="Read again" onClick={() => setRun(run + 1)}>
-          <RefreshIcon />
-          <Tip label="Read again" end />
-        </button>
-      </Heading>
-      <p className="yl-set__hint">
-        Skills teach Claude Code how to do something, and it uses one when it fits. Commands run
-        when you type their name after /{name ? `. ${name}’s come first.` : '.'}
-      </p>
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          {skills === null ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Reading them…
-            </p>
-          ) : skills.length === 0 ? (
-            <p className="yl-set__loading">None yet.</p>
-          ) : (
-            [...project, ...yours].map((skill) => (
-              <SkillRow key={skill.path} skill={skill} onGone={() => setRun(run + 1)} />
-            ))
-          )}
-        </div>
-        {made?.path && (
-          <div className="yl-set__made">
-            <span>Made it. Fill in its SKILL.md to teach it what to do.</span>
-            {host.available && (
-              <button
-                className="yl-set__btn"
-                onClick={() => revealEntry(joinPath(made.path!, 'SKILL.md'))}
-              >
-                {SHOW_IN}
-              </button>
-            )}
-          </div>
-        )}
-        <button
-          className="yl-set__add"
-          aria-expanded={adding}
-          onClick={() => {
-            setAdding(!adding)
-            setMade(null)
-          }}
-        >
-          <span className="yl-set__icon yl-set__plus" data-open={adding || undefined}>
-            <PlusIcon />
-          </span>
-          New skill
-        </button>
-        <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
-          <div className="yl-acc__inner">
-            <form
-              className="yl-set__new-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void create()
-              }}
-            >
-              <NewCard
-                icon={<ToolIcon />}
-                name={form.name}
-                namePlaceholder="Name, like release-notes"
-                detail={form.description}
-                detailPlaceholder="What it does, and when to use it"
-                focus={adding}
-                onName={(value) => setForm({ ...form, name: value })}
-                onDetail={(value) => setForm({ ...form, description: value })}
-              />
-              <Note text={made?.error ?? ''} />
-              <div className="yl-np__foot yl-set__new-foot">
-                <div className="yl-set__chips">
-                  <MenuChip
-                    label="Where"
-                    value={form.where}
-                    width={264}
-                    disabled={busy}
-                    choices={[
-                      {
-                        id: 'user',
-                        label: 'Yours',
-                        detail: 'In every project you open',
-                        icon: <LaptopIcon />,
-                      },
-                      ...(cwd
-                        ? [
-                            {
-                              id: 'project' as const,
-                              label: `In ${name}`,
-                              detail: 'In its .claude folder, for everyone',
-                              icon: <FolderIcon />,
-                            },
-                          ]
-                        : []),
-                    ]}
-                    onPick={(where) => setForm({ ...form, where })}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="yl-np__go"
-                  data-ready={ok || busy || undefined}
-                  aria-disabled={!ok}
-                  aria-busy={busy || undefined}
-                >
-                  {busy && <RunningIcon kind="chase" />}
-                  <SwapText text={busy ? 'Creating…' : 'Create'} />
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      </div>
-      <SkillList cwd={cwd} project={name} />
-    </>
-  )
+  return <SkillList cwd={cwd} project={name} />
 }
 
 function GitHub() {

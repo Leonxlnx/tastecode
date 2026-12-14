@@ -22,7 +22,7 @@ import type {
   SimDevice,
   SimSettings,
 } from '@yolren/contracts'
-import { runGit } from './git'
+import { gitFile, runGit } from './git'
 
 const run = promisify(execFile)
 
@@ -277,9 +277,25 @@ async function baseOf(root: string) {
   return head ? 'HEAD' : EMPTY_TREE
 }
 
-export async function readChanges(path: string) {
+export async function readChanges(path: string): Promise<{
+  repo: boolean
+  root: string
+  branch: string | null
+  files: Change[]
+  git?: 'missing'
+}> {
   const root = (await gitOutput(['rev-parse', '--show-toplevel'], path)).trim()
-  if (!root) return { repo: false, root: path, branch: null, files: [] as Change[] }
+  if (!root) {
+    // Without git every folder reads as no repository; say which it is.
+    const missing = (await gitFile()) === undefined
+    return {
+      repo: false,
+      root: path,
+      branch: null,
+      files: [],
+      ...(missing ? { git: 'missing' } : {}),
+    }
+  }
   const [base, branch, status] = await Promise.all([
     baseOf(root),
     gitOutput(['symbolic-ref', '--short', '-q', 'HEAD'], root),
@@ -335,6 +351,33 @@ export async function readChanges(path: string) {
   }
   files.sort((a, b) => byName.compare(a.file, b.file))
   return { repo: true, root, branch: branch.trim() || null, files }
+}
+
+/**
+ * Starts a repository on branch main in a folder that is in none, for Changes' "Start a
+ * repository here". A git older than 2.28 has no `-b`: it starts on its own default branch.
+ */
+export async function startRepository(path: string): Promise<Done> {
+  try {
+    if (!(await stat(path)).isDirectory()) return { ok: false, error: 'That isn’t a folder.' }
+  } catch {
+    return { ok: false, error: 'That folder isn’t there any more.' }
+  }
+  if (!(await gitFile())) return { ok: false, error: 'Git isn’t installed.' }
+  if ((await gitOutput(['rev-parse', '--show-toplevel'], path)).trim())
+    return { ok: false, error: 'This folder is already in a repository.' }
+  try {
+    await runGit(['init', '-b', 'main'], { cwd: path, timeout: GIT_TIMEOUT_MS })
+    return { ok: true }
+  } catch {
+    try {
+      await runGit(['init'], { cwd: path, timeout: GIT_TIMEOUT_MS })
+      return { ok: true }
+    } catch (error) {
+      const said = (error as { stderr?: string }).stderr?.trim()
+      return { ok: false, error: said || 'git couldn’t start a repository here.' }
+    }
+  }
 }
 
 function capped(patch: string) {

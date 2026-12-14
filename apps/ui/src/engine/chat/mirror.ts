@@ -917,8 +917,15 @@ export class ChatMirror {
           parts: userParts(turn),
           queued: true,
         })
-      } else if (item.kind === 'user' && !item.queued && !this.devs.has(turn.id)) {
-        this.setQueued(turn.id, true)
+      } else if (item.kind === 'user' && !this.devs.has(turn.id)) {
+        if (!item.queued) this.setQueued(turn.id, true)
+        // Shown as it was sent, its pictures have no path yet: the server's copy names where
+        // each was saved, so Edit can put them back in the box (chat/Queued.tsx).
+        const row = this.rowAt(turn.id)
+        if (row?.kind === 'user') {
+          const parts = withPaths(row.parts, turn)
+          if (parts.some((part, at) => part !== row.parts[at])) this.put({ ...row, parts })
+        }
       }
     }
     const left = [...this.listed].filter((id) => !listed.has(id) && this.waiting.has(id))

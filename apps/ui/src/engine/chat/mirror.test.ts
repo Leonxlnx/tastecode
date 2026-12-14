@@ -359,6 +359,35 @@ describe('tools', () => {
     })
   })
 
+  // The simulator's server is the app's too (id `tastecode-simulator`, kept for the same reason).
+  it.each(['mcp__tastecode-simulator__tap', 'tastecode-simulator.tap', 'tastecode-simulator_tap'])(
+    'names the app’s simulator server by the product: %s',
+    (name) => {
+      const chat = run([
+        started(),
+        end({ id: 'x1', type: 'tool_call', text: `${name}\n{"x":1,"y":2}\nok` }),
+      ])
+      expect(chat.history().items[0]).toMatchObject({ name, title: 'Tap', detail: PRODUCT_NAME })
+    },
+  )
+
+  // A bundled skill's id carries the app's Claude Code plugin name; the row shows the skill.
+  it('shows a bundled skill by its own name', () => {
+    const chat = run([
+      started(),
+      end({ id: 'x1', type: 'tool_call', text: 'Skill\n{"skill":"tastecode:cinetic"}\nok' }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ title: 'Skill', detail: 'cinetic' })
+  })
+
+  it('keeps another plugin’s skill name as it is', () => {
+    const chat = run([
+      started(),
+      end({ id: 'x1', type: 'tool_call', text: 'Skill\n{"skill":"acme:docs"}\nok' }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ title: 'Skill', detail: 'acme:docs' })
+  })
+
   it('names another MCP server by its id', () => {
     const chat = run([
       started(),
@@ -812,6 +841,27 @@ describe('your own messages', () => {
       queued: true,
     })
     expect(chat.setQueue([])).toEqual(['local:1', 'other'])
+  })
+
+  it("gives a waiting message's pictures the paths the server's queue names", () => {
+    const chat = run([started()])
+    chat.addUser(
+      'local:1',
+      [{ image: 'shot.png', thumb: 'data:image/png;base64,T' }, { text: 'look' }],
+      10,
+      true,
+    )
+    chat.setQueue([{ id: 'local:1', text: 'look', attachments: ['C:/t/shot.png'], createdAt: 10 }])
+    expect(chat.history().items.at(-1)).toEqual({
+      id: 'local:1',
+      kind: 'user',
+      at: 10,
+      parts: [
+        { image: 'shot.png', thumb: 'data:image/png;base64,T', path: 'C:/t/shot.png' },
+        { text: 'look' },
+      ],
+      queued: true,
+    })
   })
 
   it('takes a row out by sending the chat whole', () => {

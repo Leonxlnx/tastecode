@@ -267,7 +267,7 @@ export function RestoreCard({
             <p className="f-chatflow-restore__line">
               {files && files.length > 0
                 ? 'What came after it leaves the chat, and these files go back as they were:'
-                : 'What came after it leaves the chat. No files changed since.'}
+                : 'What came after it leaves the chat. None of this chat’s files changed since.'}
             </p>
             {shown.map((file) => (
               <div key={file} className="yl-files__row">

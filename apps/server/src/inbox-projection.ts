@@ -17,6 +17,8 @@ export type InboxProjection = {
   approvals?: Set<string> | undefined
   inputs?: Set<string> | undefined
   last: 'idle' | 'failed'
+  /** Its last turn was cut when the app closed (the restart notice), until another ends. */
+  stopped?: true | undefined
 }
 
 export function emptyInboxProjection(): InboxProjection {
@@ -24,7 +26,9 @@ export function emptyInboxProjection(): InboxProjection {
 }
 
 export function isEmptyInboxProjection(projection: InboxProjection): boolean {
-  return projection.last === 'idle' && !projection.approvals && !projection.inputs
+  return (
+    projection.last === 'idle' && !projection.approvals && !projection.inputs && !projection.stopped
+  )
 }
 
 export function affectsInboxProjection(event: DomainEvent): boolean {
@@ -51,10 +55,16 @@ export function applyInboxProjectionEvent(projection: InboxProjection, event: Do
   if (event.type === 'user_input.resolved' && projection.inputs?.delete(event.id)) {
     if (projection.inputs.size === 0) delete projection.inputs
   }
-  if (event.type === 'thread.error' && !RESTART_NOTICES.has(event.message)) {
-    projection.last = 'failed'
+  if (event.type === 'thread.error') {
+    if (RESTART_NOTICES.has(event.message)) {
+      projection.stopped = true
+    } else {
+      projection.last = 'failed'
+      delete projection.stopped
+    }
   }
   if (event.type === 'turn.completed') {
     projection.last = event.status === 'failed' ? 'failed' : 'idle'
+    delete projection.stopped
   }
 }

@@ -9,6 +9,7 @@ vi.mock('../chat/ChatView', () => ({ ChatView: nothing }))
 vi.mock('../Composer', () => ({ Composer: nothing }))
 vi.mock('../ChatList', () => ({ ChatList: nothing }))
 vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
+vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
 vi.mock('../Welcome', () => ({ Welcome: nothing }))
 vi.mock('../ModuleNav', () => ({ ModuleNav: nothing }))
 vi.mock('../Palette', () => ({ Palette: nothing }))
@@ -77,6 +78,23 @@ const press = (key: string, repeat = false) =>
       }),
     )
   })
+
+describe('the line above the chat box', () => {
+  const line = () =>
+    [...host.querySelectorAll('h1')].find((one) => one.textContent === 'What are we building?')
+
+  it('shows on New chat', async () => {
+    await act(async () => root.render(<NewDesign />))
+    expect(line()).toBeTruthy()
+  })
+
+  it('does not show on a chat', async () => {
+    localStorage.setItem('yolren.tabs', JSON.stringify({ tabs: [{ page: 'chat:abc' }], on: 0 }))
+    await act(async () => root.render(<NewDesign />))
+    expect(host.querySelector('.nd-body[data-page="chat"]')).toBeTruthy()
+    expect(line()).toBeUndefined()
+  })
+})
 
 describe('the window’s close key', () => {
   it('closes one thing per press: a held key’s repeats close nothing more', async () => {

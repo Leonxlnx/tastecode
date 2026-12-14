@@ -46,7 +46,7 @@ import {
 } from './chats'
 import { play, snapshot, stillCopy, type Snapshot } from './flip'
 import { host } from './host'
-import { onMenuCommand } from './desktopMenu'
+import { archivable, onMenuCommand } from './desktopMenu'
 import { IconMenu } from './IconMenu'
 import {
   ActivityIcon,
@@ -101,6 +101,8 @@ const SAID: Record<ChatStatus, string> = {
   waiting: 'Needs you',
   failed: 'Failed',
   ready: 'New',
+  // Cut when the app closed: the word the chat page uses for a stopped turn; no mark of its own.
+  stopped: 'Stopped',
 }
 
 /** The example chats are the designer's demo's (a plain browser with no host and no server):
@@ -275,12 +277,21 @@ export function ChatList({
     setChats(({ chats, pinned }) => ({ chats, pinned: pinned.filter((one) => one !== id) }))
   }
 
-  // The desktop menu's Pin or Unpin Chat: the chat that's up (desktopMenu.ts).
+  // The desktop menu's Pin or Unpin Chat and Archive Chat: the chat that's up (desktopMenu.ts).
+  // Archive does what the row's Archive does, and only where the row's menu offers it.
   useEffect(() =>
     onMenuCommand((command) => {
-      if (command !== 'toggleSessionPin' || !selected) return
-      if (pinned.includes(selected)) unpin(selected)
-      else pin(selected)
+      if (!selected) return
+      if (command === 'toggleSessionPin') {
+        if (pinned.includes(selected)) unpin(selected)
+        else pin(selected)
+      } else if (command === 'archiveSession') {
+        const here = chats.find((chat) => chat.id === selected)
+        if (!archivable(here, pinned.includes(selected))) return
+        moving()
+        if (hold?.id === selected) setHold(null)
+        archiveChat(selected, true)
+      }
     }),
   )
 

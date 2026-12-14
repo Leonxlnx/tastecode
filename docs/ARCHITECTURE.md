@@ -1124,7 +1124,7 @@ same behaviour (`apps/server/src/computer-use/`).
   scaled to fit 1280 x 800; coordinates are pixels of that picture and the server maps them to
   the screen. What the screen shows reaches the agent as data, not instructions.
 - **Consent.** Off until the user turns it on (app setting `computer-use`); listed only while on
-  and only where a driver exists. Each chat then asks before its first action, whatever its
+  and only where a driver exists. A chat then asks before its first action in each turn, whatever its
   access level, through the same server-owned `permissions` approval that sub-agent starts use:
   approve holds for the turn, approve-session for the chat. TasteCode's own sub-agents and side
   chats get no agent-tools token, and the turn check refuses a chat with a parent as well. A
@@ -1289,4 +1289,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-11-23 | Added local iOS/Android Simulator workspace tabs, Settings › Simulator, ticketed loopback stream proxy, typed `simctl`/`adb` controls, and per-thread `/mcp` agent device tools.                                                                                                                          |
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
-| 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per chat, one chat at a time, with Stop.                                                                                                                             |
+| 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |

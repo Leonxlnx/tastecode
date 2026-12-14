@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
+  COMPUTER_USE_STOP_LABEL,
   PRODUCT_NAME,
   type ApprovalDecision,
   type ComputerUseStatus,
@@ -47,6 +48,13 @@ const WHOLE_CHAT = '*'
 
 /** What the agent reads when the desktop did not confirm it shows that the computer is in use. */
 export const COMPUTER_INDICATOR_REFUSED = `${PRODUCT_NAME} could not show that an agent is using the computer, so nothing was done. Continue without computer use.`
+
+/**
+ * What the chat shows the user, once per turn, when the desktop answered that it cannot show
+ * that the computer is in use (its stop key is held by another app). Only words: what is
+ * refused is decided where the refusal is, not here.
+ */
+export const COMPUTER_STOP_KEY_TAKEN = `${COMPUTER_USE_STOP_LABEL} is in use by another app, so computer use is off for this turn.`
 
 /**
  * What the agent reads when its permission was taken back while its action was under way or
@@ -338,8 +346,11 @@ export class ComputerUseBroker {
         // so it does not stay "controlling" without a pill, and later actions do not wait again.
         const refused = !shown && this.#indicator?.refused() === true
         if (refused) {
+          const told = this.#cannotShow.get(threadId) === turnId
           this.#cannotShow.set(threadId, turnId)
           if (this.#controlling.delete(threadId)) this.#changed()
+          // The user is told why once per turn; the agent reads its own refusal per action.
+          if (!told) this.#tellCannotShow(threadId, turnId)
         }
         // While it waited on the pill the user may have stopped it, input from elsewhere may
         // have taken the permission back, or the turn may have ended.
@@ -520,6 +531,21 @@ export class ComputerUseBroker {
       },
     })
     return ask
+  }
+
+  /** A line on the chat, in the turn whose computer use the desktop could not show. */
+  #tellCannotShow(threadId: string, turnId: string): void {
+    this.#host.record(threadId, {
+      type: 'item.completed',
+      item: {
+        id: `computer-stop-key-${randomUUID()}`,
+        turnId,
+        type: 'error',
+        status: 'completed',
+        text: COMPUTER_STOP_KEY_TAKEN,
+        createdAt: this.#now(),
+      },
+    })
   }
 
   #settle(ask: Ask, outcome: AskOutcome): void {

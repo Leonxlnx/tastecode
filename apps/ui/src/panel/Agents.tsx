@@ -27,7 +27,15 @@ import { CheckIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { Empty, PaneHead, Tool } from './parts'
 import { useHelpers, useHelperTalk } from '../features/subagents/store'
-import { ago, Clock, Joined, nameOf, STATE_WORDS, workOf } from '../features/subagents/parts'
+import {
+  ago,
+  Clock,
+  failureOf,
+  Joined,
+  nameOf,
+  STATE_WORDS,
+  workOf,
+} from '../features/subagents/parts'
 
 export function HelpersPane({ active }: PaneProps) {
   const current = useCurrentChat()
@@ -128,15 +136,20 @@ function When({ helper, now }: { helper: ChatHelper; now: number }) {
       <span className="f-subagents-when">{took(now - helper.at)}</span>
     )
   const since = ago(now - (helper.at + (helper.ms ?? 0)))
+  const failure = failureOf(helper)
   const words =
     helper.state === 'failed'
-      ? `Failed · ${since}`
+      ? `Failed · ${since}${failure ? ` · ${failure.line}` : ''}`
       : helper.state === 'stopped'
         ? `Stopped · ${since}`
         : helper.ms !== undefined && helper.ms >= 1000
           ? `Took ${took(helper.ms)} · ${since}`
           : since
-  return <span className="f-subagents-when">{words}</span>
+  return (
+    <span className="f-subagents-when" {...(failure ? { 'data-reason': '' } : {})}>
+      {words}
+    </span>
+  )
 }
 
 function HelperRow({
@@ -150,10 +163,13 @@ function HelperRow({
 }) {
   const about = [helper.on, helper.task].filter(Boolean).join(' · ')
   const work = workOf(helper).join(' · ')
+  // A failed one's row says the first line of why; the whole of it on hover.
+  const failure = failureOf(helper)
   return (
     <button
       className="f-subagents-row yl-hov"
       data-state={helper.state}
+      {...(failure ? { title: failure.whole } : {})}
       onClick={() => onOpen(helper.item)}
     >
       <span className="f-subagents-mark">

@@ -7,6 +7,7 @@ import {
   SubagentBroker,
   mentions,
   shorten,
+  type AgentModelChoice,
   type SubagentAccountFailure,
   type SubagentChildSpec,
   type SubagentHost,
@@ -34,6 +35,8 @@ type FixtureState = {
   /** What the account check answers after a failure. */
   accountFailure?: Promise<SubagentAccountFailure | undefined> | SubagentAccountFailure
   rooms?: AgentAccountRoom[]
+  /** The lists the host holds, when not the two below. */
+  choices?: AgentModelChoice[]
 }
 
 /** `accounts`: the host places sub-agents on accounts, as the orchestrator does. */
@@ -58,18 +61,19 @@ function fixture({ accounts = false }: { accounts?: boolean } = {}) {
   let clock = 1_000
   const host: SubagentHost = {
     parent: () => state.parent,
-    choices: () => [
-      {
-        provider: 'codex',
-        name: 'Codex',
-        models: [{ id: 'gpt-5.5', name: 'GPT-5.5', default: true }],
-      },
-      {
-        provider: 'claude-code',
-        name: 'Claude Code',
-        models: [{ id: 'opus', name: 'Opus 5.5', default: true }],
-      },
-    ],
+    choices: () =>
+      state.choices ?? [
+        {
+          provider: 'codex',
+          name: 'Codex',
+          models: [{ id: 'gpt-5.5', name: 'GPT-5.5', default: true }],
+        },
+        {
+          provider: 'claude-code',
+          name: 'Claude Code',
+          models: [{ id: 'opus', name: 'Opus 5.5', default: true }],
+        },
+      ],
     otherProvidersAllowed: () => state.otherProviders,
     createChild: async (spec) => {
       created.push(spec)
@@ -308,7 +312,7 @@ describe('SubagentBroker', () => {
     const asked = f.approvals()[0] as Extract<DomainEvent, { type: 'approval.requested' }>
     expect(asked.request).toMatchObject({
       kind: 'permissions',
-      reason: 'Start a subagent on codex (gpt-5.5): Check the tests.',
+      reason: 'Start a subagent on Codex (GPT-5.5): Check the tests.',
     })
     // A wait does not return at once for a start the user has not answered.
     const waiting = f.broker.wait(
@@ -350,6 +354,38 @@ describe('SubagentBroker', () => {
     await expect(start(f.broker)).resolves.toMatchObject({ agent_id: 'a5', status: 'running' })
     await settle()
     expect(f.created).toHaveLength(3)
+  })
+
+  // S03-05: the question named raw ids ("Start a subagent on kimi (kimi-k3)").
+  it("names the agent and model in the start question as the app's lists do", async () => {
+    const f = fixture()
+    f.state.parent = { ...f.state.parent, approval: 'ask' }
+    f.state.choices = [
+      {
+        provider: 'acp',
+        agent: 'kimi',
+        name: 'Kimi',
+        models: [{ id: 'kimi-k3', name: 'Kimi K3', default: true }],
+      },
+      { provider: 'claude-code', name: 'Claude Code', models: [{ id: 'opus', name: 'Opus 5.5' }] },
+    ]
+    await f.broker.start(caller, {
+      provider: 'acp',
+      agent: 'kimi',
+      model: 'kimi-k3',
+      name: 'Scout',
+      task: 'Read the tests.',
+    })
+    // Without a model named, only the agent.
+    await f.broker.start(caller, { task: 'Check the tests.' })
+    const reasons = f
+      .approvals()
+      .filter((event) => event.type === 'approval.requested')
+      .map((event) => event.request.reason)
+    expect(reasons).toEqual([
+      'Start a subagent on Kimi (Kimi K3), "Scout": Read the tests.',
+      'Start a subagent on Claude Code: Check the tests.',
+    ])
   })
 
   it('ends an unanswered start with the turn that asked', async () => {

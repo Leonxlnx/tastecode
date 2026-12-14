@@ -234,9 +234,13 @@ Each entry names the step of the base work that made the edit:
 - `ChatList.tsx` (panels): `EXAMPLES = host.demo` (was `!host.available`); the desktop menu's
   Pin or Unpin Chat through `onMenuCommand` (`desktopMenu.ts`); the delete confirmation reads
   `PRODUCT_NAME`. Why: example chats were listed next to the server's in a browser with the
-  engine; the menu item did nothing; the product's name.
+  engine; the menu item did nothing; the product's name. Also the menu's Archive Chat for the
+  chat that's up, where `archivable` (`desktopMenu.ts`, the row menu's rule) allows it. Why:
+  the menu item was left out because nothing in the page answered it.
 - `pages/NewDesign.tsx` (panels, shell): the menu's keyless commands through `onMenuCommand`
-  (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`);
+  (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`;
+  Toggle Fast Mode with `toggleFast`, Toggle Creatify with `setCreatify` for the box
+  `creatifyBoxOf` names);
   the sidebar name reads `PRODUCT_NAME`; `<UpdateButton />` in `.nd-top__actions` and a
   `useEffect(() => watchChats(...))` (shell). Why: those menu items did nothing; the product's
   name; updates in the sidebar's top bar, and the shell hears which chats work or need you.
@@ -397,6 +401,9 @@ the comments in his files are mostly gone; the code was checked to be the same.
 - `chat/ChatView.tsx` (#2788, #2800): queued messages leave the thread for his card over the
   chat box; our queue (`useQueue`, `chat/Queued.tsx`: Edit, Move, Remove) stays wired but has no
   queued rows to draw. The `Turn` drawn by our `ChatRow` gets his `agent` and `account` props.
+  Each row of his card ends with our `QueueRowActs` (`chat/Queued.tsx`: Edit and Remove, with
+  his `Act` buttons and icons), and `styles/chat.css` has `.yl-queue__acts` after his
+  `.yl-queue__one` rules (G-10). Why: a waiting message could not be taken back or edited.
 - `Settings.tsx` (#2779, #2794, #2788): `Segments` and `Field` stay, exported, after his new
   `Note`; `ArchiveSetting` stays first after the notifications in General, then his Chat and
   While an agent works sections. Why: `settings/McpServers.tsx`, `SkillList.tsx`,
@@ -452,6 +459,15 @@ fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is
   his `Markdown` import moved there. Why: agents' text arrives in bursts and was drawn as it
   came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
   behind the agent at an even pace.
+
+### `apps/ui/src`: a line above the chat box on New chat (2026-12-14)
+
+The line is ours (`features/home/HomeLine.tsx`, `styles/features/home.css`).
+
+- `pages/NewDesign.tsx`: `<HomeLine />` in the New chat page's body after `<Welcome />`, and its
+  import. Why: the user asked for a sentence above the chat box as Sable has it. Its CSS gives
+  the page's grid three rows only while the line is there and the first-run sheet is not; the
+  chat box keeps its exact place and his rules are not changed.
 
 ### `apps/ui/src`: the animated background (2026-12-11)
 
@@ -532,6 +548,119 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   last picture, so every later address or Reload went to a page that no longer existed ("Invalid
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
+
+### A word for people updating from the classic interface (2026-12-14)
+
+A one-time card for installs that ran 0.5.1 (`features/upgrade/NewLook.tsx`, ours, with its test;
+`styles/features/upgrade.css`, ours; it reuses his agents card's classes from `desktop.css`).
+
+- `pages/NewDesign.tsx`: `<NewLook />` in the sidebar above `<AgentsCard />`, and its import.
+  It renders nothing on a fresh install. Why: after the update the app looks different and
+  nothing said so (w10 gap G-11).
+
+### Account names (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `AgentAccount` is `{…} & AgentAccountExtras`
+  (`agents-extra.ts`, ours: an optional `label`), and its import. Why: the name a user gave an
+  account (0.5.1's "Work", "Ultra2") reaches the window; the engine fills it from
+  `accounts.list`, leaving out the server's own "Default" and "Account <n>".
+- `agents.ts`: `nameOf` returns the label first. Why: an account is called by its name
+  wherever one is named (Settings > Agents rows, the account chip, the limit notes).
+- `Settings.tsx` (`AccountRow`): Rename in the row's detail (with the default account's note
+  too, for an agent that has further accounts), an inline field over the row as the sidebar's
+  rename has (`.f-agentset-rename`, `styles/features/agentset.css`, ours) calling
+  `renameAccount`; a named account's e-mail as a note in its detail. Why: there was no way to
+  name an account, and the e-mail would otherwise leave the row once a name stands there.
+
+### Changes when git is missing, and starting a repository (2026-12-14)
+
+Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
+`apps/desktop/src/host/panel.ts` (answers `git.init` with `fs.done`).
+
+- `packages/host-contracts/src/index.ts`: imports and re-exports `changes-extra.ts`;
+  `git.changes` is `({…} & ChangesExtras)` (`git?: 'missing'`); `| ChangesClientMessage`
+  (`git.init`) in `ClientMessage`. Why: without git every folder read as "Not a git repository".
+- `apps/desktop/src/host/panel.ts`: `readChanges` adds `git: 'missing'` when git isn't found;
+  `apps/desktop/src/host/index.ts`: one `case 'git.init'`.
+- `apps/ui/src/host.ts`: `Changes` carries `git?`; new `startRepository(path)`.
+- `panel/Changes.tsx`: "Git isn't installed." with the install line (as Settings shows the one
+  for gh) when `git` is `'missing'`; the "Not a git repository" empty state gets the action
+  "Start a repository here" and shows its error in place of the detail. Why: a folder without git
+  had no way to start one from the app (G-03).
+
+### `apps/ui/src`: Settings without Claude Code's own lists (2026-12-14)
+
+- `Settings.tsx` (S07-03): `Connections` and `Skills` render only `McpServers` and `SkillList`
+  (ours); his host-backed "MCP servers" and "Skills and commands" groups above them (with
+  `ServerRow`, `SkillRow`, `MenuChip`, `NewCard`, `Note`, `SCOPE_NAME`, `serverState`) are
+  removed. Why: the host answered them by starting the `claude` on PATH on its default
+  configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
+  read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
+  the chats may not load. The per-agent lists cover each agent and account.
+
+### `apps/ui/src`: the agents card and the chat box agree (2026-12-14)
+
+- `AgentsCard.tsx` (S01-03): "Connect your agents" shows only while no agent passes
+  `canRun` (`models.ts`, the chat box's rule), not while none reads signed in for sure.
+  Why: Leon decided the card hides when any chat source can run.
+
+### `apps/ui/src`: a 100 % zoom is kept (2026-12-14)
+
+- `zoom.ts` (S07-10): `zoomTo` keeps every level in `yolren.zoom`, 1 included (it removed
+  the key for 1), and `startZoom` opens at `DEFAULT_ZOOM` (110 %) while nothing is kept (was
+  1, which the desktop shell then turned into 110 %). The shell no longer sets a zoom on load.
+  Why: Leon decided 100 % chosen with Ctrl+0 is kept like any level.
+
+### `apps/ui/src`: opening a chat reads it (2026-12-14)
+
+- `chat/store.ts` (S01-11): `seen()` sends `chat.read` for a chat just opened
+  (`setCurrentChat`, or the chat put back at start once the list brings it) without asking
+  `document.hasFocus()`; list changes still need the focus. Why: Leon decided opening a chat
+  counts as read, as in 0.5.1; a chat opened in an unfocused window stayed new.
+
+### `apps/ui/src`: the Latest pill above the box's note (2026-12-14)
+
+- `chat/ChatView.tsx` and `styles/chat.css`: the Latest pill (`.yl-thread__jump`) gets
+  `--yl-note-room` (the reach `useNoteRoom` already measures) and adds it to its `bottom`.
+  Why: scrolled up while the box showed a note, the pill sat on the note at 905 and 1003 px.
+
+### `apps/ui/src`: a chat cut by quitting reads Stopped (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `ChatSummary.stopped?: boolean`.
+- `chats.ts` (S01-09): `ChatStatus` has `stopped`; `listed` gives it to a resting chat
+  with `stopped` ahead of the unread mark; Activity lists it under Earlier.
+- `ChatList.tsx`: `SAID.stopped = 'Stopped'`; no mark of its own.
+  Why: Leon decided a chat whose turn was cut by quitting reads as stopped, the chat page's
+  word, and does not come back as new.
+
+### `apps/ui/src`: the Browser's address field (2026-12-14)
+
+- `panel/Browser.tsx` (`submit`): the field is left before the address opens, not after. Why:
+  leaving it put back the address of the render before, so after Enter on a typed address that
+  opened a new view, the field showed the previous page's address (an agent's, over a page in
+  the user's session) until the new view navigated, and for good when its load failed.
+- `panel/Browser.tsx` (`shownIn`, S05-16): the address field shows nothing for the empty page an
+  agent's new view starts on (`AGENT_BLANK`, in the agent's session) until the shell has loaded
+  the agent's address, also on focus, leaving the field and Escape. Why: it flashed
+  "about:blank" while the agent's page started. The user's own about:blank still shows.
+- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__box`, `.yl-address__rest`, S05-06): at
+  rest, the page's own address is drawn over the (then transparent) field as its host and its
+  path; the path is cut at its end, the host never (when even the host doesn't fit, its start goes
+  and its end stays). Focused, the field shows the whole address as before. Why: the input cut a
+  long host at its end, so "accounts.google.com.example…" could hide the real site; pop-up titles
+  already keep the end of the host (apps/desktop browser-popups.ts).
+- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__session`, S05-03): while the page on
+  screen runs in the agent's session, the address field starts with the word Agent in
+  `--nd-text-2`, outside the input (not editable or selectable with the address), with a tooltip
+  and the same words in the field's name and description. Why: since #2878 the user can stay and
+  sign in on an agent's page, which the agent can then use, and nothing said whose session it was.
+
+### `apps/ui/src`: Ask first on an agent that can't ask (2026-12-14)
+
+- `Composer.tsx` (S03-09): `composerNote(...)` gets `cantAsk` (from `askLost` in
+  `chat/composerNote.ts`, ours), and the note line has one more branch that says
+  `cantAsk(runner.name)` (`engine/agents/words.ts`, ours). Why: a chat set to Ask first that
+  moved to an agent whose declared modes leave Ask first out showed Auto-approve with no word.
 
 ### Removed here (13)
 

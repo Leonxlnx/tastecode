@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { composerNote } from './composerNote'
+import { askLost, composerNote } from './composerNote'
 
 const ready = { agent: true, runner: true, example: false, switchFailed: false }
 
@@ -28,5 +28,26 @@ describe('composerNote', () => {
       'switch-failed',
     )
     expect(composerNote({ ...ready, example: true, switchFailed: true })).toBe('switch-failed')
+  })
+
+  // S03-09: Ask first on an agent that can't ask silently showed Auto-approve.
+  it('says the agent cannot ask first, below every other note', () => {
+    expect(composerNote({ ...ready, cantAsk: true })).toBe('cant-ask')
+    expect(composerNote({ ...ready, cantAsk: true, example: true })).toBe('example')
+    expect(composerNote({ ...ready, cantAsk: true, agent: false })).toBe('cant-run')
+    expect(composerNote({ ...ready, cantAsk: true, switchFailed: true })).toBe('switch-failed')
+  })
+})
+
+describe('askLost', () => {
+  it('is true only when Ask first was chosen and the chat runs in another mode', () => {
+    expect(askLost('ask', 'auto', false)).toBe(true)
+    expect(askLost('ask', 'ask', false)).toBe(false)
+    expect(askLost('auto', 'auto', false)).toBe(false)
+    expect(askLost('full', 'auto', false)).toBe(false)
+  })
+
+  it('says nothing while the chip shows Plan', () => {
+    expect(askLost('ask', 'auto', true)).toBe(false)
   })
 })
