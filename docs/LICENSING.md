@@ -1,6 +1,6 @@
 # Licensing
 
-TasteCode is licensed under the Apache License 2.0. The root
+Syntax is licensed under the Apache License 2.0. The root
 [LICENSE](../LICENSE) file contains the complete license terms.
 
 ## Copyright
@@ -19,5 +19,5 @@ Before publishing each desktop build:
 4. Review provider terms and trademarks separately from the source-code license.
 5. Publish release artifacts with SHA-256 checksums.
 
-Apache-2.0 covers TasteCode source code. It does not grant rights to third-party product
+Apache-2.0 covers Syntax source code. It does not grant rights to third-party product
 names, logos, provider services, or bundled dependencies beyond their own terms.

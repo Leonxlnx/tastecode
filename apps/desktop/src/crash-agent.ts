@@ -37,6 +37,17 @@ const REPORT_FILE = 'crash-report.md'
 const PROMPT_FILE = 'prompt.txt'
 
 /**
+ * The temporary folder the crash agent's terminal opens in, named after the product (the
+ * terminal shows it). Nothing reads it back, so it follows the name freely.
+ */
+export function crashFolderPrefix(): string {
+  const name = PRODUCT_NAME.toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return `${name || 'app'}-crash-`
+}
+
+/**
  * One line on purpose: it travels through a terminal, a shell and, on Windows,
  * possibly a `.cmd` shim, and only a single line survives all of them intact.
  * The detail lives in the report file next to it.
@@ -226,7 +237,7 @@ export async function launchCrashAgent(
   details: CrashDetails,
   environment: CrashEnvironment,
 ): Promise<void> {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'tastecode-crash-'))
+  const directory = await mkdtemp(path.join(os.tmpdir(), crashFolderPrefix()))
   await writeFile(path.join(directory, REPORT_FILE), crashReport(details, environment), {
     mode: 0o600,
   })
