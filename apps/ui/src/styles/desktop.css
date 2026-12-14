@@ -1886,9 +1886,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 /* In a narrow box the tray's chips never run into each other or out of the box: the folder's
    name gives way first (cut with an ellipsis, whole in its tooltip), then the branch's, then
    the account's and the place's words; every chip keeps its icon. As wide as they fit,
-   nothing changes. */
+   nothing changes. The folder's weight is large so the others give up not even a fraction of
+   a pixel while it still can: any fraction would already show their ellipsis. */
 .yl-chat__tray > .yl-chat__group {
-  flex: 0 1000 auto;
+  flex: 0 100000 auto;
   min-width: 33px;
 }
 
@@ -1914,7 +1915,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-chat__tray > .yl-chat__group:first-child > .yl-chat__chip {
-  flex-shrink: 1000;
+  flex-shrink: 100000;
 }
 
 .yl-chat__tray .yl-chat__chip > .nd-swap {

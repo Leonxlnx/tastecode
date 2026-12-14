@@ -15,12 +15,12 @@ const rule = (selector: RegExp) => css.match(new RegExp(`${selector.source}\\s*\
 
 describe("the chat box's tray in a narrow box", () => {
   it('lets the folder chip give way before the others, each down to its icon', () => {
-    expect(rule(/\n\.yl-chat__tray > \.yl-chat__group/)).toMatch(/flex:\s*0 1000 auto/)
+    expect(rule(/\n\.yl-chat__tray > \.yl-chat__group/)).toMatch(/flex:\s*0 100000 auto/)
     expect(rule(/\n\.yl-chat__tray > \.yl-chat__group \+ \.yl-chat__group/)).toMatch(
       /flex-shrink:\s*1;/,
     )
     expect(rule(/\n\.yl-chat__tray > \.yl-chat__group:first-child > \.yl-chat__chip/)).toMatch(
-      /flex-shrink:\s*1000/,
+      /flex-shrink:\s*100000/,
     )
     expect(rule(/\n\.yl-chat__tray \.yl-chat__chip/)).toMatch(/min-width:\s*33px/)
   })
