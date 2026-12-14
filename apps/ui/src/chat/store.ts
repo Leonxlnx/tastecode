@@ -256,9 +256,21 @@ if (host.available || host.engine) {
   })
 }
 
+/**
+ * Tells the host the current chat is read. Opening a chat counts as reading it, with or
+ * without the window's focus (as 0.5.1 did); otherwise (the list changed, a turn ended in
+ * the open chat) only a window with the focus has seen it, and the focus coming back reads it.
+ * A chat opened before the list knows it (the one put back as the window starts) counts as
+ * opened when the list first brings it.
+ */
+let opening: string | null = null
 function seen() {
   const chat = state.chats.find((one) => one.id === state.current)
-  if (chat?.unread && document.hasFocus()) send({ type: 'chat.read', chat: chat.id, unread: false })
+  if (!chat) return
+  const opened = opening === chat.id
+  opening = null
+  if (chat.unread && (opened || document.hasFocus()))
+    send({ type: 'chat.read', chat: chat.id, unread: false })
 }
 window.addEventListener('focus', seen)
 
@@ -336,6 +348,7 @@ export function setCurrentChat(id: string | null) {
   if (state.current === id) return
   set({ current: id })
   if (id) openChat(id)
+  opening = id
   seen()
 }
 

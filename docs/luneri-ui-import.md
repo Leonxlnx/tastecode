@@ -575,6 +575,13 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
 
+### `apps/ui/src`: opening a chat reads it (2026-12-14)
+
+- `chat/store.ts` (S01-11): `seen()` sends `chat.read` for a chat just opened
+  (`setCurrentChat`, or the chat put back at start once the list brings it) without asking
+  `document.hasFocus()`; list changes still need the focus. Why: Leon decided opening a chat
+  counts as read, as in 0.5.1; a chat opened in an unfocused window stayed new.
+
 ### `apps/ui/src`: the Latest pill above the box's note (2026-12-14)
 
 - `chat/ChatView.tsx` and `styles/chat.css`: the Latest pill (`.yl-thread__jump`) gets
