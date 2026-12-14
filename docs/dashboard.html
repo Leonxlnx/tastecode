@@ -876,8 +876,19 @@
           The start check: over the day, 4 of 280 test starts with the test driver attached never
           made a window in 90 s (main process idle, no renderer, the server's port answering). 250
           of 250 starts of final build 4 with no inspector and no driver, on a separate hidden
-          desktop, made one, median 2.4 s (1.7 to 6.0 s). At 16:56 the counts did not decide it; the
-          evidence leaned to the driver, and a test of the mechanism was running.
+          desktop, made one, median 2.4 s (1.7 to 6.0 s). The test driver causes it, not the app.
+          The driver reads the electron module's BrowserWindow in the main process before the app is
+          ready; when that read lands at the wrong moment it throws once inside Electron ("Object
+          prototype may only be an Object or null", at Object.setPrototypeOf) and leaves
+          BrowserWindow broken for the whole process, so the app's own start cannot make its window.
+          With that read in a tight loop 4 of 78 starts hung, each with exactly that one exception,
+          which none of the 74 good starts had; reading only BrowserWindow, 1 of 40; with the
+          --inspect flag and no client, 120 of 120 were good; with no inspector at all, 250 of 250.
+          No start without an inspector client failed (370 of 370). Two side findings happened only
+          with an inspector client attached and evaluating during the start, and in none of the 370
+          starts without one: one crash of the main process in the tight-loop arm, and one early
+          stall when only <code>app</code> was read. The test rules now forbid reading the electron
+          module before the app is ready.
         </p>
         <p class="sub">
           Open after the night: the drafts #2909 (the program file named Syntax.exe), #2939 (the
