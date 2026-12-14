@@ -147,9 +147,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A failed one's reason follows how it ended, cut with an ellipsis where it doesn't fit. */
+/* A failed one's reason follows how it ended: whole while it fits in 70 % of the line (the
+   task gives way first), cut with an ellipsis past that. */
 .f-subagents-when[data-reason] {
-  flex: 0 1 auto;
   max-width: 70%;
   overflow: hidden;
   white-space: nowrap;
