@@ -77,7 +77,7 @@ import {
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
-import { composerNote } from './chat/composerNote'
+import { askLost, composerNote } from './chat/composerNote'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { useKeptDraft } from './features/drafts/kept'
@@ -123,7 +123,7 @@ import {
   startModel,
   versionOf,
 } from './models'
-import { cantRun } from './engine/agents/words'
+import { cantAsk, cantRun } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
@@ -326,6 +326,8 @@ export function Composer({
     runner: !!runner,
     example: folder === null,
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
+    // The agent can't ask first: say so rather than only showing another chip.
+    cantAsk: !!runner && askLost(permission, mode.id, plan),
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
@@ -798,6 +800,8 @@ export function Composer({
             Open folder…
           </button>
         </p>
+      ) : note === 'cant-ask' && runner ? (
+        <p className="yl-chat__note">{cantAsk(runner.name)}</p>
       ) : note === 'switch-failed' && switchError ? (
         <p className="yl-chat__note f-git-error" role="alert">
           {switchError.text}
