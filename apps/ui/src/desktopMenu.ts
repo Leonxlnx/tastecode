@@ -17,6 +17,7 @@ export const MENU_COMMANDS = [
   'archiveSession',
   'toggleFastMode',
   'toggleDesignMode',
+  'switchProject',
 ] as const
 
 export type MenuCommand = (typeof MENU_COMMANDS)[number]
@@ -65,6 +66,16 @@ export function creatifyBoxOf(
   if (hidden) return undefined
   if (page === 'new-chat') return null
   return chat ?? undefined
+}
+
+/** The project picker the menu's Switch Project opens: the project chip of the shown page's
+    chat box (New chat's; an open chat's project is fixed, so its chip is off), unless the
+    first-run sheet is up on that page. */
+export function shownProjectChip(root: ParentNode | null | undefined): HTMLButtonElement | null {
+  const page = root?.querySelector('.yl-page[data-on]')
+  if (!page || page.querySelector('.f-agentset-welcome')) return null
+  const chip = page.querySelector<HTMLButtonElement>('.yl-chat__chip[aria-label^="Project:"]')
+  return chip && !chip.disabled ? chip : null
 }
 
 /** Whether the menu's Archive Chat archives this chat: when its row's menu offers Archive

@@ -210,12 +210,57 @@ describe('Codex refusing to start', () => {
   it('keeps the bare exit when Codex gave no reason, and other failures as they are', async () => {
     peers.queued.push(refusing(['some startup noise\n']))
     const quiet = new CodexAdapter()
-    await expect(quiet.start()).rejects.toThrow(/^Codex exited \(code 1\)$/)
+    const bare = await quiet.start().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    expect((bare as Error).message).toBe('Codex exited (code 1)')
+    // The server says the chat's agent couldn't start from this code, with its last line.
+    expect(bare).toMatchObject({ startExitCode: 1, startExitDetail: 'some startup noise' })
     await quiet.dispose()
 
     peers.queued.push(refusing(['Error: not the reason\n'], new Error('unsupported client')))
     const other = new CodexAdapter()
-    await expect(other.start()).rejects.toThrow(/^unsupported client$/)
+    const unsupported = await other.start().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    expect(unsupported).toEqual(new Error('unsupported client'))
+    expect(unsupported).not.toHaveProperty('startExitCode')
     await other.dispose()
+  })
+
+  it('marks the code alone when Codex wrote nothing, and keeps the last coloured line plain', async () => {
+    peers.queued.push(refusing([]))
+    const silent = new CodexAdapter()
+    const quiet = await silent.start().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    expect(quiet).toMatchObject({ startExitCode: 1 })
+    expect(quiet).not.toHaveProperty('startExitDetail')
+    await silent.dispose()
+
+    peers.queued.push(
+      refusing(['\u001b[2mloading\u001b[0m\n', '\u001b[31mthread panicked\u001b[0m\n\n']),
+    )
+    const loud = new CodexAdapter()
+    const said = await loud.start().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    expect(said).toMatchObject({ startExitCode: 1, startExitDetail: 'thread panicked' })
+    await loud.dispose()
+  })
+
+  it('marks no exit code when Codex gave its reason', async () => {
+    peers.queued.push(refusing(["error: unexpected argument '--enable' found\n"]))
+    const adapter = new CodexAdapter()
+    const error = await adapter.start().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    )
+    expect(error).not.toHaveProperty('startExitCode')
+    await adapter.dispose()
   })
 })
