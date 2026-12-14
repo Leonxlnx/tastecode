@@ -101,6 +101,15 @@ describe('the new chat box when no agent can take a chat', () => {
     expect(field.textContent).toBe('hello')
   })
 
+  // The packaged run with no agent CLI at all (qa10c r2nocli): the agents may read as
+  // installed with an unknown sign-in, but none lists a model, so none can take the message.
+  it('says why also when agents read as installed but none lists a model', async () => {
+    await act(async () => root.render(<Composer />))
+    await tell({ type: 'agents.state', complete: true, agents: [agent(null, true)] })
+    await flush()
+    expect(notes()).toEqual(['No agent is set up yet. Add one in Settings › Agents.'])
+  })
+
   it('says nothing once an agent can take it', async () => {
     await act(async () => root.render(<Composer />))
     await tell({ type: 'agents.state', complete: true, agents: [agent(true)] })

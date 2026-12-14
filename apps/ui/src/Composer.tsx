@@ -121,6 +121,7 @@ import {
   modelById,
   rememberModel,
   startModel,
+  usable,
   versionOf,
 } from './models'
 import { cantAsk, cantRun, NO_AGENT, notInBuildNote } from './engine/agents/words'
@@ -330,8 +331,9 @@ export function Composer({
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
     // The agent can't ask first: say so rather than only showing another chip.
     cantAsk: !!runner && askLost(permission, mode.id, plan),
-    // No agent can take a chat at all: say so rather than leave Enter doing nothing.
-    noAgent: roster.known && roster.complete && !agents.some(canRun),
+    // No agent can take a chat (none that can run lists a model): say so rather than leave
+    // Enter doing nothing.
+    noAgent: roster.known && roster.complete && usable(agents, true).length === 0,
     notInBuild: !runner && !!withheld,
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'

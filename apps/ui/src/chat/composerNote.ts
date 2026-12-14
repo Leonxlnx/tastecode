@@ -14,7 +14,8 @@ export type ComposerNote =
  * - `cantAsk`: Ask first is chosen but the model's agent can't run it (`askLost`).
  * - `notInBuild`: the model's agent is one this build doesn't offer (a chat from an older
  *   profile): no model picked would make that agent run, so it says so instead.
- * - `noAgent`: the full roster is in and no agent can take a chat (`canRun`). Said only when
+ * - `noAgent`: the full roster is in and no agent can take a chat (none that can run lists a
+ *   model: `usable`). Said only when
  *   no agent is named for the model: a named one says what keeps it from running.
  */
 export function composerNote(at: {
