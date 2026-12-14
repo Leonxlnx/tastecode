@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import { describe, expect, it } from 'vitest'
 import {
   tasteskillSection,
@@ -58,7 +59,8 @@ describe('tasteskill website chapters', () => {
   it('puts the TasteCode adaptations in front of the quoted rules', () => {
     for (const phase of Object.keys(WEBSITE_RULE_SECTIONS) as WebsitePhase[]) {
       const rules = tasteskillWebsiteRules(phase)
-      expect(rules.indexOf('TasteCode adaptations')).toBeLessThan(
+      expect(rules.indexOf(`${PRODUCT_NAME} adaptations`)).toBeGreaterThan(-1)
+      expect(rules.indexOf(`${PRODUCT_NAME} adaptations`)).toBeLessThan(
         rules.indexOf('<tasteskill-rules>'),
       )
       expect(rules).toContain(
