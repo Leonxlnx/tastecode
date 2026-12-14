@@ -293,12 +293,11 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-13 dev 325baccfd (in the night to December 13 the fixes #2866 to #2877, #2879,
-          #2880, #2882, #2884 to #2889, #2895, #2896 and #2900 and the docs entry #2897 merged;
-          #2878, #2881, #2883, the chat box options #2890 to #2894, #2898 and #2899 open drafts; QA
-          round 9 met its bar in one area of nine), on dev since 3317d2ad6 the luneri-ui landing (PR
-          #2712, base 26f261e61) · launch Tuesday 2026-12-15 · parallel runs #2806, #2808, #2809
-          after the launch · nightly 8a60342f · main dd8f4264</span
+          >2026-12-14 dev 21e211536 (in the night to December 14, 52 pull requests merged, then
+          #2957, version 0.6.0 among them; QA round 10 on the release-edition build: no blocker, its
+          one major fixed after the build), on dev since 3317d2ad6 the luneri-ui landing (PR #2712,
+          base 26f261e61) · launch Tuesday 2026-12-15 or Wednesday 2026-12-16 · parallel runs #2806,
+          #2808, #2809 after the launch · nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -589,6 +588,125 @@
           and effort pick, packaged Linux builds, the quit crash and its fix on macOS and Linux, a
           quit that sends no before-quit (Windows shutting down), the QA tester's original flow with
           the fix.
+        </p>
+        <p class="sub">
+          The night to December 14, dev 21e211536: with Leon's go ("finish up basically launch
+          ready"; the coordinator decided and landed), 52 pull requests merged, then #2957. Release:
+          version 0.6.0 <a href="https://github.com/Leonxlnx/tastecode/pull/2902">#2902</a>;
+          LICENSING says Syntax <a href="https://github.com/Leonxlnx/tastecode/pull/2908">#2908</a>;
+          the skills that come with the app move to taste-skill v2.5.4, with the Stop hook finding
+          its gate in Syntax's layout
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2905">#2905</a>, and cinetic 2.0.0
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2910">#2910</a>; the tasteskill
+          summary names websites only
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2946">#2946</a>. Sending and the chat
+          box: a chat shows it is working from the first send and keeps a Stop pressed meanwhile
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2933">#2933</a>; waiting messages get
+          Edit and Remove <a href="https://github.com/Leonxlnx/tastecode/pull/2920">#2920</a>;
+          Creatify and permissions show icons only in a narrow chat box
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2892">#2892</a> (option C; #2891 is
+          marked merged with it, #2890 and #2894 closed); room at the chat's end while the box shows
+          a note <a href="https://github.com/Leonxlnx/tastecode/pull/2893">#2893</a> and the Latest
+          pill clear of the note (#2927); the note in a darker grey, 5.30:1 (#2951); New chat says
+          when no agent is set up (#2949, with the host-contracts addition #2948) and a chat of an
+          agent this build does not offer says so (#2950), the four through
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2954">#2954</a>; a note when the
+          chat's agent cannot ask first, a failed helper's reason, the app's names in the sub-agent
+          question, the restore card's sentence and "Discard N comments?" (#2940 to #2944 through
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2945">#2945</a>). New chat and the
+          look: the line "What are we building?" above the chat box
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2918">#2918</a>; the animated
+          background on by default, the Quiet look
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2928">#2928</a>; the focus goes into
+          the chat box when New chat opens and back when Settings closes
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2947">#2947</a>; a one-time card for
+          people updating from 0.5.1
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2926">#2926</a>. Chat list: opening a
+          chat counts as read also without the window's focus (#2930); a chat whose turn was cut by
+          quitting reads Stopped (#2935, with the optional contracts flag #2932); Ctrl+0 is kept
+          over a restart (#2929); the "Connect your agents" card hides when a source can run
+          (#2931), all through <a href="https://github.com/Leonxlnx/tastecode/pull/2937">#2937</a>;
+          the row menu's Delete confirm stays in the window
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2899">#2899</a>. Server: a chat whose
+          project folder is gone names it
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2911">#2911</a>; tool calls and errors
+          are left out of search
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2917">#2917</a>; tests and log lines
+          for messages held by a Stop (<a href="https://github.com/Leonxlnx/tastecode/pull/2952"
+            >#2952</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/2955">#2955</a>; behaviour
+          unchanged). Changes: line comments of a file that left Changes
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2883">#2883</a>; "Git isn't installed"
+          and Start a repository here
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2919">#2919</a>; a commit without a
+          git name and e-mail says what to set
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2957">#2957</a>. Settings: Connections
+          and Skills no longer start the user's own Claude Code and show only the per-agent lists
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2921">#2921</a>
+          (adding a server for every project, New skill and Move to Trash went with the old lists);
+          accounts show their names, with Rename
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2936">#2936</a>; a long agent status
+          stays in its row <a href="https://github.com/Leonxlnx/tastecode/pull/2898">#2898</a>; the
+          computer-use text says what happens
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2913">#2913</a>, with the stop key's
+          name from contracts <a href="https://github.com/Leonxlnx/tastecode/pull/2912">#2912</a>; a
+          diagnostics log switch and its folder in About
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2915">#2915</a>; Appearance's choices
+          stay in their card <a href="https://github.com/Leonxlnx/tastecode/pull/2956">#2956</a>.
+          Browser: Enter on an agent page's address stays in the agent's session
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2878">#2878</a>; the word "Agent"
+          before such a page's address (#2922), a long address cut in its path (#2923), no
+          about:blank flash (#2924), the address just opened kept after Enter (#2934), through
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2938">#2938</a>. Computer use: one
+          line per turn when another app holds the stop key
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2914">#2914</a>. Desktop: the window
+          menu's Archive Chat, Fast and Creatify reach the page
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2904">#2904</a>; the crash agent's
+          folder and the bundled skills' and simulator's rows show the product's names (#2907,
+          #2906); when another program holds the server's port, the window says so with Retry and
+          stops restarting <a href="https://github.com/Leonxlnx/tastecode/pull/2953">#2953</a>.
+          Every merged head had a green hosted CI run on Windows and macOS (for #2915 after one
+          rerun of a Windows test it does not touch); contracts changes were additions only (#2912,
+          #2932, #2948, #2936). QA round 10: three testers without history used the release-edition
+          build (<code>dist:release</code>, unpacked, not installed) of dev 7fdef8d92 off screen, on
+          copies and with stand-in agents (reports kept outside the repository). Scores out of 10,
+          round 9's in brackets where the area is the same: chat list and start 9 (7), chat and chat
+          box 8 (7), approvals, plan and helpers 8 (8), right panel 9 (Changes and pull requests 7),
+          Browser 8 (6), computer use 9 (9), Settings 7 (8), the name 9 (tray and quit 8), speed 9
+          (8); new in round 10: release edition 8, first run 7, New chat 9, update from 0.5.1 8,
+          window menu 8, shortcuts 8, the audit's to-check list 6, a long day in one copy 8. Round
+          9's three majors are confirmed fixed (chips over each other, the lowest row's Delete
+          confirm, Fix CI for a cancelled check); 23 of 23 quits while an extension's worker starts
+          ended cleanly; start to a usable list 1.7 to 3.2 s (round 9: 4.2 s). Findings: no blocker;
+          one major, the server's port taken by another program (endless "Connecting"), fixed after
+          the build by #2953; minor and fixed after the build: the focus after the first-run sheet
+          and Settings (#2947), the no-agent and not-in-build notes and the note's contrast (#2954),
+          Appearance at 1003 px (#2956), a commit without a git identity (#2957); minor and not
+          fixed, listed as known problems in the release notes or for Leon's list: a message typed
+          right after a Stop stayed waiting (1 of 3, not reproduced in 10 more rounds; the log lines
+          of #2955 should name the cause next time), the folder and "Local" labels under the chat
+          box overlap at 905 px with the right panel open, a waiting message with a pasted picture
+          once had no Edit (1 of 4), <code>$</code> in a custom agent's chat lists none of the
+          bundled skills, two unnamed accounts on one plan look alike, Enter on an emptied Browser
+          address leaves the field empty, File › Switch Project opens the chat search, and an agent
+          that cannot start reads "process exited with code 1". One finding was withdrawn as a test
+          artifact (agents shown as installed: the test copy read the laptop's real PATH). Two test
+          incidents: twice a tester's click on the update card's What's new opened a real browser
+          window on Leon's desktop for up to two minutes, because the app opens links through
+          <code>rundll32 url.dll</code>, which the test drivers did not intercept; and three early
+          test runs were not shielded from the real agent CLIs, so the laptop's real CLIs could run
+          their version and sign-in checks (the real Claude Code started once), each with a
+          throwaway config folder, no account used and Leon's data unchanged.
+        </p>
+        <p class="sub">[BUILD: the coordinator fills this]</p>
+        <p class="sub">
+          Open after the night: the drafts #2909 (the program file named Syntax.exe), #2939 (the
+          background's band behind a chat, not for the launch), #2925 (the dormant design-agent
+          copy), #2916 (the README for launch day) and #2881; the release itself (promote dev to
+          nightly to main, build from main, Leon publishes); a real-use pass on a real machine and
+          on a Mac. Nothing was installed, released or published. Not verified on this dev: a real
+          turn with a real agent, a real install and a real update from 0.5.1, macOS beyond the
+          hosted unit tests, notifications, packaged Linux builds.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -1354,75 +1472,165 @@
             </ul>
           </div>
 
+          <div class="lane l-done">
+            <header>Merged in the night to December 14 <span class="count">53</span></header>
+            <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Release: version 0.6.0, Syntax in LICENSING, the skills that come with the app
+                  <span class="d"
+                    >#2902, #2908; taste-skill v2.5.4 #2905, cinetic 2.0.0 #2910, the tasteskill
+                    summary #2946</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Sending: working from the first send, a Stop meanwhile kept; Edit and Remove on
+                  waiting messages
+                  <span class="d"
+                    >#2933, #2920; held-message tests and log lines #2952, #2955 (behaviour
+                    unchanged)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The chat box: icons in a narrow box, room for the note, the Latest pill, the
+                  note's contrast, notes for no agent, an agent not in this build, an agent that
+                  cannot ask first, and other wording
+                  <span class="d"
+                    >#2892 (with #2891; #2890, #2894 closed), #2893, #2927, #2954 (#2948 to #2951),
+                    #2945 (#2940 to #2944)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >New chat and the look: the line above the chat box, the background on by default,
+                  focus into the chat box, the one-time card for people updating
+                  <span class="d">#2918, #2928, #2947, #2926; look decided by the coordinator</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Chat list: read without focus, a cut turn reads Stopped, Ctrl+0 kept, the Connect
+                  card, the Delete confirm in the window
+                  <span class="d">#2937 (#2927, #2929 to #2932, #2935), #2899</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Server: a gone project folder is named; search leaves tool calls and errors out
+                  <span class="d">#2911, #2917</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Changes: line comments of a file that left Changes; Git isn't installed; Start a
+                  repository here; a commit without a git identity says what to set
+                  <span class="d">#2883, #2919, #2957</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Settings: per-agent Connections and Skills only, account names and Rename, a long
+                  agent status, computer-use text, the diagnostics log, Appearance's choices
+                  <span class="d">#2921, #2936, #2898, #2913 with #2912, #2915, #2956</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Browser: Enter keeps an agent page in its session; the word "Agent"; long
+                  addresses; no about:blank flash; the address after Enter
+                  <span class="d">#2878, #2938 (#2922 to #2924, #2934)</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Computer use: one line per turn when another app holds the stop key
+                  <span class="d">#2914</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Desktop: the window menu reaches the page; product names in leftover places; a
+                  taken server port says so, with Retry, and stops the restarts
+                  <span class="d">#2904, #2907, #2906, #2953 (QA round 10's major)</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+
           <div class="lane l-todo">
             <header>
-              Open after the night to December 13
-              <span class="count">7</span>
+              Open after the night to December 14
+              <span class="count">5</span>
             </header>
             <ul>
               <li>
                 <i class="tick"></i>
                 <span
-                  >Enter on an agent page's address: which session it loads in
-                  <span class="d">#2878, a decision for Leon</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >Stop the turn of a chat that holds computer-use permission
+                  >The release itself
                   <span class="d"
-                    >#2881; an independent review found a blocker: not to land as built</span
+                    >release notes #2903; promote dev to nightly to main, build from main, Leon
+                    publishes</span
                   >
                 </span>
               </li>
               <li>
                 <i class="tick"></i>
                 <span
-                  >Line comments of a file that left Changes
-                  <span class="d">#2883, three options for Leon</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >The chat box in a narrow column, and its note
+                  >A real-use pass
                   <span class="d"
-                    >#2890, #2891, #2892 (S02-01, options B, A, C) and #2893, #2894 (S02-09, options
-                    A, B); the look is Leon's call. QA round 9: with a right panel open the chips
-                    draw over each other, 58 px at the default 1234 px window, up to 74 px at 905
-                    px</span
+                    >on a real machine with real agents, and on a Mac; QA round 10 used stand-in
+                    agents on Windows</span
                   >
                 </span>
               </li>
               <li>
                 <i class="tick"></i>
                 <span
-                  >A long agent status stays inside its row in Settings › Agents
+                  >Drafts not for the launch
                   <span class="d"
-                    >#2898, QA round 9 (the status ran out of its row and cut the account name);
-                    look for Leon</span
+                    >#2909 (Syntax.exe), #2939 (the background's band behind a chat), #2925 (the
+                    dormant design-agent copy), #2916 (the README, for launch day), #2881 (Stop on a
+                    chat holding computer-use permission, after the launch)</span
                   >
                 </span>
               </li>
               <li>
                 <i class="tick"></i>
                 <span
-                  >The row menu's Delete confirm stays inside the window
+                  >QA round 10 minor findings, no fix
                   <span class="d"
-                    >#2899, QA round 9 (on the chat list's lowest row Delete could not be
-                    clicked)</span
+                    >a message typed right after a Stop stayed waiting (1 of 3); the folder and
+                    "Local" labels overlap at 905 px with a panel; a pasted picture's waiting
+                    message once without Edit; $ in a custom agent's chat without the bundled
+                    skills; two unnamed accounts on one plan alike; Enter on an emptied Browser
+                    address; File › Switch Project opens the chat search; "process exited with code
+                    1" for an agent that cannot start</span
                   >
                 </span>
               </li>
               <li>
                 <i class="tick"></i>
                 <span
-                  >Smaller QA round 9 findings, no fix yet
+                  >After the launch, decided
                   <span class="d"
-                    >no working line and no Stop for about 2.5 s on an agent's cold start; a chat
-                    whose turn was cut by quitting reads New after the restart; Enter on an empty
-                    Browser address leaves the field empty until it loses focus</span
+                    >computer use switched on mid-chat needs a new chat (S06-03); Grok's Ask first
+                    (it declares no approvals); @ for files</span
                   >
                 </span>
               </li>
@@ -1473,8 +1681,8 @@
                   >Smaller remainders of closed gap rows
                   <span class="d"
                     >no countdown on a question that answers itself (row 22), no snooze or keep
-                    active (row 44), no account rename on screen (row 59), no edit for an MCP server
-                    (row 68)</span
+                    active (row 44), no edit for an MCP server (row 68); account rename on screen
+                    (row 59) came with #2936</span
                   >
                 </span>
               </li>
@@ -1491,7 +1699,10 @@
                     the last line; chat box controls overlapping with the right panel open; old
                     account labels not shown; an OpenCode request error shown twice; classic
                     settings other than code wrap and notifications not taken over; long Cursor
-                    chats and prompts with files can still show a turn twice</span
+                    chats and prompts with files can still show a turn twice. Fixed in the night to
+                    December 14: the Ctrl K tool-call hit (#2917), old account labels (#2936), the
+                    sign-in note over the last line (#2893), the overlapping chat box controls
+                    (#2892)</span
                   >
                 </span>
               </li>
@@ -1538,12 +1749,12 @@
               <li>
                 <i class="tick"></i>
                 <span
-                  >After the night to December 13
+                  >After the night to December 14
                   <span class="d"
-                    >the session for Enter on an agent page's address (#2878); line comments of a
-                    file that left Changes (#2883); the chat box options (#2890 to #2894); a long
-                    agent status in Settings › Agents (#2898); QA round 9 met its bar of 9 in
-                    computer use only (Browser 6; chat list, chat box, Changes 7)</span
+                    >the release (publishing is the point of no return); the drafts #2909, #2939,
+                    #2925, #2916, #2881; looks the coordinator decided under his go (the line above
+                    the chat box, the background on by default, the update card); QA round 10's
+                    unfixed minor findings</span
                   >
                 </span>
               </li>
