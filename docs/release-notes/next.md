@@ -3,7 +3,7 @@
 Draft for Leon. Written 2026-12-10 from `dev` at `1036fae8d`, brought up to date on 2026-12-12
 (`05ef2bb2f`, `7dde4e57a`, `49cf5ba88`) and on 2026-12-14 for version 0.6.0 from `dev` at
 `24e34cc0a`, then checked line by line against `dev` at `7fdef8d92` (the 42 pull requests of
-the night to December 14 included) and brought to `dev` at `21e211536` with QA round 10's
+the night to December 14 included) and brought to `dev` at `68c9adceb` with QA round 10's
 findings. Every word users see is Leon's to change. The release is cut from `dev` with the
 new interface (`apps/ui`); the latest public release before it is v0.5.1. Until 0.5.1 the
 notes were written straight into the GitHub release body (`gh release view v0.5.1`); this file
@@ -55,7 +55,8 @@ keeps their form (New, Fixes, Update, Downloads, Verification), so everything ab
   out. An agent that has sent nothing for a minute is marked as quiet.
 - **Projects, Git and pull requests.** Switch a folder's branch from the chat box, start a chat
   in a private checkout, and commit, push and open a pull request from Changes. Changes says
-  when Git isn't installed, and offers Start a repository here in a folder without one. Pull
+  when Git isn't installed, and offers Start a repository here in a folder without one. A
+  commit Git refuses for want of your name and e-mail shows the two commands that set them. Pull
   requests can be merged and reviewed from Syntax. Changes shows a pull request's checks and
   review, and Fix CI hands a failed check to the chat's agent. Comment on lines in Changes and
   send the comments to the chat. Chats can be archived; pins are kept with your chats, and
@@ -238,7 +239,8 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   BUG 6; the window menu shows on macOS only), an agent that cannot start reads "process
   exited with code 1" (qa10c BUG 2). Added from what landed after round 10's build: the port
   line (#2953), the no-agent and not-in-build notes (#2949, #2950, in #2954). Focus returning
-  to the chat box (#2947) got no line.
+  to the chat box (#2947) got no line. The commit without a Git identity (qa10c BUG 7) is
+  fixed by #2957 (`apps/ui/src/engine/git/write.ts:33-40`) and has its line under Projects.
 
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
@@ -353,6 +355,7 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | Known problems from QA round 10                                         | w10-qa10a.md BUG 1, 2; w10-qa10b.md BUG 1, 2, 4                                            |
 | Port in use, with Retry                                                 | #2953                                                                                      |
 | No agent set up; agent not in this build                                | #2949, #2950 (in #2954)                                                                    |
+| Commit without a Git name and e-mail                                    | #2957                                                                                      |
 
 ## Wording choices left to you
 
