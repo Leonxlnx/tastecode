@@ -537,6 +537,12 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
+### `apps/ui/src`: the Latest pill above the box's note (2026-12-14)
+
+- `chat/ChatView.tsx` and `styles/chat.css`: the Latest pill (`.yl-thread__jump`) gets
+  `--yl-note-room` (the reach `useNoteRoom` already measures) and adds it to its `bottom`.
+  Why: scrolled up while the box showed a note, the pill sat on the note at 905 and 1003 px.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
