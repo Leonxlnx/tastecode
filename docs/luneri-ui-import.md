@@ -577,6 +577,10 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
 
 ### `apps/ui/src`: the Browser's address field (2026-12-14)
 
+- `panel/Browser.tsx` (`submit`): the field is left before the address opens, not after. Why:
+  leaving it put back the address of the render before, so after Enter on a typed address that
+  opened a new view, the field showed the previous page's address (an agent's, over a page in
+  the user's session) until the new view navigated, and for good when its load failed.
 - `panel/Browser.tsx` (`shownIn`, S05-16): the address field shows nothing for the empty page an
   agent's new view starts on (`AGENT_BLANK`, in the agent's session) until the shell has loaded
   the agent's address, also on focus, leaving the field and Escape. Why: it flashed

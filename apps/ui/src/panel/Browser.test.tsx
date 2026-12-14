@@ -333,6 +333,28 @@ describe('Enter in the address field of an agent’s page', () => {
     expect(users.getAttribute('partition')).toBe(SESSION_PARTITION.user)
     expect(users.getAttribute('src')).toBe('https://shop.test/cart')
     expect(agents.loadURL).not.toHaveBeenCalled()
+    // The field holds the address just opened, before the new view has navigated anywhere.
+    expect(field().value).toBe('shop.test/cart')
+  })
+
+  it('keeps the typed address in the field when the new view’s load fails', async () => {
+    await agentPage()
+    await focusField()
+    await type('https://accounts.example-of-a-long-host.net/login')
+    await press()
+    const users = view()!
+    await act(async () => {
+      users.dispatchEvent(
+        Object.assign(new Event('did-fail-load'), {
+          errorCode: -105,
+          errorDescription: 'ERR_NAME_NOT_RESOLVED',
+          validatedURL: 'https://accounts.example-of-a-long-host.net/login',
+          isMainFrame: true,
+        }),
+      )
+    })
+    expect(users.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    expect(field().value).toBe('accounts.example-of-a-long-host.net/login')
   })
 
   it('loads the user’s own unchanged address again in the user’s session', async () => {
