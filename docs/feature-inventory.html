@@ -1658,7 +1658,7 @@
                 dismissal preserves the draft and send guards, and new failures appear again
                 <span
                   class="ui ui-part"
-                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); an Enter pressed before the agents have all answered is held and sent once the box can send, unless the words changed, with nothing shown while it waits (#2867); once all agents have answered and none can take a chat, the box&#8217;s note says &#8220;No agent is set up yet. Add one in Settings › Agents.&#8221; (QA round 10, bug 2); no red shelf with a dismiss button."
+                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); an Enter pressed before the agents have all answered is held and sent once the box can send, unless the words changed, with nothing shown while it waits (#2867); once all agents have answered and none can take a chat, the box&#8217;s note says &#8220;No agent is set up yet. Add one in Settings › Agents.&#8221; (QA round 10, bug 2); a send whose agent&#8217;s program is there but exits before it has started says &#8220;&lt;Agent&gt; couldn&#8217;t start (it exited with code &lt;n&gt;). Check it in Settings › Agents.&#8221; with the chat&#8217;s agent name, and with the last line the program wrote, when it wrote one, after the code (&#8220;…code 1): Invalid API key. Check it…&#8221;), while a refusal Codex words itself stays (QA round 10, qa10r bug 1); no red shelf with a dismiss button."
                   >new UI: partial, gap 11</span
                 >
                 <span class="d"
@@ -1752,7 +1752,7 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. @ lists MCP servers only, not project files (after launch). Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752)."
+                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. @ lists MCP servers only, not project files (after launch). Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752)."
                   >new UI: partial, gap 19</span
                 >
                 <span class="d"
@@ -4951,8 +4951,10 @@
                   for; Chat › Archive Chat archives the chat that's up, only where its row's menu
                   offers Archive; Workspace › Toggle Fast Mode flips the model picker's Fast switch
                   and Toggle Creatify flips Creatify in the chat box that's up (New chat's on New
-                  chat, none on other pages or behind the wide right panel); Open Restore Points…
-                  and Toggle Isolated Checkout have no command in the new UI and stay out</span
+                  chat, none on other pages or behind the wide right panel); File › Switch Project…
+                  opens the project picker of New chat's box, bringing New chat up first (it opened
+                  Search, chats first, before QA round 10, qa10c bug 6); Open Restore Points… and
+                  Toggle Isolated Checkout have no command in the new UI and stay out</span
                 ></span
               ></label
             >
@@ -5469,7 +5471,11 @@
               ><input type="checkbox" /><span
                 >New project: make a folder with git init, or clone a repository
                 <span class="ui ui-new">new in his UI</span>
-                <span class="d"><code>NewProject.tsx</code></span></span
+                <span class="d"
+                  ><code>NewProject.tsx</code>; with Set up git on a computer without git the folder
+                  is still made and the sheet says &#8220;Git isn&#8217;t installed, so
+                  &lt;folder&gt; was made without a repository.&#8221; until Done (gaps G-03)</span
+                ></span
               ></label
             >
           </li>

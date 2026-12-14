@@ -240,7 +240,8 @@ Each entry names the step of the base work that made the edit:
 - `pages/NewDesign.tsx` (panels, shell): the menu's keyless commands through `onMenuCommand`
   (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`;
   Toggle Fast Mode with `toggleFast`, Toggle Creatify with `setCreatify` for the box
-  `creatifyBoxOf` names);
+  `creatifyBoxOf` names; Switch Project… brings New chat up and clicks the project chip
+  `shownProjectChip` finds, qa10c bug 6);
   the sidebar name reads `PRODUCT_NAME`; `<UpdateButton />` in `.nd-top__actions` and a
   `useEffect(() => watchChats(...))` (shell). Why: those menu items did nothing; the product's
   name; updates in the sidebar's top bar, and the shell hears which chats work or need you.
@@ -700,6 +701,17 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   in and no agent that can run lists a model, `usable`), and the note line has one more branch that says `NO_AGENT`
   (`engine/agents/words.ts`, ours). Why: with no agent installed, Enter on New chat did nothing
   and said nothing.
+
+### `apps/ui/src`: a new project made without git says so (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `project.made` gets `note?: string`.
+- `connect.ts`: `createProject` passes the host's `note` on (`Made.note`).
+- `NewProject.tsx`: a `note` state; a project made with a note stays in the sheet with the note
+  in the error row (`data-note`), the button reads Done and closes it, the kind chip is off.
+- `styles/desktop.css`: `.yl-np__error[data-note]` in `--nd-text-2`. Why: with Set up git on a
+  computer without git the folder was made as a plain one and nothing said so (gaps G-03); the
+  host (`apps/desktop/src/host/projects.ts`, ours) now returns "Git isn’t installed, so
+  <folder> was made without a repository."
 
 ### Removed here (13)
 

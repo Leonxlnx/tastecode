@@ -849,6 +849,53 @@ describe('failed provider starts', () => {
       .mockRejectedValueOnce(new Error('process group survived'))
       .mockResolvedValue(undefined)
 
+  const rejected = (error: Error) => {
+    const failure = Promise.reject(error)
+    failure.catch(() => {})
+    return failure
+  }
+  const exitedAtStart = (code: number) =>
+    Object.assign(new Error(`Codex exited (code ${code})`), { startExitCode: code })
+
+  it('names the agent whose program exited before a new chat started', async () => {
+    const { orchestrator, startBarriers } = harness()
+    try {
+      startBarriers.push(rejected(exitedAtStart(1)))
+      await expect(orchestrator.startThread('codex', process.cwd())).rejects.toThrow(
+        "Codex couldn't start (it exited with code 1). Check it in Settings › Agents.",
+      )
+      // What it wrote last goes with it.
+      startBarriers.push(
+        rejected(Object.assign(exitedAtStart(1), { startExitDetail: 'Invalid API key' })),
+      )
+      await expect(orchestrator.startThread('codex', process.cwd())).rejects.toThrow(
+        "Codex couldn't start (it exited with code 1): Invalid API key. Check it in Settings › Agents.",
+      )
+      // Any other failure, a reason the agent gave included, keeps its own words.
+      startBarriers.push(rejected(new Error('Codex exited (code 1): CODEX_HOME is missing')))
+      await expect(orchestrator.startThread('codex', process.cwd())).rejects.toThrow(
+        /^Codex exited \(code 1\): CODEX_HOME is missing$/,
+      )
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
+  it('names the agent whose program exited before a saved chat resumed', async () => {
+    const { orchestrator, store, resumeBarriers } = harness()
+    try {
+      store.addProject('/repo')
+      store.addThread({ id: 'saved', projectPath: '/repo', provider: 'codex', title: 'Saved' })
+      resumeBarriers.push(rejected(exitedAtStart(3)))
+      await expect(orchestrator.submitTurn('saved', 'continue')).rejects.toThrow(
+        "Codex couldn't start (it exited with code 3). Check it in Settings › Agents.",
+      )
+    } finally {
+      await orchestrator.disposeAll()
+      store.close()
+    }
+  })
+
   it('keeps a session whose cleanup failed until a later stop confirms it', async () => {
     const { orchestrator, startBarriers, logs } = harness()
     const dispose = vi

@@ -69,6 +69,7 @@ import {
   StartupCleanupError,
 } from './provider-session.js'
 import { handoverBudget, handoverPrompt } from './handover.js'
+import { agentStartFailure } from './agent-start.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
@@ -2601,7 +2602,11 @@ export class Orchestrator {
         panic: this.#panicGeneration,
         project,
       }
-      const start = () => this.#startThread(provider, workspacePath, options, generation)
+      // An agent whose program exits before it has started is named, with where to look.
+      const start = () =>
+        this.#startThread(provider, workspacePath, options, generation).catch((error: unknown) => {
+          throw agentStartFailure(error, this.#sourceName(provider, options.agent))
+        })
       if (options.isolate) return start()
       const owner = `start-${crypto.randomUUID()}`
       this.#checkoutAccess.beginTurn(resolved, owner)
@@ -4011,8 +4016,17 @@ export class Orchestrator {
     if (thread?.ownerThreadId !== undefined) {
       this.#subagents.userPrompted(threadId, text)
     }
+    // An agent whose program exits before it has started (or resumed) is named, with where
+    // to look; the chat's agent is read when it fails, as a move may have changed it.
     const submit = () =>
-      this.#submitTurn(threadId, text, attachments, options, clientSubmissionId, origin)
+      this.#submitTurn(threadId, text, attachments, options, clientSubmissionId, origin).catch(
+        (error: unknown) => {
+          const stored = this.#store.thread(threadId)
+          throw stored
+            ? agentStartFailure(error, this.#sourceName(stored.provider, stored.agent))
+            : error
+        },
+      )
     return this.trackSubmission(threadId, () => {
       const signIn =
         thread && this.#launchSignInWait(thread.provider, thread.agent, thread.accountId)
