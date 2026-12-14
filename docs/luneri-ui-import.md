@@ -240,7 +240,8 @@ Each entry names the step of the base work that made the edit:
 - `pages/NewDesign.tsx` (panels, shell): the menu's keyless commands through `onMenuCommand`
   (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`;
   Toggle Fast Mode with `toggleFast`, Toggle Creatify with `setCreatify` for the box
-  `creatifyBoxOf` names);
+  `creatifyBoxOf` names; Switch Project… brings New chat up and clicks the project chip
+  `shownProjectChip` finds, qa10c bug 6);
   the sidebar name reads `PRODUCT_NAME`; `<UpdateButton />` in `.nd-top__actions` and a
   `useEffect(() => watchChats(...))` (shell). Why: those menu items did nothing; the product's
   name; updates in the sidebar's top bar, and the shell hears which chats work or need you.
