@@ -4231,6 +4231,11 @@ export class Orchestrator {
     return session?.capabilities.steer === true && session.steer !== undefined
   }
 
+  /** Whether the chat's waiting prompts go only when the user sends again. */
+  #queueWaitsForUser(threadId: string): boolean {
+    return this.#heldQueues.has(threadId)
+  }
+
   #sendsHeldQueue(threadId: string): boolean {
     return (
       this.#heldQueues.has(threadId) &&
@@ -4307,7 +4312,7 @@ export class Orchestrator {
     // A Stop held the queue; the prompt the user picks goes now, as a turn of its own. The
     // Stop may have ended an agent that would not stop, so its chat resumes first.
     if (
-      this.#heldQueues.has(threadId) &&
+      this.#queueWaitsForUser(threadId) &&
       !this.#activeTurns.has(threadId) &&
       !this.isTurnRunning(threadId)
     ) {
