@@ -1,9 +1,10 @@
 /**
  * Settings › Agents, under Sub-agents: whether agents may use this computer's screen, mouse and
  * keyboard (TasteCode's computer tools, `computerUse.setEnabled`). Off until you turn it on;
- * on, each chat still asks before its first action. Shown only where the server can do it
- * (Windows for now).
+ * on, an agent still asks before its first action in each turn, unless the chat was allowed
+ * for good ("Always"). Shown only where the server can do it (Windows for now).
  */
+import { COMPUTER_USE_STOP_LABEL } from '@harness/contracts/computer-stop-key'
 import { Heading, Toggle } from '../Settings'
 import { setComputerUse, useComputerUse } from '../features/computer/computer'
 
@@ -20,14 +21,18 @@ export function ComputerUse() {
     <>
       <Heading title="Computer use" />
       <p className="yl-set__hint">
-        An agent can see this computer’s screen and use its mouse and keyboard, for apps its own
-        tools can’t reach. Each chat asks you before it starts, and you can stop it at any time.
+        An agent asks before it first uses the computer in a turn, unless you chose Always for that
+        chat. {COMPUTER_USE_STOP_LABEL} stops it at any time.
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           <Toggle
             label="Let agents use this computer"
-            detail="Off: agents don’t get the screen, mouse and keyboard tools"
+            detail={
+              shown
+                ? 'On: agents can see the screen and use the mouse and keyboard'
+                : 'Off: agents don’t get the screen, mouse and keyboard tools'
+            }
             on={shown}
             onChange={setComputerUse}
           />
