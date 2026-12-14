@@ -28,6 +28,15 @@ describe('listed', () => {
     const plain = listed(summary({ id: 'b' }))
     expect('pinned' in plain || 'archived' in plain).toBe(false)
   })
+
+  it('reads a chat cut when the app closed as stopped, not new, until something else happens', () => {
+    expect(listed(summary({ id: 'a', stopped: true, unread: true })).status).toBe('stopped')
+    expect(listed(summary({ id: 'b', stopped: true })).status).toBe('stopped')
+    // A turn running or failing since says more than the cut.
+    expect(listed(summary({ id: 'c', stopped: true, state: 'running' })).status).toBe('running')
+    expect(listed(summary({ id: 'd', stopped: true, state: 'failed' })).status).toBe('failed')
+    expect(listed(summary({ id: 'e', unread: true })).status).toBe('ready')
+  })
 })
 
 describe('pinsOf', () => {

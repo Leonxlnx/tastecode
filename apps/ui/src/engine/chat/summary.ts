@@ -136,6 +136,8 @@ export function summaryOf(
     state: stateOf(session, more.live),
     ...activityField(session, more.live),
     unread: more.unread || session.unread === true || (!more.live && session.status === 'ready'),
+    // What has happened since the list was read comes first, as for the state.
+    ...(session.stopped === true && !more.live ? { stopped: true } : {}),
     ...(more.kind ? { kind: more.kind } : {}),
     ...(alone ? { work: project.path } : {}),
     // The server keeps a chat's pin, so every client shows it.

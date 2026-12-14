@@ -101,6 +101,8 @@ const SAID: Record<ChatStatus, string> = {
   waiting: 'Needs you',
   failed: 'Failed',
   ready: 'New',
+  // Cut when the app closed: the word the chat page uses for a stopped turn; no mark of its own.
+  stopped: 'Stopped',
 }
 
 /** The example chats are the designer's demo's (a plain browser with no host and no server):
