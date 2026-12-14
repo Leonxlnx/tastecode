@@ -1683,6 +1683,15 @@
   font: 400 13px / 1 var(--font-ui);
 }
 
+/* Before an agent page's address: whose session the page runs in. Not part of the field's text. */
+.yl-address__session {
+  flex: none;
+  color: var(--nd-text-2);
+  font: 400 13px / 1 var(--font-ui);
+  cursor: default;
+  user-select: none;
+}
+
 .yl-address__field::placeholder {
   color: var(--nd-text-3);
 }
