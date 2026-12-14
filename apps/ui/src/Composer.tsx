@@ -1097,6 +1097,7 @@ export function Composer({
               type="button"
               className="yl-chat__chip yl-chat__chip--account"
               aria-label={`Account: ${onAccount ? accountName(onAccount.id) : 'in use'}`}
+              title={account ? accountName(account) : 'Account in use'}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'account' || undefined}
               onClick={openTray('account')}

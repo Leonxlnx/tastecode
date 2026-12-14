@@ -33,6 +33,20 @@ describe("the chat box's tray in a narrow box", () => {
   })
 })
 
+describe("a tray chip's word", () => {
+  it('is readable or absent: short of about four letters it wraps out of the chip', () => {
+    const chip = rule(/\n\.yl-chat__tray \.yl-chat__chip/)
+    expect(chip).toMatch(/flex-wrap:\s*wrap/)
+    expect(chip).toMatch(/overflow:\s*hidden/)
+    expect(chip).toMatch(/row-gap:\s*20px/)
+    const word = rule(
+      /\n\.yl-chat__tray \.yl-chat__group \.yl-chat__chip > \.nd-swap:not\(\[data-easing\]\)/,
+    )
+    expect(word).toMatch(/flex:\s*1 1 3\.8em/)
+    expect(word).toMatch(/max-width:\s*max-content/)
+  })
+})
+
 describe("the model's line in a narrow box", () => {
   it("never reaches into send's column: the model's name gives way", () => {
     const model = css.match(/\n\.yl-chat__model \{([^}]*max-width[^}]*)\}/)?.[1]
