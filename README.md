@@ -54,8 +54,8 @@ TasteCode 0.5.1 updates on its own: it checks shortly after start and every hour
 in the background, and installs when you quit. You can also use
 **Settings > About > Check for updates**, then **Restart to update**. After the update the
 app opens as Syntax, with a new interface. Your projects, chats, accounts, and sign-ins are
-kept. The new interface is light only for now, and font, colours, and keyboard shortcuts
-start fresh. The [release notes](https://github.com/Leonxlnx/tastecode/releases) list what
+kept. The new interface is light only for now, and it has no settings yet for font,
+colours, or keyboard shortcuts. The [release notes](https://github.com/Leonxlnx/tastecode/releases) list what
 is kept and what is not.
 
 ## Requirements
