@@ -79,4 +79,9 @@ export type AgentsStateExtras = {
       reads ran out of time. Until then the chat box neither sends nor picks a model. Absent:
       the host answers whole (the two-agent host, the demo), so it is complete. */
   complete?: boolean
+  /** The providers this build offers, by provider id (the first part of an agent's id:
+      `opencode`, `acp` for `acp:kimi`), whether or not the user lists them. A chat whose
+      agent's provider isn't here stays readable but can't run in this build. Absent: the host
+      can't say, so every provider counts as offered. */
+  offered?: string[]
 }
