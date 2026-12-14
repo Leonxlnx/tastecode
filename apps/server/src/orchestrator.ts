@@ -4268,6 +4268,11 @@ export class Orchestrator {
   #notifySteerChange(threadId: string, previous: boolean): void {
     if (previous === this.#canSteerQueue(threadId)) return
     // Detached runtimes still need to revoke the capability clients cached.
+    this.#pushQueue(threadId)
+  }
+
+  /** Tells clients the chat's queue, attached or not. */
+  #pushQueue(threadId: string): void {
     try {
       this.#onQueue(threadId, this.queue(threadId))
     } catch {
