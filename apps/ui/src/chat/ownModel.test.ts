@@ -3,13 +3,18 @@ import type { Agent } from '@yolren/contracts'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The agents as the window last heard them: each test sets its own roster.
-const roster = vi.hoisted(() => ({ agents: [] as Agent[], known: true, complete: true }))
+const roster = vi.hoisted(() => ({
+  agents: [] as Agent[],
+  known: true,
+  complete: true,
+  offered: undefined as string[] | undefined,
+}))
 vi.mock('../agents', () => ({
   agentsNow: () => roster,
   logoFor: () => 'logo',
 }))
 
-const { ownModel, ownModelKey, ownRuns } = await import('./ownModel')
+const { notInBuild, ownModel, ownModelKey, ownRuns } = await import('./ownModel')
 const { modelById } = await import('../models')
 const { runs } = await import('./outgoing')
 
@@ -43,6 +48,7 @@ beforeEach(() => {
   roster.agents = [claude, grok]
   roster.known = true
   roster.complete = true
+  roster.offered = undefined
 })
 
 describe("a chat's own model", () => {
@@ -84,5 +90,36 @@ describe("a chat's own model", () => {
     roster.agents = [claude]
     // An agent the window doesn't know: as the picker has it.
     expect(ownModel('gone:model')).toEqual(modelById('gone:model'))
+  })
+})
+
+// QA round 10, bug 4: an OpenCode chat from an older profile, in a build that doesn't offer
+// OpenCode, showed Claude Code's Opus 5.5 and "Claude Code doesn't list Opus 5.5 now".
+describe('a chat whose agent this build does not offer', () => {
+  it('names the agent properly, from the provider the build leaves out', () => {
+    const offered = ['claude-code', 'codex', 'grok', 'cursor']
+    expect(notInBuild('opencode', offered)).toBe('OpenCode')
+    expect(notInBuild('acp:kimi', offered)).toBe('Kimi CLI')
+    expect(notInBuild('claude-code', offered)).toBeUndefined()
+    // A host that can't say: every provider counts as offered.
+    expect(notInBuild('opencode', undefined)).toBeUndefined()
+  })
+
+  it("keeps the chat's own agent and model, never another agent's", () => {
+    roster.offered = ['claude-code', 'codex', 'grok', 'cursor']
+    const key = ownModelKey('opencode', 'opencode/big-pickle')!
+    const entry = ownModel(key)
+    expect(entry).toMatchObject({
+      id: key,
+      model: 'opencode/big-pickle',
+      name: 'opencode/big-pickle',
+      provider: { id: 'opencode', name: 'OpenCode', models: [] },
+    })
+    expect(ownRuns(key)).toBeNull()
+  })
+
+  it('is left as before where the host does not say what the build offers', () => {
+    const key = ownModelKey('opencode', 'opencode/big-pickle')!
+    expect(ownModel(key).provider.id).toBe(modelById(key).provider.id)
   })
 })
