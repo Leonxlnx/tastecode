@@ -56,6 +56,18 @@ function toUrl(text: string) {
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
 /**
+ * A web page's address as the field shows it at rest, in two parts: the host, which is never cut
+ * (as in a pop-up window's title, apps/desktop browser-popups.ts popupTitle: when even the host
+ * doesn't fit, its start goes and the site's own name at its end stays), and the rest (path,
+ * query, fragment), which is cut at its end. Null for an address that isn't http or https.
+ */
+export function addressParts(url: string): { host: string; rest: string } | null {
+  const host = /^https?:\/\/([^/?#]*)/i.exec(url)?.[1]
+  if (!host) return null
+  return { host, rest: shown(url).slice(host.length) }
+}
+
+/**
  * Whether what the address field holds is the page's own address, in any spelling of it: the
  * host in any case, with or without a slash at the end of the path, and without a scheme when the
  * person left it out. Anything that can't be read as an address is another address.
@@ -88,6 +100,9 @@ export function BrowserPane({ active, close }: PaneProps) {
   const [url, setUrl] = useState('')
   const [address, setAddress] = useState('')
   const [editing, setEditing] = useState(false)
+  // At rest, the page's own address is drawn over the field in two parts, so that a long one is
+  // cut in its path and never in its host; focused, the field shows the whole address itself.
+  const rest = !editing && url && address === shown(url) ? addressParts(url) : null
   // Whether the address field holds words the user typed: false again whenever the app puts an
   // address there itself (focus, a load, the page's navigation, Escape, leaving the field).
   const typed = useRef(false)
@@ -333,35 +348,46 @@ export function BrowserPane({ active, close }: PaneProps) {
         <form className="yl-address" data-editing={editing || undefined} onSubmit={submit}>
           {line && <span ref={progress} className="yl-progress" key={runs} />}
           <BrowserIcon size={14} />
-          <input
-            ref={field}
-            className="yl-address__field"
-            value={address}
-            placeholder="Search or enter address"
-            spellCheck={false}
-            autoCapitalize="off"
-            aria-label="Address"
-            onChange={(e) => {
-              typed.current = true
-              setAddress(e.target.value)
-            }}
-            onFocus={(e) => {
-              typed.current = false
-              setEditing(true)
-              if (url) showAddress(url)
-              requestAnimationFrame(() => e.target.select())
-            }}
-            onBlur={() => {
-              setEditing(false)
-              if (url) showAddress(shown(url))
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                showAddress(url ? shown(url) : '')
-                e.currentTarget.blur()
-              }
-            }}
-          />
+          <span className="yl-address__box">
+            <input
+              ref={field}
+              className="yl-address__field"
+              data-rest={rest ? true : undefined}
+              value={address}
+              placeholder="Search or enter address"
+              spellCheck={false}
+              autoCapitalize="off"
+              aria-label="Address"
+              onChange={(e) => {
+                typed.current = true
+                setAddress(e.target.value)
+              }}
+              onFocus={(e) => {
+                typed.current = false
+                setEditing(true)
+                if (url) showAddress(url)
+                requestAnimationFrame(() => e.target.select())
+              }}
+              onBlur={() => {
+                setEditing(false)
+                if (url) showAddress(shown(url))
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  showAddress(url ? shown(url) : '')
+                  e.currentTarget.blur()
+                }
+              }}
+            />
+            {rest && (
+              <span className="yl-address__rest" aria-hidden>
+                <span className="yl-address__host">
+                  <bdi>{rest.host}</bdi>
+                </span>
+                <span className="yl-address__path">{rest.rest}</span>
+              </span>
+            )}
+          </span>
           {first && !editing && <ZoomLevel factor={zoom} onReset={() => zoomPage('zoomReset')} />}
         </form>
         <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
