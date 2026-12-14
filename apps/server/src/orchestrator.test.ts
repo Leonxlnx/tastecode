@@ -8131,6 +8131,62 @@ describe('queued turns', () => {
     }
   })
 
+  describe('Send now after a server restart, where the queue waits for the user', () => {
+    async function restartedWithTwo() {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-orchestrator-send-now-'))
+      const file = path.join(dir, 'harness.db')
+      const seededStore = new Store(file)
+      const seeded = harness(undefined, seededStore)
+      const thread = await seeded.orchestrator.startThread('codex', '/repo')
+      await seeded.orchestrator.submitTurn(thread.id, 'Active.', [], {}, 'submission-active')
+      seeded.sessions[0]!.emit(turnStarted(thread.id, 'active-turn'))
+      await seeded.orchestrator.submitTurn(thread.id, 'First.', [], {}, 'submission-first')
+      await seeded.orchestrator.submitTurn(thread.id, 'Second.', [], {}, 'submission-second')
+      await seeded.orchestrator.disposeAll()
+      seededStore.close()
+      const store = new Store(file)
+      store.recoverInterruptedThreads()
+      const restarted = harness(undefined, store)
+      const close = async () => {
+        await restarted.orchestrator.disposeAll()
+        store.close()
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      }
+      return { ...restarted, thread, close }
+    }
+
+    it('sends the picked one as a turn of its own, and nothing else with it', async () => {
+      const { orchestrator, sessions, thread, close } = await restartedWithTwo()
+      try {
+        expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual([
+          'submission-first',
+          'submission-second',
+        ])
+        await orchestrator.steerQueuedTurn(thread.id, 'submission-second')
+        await vi.waitFor(() => expect(sessions[0]?.sent).toEqual(['Second.']))
+        expect(orchestrator.queue(thread.id).items.map(({ id }) => id)).toEqual([
+          'submission-first',
+        ])
+      } finally {
+        await close()
+      }
+    })
+
+    it('sends the first one with "Send next now", and the rest after it in order', async () => {
+      const { orchestrator, sessions, thread, close } = await restartedWithTwo()
+      try {
+        await orchestrator.steerQueuedTurn(thread.id, 'submission-first')
+        await vi.waitFor(() => expect(sessions[0]?.sent).toEqual(['First.']))
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+        // As after a Stop: once the user sends one, the rest follow it.
+        await vi.waitFor(() => expect(sessions[0]?.sent).toEqual(['First.', 'Second.']))
+        expect(orchestrator.queue(thread.id).items).toEqual([])
+      } finally {
+        await close()
+      }
+    })
+  })
+
   it('restores a provider-rejected drain without logging prompt content or paths', async () => {
     const { sessions, orchestrator, store, logs } = harness()
     const thread = await orchestrator.startThread('codex', '/repo')

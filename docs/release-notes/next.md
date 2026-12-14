@@ -140,8 +140,12 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
 
 ## Known problems
 
-- Rarely, a message typed right after a Stop stays waiting until you press Send now on it.
-- Clearing the Browser's address and pressing Enter leaves the field empty.
+- While waiting messages are sent one after another, the card can say for about a second that
+  they wait until you send again. They are sent.
+- A waiting message with a picture may offer no Edit when the chat's agent takes no pictures.
+  Remove it and send it again.
+- Clearing the Browser's address and pressing Enter leaves the field empty until you leave it.
+  Escape or a click elsewhere puts the address back.
 - Rarely, a program an agent started keeps running after Syntax quits.
 - Turning computer use on reaches chats started after that, not a chat whose agent is already
   running.
@@ -252,6 +256,17 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   #2964 (File › Switch Project opens the project picker; the window menu shows on macOS only)
   or #2961 (Edit on a waiting message with a picture; the general sentence covers it). None
   of these was seen running by the notes' author.
+- QA round 11 (release-edition build of `dev` at `49aed8af2`, packaged Windows copies, fake
+  agents; reports\w10-qa11a.md, w10-qa11b.md) and reports\w10-stop11.md changed three known
+  problems. The held message after a Stop (qa10a BUG 1, qa11a BUG 2) is not what happens: the
+  message was sent in 12 of 12 runs, 2.5 to 5 s after Enter (w10-stop11.md). What is wrong is
+  the card's note: it follows whether a turn runs (`apps/ui/src/chat/ChatView.tsx:813-815`),
+  so between two waiting messages, 0.5 to 1.2 s each, it says they wait until you send again.
+  The line now says that. Added: no Edit on a waiting message with a picture when the chat's
+  agent takes no pictures (qa11a BUG 1; `editable` in `apps/ui/src/chat/Queued.tsx` needs the
+  picture's saved path; a picture row that was first in the card had Edit). Made exact: the
+  empty Browser address (qa11b BUG 1; `submit` and `onBlur` in
+  `apps/ui/src/panel/Browser.tsx`).
 
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
@@ -364,6 +379,7 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | One-time card after the update                                          | #2926                                                                                      |
 | Known problems (2026-12-14, second pass)                                | w9-inventory S01-01, S06-03; #2940; `apps/desktop/package.json:161`                        |
 | Known problems from QA round 10                                         | w10-qa10a.md BUG 1, 2; w10-qa10b.md BUG 1, 2, 4                                            |
+| Known problems from QA round 11                                         | w10-stop11.md; w10-qa11a.md BUG 1, 2; w10-qa11b.md BUG 1                                   |
 | Port in use, with Retry                                                 | #2953                                                                                      |
 | No agent set up; agent not in this build                                | #2949, #2950 (in #2954)                                                                    |
 | Commit without a Git name and e-mail                                    | #2957                                                                                      |
