@@ -10,6 +10,7 @@ import {
 import { flushSync } from 'react-dom'
 import '../styles/new-design.css'
 import { AgentsCard } from '../AgentsCard'
+import { NewLook } from '../features/upgrade/NewLook'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { Welcome } from '../Welcome'
 import { ChatView } from '../chat/ChatView'
@@ -900,6 +901,8 @@ export function NewDesign() {
           />
           {/* How the line to the server is doing (features/sidebar). */}
           <ConnectionLine />
+          {/* Once, after the classic interface: what changed (features/upgrade/NewLook.tsx). */}
+          <NewLook />
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
           <AgentsCard onOpen={openSettings} />
         </div>

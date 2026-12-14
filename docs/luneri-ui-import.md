@@ -533,6 +533,15 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
+### A word for people updating from the classic interface (2026-12-14)
+
+A one-time card for installs that ran 0.5.1 (`features/upgrade/NewLook.tsx`, ours, with its test;
+`styles/features/upgrade.css`, ours; it reuses his agents card's classes from `desktop.css`).
+
+- `pages/NewDesign.tsx`: `<NewLook />` in the sidebar above `<AgentsCard />`, and its import.
+  It renders nothing on a fresh install. Why: after the update the app looks different and
+  nothing said so (w10 gap G-11).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
