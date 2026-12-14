@@ -1567,6 +1567,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
+/* At rest the name reads from its start and is cut at its end, whichever side its last change
+   grew from (SwapText keeps `data-anchor='end'`, which lines a word up on the right). */
+.yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]) {
+  display: block;
+}
+
 .yl-chat__part--model > .nd-swap:not([data-easing]) > .nd-swap__word {
   display: inline;
 }
@@ -1922,6 +1928,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.yl-chat__tray .yl-chat__group .yl-chat__chip > .nd-swap:not([data-easing]) {
+  display: block;
 }
 
 .yl-chat__tray .yl-chat__chip > .nd-swap:not([data-easing]) > .nd-swap__word {
