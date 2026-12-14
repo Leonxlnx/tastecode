@@ -1,6 +1,13 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
-import { MENU_COMMANDS, menuCommandOf, onMenuCommand, steppedTab } from './desktopMenu'
+import {
+  archivable,
+  creatifyBoxOf,
+  MENU_COMMANDS,
+  menuCommandOf,
+  onMenuCommand,
+  steppedTab,
+} from './desktopMenu'
 
 const message = (data: unknown, source: unknown = window) =>
   ({ data, source }) as unknown as MessageEvent
@@ -54,7 +61,33 @@ describe('desktop menu commands', () => {
       'toggleSessionPin',
       'newProject',
       'openPullRequests',
+      'archiveSession',
+      'toggleFastMode',
+      'toggleDesignMode',
     ])
+  })
+
+  it('flips Creatify in the chat box that is up, and none elsewhere', () => {
+    expect(creatifyBoxOf('chat:abc', 'abc', false)).toBe('abc')
+    expect(creatifyBoxOf('new-chat', null, false)).toBeNull()
+    expect(creatifyBoxOf('settings', null, false)).toBeUndefined()
+    expect(creatifyBoxOf('pull-requests', null, false)).toBeUndefined()
+    // Behind the wide right panel the chat box can't be reached.
+    expect(creatifyBoxOf('chat:abc', 'abc', true)).toBeUndefined()
+    expect(creatifyBoxOf('new-chat', null, true)).toBeUndefined()
+  })
+
+  it('archives only a chat whose row menu offers Archive', () => {
+    expect(archivable({ archived: false, status: 'idle' }, false)).toBe(true)
+    expect(archivable({ archived: false, status: 'ready' }, false)).toBe(true)
+    expect(archivable({ archived: false, status: 'failed' }, false)).toBe(true)
+    expect(archivable({ archived: false, status: 'idle' }, true)).toBe(false)
+    expect(archivable({ archived: false, status: 'running' }, false)).toBe(false)
+    expect(archivable({ archived: false, status: 'waiting' }, false)).toBe(false)
+    expect(archivable({ archived: true, status: 'idle' }, false)).toBe(false)
+    // The server keeps no archive for it (a plain browser's example).
+    expect(archivable({ status: 'idle' }, false)).toBe(false)
+    expect(archivable(undefined, false)).toBe(false)
   })
 
   it('steps through the tabs round the ends', () => {
