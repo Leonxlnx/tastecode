@@ -1747,7 +1747,7 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795). A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. @ lists MCP servers only, not project files (after launch). Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752)."
+                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. @ lists MCP servers only, not project files (after launch). Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752)."
                   >new UI: partial, gap 19</span
                 >
                 <span class="d"
@@ -1811,8 +1811,10 @@
                   saving, a saved draft is never cut back, and a New chat draft stays with its
                   project, also after the project is removed and added again; removing the project
                   on screen hands its draft to the next only when that one has none of its own; the
-                  / list is the default account's for now (the window names no chat in commands.list
-                  yet; a request that names one gets that chat's account's, live or not)</span
+                  / list is the account's of the folder's newest chat (commands.list names that chat
+                  and gets its account's commands, live or not; the window's message names only the
+                  folder, so another chat of the same folder on another account gets the newest
+                  one's)</span
                 ></span
               ></label
             >
@@ -2846,7 +2848,8 @@
                   payloads; unknown providers do not abort other threads' recovery; recovery
                   rollback invalidates cached writes, and late events cannot reactivate closed
                   threads; restart recovery removes stale approvals and settles unfinished work to a
-                  failed terminal state with an actionable transcript error; resumed threads retain
+                  failed terminal state with an actionable transcript error, while the sidebar lists
+                  a chat whose turn a restart cut as stopped, not failed; resumed threads retain
                   shared reply guidance; server-owned start and completion timestamps keep live and
                   replayed elapsed time identical; accepted prompts persist with exact submission
                   identity across queue, steer, reconnect, and restart; reconnects, push gaps, and
@@ -3440,11 +3443,12 @@
                 <span class="d"
                   >Archive is the row's one hover action and takes the time's place, never a spinner
                   or a status dot; running and waiting chats cannot be archived. Rename, Archive and
-                  Delete (marked destructive) are in the row's menu. Archived chats leave their
-                  project for a folded "Archived N" section at the end of the rail, the most
-                  recently archived first, 10 at a time, each with Restore; they stay in chat
-                  search, open where they are, and come back to their project when the user sends to
-                  them</span
+                  Delete (marked destructive) are in the row's menu; Delete asks in the menu, which
+                  moves up just enough to keep Cancel and Delete inside the window on the lowest
+                  rows. Archived chats leave their project for a folded "Archived N" section at the
+                  end of the rail, the most recently archived first, 10 at a time, each with
+                  Restore; they stay in chat search, open where they are, and come back to their
+                  project when the user sends to them</span
                 ></span
               ></label
             >
@@ -4847,12 +4851,14 @@
                   reached), and a server that has to be force-stopped at quit is stopped with its
                   whole tree. Quit hides the window at once while the server stops, so it no longer
                   shows "Reconnecting". A native full-screen window on macOS stays visible until
-                  exit (#2562). A short check (a version or sign-in status) that misses its time
-                  limit is no longer waited for but left to finish by itself, and one still running
-                  a minute later is stopped with a single taskkill run; CLI timeout errors name the
-                  command and the limit; media access requires explicit audio-only details from the
-                  owning main renderer and main frame, with malformed, mixed, unknown, camera and
-                  subframe requests denied in both Chromium checks and permission requests</span
+                  exit (#2562). A main window whose first paint never reports ready is shown anyway
+                  after 10 s, without focus and only once, and not while the app quits. A short
+                  check (a version or sign-in status) that misses its time limit is no longer waited
+                  for but left to finish by itself, and one still running a minute later is stopped
+                  with a single taskkill run; CLI timeout errors name the command and the limit;
+                  media access requires explicit audio-only details from the owning main renderer
+                  and main frame, with malformed, mixed, unknown, camera and subframe requests
+                  denied in both Chromium checks and permission requests</span
                 ></span
               ></label
             >
@@ -5041,8 +5047,10 @@
                   but open and navigate is refused and the agent never learns its address, title or
                   text; an agent's open starts its own empty page in the agent's session, whose
                   address the desktop shell loads after checking that session; the user's own
-                  navigation goes back to the user's session; the desktop shell refuses every agent
-                  read or action on a tab in the user's session (#2855)</span
+                  navigation goes back to the user's session, but Enter on an agent page's address
+                  as shown, or typed in any spelling of it, loads it again in the agent's session,
+                  never with the user's sign-ins; the desktop shell refuses every agent read or
+                  action on a tab in the user's session (#2855)</span
                 ></span
               ></label
             >
@@ -5065,22 +5073,31 @@
                   chat), and only the app's own window can allow it or turn it on (a paired phone
                   may deny or stop, never allow; no computer use without the desktop app's window,
                   so not under pnpm dev or headless); a prompt, steer or answer from anywhere else,
-                  queued ones included, makes it ask again; it never clicks or types into the app
-                  itself; one chat and one action at a time; Stop (also the chat's normal Stop) ends
-                  the action under way, takes the permission back and stops the turn; TasteCode's
-                  own sub-agents and side chats cannot use it, and nothing in a chat can while its
-                  provider reports one of its own sub-agents running (Claude Code's Agent/Task
-                  calls; several agents from one call, nested or unreported ones are not covered and
-                  act under the chat's permission); no action runs until the desktop confirms its
-                  pill; the screen's content comes back as data, not instructions; consent and
-                  visibility, not a sandbox; Settings › Agents has the switch (shown only where the
-                  server can do it), and a chat whose agent uses the computer says so over its box,
-                  with Stop; in the desktop app a small pill at the top of the main display says so
-                  over every app (it takes no clicks and is left out of screenshots), shown on the
-                  server's own word, not the window page's, and Ctrl+Alt+Esc stops it from anywhere,
-                  also when the window's page is gone (when another app holds the key, there is no
-                  pill and no action runs); the main window's close button stops it too, also where
-                  it only hides the window</span
+                  queued ones included, makes it ask again and ends an action already under way (a
+                  prompt queued from the app's window stays the window's when its start or steer
+                  fails and it goes back onto the queue, but not across an app restart or after the
+                  chat's runtime was disposed: then it asks again); it never clicks or types into
+                  the app itself; one chat and one action at a time; Stop (also the chat's normal
+                  Stop) ends the action under way, takes the permission back and stops the turn; a
+                  chat lets go of the computer too when its runtime is disposed without its turn
+                  ending (a provider process that reports its disconnect, or the server ending the
+                  runtime itself, as when the chat stops with its project; Grok's print session,
+                  Cursor and Pi report no disconnect, so for them only the latter; a session
+                  replaced in a race while attaching is not covered); TasteCode's own sub-agents and
+                  side chats cannot use it, and nothing in a chat can while its provider reports one
+                  of its own sub-agents running (Claude Code's Agent/Task calls; several agents from
+                  one call, nested or unreported ones are not covered and act under the chat's
+                  permission); no action runs until the desktop confirms its pill; the screen's
+                  content comes back as data, not instructions; consent and visibility, not a
+                  sandbox; Settings › Agents has the switch (shown only where the server can do it),
+                  and a chat whose agent uses the computer says so over its box, with Stop; in the
+                  desktop app a small pill at the top of the main display says so over every app (it
+                  takes no clicks and is left out of screenshots), shown on the server's own word,
+                  not the window page's, and Ctrl+Alt+Esc stops it from anywhere, also when the
+                  window's page is gone (when another app holds the key, there is no pill and no
+                  action runs, the chat stops showing that it uses the computer, the rest of that
+                  turn is refused at once and the next turn tries the key again); the main window's
+                  close button stops it too, also where it only hides the window</span
                 ></span
               ></label
             >
@@ -5121,22 +5138,26 @@
                   opener's site until the pop-up commits a page of its own, then that page's site,
                   with the end of the host always shown; its downloads listed like a tab's, centred
                   on the app window and closed with its tab, with the app window and when the app
-                  quits; its page cannot keep it open (#2856); HTTP localhost and IPv6 loopback
-                  addresses normalize to 127.0.0.1; Design capture requests open or reuse one
-                  dedicated tab and repair requests reload it, while exact review evidence stays in
-                  a separate hidden Electron window; the DOM-owned host follows workspace layout,
-                  with 1280 × 800, 768 × 1024 and 390 × 844 presets scaled to fit without
-                  stretching, plus an explicit system-browser handoff; the canvas takes the theme
-                  background until a page paints, then a browser's white, and page captures for
-                  comments and the agent are put on white too; a failed load shows a calm view in
-                  the canvas with the host, one plain sentence, Retry and Edit address, reported
-                  once and not at all after Stop, while a refused address says why; loads after the
-                  first page keep it visible under a thin progress line; a Browser tab the user
-                  opened lists Recently used pages from earlier tabs and app sessions, newest first
-                  and up to 50, each with its title, address and age, and a row opens its page in
-                  that tab; a row's remove button takes one page off the list and Clear empties it;
-                  only pages that finished loading are listed, never the agent's tab or a Design
-                  preview, and the list stays in this device's renderer storage</span
+                  quits; its page cannot keep it open (#2856); on Windows and Linux, in a pop-up
+                  window Ctrl+W closes that pop-up (a held Ctrl+W closes nothing more, in the app
+                  window either) and the reload, back and forward keys act on its page, never on the
+                  app window (address, find and zoom keys stay the page's; macOS unchanged until
+                  checked on a Mac); HTTP localhost and IPv6 loopback addresses normalize to
+                  127.0.0.1; Design capture requests open or reuse one dedicated tab and repair
+                  requests reload it, while exact review evidence stays in a separate hidden
+                  Electron window; the DOM-owned host follows workspace layout, with 1280 × 800, 768
+                  × 1024 and 390 × 844 presets scaled to fit without stretching, plus an explicit
+                  system-browser handoff; the canvas takes the theme background until a page paints,
+                  then a browser's white, and page captures for comments and the agent are put on
+                  white too; a failed load shows a calm view in the canvas with the host, one plain
+                  sentence, Retry and Edit address, reported once and not at all after Stop, while a
+                  refused address says why; loads after the first page keep it visible under a thin
+                  progress line; a Browser tab the user opened lists Recently used pages from
+                  earlier tabs and app sessions, newest first and up to 50, each with its title,
+                  address and age, and a row opens its page in that tab; a row's remove button takes
+                  one page off the list and Clear empties it; only pages that finished loading are
+                  listed, never the agent's tab or a Design preview, and the list stays in this
+                  device's renderer storage</span
                 ></span
               ></label
             >
@@ -5167,7 +5188,11 @@
                   session too, and every remembered site permission, so sites ask again). Extensions
                   get what Electron supports: content scripts, background scripts, runtime
                   messaging, storage, scripting, parts of tabs; no toolbar buttons or pop-ups,
-                  context menus, declarativeNetRequest, Web Store or .crx</span
+                  context menus, declarativeNetRequest, Web Store or .crx; the first quit request
+                  takes every loaded extension out of the Browser's session and loads none after
+                  that, files on disk unchanged, because quitting while an extension's background
+                  worker was still starting ended the app with an access violation and left
+                  processes behind (#2900)</span
                 ></span
               ></label
             >
@@ -5324,7 +5349,8 @@
                 >Side chat that pops out into its own small window
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
-                  >pinnable above other apps, with a searchable history
+                  >pinnable above other apps, with a searchable history; with no model picked it
+                  runs on the agents' default of the moment, the same in the panel and the window
                   (<code>panel/SideChat.tsx</code>, <code>SideChatWindow.tsx</code>)</span
                 ></span
               ></label

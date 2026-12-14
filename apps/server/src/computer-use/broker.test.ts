@@ -2,6 +2,7 @@ import type { ComputerUseStatus, DomainEvent } from '@harness/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentToolError } from '../agent-tools-mcp.js'
 import {
+  COMPUTER_ACTION_WITHDRAWN,
   COMPUTER_ALLOW_ON_DESKTOP_ONLY,
   COMPUTER_APPROVAL_PREFIX,
   COMPUTER_INDICATOR_REFUSED,
@@ -186,6 +187,170 @@ describe('computer use broker', () => {
       expect(calls).toEqual([])
     })
 
+    it('when the desktop cannot show the pill, the chat stops controlling and the rest of the turn is refused at once', async () => {
+      const notices: IndicatorNotice[] = []
+      // The stop key is taken: the desktop answers the first notice with "cannot show", and
+      // would leave any later wait to time out.
+      let refuse = true
+      const desktop: DesktopIndicator = new DesktopIndicator((notice) => {
+        notices.push(notice)
+        if (notice.using && refuse) queueMicrotask(() => desktop.confirm(notice.seq, false))
+        if (notice.using && !refuse) queueMicrotask(() => desktop.confirm(notice.seq, true))
+      }, 5_000)
+      const { broker, signal, answerNext, calls, asks, statuses, turns } = setup({
+        indicator: desktop,
+      })
+      answerNext('approve')
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      // The chat does not keep saying it uses the computer, and the desktop is told so.
+      expect(broker.status().controlling).toEqual([])
+      expect(statuses.at(-1)?.controlling).toEqual([])
+      expect(notices.map((notice) => [notice.seq, notice.using])).toEqual([
+        [1, true],
+        [2, false],
+      ])
+      // Every later action in this turn is refused at once: no new notice, no wait, no ask.
+      refuse = false
+      const started = Date.now()
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(Date.now() - started).toBeLessThan(1_000)
+      expect(notices).toHaveLength(2)
+      expect(asks()).toHaveLength(1)
+      expect(broker.status().controlling).toEqual([])
+      expect(calls).toEqual([])
+
+      // The next turn tries the desktop again.
+      broker.turnEnded('chat-a')
+      turns.set('chat-a', 'turn-2')
+      answerNext('approve')
+      await broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'x' }, signal)
+      expect(notices.at(-1)).toEqual({ type: 'harness:computerUseIndicator', seq: 3, using: true })
+      expect(calls).toEqual([['type', 'x']])
+    })
+
+    it('an action queued behind the refused one is refused after the lock, without a new notice', async () => {
+      const notices: IndicatorNotice[] = []
+      let typed!: () => void
+      const desktop: DesktopIndicator = new DesktopIndicator(
+        (notice) => notices.push(notice),
+        5_000,
+      )
+      const held = fakeDriver({
+        type: vi.fn(() => new Promise<void>((resolve) => (typed = resolve))),
+      })
+      const { broker, signal, answerNext, asks } = setup({
+        indicator: desktop,
+        driver: held.driver,
+      })
+      answerNext('approve')
+      const first = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'x' }, signal)
+      await vi.waitFor(() => expect(notices).toHaveLength(1))
+      // A second call of the same chat passed its checks and now waits for the lock.
+      const second = broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      desktop.confirm(1, false)
+      await expect(first).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      await expect(second).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(notices.map((notice) => [notice.seq, notice.using])).toEqual([
+        [1, true],
+        [2, false],
+      ])
+      expect(broker.status().controlling).toEqual([])
+      expect(asks()).toHaveLength(1)
+      expect(typed).toBeUndefined()
+      expect(held.calls).toEqual([])
+    })
+
+    it('a refusal that comes after the wait ran out still ends control at the next action', async () => {
+      const notices: IndicatorNotice[] = []
+      const late = new DesktopIndicator((notice) => notices.push(notice), 50)
+      const { broker, signal, answerNext, calls } = setup({ indicator: late })
+      answerNext('approve')
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      // No answer yet: as before, the chat keeps control and a late "shown" would still count.
+      expect(broker.status().controlling).toHaveLength(1)
+      late.confirm(1, false)
+      const started = Date.now()
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(Date.now() - started).toBeLessThan(1_000)
+      expect(broker.status().controlling).toEqual([])
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'x' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(notices.map((notice) => [notice.seq, notice.using])).toEqual([
+        [1, true],
+        [2, false],
+      ])
+      expect(calls).toEqual([])
+    })
+
+    it('after a refusal another chat may take over, and the desktop is asked again for it', async () => {
+      const notices: IndicatorNotice[] = []
+      let keyFree = false
+      const desktop: DesktopIndicator = new DesktopIndicator((notice) => {
+        notices.push(notice)
+        if (notice.using) queueMicrotask(() => desktop.confirm(notice.seq, keyFree))
+      }, 5_000)
+      const { broker, signal, answerNext, calls } = setup({ indicator: desktop })
+      answerNext('approve')
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+      ).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      keyFree = true
+      answerNext('approve')
+      await broker.run({ threadId: 'chat-b' }, { action: 'type', text: 'b' }, signal)
+      expect(notices.at(-1)).toEqual({ type: 'harness:computerUseIndicator', seq: 3, using: true })
+      expect(broker.status().controlling).toEqual([{ threadId: 'chat-b', since: 1_000 }])
+      expect(calls).toEqual([['type', 'b']])
+      // Chat A stays refused for its turn, and chat B now controls the computer anyway.
+      await expect(
+        broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal),
+      ).rejects.toThrow(AgentToolError)
+      expect(calls).toEqual([['type', 'b']])
+    })
+
+    it('a refusal that coincides with the call ending still gives control back', async () => {
+      const notices: IndicatorNotice[] = []
+      const desktop = new DesktopIndicator((notice) => notices.push(notice), 5_000)
+      const { broker, answerNext, calls, statuses } = setup({ indicator: desktop })
+      answerNext('approve')
+      const call = new AbortController()
+      const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'x' }, call.signal)
+      await vi.waitFor(() => expect(notices).toHaveLength(1))
+      // The desktop's "cannot show" and the engine's hang-up land together.
+      desktop.confirm(1, false)
+      call.abort()
+      // The agent reads the refusal, which holds for the rest of its turn.
+      await expect(typing).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(broker.status().controlling).toEqual([])
+      expect(statuses.at(-1)?.controlling).toEqual([])
+      expect(notices.at(-1)).toEqual({ type: 'harness:computerUseIndicator', seq: 2, using: false })
+      expect(calls).toEqual([])
+    })
+
+    it('a refusal that coincides with input from elsewhere still gives control back', async () => {
+      const notices: IndicatorNotice[] = []
+      const desktop = new DesktopIndicator((notice) => notices.push(notice), 5_000)
+      const { broker, signal, answerNext, calls } = setup({ indicator: desktop })
+      answerNext('approve-session')
+      const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'x' }, signal)
+      await vi.waitFor(() => expect(notices).toHaveLength(1))
+      desktop.confirm(1, false)
+      broker.withdraw('chat-a')
+      await expect(typing).rejects.toThrow(COMPUTER_INDICATOR_REFUSED)
+      expect(broker.status().controlling).toEqual([])
+      expect(notices.at(-1)).toEqual({ type: 'harness:computerUseIndicator', seq: 2, using: false })
+      expect(calls).toEqual([])
+    })
+
     it('refuses every action where there is no indicator at all', async () => {
       const { broker, signal, answerNext, calls } = setup({ indicator: null })
       answerNext('approve')
@@ -367,6 +532,146 @@ describe('computer use broker', () => {
       expect(broker.answer('chat-a', asks()[1]!.id, 'approve', 'desktop')).toBe(true)
       await typed
       expect(calls.at(-1)).toEqual(['type', 'hi'])
+    })
+
+    it('ends an action already under way when a phone writes to the chat', async () => {
+      const slow = fakeDriver({
+        type: vi.fn(
+          (_text: string, signal: AbortSignal) =>
+            new Promise<void>((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(new ComputerDriverError('cancelled')))
+            }),
+        ),
+      })
+      const { broker, signal, answerNext, asks } = setup({ driver: slow.driver })
+      answerNext('approve-session')
+      await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'long' }, signal)
+      await vi.waitFor(() => expect(slow.driver.type).toHaveBeenCalled())
+      broker.withdraw('chat-a')
+      // The agent is told what happened, not that the user stopped it.
+      await expect(typing).rejects.toThrow(COMPUTER_ACTION_WITHDRAWN)
+      // The helper is ended, which is what stops typing already handed to the system.
+      expect(slow.driver.close).toHaveBeenCalled()
+      // The next action asks again, at the computer.
+      const again = broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal)
+      await vi.waitFor(() => expect(asks()).toHaveLength(2))
+      broker.answer('chat-a', asks()[1]!.id, 'approve', 'desktop')
+      await expect(again).resolves.toBeDefined()
+    })
+
+    it('sends nothing for an action that waited on the pill when a phone wrote to the chat', async () => {
+      const notices: IndicatorNotice[] = []
+      const silent = new DesktopIndicator((notice) => notices.push(notice), 5_000)
+      const { broker, signal, answerNext, calls, driver } = setup({ indicator: silent })
+      answerNext('approve-session')
+      const clicking = broker.run(
+        { threadId: 'chat-a' },
+        { action: 'click', x: 1, y: 1, button: 'left', clicks: 1 },
+        signal,
+      )
+      await vi.waitFor(() => expect(notices).toHaveLength(1))
+      broker.withdraw('chat-a')
+      // The pill comes up after the phone's input: it must not let the old action through.
+      silent.confirm(1, true)
+      await expect(clicking).rejects.toThrow(COMPUTER_ACTION_WITHDRAWN)
+      expect(calls).toEqual([])
+      expect(driver.screen).not.toHaveBeenCalled()
+    })
+
+    it('sends nothing for an action whose turn changed while it waited on the pill', async () => {
+      const notices: IndicatorNotice[] = []
+      const silent = new DesktopIndicator((notice) => notices.push(notice), 5_000)
+      const { broker, signal, answerNext, calls, driver, turns } = setup({ indicator: silent })
+      answerNext('approve-session')
+      const clicking = broker.run(
+        { threadId: 'chat-a' },
+        { action: 'click', x: 1, y: 1, button: 'left', clicks: 1 },
+        signal,
+      )
+      await vi.waitFor(() => expect(notices).toHaveLength(1))
+      // A new turn runs before the old one's end reached the broker: nothing aborted the action.
+      turns.set('chat-a', 'turn-2')
+      silent.confirm(1, true)
+      await expect(clicking).rejects.toThrow(/The turn ended/)
+      expect(calls).toEqual([])
+      expect(driver.screen).not.toHaveBeenCalled()
+    })
+
+    it('names no source for the withdrawal, since a phone is only one of the paths to it', () => {
+      // The same path runs for a phone's pin, rename, settings or queue edit, a second client on
+      // this computer and a queued prompt whose sender is no longer known.
+      expect(COMPUTER_ACTION_WITHDRAWN).not.toMatch(/outside this computer|phone|new input/i)
+      expect(COMPUTER_ACTION_WITHDRAWN).toMatch(
+        /not confirmed to come from the user at this computer/,
+      )
+      expect(COMPUTER_ACTION_WITHDRAWN).toMatch(/asks the user at this computer first/)
+    })
+
+    it('tells a second action that waited behind the withdrawn one about the withdrawal, not a Stop', async () => {
+      const slow = fakeDriver({
+        type: vi.fn(
+          (_text: string, signal: AbortSignal) =>
+            new Promise<void>((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(new ComputerDriverError('cancelled')))
+            }),
+        ),
+      })
+      const { broker, signal, answerNext, asks, host, calls } = setup({ driver: slow.driver })
+      answerNext('approve-session')
+      await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'long' }, signal)
+      await vi.waitFor(() => expect(slow.driver.type).toHaveBeenCalled())
+      // Allowed already, so it passes the ask and waits at the lock behind the typing.
+      const pressing = broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      broker.withdraw('chat-a')
+      await expect(typing).rejects.toThrow(COMPUTER_ACTION_WITHDRAWN)
+      await expect(pressing).rejects.toThrow(COMPUTER_ACTION_WITHDRAWN)
+      // Only the wording differs from a Stop: nothing was pressed, nothing asked, no turn stopped.
+      expect(calls.filter(([kind]) => kind === 'key')).toEqual([])
+      expect(asks()).toHaveLength(1)
+      expect(host.interrupt).not.toHaveBeenCalled()
+    })
+
+    it('a Stop after the withdrawal is still told as a Stop', async () => {
+      let release!: () => void
+      const slow = fakeDriver({
+        type: vi.fn(
+          (_text: string, signal: AbortSignal) =>
+            new Promise<void>((resolve, reject) => {
+              release = resolve
+              signal.addEventListener('abort', () => reject(new ComputerDriverError('cancelled')))
+            }),
+        ),
+      })
+      const { broker, signal, answerNext } = setup({ driver: slow.driver })
+      answerNext('approve-session')
+      await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'long' }, signal)
+      await vi.waitFor(() => expect(slow.driver.type).toHaveBeenCalled())
+      const pressing = broker.run({ threadId: 'chat-a' }, { action: 'key', keys: 'Enter' }, signal)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      broker.stop('chat-a')
+      release()
+      await expect(typing).rejects.toThrow('The user stopped computer use.')
+      await expect(pressing).rejects.toThrow('The user stopped computer use.')
+    })
+
+    it("another chat's input from elsewhere leaves this chat's action alone", async () => {
+      let finish!: () => void
+      const slow = fakeDriver({
+        type: vi.fn(() => new Promise<void>((resolve) => (finish = resolve))),
+      })
+      const { broker, signal, answerNext } = setup({ driver: slow.driver })
+      answerNext('approve-session')
+      await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+      const typing = broker.run({ threadId: 'chat-a' }, { action: 'type', text: 'long' }, signal)
+      await vi.waitFor(() => expect(slow.driver.type).toHaveBeenCalled())
+      broker.withdraw('chat-b')
+      expect(slow.driver.close).not.toHaveBeenCalled()
+      finish()
+      await expect(typing).resolves.toEqual({ text: 'Typed 4 characters.' })
     })
   })
 

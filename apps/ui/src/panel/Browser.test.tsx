@@ -3,6 +3,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askPanel, usePanelAsks } from '../features/links/open'
+import { SESSION_PARTITION } from './AgentBrowser'
 import { BrowserPane } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
@@ -31,6 +32,17 @@ vi.mock('./parts', () => ({
     </button>
   ),
   Empty: ({ title }: { title: string }) => <p>{title}</p>,
+}))
+// The agent's part of the pane, without the engine: a test opens a page as the agent would.
+const agent = vi.hoisted(() => ({
+  open: null as ((url: string, session: 'user' | 'agent') => void) | null,
+}))
+vi.mock('./AgentBrowser', async (original) => ({
+  ...(await original<typeof import('./AgentBrowser')>()),
+  useAgentBrowser: (pane: { open: (url: string, session: 'user' | 'agent') => void }) => {
+    agent.open = pane.open
+    return { use: null, stop: () => {} }
+  },
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -186,5 +198,150 @@ describe('a page in the Browser that closes itself', () => {
     await openAddress('http://127.0.0.1:4703/notes')
     expect(view()).toBe(open)
     expect(open.loadURL).toHaveBeenCalledWith('http://127.0.0.1:4703/notes')
+  })
+})
+
+describe('Enter in the address field of an agent’s page', () => {
+  const AGENTS = 'https://shop.test/cart?ref=agent'
+
+  /** The agent opens its page: a view in the agent's session, ready. */
+  async function agentPage() {
+    await act(async () => root.render(<BrowserPane active />))
+    await act(async () => agent.open!(AGENTS, 'agent'))
+    const el = view()!
+    await act(async () => el.dispatchEvent(new Event('dom-ready')))
+    expect(el.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
+    return el
+  }
+  const focusField = () => act(async () => field().focus())
+  const press = () =>
+    act(async () => {
+      field().form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+  const type = (text: string) =>
+    act(async () => {
+      const input = field()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+  it('loads the agent’s unchanged address again in the agent’s session, never the user’s', async () => {
+    const agents = await agentPage()
+    await focusField()
+    expect(field().value).toBe(AGENTS)
+    await press()
+    expect(view()).toBe(agents)
+    expect(agents.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
+    expect(agents.loadURL).toHaveBeenCalledWith(AGENTS)
+  })
+
+  it('keeps the agent’s session when the page moved on while the field had focus', async () => {
+    const agents = await agentPage()
+    await focusField()
+    const moved = Object.assign(new Event('did-navigate'), {
+      url: 'https://shop.test/checkout',
+      isMainFrame: true,
+    })
+    await act(async () => agents.dispatchEvent(moved))
+    await press()
+    expect(view()).toBe(agents)
+    expect(agents.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
+    expect(agents.loadURL).toHaveBeenCalledWith('https://shop.test/checkout')
+  })
+
+  it('keeps the agent’s session when the typed words are its address again', async () => {
+    const agents = await agentPage()
+    await focusField()
+    await type('https://shop.test/')
+    await type(AGENTS)
+    await press()
+    expect(view()).toBe(agents)
+    expect(agents.loadURL).toHaveBeenCalledWith(AGENTS)
+  })
+
+  it('forgets a keystroke once the page puts its own address in the field', async () => {
+    const agents = await agentPage()
+    await focusField()
+    await type('x')
+    // The page (or the agent) moves on while the field has focus: its address replaces the words.
+    const moved = Object.assign(new Event('did-navigate'), {
+      url: 'https://shop.test/',
+      isMainFrame: true,
+    })
+    await act(async () => agents.dispatchEvent(moved))
+    expect(field().value).toBe('shop.test')
+    await press()
+    expect(view()).toBe(agents)
+    expect(agents.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
+    expect(agents.loadURL).toHaveBeenLastCalledWith('https://shop.test/')
+  })
+
+  it.each([
+    'shop.test',
+    'shop.test/',
+    'SHOP.Test',
+    'https://shop.test',
+    'https://SHOP.TEST/',
+    '  shop.test/  ',
+  ])(
+    'reads “%s” as the agent’s own root address: it stays in the agent’s session',
+    async (text) => {
+      await act(async () => root.render(<BrowserPane active />))
+      await act(async () => agent.open!('https://shop.test/', 'agent'))
+      const agents = view()!
+      await act(async () => agents.dispatchEvent(new Event('dom-ready')))
+      await focusField()
+      await type(text)
+      await press()
+      expect(view()).toBe(agents)
+      expect(agents.loadURL).toHaveBeenLastCalledWith('https://shop.test/')
+    },
+  )
+
+  it('reads a path with or without its last slash as the same address', async () => {
+    const agents = await agentPage()
+    await focusField()
+    await type('Shop.test/cart/?ref=agent')
+    await press()
+    expect(view()).toBe(agents)
+    expect(agents.loadURL).toHaveBeenLastCalledWith(AGENTS)
+  })
+
+  it.each(['shop.test/other', 'http://shop.test/', 'other.test', 'shop test'])(
+    'opens “%s”, another address, in the user’s session',
+    async (text) => {
+      await act(async () => root.render(<BrowserPane active />))
+      await act(async () => agent.open!('https://shop.test/', 'agent'))
+      const agents = view()!
+      await act(async () => agents.dispatchEvent(new Event('dom-ready')))
+      await focusField()
+      await type(text)
+      await press()
+      expect(view()).not.toBe(agents)
+      expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+      expect(agents.loadURL).not.toHaveBeenCalled()
+    },
+  )
+
+  it('opens an address the user typed in the user’s session, in a new view', async () => {
+    const agents = await agentPage()
+    await focusField()
+    await type('shop.test/cart')
+    await press()
+    const users = view()!
+    expect(users).not.toBe(agents)
+    expect(users.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    expect(users.getAttribute('src')).toBe('https://shop.test/cart')
+    expect(agents.loadURL).not.toHaveBeenCalled()
+  })
+
+  it('loads the user’s own unchanged address again in the user’s session', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const users = await openPage('http://127.0.0.1:4703/page')
+    await focusField()
+    await press()
+    expect(view()).toBe(users)
+    expect(users.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    expect(users.loadURL).toHaveBeenCalledWith('http://127.0.0.1:4703/page')
   })
 })

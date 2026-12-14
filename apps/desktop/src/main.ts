@@ -161,6 +161,8 @@ applyDesktopPath()
  * can run the real app on a machine someone is using.
  */
 const offscreen = process.env['HARNESS_DESKTOP_OFFSCREEN'] === '1'
+/** How long the main window waits for its first paint before it is shown anyway. */
+const MAIN_WINDOW_READY_FALLBACK_MS = 10_000
 if (process.platform !== 'darwin') {
   // The designer's look assumes greyscale text: ClearType's coloured fringes appear only
   // on layers that sit still, so every motion ended with its text snapping to colour.
@@ -898,8 +900,24 @@ function createWindow(): void {
     },
   })
 
+  // If the page never reports ready (a stuck first paint), the window would
+  // stay hidden and the app look dead: show it anyway after a while. Without
+  // focus, so it never takes the keyboard from what the user went on to do.
+  let shownBeforeReady = false
+  const readyFallback = setTimeout(() => {
+    if (process.env['HARNESS_STARTUP_EXIT_AFTER_READY'] === '1') return
+    if (appIsQuitting || window.isDestroyed() || window.isVisible()) return
+    console.warn(
+      `[desktop] main window not ready after ${MAIN_WINDOW_READY_FALLBACK_MS}ms; showing it`,
+    )
+    shownBeforeReady = true
+    window.showInactive()
+  }, MAIN_WINDOW_READY_FALLBACK_MS)
+  window.once('closed', () => clearTimeout(readyFallback))
+
   // Avoid the white flash before React paints.
   window.once('ready-to-show', () => {
+    clearTimeout(readyFallback)
     logStartupMilestone('ready-to-show')
     startupWindowReady = true
     if (process.env['HARNESS_STARTUP_EXIT_AFTER_READY'] === '1') {
@@ -907,8 +925,11 @@ function createWindow(): void {
       finishStartupBenchmarkIfReady()
       return
     }
-    if (offscreen) window.showInactive()
-    else showMainWindow()
+    // Already up from the fallback: not again, and the user may have hidden it since.
+    if (!shownBeforeReady) {
+      if (offscreen) window.showInactive()
+      else showMainWindow()
+    }
     // The server may have given up while no window existed (macOS keeps running).
     showServerFailureNotice()
   })

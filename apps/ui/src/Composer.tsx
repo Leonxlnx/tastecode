@@ -157,6 +157,9 @@ const QUESTIONS = 'questions'
 
 const carriesFiles = (types: readonly string[]) => types.includes('Files')
 
+/** Ends a goal with one full stop, unless the person already ended it themselves. */
+const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
+
 let sentFrom: { rect: DOMRect; at: number } | null = null
 
 const kept = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>()
@@ -626,7 +629,7 @@ export function Composer({
     const sending: Part[] = goalText
       ? [
           {
-            text: `My goal for this chat: ${goalText}. Work toward it, and tell me when it's reached.`,
+            text: `My goal for this chat: ${sentence(goalText)} Work toward it, and tell me when it's reached.`,
           },
         ]
       : parts

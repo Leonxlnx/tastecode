@@ -123,6 +123,73 @@ describe('managing extensions', () => {
     expect(restarted.loadExtension).toHaveBeenCalledTimes(2)
   })
 
+  it('takes every loaded extension out of the session when the app quits, and keeps them on disk', async () => {
+    const root = path.join(temp(), 'browser-extensions')
+    const session = host()
+    const extensions = new BrowserExtensions(root, () => session)
+    await extensions.add(extension({ manifest_version: 3, name: 'One', version: '1' }))
+    await extensions.add(extension({ manifest_version: 3, name: 'Two', version: '1' }))
+    const added = await extensions.add(
+      extension({ manifest_version: 3, name: 'Zed off', version: '1' }),
+    )
+    const off = added.find((one) => one.name === 'Zed off')!
+    await extensions.setEnabled(off.folder, false)
+    session.removeExtension.mockClear()
+
+    extensions.unloadForQuit()
+    expect(session.removeExtension.mock.calls.map(([id]) => id).sort()).toEqual(['id-1', 'id-2'])
+    // Again changes nothing: they are out already.
+    extensions.unloadForQuit()
+    expect(session.removeExtension).toHaveBeenCalledTimes(2)
+
+    // Still there, still on, for the next start.
+    const list = await extensions.list()
+    expect(list.map((one) => [one.name, one.enabled])).toEqual([
+      ['One', true],
+      ['Two', true],
+      ['Zed off', false],
+    ])
+    expect(existsSync(path.join(root, off.folder))).toBe(true)
+    const restarted = host()
+    await new BrowserExtensions(root, () => restarted).loadAll()
+    expect(restarted.loadExtension).toHaveBeenCalledTimes(2)
+  })
+
+  it('loads nothing once the app quits, and takes out a load that finishes after that', async () => {
+    const root = path.join(temp(), 'browser-extensions')
+    const first = host()
+    await new BrowserExtensions(root, () => first).add(
+      extension({ manifest_version: 3, name: 'Slow', version: '1' }),
+    )
+
+    // The start's load is still on its way when the quit begins.
+    let finish!: (value: { id: string }) => void
+    const session = host()
+    session.loadExtension.mockImplementationOnce(
+      () => new Promise<{ id: string }>((resolve) => (finish = resolve)),
+    )
+    const extensions = new BrowserExtensions(root, () => session)
+    const loading = extensions.loadAll()
+    await vi.waitFor(() => expect(session.loadExtension).toHaveBeenCalledOnce())
+    extensions.unloadForQuit()
+    expect(session.removeExtension).not.toHaveBeenCalled()
+    finish({ id: 'late' })
+    await loading
+    expect(session.removeExtension).toHaveBeenCalledExactlyOnceWith('late')
+
+    // Nothing is loaded after the quit began, also not by the window.
+    const [slow] = await extensions.list()
+    await extensions.setEnabled(slow!.folder, true)
+    await extensions.add(extension({ manifest_version: 3, name: 'New', version: '1' }))
+    expect(session.loadExtension).toHaveBeenCalledOnce()
+  })
+
+  it('does not touch the session at quit when no extension is loaded', () => {
+    const session = vi.fn(host)
+    new BrowserExtensions(path.join(temp(), 'browser-extensions'), session).unloadForQuit()
+    expect(session).not.toHaveBeenCalled()
+  })
+
   it('acts only on its own folders, never on a path from the window', async () => {
     const root = path.join(temp(), 'browser-extensions')
     const extensions = new BrowserExtensions(root, host)

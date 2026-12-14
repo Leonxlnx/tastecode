@@ -1315,7 +1315,12 @@ export function createChatService(deps: {
     if (cwd && source && ref && !ref.agent && !ref.connectionId) {
       commandsOf.set(cwd, source)
       try {
-        const answer = await request('commands.list', { provider: ref.provider, projectPath: cwd })
+        // The newest chat's id lets the server answer for that chat's own account.
+        const answer = await request('commands.list', {
+          provider: ref.provider,
+          projectPath: cwd,
+          ...(newest ? { threadId: newest.id } : {}),
+        })
         list = answer.commands.map((one) => ({
           name: one.name,
           description: one.description,

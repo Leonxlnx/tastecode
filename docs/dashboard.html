@@ -293,12 +293,12 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-12 dev 49cf5ba88 (in the night to December 12 the docs #2802 to #2804, #2854,
-          #2644, the rename #2836, the agent's browser session #2855, computer use #2837, #2838,
-          #2842, #2843, the test-only #2857 to #2862 and pop-up windows #2856 merged), on dev since
-          3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · launch Tuesday 2026-12-15 ·
-          parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f · main
-          dd8f4264</span
+          >2026-12-13 dev 325baccfd (in the night to December 13 the fixes #2866 to #2877, #2879,
+          #2880, #2882, #2884 to #2889, #2895, #2896 and #2900 and the docs entry #2897 merged;
+          #2878, #2881, #2883, the chat box options #2890 to #2894, #2898 and #2899 open drafts; QA
+          round 9 met its bar in one area of nine), on dev since 3317d2ad6 the luneri-ui landing (PR
+          #2712, base 26f261e61) · launch Tuesday 2026-12-15 · parallel runs #2806, #2808, #2809
+          after the launch · nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -500,6 +500,95 @@
           tree as dev 49cf5ba88). Not verified on this dev: a real sign-in through a pop-up, a real
           agent turn using the computer, the pill and stop key on a real desktop, real sign-ins next
           to the agent's session, packaged macOS or Linux builds.
+        </p>
+        <p class="sub">
+          The night to December 13, dev 325baccfd: with Leon's go (approved items A1 to A9), merged:
+          the Browser tab stays usable after its page closes itself
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2866">#2866</a>; a page that asks for
+          a window without a click opens nothing again
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2871">#2871</a> (A3); the Browser keys
+          act in a pop-up window, and a held Ctrl+W no longer closes something in the app window
+          after the pop-up is gone
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2879">#2879</a>; Clear browsing data
+          also forgets the sites' permissions
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2869">#2869</a> (A7); a Claude API
+          error shows once, as a sentence
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2868">#2868</a> (A6); tool rows and
+          About name the product, not "tastecode"
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2872">#2872</a> (A5); computer use
+          ends an action under way when input from elsewhere reaches the chat
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2880">#2880</a>, stops holding control
+          when the desktop cannot show its stop key
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2882">#2882</a>, and its withdrawal
+          sentences say only what is true on every path (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/2889"
+            >#2889</a
+          >, wording only), ends when the chat's provider runtime goes away
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2895">#2895</a>, and a prompt typed at
+          this computer keeps its desktop mark when it goes back onto the queue after a failed start
+          or steer (<a href="https://github.com/Leonxlnx/tastecode/pull/2896">#2896</a>; an app
+          restart still loses the mark and the prompt asks again); a message sent while the agents
+          are still loading goes out
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2867">#2867</a>; Changes drops the
+          numbered empty line under every diff
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2870">#2870</a>, writes review comment
+          paths from the chat's folder
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2873">#2873</a>, keeps an open
+          line-comment box's words across a chat switch
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2876">#2876</a>, and lists a cancelled
+          check as failing <a href="https://github.com/Leonxlnx/tastecode/pull/2874">#2874</a>; the
+          / menu lists the commands of the chat's own account
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2875">#2875</a> (server),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2886">#2886</a> (window); a read chat
+          stays read after a relaunch
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2877">#2877</a>; a turn cut by a
+          restart no longer lists its chat as failed
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2884">#2884</a>; the main window shows
+          even if <code>ready-to-show</code> never comes
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2885">#2885</a>; a /goal ends with one
+          full stop <a href="https://github.com/Leonxlnx/tastecode/pull/2887">#2887</a>; and a side
+          chat with no model picked follows the agents' default
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2888">#2888</a>. Last,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2900">#2900</a> fixed the quit crash
+          QA round 9 found: quitting while a Browser extension's background service worker was still
+          registering or starting ended the main process with an access violation (0xC0000005) in
+          Electron 43.4.0's shutdown and left child processes behind. A reduced flow (a chat and its
+          Browser pane, an unpacked extension with a slow worker switched on, a page load, quit)
+          crashed 8 of 8 times on the packaged build of dev 17df1fec2 and 2 of 2 on dev c1e6a6152,
+          so it is older than this night and concerns only people who added an extension to the
+          Browser. With the fix the first quit request takes every loaded extension out of the
+          Browser's session and loads none after that (nothing on disk changes): 0 crashes in 13
+          quits of a packaged copy with the fixed main bundle. Closing a chat tab is not part of the
+          cause. Reporting the fault to Electron is not done. Every merged head had a green hosted
+          CI run on Windows and macOS. The security-sensitive changes (pop-up windows, computer use)
+          were read by independent reviewers before they landed; those reviews found real problems,
+          which were fixed first or kept the PR a draft (#2881); for #2895 and #2896 the reviewer
+          found no way for an agent to keep or gain control, and its three should-fix items were
+          done before landing. QA round 9: two testers without history used a packaged, not
+          installed copy of dev 17df1fec2 off screen (reports kept outside the repository). Scores
+          out of 10, against a bar of 9: chat list and start 7, chat box 7, approvals and questions
+          8, Changes and pull requests 7, Browser 6, computer use 9, Settings 8, tray and quit 8,
+          speed 8. The bar was met in one area only, computer use. Confirmed fixed since round 8:
+          the dead Browser tab (#2866), an early Enter (#2867), Clear browsing data keeping site
+          permissions (#2869), a restart-cut turn listed as failed (#2884). One reported finding was
+          withdrawn: "no Fix CI for a cancelled check" was the test script reading too early. Hosted
+          CI on dev e13e44d37, before #2900, was green on Windows and macOS (run 49094051379). A
+          packaged build of dev 325baccfd was made after the last merge on Leon's Windows laptop
+          (<code>pnpm install --frozen-lockfile</code>, then the desktop
+          <code>dist:dir</code> target: an unpacked app, no installer), kept outside the repository;
+          it was not installed and never started, its product version is still 0.5.1, and it does
+          not contain the open drafts. Open drafts after the night: #2878 (which session Enter on an
+          agent page's address loads in, Leon's decision), #2881 (stop the turn of a chat holding
+          computer-use permission; not to land as built), #2883 (line comments of a file that left
+          Changes, three options), the chat box options #2890 to #2892 (S02-01) and #2893, #2894
+          (S02-09), #2898 (a long agent status in Settings › Agents, look for Leon) and #2899 (the
+          row menu's Delete confirm inside the window). Nothing was installed, released or
+          published; main and nightly were not touched. Not verified on this dev: a real turn with a
+          real agent, a real computer-use click, a real sign-in in a pop-up, macOS beyond the hosted
+          unit tests, notifications, the tray live, the controls on four Settings pages, the model
+          and effort pick, packaged Linux builds, the quit crash and its fix on macOS and Linux, a
+          quit that sends no before-quit (Windows shutting down), the QA tester's original flow with
+          the fix.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -1162,6 +1251,184 @@
             </ul>
           </div>
 
+          <div class="lane l-done">
+            <header>Merged in the night to December 13 <span class="count">11</span></header>
+            <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Quitting with a Browser extension no longer crashes the app or leaves processes
+                  behind
+                  <span class="d"
+                    >#2900; the access violation QA round 9 saw, caused by an extension's worker
+                    still starting at quit; older than this night; 0 crashes in 13 quits with the
+                    fix, Windows only</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The Browser tab stays usable after its page closes itself, and a page that asks
+                  for a window without a click opens nothing
+                  <span class="d">#2866, #2871 (A3); QA round 8 bugs</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Browser keys act in a pop-up window; a held Ctrl+W stops at the pop-up
+                  <span class="d">#2879; macOS kept as it was (Cmd+W there not verified)</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Clear browsing data also forgets the sites' permissions
+                  <span class="d">#2869 (A7)</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Computer use: an action under way ends when input from elsewhere reaches the
+                  chat; control is let go when the stop key cannot be shown or the provider runtime
+                  goes away; a queued prompt from this computer keeps its desktop mark
+                  <span class="d"
+                    >#2880, #2882, #2895, #2896, and #2889 (wording of the agent-facing sentences
+                    only); read by independent reviewers first; after an app restart the prompt
+                    still asks again</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A Claude API error shows once, as a sentence; the product's name, not
+                  "tastecode", in tool rows and on About
+                  <span class="d">#2868 (A6), #2872 (A5)</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Changes: no extra numbered line under a diff, review paths from the chat's
+                  folder, an open comment box survives a chat switch, a cancelled check counts as
+                  failing
+                  <span class="d">#2870, #2873, #2876, #2874</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The / menu lists the commands of the chat's own account
+                  <span class="d">#2875 (server), #2886 (window)</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A read chat stays read after a relaunch; a turn cut by a restart does not list
+                  its chat as failed
+                  <span class="d"
+                    >#2877, #2884; the first was in the open bug list from before round 6</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Enter sends while the agents are still loading; the main window shows even
+                  without <code>ready-to-show</code>
+                  <span class="d">#2867, #2885</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >A /goal ends with one full stop; a side chat with no model picked follows the
+                  agents' default
+                  <span class="d">#2887, #2888</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-todo">
+            <header>
+              Open after the night to December 13
+              <span class="count">7</span>
+            </header>
+            <ul>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Enter on an agent page's address: which session it loads in
+                  <span class="d">#2878, a decision for Leon</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Stop the turn of a chat that holds computer-use permission
+                  <span class="d"
+                    >#2881; an independent review found a blocker: not to land as built</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Line comments of a file that left Changes
+                  <span class="d">#2883, three options for Leon</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The chat box in a narrow column, and its note
+                  <span class="d"
+                    >#2890, #2891, #2892 (S02-01, options B, A, C) and #2893, #2894 (S02-09, options
+                    A, B); the look is Leon's call. QA round 9: with a right panel open the chips
+                    draw over each other, 58 px at the default 1234 px window, up to 74 px at 905
+                    px</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >A long agent status stays inside its row in Settings › Agents
+                  <span class="d"
+                    >#2898, QA round 9 (the status ran out of its row and cut the account name);
+                    look for Leon</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The row menu's Delete confirm stays inside the window
+                  <span class="d"
+                    >#2899, QA round 9 (on the chat list's lowest row Delete could not be
+                    clicked)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Smaller QA round 9 findings, no fix yet
+                  <span class="d"
+                    >no working line and no Stop for about 2.5 s on an agent's cold start; a chat
+                    whose turn was cut by quitting reads New after the restart; Enter on an empty
+                    Browser address leaves the field empty until it loses focus</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
           <div class="lane l-todo">
             <header>Still open from December 10 <span class="count">9</span></header>
             <ul>
@@ -1222,10 +1489,9 @@
                     breaks its Settings › Agents row; the model name drawn over Creatify in a narrow
                     chat box; two chat box notes drawn over each other, and the sign-in note over
                     the last line; chat box controls overlapping with the right panel open; old
-                    account labels not shown; a read chat marked new after a relaunch; an OpenCode
-                    request error shown twice; classic settings other than code wrap and
-                    notifications not taken over; long Cursor chats and prompts with files can still
-                    show a turn twice</span
+                    account labels not shown; an OpenCode request error shown twice; classic
+                    settings other than code wrap and notifications not taken over; long Cursor
+                    chats and prompts with files can still show a turn twice</span
                   >
                 </span>
               </li>
@@ -1267,8 +1533,20 @@
           </div>
 
           <div class="lane l-todo">
-            <header>Waiting on Leon <span class="count">4</span></header>
+            <header>Waiting on Leon <span class="count">5</span></header>
             <ul>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >After the night to December 13
+                  <span class="d"
+                    >the session for Enter on an agent page's address (#2878); line comments of a
+                    file that left Changes (#2883); the chat box options (#2890 to #2894); a long
+                    agent status in Settings › Agents (#2898); QA round 9 met its bar of 9 in
+                    computer use only (Browser 6; chat list, chat box, Changes 7)</span
+                  >
+                </span>
+              </li>
               <li>
                 <i class="tick"></i>
                 <span

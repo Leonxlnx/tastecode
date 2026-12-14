@@ -15,6 +15,7 @@ import { light } from './menu'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { glideHeight } from './glide'
+import { EDGE, keepInside, placeSheet, unfoldedHeight, type Place } from './menuPlace'
 
 export type Choice = {
   id: string
@@ -49,12 +50,8 @@ type Select = Extract<Action, { options: unknown }>
 const EXIT_MS = 100
 const ICON_MID = 4 + 10 + 8
 const CHIP_ICON_MID = 8 + 8
-const GAP = 6
-const EDGE = 8
-const LIST_MIN = 140
 const RESIZE = { duration: 220, easing: 'cubic-bezier(0.25, 1, 0.5, 1)' }
 
-type Place = { left: number; top?: number; bottom?: number; side: 'below' | 'above'; cap?: number }
 type Row =
   | { key: string; kind: 'choice'; choice: Choice }
   | { key: string; kind: 'create' }
@@ -129,6 +126,7 @@ export function ChoiceMenu({
   const [closing, setClosing] = useState(false)
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [place, setPlace] = useState<Place | null>(null)
+  const [fit, setFit] = useState<Place | null>(null)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState<string | null>(null)
   const [unfolded, setUnfolded] = useState<string | null>(null)
@@ -175,6 +173,7 @@ export function ChoiceMenu({
       setShown(true)
       setClosing(false)
       setPlace(null)
+      setFit(null)
       setQuery('')
       setUnfolded(null)
       setActive(fromKeys ? `choice:${value}` : null)
@@ -205,22 +204,17 @@ export function ChoiceMenu({
         : at.left + iconMid - ICON_MID
     const left = Math.round(Math.min(Math.max(from, EDGE), innerWidth - width - EDGE))
     const height = box.offsetHeight
-    const frame = height - list.offsetHeight
-    const below = Math.round(at.bottom + GAP)
-    const roomBelow = innerHeight - EDGE - below
-    const roomAbove = at.top - GAP - EDGE
-    const bottom = Math.round(innerHeight - at.top + GAP)
-    if (height <= roomBelow) setPlace({ left, top: below, side: 'below' })
-    else if (roomBelow - frame >= LIST_MIN) {
-      setPlace({ left, top: below, side: 'below', cap: Math.floor(roomBelow - frame) })
-    } else if (height <= roomAbove) setPlace({ left, bottom, side: 'above' })
-    else if (roomAbove - frame >= LIST_MIN) {
-      setPlace({ left, bottom, side: 'above', cap: Math.floor(roomAbove - frame) })
-    } else {
-      const top = Math.max(EDGE, Math.min(below, innerHeight - EDGE - height))
-      setPlace({ left, top: Math.round(top), side: 'below' })
-    }
+    setPlace(placeSheet(at, left, height, height - list.offsetHeight, innerHeight))
   })
+
+  // A tray row that unfolds after the sheet was placed (a confirm, a list of options) makes it
+  // taller: keep it inside the window, back where it opened once the row folds again.
+  useLayoutEffect(() => {
+    const box = sheet.current
+    if (!place || !box) return
+    const next = keepInside(place, unfoldedHeight(box), innerHeight)
+    setFit(next === place ? null : next)
+  }, [unfolded, place])
 
   useEffect(() => {
     if (!open || !place) return
@@ -382,7 +376,7 @@ export function ChoiceMenu({
       data-side={place?.side}
       style={
         place
-          ? { left: place.left, top: place.top, bottom: place.bottom, width }
+          ? { left: place.left, top: (fit ?? place).top, bottom: (fit ?? place).bottom, width }
           : { left: 0, top: 0, width, visibility: 'hidden' }
       }
       onMouseDown={(e) => {

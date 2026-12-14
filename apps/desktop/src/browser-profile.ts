@@ -96,6 +96,8 @@ export function createBrowserProfile(options: {
       // Cookies reach the disk every 30 s; the first quit request writes the last ones out
       // while the app still stops its server.
       app.once('before-quit', () => {
+        // Before the windows close and the session goes with them: see unloadForQuit.
+        extensions.unloadForQuit()
         void flush().catch(() => {})
       })
       // The session is only made at start when there are extensions to load into it; otherwise

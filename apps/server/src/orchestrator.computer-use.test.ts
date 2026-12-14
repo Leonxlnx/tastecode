@@ -5,8 +5,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Capabilities, ComputerUseStatus, DomainEvent, ProviderId } from '@harness/contracts'
 import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
 import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
-import { ComputerUseAllowRefusedError } from './computer-use/broker.js'
+import { COMPUTER_ACTION_WITHDRAWN, ComputerUseAllowRefusedError } from './computer-use/broker.js'
 import type { ComputerDriver } from './computer-use/driver.js'
+import {
+  DesktopIndicator,
+  type ComputerUseIndicator,
+  type IndicatorNotice,
+} from './computer-use/indicator.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { Store } from './store.js'
@@ -32,11 +37,31 @@ class FakeSession implements AgentSession {
   emit(event: DomainEvent): void {
     for (const listener of this.#listeners) listener(event)
   }
+  /** How many of the next sends and steers fail, as a provider that refuses them would. */
+  failSends = 0
+  failSteers = 0
+  #disconnected: Array<() => void> = []
+  onDisconnected(listener: () => void): () => void {
+    this.#disconnected.push(listener)
+    return () => {}
+  }
+  /** The provider's process went away without a turn.completed or thread.error. */
+  disconnect(): void {
+    for (const listener of this.#disconnected) listener()
+  }
   async sendTurn(_threadId: string, text: string): Promise<string> {
+    if (this.failSends > 0) {
+      this.failSends -= 1
+      throw new Error('the provider refused the turn')
+    }
     this.sent.push(text)
     return `turn-${this.sent.length}`
   }
   async steer(_threadId: string, text: string): Promise<void> {
+    if (this.failSteers > 0) {
+      this.failSteers -= 1
+      throw new Error('the provider refused the steer')
+    }
     this.steered.push(text)
   }
   respondToUserInput(requestId: string): void {
@@ -72,7 +97,10 @@ function fakeDriver(): ComputerDriver {
   }
 }
 
-function harness({ driver = fakeDriver() }: { driver?: ComputerDriver } = {}) {
+function harness({
+  driver = fakeDriver(),
+  indicator,
+}: { driver?: ComputerDriver; indicator?: ComputerUseIndicator } = {}) {
   const store = new Store(':memory:')
   const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-computer-use-'))
   const sessions: FakeSession[] = []
@@ -89,6 +117,13 @@ function harness({ driver = fakeDriver() }: { driver?: ComputerDriver } = {}) {
         session,
       }
     },
+    // A chat whose process went away comes back on a fresh one.
+    async resume(threadId, workspacePath, options) {
+      started.push(options)
+      const session = new FakeSession()
+      sessions.push(session)
+      return { thread: { id: threadId, provider, workspacePath, createdAt: Date.now() }, session }
+    },
     async listModels() {
       return []
     },
@@ -98,7 +133,11 @@ function harness({ driver = fakeDriver() }: { driver?: ComputerDriver } = {}) {
     agentTools: true,
     computerDriver: driver,
     // The desktop's pill and stop key, confirmed at once (indicator.test.ts tests the wait).
-    computerIndicator: { set: () => {}, shown: async () => true },
+    computerIndicator: indicator ?? {
+      set: () => {},
+      shown: async () => true,
+      refused: () => false,
+    },
     onComputerUseChanged: (status) => statuses.push(status),
     onLog: () => {},
     onLogin: () => {},
@@ -629,6 +668,148 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
     })
   })
 
+  describe('a prompt the computer queued keeps its mark when it goes back onto the queue', () => {
+    const started = (session: FakeSession, threadId: string, n: number) =>
+      session.emit({
+        type: 'turn.started',
+        turn: { id: `turn-${n}`, threadId, status: 'running', createdAt: Date.now() },
+      })
+    const ended = (session: FakeSession, n: number) =>
+      session.emit({ type: 'turn.completed', turnId: `turn-${n}`, status: 'completed' })
+
+    async function desktopTurnWithAlways(h: ReturnType<typeof harness>) {
+      h.orchestrator.setComputerUseEnabled(true)
+      const chat = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
+      const session = h.sessions.at(-1)!
+      const options = h.started.at(-1)!
+      await h.orchestrator.submitTurn(chat.id, 'desktop work', [], {}, undefined, 'desktop')
+      started(session, chat.id, 1)
+      const shot = tool(options, 'computer_screenshot')
+      await until(() => asks(h.events).length === 1)
+      h.orchestrator.respondToApproval(chat.id, asks(h.events)[0]!.id, 'approve-session', 'desktop')
+      expect((await shot).isError).toBeUndefined()
+      return { chat, session, options }
+    }
+
+    /** The agent clicks; returns whether the chat asked first (and says no if it did). */
+    async function clickAsks(
+      h: ReturnType<typeof harness>,
+      chatId: string,
+      options: StartOptions,
+    ): Promise<boolean> {
+      const clicked = () => (h.driver.click as ReturnType<typeof vi.fn>).mock.calls.length
+      const before = asks(h.events).length
+      const clicks = clicked()
+      const click = tool(options, 'computer_click', { x: 1, y: 1 })
+      await until(() => asks(h.events).length > before || clicked() > clicks)
+      const asked = asks(h.events).length > before
+      if (asked) {
+        h.orchestrator.respondToApproval(chatId, asks(h.events).at(-1)!.id, 'deny', 'desktop')
+      }
+      await click
+      return asked
+    }
+
+    it('after a failed start, the computer\'s own queued prompt still keeps "Always"', async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurnWithAlways(h)
+      await h.orchestrator.submitTurn(chat.id, 'queued one', [], {}, undefined, 'desktop')
+      session.failSends = 1
+      ended(session, 1)
+      // The start fails and the prompt goes back; the queue is reloaded from the database.
+      await until(() => session.failSends === 0)
+      await until(() => h.orchestrator.queue(chat.id).items.length === 1)
+      await h.orchestrator.submitTurn(chat.id, 'queued two', [], {}, undefined, 'desktop')
+      await until(() => session.sent.length === 2)
+      expect(session.sent[1]).toBe('queued one')
+      started(session, chat.id, 2)
+      expect(await clickAsks(h, chat.id, options)).toBe(false)
+      expect(h.driver.click).toHaveBeenCalledTimes(1)
+    })
+
+    it("after a failed start, the computer's other queued prompt keeps its mark and the phone's does not", async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurnWithAlways(h)
+      await h.orchestrator.submitTurn(chat.id, 'desktop one', [], {}, undefined, 'desktop')
+      await h.orchestrator.submitTurn(chat.id, 'desktop two', [], {}, undefined, 'desktop')
+      await h.orchestrator.submitTurn(chat.id, 'phone one', [], {}, undefined, 'phone')
+      session.failSends = 1
+      ended(session, 1)
+      // The first start fails; the whole queue is reloaded from the database.
+      await until(() => session.failSends === 0)
+      await until(() => h.orchestrator.queue(chat.id).items.length === 3)
+      await h.orchestrator.submitTurn(chat.id, 'desktop three', [], {}, undefined, 'desktop')
+      await until(() => session.sent.length === 2)
+      expect(session.sent[1]).toBe('desktop one')
+      started(session, chat.id, 2)
+      expect(await clickAsks(h, chat.id, options)).toBe(false)
+      ended(session, 2)
+      await until(() => session.sent.length === 3)
+      expect(session.sent[2]).toBe('desktop two')
+      started(session, chat.id, 3)
+      expect(await clickAsks(h, chat.id, options)).toBe(false)
+      ended(session, 3)
+      await until(() => session.sent.length === 4)
+      expect(session.sent[3]).toBe('phone one')
+      started(session, chat.id, 4)
+      expect(await clickAsks(h, chat.id, options)).toBe(true)
+    })
+
+    it('after a failed steer, the computer steering its own prompt again keeps "Always"', async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurnWithAlways(h)
+      const queued = await h.orchestrator.submitTurn(
+        chat.id,
+        'steer me',
+        [],
+        {},
+        undefined,
+        'desktop',
+      )
+      if (!queued.queued) throw new Error('expected the prompt to queue')
+      session.failSteers = 1
+      await expect(
+        h.orchestrator.steerQueuedTurn(chat.id, queued.queuedTurn.id, 'desktop'),
+      ).rejects.toThrow('the provider refused the steer')
+      expect(h.orchestrator.queue(chat.id).items.map((item) => item.id)).toEqual([
+        queued.queuedTurn.id,
+      ])
+      await h.orchestrator.steerQueuedTurn(chat.id, queued.queuedTurn.id, 'desktop')
+      expect(session.steered).toEqual(['steer me'])
+      expect(await clickAsks(h, chat.id, options)).toBe(false)
+    })
+
+    it('a row only the database knows still takes "Always" back after the reload', async () => {
+      const h = harness()
+      const { chat, session, options } = await desktopTurnWithAlways(h)
+      await h.orchestrator.submitTurn(chat.id, 'mine', [], {}, undefined, 'desktop')
+      // A row no client of this run sent (as after a restart): the database says nothing of
+      // where it came from, and it carries the same text as the computer's own prompt.
+      h.store.enqueueQueuedTurn({
+        id: 'from-the-database',
+        threadId: chat.id,
+        text: 'mine',
+        attachments: [],
+        options: {},
+        createdAt: Date.now(),
+      })
+      session.failSends = 1
+      ended(session, 1)
+      await until(() => session.failSends === 0)
+      await until(() => h.orchestrator.queue(chat.id).items.length === 2)
+      await h.orchestrator.submitTurn(chat.id, 'later', [], {}, undefined, 'desktop')
+      // The computer's own prompt starts first and keeps "Always".
+      await until(() => session.sent.length === 2)
+      started(session, chat.id, 2)
+      expect(await clickAsks(h, chat.id, options)).toBe(false)
+      // The database's row starts next: it asks again.
+      ended(session, 2)
+      await until(() => session.sent.length === 3)
+      started(session, chat.id, 3)
+      expect(await clickAsks(h, chat.id, options)).toBe(true)
+    })
+  })
+
   it('the chat\'s normal Stop takes "Always" back too', async () => {
     const h = harness()
     h.orchestrator.setComputerUseEnabled(true)
@@ -731,5 +912,241 @@ describe('computer use in a chat', { timeout: 30_000 }, () => {
       enabled: true,
       controlling: [],
     })
+  })
+})
+
+describe('a provider that ends without ending its turn', { timeout: 30_000 }, () => {
+  async function controllingChat(h: ReturnType<typeof harness>) {
+    h.orchestrator.setComputerUseEnabled(true)
+    const running = await runningChat(h)
+    const shot = tool(running.options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    h.orchestrator.respondToApproval(
+      running.chat.id,
+      asks(h.events)[0]!.id,
+      'approve-session',
+      'desktop',
+    )
+    expect((await shot).isError).toBeUndefined()
+    expect(h.orchestrator.computerUseStatus().controlling.map((entry) => entry.threadId)).toEqual([
+      running.chat.id,
+    ])
+    return running
+  }
+
+  it('gives the computer back when the process goes away, and another chat may act', async () => {
+    const h = harness()
+    const { session } = await controllingChat(h)
+    // No turn.completed, no thread.error: the process died or was killed.
+    session.disconnect()
+    await until(() => h.orchestrator.computerUseStatus().controlling.length === 0)
+    expect(h.statuses.at(-1)?.controlling).toEqual([])
+    const other = await runningChat(h)
+    const shot = tool(other.options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 2)
+    expect(asks(h.events)[1]!.threadId).toBe(other.chat.id)
+    h.orchestrator.respondToApproval(other.chat.id, asks(h.events)[1]!.id, 'approve', 'desktop')
+    expect((await shot).isError).toBeUndefined()
+  })
+
+  it('ends the action under way and an open ask when the process goes away', async () => {
+    const driver = fakeDriver()
+    driver.type = vi.fn(
+      (_text: string, signal: AbortSignal) =>
+        new Promise<void>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('cancelled')))
+        }),
+    )
+    const h = harness({ driver })
+    const { session, options } = await controllingChat(h)
+    const typing = tool(options, 'computer_type', { text: 'long text' })
+    await until(() => (driver.type as ReturnType<typeof vi.fn>).mock.calls.length === 1)
+    session.disconnect()
+    const typed = await typing
+    expect(typed.isError).toBe(true)
+    expect(driver.close).toHaveBeenCalled()
+    expect(h.orchestrator.computerUseStatus().controlling).toEqual([])
+  })
+
+  it('ends an open ask when the process goes away before the user answered', async () => {
+    const h = harness()
+    h.orchestrator.setComputerUseEnabled(true)
+    const { chat, session, options } = await runningChat(h)
+    const shot = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    const ask = asks(h.events)[0]!
+    session.disconnect()
+    expect((await shot).isError).toBe(true)
+    expect(h.events).toContainEqual({
+      threadId: chat.id,
+      event: { type: 'approval.resolved', id: ask.id },
+    })
+    expect(h.driver.screenshot).not.toHaveBeenCalled()
+  })
+
+  it('gives the computer back when the chat stops with its project', async () => {
+    const h = harness()
+    const { chat } = await controllingChat(h)
+    await h.orchestrator.stopThread(chat.id)
+    expect(h.orchestrator.computerUseStatus().controlling).toEqual([])
+  })
+
+  it('keeps "Always this session" after the process went away, as before', async () => {
+    const h = harness()
+    const { chat, session } = await controllingChat(h)
+    session.disconnect()
+    await until(() => h.orchestrator.computerUseStatus().controlling.length === 0)
+    await h.orchestrator.submitTurn(chat.id, 'again', [], {}, undefined, 'desktop')
+    await until(() => h.sessions.length === 2 && h.sessions[1]!.sent.length === 1)
+    h.sessions[1]!.emit({
+      type: 'turn.started',
+      turn: { id: 'turn-1', threadId: chat.id, status: 'running', createdAt: Date.now() },
+    })
+    expect((await tool(h.started.at(-1)!, 'computer_screenshot')).isError).toBeUndefined()
+    expect(asks(h.events)).toHaveLength(1)
+  })
+
+  it('finishes the cleanup when ending computer use throws', async () => {
+    let failNext = false
+    const h = harness({
+      indicator: {
+        set: () => {
+          if (!failNext) return
+          failNext = false
+          throw new Error('the pill could not be updated')
+        },
+        shown: async () => true,
+        refused: () => false,
+      },
+    })
+    const { chat, session } = await controllingChat(h)
+    const queued = await h.orchestrator.submitTurn(chat.id, 'next', [], {}, undefined, 'desktop')
+    expect(queued.queued).toBe(true)
+    failNext = true
+    expect(() => session.disconnect()).not.toThrow()
+    expect(failNext).toBe(false)
+    // The rest of the cleanup ran: the queued prompt starts on a fresh process.
+    await until(() => h.sessions.length === 2 && h.sessions[1]!.sent.length === 1)
+    expect(h.sessions[1]!.sent).toEqual(['next'])
+  })
+})
+
+describe('an action under way and input that reaches the chat', { timeout: 30_000 }, () => {
+  /** The typing under way: its signal, and how to let it finish. */
+  type Typing = { signal?: AbortSignal; finish?: () => void }
+
+  /** A driver whose typing runs until it is told to end, or until `finish`. */
+  function typingDriver() {
+    const driver = fakeDriver()
+    const typing: Typing = {}
+    driver.type = vi.fn(
+      (_text: string, signal: AbortSignal) =>
+        new Promise<void>((resolve, reject) => {
+          typing.signal = signal
+          typing.finish = resolve
+          signal.addEventListener('abort', () => reject(new Error('cancelled')))
+        }),
+    )
+    return { driver, typing }
+  }
+
+  async function typingUnderAlways(h: ReturnType<typeof harness>) {
+    h.orchestrator.setComputerUseEnabled(true)
+    const running = await runningChat(h)
+    const shot = tool(running.options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    h.orchestrator.respondToApproval(
+      running.chat.id,
+      asks(h.events)[0]!.id,
+      'approve-session',
+      'desktop',
+    )
+    await shot
+    return running
+  }
+
+  it("a phone's prompt ends the typing under way; the next action asks again", async () => {
+    const { driver, typing } = typingDriver()
+    const h = harness({ driver })
+    const { chat, options } = await typingUnderAlways(h)
+    const typed = tool(options, 'computer_type', { text: 'a long text' })
+    await until(() => typing.signal !== undefined)
+    // What server.ts does first for a phone's request that names the chat.
+    h.orchestrator.withdrawComputerUse(chat.id)
+    await h.orchestrator.submitTurn(chat.id, 'from the phone', [], {}, undefined, 'phone')
+    const answer = await typed
+    expect(answer.isError).toBe(true)
+    expect(answer.content[0]!.text).toContain(COMPUTER_ACTION_WITHDRAWN)
+    expect(typing.signal!.aborted).toBe(true)
+    expect(driver.close).toHaveBeenCalled()
+
+    const key = tool(options, 'computer_key', { keys: 'Enter' })
+    await until(() => asks(h.events).length === 2)
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'deny', 'desktop')
+    expect((await key).isError).toBe(true)
+    expect(driver.key).not.toHaveBeenCalled()
+  })
+
+  it("the computer's own prompt leaves the typing under way running", async () => {
+    const { driver, typing } = typingDriver()
+    const h = harness({ driver })
+    const { chat, options } = await typingUnderAlways(h)
+    const typed = tool(options, 'computer_type', { text: 'a long text' })
+    await until(() => typing.signal !== undefined)
+    await h.orchestrator.submitTurn(chat.id, 'from the window', [], {}, undefined, 'desktop')
+    expect(typing.signal!.aborted).toBe(false)
+    expect(driver.close).not.toHaveBeenCalled()
+    typing.finish!()
+    const answer = await typed
+    expect(answer.isError).toBeUndefined()
+    expect(answer.content[0]!.text).toBe('Typed 11 characters.')
+  })
+})
+
+describe('computer use when the desktop cannot show its stop key', { timeout: 30_000 }, () => {
+  it('refuses, gives control back, refuses the rest of the turn at once and tries again next turn', async () => {
+    // The desktop side as the overlay answers it: "cannot show" while another app holds the key.
+    let keyFree = false
+    const notices: IndicatorNotice[] = []
+    const desktop: DesktopIndicator = new DesktopIndicator((notice) => {
+      notices.push(notice)
+      if (notice.using) queueMicrotask(() => desktop.confirm(notice.seq, keyFree))
+    })
+    const h = harness({ indicator: desktop })
+    h.orchestrator.setComputerUseEnabled(true)
+    const { chat, session, options } = await runningChat(h)
+    const shot = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 1)
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[0]!.id, 'approve', 'desktop')
+    expect((await shot).isError).toBe(true)
+    expect(h.orchestrator.computerUseStatus().controlling).toEqual([])
+
+    const started = Date.now()
+    const click = await tool(options, 'computer_click', { x: 1, y: 1 })
+    expect(click.isError).toBe(true)
+    expect(Date.now() - started).toBeLessThan(1_500)
+    expect(asks(h.events)).toHaveLength(1)
+    expect(notices.map((notice) => [notice.seq, notice.using])).toEqual([
+      [1, true],
+      [2, false],
+    ])
+    expect(h.driver.screenshot).not.toHaveBeenCalled()
+    expect(h.driver.click).not.toHaveBeenCalled()
+
+    keyFree = true
+    session.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+    await until(() => !h.orchestrator.isTurnRunning(chat.id))
+    await h.orchestrator.submitTurn(chat.id, 'again', [], {}, undefined, 'desktop')
+    session.emit({
+      type: 'turn.started',
+      turn: { id: 'turn-1', threadId: chat.id, status: 'running', createdAt: Date.now() },
+    })
+    await until(() => h.orchestrator.isTurnRunning(chat.id))
+    const again = tool(options, 'computer_screenshot')
+    await until(() => asks(h.events).length === 2)
+    h.orchestrator.respondToApproval(chat.id, asks(h.events)[1]!.id, 'approve', 'desktop')
+    expect((await again).isError).toBeUndefined()
+    expect(notices.at(-1)).toMatchObject({ seq: 3, using: true })
+    expect(h.driver.screenshot).toHaveBeenCalledTimes(1)
   })
 })
