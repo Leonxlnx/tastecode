@@ -11,6 +11,10 @@ import type { ServerProject, ServerSession } from '../core/types'
 /** What a chat's events have said since the list was last read. */
 export type Live = {
   running: boolean
+  /** A message of yours is on its way and no turn has started for it yet: the agent may be
+      starting (seconds, on a chat's first message after the app starts). It counts as
+      working, so the working line and Stop show from the moment it's sent. */
+  starting: boolean
   failed: boolean
   /** Asks and questions waiting for you. */
   approvals: Set<string>
@@ -19,6 +23,7 @@ export type Live = {
 
 const blank = (): Live => ({
   running: false,
+  starting: false,
   failed: false,
   approvals: new Set(),
   inputs: new Set(),
@@ -40,11 +45,12 @@ export function track(
   }
   switch (event.type) {
     case 'turn.started':
-      Object.assign(get(), { running: true, failed: false })
+      Object.assign(get(), { running: true, starting: false, failed: false })
       return { ended: false }
     case 'turn.completed': {
       const now = get()
       now.running = false
+      now.starting = false
       now.failed = event.status === 'failed'
       // The turn's asks went with it; a question can outlive its turn.
       now.approvals.clear()
@@ -54,6 +60,7 @@ export function track(
       const now = get()
       const was = now.running
       now.running = false
+      now.starting = false
       now.failed = true
       now.approvals.clear()
       now.inputs.clear()
@@ -76,7 +83,17 @@ export function track(
 
 /** Whether what's noted for a chat says nothing the server's own list doesn't. */
 export const atRest = (live: Live) =>
-  !live.running && live.approvals.size === 0 && live.inputs.size === 0
+  !live.running && !live.starting && live.approvals.size === 0 && live.inputs.size === 0
+
+/** A message of yours is on its way to a chat (`on`), or no longer (the turn started, it
+    waits in the queue, or it wasn't sent). Whether the chat's state changed. */
+export function sending(lives: Map<string, Live>, threadId: string, on: boolean): boolean {
+  const live = lives.get(threadId)
+  if ((live?.starting ?? false) === on) return false
+  if (live) live.starting = on
+  else lives.set(threadId, { ...blank(), starting: true })
+  return true
+}
 
 /**
  * idle, running, waiting (it needs you) or failed. What has happened since the list was read
@@ -86,7 +103,7 @@ export const atRest = (live: Live) =>
 export function stateOf(session: ServerSession, live: Live | undefined): ChatState {
   if (live) {
     if (live.approvals.size > 0 || live.inputs.size > 0) return 'waiting'
-    if (live.running) return 'running'
+    if (live.running || live.starting) return 'running'
     if (live.failed) return 'failed'
     return 'idle'
   }

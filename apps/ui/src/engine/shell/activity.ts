@@ -16,6 +16,7 @@ export function activityOf(
     if (live.approvals.size > 0) return 'approval'
     if (live.inputs.size > 0) return 'input'
     if (live.running) return 'working'
+    if (live.starting) return 'starting'
     if (live.failed) return 'failed'
     return undefined
   }
