@@ -293,11 +293,12 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-14 dev 21e211536 (in the night to December 14, 52 pull requests merged, then
-          #2957, version 0.6.0 among them; QA round 10 on the release-edition build: no blocker, its
-          one major fixed after the build), on dev since 3317d2ad6 the luneri-ui landing (PR #2712,
-          base 26f261e61) · launch Tuesday 2026-12-15 or Wednesday 2026-12-16 · parallel runs #2806,
-          #2808, #2809 after the launch · nightly 8a60342f · main dd8f4264</span
+          >2026-12-14 dev 8b90d797f (in the night to December 14, 53 pull requests merged up to the
+          final build, version 0.6.0 among them, then the release notes #2903; QA round 10 on the
+          release-edition build: no blocker, its one major fixed after the build), on dev since
+          3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · launch Tuesday 2026-12-15 or
+          Wednesday 2026-12-16 · parallel runs #2806, #2808, #2809 after the launch · nightly
+          8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -590,14 +591,16 @@
           the fix.
         </p>
         <p class="sub">
-          The night to December 14, dev 21e211536: with Leon's go ("finish up basically launch
-          ready"; the coordinator decided and landed), 52 pull requests merged, then #2957. Release:
-          version 0.6.0 <a href="https://github.com/Leonxlnx/tastecode/pull/2902">#2902</a>;
-          LICENSING says Syntax <a href="https://github.com/Leonxlnx/tastecode/pull/2908">#2908</a>;
-          the skills that come with the app move to taste-skill v2.5.4, with the Stop hook finding
-          its gate in Syntax's layout
-          <a href="https://github.com/Leonxlnx/tastecode/pull/2905">#2905</a>, and cinetic 2.0.0
-          <a href="https://github.com/Leonxlnx/tastecode/pull/2910">#2910</a>; the tasteskill
+          The night to December 14, dev 8b90d797f: with Leon's go ("finish up basically launch
+          ready"; the coordinator decided and landed), 53 pull requests merged up to the final
+          build, #2957 the last code change among them; after the build the release notes
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2903">#2903</a> and this entry.
+          Release: version 0.6.0
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2902">#2902</a>; LICENSING says Syntax
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2908">#2908</a>; the skills that come
+          with the app move to taste-skill v2.5.4, with the Stop hook finding its gate in Syntax's
+          layout <a href="https://github.com/Leonxlnx/tastecode/pull/2905">#2905</a>, and cinetic
+          2.0.0 <a href="https://github.com/Leonxlnx/tastecode/pull/2910">#2910</a>; the tasteskill
           summary names websites only
           <a href="https://github.com/Leonxlnx/tastecode/pull/2946">#2946</a>. Sending and the chat
           box: a chat shows it is working from the first send and keeps a Stop pressed meanwhile
@@ -698,7 +701,18 @@
           their version and sign-in checks (the real Claude Code started once), each with a
           throwaway config folder, no account used and Leon's data unchanged.
         </p>
-        <p class="sub">[BUILD: the coordinator fills this]</p>
+        <p class="sub">
+          The final build of the night is the release edition of dev 68c9adceb, version 0.6.0, made
+          from 07:04 to 07:07 with <code>dist:release</code>: an unpacked app of 1,941 files
+          (394,484,895 bytes; app.asar SHA-256
+          E29183D4569DA4213203EE9A00D66D0501A2CB90066481C91A77181BF9F129B1) and an unsigned
+          installer file TasteCode-0.6.0-win-x64.exe (144,064,711 bytes; SHA-256
+          83A809756CCF43F2113F3F67CE8B0E2C34A8C082EF1E12F7F54B8449CEF3EBAF), both kept in the
+          coordination folder outside the repository, under installer\final-68c9adceb. It is not
+          installed, was never started where it lies, and is not a release: a release is built from
+          main. QA round 10 tested the build before it (dev 7fdef8d92); a recheck of the nine fixes
+          since then runs on this build, and its result is not in yet.
+        </p>
         <p class="sub">
           Open after the night: the drafts #2909 (the program file named Syntax.exe), #2939 (the
           background's band behind a chat, not for the launch), #2925 (the dormant design-agent
@@ -1473,15 +1487,16 @@
           </div>
 
           <div class="lane l-done">
-            <header>Merged in the night to December 14 <span class="count">53</span></header>
+            <header>Merged in the night to December 14 <span class="count">54</span></header>
             <ul>
               <li>
                 <i class="tick">✓</i>
                 <span
-                  >Release: version 0.6.0, Syntax in LICENSING, the skills that come with the app
+                  >Release: version 0.6.0, Syntax in LICENSING, the release notes, the skills that
+                  come with the app
                   <span class="d"
-                    >#2902, #2908; taste-skill v2.5.4 #2905, cinetic 2.0.0 #2910, the tasteskill
-                    summary #2946</span
+                    >#2902, #2908, the release notes #2903 (after the build); taste-skill v2.5.4
+                    #2905, cinetic 2.0.0 #2910, the tasteskill summary #2946</span
                   >
                 </span>
               </li>
@@ -1584,8 +1599,7 @@
                 <span
                   >The release itself
                   <span class="d"
-                    >release notes #2903; promote dev to nightly to main, build from main, Leon
-                    publishes</span
+                    >promote dev to nightly to main, build from main, Leon publishes</span
                   >
                 </span>
               </li>
