@@ -40,7 +40,7 @@
   white-space: nowrap;
 }
 
-@container f-home-line (width < 600px) {
+@container f-home-line (width < 520px) {
   .f-home-line__text {
     margin-bottom: 58px;
   }
