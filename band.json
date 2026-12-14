@@ -1,0 +1,267 @@
+{
+ "label": "band",
+ "scenario": "bandcost.mjs",
+ "build": "E:/tcw/coord/luneri-1207/installer/final-325baccfd/win-unpacked",
+ "startedAt": "2026-12-14T02:47:06.888Z",
+ "driverPid": 54048,
+ "spawnSeenAt": 1797216432905,
+ "appPid": "27664",
+ "driverReadyMs": 7076,
+ "usableMs": 1364,
+ "ready": {
+  "at": 1,
+  "ms": 7379,
+  "usableMs": 1364
+ },
+ "window": {
+  "title": "Syntax",
+  "bounds": {
+   "x": -26207,
+   "y": -26214,
+   "width": 1234,
+   "height": 776
+  },
+  "focused": false,
+  "visible": false,
+  "windows": [
+   {
+    "title": "Syntax",
+    "url": "file:///E:/tcw/lu-data/w10-home10/band/app/resources/ui/index.html",
+    "bounds": {
+     "x": -26207,
+     "y": -26214,
+     "width": 1234,
+     "height": 776
+    },
+    "visible": false
+   }
+  ]
+ },
+ "band30-setup": true,
+ "band30-chat": {
+  "chat": true,
+  "bands": 1,
+  "field": {
+   "texture": "dither",
+   "ready": "true",
+   "thread": "worker",
+   "ms": "2.00"
+  }
+ },
+ "band30-rest-cpu": {
+  "seconds": 10,
+  "processes": 6,
+  "cpuMs": 141,
+  "percentOfOneCore": 1.4,
+  "perProcess": "27664:0,28584:109,28680:0,35592:0,39040:31,53472:0"
+ },
+ "band30-typing-cpu": {
+  "seconds": 10,
+  "processes": 6,
+  "cpuMs": 2063,
+  "percentOfOneCore": 20.6,
+  "perProcess": "27664:94,28584:0,28680:0,35592:844,39040:1125,53472:0"
+ },
+ "band30-typing-frames": {
+  "frames": 783,
+  "median": 15.3,
+  "p95": 15.5,
+  "worst": 16.1,
+  "over50": 0
+ },
+ "band30-stream": {
+  "sent": true,
+  "sawWorking": true,
+  "firstMs": 2119,
+  "finalLen": 849
+ },
+ "band30-stream-cpu": {
+  "seconds": 9,
+  "processes": 6,
+  "cpuMs": 9391,
+  "percentOfOneCore": 104.3,
+  "perProcess": "27664:156,28584:234,28680:47,35592:4703,39040:4250,53472:0"
+ },
+ "band30-stream-frames": {
+  "frames": 735,
+  "median": 15.3,
+  "p95": 15.5,
+  "worst": 45.9,
+  "over50": 0
+ },
+ "band0-setup": true,
+ "band0-chat": {
+  "chat": true,
+  "bands": 0,
+  "field": {}
+ },
+ "band0-rest-cpu": {
+  "seconds": 10,
+  "processes": 6,
+  "cpuMs": 47,
+  "percentOfOneCore": 0.5,
+  "perProcess": "27664:16,28584:0,28680:0,35592:0,39040:31,53472:0"
+ },
+ "band0-typing-cpu": {
+  "seconds": 10,
+  "processes": 6,
+  "cpuMs": 1422,
+  "percentOfOneCore": 14.2,
+  "perProcess": "27664:188,28584:0,28680:0,35592:312,39040:922,53472:0"
+ },
+ "band0-typing-frames": {
+  "frames": 791,
+  "median": 15.3,
+  "p95": 15.4,
+  "worst": 15.9,
+  "over50": 0
+ },
+ "band0-stream": {
+  "sent": true,
+  "sawWorking": true,
+  "firstMs": 1517,
+  "finalLen": 849
+ },
+ "band0-stream-cpu": {
+  "seconds": 9,
+  "processes": 6,
+  "cpuMs": 6313,
+  "percentOfOneCore": 70.1,
+  "perProcess": "27664:94,28584:172,28680:47,35592:2609,39040:3391,53472:0"
+ },
+ "band0-stream-frames": {
+  "frames": 721,
+  "median": 15.3,
+  "p95": 15.4,
+  "worst": 16.1,
+  "over50": 0
+ },
+ "band30b-setup": true,
+ "band30b-chat": {
+  "chat": true,
+  "bands": 1,
+  "field": {
+   "texture": "dither",
+   "ready": "true",
+   "thread": "worker",
+   "ms": "1.20"
+  }
+ },
+ "band30b-rest-cpu": {
+  "seconds": 10,
+  "processes": 6,
+  "cpuMs": 78,
+  "percentOfOneCore": 0.8,
+  "perProcess": "27664:31,28584:0,28680:0,35592:0,39040:47,53472:0"
+ },
+ "band30b-typing-cpu": {
+  "seconds": 10,
+  "processes": 6,
+  "cpuMs": 2484,
+  "percentOfOneCore": 24.8,
+  "perProcess": "27664:94,28584:0,28680:0,35592:922,39040:1469,53472:0"
+ },
+ "band30b-typing-frames": {
+  "frames": 775,
+  "median": 15.3,
+  "p95": 15.5,
+  "worst": 16.7,
+  "over50": 0
+ },
+ "band30b-stream": {
+  "sent": true,
+  "sawWorking": true,
+  "firstMs": 1816,
+  "finalLen": 849
+ },
+ "band30b-stream-cpu": {
+  "seconds": 9,
+  "processes": 6,
+  "cpuMs": 8391,
+  "percentOfOneCore": 93.2,
+  "perProcess": "27664:141,28584:188,28680:31,35592:3781,39040:4250,53472:0"
+ },
+ "band30b-stream-frames": {
+  "frames": 738,
+  "median": 15.3,
+  "p95": 15.5,
+  "worst": 30.6,
+  "over50": 0
+ },
+ "band0b-setup": true,
+ "band0b-chat": {
+  "chat": true,
+  "bands": 0,
+  "field": {}
+ },
+ "band0b-rest-cpu": {
+  "seconds": 10,
+  "processes": 6,
+  "cpuMs": 16,
+  "percentOfOneCore": 0.2,
+  "perProcess": "27664:0,28584:0,28680:0,35592:0,39040:16,53472:0"
+ },
+ "band0b-typing-cpu": {
+  "seconds": 10,
+  "processes": 6,
+  "cpuMs": 1797,
+  "percentOfOneCore": 18,
+  "perProcess": "27664:78,28584:0,28680:0,35592:406,39040:1312,53472:0"
+ },
+ "band0b-typing-frames": {
+  "frames": 762,
+  "median": 15.3,
+  "p95": 15.4,
+  "worst": 16.5,
+  "over50": 0
+ },
+ "band0b-stream": {
+  "sent": true,
+  "sawWorking": true,
+  "firstMs": 1582,
+  "finalLen": 849
+ },
+ "band0b-stream-cpu": {
+  "seconds": 9,
+  "processes": 6,
+  "cpuMs": 6531,
+  "percentOfOneCore": 72.6,
+  "perProcess": "27664:47,28584:16,28680:16,35592:2766,39040:3688,53472:0"
+ },
+ "band0b-stream-frames": {
+  "frames": 713,
+  "median": 15.3,
+  "p95": 15.4,
+  "worst": 77.1,
+  "over50": 1
+ },
+ "shot-30": {
+  "chat": true,
+  "bands": 1,
+  "field": {
+   "texture": "dither",
+   "ready": "true",
+   "thread": "worker",
+   "ms": "1.50"
+  }
+ },
+ "shot-60": {
+  "chat": true,
+  "bands": 1,
+  "field": {
+   "texture": "dither",
+   "ready": "true",
+   "thread": "worker",
+   "ms": "1.60"
+  }
+ },
+ "console": [],
+ "recorded": [],
+ "shown": [],
+ "quit": {
+  "exitCode": 0,
+  "leftAfterQuit": "none",
+  "portsFree": true
+ },
+ "driverTail": "{\"uiFrom\":\"E:/tcw/tmp/home10/ui-band\"}\n{\"copied\":\"E:\\\\tcw\\\\lu-data\\\\w10-home10\\\\band\\\\app\",\"rewritten\":2,\"filesStillNamingOldPort\":0}\nprojects [\n  'E:\\\\tcw\\\\lu-data\\\\w10-home10\\\\band\\\\profile\\\\work\\\\alpha-app',\n  'E:\\\\tcw\\\\lu-data\\\\w10-home10\\\\band\\\\profile\\\\work\\\\uploader'\n]\nthreads [\n  'qa-links Links and file names claude-code/qa7fake',\n  'qa-plan A plan to build claude-code/qa7fake',\n  'qa-live Live turns claude-code/qa7fake',\n  'qa-long A long stored chat claude-code/qa7fake',\n  'qa-prs PR status chat claude-code/qa7fake'\n]\n \n{\"pathHead\":[\"E:\\\\tcw\\\\coord\\\\luneri-1207\\\\scratch-home10\\\\pk\\\\cli-guard\",\"E:\\\\tcw\\\\coord\\\\luneri-1207\\\\scratch-home10\\\\pk\\\\fakebin\",\"C:\\\\Program Files\\\\PowerShell\\\\7\"],\"removedFromPath\":[\"C:\\\\Users\\\\User\\\\AppData\\\\Roaming\\\\npm\",\"C:\\\\Program Files\\\\GitHub CLI\\\\\",\"C:\\\\Users\\\\User\\\\.kimi-code\\\\bin\",\"C:\\\\Users\\\\User\\\\AppData\\\\Roaming\\\\npm\",\"C:\\\\Users\\\\User\\\\.grok\\\\bin\",\"C:\\\\Users\\\\User\\\\AppData\\\\Local\\\\cursor-agent\"]}\nstarted Taste Code.exe pid 27664\nrecorders {\"openExternal\":true,\"showItemInFolder\":true,\"openPath\":true,\"showOpenDialog\":true,\"showOpenDialogSync\":true,\"showSaveDialog\":true,\"showMessageBox\":true,\"showMessageBoxSync\":true,\"showErrorBox\":true}\ndriver on 127.0.0.1:4596\nquit {\"exitCode\":0,\"leftAfterQuit\":\"none\",\"portsFree\":true}\n"
+}
