@@ -1909,10 +1909,18 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   min-width: 68px;
 }
 
-/* A chip goes no narrower than its icon and padding (8 + 16 + 9). */
+/* A chip goes no narrower than its icon and padding (8 + 16 + 9). Its word is readable or
+   absent, never a letter or two and an ellipsis: the chip wraps, and a word with less room than
+   about four letters and the ellipsis (3.8em; a shorter word needs its own width) moves to a
+   second line, which the chip's height cuts off. The word stays in its tooltip and label. */
 .yl-chat__tray .yl-chat__chip {
   flex-shrink: 1;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 20px;
   min-width: 33px;
+  padding-block: 6px;
+  overflow: hidden;
 }
 
 .yl-chat__tray .yl-chat__fold[data-shown] {
@@ -1932,6 +1940,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-chat__tray .yl-chat__group .yl-chat__chip > .nd-swap:not([data-easing]) {
   display: block;
+  flex: 1 1 3.8em;
+  max-width: max-content;
 }
 
 .yl-chat__tray .yl-chat__chip > .nd-swap:not([data-easing]) > .nd-swap__word {
