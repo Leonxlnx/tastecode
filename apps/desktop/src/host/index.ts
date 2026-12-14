@@ -29,6 +29,7 @@ import {
   simulatorDo,
   simulatorSettings,
   simulatorTouched,
+  startRepository,
   stopRecording,
   watchSimulator,
   writeText,
@@ -262,6 +263,11 @@ function serve(port: MessagePortMain): void {
       case 'git.status': {
         const { id, path } = message
         void readChanges(path).then((changes) => send({ type: 'git.changes', id, ...changes }))
+        break
+      }
+      case 'git.init': {
+        const { id, path } = message
+        void startRepository(path).then((done) => send({ type: 'fs.done', id, ...done }))
         break
       }
       case 'git.diff': {

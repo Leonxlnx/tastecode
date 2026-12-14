@@ -401,6 +401,9 @@ the comments in his files are mostly gone; the code was checked to be the same.
 - `chat/ChatView.tsx` (#2788, #2800): queued messages leave the thread for his card over the
   chat box; our queue (`useQueue`, `chat/Queued.tsx`: Edit, Move, Remove) stays wired but has no
   queued rows to draw. The `Turn` drawn by our `ChatRow` gets his `agent` and `account` props.
+  Each row of his card ends with our `QueueRowActs` (`chat/Queued.tsx`: Edit and Remove, with
+  his `Act` buttons and icons), and `styles/chat.css` has `.yl-queue__acts` after his
+  `.yl-queue__one` rules (G-10). Why: a waiting message could not be taken back or edited.
 - `Settings.tsx` (#2779, #2794, #2788): `Segments` and `Field` stay, exported, after his new
   `Note`; `ArchiveSetting` stays first after the notifications in General, then his Chat and
   While an agent works sections. Why: `settings/McpServers.tsx`, `SkillList.tsx`,
@@ -545,6 +548,22 @@ A one-time card for installs that ran 0.5.1 (`features/upgrade/NewLook.tsx`, our
 - `pages/NewDesign.tsx`: `<NewLook />` in the sidebar above `<AgentsCard />`, and its import.
   It renders nothing on a fresh install. Why: after the update the app looks different and
   nothing said so (w10 gap G-11).
+
+### Changes when git is missing, and starting a repository (2026-12-14)
+
+Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
+`apps/desktop/src/host/panel.ts` (answers `git.init` with `fs.done`).
+
+- `packages/host-contracts/src/index.ts`: imports and re-exports `changes-extra.ts`;
+  `git.changes` is `({…} & ChangesExtras)` (`git?: 'missing'`); `| ChangesClientMessage`
+  (`git.init`) in `ClientMessage`. Why: without git every folder read as "Not a git repository".
+- `apps/desktop/src/host/panel.ts`: `readChanges` adds `git: 'missing'` when git isn't found;
+  `apps/desktop/src/host/index.ts`: one `case 'git.init'`.
+- `apps/ui/src/host.ts`: `Changes` carries `git?`; new `startRepository(path)`.
+- `panel/Changes.tsx`: "Git isn't installed." with the install line (as Settings shows the one
+  for gh) when `git` is `'missing'`; the "Not a git repository" empty state gets the action
+  "Start a repository here" and shows its error in place of the detail. Why: a folder without git
+  had no way to start one from the app (G-03).
 
 ### `apps/ui/src`: Settings without Claude Code's own lists (2026-12-14)
 
