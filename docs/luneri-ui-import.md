@@ -537,6 +537,13 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
+### `apps/ui/src`: a 100 % zoom is kept (2026-12-14)
+
+- `zoom.ts` (S07-10): `zoomTo` keeps every level in `yolren.zoom`, 1 included (it removed
+  the key for 1), and `startZoom` opens at `DEFAULT_ZOOM` (110 %) while nothing is kept (was
+  1, which the desktop shell then turned into 110 %). The shell no longer sets a zoom on load.
+  Why: Leon decided 100 % chosen with Ctrl+0 is kept like any level.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
