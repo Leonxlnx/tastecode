@@ -124,7 +124,7 @@ export function crashReport(details: CrashDetails, environment: CrashEnvironment
     `- Time: ${environment.time}`,
     environment.diagnosticsLog
       ? `- Redacted error log: ${environment.diagnosticsLog}`
-      : '- Error logging is off (Settings > General > Diagnostics turns it on).',
+      : '- Error logging is off (Settings > About > Keep a diagnostics log on this computer turns it on).',
     '',
     ...section('Error', [details.name, details.message].filter(Boolean).join(': ')),
     ...section('Stack', details.stack),
