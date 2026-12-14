@@ -165,12 +165,29 @@ export const settled = ({ known, agents }: Agents) =>
 export const accountOf = (agent: Agent, id = agent.active) =>
   agent.accounts.find((account) => account.id === id)
 
-/** An account's name: the one the user gave it, else its address, its plan or its agent. */
+/** What an account is called without a name or an address: its plan, its agent, or new. */
+function plainName(agent: Agent, account: AgentAccount) {
+  if (account.signedIn) return account.plan ?? agent.name
+  return account.builtIn ? agent.name : 'New account'
+}
+
+/**
+ * An account's name: the one the user gave it, else its address, its plan or its agent. Two
+ * accounts of one agent that would read alike that way ("Max" twice) are told apart by a
+ * number after it, in the order of the agent's accounts: "Max", "Max 2", "Max 3". A name or
+ * an address the account has always wins, so the number stays put while the accounts do.
+ */
 export function nameOf(agent: Agent, account: AgentAccount) {
   if (account.label) return account.label
   if (account.email) return account.email
-  if (account.signedIn) return account.plan ?? agent.name
-  return account.builtIn ? agent.name : 'New account'
+  const plain = plainName(agent, account)
+  const at = agent.accounts.findIndex((one) => one.id === account.id)
+  const place =
+    1 +
+    agent.accounts
+      .slice(0, Math.max(at, 0))
+      .filter((one) => !one.label && !one.email && plainName(agent, one) === plain).length
+  return place > 1 ? `${plain} ${place}` : plain
 }
 
 export function tightest(account: AgentAccount): AgentLimit | undefined {

@@ -711,6 +711,14 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
 - `Composer.tsx` (same): the project chip's `title` is the chat's folder or the project's name
   (was the chat's folder only); the branch and place chips get a `title` with their word.
 
+### `apps/ui/src`: two unnamed accounts on one plan (2026-12-14)
+
+- `agents.ts` (QA round 10, qa10b bug 2): `nameOf` numbers the second and later accounts of
+  one agent that would read alike without a label or an address ("Max", "Max 2"), in the
+  order of the agent's accounts. Why: two such accounts both read "Max".
+- `Settings.tsx` (same): the rename field's placeholder asks `nameOf` (label left out) instead
+  of its own `email ?? plan ?? agent name`, so one place decides the name.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

@@ -160,7 +160,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             className="f-agentset-rename"
             aria-label="Account name"
             defaultValue={account.label ?? ''}
-            placeholder={account.email ?? account.plan ?? agent.name}
+            placeholder={nameOf(agent, { ...account, label: '' })}
             maxLength={80}
             spellCheck={false}
             autoComplete="off"
