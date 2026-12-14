@@ -2856,14 +2856,15 @@
                   rollback invalidates cached writes, and late events cannot reactivate closed
                   threads; restart recovery removes stale approvals and settles unfinished work to a
                   failed terminal state with an actionable transcript error, while the sidebar lists
-                  a chat whose turn a restart cut as stopped, not failed; resumed threads retain
-                  shared reply guidance; server-owned start and completion timestamps keep live and
-                  replayed elapsed time identical; accepted prompts persist with exact submission
-                  identity across queue, steer, reconnect, and restart; reconnects, push gaps, and
-                  cached reopens fetch only the missing durable event suffix, while checkpoint
-                  restore and undo reload an atomic file-and-transcript state; a chat whose project
-                  folder was moved or deleted fails to start or resume with a sentence that names
-                  the folder, not as a program that could not be started</span
+                  a chat whose turn a restart cut as stopped (its row reads Stopped, not Failed or
+                  New, until another turn ends); resumed threads retain shared reply guidance;
+                  server-owned start and completion timestamps keep live and replayed elapsed time
+                  identical; accepted prompts persist with exact submission identity across queue,
+                  steer, reconnect, and restart; reconnects, push gaps, and cached reopens fetch
+                  only the missing durable event suffix, while checkpoint restore and undo reload an
+                  atomic file-and-transcript state; a chat whose project folder was moved or deleted
+                  fails to start or resume with a sentence that names the folder, not as a program
+                  that could not be started</span
                 ></span
               ></label
             >
@@ -3385,7 +3386,9 @@
                   mounts only the rows near the view; the larger project add action stays clear of
                   the scrollbar; drag-folding moves the intact rail and grid closed together, even
                   before pointer release; Enter or Escape in an inline rename returns focus to the
-                  row without opening it</span
+                  row without opening it; opening a chat counts as reading it, also while the window
+                  has no focus (a turn that ends unseen in the open chat stays new until the focus
+                  comes back)</span
                 ></span
               ></label
             >
@@ -4101,7 +4104,9 @@
                   >Appearance includes a Text section with a custom pixel Font size control (10–24
                   px, default 14.5 px, with step buttons, direct typing, and Reset size) saved in
                   localStorage and applied before first paint by scaling the root type tokens and
-                  rail font size across both light and dark modes</span
+                  rail font size across both light and dark modes; the whole-window zoom
+                  (Ctrl/Command +, - and 0) opens at 110 % while none is kept and keeps the level
+                  the user chose over a restart, 100 % from Ctrl+0 included</span
                 ></span
               ></label
             >

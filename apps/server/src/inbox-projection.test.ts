@@ -29,7 +29,34 @@ describe('a turn cut by a restart', () => {
       applyInboxProjectionEvent(projection, cut)
       applyInboxProjectionEvent(projection, restartNotice(name))
       expect(projection.last).toBe('idle')
+      expect(projection.stopped).toBe(true)
+      expect(isEmptyInboxProjection(projection)).toBe(false)
     }
+  })
+
+  it('stops reading as stopped once another turn ends or a real error comes', () => {
+    const next = emptyInboxProjection()
+    applyInboxProjectionEvent(next, cut)
+    applyInboxProjectionEvent(next, restartNotice(PRODUCT_NAME))
+    applyInboxProjectionEvent(next, {
+      type: 'turn.completed',
+      turnId: 'turn-2',
+      status: 'completed',
+    })
+    expect(next.stopped).toBeUndefined()
+    expect(isEmptyInboxProjection(next)).toBe(true)
+
+    const failed = emptyInboxProjection()
+    applyInboxProjectionEvent(failed, cut)
+    applyInboxProjectionEvent(failed, restartNotice(PRODUCT_NAME))
+    applyInboxProjectionEvent(failed, realError)
+    expect(failed.stopped).toBeUndefined()
+    expect(failed.last).toBe('failed')
+
+    // A turn the user stopped is not one the app's closing cut.
+    const own = emptyInboxProjection()
+    applyInboxProjectionEvent(own, cut)
+    expect(own.stopped).toBeUndefined()
   })
 
   it('still reads a real error as failed, also one after a restart-cut turn', () => {
@@ -72,6 +99,7 @@ describe('a turn cut by a restart', () => {
       const events = restarted.history('thread-1').map(({ event }) => event)
       expect(events.at(-1)).toMatchObject({ type: 'thread.error' })
       expect(restarted.inboxProjections().get('thread-1')?.last ?? 'idle').toBe('idle')
+      expect(restarted.inboxProjections().get('thread-1')?.stopped).toBe(true)
 
       restarted.append('thread-1', realError)
       expect(restarted.inboxProjections().get('thread-1')?.last).toBe('failed')

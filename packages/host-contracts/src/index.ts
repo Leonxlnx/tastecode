@@ -398,6 +398,8 @@ export type ChatSummary = {
   updated: number
   state: ChatState
   unread: boolean
+  /** At rest after its last turn was cut when the app closed: it reads as stopped. */
+  stopped?: boolean
   kind?: ChatKind
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
