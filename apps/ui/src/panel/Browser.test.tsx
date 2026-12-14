@@ -3,8 +3,8 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askPanel, usePanelAsks } from '../features/links/open'
-import { SESSION_PARTITION } from './AgentBrowser'
-import { BrowserPane } from './Browser'
+import { AGENT_BLANK, SESSION_PARTITION } from './AgentBrowser'
+import { addressParts, BrowserPane } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
 vi.mock('../host', () => ({
@@ -108,7 +108,7 @@ const view = () => {
   const el = host.querySelector('webview')
   return el ? fakeView(el) : null
 }
-const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Address"]')!
+const field = () => host.querySelector<HTMLInputElement>('input.yl-address__field')!
 
 /** The right panel's part that lets a chat's link ask for the Browser (it is already up). */
 function PanelOpener() {
@@ -333,6 +333,28 @@ describe('Enter in the address field of an agent’s page', () => {
     expect(users.getAttribute('partition')).toBe(SESSION_PARTITION.user)
     expect(users.getAttribute('src')).toBe('https://shop.test/cart')
     expect(agents.loadURL).not.toHaveBeenCalled()
+    // The field holds the address just opened, before the new view has navigated anywhere.
+    expect(field().value).toBe('shop.test/cart')
+  })
+
+  it('keeps the typed address in the field when the new view’s load fails', async () => {
+    await agentPage()
+    await focusField()
+    await type('https://accounts.example-of-a-long-host.net/login')
+    await press()
+    const users = view()!
+    await act(async () => {
+      users.dispatchEvent(
+        Object.assign(new Event('did-fail-load'), {
+          errorCode: -105,
+          errorDescription: 'ERR_NAME_NOT_RESOLVED',
+          validatedURL: 'https://accounts.example-of-a-long-host.net/login',
+          isMainFrame: true,
+        }),
+      )
+    })
+    expect(users.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    expect(field().value).toBe('accounts.example-of-a-long-host.net/login')
   })
 
   it('loads the user’s own unchanged address again in the user’s session', async () => {
@@ -343,5 +365,270 @@ describe('Enter in the address field of an agent’s page', () => {
     expect(view()).toBe(users)
     expect(users.getAttribute('partition')).toBe(SESSION_PARTITION.user)
     expect(users.loadURL).toHaveBeenCalledWith('http://127.0.0.1:4703/page')
+  })
+})
+
+describe('the address field says whose session the page runs in', () => {
+  const TIP = "This page runs in the agent's own browser session, without your sign-ins."
+  const word = () => host.querySelector<HTMLElement>('.yl-address__session')
+  /** The word shown, the field's name and its description, in one breath. */
+  const said = () => {
+    const described = field().getAttribute('aria-describedby')
+    return {
+      word: word()?.textContent ?? null,
+      tip: word()?.getAttribute('title') ?? null,
+      name: field().getAttribute('aria-label'),
+      description: described ? (document.getElementById(described)?.textContent ?? null) : null,
+    }
+  }
+  const AGENT = { word: 'Agent', tip: TIP, name: 'Address (Agent)', description: TIP }
+  const USER = { word: null, tip: null, name: 'Address', description: null }
+
+  async function agentOpens(url: string) {
+    await act(async () => agent.open!(url, 'agent'))
+    const el = view()!
+    await act(async () => el.dispatchEvent(new Event('dom-ready')))
+    expect(el.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
+    return el
+  }
+  const navigate = (el: Element, url: string) =>
+    act(async () => {
+      el.dispatchEvent(Object.assign(new Event('did-navigate'), { url, isMainFrame: true }))
+    })
+  const typeAndPress = async (text: string) => {
+    await act(async () => field().focus())
+    await openAddress(text)
+  }
+
+  it('says nothing on the start page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    expect(said()).toEqual(USER)
+  })
+
+  it('says nothing on a page the user opened', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage('http://127.0.0.1:4703/page')
+    expect(said()).toEqual(USER)
+    await act(async () => field().focus())
+    expect(said()).toEqual(USER)
+  })
+
+  it('says Agent on the agent’s page, at rest, focused, typed over and after its page moves', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const agents = await agentOpens('https://shop.test/cart')
+    expect(said()).toEqual(AGENT)
+    // The word is not the field's text.
+    expect(field().value).toBe('shop.test/cart')
+    await act(async () => field().focus())
+    expect(said()).toEqual(AGENT)
+    expect(field().value).toBe('https://shop.test/cart')
+    await act(async () => {
+      const input = field()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'x')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    // Typed over, the page on screen is still the agent's.
+    expect(said()).toEqual(AGENT)
+    await act(async () => field().blur())
+    await navigate(agents, 'https://shop.test/checkout')
+    expect(said()).toEqual(AGENT)
+    expect(word()!.nextElementSibling!.contains(field())).toBe(true)
+  })
+
+  it('keeps saying Agent when Enter loads the agent’s address again in its session', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const agents = await agentOpens('https://shop.test/cart')
+    await act(async () => field().focus())
+    await act(async () => {
+      field().form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(view()).toBe(agents)
+    expect(said()).toEqual(AGENT)
+  })
+
+  it('keeps saying Agent while the agent’s page failed to load', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const agents = await agentOpens('https://shop.test/cart')
+    await act(async () => {
+      agents.dispatchEvent(
+        Object.assign(new Event('did-fail-load'), {
+          errorCode: -105,
+          errorDescription: 'ERR_NAME_NOT_RESOLVED',
+          validatedURL: 'https://shop.test/cart',
+          isMainFrame: true,
+        }),
+      )
+    })
+    expect(host.textContent).toContain("Can't reach this page")
+    expect(said()).toEqual(AGENT)
+  })
+
+  it('stops saying it once the user types another address and the page moves to his session', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await agentOpens('https://shop.test/cart')
+    await typeAndPress('other.test')
+    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    expect(said()).toEqual(USER)
+  })
+
+  it('stops saying it when the user opens a chat’s link over the agent’s page', async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <PanelOpener />
+          <BrowserPane active />
+        </>,
+      ),
+    )
+    await agentOpens('https://shop.test/cart')
+    await act(async () => void askPanel({ tool: 'browser', url: 'http://127.0.0.1:4703/notes' }))
+    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    expect(said()).toEqual(USER)
+  })
+
+  it('starts saying it when the agent opens a page over the user’s', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage('http://127.0.0.1:4703/page')
+    expect(said()).toEqual(USER)
+    await agentOpens('https://shop.test/cart')
+    expect(said()).toEqual(AGENT)
+  })
+
+  it('stops saying it when the page is closed with Close page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await agentOpens('https://shop.test/cart')
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Close page"]')!.click(),
+    )
+    expect(view()).toBeNull()
+    expect(said()).toEqual(USER)
+  })
+
+  it('stops saying it when the agent’s page closes itself', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const agents = await agentOpens('https://shop.test/cart')
+    await act(async () => agents.closeItself())
+    expect(view()).toBeNull()
+    expect(said()).toEqual(USER)
+  })
+
+  it('says it again for the agent’s next page after the user’s', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await agentOpens('https://shop.test/cart')
+    await typeAndPress('other.test')
+    expect(said()).toEqual(USER)
+    await agentOpens('https://shop.test/again')
+    expect(said()).toEqual(AGENT)
+  })
+})
+
+describe('a long address in the field at rest', () => {
+  const LONG_HOST =
+    'https://accounts.google.com.sign-in.example-of-a-long-host.net/login?next=/home'
+  const drawn = () => {
+    const over = host.querySelector('.yl-address__rest')
+    if (!over) return null
+    return {
+      host: over.querySelector('.yl-address__host')!.textContent,
+      path: over.querySelector('.yl-address__path')!.textContent,
+    }
+  }
+
+  it.each([
+    ['https://shop.test/', { host: 'shop.test', rest: '' }],
+    ['https://shop.test/cart/', { host: 'shop.test', rest: '/cart' }],
+    ['http://127.0.0.1:4703/a?b=c#d', { host: '127.0.0.1:4703', rest: '/a?b=c#d' }],
+    ['http://[::1]:5173/x', { host: '[::1]:5173', rest: '/x' }],
+    ['https://shop.test?q=1', { host: 'shop.test', rest: '?q=1' }],
+    ['about:blank', null],
+    ['file:///C:/site/index.html', null],
+  ])('splits %s into a host that stays whole and a rest that may be cut', (url, parts) => {
+    expect(addressParts(url)).toEqual(parts)
+  })
+
+  it('is drawn as its host and its path, the field holding the same words', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage(LONG_HOST)
+    expect(drawn()).toEqual({
+      host: 'accounts.google.com.sign-in.example-of-a-long-host.net',
+      path: '/login?next=/home',
+    })
+    expect(field().value).toBe(LONG_HOST.replace('https://', ''))
+    expect(field().hasAttribute('data-rest')).toBe(true)
+  })
+
+  it('shows the whole address in the field itself while it has focus', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage(LONG_HOST)
+    await act(async () => field().focus())
+    expect(drawn()).toBeNull()
+    expect(field().hasAttribute('data-rest')).toBe(false)
+    expect(field().value).toBe(LONG_HOST)
+    await act(async () => field().blur())
+    expect(drawn()).not.toBeNull()
+  })
+
+  it('follows the page to its next address', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://shop.test/cart')
+    await act(async () => {
+      page.dispatchEvent(
+        Object.assign(new Event('did-navigate'), {
+          url: 'https://checkout.shop.test/pay/step-2',
+          isMainFrame: true,
+        }),
+      )
+    })
+    expect(drawn()).toEqual({ host: 'checkout.shop.test', path: '/pay/step-2' })
+  })
+
+  it('draws nothing over the field on the start page or for an address that is not a web page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    expect(drawn()).toBeNull()
+    await openPage('about:blank')
+    expect(drawn()).toBeNull()
+    expect(field().value).toBe('about:blank')
+  })
+})
+
+describe('the address field while an agent’s page starts', () => {
+  const navigate = (el: Element, url: string) =>
+    act(async () => {
+      el.dispatchEvent(Object.assign(new Event('did-navigate'), { url, isMainFrame: true }))
+    })
+
+  it('stays empty on the agent’s empty first page, never showing about:blank', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    // As the agent's open does it: an empty page in the agent's session, then the shell loads its address.
+    await act(async () => agent.open!(AGENT_BLANK, 'agent'))
+    const agents = view()!
+    expect(agents.getAttribute('src')).toBe(AGENT_BLANK)
+    expect(field().value).toBe('')
+    await act(async () => agents.dispatchEvent(new Event('dom-ready')))
+    await navigate(agents, AGENT_BLANK)
+    expect(field().value).toBe('')
+    await act(async () => field().focus())
+    expect(field().value).toBe('')
+    await act(async () => field().blur())
+    expect(field().value).toBe('')
+    await navigate(agents, 'https://shop.test/cart')
+    expect(field().value).toBe('shop.test/cart')
+  })
+
+  it('stays empty when Escape restores the field on the agent’s empty page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await act(async () => agent.open!(AGENT_BLANK, 'agent'))
+    await act(async () => field().focus())
+    await act(async () => {
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(field().value).toBe('')
+  })
+
+  it('still shows about:blank when the user opens it himself', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage('about:blank')
+    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    expect(field().value).toBe('about:blank')
   })
 })

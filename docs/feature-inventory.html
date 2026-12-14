@@ -1458,7 +1458,7 @@
                 >Multiple accounts per provider
                 <span
                   class="ui ui-part"
-                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); no rename on screen, no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799)."
+                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); an account goes by the name its user gave it (0.5.1&#8217;s labels, or one given with Rename on its row in Settings &gt; Agents, where nothing typed takes the name away) in its row, the account chip and the limit notes, the e-mail then in its row&#8217;s detail (S07-01, S07-07); no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799)."
                   >new UI: partial, gap 59</span
                 >
                 <span class="d"
@@ -5112,7 +5112,13 @@
                   navigation goes back to the user's session, but Enter on an agent page's address
                   as shown, or typed in any spelling of it, loads it again in the agent's session,
                   never with the user's sign-ins; the desktop shell refuses every agent read or
-                  action on a tab in the user's session (#2855)</span
+                  action on a tab in the user's session (#2855); while the Browser shows a page in
+                  the agent's session, its address field starts with a quiet Agent, not part of the
+                  address, with a tooltip that the page runs in the agent's own browser session
+                  without the user's sign-ins, also in the field's name for screen readers; a page
+                  in the user's session shows nothing; while an agent's empty first page starts, the
+                  address field stays empty until its address arrives, never showing
+                  about:blank</span
                 ></span
               ></label
             >
@@ -5217,12 +5223,16 @@
                   white too; a failed load shows a calm view in the canvas with the host, one plain
                   sentence, Retry and Edit address, reported once and not at all after Stop, while a
                   refused address says why; loads after the first page keep it visible under a thin
-                  progress line; a Browser tab the user opened lists Recently used pages from
-                  earlier tabs and app sessions, newest first and up to 50, each with its title,
-                  address and age, and a row opens its page in that tab; a row's remove button takes
-                  one page off the list and Clear empties it; only pages that finished loading are
-                  listed, never the agent's tab or a Design preview, and the list stays in this
-                  device's renderer storage</span
+                  progress line; after Enter the address field keeps the address just opened, also
+                  while a new view loads or when its load fails; a Browser tab the user opened lists
+                  Recently used pages from earlier tabs and app sessions, newest first and up to 50,
+                  each with its title, address and age, and a row opens its page in that tab; a
+                  row's remove button takes one page off the list and Clear empties it; only pages
+                  that finished loading are listed, never the agent's tab or a Design preview, and
+                  the list stays in this device's renderer storage; at rest the address field cuts a
+                  long address in its path and never in its host (when even the host does not fit,
+                  its start goes and the site's own name at its end stays, as in pop-up titles);
+                  focused, it shows the whole address</span
                 ></span
               ></label
             >

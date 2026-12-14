@@ -157,7 +157,9 @@ export const settled = ({ known, agents }: Agents) =>
 export const accountOf = (agent: Agent, id = agent.active) =>
   agent.accounts.find((account) => account.id === id)
 
+/** An account's name: the one the user gave it, else its address, its plan or its agent. */
 export function nameOf(agent: Agent, account: AgentAccount) {
+  if (account.label) return account.label
   if (account.email) return account.email
   if (account.signedIn) return account.plan ?? agent.name
   return account.builtIn ? agent.name : 'New account'

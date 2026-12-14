@@ -549,6 +549,20 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
+### Account names (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `AgentAccount` is `{…} & AgentAccountExtras`
+  (`agents-extra.ts`, ours: an optional `label`), and its import. Why: the name a user gave an
+  account (0.5.1's "Work", "Ultra2") reaches the window; the engine fills it from
+  `accounts.list`, leaving out the server's own "Default" and "Account <n>".
+- `agents.ts`: `nameOf` returns the label first. Why: an account is called by its name
+  wherever one is named (Settings > Agents rows, the account chip, the limit notes).
+- `Settings.tsx` (`AccountRow`): Rename in the row's detail (with the default account's note
+  too, for an agent that has further accounts), an inline field over the row as the sidebar's
+  rename has (`.f-agentset-rename`, `styles/features/agentset.css`, ours) calling
+  `renameAccount`; a named account's e-mail as a note in its detail. Why: there was no way to
+  name an account, and the e-mail would otherwise leave the row once a name stands there.
+
 ### Changes when git is missing, and starting a repository (2026-12-14)
 
 Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
@@ -609,6 +623,28 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
 - `ChatList.tsx`: `SAID.stopped = 'Stopped'`; no mark of its own.
   Why: Leon decided a chat whose turn was cut by quitting reads as stopped, the chat page's
   word, and does not come back as new.
+
+### `apps/ui/src`: the Browser's address field (2026-12-14)
+
+- `panel/Browser.tsx` (`submit`): the field is left before the address opens, not after. Why:
+  leaving it put back the address of the render before, so after Enter on a typed address that
+  opened a new view, the field showed the previous page's address (an agent's, over a page in
+  the user's session) until the new view navigated, and for good when its load failed.
+- `panel/Browser.tsx` (`shownIn`, S05-16): the address field shows nothing for the empty page an
+  agent's new view starts on (`AGENT_BLANK`, in the agent's session) until the shell has loaded
+  the agent's address, also on focus, leaving the field and Escape. Why: it flashed
+  "about:blank" while the agent's page started. The user's own about:blank still shows.
+- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__box`, `.yl-address__rest`, S05-06): at
+  rest, the page's own address is drawn over the (then transparent) field as its host and its
+  path; the path is cut at its end, the host never (when even the host doesn't fit, its start goes
+  and its end stays). Focused, the field shows the whole address as before. Why: the input cut a
+  long host at its end, so "accounts.google.com.example…" could hide the real site; pop-up titles
+  already keep the end of the host (apps/desktop browser-popups.ts).
+- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__session`, S05-03): while the page on
+  screen runs in the agent's session, the address field starts with the word Agent in
+  `--nd-text-2`, outside the input (not editable or selectable with the address), with a tooltip
+  and the same words in the field's name and description. Why: since #2878 the user can stay and
+  sign in on an agent's page, which the agent can then use, and nothing said whose session it was.
 
 ### `apps/ui/src`: Ask first on an agent that can't ask (2026-12-14)
 

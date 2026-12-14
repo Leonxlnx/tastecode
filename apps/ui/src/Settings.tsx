@@ -69,6 +69,7 @@ import { About } from './settings/About'
 import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance, AppearanceNavIcon } from './features/backdrop/Appearance'
+import { renameAccount } from './features/agentset/store'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -93,9 +94,29 @@ function standingText(account: AgentAccount, now: number): { text: string; high?
 function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccount; now: number }) {
   const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
+  // TasteCode's: the account's name, changed in place on its row (as a chat's is in the
+  // sidebar); nothing typed takes it back to its address.
+  const [renaming, setRenaming] = useState(false)
+  const [renameError, setRenameError] = useState('')
+  const editing = useRef(false)
   const inUse = agent.active === account.id
   const state = standingText(account, now)
   const name = nameOf(agent, account)
+  const canRename = agent.can?.accounts === true
+  const startRename = () => {
+    editing.current = true
+    setRenameError('')
+    setRenaming(true)
+  }
+  const endRename = (value: string | null) => {
+    if (!editing.current) return
+    editing.current = false
+    setRenaming(false)
+    if (value === null) return
+    const next = value.trim()
+    if (next === (account.label ?? '')) return
+    void renameAccount(agent.id, account.id, next).then((error) => setRenameError(error ?? ''))
+  }
 
   // The one thing to do with it now, at the row's end (signing in only where the agent can
   // be signed in from here).
@@ -134,6 +155,29 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
+        {renaming && (
+          <input
+            className="f-agentset-rename"
+            aria-label="Account name"
+            defaultValue={account.label ?? ''}
+            placeholder={account.email ?? account.plan ?? agent.name}
+            maxLength={80}
+            spellCheck={false}
+            autoComplete="off"
+            ref={(input) => {
+              if (input && document.activeElement !== input) {
+                input.focus({ preventScroll: true })
+                input.select()
+              }
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Enter') endRename(e.currentTarget.value)
+              else if (e.key === 'Escape') endRename(null)
+            }}
+            onBlur={(e) => endRename(e.currentTarget.value)}
+          />
+        )}
         {act && (
           <button className="yl-set__btn" data-ink={act.ink ? '' : undefined} onClick={act.run}>
             {act.label}
@@ -174,11 +218,22 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                   : 'Its limits haven’t been read yet.'}
               </p>
             )}
+            {account.label && account.email && <p className="yl-set__note">{account.email}</p>}
             {account.org && <p className="yl-set__note">{account.org}</p>}
+            {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
             {account.builtIn ? (
-              <p className="yl-set__note">
-                {agent.name}’s own sign-in on this computer. Sign it out in {agent.name}.
-              </p>
+              <>
+                <p className="yl-set__note">
+                  {agent.name}’s own sign-in on this computer. Sign it out in {agent.name}.
+                </p>
+                {canRename && (
+                  <div className="yl-set__ask">
+                    <button className="yl-set__btn" onClick={startRename}>
+                      Rename
+                    </button>
+                  </div>
+                )}
+              </>
             ) : removing ? (
               <div className="yl-set__ask">
                 <span>Remove this account and its settings from {PRODUCT_NAME}?</span>
@@ -195,6 +250,11 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
               </div>
             ) : (
               <div className="yl-set__ask">
+                {canRename && (
+                  <button className="yl-set__btn" onClick={startRename}>
+                    Rename
+                  </button>
+                )}
                 {account.signedIn && (
                   <button className="yl-set__btn" onClick={() => signOut(agent.id, account.id)}>
                     Sign out

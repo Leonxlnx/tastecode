@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
   appZoom,
   Downloads,
@@ -15,7 +15,12 @@ import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { AgentBar } from './AgentBar'
-import { SESSION_PARTITION, useAgentBrowser, type BrowserSessionKind } from './AgentBrowser'
+import {
+  AGENT_BLANK,
+  SESSION_PARTITION,
+  useAgentBrowser,
+  type BrowserSessionKind,
+} from './AgentBrowser'
 import { Empty, Tool } from './parts'
 
 const PORTS_MS = 3000
@@ -55,6 +60,30 @@ function toUrl(text: string) {
 
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
+/** What the address field says of a page in the agent's session, before its address. */
+const AGENT_WORD = 'Agent'
+const AGENT_TIP = "This page runs in the agent's own browser session, without your sign-ins."
+
+/**
+ * A web page's address as the field shows it at rest, in two parts: the host, which is never cut
+ * (as in a pop-up window's title, apps/desktop browser-popups.ts popupTitle: when even the host
+ * doesn't fit, its start goes and the site's own name at its end stays), and the rest (path,
+ * query, fragment), which is cut at its end. Null for an address that isn't http or https.
+ */
+export function addressParts(url: string): { host: string; rest: string } | null {
+  const host = /^https?:\/\/([^/?#]*)/i.exec(url)?.[1]
+  if (!host) return null
+  return { host, rest: shown(url).slice(host.length) }
+}
+
+/**
+ * What the address field shows for a page in this session: nothing for the empty page an agent's
+ * new view starts on (the agent's address follows from the shell), so the field never flashes
+ * "about:blank" while it starts. The user's own about:blank shows as he typed it.
+ */
+const shownIn = (url: string, session: BrowserSessionKind) =>
+  session === 'agent' && url === AGENT_BLANK ? '' : shown(url)
+
 /**
  * Whether what the address field holds is the page's own address, in any spelling of it: the
  * host in any case, with or without a slash at the end of the path, and without a scheme when the
@@ -85,9 +114,16 @@ export function BrowserPane({ active, close }: PaneProps) {
   const mounts = useRef(0)
   const first = page?.url ?? null
   const session = page?.session ?? 'user'
+  // The page on screen runs in the agent's session: the field says so in every state, and stops
+  // saying it as soon as the page is closed or replaced by one in the user's session.
+  const agentPage = !!page && page.session === 'agent'
+  const tipId = useId()
   const [url, setUrl] = useState('')
   const [address, setAddress] = useState('')
   const [editing, setEditing] = useState(false)
+  // At rest, the page's own address is drawn over the field in two parts, so that a long one is
+  // cut in its path and never in its host; focused, the field shows the whole address itself.
+  const rest = !editing && url && address === shown(url) ? addressParts(url) : null
   // Whether the address field holds words the user typed: false again whenever the app puts an
   // address there itself (focus, a load, the page's navigation, Escape, leaving the field).
   const typed = useRef(false)
@@ -133,7 +169,7 @@ export function BrowserPane({ active, close }: PaneProps) {
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     setUrl(target)
-    showAddress(shown(target))
+    showAddress(shownIn(target, by))
     if (!first || (real && session !== by)) {
       ready.current = false
       setGuest(null)
@@ -153,9 +189,13 @@ export function BrowserPane({ active, close }: PaneProps) {
     // Enter on the page's own address (not typed over, or typed in any spelling of it) loads it again in
     // the page's session: an agent's address never loads with the user's sign-ins just because
     // he pressed Enter on it. Only an address he typed goes to his session.
-    if (url && (!typed.current || sameAddress(address, url))) go(url, session)
-    else go(target)
+    const again = !!url && (!typed.current || sameAddress(address, url))
+    // Leaving the field puts the page's address back, the one this render knows: it goes first,
+    // so the address just opened is what the field keeps, also while a new view hasn't navigated
+    // (or never does, when its load fails).
     field.current?.blur()
+    if (again) go(url, session)
+    else go(target)
   }
 
   const closePage = () => {
@@ -219,7 +259,7 @@ export function BrowserPane({ active, close }: PaneProps) {
       const { url: to, isMainFrame } = e as NavEvent
       if (isMainFrame === false) return
       setUrl(to)
-      showAddress(shown(to))
+      showAddress(shownIn(to, session))
       sync()
       // Zoom is kept per site, so another site can bring another level.
       if (ready.current) setZoom(el.getZoomFactor() / appZoom())
@@ -333,35 +373,57 @@ export function BrowserPane({ active, close }: PaneProps) {
         <form className="yl-address" data-editing={editing || undefined} onSubmit={submit}>
           {line && <span ref={progress} className="yl-progress" key={runs} />}
           <BrowserIcon size={14} />
-          <input
-            ref={field}
-            className="yl-address__field"
-            value={address}
-            placeholder="Search or enter address"
-            spellCheck={false}
-            autoCapitalize="off"
-            aria-label="Address"
-            onChange={(e) => {
-              typed.current = true
-              setAddress(e.target.value)
-            }}
-            onFocus={(e) => {
-              typed.current = false
-              setEditing(true)
-              if (url) showAddress(url)
-              requestAnimationFrame(() => e.target.select())
-            }}
-            onBlur={() => {
-              setEditing(false)
-              if (url) showAddress(shown(url))
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                showAddress(url ? shown(url) : '')
-                e.currentTarget.blur()
-              }
-            }}
-          />
+          {agentPage && (
+            <span className="yl-address__session" title={AGENT_TIP} aria-hidden>
+              {AGENT_WORD}
+            </span>
+          )}
+          <span className="yl-address__box">
+            <input
+              ref={field}
+              className="yl-address__field"
+              data-rest={rest ? true : undefined}
+              value={address}
+              placeholder="Search or enter address"
+              spellCheck={false}
+              autoCapitalize="off"
+              aria-label={agentPage ? `Address (${AGENT_WORD})` : 'Address'}
+              aria-describedby={agentPage ? tipId : undefined}
+              onChange={(e) => {
+                typed.current = true
+                setAddress(e.target.value)
+              }}
+              onFocus={(e) => {
+                typed.current = false
+                setEditing(true)
+                if (url) showAddress(shownIn(url, session) ? url : '')
+                requestAnimationFrame(() => e.target.select())
+              }}
+              onBlur={() => {
+                setEditing(false)
+                if (url) showAddress(shownIn(url, session))
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  showAddress(url ? shownIn(url, session) : '')
+                  e.currentTarget.blur()
+                }
+              }}
+            />
+            {rest && (
+              <span className="yl-address__rest" aria-hidden>
+                <span className="yl-address__host">
+                  <bdi>{rest.host}</bdi>
+                </span>
+                <span className="yl-address__path">{rest.rest}</span>
+              </span>
+            )}
+          </span>
+          {agentPage && (
+            <span id={tipId} className="yl-sr">
+              {AGENT_TIP}
+            </span>
+          )}
           {first && !editing && <ZoomLevel factor={zoom} onReset={() => zoomPage('zoomReset')} />}
         </form>
         <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>

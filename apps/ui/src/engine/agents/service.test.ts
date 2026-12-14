@@ -145,6 +145,16 @@ describe('agents service', () => {
     expect(agent('codex')?.can?.limits).toBeUndefined()
   })
 
+  it('names an account by the label the user gave it, not by the server’s own', async () => {
+    const { service, agent } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const [own, work] = agent('codex')!.accounts
+    // "Default" is the server's name for the account every provider has: it goes unnamed.
+    expect(own?.label).toBeUndefined()
+    expect(work).toMatchObject({ id: 'acc-2', label: 'Work', email: 'work@example.com' })
+  })
+
   it('chooses, adds and removes accounts on the server', async () => {
     const { service, transport, agent } = start()
     service.handle({ type: 'agents.watch' })
