@@ -25,6 +25,12 @@ It is not a live ownership tracker. Before changing code, read `AGENTS.md`, the 
 >
 > The rest of this document describes the workflow as it was, for that history and for the later
 > feature, not what the code does.
+>
+> Creatify reads the bundled skills (`packages/default-skills`, taste-skill v2.5.4 since
+> 2026-12-14), not the tasteskill text quoted in this package. The package's own quoted copies
+> are: the website chapters in `references/tasteskill-web/` at v2.5.0, except `copy.md` at v2.5.4,
+> and the app-screen library in `references/app-screens/` at `939b5640` (tasteskill dropped that
+> chapter in v2.5.0, so it has no newer upstream).
 
 ## Product goal
 

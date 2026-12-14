@@ -11,15 +11,26 @@ import {
 const library = new URL('../references/tasteskill-web/', import.meta.url)
 
 describe('tasteskill website chapters', () => {
-  it('are unmodified copies of the pinned v2.5.0 release', () => {
+  it('are unmodified copies of the pinned releases: copy.md from v2.5.4, the rest from v2.5.0', () => {
     const provenance = JSON.parse(readFileSync(new URL('provenance.json', library), 'utf8')) as {
       source: { ref: string; commit: string; license: string }
-      files: { path: string; sha256: string }[]
+      files: { path: string; sha256: string; ref?: string; commit?: string }[]
     }
     expect(provenance.source).toMatchObject({
       ref: 'v2.5.0',
       commit: '822e0b9d872e10deb931afad2c6c2bd943cf4c7b',
       license: 'MIT',
+    })
+    const pins = Object.fromEntries(
+      provenance.files.map((file) => [file.path, file.commit ?? provenance.source.commit]),
+    )
+    expect(pins).toEqual({
+      'SKILL.md': '822e0b9d872e10deb931afad2c6c2bd943cf4c7b',
+      'copy.md': 'dcbd8ca316816cbc16057ae6be021c37b8d7eb60',
+      'layout-v4.md': '822e0b9d872e10deb931afad2c6c2bd943cf4c7b',
+      'motion.md': '822e0b9d872e10deb931afad2c6c2bd943cf4c7b',
+      'photos.md': '822e0b9d872e10deb931afad2c6c2bd943cf4c7b',
+      LICENSE: '822e0b9d872e10deb931afad2c6c2bd943cf4c7b',
     })
     for (const file of provenance.files) {
       const sha256 = createHash('sha256')
@@ -58,6 +69,9 @@ describe('tasteskill website chapters', () => {
     const page = tasteskillWebsiteRules('page')
     expect(page).toContain('## House rules')
     expect(page).toContain('## Five rules')
+    expect(page).toContain('The h1 takes any of the 14 hero forms')
+    expect(page).toContain('the copy chapter from v2.5.4, everything else from v2.5.0')
+    expect(page).toContain('house rule 1 above wins: no caption under a picture')
     expect(page).toContain('## 4. Equal edges and the grid')
     expect(tasteskillWebsiteRules('review')).toContain('## 5. Checklist')
   })

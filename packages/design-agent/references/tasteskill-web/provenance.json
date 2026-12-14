@@ -18,7 +18,10 @@
     {
       "path": "copy.md",
       "upstream": "skills/taste-skill/references/copy.md",
-      "sha256": "2054ef857ba2ed39c763bbe62c6b635c1b7500a604e353c185166d14f497fd15"
+      "version": "2.5.4",
+      "ref": "v2.5.4",
+      "commit": "dcbd8ca316816cbc16057ae6be021c37b8d7eb60",
+      "sha256": "691ec931519085fb2019ba57f310cbc0fb7b37ef16f45b19b0a7dac28e3d742d"
     },
     {
       "path": "layout-v4.md",
