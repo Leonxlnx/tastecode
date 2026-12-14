@@ -2421,7 +2421,11 @@
             <label
               ><input type="checkbox" /><span
                 >Immediate optimistic first message before the provider responds
-                <span class="ui ui-yes">new UI</span>
+                <span
+                  class="ui ui-yes"
+                  title="The chat counts as working from the moment a message leaves until its turn starts, it waits in the queue or the send fails, so the working line and Stop show at once, also while the agent's process starts on a chat's first message after the app starts (G-12); a Stop pressed then puts the chat at rest at the click and is sent once the server has the message, which ends that turn as stopped."
+                  >new UI</span
+                >
                 <span class="d"
                   >new tasks show the user row plus exactly one stable Working and Stop surface
                   before the next paint; a reopened 1,513-event Desktop trace captured the same
