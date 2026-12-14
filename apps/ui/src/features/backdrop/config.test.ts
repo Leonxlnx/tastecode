@@ -14,10 +14,32 @@ beforeEach(() => {
 })
 
 describe('the backdrop config', () => {
-  it('is off by default, so the interface looks as it did and draws nothing', async () => {
-    const { backdrop, DEFAULT_BACKDROP } = await load()
-    expect(DEFAULT_BACKDROP.source).toBe('off')
+  it('is on by default, as the Quiet preset exactly, for someone who never set it', async () => {
+    const { backdrop, presetOf, DEFAULT_BACKDROP } = await load()
+    expect(DEFAULT_BACKDROP.source).toBe('pattern')
+    expect(presetOf(DEFAULT_BACKDROP)?.id).toBe('quiet')
     expect(backdrop()).toEqual(DEFAULT_BACKDROP)
+    expect(presetOf(backdrop())?.id).toBe('quiet')
+  })
+
+  it('keeps a background that was switched off off, and any other kept look as it was', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ source: 'off', amount: 8, reach: 72, speed: 30 }))
+    const first = await load()
+    expect(first.backdrop()).toMatchObject({ source: 'off', amount: 8, reach: 72, speed: 30 })
+    localStorage.setItem(KEY, JSON.stringify({ source: 'pattern', pattern: 'tiles', amount: 40 }))
+    const second = await load()
+    expect(second.backdrop()).toMatchObject({ source: 'pattern', pattern: 'tiles', amount: 40 })
+    // What was not kept comes from the default.
+    expect(second.backdrop().speed).toBe(second.DEFAULT_BACKDROP.speed)
+  })
+
+  it('makes the presets from Sable’s own default look, not from the default here', async () => {
+    const { BACKDROP_PRESETS } = await load()
+    const by = (id: string) => BACKDROP_PRESETS.find((one) => one.id === id)!.config
+    expect(by('ascii')).toMatchObject({ speed: 30, focus: { x: 0.72, y: 0.78 }, reach: 100 })
+    expect(by('halftone')).toMatchObject({ speed: 30, amount: 44 })
+    expect(by('mono')).toMatchObject({ speed: 30, detail: 94 })
+    expect(by('quiet')).toMatchObject({ amount: 4, reach: 60, speed: 20, focus: { x: 0.62, y: 1 } })
   })
 
   it('makes a complete, valid config out of anything', async () => {
@@ -43,7 +65,7 @@ describe('the backdrop config', () => {
     expect(odd).toEqual({
       ...DEFAULT_BACKDROP,
       // Sable's image source and Agent colour do not exist here: back to the default.
-      source: 'off',
+      source: 'pattern',
       colour: 'ember',
       pattern: 'streaks',
       style: 'ascii',
@@ -81,7 +103,7 @@ describe('the backdrop config', () => {
   it('keeps a change, tells whoever listens, and reads it back next time', async () => {
     const first = await load()
     const heard = vi.fn()
-    const quiet = first.BACKDROP_PRESETS[0]!.config
+    const quiet = first.BACKDROP_PRESETS[7]!.config
     const stop = first.onBackdrop(heard)
     first.setBackdrop(quiet)
     expect(heard).toHaveBeenCalledTimes(1)

@@ -12,14 +12,21 @@ const bridge = () => window.yolren?.zoom
 
 export const canZoom = () => !!bridge()
 
+/** The zoom a desktop window opens at while nothing is kept (the app's raised scale). */
+export const DEFAULT_ZOOM = 1.1
+
+/**
+ * Puts back the zoom the user chose, 100 % included, or the default when none is kept. The
+ * desktop shell leaves the level to the page.
+ */
 export function startZoom() {
   const zoom = bridge()
   if (!zoom) return
-  let kept = 1
+  let kept = DEFAULT_ZOOM
   try {
-    kept = Number(localStorage.getItem(KEY) ?? 1)
+    kept = Number(localStorage.getItem(KEY) ?? DEFAULT_ZOOM)
   } catch {}
-  if (!STEPS.includes(kept)) kept = 1
+  if (!STEPS.includes(kept)) kept = DEFAULT_ZOOM
   state = { ...state, level: kept }
   zoom.set(kept)
 }
@@ -30,8 +37,7 @@ function zoomTo(level: number) {
   zoom.set(level)
   state = { level, dir: level >= state.level ? 1 : -1, changes: state.changes + 1 }
   try {
-    if (level === 1) localStorage.removeItem(KEY)
-    else localStorage.setItem(KEY, String(level))
+    localStorage.setItem(KEY, String(level))
   } catch {}
   for (const listener of listeners) listener()
 }

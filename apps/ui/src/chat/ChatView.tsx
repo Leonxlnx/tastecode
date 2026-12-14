@@ -15,7 +15,15 @@
  * (pressed, the folder shows in Finder and the branch opens the panel's Changes), or
  * No folder.
  */
-import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from 'react'
 import type { ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
 import { Composer } from '../Composer'
 import { FilesRoot } from '../features/links/ChatLinks'
@@ -713,6 +721,8 @@ export function ChatView({
           className="yl-thread__jump"
           data-shown={away || undefined}
           inert={!away}
+          // Stands above the box's note while one shows, as the column's end does.
+          style={{ '--yl-note-room': `${noteRoom}px` } as CSSProperties}
           onClick={toLatest}
         >
           <ChevronIcon size={14} />
