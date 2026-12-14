@@ -5,11 +5,33 @@
  * `../chat/words.ts`.
  */
 import type { Agent } from '@yolren/contracts'
+import { DEFAULT_ACCOUNT } from '../core/roster'
 
 /** The label a further account is made with on the server (`accounts.create` needs one).
-    This interface names accounts by their address (agents.ts: nameOf), so only the classic
-    client shows it. New; the classic client asks you to type one. */
+    This interface names an account by the label the user gave it, else by its address
+    (agents.ts: nameOf), so this one is never shown. New; the classic client asks you to type
+    one. */
 export const accountLabel = (n: number) => `Account ${n}`
+
+/** The label the server gives the default account (orchestrator.ts). */
+export const DEFAULT_LABEL = 'Default'
+
+/** An account's label when the user gave it (0.5.1's "Work", "Ultra2", or one renamed
+    here); `undefined` for the labels the server and this window make up themselves, so such
+    an account goes by its address or plan as before. */
+export function givenLabel(id: string, label: string | undefined): string | undefined {
+  const name = label?.trim()
+  if (!name) return undefined
+  if (id === DEFAULT_ACCOUNT && name === DEFAULT_LABEL) return undefined
+  if (/^Account \d+$/.test(name)) return undefined
+  return name
+}
+
+/** What a rename to nothing sends instead (`accounts.rename` needs a label): the label the
+    account would have had, which `givenLabel` doesn't count, so it goes back to its address.
+    `position` is its place among the agent's accounts, the default first. */
+export const blankLabel = (id: string, position: number) =>
+  id === DEFAULT_ACCOUNT ? DEFAULT_LABEL : accountLabel(Math.max(2, position + 1))
 
 /**
  * Why the chat box can't send with the model it shows. The designer's note was "<model> runs

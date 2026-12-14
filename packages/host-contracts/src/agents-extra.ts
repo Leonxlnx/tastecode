@@ -64,6 +64,14 @@ export type AgentExtras = {
   problem?: string
 }
 
+/** What an account carries beyond the two-agent host's fields. */
+export type AgentAccountExtras = {
+  /** The name the user gave the account ("Work"), shown in place of its address or plan.
+      Absent: it has none (the server's own "Default" and "Account <n>" don't count), and the
+      account goes by its address or plan as before. */
+  label?: string
+}
+
 /** What `agents.state` carries beyond the agents. */
 export type AgentsStateExtras = {
   /** The first full roster is in: every agent looked for, every installed agent's sign-in
