@@ -116,6 +116,10 @@ export function queuedLast(rows: Row[], queue: Queue): Row[] {
   return rest.concat(waits.sort((a, b) => place(a) - place(b)))
 }
 
+/** Whether the chat's waiting messages wait for you to send again, rather than going when
+    the agent finishes: none goes while no turn runs. */
+export const waitsForYou = (working: boolean, _queue: Queue) => !working
+
 /** What a waiting message's note says: the designer's while the turn runs; after a Stop,
     that it waits for you. */
 export const waitNote = (working: boolean) =>
