@@ -96,6 +96,24 @@ export function pullRequestFrom(message: string | null) {
 const versionOf = (changes: Changes) =>
   changes.files.map((one) => `${one.file}:${one.status}:${one.added}:${one.removed}`).join('|')
 
+/** An error as git or the server said it, a line for each of its lines (git's run on over
+    several, and a command to type is one of them): a line that is a git command is shown as
+    one, to select and copy. */
+export function ErrorLines({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/).filter((line) => line.trim())
+  return lines.map((line, at) =>
+    /^git\s/.test(line.trim()) ? (
+      <code key={at} className="f-commit-cmd">
+        {line.trim()}
+      </code>
+    ) : (
+      <span key={at} className="f-commit-line">
+        {line}
+      </span>
+    ),
+  )
+}
+
 export function CommitBox({
   path,
   changes,
@@ -485,7 +503,7 @@ export function CommitBox({
       )}
       {error && (
         <p className="yl-set__note yl-set__note--error f-commit-note" role="alert">
-          {error}
+          <ErrorLines text={error} />
         </p>
       )}
       {done && !error && (

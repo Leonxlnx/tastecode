@@ -1,127 +1,168 @@
-# Release notes draft: the release after 0.5.1
+# Release notes draft: 0.6.0
 
-Draft for Leon, written 2026-12-10 from `dev` at `1036fae8d` and brought up to date on
-2026-12-12 from `dev` at `05ef2bb2f`, then again that morning from `dev` at `7dde4e57a` and `49cf5ba88`. Every word users see is Leon's to change. The release
-is planned for Tuesday 2026-12-15, cut from `dev` with the new interface (`apps/ui`); the
-latest public release before it is v0.5.1. The repository had no release-notes file: until
-now the notes were written straight into the GitHub release body (see
-`gh release view v0.5.1`). This file follows the form of the 0.5.1 notes (New, Fixes, Update,
-Downloads, Verification) so its first part can be pasted into the release body.
+Draft for Leon. Written 2026-12-10 from `dev` at `1036fae8d`, brought up to date on 2026-12-12
+(`05ef2bb2f`, `7dde4e57a`, `49cf5ba88`) and on 2026-12-14 for version 0.6.0 from `dev` at
+`24e34cc0a`, then checked line by line against `dev` at `7fdef8d92` (the 42 pull requests of
+the night to December 14 included) and brought to `dev` at `68c9adceb` with QA round 10's
+findings. Every word users see is Leon's to change. The release is cut from `dev` with the
+new interface (`apps/ui`); the latest public release before it is v0.5.1. Until 0.5.1 the
+notes were written straight into the GitHub release body (`gh release view v0.5.1`); this file
+keeps their form (New, Fixes, Update, Downloads, Verification), so everything above the line
+"For Leon" can be pasted into the release body of v0.6.0.
 
-- The version number is not chosen (Leon's call; 0.6.0 is proposed). It is written `<version>`.
-- The product is called Syntax since #2836. The text says "TasteCode" only where it names the 0.5.1 app that updates, the repository or download file names.
-- Only merged pull requests are described. The second part, "For Leon", is not for the release
-  page: it lists what was not seen working in a packaged app, and where each claim comes from.
+- The version is 0.6.0 (PR `chore(release): 0.6.0`, chosen by the coordinator).
+- The product is called Syntax since #2836. The text says "TasteCode" only where it names the
+  0.5.1 app that updates, the old taskbar name, or the download file names.
+- Only merged pull requests are described. Fixes of things that are new in this release are
+  folded into their feature's line, not listed as fixes: 0.5.1 users never met those bugs.
+- The second part, "For Leon", is not for the release page: it lists what was not seen working
+  in a packaged app, and where each line comes from.
 
 ---
 
 ## New
 
-- **TasteCode is now called Syntax.** It is the same app: your chats, projects, accounts and
-  settings are read from the same place as before. The download files and the GitHub
-  repository keep the name TasteCode for now.
+- **Syntax.** TasteCode is now called Syntax. Your chats, projects, accounts and settings stay
+  where they were, and updates keep coming from the same place.
 - **A new interface.** Syntax looks and works differently: a new sidebar, chat, chat box,
   right panel and Settings. Your chats, projects, accounts and limits are the same ones, read
   from the same place on your computer.
 - **Chats.** Code in replies is coloured by language, with Wrap and Copy. Pictures an agent
-  names in its reply show in the chat and open in a viewer. Messages waiting for the running
-  turn can be sent now, edited, moved or removed. A chat can be restored to before a message,
-  with Undo; only the files that chat changed are put back. What you typed in a chat box stays
-  with that chat, also after a restart. A chat can be copied as Markdown from its menu in the
-  sidebar. Web links in replies open in the app's Browser, and file names open in Files at
-  their line. Agents can draw charts, steps and comparisons in the chat. Answers stream in at
-  an even pace. A turn cut off by closing Syntax can be continued with one click.
+  names in its reply show in the chat and open in a viewer. A chat shows that it is working
+  from the moment you send, and Stop works from then on. Messages waiting for the running turn
+  can be sent now, edited or removed. A chat can be restored to before a message, with Undo;
+  only the files that chat changed are put back. What you typed in a chat box stays with that
+  chat, also after a restart. A chat can be copied as Markdown from its menu in the sidebar.
+  Web links in replies open in the app's Browser, and file names open in Files at their line.
+  Agents can draw charts, steps and comparisons in the chat. Answers stream in at an even
+  pace. A turn cut off by closing Syntax can be continued with one click. New chat says when
+  no agent is set up yet, and a chat of an agent this version doesn't offer stays readable and
+  says so.
 - **Plan mode.** Ask the agent to plan first: it changes no files, and the plan comes back as
   a card with Build it and Revise.
 - **Chat box.** Type `$` for skills and `@` for MCP servers. Creatify and voice dictation are
   in the chat box. `/status` shows the chat's account, limits and context, and `/goal` keeps
-  a goal in sight. Pick the account a chat runs on right in the chat box.
+  a goal in sight. Pick the account a chat runs on right in the chat box, and the `/` menu
+  lists that account's own commands.
 - **Agents and accounts.** Add, install and update agents from Settings, hide models you don't
-  use, and pick the Fast tier where an agent offers it. A failed chat can carry on in another
+  use, and pick the Fast tier where an agent offers it. Accounts show the names you gave them,
+  and Rename in Settings › Agents changes a name. A failed chat can carry on in another
   agent, or as another signed-in account of the same agent. Helpers (sub-agents) an agent starts
   show in its chat and in a Helpers panel (Ctrl Shift H, ⇧⌘H on Mac); they can run on another
   account of the same agent, with a switch in Settings. An agent can start helpers on any
   agent you set up, by default on its own. When a turn stops at a usage limit, a card says
   which account ran out and when it is back, and Syntax lets you know when an account runs
   out. An agent that has sent nothing for a minute is marked as quiet.
-- **Projects and Git.** Switch a folder's branch from the chat box, start a chat in a private
-  checkout, and commit, push and open a pull request from Changes. Pull requests can be merged
-  and reviewed from Syntax. Changes shows a pull request's checks and review, and Fix CI
-  hands a failed check to the chat's agent. Comment on lines in Changes and send the comments
-  to the chat. Chats can be archived; pins are kept with your chats, and projects have their
-  own menu with Rename.
-- **Settings.** Every agent's MCP servers and skills in one place, with sign in, sign out,
-  reconnect and remove per server. A usage page by agent, model and account over a period you
-  choose. Feedback from the app. An animated background, off until you turn it on in
-  Appearance.
+- **Projects, Git and pull requests.** Switch a folder's branch from the chat box, start a chat
+  in a private checkout, and commit, push and open a pull request from Changes. Changes says
+  when Git isn't installed, and offers Start a repository here in a folder without one. A
+  commit Git refuses for want of your name and e-mail shows the two commands that set them. Pull
+  requests can be merged and reviewed from Syntax. Changes shows a pull request's checks and
+  review, and Fix CI hands a failed check to the chat's agent. Comment on lines in Changes and
+  send the comments to the chat. Chats can be archived; pins are kept with your chats, and
+  projects have their own menu with Rename.
+- **Settings.** Connections and Skills list each agent's own MCP servers and skills, with sign
+  in, sign out, reconnect, turn off and remove per server. Adding a server for every project at
+  once, New skill and Move to Trash are not there yet. A usage page by agent, model and account
+  over a period you choose. Feedback from the app. About can keep a diagnostics log on this
+  computer and open its folder. An animated background behind New chat is on from the start
+  (the Quiet look); change it or turn it off in Settings › Appearance.
+- **Skills that come with Syntax.** tasteskill is now 2.5.4 (design-taste-frontend, for
+  websites) and cinetic 2.0.0 (needs Node 22 and ffmpeg, not Python). earshot, sound effects
+  made in code, is new.
 - **Browser.** The chat's agent can use the Browser in the right panel, and you can stop it
   from the bar above the page. The Browser keeps your sign-ins, runs Chrome extensions, asks
   before a site uses the camera, microphone or notifications, saves downloads, and can find
-  and zoom. Pages the agent opens run in a browser session of their own, without your
-  sign-ins, site data or extensions, and empty at every start. A pop-up a site opens when you
-  click, such as a sign-in window, opens as a small window of its own.
+  and zoom. Clear browsing data also forgets what you allowed sites to do. Pages the agent
+  opens run in a browser session of their own, without your sign-ins, site data or extensions,
+  and empty at every start; the address bar says Agent on such a page, and pressing Enter on
+  its address keeps it there. A pop-up a site opens when you click, such as a sign-in window,
+  opens as a small window of its own, and a page that asks for a window without a click gets
+  none.
 - **Computer use (Windows).** An agent can look at your screen and click, type and scroll, once
-  you turn it on in Settings › Agents; it is off until then. An agent asks before it first uses the computer in a turn (unless you chose Always for that chat), and only the
-  window on your computer can allow it, not a paired phone. While an agent uses the computer, a
-  small pill at the top of the screen says so, and Ctrl+Alt+Esc or Stop ends it.
+  you turn it on in Settings › Agents; it is off until then. An agent asks before it first uses
+  the computer in a turn, unless you chose Always for that chat, and only the window on your
+  computer can allow it, not a paired phone. While an agent uses the computer, a small pill at
+  the top of the screen says so, and Ctrl+Alt+Esc or Stop ends it. If another app holds
+  Ctrl+Alt+Esc, computer use is off for that turn and the chat says so. A message that reaches
+  the chat from somewhere else ends the action under way and asks again.
 - **While agents work**, your computer does not go to sleep (the screen still may). This ends
   a minute after the last agent stops.
 - **Faster start.** The chat box is ready sooner when Syntax starts.
 
 ## Fixes
 
-- A turn cut off by quitting Syntax ends as stopped, with its real duration.
+- A turn cut off by quitting Syntax ends as stopped, with its real duration, and after the
+  restart its chat reads Stopped in the sidebar, not failed or new.
+- A chat whose project folder was moved or deleted says so and names the folder, instead of
+  sending you to check the agent's installation.
+- When another program holds the port Syntax's server needs, the window says so, with Retry,
+  instead of trying to connect for ever. A message typed meanwhile stays in the chat box.
 - Codex says why it refused to start instead of only an exit code.
 - When Claude's service refuses a Claude Code request (for example a rate limit or an
-  overload), the chat shows it as an error instead of as Claude's answer.
+  overload), the chat shows it once, as an error in a sentence, instead of as Claude's answer.
 - Grok keeps its full model list when a check runs while Grok is signed out.
 - Cursor turns no longer show twice, and Cursor's tool calls show in the chat.
 - A Claude Code chat whose background tasks were lost when its process ended tells the agent
   about them with your next message.
-- The window no longer grows a few pixels on every start.
+- The window no longer grows a few pixels on every start, and it shows up even when its page
+  never reports that it is ready.
 - The recovery screen's Reload works.
 - A project in a folder named like a temporary folder is treated as a normal project.
 - The helper script for MCP servers is written again when the system removed it.
-- A chat on a second account lists that account's skills and MCP servers, not the default
-  account's.
+- A chat on a second account lists that account's skills, MCP servers and commands, not the
+  default account's.
 - A server shared through a project's `.mcp.json` is no longer labelled as Claude Code's own.
+- A side chat with no model picked starts on the agents' default.
 
 ## What changes when you update from 0.5.1
 
-Kept: every project and chat with its full history, your accounts and their sign-ins, each
-chat's own model, effort and permission choice, pinned chats, the models you hid, the defaults
-for new chats, unsent text in chat boxes, the code-wrap choice and which chats notify you.
+Kept: every project and chat with its full history, your accounts with their names and
+sign-ins, each chat's own model, effort and permission choice, pinned chats, the models you
+hid, the defaults for new chats, unsent text in chat boxes, the code-wrap choice and which
+chats notify you.
 
-Not kept, set again once: the dark theme (the new interface is light only for now), font size
-and code font, accent colour and window background, your display name and picture, the order
-of projects in the sidebar, the effort you picked per model and the permission you picked per
-agent, terminal height and panel widths. The names you gave your accounts in 0.5.1 are not
-shown.
+Not there yet: the dark theme (the new interface is light only for now), and settings for font
+size, code font, accent colour, window background and your display name and picture. Not
+taken over: the order of projects in the sidebar, the effort you picked per model, the
+permission you picked per agent, terminal height and panel widths.
+
+After the update, a card at the foot of the sidebar says once that the app has a new look,
+with a link to these notes.
+
+On Windows, a taskbar pin made before the update keeps the old name "Taste Code" and still
+starts Syntax. To see the new name, unpin it and pin Syntax again.
 
 ## Known problems
 
-- The note "not signed in" can cover the last line of a chat.
-- With the right panel open and a narrow chat, the chat box's buttons can overlap.
-- A chat you already read can show as new again after a restart.
-- Search (Ctrl+K) can find text inside an agent's tool calls and open a chat where the find
-  bar then shows nothing.
+- Rarely, a message typed right after a Stop stays waiting until you press Send now on it.
+- In a narrow window with the right panel open, the folder and "Local" labels under the chat
+  box can overlap.
+- `$` in a chat of a custom agent doesn't list the skills that come with Syntax.
+- Two accounts on the same plan with no name and no e-mail look alike. Rename one of them in
+  Settings › Agents to tell them apart.
+- Clearing the Browser's address and pressing Enter leaves the field empty.
 - Rarely, a program an agent started keeps running after Syntax quits.
+- Turning computer use on reaches chats started after that, not a chat whose agent is already
+  running.
+- Grok can't ask first. With Ask first chosen, the chat box says so: Grok runs without asking.
+- Uninstalling Syntax keeps your chats, projects and settings on the computer.
+- Computer use is for Windows only. There is no Linux build.
 
 ## Update
 
-Existing installations update on their own: TasteCode checks shortly after start and every
+Existing installations update on their own: TasteCode 0.5.1 checks shortly after start and every
 hour, downloads in the background and installs when you quit, unless a chat is still running.
-You can also use **Settings > About > Check for updates** and **Restart to update**.
-On Windows, a taskbar pin made before the update keeps working but can still be labelled
-Taste Code; unpin it and pin Syntax again to rename it.
+You can also use **Settings > About > Check for updates** and **Restart to update**. After the
+update the app opens as Syntax.
 
 ## Downloads
 
-- [Windows x64 installer](https://github.com/Leonxlnx/tastecode/releases/download/v<version>/TasteCode-<version>-win-x64.exe).
+- [Windows x64 installer](https://github.com/Leonxlnx/tastecode/releases/download/v0.6.0/TasteCode-0.6.0-win-x64.exe).
   This build is unsigned, so Windows may show an unknown-publisher warning.
-- [macOS Apple Silicon installer](https://github.com/Leonxlnx/tastecode/releases/download/v<version>/TasteCode-<version>-mac-arm64.dmg),
+- [macOS Apple Silicon installer](https://github.com/Leonxlnx/tastecode/releases/download/v0.6.0/TasteCode-0.6.0-mac-arm64.dmg),
   signed and notarized.
-- [macOS Intel installer](https://github.com/Leonxlnx/tastecode/releases/download/v<version>/TasteCode-<version>-mac-x64.dmg),
+- [macOS Intel installer](https://github.com/Leonxlnx/tastecode/releases/download/v0.6.0/TasteCode-0.6.0-mac-x64.dmg),
   signed and notarized.
 
 ## Verification
@@ -131,9 +172,9 @@ All installers were built from `<full commit SHA>`.
 SHA-256:
 
 ```text
-<sha256>  TasteCode-<version>-win-x64.exe
-<sha256>  TasteCode-<version>-mac-arm64.dmg
-<sha256>  TasteCode-<version>-mac-x64.dmg
+<sha256>  TasteCode-0.6.0-win-x64.exe
+<sha256>  TasteCode-0.6.0-mac-arm64.dmg
+<sha256>  TasteCode-0.6.0-mac-x64.dmg
 ```
 
 ---
@@ -145,8 +186,61 @@ SHA-256:
 QA ran on unpacked Windows builds (`dist:dir`, the dev edition, which offers every provider)
 with copies of real data. Nothing below was seen working in a release-edition installer
 (`dist:release`), nor after a real update of an installed 0.5.1 through its updater. macOS was
-not tested at all. Drop a line from the notes if it is not seen working by Sunday 2026-12-13
-evening.
+not tested at all. Drop a line from the notes if it is not seen working before the release.
+
+- Added on 2026-12-14 from what merged into `dev` in the nights to December 13 and 14 (#2866
+  to #2880, #2882, #2884 to #2889, #2895, #2896, #2899, #2900, #2878): the Browser's
+  permissions forgotten with browsing data (#2869), no window without a click (#2871), Enter
+  on an agent page's address (#2878), computer use ending an action when input comes from
+  elsewhere (#2880), the `/` menu per account (#2875, #2886), the window showing without
+  ready-to-show (#2885), the cut-off chat not listed as failed (#2884), the side chat's model
+  (#2888), the Claude error shown once (#2868), the name Syntax and the taskbar line (#2836,
+  #2872; taskbar from the A8 research, reports\w9-polish.md, not tested on a real pin). QA
+  round 9 ran on `dev` at 07:00 on 2026-12-13 (packaged Windows copy, fake agents); the fixes
+  after it were checked one by one in their PRs, not again together. Fixes for things new in
+  this release (Changes' extra diff line, review paths, comment boxes, the Browser tab after
+  its page closed, pop-up keys, the quit crash with an extension, computer-use control,
+  `/goal`'s full stop, Enter while agents load, the Delete confirm) are not listed: 0.5.1
+  users never had those.
+- Checked line by line on 2026-12-14 against `dev` at `7fdef8d92` (42 pull requests of the
+  night to December 14: #2899, #2878, #2892, #2902, #2893, #2908, #2904, #2883, #2907, #2905,
+  #2912, #2906, #2910, #2898, #2921, #2913, #2914, #2915, #2911, #2917, #2920, #2919, #2933,
+  #2918, #2928, #2937 with #2927, #2929 to #2932, #2935, #2936, #2938 with #2922 to #2924 and
+  #2934, #2945 with #2940 to #2944, #2926). Added from them: working from the first send
+  (#2933), Edit and Remove on waiting messages (#2920; Move is not on the card), account names
+  and Rename (#2936), Git missing and Start a repository here (#2919), the diagnostics log in
+  About (#2915), Connections and Skills per agent and what went with the old lists (#2921),
+  the background on by default (#2928), the skills' versions (#2905, #2910; earshot was not
+  in 0.5.1), "Agent" in the address bar (#2922), the stop key held by another app (#2914),
+  the computer-use asking rule (#2913, broker unchanged), the moved project folder (#2911),
+  the cut-off chat reading Stopped (#2935), the one-time card for people updating (#2926).
+  The release-edition build of this `dev` and QA round 10 run after this pass; nothing added
+  here was seen by the notes' author in a running app.
+- Known problems, all removed on 2026-12-14 as fixed: the chip overlap (#2892), the note over
+  the last line (#2893, #2927), the agent status in a narrow Settings window (#2898), the
+  cut-off chat shown as new (#2935), the Browser not showing a tab's session (#2922), search
+  finding tool-call text (#2917). Added: computer use switched on mid-chat (w9-inventory
+  S06-03; `apps/server/src/agent-tools-mcp.ts:589` declares `listChanged: false`; decided for
+  after the launch), Grok's Ask first (`packages/adapter-grok/src/capabilities.ts:10`
+  `approvals: false`; the note from #2940), uninstall keeping data
+  (`apps/desktop/package.json:161` `deleteAppDataOnUninstall: false`; w10-gaps LATER). Kept:
+  the program left running after quit (w9-inventory S01-01, no change in `packages/proc`),
+  Windows only / no Linux build.
+- QA round 10 (release-edition build of `dev` at `7fdef8d92`, packaged Windows copies, fake
+  agents; reports\w10-qa10a.md, w10-qa10b.md, w10-qa10c.md) confirmed every line added on
+  2026-12-14 except two it could not or not always see: account names in limit notes (not
+  checkable with the fake agent; the notes do not claim it separately) and Edit on a waiting
+  message with a pasted picture (missing once in four tries; the general sentence stays).
+  Known problems added from round 10, not fixed tonight: the held message after a Stop
+  (qa10a BUG 1, 1 of 3, not reproduced in 10 more rounds; log lines #2955), the foot labels
+  at 905 px with a panel (qa10a BUG 2), `$` in a custom agent's chat (qa10b BUG 4), two
+  unnamed accounts on one plan (qa10b BUG 2), the empty Browser address (qa10b BUG 1, as
+  round 9). Not listed, for Leon's list: File › Switch Project opens the chat search (qa10c
+  BUG 6; the window menu shows on macOS only), an agent that cannot start reads "process
+  exited with code 1" (qa10c BUG 2). Added from what landed after round 10's build: the port
+  line (#2953), the no-agent and not-in-build notes (#2949, #2950, in #2954). Focus returning
+  to the chat box (#2947) got no line. The commit without a Git identity (qa10c BUG 7) is
+  fixed by #2957 (`apps/ui/src/engine/git/write.ts:33-40`) and has its line under Projects.
 
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
@@ -237,6 +331,31 @@ evening.
 | Kept on update                                                          | #2726, #2731, #2733, #2745, #2746, #2752, #2719; qa.md bug 3 server-side per-chat settings |
 | Not kept on update                                                      | qa.md bug 3 (rest after #2746), bug 8                                                      |
 | Known problems                                                          | qa.md bugs 5, 22/39, 16, 33; decisions.md section 7 13:39 (quit leftovers)                 |
+| Syntax; taskbar pin                                                     | #2836, #2872; reports\w9-polish.md "A8 finding"                                            |
+| `/` menu per account                                                    | #2875, #2886                                                                               |
+| Clear browsing data forgets permissions; no window without a click      | #2869, #2871                                                                               |
+| Enter on an agent page's address                                        | #2878                                                                                      |
+| Computer use: input from elsewhere ends the action                      | #2880, #2882, #2895, #2896                                                                 |
+| Claude error shown once                                                 | #2868                                                                                      |
+| Window shows without ready-to-show; cut-off chat not failed             | #2885, #2884                                                                               |
+| Side chat's model                                                       | #2888                                                                                      |
+| Working from the first send; Edit and Remove on waiting messages        | #2933; #2920                                                                               |
+| Account names and Rename; kept on update                                | #2936                                                                                      |
+| Git isn't installed; Start a repository here                            | #2919                                                                                      |
+| Connections and Skills per agent; what is not there yet                 | #2921                                                                                      |
+| Diagnostics log in About                                                | #2915                                                                                      |
+| Background on by default (Quiet)                                        | #2928                                                                                      |
+| Skills that come with Syntax                                            | #2905, #2910; `packages/default-skills/skills.json`                                        |
+| "Agent" in the address bar                                              | #2922                                                                                      |
+| Computer use: asking rule, stop key held by another app                 | #2913; #2914                                                                               |
+| Moved project folder named; cut-off chat reads Stopped                  | #2911; #2935, #2932                                                                        |
+| Not there yet / not taken over                                          | `apps/ui/src/features/backdrop/Appearance.tsx` (Appearance = background only); qa.md bug 3 |
+| One-time card after the update                                          | #2926                                                                                      |
+| Known problems (2026-12-14, second pass)                                | w9-inventory S01-01, S06-03; #2940; `apps/desktop/package.json:161`                        |
+| Known problems from QA round 10                                         | w10-qa10a.md BUG 1, 2; w10-qa10b.md BUG 1, 2, 4                                            |
+| Port in use, with Retry                                                 | #2953                                                                                      |
+| No agent set up; agent not in this build                                | #2949, #2950 (in #2954)                                                                    |
+| Commit without a Git name and e-mail                                    | #2957                                                                                      |
 
 ## Wording choices left to you
 
@@ -249,3 +368,13 @@ evening.
 - The lines added on 2026-12-12 (listed in the pull requests) are new copy in the draft's
   voice; shorten or drop any of them.
 - Whether the known problems belong on the release page.
+- The release title (the draft uploader sets `Syntax 0.6.0 — packaging proof`; earlier
+  releases were titled by version).
+- Whether the "Syntax" line should say why the name changed, and whether it should mention
+  that the Windows program file is still `Taste Code.exe` (it is, on purpose: see
+  `docs/RELEASING.md`, "The product's name").
+- The taskbar line: keep it under "What changes", move it to Known problems, or drop it.
+- Whether the "Syntax" line should also say that the download files and the GitHub repository
+  keep the name TasteCode (the wording #2908 had put into this draft).
+- Whether "Uninstalling Syntax keeps your chats, projects and settings" belongs under Known
+  problems or under "What changes when you update".
