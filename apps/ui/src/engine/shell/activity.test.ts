@@ -5,6 +5,7 @@ import { activityField, activityOf } from './activity'
 const live = (change: Partial<Live> = {}): Live => ({
   running: false,
   starting: false,
+  stopping: false,
   failed: false,
   approvals: new Set(),
   inputs: new Set(),
@@ -19,6 +20,10 @@ describe('activityOf', () => {
     expect(
       activityOf({ status: 'idle', running: false }, live({ starting: true, running: true })),
     ).toBe('working')
+    // Stop pressed for it: at rest at once.
+    expect(
+      activityOf({ status: 'idle', running: false }, live({ running: true, stopping: true })),
+    ).toBeUndefined()
   })
 
   it('takes the server’s sidebar status as it is', () => {

@@ -15,6 +15,9 @@ export type Live = {
       starting (seconds, on a chat's first message after the app starts). It counts as
       working, so the working line and Stop show from the moment it's sent. */
   starting: boolean
+  /** Stop was pressed while a message of yours was on its way: the chat is at rest at once,
+      and the turn that message starts is stopped as soon as it does (service.ts). */
+  stopping: boolean
   failed: boolean
   /** Asks and questions waiting for you. */
   approvals: Set<string>
@@ -24,6 +27,7 @@ export type Live = {
 const blank = (): Live => ({
   running: false,
   starting: false,
+  stopping: false,
   failed: false,
   approvals: new Set(),
   inputs: new Set(),
@@ -51,6 +55,7 @@ export function track(
       const now = get()
       now.running = false
       now.starting = false
+      now.stopping = false
       now.failed = event.status === 'failed'
       // The turn's asks went with it; a question can outlive its turn.
       now.approvals.clear()
@@ -61,6 +66,7 @@ export function track(
       const was = now.running
       now.running = false
       now.starting = false
+      now.stopping = false
       now.failed = true
       now.approvals.clear()
       now.inputs.clear()
@@ -83,7 +89,11 @@ export function track(
 
 /** Whether what's noted for a chat says nothing the server's own list doesn't. */
 export const atRest = (live: Live) =>
-  !live.running && !live.starting && live.approvals.size === 0 && live.inputs.size === 0
+  !live.running &&
+  !live.starting &&
+  !live.stopping &&
+  live.approvals.size === 0 &&
+  live.inputs.size === 0
 
 /** A message of yours is on its way to a chat (`on`), or no longer (the turn started, it
     waits in the queue, or it wasn't sent). Whether the chat's state changed. */
@@ -95,6 +105,17 @@ export function sending(lives: Map<string, Live>, threadId: string, on: boolean)
   return true
 }
 
+/** Stop was pressed for a message on its way (on: the chat is at rest from now, and a turn
+    that starts for it doesn't count), or that Stop is done with. Whether the state changed. */
+export function stopping(lives: Map<string, Live>, threadId: string, on: boolean): boolean {
+  const live = lives.get(threadId) ?? blank()
+  lives.set(threadId, live)
+  if (live.stopping === on && !(on && live.starting)) return false
+  live.stopping = on
+  if (on) live.starting = false
+  return true
+}
+
 /**
  * idle, running, waiting (it needs you) or failed. What has happened since the list was read
  * comes first, in the classic client's order (a failure, then what waits for you, then
@@ -103,7 +124,7 @@ export function sending(lives: Map<string, Live>, threadId: string, on: boolean)
 export function stateOf(session: ServerSession, live: Live | undefined): ChatState {
   if (live) {
     if (live.approvals.size > 0 || live.inputs.size > 0) return 'waiting'
-    if (live.running || live.starting) return 'running'
+    if (!live.stopping && (live.running || live.starting)) return 'running'
     if (live.failed) return 'failed'
     return 'idle'
   }

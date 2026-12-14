@@ -44,7 +44,7 @@ import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
 import type { PlacesService } from './places'
-import { atRest, sending, summaryOf, track, type Live } from './summary'
+import { atRest, sending, stopping, summaryOf, track, type Live } from './summary'
 import {
   ACCOUNT_LATER,
   FILE_NOT_ATTACHED,
@@ -891,7 +891,11 @@ export function createChatService(deps: {
     try {
       const threadId = chat.thread ?? (await start(chat, setup, parts))
       // A new chat counted as working from its own row; from here its thread does.
-      if (!started) working(threadId, true)
+      if (!started) {
+        working(threadId, true)
+        // Stopped while it was being made: at rest, and its turn stopped as it starts.
+        if (chat.stop && stopping(lives, threadId, true)) tellList()
+      }
       started = threadId
       // The interface's own two agents (before its pickers knew the server's): its setup
       // says nothing about a chat that runs on something else.
@@ -925,7 +929,12 @@ export function createChatService(deps: {
         await waitList.steer(chat, result.queuedTurn.id)
       if (chat.stop) {
         chat.stop = false
-        await request('thread.interrupt', { threadId }).catch(() => undefined)
+        // The server ends the stopped turn before it answers (Stopped by you); refused, the
+        // chat shows its turn running again and says why.
+        await request('thread.interrupt', { threadId }).catch((error: unknown) =>
+          note(chat, notStopped(why(error))),
+        )
+        if (stopping(lives, threadId, false)) tellList()
       }
       schedule(chat)
     } catch (error) {
@@ -934,7 +943,10 @@ export function createChatService(deps: {
         // Not sent (or not known to be): nothing starts for it, and a Stop pressed for it has
         // nothing to stop.
         if (chat.onTheWay === 0) chat.stop = false
-        if (started) working(started, false)
+        if (started) {
+          working(started, false)
+          if (chat.onTheWay === 0 && stopping(lives, started, false)) tellList()
+        }
       }
       // It may have got there: the reconnect says.
       if (isIndeterminate(error) && chat.thread) {
@@ -1055,6 +1067,8 @@ export function createChatService(deps: {
       : false
     if (chat && (!chat.thread || (chat.onTheWay > 0 && !busy))) {
       chat.stop = true
+      // At rest from the click, as a Stop of a running turn is (its line and Stop go now).
+      if (chat.thread && stopping(lives, chat.thread, true)) tellList()
       return
     }
     const threadId = chat?.thread ?? threadOf(ui)
