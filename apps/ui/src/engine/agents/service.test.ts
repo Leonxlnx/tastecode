@@ -61,6 +61,26 @@ describe('agents service', () => {
     ])
   })
 
+  // QA round 10, bug 4: the window learns which providers the build offers, so a chat on one
+  // it leaves out can say so.
+  it('names the providers the server lists, whether or not the roster shows them', async () => {
+    // The user's roster shows Codex only; the server lists six providers.
+    const { heard, service } = start((state) => {
+      state.roster = ['codex']
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const last = heard.filter((one) => one.type === 'agents.state').at(-1)
+    expect(last?.type === 'agents.state' ? last.offered : undefined).toEqual([
+      'claude-code',
+      'codex',
+      'cursor',
+      'pi',
+      'acp',
+      'api',
+    ])
+  })
+
   it("shows each agent's accounts, sign-in, models, modes and what it can do", async () => {
     const { service, agent } = start()
     service.handle({ type: 'agents.watch' })

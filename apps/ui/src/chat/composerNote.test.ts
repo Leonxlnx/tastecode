@@ -39,6 +39,18 @@ describe('composerNote', () => {
   })
 })
 
+describe('an agent this build does not offer', () => {
+  // QA round 10, bug 4.
+  it('says so when no agent of the build is named for the model', () => {
+    expect(composerNote({ ...ready, agent: false, runner: false, notInBuild: true })).toBe(
+      'not-in-build',
+    )
+    expect(
+      composerNote({ ...ready, agent: false, runner: false, notInBuild: true, switchFailed: true }),
+    ).toBe('switch-failed')
+  })
+})
+
 describe('askLost', () => {
   it('is true only when Ask first was chosen and the chat runs in another mode', () => {
     expect(askLost('ask', 'auto', false)).toBe(true)

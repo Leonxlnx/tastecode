@@ -20,6 +20,9 @@ export type Agents = {
       Once in, it stays in. */
   complete: boolean
   agents: Agent[]
+  /** The providers this build offers (`agents.state`'s `offered`); absent: the host can't
+      say, so every provider counts as offered. */
+  offered?: readonly string[]
 }
 
 let state: Agents = {
@@ -55,9 +58,14 @@ function tellLimits(was: Agent[], now: Agent[]) {
     }
 }
 
-function set(agents: Agent[], complete = true) {
+function set(agents: Agent[], complete = true, offered?: readonly string[]) {
   if (state.known) tellLimits(state.agents, agents)
-  state = { known: true, complete: state.complete || complete, agents }
+  state = {
+    known: true,
+    complete: state.complete || complete,
+    agents,
+    ...(offered ? { offered } : {}),
+  }
   for (const listener of listeners) listener()
 }
 
@@ -82,7 +90,7 @@ if (!host.demo) {
       .catch(() => {
         // Not drawn: those agents go without a mark.
       })
-      .then(() => set(message.agents, message.complete !== false))
+      .then(() => set(message.agents, message.complete !== false, message.offered))
   })
   host.send({ type: 'agents.watch' })
   window.addEventListener('focus', () => host.send({ type: 'agents.refresh' }))

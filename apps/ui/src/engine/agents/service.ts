@@ -101,9 +101,11 @@ export function createAgentsService(deps: {
     queueMicrotask(() => {
       queued = false
       const whole = isComplete()
+      const offered = (roster as Partial<Roster>).offered?.()
       emit({
         type: 'agents.state',
         complete: whole,
+        ...(offered ? { offered: [...offered] } : {}),
         agents: agentsOf({
           sources: roster.sources(),
           detail: extra.detail,
