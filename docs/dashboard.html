@@ -293,12 +293,12 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-14 dev 8b90d797f (in the night to December 14, 53 pull requests merged up to the
-          final build, version 0.6.0 among them, then the release notes #2903; QA round 10 on the
-          release-edition build: no blocker, its one major fixed after the build), on dev since
-          3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · launch Tuesday 2026-12-15 or
-          Wednesday 2026-12-16 · parallel runs #2806, #2808, #2809 after the launch · nightly
-          8a60342f · main dd8f4264</span
+          >2026-12-14 dev 49aed8af2 (in the night to December 14, 65 pull requests merged up to the
+          last build, version 0.6.0 and the release notes among them, then this dashboard follow-up;
+          QA round 10 on the release-edition build: no blocker, its one major and ten of its twelve
+          minor bugs fixed since), on dev since 3317d2ad6 the luneri-ui landing (PR #2712, base
+          26f261e61) · launch Tuesday 2026-12-15 or Wednesday 2026-12-16 · parallel runs #2806,
+          #2808, #2809 after the launch · nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -591,11 +591,13 @@
           the fix.
         </p>
         <p class="sub">
-          The night to December 14, dev 8b90d797f: with Leon's go ("finish up basically launch
-          ready"; the coordinator decided and landed), 53 pull requests merged up to the final
-          build, #2957 the last code change among them; after the build the release notes
-          <a href="https://github.com/Leonxlnx/tastecode/pull/2903">#2903</a> and this entry.
-          Release: version 0.6.0
+          The night to December 14, dev 49aed8af2: with Leon's go ("finish up basically launch
+          ready"; the coordinator decided and landed), 65 pull requests merged up to the last build,
+          #2970 the last code change; this paragraph covers the first 53, up to the first final
+          build (#2957 the last code change among them), then the release notes
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2903">#2903</a> and this entry
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2958">#2958</a>; the second fix round
+          follows below. Release: version 0.6.0
           <a href="https://github.com/Leonxlnx/tastecode/pull/2902">#2902</a>; LICENSING says Syntax
           <a href="https://github.com/Leonxlnx/tastecode/pull/2908">#2908</a>; the skills that come
           with the app move to taste-skill v2.5.4, with the Stop hook finding its gate in Syntax's
@@ -702,26 +704,68 @@
           throwaway config folder, no account used and Leon's data unchanged.
         </p>
         <p class="sub">
-          The final build of the night is the release edition of dev 68c9adceb, version 0.6.0, made
-          from 07:04 to 07:07 with <code>dist:release</code>: an unpacked app of 1,941 files
-          (394,484,895 bytes; app.asar SHA-256
+          The first final build of the night was the release edition of dev 68c9adceb, version
+          0.6.0, made from 07:04 to 07:07 with <code>dist:release</code>: an unpacked app of 1,941
+          files (394,484,895 bytes; app.asar SHA-256
           E29183D4569DA4213203EE9A00D66D0501A2CB90066481C91A77181BF9F129B1) and an unsigned
           installer file TasteCode-0.6.0-win-x64.exe (144,064,711 bytes; SHA-256
           83A809756CCF43F2113F3F67CE8B0E2C34A8C082EF1E12F7F54B8449CEF3EBAF), both kept in the
           coordination folder outside the repository, under installer\final-68c9adceb. It is not
           installed, was never started where it lies, and is not a release: a release is built from
-          main. QA round 10 tested the build before it (dev 7fdef8d92); a recheck of the nine fixes
-          since then ran on copies of this build. Eight of the nine work: the port sentence with
-          Retry and a single server start; the focus after New chat, the first-run sheet and
-          Settings; the note for a chat of an agent the build does not offer; the note's contrast,
-          5.30:1; Appearance's choices inside their card from 900 to 1283 px; the three lines for a
-          commit without a git identity; the queue log lines, with no prompt text in them; the skill
-          summary. The ninth, the note "No agent is set up yet" (#2949), shows when no agent can run
-          because none is installed or signed in, but not when an agent's CLI is present and broken
-          (every call exits non-zero): then New chat shows no note, and Enter gives "That message
-          wasn't sent: Claude Code process exited with code 1". The recheck's smoke pass had no
-          failed step (computer use was only read, not switched on), no console or main-process
-          error; eight ordinary starts were usable in 1 to 1.5 s, and every quit ended with exit 0.
+          main. It is superseded by the build named below. QA round 10 tested the build before it
+          (dev 7fdef8d92); a recheck of the nine fixes since then ran on copies of this build. Eight
+          of the nine work: the port sentence with Retry and a single server start; the focus after
+          New chat, the first-run sheet and Settings; the note for a chat of an agent the build does
+          not offer; the note's contrast, 5.30:1; Appearance's choices inside their card from 900 to
+          1283 px; the three lines for a commit without a git identity; the queue log lines, with no
+          prompt text in them; the skill summary. The ninth, the note "No agent is set up yet"
+          (#2949), shows when no agent can run because none is installed or signed in, but not when
+          an agent's CLI is present and broken (every call exits non-zero): then New chat shows no
+          note, and Enter gives "That message wasn't sent: Claude Code process exited with code 1".
+          The recheck's smoke pass had no failed step (computer use was only read, not switched on),
+          no console or main-process error; eight ordinary starts were usable in 1 to 1.5 s, and
+          every quit ended with exit 0.
+        </p>
+        <p class="sub">
+          After that build a second small fix round landed nine pull requests. Through
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2966">#2966</a>: an agent whose
+          program exits before it starts is named, with its exit code and the program's own last
+          line, and the chat points to Settings › Agents (#2962; the Claude Code and Codex adapters
+          mark such a start); <code>$</code> in an agent's chat lists the skills that come with the
+          app (#2963); File › Switch Project opens the project picker (#2964); a new project made on
+          a computer without Git says it was made without a repository (#2965). Through
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2968">#2968</a>: the chat box's foot
+          at a narrow column, where a chip's word is readable or the chip shows its icon alone
+          (#2967); a waiting message with a pasted picture always gets Edit, and Edit puts the
+          picture back (#2961); two unnamed accounts of one agent on one plan read "Max" and "Max 2"
+          (#2959); Settings › About opens the folder of the open-source licences (#2960). Last,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2970">#2970</a>: in the chat column a
+          name is readable or absent. With them the docs: the notes follow-up
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2969">#2969</a>. Every merged head had
+          a green hosted CI run on Windows and macOS (for #2968 and #2970 after one rerun of a
+          Windows test they do not touch). A second final build, the release edition of dev
+          9c49d68c4 made from 09:43 to 09:46, carried the eight fixes of #2966 and #2968; recheck 2
+          ran on copies of it. Seven of the eight work: the sentence for an agent that cannot start
+          (plain and with the program's own line), <code>$</code> in a custom agent's chat, File ›
+          Switch Project, a new project without Git, Edit on a waiting message with a picture (5 of
+          5), "Max" and "Max 2", the licences folder. The eighth, the chat box's foot, was fine from
+          1003 px up, but at 900 and 905 px with the right panel open the model chip read "Op…";
+          #2970 fixed that. The smoke pass of recheck 2 had no failed step. Of QA round 10's twelve
+          minor bugs ten are fixed now; open are a message typed right after a Stop that can stay
+          waiting (rare; the fixer did not reproduce it, and log lines were added) and Enter on an
+          emptied Browser address.
+        </p>
+        <p class="sub">
+          The builds of 07:07 (dev 68c9adceb) and 09:46 (dev 9c49d68c4) are superseded. The build is
+          the release edition of dev 49aed8af2, version 0.6.0, made from 10:54 to 10:57 with
+          <code>dist:release</code>: an unpacked app of 1,941 files (394,498,972 bytes; app.asar
+          SHA-256 C0A96D842BCBCB85A8E402853F7BE417F43525215C35B2F1BFD8A5834073FBC6, the same as the
+          09:46 build's because only a stylesheet changed since; the interface folder differs) and
+          an unsigned installer file TasteCode-0.6.0-win-x64.exe (144,067,107 bytes; SHA-256
+          8162F68C419D6A50630F5C11872F264676ADEB10E3EEA7E8D43CE1170DF5761F), both in the
+          coordination folder outside the repository, under installer\final-49aed8af2. It is not
+          installed, was never started where it lies, and is not a release. A last short recheck of
+          #2970 on this build is running; its result is not in yet.
         </p>
         <p class="sub">
           Open after the night: the drafts #2909 (the program file named Syntax.exe), #2939 (the
@@ -1497,7 +1541,7 @@
           </div>
 
           <div class="lane l-done">
-            <header>Merged in the night to December 14 <span class="count">54</span></header>
+            <header>Merged in the night to December 14 <span class="count">65</span></header>
             <ul>
               <li>
                 <i class="tick">✓</i>
@@ -1595,6 +1639,25 @@
                   <span class="d">#2904, #2907, #2906, #2953 (QA round 10's major)</span>
                 </span>
               </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Second fix round: an agent that cannot start is named with its exit code, $ lists
+                  the bundled skills in an agent's chat, File › Switch Project, a project made
+                  without Git, the chat box's foot and the chat column at a narrow width, Edit on a
+                  pictured waiting message, "Max 2", the licences folder in About
+                  <span class="d"
+                    >#2966 (#2962 to #2965), #2968 (#2967, #2961, #2959, #2960), #2970</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Docs: this entry and the release notes' follow-up
+                  <span class="d">#2958, #2969</span>
+                </span>
+              </li>
             </ul>
           </div>
 
@@ -1639,12 +1702,10 @@
                 <span
                   >QA round 10 minor findings, no fix
                   <span class="d"
-                    >a message typed right after a Stop stayed waiting (1 of 3); the folder and
-                    "Local" labels overlap at 905 px with a panel; a pasted picture's waiting
-                    message once without Edit; $ in a custom agent's chat without the bundled
-                    skills; two unnamed accounts on one plan alike; Enter on an emptied Browser
-                    address; File › Switch Project opens the chat search; "process exited with code
-                    1" for an agent that cannot start</span
+                    >two of twelve: a message typed right after a Stop can stay waiting (1 of 3; not
+                    reproduced by the fixer; log lines #2955); Enter on an emptied Browser address.
+                    The other ten are fixed (#2947, #2954, #2956, #2957, #2959, #2961, #2962, #2963,
+                    #2964, #2967 with #2970)</span
                   >
                 </span>
               </li>
