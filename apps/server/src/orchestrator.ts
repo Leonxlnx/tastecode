@@ -4859,6 +4859,20 @@ export class Orchestrator {
   }
 
   inboxStatus(threadId: string, queued?: boolean, unread?: boolean): ThreadInboxStatus {
+    const projection = this.#inboxProjection(threadId)
+    if ((projection?.approvals?.size ?? 0) > 0) return 'approval'
+    if ((projection?.inputs?.size ?? 0) > 0) return 'input'
+    if (this.#startingTurns.has(threadId) || this.#resumingForPrompt.has(threadId)) {
+      return 'starting'
+    }
+    if (this.#activeTurns.has(threadId) || this.#acceptedTurnStarts.has(threadId)) return 'working'
+    if (queued ?? this.#hasQueuedTurns(threadId)) return 'queued'
+    if (!projection) return (unread ?? this.#store.thread(threadId)?.unread) ? 'ready' : 'idle'
+    if (projection.last === 'failed') return 'failed'
+    return (unread ?? this.#store.thread(threadId)?.unread) ? 'ready' : projection.last
+  }
+
+  #inboxProjection(threadId: string): InboxProjection | undefined {
     // The first sidebar read folds only non-default status rows in one bulk
     // query. After that, #commitRecord advances the sparse cache without
     // another SQLite read. A history rewrite pays for only that thread once.
@@ -4878,16 +4892,7 @@ export class Orchestrator {
         this.#inboxProjections.set(threadId, projection)
       }
     }
-    if ((projection?.approvals?.size ?? 0) > 0) return 'approval'
-    if ((projection?.inputs?.size ?? 0) > 0) return 'input'
-    if (this.#startingTurns.has(threadId) || this.#resumingForPrompt.has(threadId)) {
-      return 'starting'
-    }
-    if (this.#activeTurns.has(threadId) || this.#acceptedTurnStarts.has(threadId)) return 'working'
-    if (queued ?? this.#hasQueuedTurns(threadId)) return 'queued'
-    if (!projection) return (unread ?? this.#store.thread(threadId)?.unread) ? 'ready' : 'idle'
-    if (projection.last === 'failed') return 'failed'
-    return (unread ?? this.#store.thread(threadId)?.unread) ? 'ready' : projection.last
+    return projection
   }
 
   /** Forget the inbox projection after anything that rewrites history. */
