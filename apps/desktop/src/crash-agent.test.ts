@@ -1,8 +1,10 @@
 import path from 'node:path'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 import { describe, expect, it } from 'vitest'
 import {
   CRASH_AGENT_PROMPT,
   crashAgentCommand,
+  crashFolderPrefix,
   crashReport,
   isCrashAgentId,
   parseCrashDetails,
@@ -23,6 +25,12 @@ const environment = {
 }
 
 describe('crash agent', () => {
+  it('names its temporary folder after the product', () => {
+    const prefix = crashFolderPrefix()
+    expect(prefix).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*-crash-$/)
+    expect(prefix.startsWith(PRODUCT_NAME.toLowerCase().split(/[^a-z0-9]+/)[0] ?? '')).toBe(true)
+  })
+
   it('accepts only the shipped agents', () => {
     expect(isCrashAgentId('claude-code')).toBe(true)
     expect(isCrashAgentId('codex')).toBe(true)
