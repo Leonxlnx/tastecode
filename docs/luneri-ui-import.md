@@ -547,6 +547,13 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
 
+### `apps/ui/src`: the Browser's address field (2026-12-14)
+
+- `panel/Browser.tsx` (`submit`): the field is left before the address opens, not after. Why:
+  leaving it put back the address of the render before, so after Enter on a typed address that
+  opened a new view, the field showed the previous page's address (an agent's, over a page in
+  the user's session) until the new view navigated, and for good when its load failed.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
