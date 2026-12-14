@@ -32,6 +32,11 @@ export function cantRun(
   return `${model} runs on ${agent}, which can’t run here yet. Pick another model to send.`
 }
 
+/** Why the chat box shows another access level than the Ask first you chose: the model's
+    agent declares it can't ask before it acts, so the chat runs in the most careful mode it
+    has. New (S03-09); the Ask first choice comes back with an agent that can ask. */
+export const cantAsk = (agent: string) => `${agent} can’t ask first. It runs without asking.`
+
 /** The one choice of a custom harness that can't list its models: whatever it is set up to
     run. Classic client's words (model-catalog.ts, automaticModel). */
 export const PROVIDER_DEFAULT = {
