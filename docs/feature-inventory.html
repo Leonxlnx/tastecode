@@ -2856,14 +2856,15 @@
                   rollback invalidates cached writes, and late events cannot reactivate closed
                   threads; restart recovery removes stale approvals and settles unfinished work to a
                   failed terminal state with an actionable transcript error, while the sidebar lists
-                  a chat whose turn a restart cut as stopped, not failed; resumed threads retain
-                  shared reply guidance; server-owned start and completion timestamps keep live and
-                  replayed elapsed time identical; accepted prompts persist with exact submission
-                  identity across queue, steer, reconnect, and restart; reconnects, push gaps, and
-                  cached reopens fetch only the missing durable event suffix, while checkpoint
-                  restore and undo reload an atomic file-and-transcript state; a chat whose project
-                  folder was moved or deleted fails to start or resume with a sentence that names
-                  the folder, not as a program that could not be started</span
+                  a chat whose turn a restart cut as stopped (its row reads Stopped, not Failed or
+                  New, until another turn ends); resumed threads retain shared reply guidance;
+                  server-owned start and completion timestamps keep live and replayed elapsed time
+                  identical; accepted prompts persist with exact submission identity across queue,
+                  steer, reconnect, and restart; reconnects, push gaps, and cached reopens fetch
+                  only the missing durable event suffix, while checkpoint restore and undo reload an
+                  atomic file-and-transcript state; a chat whose project folder was moved or deleted
+                  fails to start or resume with a sentence that names the folder, not as a program
+                  that could not be started</span
                 ></span
               ></label
             >

@@ -10,6 +10,8 @@ export type ProjectListState = {
   inboxStatus: (threadId: string, queued: boolean, unread: boolean) => ThreadInboxStatus
   /** A turn of the chat runs outside TasteCode, in its provider's CLI or app. */
   isRunningElsewhere?: ((threadId: string) => boolean) | undefined
+  /** The chat's last turn was cut when the app closed (and none has ended since). */
+  isStopped?: ((threadId: string) => boolean) | undefined
   revision: () => number
   changesSince?: ((revision: number) => readonly string[] | undefined) | undefined
 }
@@ -18,10 +20,12 @@ type SessionProjection = {
   running: boolean
   status: ThreadInboxStatus
   elsewhere: boolean
+  stopped: boolean
   value: SessionResult
 }
 
-/** A chat's running state; one running outside TasteCode works there. */
+/** A chat's running state; one running outside TasteCode works there. A chat at rest whose
+    last turn was cut when the app closed reads as stopped. */
 function sessionState(
   state: ProjectListState,
   threadId: string,
@@ -31,15 +35,20 @@ function sessionState(
   const running = state.isTurnRunning(threadId)
   const elsewhere = !running && state.isRunningElsewhere?.(threadId) === true
   const status = state.inboxStatus(threadId, queued, unread)
+  const resting = status === 'idle' || status === 'ready'
   return {
     running,
     elsewhere,
-    status:
-      elsewhere && (status === 'idle' || status === 'ready' || status === 'failed')
-        ? 'working'
-        : status,
+    status: elsewhere && (resting || status === 'failed') ? 'working' : status,
+    stopped: !running && !elsewhere && resting && state.isStopped?.(threadId) === true,
   }
 }
+
+const sameState = (cached: SessionProjection | undefined, now: Omit<SessionProjection, 'value'>) =>
+  cached?.running === now.running &&
+  cached.status === now.status &&
+  cached.elsewhere === now.elsewhere &&
+  cached.stopped === now.stopped
 
 type ProjectProjection = {
   source: StoredProject
@@ -103,27 +112,18 @@ export function createProjectListProjector(
           if (!location) continue
           const previousProject = previousProjects.get(location.projectPath)
           if (!previousProject) continue
-          const { running, status, elsewhere } = sessionState(
+          const now = sessionState(
             state,
             threadId,
             queuedThreadIds.has(threadId),
             location.thread.unread,
           )
           const cached = sessionProjections.get(location.thread)
-          const session =
-            cached?.running === running &&
-            cached.status === status &&
-            cached.elsewhere === elsewhere
-              ? cached.value
-              : projectSession(
-                  location.thread,
-                  running,
-                  status,
-                  options.includeDefaults === true,
-                  elsewhere,
-                )
+          const session = sameState(cached, now)
+            ? cached!.value
+            : projectSession(location.thread, now, options.includeDefaults === true)
           if (session !== cached?.value) {
-            sessionProjections.set(location.thread, { running, status, elsewhere, value: session })
+            sessionProjections.set(location.thread, { ...now, value: session })
           }
 
           let projectChange = changedProjects.get(location.projectPath)
@@ -190,19 +190,13 @@ export function createProjectListProjector(
         : previousThreadLocations.get(thread.id)?.projectIndex
       if (projectIndex === undefined) continue
       const sessionIndex = group.sessions.length
-      const { running, status, elsewhere } = sessionState(
-        state,
-        thread.id,
-        queuedThreadIds.has(thread.id),
-        thread.unread,
-      )
+      const now = sessionState(state, thread.id, queuedThreadIds.has(thread.id), thread.unread)
       const cached = sessionProjections.get(thread)
-      const session =
-        cached?.running === running && cached.status === status && cached.elsewhere === elsewhere
-          ? cached.value
-          : projectSession(thread, running, status, options.includeDefaults === true, elsewhere)
+      const session = sameState(cached, now)
+        ? cached!.value
+        : projectSession(thread, now, options.includeDefaults === true)
       if (session !== cached?.value) {
-        sessionProjections.set(thread, { running, status, elsewhere, value: session })
+        sessionProjections.set(thread, { ...now, value: session })
       }
       if (group.previous?.sessions[group.sessions.length] !== session) group.unchanged = false
       group.sessions.push(session)
@@ -253,10 +247,8 @@ export function createProjectListProjector(
 
 function projectSession(
   thread: StoredSidebarThread,
-  running: boolean,
-  status: ThreadInboxStatus,
+  { running, status, elsewhere, stopped }: Omit<SessionProjection, 'value'>,
   includeDefaults: boolean,
-  elsewhere = false,
 ): SessionResult {
   const session: SessionResult = {
     id: thread.id,
@@ -273,6 +265,7 @@ function projectSession(
   if (includeDefaults || thread.pinned) session.pinned = thread.pinned
   if (includeDefaults || status !== 'idle') session.status = status
   if (includeDefaults || thread.unread) session.unread = thread.unread
+  if (stopped) session.stopped = true
   if (
     includeDefaults ||
     thread.lifecycle.state !== 'active' ||
