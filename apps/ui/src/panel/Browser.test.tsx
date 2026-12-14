@@ -3,7 +3,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askPanel, usePanelAsks } from '../features/links/open'
-import { SESSION_PARTITION } from './AgentBrowser'
+import { AGENT_BLANK, SESSION_PARTITION } from './AgentBrowser'
 import { addressParts, BrowserPane } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
@@ -565,6 +565,48 @@ describe('a long address in the field at rest', () => {
     expect(drawn()).toBeNull()
     await openPage('about:blank')
     expect(drawn()).toBeNull()
+    expect(field().value).toBe('about:blank')
+  })
+})
+
+describe('the address field while an agent’s page starts', () => {
+  const navigate = (el: Element, url: string) =>
+    act(async () => {
+      el.dispatchEvent(Object.assign(new Event('did-navigate'), { url, isMainFrame: true }))
+    })
+
+  it('stays empty on the agent’s empty first page, never showing about:blank', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    // As the agent's open does it: an empty page in the agent's session, then the shell loads its address.
+    await act(async () => agent.open!(AGENT_BLANK, 'agent'))
+    const agents = view()!
+    expect(agents.getAttribute('src')).toBe(AGENT_BLANK)
+    expect(field().value).toBe('')
+    await act(async () => agents.dispatchEvent(new Event('dom-ready')))
+    await navigate(agents, AGENT_BLANK)
+    expect(field().value).toBe('')
+    await act(async () => field().focus())
+    expect(field().value).toBe('')
+    await act(async () => field().blur())
+    expect(field().value).toBe('')
+    await navigate(agents, 'https://shop.test/cart')
+    expect(field().value).toBe('shop.test/cart')
+  })
+
+  it('stays empty when Escape restores the field on the agent’s empty page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await act(async () => agent.open!(AGENT_BLANK, 'agent'))
+    await act(async () => field().focus())
+    await act(async () => {
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(field().value).toBe('')
+  })
+
+  it('still shows about:blank when the user opens it himself', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage('about:blank')
+    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
     expect(field().value).toBe('about:blank')
   })
 })

@@ -577,6 +577,10 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
 
 ### `apps/ui/src`: the Browser's address field (2026-12-14)
 
+- `panel/Browser.tsx` (`shownIn`, S05-16): the address field shows nothing for the empty page an
+  agent's new view starts on (`AGENT_BLANK`, in the agent's session) until the shell has loaded
+  the agent's address, also on focus, leaving the field and Escape. Why: it flashed
+  "about:blank" while the agent's page started. The user's own about:blank still shows.
 - `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__box`, `.yl-address__rest`, S05-06): at
   rest, the page's own address is drawn over the (then transparent) field as its host and its
   path; the path is cut at its end, the host never (when even the host doesn't fit, its start goes

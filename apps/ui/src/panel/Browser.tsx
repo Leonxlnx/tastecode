@@ -15,7 +15,12 @@ import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { AgentBar } from './AgentBar'
-import { SESSION_PARTITION, useAgentBrowser, type BrowserSessionKind } from './AgentBrowser'
+import {
+  AGENT_BLANK,
+  SESSION_PARTITION,
+  useAgentBrowser,
+  type BrowserSessionKind,
+} from './AgentBrowser'
 import { Empty, Tool } from './parts'
 
 const PORTS_MS = 3000
@@ -70,6 +75,14 @@ export function addressParts(url: string): { host: string; rest: string } | null
   if (!host) return null
   return { host, rest: shown(url).slice(host.length) }
 }
+
+/**
+ * What the address field shows for a page in this session: nothing for the empty page an agent's
+ * new view starts on (the agent's address follows from the shell), so the field never flashes
+ * "about:blank" while it starts. The user's own about:blank shows as he typed it.
+ */
+const shownIn = (url: string, session: BrowserSessionKind) =>
+  session === 'agent' && url === AGENT_BLANK ? '' : shown(url)
 
 /**
  * Whether what the address field holds is the page's own address, in any spelling of it: the
@@ -156,7 +169,7 @@ export function BrowserPane({ active, close }: PaneProps) {
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     setUrl(target)
-    showAddress(shown(target))
+    showAddress(shownIn(target, by))
     if (!first || (real && session !== by)) {
       ready.current = false
       setGuest(null)
@@ -242,7 +255,7 @@ export function BrowserPane({ active, close }: PaneProps) {
       const { url: to, isMainFrame } = e as NavEvent
       if (isMainFrame === false) return
       setUrl(to)
-      showAddress(shown(to))
+      showAddress(shownIn(to, session))
       sync()
       // Zoom is kept per site, so another site can bring another level.
       if (ready.current) setZoom(el.getZoomFactor() / appZoom())
@@ -379,16 +392,16 @@ export function BrowserPane({ active, close }: PaneProps) {
               onFocus={(e) => {
                 typed.current = false
                 setEditing(true)
-                if (url) showAddress(url)
+                if (url) showAddress(shownIn(url, session) ? url : '')
                 requestAnimationFrame(() => e.target.select())
               }}
               onBlur={() => {
                 setEditing(false)
-                if (url) showAddress(shown(url))
+                if (url) showAddress(shownIn(url, session))
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
-                  showAddress(url ? shown(url) : '')
+                  showAddress(url ? shownIn(url, session) : '')
                   e.currentTarget.blur()
                 }
               }}
