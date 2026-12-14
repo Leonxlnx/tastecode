@@ -1233,6 +1233,59 @@ describe('Claude Agent SDK session', () => {
     }
   })
 
+  it('takes the last stderr line it read itself when the exit message has none', async () => {
+    const fake = harness()
+    const { PassThrough } = await import('node:stream')
+    const { EventEmitter } = await import('node:events')
+    const spawn = (() => {
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        pid: undefined,
+        killed: false,
+        exitCode: 1,
+        signalCode: null,
+        kill: () => true,
+      })
+      setTimeout(() => {
+        child.stderr.write('Starting\nInvalid API key · Please run /login\n')
+        child.stderr.end()
+      }, 0)
+      return child
+    }) as unknown as ConstructorParameters<typeof ClaudeCodeAdapter>[0] extends infer O
+      ? O extends { spawn?: infer S }
+        ? S
+        : never
+      : never
+    const adapter = new ClaudeCodeAdapter({
+      spawn,
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        input.options?.spawnClaudeCodeProcess?.({
+          command: 'claude',
+          args: [],
+          env: {},
+          signal: new AbortController().signal,
+        } as never)
+        vi.spyOn(query, 'initializationResult').mockRejectedValue(
+          new Error('Claude Code process exited with code 1'),
+        )
+        return query
+      },
+    })
+    try {
+      const exit = await adapter.startThread('/repo').catch((error: unknown) => error)
+      expect(exit).toMatchObject({
+        message: 'Claude Code process exited with code 1',
+        startExitCode: 1,
+        startExitDetail: 'Invalid API key · Please run /login',
+      })
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   it('streams assistant text through one started/delta/completed lifecycle', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
