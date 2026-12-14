@@ -1,0 +1,264 @@
+[
+ {
+  "name": "p1-1234x800-nonote-bgoff",
+  "size": "1234x800",
+  "line": {
+   "top": 234,
+   "bottom": 264,
+   "left": 618,
+   "right": 848,
+   "width": 229
+  },
+  "lineVisible": "visible",
+  "box": {
+   "top": 308,
+   "bottom": 418,
+   "left": 373,
+   "right": 1093,
+   "width": 720
+  },
+  "note": null,
+  "noteText": null,
+  "page": {
+   "top": 40,
+   "bottom": 792,
+   "left": 240,
+   "right": 1226,
+   "width": 986
+  }
+ },
+ {
+  "name": "p1-1234x800-nonote-bgoff-panel",
+  "size": "1234x800",
+  "line": {
+   "top": 234,
+   "bottom": 264,
+   "left": 435,
+   "right": 665,
+   "width": 229
+  },
+  "lineVisible": "visible",
+  "box": {
+   "top": 308,
+   "bottom": 418,
+   "left": 272,
+   "right": 828,
+   "width": 556
+  },
+  "note": null,
+  "noteText": null,
+  "page": {
+   "top": 40,
+   "bottom": 792,
+   "left": 240,
+   "right": 860,
+   "width": 620
+  }
+ },
+ {
+  "name": "p1-1234x800-nonote-bgon",
+  "size": "1234x800",
+  "line": {
+   "top": 234,
+   "bottom": 264,
+   "left": 618,
+   "right": 848,
+   "width": 229
+  },
+  "lineVisible": "visible",
+  "box": {
+   "top": 308,
+   "bottom": 418,
+   "left": 373,
+   "right": 1093,
+   "width": 720
+  },
+  "note": null,
+  "noteText": null,
+  "page": {
+   "top": 40,
+   "bottom": 792,
+   "left": 240,
+   "right": 1226,
+   "width": 986
+  }
+ },
+ {
+  "name": "p1-1234x800-nonote-bgon-panel",
+  "size": "1234x800",
+  "line": {
+   "top": 234,
+   "bottom": 264,
+   "left": 435,
+   "right": 665,
+   "width": 229
+  },
+  "lineVisible": "visible",
+  "box": {
+   "top": 308,
+   "bottom": 418,
+   "left": 272,
+   "right": 828,
+   "width": 556
+  },
+  "note": null,
+  "noteText": null,
+  "page": {
+   "top": 40,
+   "bottom": 792,
+   "left": 240,
+   "right": 860,
+   "width": 620
+  }
+ },
+ {
+  "name": "p1-1500x900-nonote-bgoff",
+  "size": "1500x900",
+  "line": {
+   "top": 284,
+   "bottom": 314,
+   "left": 751,
+   "right": 981,
+   "width": 229
+  },
+  "lineVisible": "visible",
+  "box": {
+   "top": 358,
+   "bottom": 468,
+   "left": 506,
+   "right": 1226,
+   "width": 720
+  },
+  "note": null,
+  "noteText": null,
+  "page": {
+   "top": 40,
+   "bottom": 892,
+   "left": 240,
+   "right": 1492,
+   "width": 1252
+  }
+ },
+ {
+  "name": "p1-1500x900-nonote-bgon",
+  "size": "1500x900",
+  "line": {
+   "top": 284,
+   "bottom": 314,
+   "left": 751,
+   "right": 981,
+   "width": 229
+  },
+  "lineVisible": "visible",
+  "box": {
+   "top": 358,
+   "bottom": 468,
+   "left": 506,
+   "right": 1226,
+   "width": 720
+  },
+  "note": null,
+  "noteText": null,
+  "page": {
+   "top": 40,
+   "bottom": 892,
+   "left": 240,
+   "right": 1492,
+   "width": 1252
+  }
+ },
+ {
+  "name": "p1-905x640-nonote-bgoff",
+  "size": "905x640",
+  "line": {
+   "top": 154,
+   "bottom": 184,
+   "left": 454,
+   "right": 683,
+   "width": 229
+  },
+  "lineVisible": "visible",
+  "box": {
+   "top": 228,
+   "bottom": 338,
+   "left": 272,
+   "right": 865,
+   "width": 593
+  },
+  "note": null,
+  "noteText": null,
+  "page": {
+   "top": 40,
+   "bottom": 632,
+   "left": 240,
+   "right": 897,
+   "width": 657
+  }
+ },
+ {
+  "name": "p1-905x640-nonote-bgon",
+  "size": "905x640",
+  "line": {
+   "top": 154,
+   "bottom": 184,
+   "left": 454,
+   "right": 683,
+   "width": 229
+  },
+  "lineVisible": "visible",
+  "box": {
+   "top": 228,
+   "bottom": 338,
+   "left": 272,
+   "right": 865,
+   "width": 593
+  },
+  "note": null,
+  "noteText": null,
+  "page": {
+   "top": 40,
+   "bottom": 632,
+   "left": 240,
+   "right": 897,
+   "width": 657
+  }
+ },
+ {
+  "name": "p1-905x470-nonote-bgon-low",
+  "size": "905x640",
+  "line": {
+   "top": 69,
+   "bottom": 99,
+   "left": 454,
+   "right": 683,
+   "width": 229
+  },
+  "lineVisible": "hidden",
+  "box": {
+   "top": 143,
+   "bottom": 253,
+   "left": 272,
+   "right": 865,
+   "width": 593
+  },
+  "note": null,
+  "noteText": null,
+  "page": {
+   "top": 40,
+   "bottom": 462,
+   "left": 240,
+   "right": 897,
+   "width": 657
+  }
+ },
+ {
+  "a11y": [
+   "heading: What are we building?",
+   "heading: Organize chats: Projects",
+   "textbox: Message"
+  ],
+  "focus": "BODY",
+  "boxTopWithLine": 308,
+  "boxTopWithoutLine": 308
+ }
+]
