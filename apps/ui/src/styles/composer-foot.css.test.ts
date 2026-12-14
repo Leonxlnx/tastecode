@@ -47,6 +47,27 @@ describe("a tray chip's word", () => {
   })
 })
 
+describe("the model's line's words", () => {
+  it('are readable or absent, the effort giving way first and the chevron staying', () => {
+    const buttons = rule(
+      /\n\.yl-chat__model \.yl-chat__part--model,\n\.yl-chat__model \.nd-effort-trigger/,
+    )
+    expect(buttons).toMatch(/flex-direction:\s*row-reverse/)
+    expect(buttons).toMatch(/flex-wrap:\s*wrap/)
+    expect(buttons).toMatch(/overflow:\s*hidden/)
+    expect(rule(/\n\.yl-chat__model > \.nd-effort-trigger/)).toMatch(/flex:\s*0 100000 auto/)
+    // The effort's own padding rule comes later and must not reset the gap between lines.
+    expect(rule(/\n\.yl-chat__model \.nd-effort-trigger/)).toBeDefined()
+    expect(css).toMatch(/\.yl-chat__model \.nd-effort-trigger \{\s*row-gap:\s*20px;/)
+  })
+
+  it('take the whole row in a narrow box, the line ending above Send', () => {
+    const narrow = css.slice(css.indexOf('@container yl-chat (width < 300px)'))
+    expect(narrow).toMatch(/\.yl-chat__model \{\s*max-width:\s*100%;\s*margin-right:\s*0;/)
+    expect(narrow).toMatch(/\.yl-chat__row \{\s*padding-bottom:\s*11px;/)
+  })
+})
+
 describe("the model's line in a narrow box", () => {
   it("never reaches into send's column: the model's name gives way", () => {
     const model = css.match(/\n\.yl-chat__model \{([^}]*max-width[^}]*)\}/)?.[1]

@@ -711,6 +711,15 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   Why: at a 900-905 px window the folder name ran into Local and the effort chip into Send.
 - `Composer.tsx` (same): the project chip's `title` is the chat's folder or the project's name
   (was the chat's folder only); the branch and place chips get a `title` with their word.
+- `styles/desktop.css` (QA round 10, recheck 2): a tray chip wraps, so a word with less room
+  than about four letters drops to a cut-off second line (icon alone); the model and effort
+  buttons do the same with their chevron first in the flow and drawn last (`row-reverse`), the
+  effort giving way first; below a 300 px box the model's line takes the whole row
+  (`margin-right: 0`, `max-width: 100%`) and the row gets 3 px more at its foot so the line
+  ends above Send. Why: at a 900 px window with the right panel the model read "Op…".
+- `styles/chat.css` (same): the head's title keeps about four letters
+  (`min-width: calc-size(...)`); its folder and branch chips give way first and wrap their
+  name out the same way, leaving the icon. Why: the head read "Live tu…" and "al…".
 
 ### `apps/ui/src`: two unnamed accounts on one plan (2026-12-14)
 
