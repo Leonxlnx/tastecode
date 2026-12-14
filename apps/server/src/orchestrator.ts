@@ -12,6 +12,8 @@ import {
   type TurnOptions,
 } from './runtime-loader.js'
 import { existsSync, statSync } from 'node:fs'
+import { isChatFolder } from './chat-folder.js'
+import { chatFoldersRoot } from './product-paths.js'
 import { rm } from 'node:fs/promises'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import os from 'node:os'
@@ -424,6 +426,11 @@ export function resolveWorkspacePath(workspacePath: string): string {
   return workspacePath
 }
 
+/** Why a chat cannot start or resume in a project folder that is no longer there. */
+export function goneFolderMessage(folder: string): string {
+  return `This chat's folder ${folder} is gone (moved or deleted). Put it back, or start a new chat in another project.`
+}
+
 /** One key per file whichever way an agent named it; Windows paths ignore case. */
 function checkoutPathKey(folder: string, file: string): string {
   const resolved = path.resolve(folder, file)
@@ -770,6 +777,7 @@ export class Orchestrator {
     onLog: (line: string) => void,
     accountHome?: string,
   ) => ProviderRuntime
+  #folderExists: (folder: string) => boolean
   /** Which folder each provider account runs in. */
   #accounts: AccountDirectory
   #maxIdleThreadRuntimes: number
@@ -861,6 +869,12 @@ export class Orchestrator {
         onLog: (line: string) => void,
         accountHome?: string,
       ) => ProviderRuntime
+      /**
+       * Whether a chat's project folder is still there before an agent starts
+       * in it. Defaults to the file system with the real runtimes; with
+       * `runtimeFor` (runtimes that run nowhere) every folder counts as there.
+       */
+      folderExists?: (folder: string) => boolean
       /** The provider accounts chats can run as. Without it, every provider has its default only. */
       accounts?: AccountDirectory
       /** Test override for the hardware-scaled warm idle runtime limit. */
@@ -984,6 +998,8 @@ export class Orchestrator {
       handlers.runtimeFor ??
       ((provider, onLog, accountHome) =>
         providerRuntime(provider, onLog, (id) => this.#customHarnesses.find(id), accountHome))
+    this.#folderExists =
+      handlers.folderExists ?? (handlers.runtimeFor === undefined ? existsSync : () => true)
     this.#accounts = handlers.accounts ?? DEFAULT_ACCOUNTS_ONLY
     this.#maxIdleThreadRuntimes =
       handlers.maxIdleThreadRuntimes === undefined
@@ -2574,6 +2590,7 @@ export class Orchestrator {
     // Before the base-branch switch below, which would move the user's checkout
     // for a chat that can never start.
     assertProviderOffered(provider)
+    this.#assertFolderExists(resolved)
     return this.#projectGenerations.run(resolved, async (project) => {
       const generation = {
         dispose: this.#disposeGeneration,
@@ -2776,6 +2793,7 @@ export class Orchestrator {
         )
       }
       const workspacePath = stored.worktreePath ?? resolveWorkspacePath(stored.projectPath)
+      if (!stored.worktreePath) this.#assertFolderExists(workspacePath)
       const runtime = this.#runtimeFor(
         target.provider,
         this.#onLog,
@@ -2952,6 +2970,18 @@ export class Orchestrator {
     if (this.#restoringThreads.has(threadId) || this.#reviewingDiffs.has(threadId)) {
       throw new Error('Wait for the restore or the change review to finish before the chat moves.')
     }
+  }
+
+  /**
+   * An agent starts only in a project folder that is still there. Spawned in
+   * one that was moved or deleted, it fails with ENOENT, which reads as a
+   * missing program and sends the user to reinstall the agent. A private
+   * checkout has its own check; a folder made for a chat without a project is
+   * left as it was.
+   */
+  #assertFolderExists(folder: string): void {
+    if (this.#folderExists(folder) || isChatFolder(chatFoldersRoot(), folder)) return
+    throw new Error(goneFolderMessage(folder))
   }
 
   async switchBranch(workspacePath: string, branch: string) {
@@ -3264,6 +3294,7 @@ export class Orchestrator {
     // Side chat runs as the main chat's account.
     const accountHome = threadAccountHome(this.#accounts, storedParent)
     const runtime = this.#runtimeFor(provider, this.#onLog, accountHome)
+    if (!storedParent.worktreePath) this.#assertFolderExists(workspacePath)
     const runtimeOptions: StartOptions = {
       ...options,
       approval,
@@ -3671,6 +3702,7 @@ export class Orchestrator {
     const accountId = accountForNewThread(this.#accounts, spec.provider, spec.agent, spec.accountId)
     const accountHome = existingAccountHome(this.#accounts, spec.provider, accountId)
     const runtime = this.#runtimeFor(spec.provider, this.#onLog, accountHome)
+    if (!storedParent.worktreePath) this.#assertFolderExists(workspacePath)
     const runtimeOptions: StartOptions = {
       approval,
       ...(spec.agent !== undefined ? { agent: spec.agent } : {}),
@@ -6897,6 +6929,7 @@ export class Orchestrator {
       )
     }
     const workspacePath = stored.worktreePath ?? resolveWorkspacePath(stored.projectPath)
+    if (!stored.worktreePath) this.#assertFolderExists(workspacePath)
     const approval = this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId)
     const resumeState = this.#store.threadRuntimeState(threadId)
     const options: StartOptions = {

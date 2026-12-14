@@ -61,7 +61,7 @@ Downloads, Verification) so its first part can be pasted into the release body.
   sign-ins, site data or extensions, and empty at every start. A pop-up a site opens when you
   click, such as a sign-in window, opens as a small window of its own.
 - **Computer use (Windows).** An agent can look at your screen and click, type and scroll, once
-  you turn it on in Settings › Agents; it is off until then. Each chat asks first, and only the
+  you turn it on in Settings › Agents; it is off until then. An agent asks before it first uses the computer in a turn (unless you chose Always for that chat), and only the
   window on your computer can allow it, not a paired phone. While an agent uses the computer, a
   small pill at the top of the screen says so, and Ctrl+Alt+Esc or Stop ends it.
 - **While agents work**, your computer does not go to sleep (the screen still may). This ends
