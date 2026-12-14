@@ -401,6 +401,9 @@ the comments in his files are mostly gone; the code was checked to be the same.
 - `chat/ChatView.tsx` (#2788, #2800): queued messages leave the thread for his card over the
   chat box; our queue (`useQueue`, `chat/Queued.tsx`: Edit, Move, Remove) stays wired but has no
   queued rows to draw. The `Turn` drawn by our `ChatRow` gets his `agent` and `account` props.
+  Each row of his card ends with our `QueueRowActs` (`chat/Queued.tsx`: Edit and Remove, with
+  his `Act` buttons and icons), and `styles/chat.css` has `.yl-queue__acts` after his
+  `.yl-queue__one` rules (G-10). Why: a waiting message could not be taken back or edited.
 - `Settings.tsx` (#2779, #2794, #2788): `Segments` and `Field` stay, exported, after his new
   `Note`; `ArchiveSetting` stays first after the notifications in General, then his Chat and
   While an agent works sections. Why: `settings/McpServers.tsx`, `SkillList.tsx`,
@@ -456,6 +459,15 @@ fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is
   his `Markdown` import moved there. Why: agents' text arrives in bursts and was drawn as it
   came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
   behind the agent at an even pace.
+
+### `apps/ui/src`: a line above the chat box on New chat (2026-12-14)
+
+The line is ours (`features/home/HomeLine.tsx`, `styles/features/home.css`).
+
+- `pages/NewDesign.tsx`: `<HomeLine />` in the New chat page's body after `<Welcome />`, and its
+  import. Why: the user asked for a sentence above the chat box as Sable has it. Its CSS gives
+  the page's grid three rows only while the line is there and the first-run sheet is not; the
+  chat box keeps its exact place and his rules are not changed.
 
 ### `apps/ui/src`: the animated background (2026-12-11)
 
@@ -550,6 +562,32 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   rename has (`.f-agentset-rename`, `styles/features/agentset.css`, ours) calling
   `renameAccount`; a named account's e-mail as a note in its detail. Why: there was no way to
   name an account, and the e-mail would otherwise leave the row once a name stands there.
+
+### Changes when git is missing, and starting a repository (2026-12-14)
+
+Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
+`apps/desktop/src/host/panel.ts` (answers `git.init` with `fs.done`).
+
+- `packages/host-contracts/src/index.ts`: imports and re-exports `changes-extra.ts`;
+  `git.changes` is `({…} & ChangesExtras)` (`git?: 'missing'`); `| ChangesClientMessage`
+  (`git.init`) in `ClientMessage`. Why: without git every folder read as "Not a git repository".
+- `apps/desktop/src/host/panel.ts`: `readChanges` adds `git: 'missing'` when git isn't found;
+  `apps/desktop/src/host/index.ts`: one `case 'git.init'`.
+- `apps/ui/src/host.ts`: `Changes` carries `git?`; new `startRepository(path)`.
+- `panel/Changes.tsx`: "Git isn't installed." with the install line (as Settings shows the one
+  for gh) when `git` is `'missing'`; the "Not a git repository" empty state gets the action
+  "Start a repository here" and shows its error in place of the detail. Why: a folder without git
+  had no way to start one from the app (G-03).
+
+### `apps/ui/src`: Settings without Claude Code's own lists (2026-12-14)
+
+- `Settings.tsx` (S07-03): `Connections` and `Skills` render only `McpServers` and `SkillList`
+  (ours); his host-backed "MCP servers" and "Skills and commands" groups above them (with
+  `ServerRow`, `SkillRow`, `MenuChip`, `NewCard`, `Note`, `SCOPE_NAME`, `serverState`) are
+  removed. Why: the host answered them by starting the `claude` on PATH on its default
+  configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
+  read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
+  the chats may not load. The per-agent lists cover each agent and account.
 
 ### Removed here (13)
 

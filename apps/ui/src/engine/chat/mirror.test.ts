@@ -843,6 +843,27 @@ describe('your own messages', () => {
     expect(chat.setQueue([])).toEqual(['local:1', 'other'])
   })
 
+  it("gives a waiting message's pictures the paths the server's queue names", () => {
+    const chat = run([started()])
+    chat.addUser(
+      'local:1',
+      [{ image: 'shot.png', thumb: 'data:image/png;base64,T' }, { text: 'look' }],
+      10,
+      true,
+    )
+    chat.setQueue([{ id: 'local:1', text: 'look', attachments: ['C:/t/shot.png'], createdAt: 10 }])
+    expect(chat.history().items.at(-1)).toEqual({
+      id: 'local:1',
+      kind: 'user',
+      at: 10,
+      parts: [
+        { image: 'shot.png', thumb: 'data:image/png;base64,T', path: 'C:/t/shot.png' },
+        { text: 'look' },
+      ],
+      queued: true,
+    })
+  })
+
   it('takes a row out by sending the chat whole', () => {
     const chat = mirror()
     chat.addUser('local:1', [{ text: 'x' }], 10, false)
