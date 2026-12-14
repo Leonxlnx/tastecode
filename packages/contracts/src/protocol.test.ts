@@ -560,6 +560,13 @@ describe('protocol envelopes', () => {
       items: [],
       canSteer: true,
     })
+    // Whether a Stop holds the queue: told by a newer server, absent from an older one.
+    expect(methods['thread.queue'].result.parse({ items: [], canSteer: true, held: true })).toEqual(
+      { items: [], canSteer: true, held: true },
+    )
+    expect(
+      methods['thread.queue'].result.safeParse({ items: [], canSteer: true, held: 'yes' }).success,
+    ).toBe(false)
     expect(
       methods['thread.respondToUserInput'].params.parse({
         threadId: 'th1',
@@ -1734,6 +1741,13 @@ describe('protocol envelopes', () => {
         canSteer: false,
       }),
     ).toBeTruthy()
+    expect(
+      channels['thread.queue'].parse({ threadId: 'th1', items: [], canSteer: true, held: false }),
+    ).toEqual({ threadId: 'th1', items: [], canSteer: true, held: false })
+    expect(
+      channels['thread.queue'].safeParse({ threadId: 'th1', items: [], canSteer: true, held: 1 })
+        .success,
+    ).toBe(false)
   })
 
   it('validates the ephemeral Side chat lifecycle', () => {
