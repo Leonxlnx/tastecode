@@ -575,6 +575,13 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
 
+### `apps/ui/src`: a 100 % zoom is kept (2026-12-14)
+
+- `zoom.ts` (S07-10): `zoomTo` keeps every level in `yolren.zoom`, 1 included (it removed
+  the key for 1), and `startZoom` opens at `DEFAULT_ZOOM` (110 %) while nothing is kept (was
+  1, which the desktop shell then turned into 110 %). The shell no longer sets a zoom on load.
+  Why: Leon decided 100 % chosen with Ctrl+0 is kept like any level.
+
 ### `apps/ui/src`: opening a chat reads it (2026-12-14)
 
 - `chat/store.ts` (S01-11): `seen()` sends `chat.read` for a chat just opened
