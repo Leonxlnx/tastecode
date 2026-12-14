@@ -82,8 +82,10 @@ confirm**.
 
 ### Before the candidates (by Sunday 2026-12-13 evening)
 
-1. **Choose the version** (Leon). It must be higher than 0.5.1; 0.6.0 is proposed. One PR
-   changes `apps/desktop/package.json` `version`. Not done yet.
+1. **Choose the version** (Leon). It must be higher than 0.5.1; the coordinator chose 0.6.0.
+   Only `apps/desktop/package.json` `version` carries it (About, the updater, crash reports
+   and feedback read `app.getVersion()`); the PR `chore(release): 0.6.0` changes it. A bump
+   on `dev` publishes nothing and no installed app sees it until a release is published.
 2. **Decide where the release is built from** (Leon). **To confirm.** The plan says "cut from
    `dev`", but the tools only accept `main`: `verify-release-input.js` requires
    `EVENT_REF=refs/heads/main`, `upload-draft-release.js` refuses unless `main`'s tip is the

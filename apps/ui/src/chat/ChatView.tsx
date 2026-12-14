@@ -15,7 +15,7 @@
  * (pressed, the folder shows in Finder and the branch opens the panel's Changes), or
  * No folder.
  */
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
 import { Composer } from '../Composer'
 import { FilesRoot } from '../features/links/ChatLinks'
@@ -69,6 +69,52 @@ import { useTurnWindow } from './window'
 import { SayRow } from './smooth'
 import { phaseOf, useThinkingWord } from './words'
 import { REVEAL } from '../system'
+
+/**
+ * How far the chat box's notes (.yl-chat__note: why it can't send, a message taken back, a
+ * dictation error) reach up over the column. They hang over the box out of its layout, so its
+ * band keeps its place, which put them over the column's last line: the column keeps this
+ * much more room at its end while one shows. 0 with none. Watched by observers on the dock,
+ * which nothing on the streaming path changes. `key` starts it again (another chat, the dock
+ * drawn).
+ */
+function useNoteRoom(dock: RefObject<HTMLDivElement | null>, key: string) {
+  const [room, setRoom] = useState(0)
+  useEffect(() => {
+    const box = dock.current
+    if (!box) return
+    let notes: Element[] = []
+    const measure = () => {
+      const top = box.getBoundingClientRect().top
+      let reach = 0
+      for (const note of notes) {
+        const r = note.getBoundingClientRect()
+        if (r.height > 0) reach = Math.max(reach, top - r.top)
+      }
+      setRoom(Math.max(0, Math.ceil(reach)))
+    }
+    const sizes = new ResizeObserver(measure)
+    const find = () => {
+      const now = [...box.querySelectorAll('.yl-chat__note')]
+      if (now.length === notes.length && now.every((note, at) => note === notes[at])) return
+      notes = now
+      sizes.disconnect()
+      sizes.observe(box)
+      for (const note of notes) sizes.observe(note)
+      measure()
+    }
+    const changes = new MutationObserver(find)
+    changes.observe(box, { childList: true, subtree: true })
+    sizes.observe(box)
+    find()
+    return () => {
+      changes.disconnect()
+      sizes.disconnect()
+      setRoom(0)
+    }
+  }, [dock, key])
+  return room
+}
 
 function Clock({ since }: { since: number }) {
   const [now, setNow] = useState(() => Date.now())
@@ -394,6 +440,13 @@ export function ChatView({
   useLayoutEffect(() => {
     if (lastUser) follower.current?.toEnd(true)
   }, [lastUser])
+  // The box's notes reach up over the column's end: it keeps that much more room while one
+  // shows, and stays at its end if it was there.
+  const dock = useRef<HTMLDivElement>(null)
+  const noteRoom = useNoteRoom(dock, `${id}:${summary ? 'on' : 'off'}`)
+  useLayoutEffect(() => {
+    follower.current?.toEnd()
+  }, [noteRoom])
   // A long chat's turns are drawn near where you are only (window.ts); after the follower,
   // so a chat opening is already at its end when the window looks where you are.
   const keyOf = (turn: number) => rowKey(rows[starts[turn]!]!)
@@ -652,9 +705,10 @@ export function ChatView({
             </FilesRoot>
           </Folds>
         </div>
+        {noteRoom > 0 && <div aria-hidden data-space="note" style={{ height: noteRoom }} />}
       </div>
 
-      <div className="yl-thread__dock">
+      <div className="yl-thread__dock" ref={dock}>
         <button
           className="yl-thread__jump"
           data-shown={away || undefined}

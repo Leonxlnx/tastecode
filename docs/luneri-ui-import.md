@@ -234,9 +234,13 @@ Each entry names the step of the base work that made the edit:
 - `ChatList.tsx` (panels): `EXAMPLES = host.demo` (was `!host.available`); the desktop menu's
   Pin or Unpin Chat through `onMenuCommand` (`desktopMenu.ts`); the delete confirmation reads
   `PRODUCT_NAME`. Why: example chats were listed next to the server's in a browser with the
-  engine; the menu item did nothing; the product's name.
+  engine; the menu item did nothing; the product's name. Also the menu's Archive Chat for the
+  chat that's up, where `archivable` (`desktopMenu.ts`, the row menu's rule) allows it. Why:
+  the menu item was left out because nothing in the page answered it.
 - `pages/NewDesign.tsx` (panels, shell): the menu's keyless commands through `onMenuCommand`
-  (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`);
+  (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`;
+  Toggle Fast Mode with `toggleFast`, Toggle Creatify with `setCreatify` for the box
+  `creatifyBoxOf` names);
   the sidebar name reads `PRODUCT_NAME`; `<UpdateButton />` in `.nd-top__actions` and a
   `useEffect(() => watchChats(...))` (shell). Why: those menu items did nothing; the product's
   name; updates in the sidebar's top bar, and the shell hears which chats work or need you.
