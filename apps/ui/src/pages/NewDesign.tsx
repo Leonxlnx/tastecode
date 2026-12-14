@@ -13,6 +13,7 @@ import { AgentsCard } from '../AgentsCard'
 import { NewLook } from '../features/upgrade/NewLook'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { Welcome } from '../Welcome'
+import { afterSettings, mayMoveFocus, shownChatBox } from './focusReturn'
 import { ChatView } from '../chat/ChatView'
 import {
   folderOf,
@@ -174,6 +175,8 @@ export function NewDesign() {
   if (!visited.includes(pages.on))
     setVisited([...visited.filter((id) => pages.tabs.some((tab) => tab.id === id)), pages.on])
   const [before, setBefore] = useState<string | null>(null)
+  // What had the focus when Settings opened: it gets it back when Settings closes.
+  const settingsOpener = useRef<Element | null>(null)
   const mainCard = useRef<HTMLElement>(null)
   const chat = chatOf(active)
   useEffect(() => setCurrentChat(chat), [chat])
@@ -431,17 +434,24 @@ export function NewDesign() {
       was.tabs.some((tab) => tab.page === page) ? goTo(was, page) : openTab(was, page, last),
     )
 
+  // The shown page's chat box; none while the first-run sheet is up on it (it keeps the focus).
   const focusBox = () =>
-    requestAnimationFrame(() =>
-      shell.current
-        ?.querySelector<HTMLElement>('.yl-page[data-on] .yl-chat__field')
-        ?.focus({ preventScroll: true }),
-    )
+    requestAnimationFrame(() => shownChatBox(shell.current)?.focus({ preventScroll: true }))
 
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
     if (!tab) return
     let next = closeTab(pages, id)
+    if (tab.page === 'settings' && id === pages.on) {
+      // Settings closing (Escape, Done, its tab, the key) leaves the focus on what opened it,
+      // or the shown page's chat box, not on the page's body.
+      const leaving = shell.current?.querySelector('.yl-page[data-on]')
+      requestAnimationFrame(() => {
+        if (!mayMoveFocus(document, leaving)) return
+        afterSettings(settingsOpener.current, shell.current)?.focus({ preventScroll: true })
+        settingsOpener.current = null
+      })
+    }
     if (
       tab.page === 'settings' &&
       id === pages.on &&
@@ -460,6 +470,7 @@ export function NewDesign() {
     if (section) setSettingsAt((was) => ({ section, run: was.run + 1 }))
     if (active === 'settings') return
     if (panel.open && panel.wide) setWide(false)
+    settingsOpener.current = document.activeElement
     setBefore(pages.on)
     inTab('settings', true)
   }
@@ -895,7 +906,13 @@ export function NewDesign() {
               <span className="nd-top__slot" aria-hidden />
             </div>
           </div>
-          <ModuleNav active={active} onSelect={go} />
+          <ModuleNav
+            active={active}
+            onSelect={(page) => {
+              go(page)
+              if (page === 'new-chat') focusBox()
+            }}
+          />
           <ChatList
             selected={chat}
             onSelect={(id, another) => (another ? inTab(`chat:${id}`) : go(`chat:${id}`))}
@@ -936,7 +953,7 @@ export function NewDesign() {
               inert={!on}
             >
               {tab.page === 'new-chat' && <HomeBackdrop />}
-              {tab.page === 'new-chat' && <Welcome />}
+              {tab.page === 'new-chat' && <Welcome onDone={focusBox} />}
               {tab.page === 'new-chat' && <HomeLine />}
               {tab.page === 'new-chat' && <Composer onSent={(sent) => turn(`chat:${sent}`)} />}
               {id && (
@@ -945,7 +962,10 @@ export function NewDesign() {
                   id={id}
                   onInfo={() => openTool('info')}
                   onChanges={() => openTool('changes')}
-                  onNew={() => turn('new-chat')}
+                  onNew={() => {
+                    turn('new-chat')
+                    focusBox()
+                  }}
                   onFork={(fork) => inTab(`chat:${fork}`)}
                 />
               )}
@@ -972,7 +992,14 @@ export function NewDesign() {
       </main>
       {newProject.open && (
         <Suspense fallback={null}>
-          <NewProject key={newProject.run} start={newProject.kind} onDone={() => go('new-chat')} />
+          <NewProject
+            key={newProject.run}
+            start={newProject.kind}
+            onDone={() => {
+              go('new-chat')
+              focusBox()
+            }}
+          />
         </Suspense>
       )}
       <PageTabs
