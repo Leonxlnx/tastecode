@@ -5817,6 +5817,68 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    describe('in the server log', () => {
+      const queueLines = (logs: string[], threadId: string) =>
+        logs.filter((line) => line.startsWith(`queue of ${threadId}: `))
+
+      it('say a Stop held them, who asked, and how many, without their words', async () => {
+        const { orchestrator, thread, logs } = await stoppedWithQueue()
+        const lines = queueLines(logs, thread.id)
+        expect(lines).toContain(`queue of ${thread.id}: held 1 prompt(s) on a Stop by client`)
+        // The stopped turn ended: the queue would have gone, and says why it did not.
+        expect(lines).toContain(
+          `queue of ${thread.id}: not sending its next of 1 prompt(s): held by a Stop`,
+        )
+        expect(lines.join('\n')).not.toContain('sent by accident')
+        await orchestrator.disposeAll()
+      })
+
+      it('say a new prompt released them', async () => {
+        const { orchestrator, thread, logs } = await stoppedWithQueue()
+        await orchestrator.submitTurn(thread.id, 'next')
+        expect(queueLines(logs, thread.id)).toContain(
+          `queue of ${thread.id}: released 1 held prompt(s) by a new prompt`,
+        )
+        await orchestrator.disposeAll()
+      })
+
+      it('say the user released them by sending a held one', async () => {
+        const { orchestrator, thread, logs, queuedId } = await stoppedWithQueue()
+        await orchestrator.steerQueuedTurn(thread.id, queuedId)
+        expect(queueLines(logs, thread.id)).toContain(
+          `queue of ${thread.id}: released 1 held prompt(s) by the user sending held prompt ${queuedId}`,
+        )
+        await orchestrator.disposeAll()
+      })
+
+      it('name a Stop that came from elsewhere than a client', async () => {
+        const context = harness()
+        const { sessions, orchestrator, logs } = context
+        const thread = await orchestrator.startThread('codex', '/repo')
+        sessions[0]!.turnIds = ['t1']
+        await orchestrator.submitTurn(thread.id, 'running')
+        await orchestrator.submitTurn(thread.id, 'waiting')
+        await orchestrator.interrupt(thread.id, 'computer use')
+        expect(queueLines(logs, thread.id)).toContain(
+          `queue of ${thread.id}: held 1 prompt(s) on a Stop by computer use`,
+        )
+        await orchestrator.disposeAll()
+      })
+
+      it('say nothing about a chat with nothing queued', async () => {
+        const context = harness()
+        const { sessions, orchestrator, logs } = context
+        const thread = await orchestrator.startThread('codex', '/repo')
+        sessions[0]!.turnIds = ['t1']
+        await orchestrator.submitTurn(thread.id, 'running')
+        await orchestrator.interrupt(thread.id)
+        sessions[0]!.emit({ type: 'turn.completed', turnId: 't1', status: 'interrupted' })
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        expect(queueLines(logs, thread.id)).toEqual([])
+        await orchestrator.disposeAll()
+      })
+    })
+
     describe('released by a prompt the user sends into the stopped chat', () => {
       type Timing = 'after' | 'during' | 'startedDuring'
       /** An agent that answers every prompt at once: its turn starts and ends around the send. */
