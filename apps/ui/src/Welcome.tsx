@@ -7,7 +7,7 @@
  * until Done (kept on this computer), and only with TasteCode's server. The sheet loads only
  * when it comes up, so New chat doesn't carry Settings' code.
  */
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { connected, settled, useAgents } from './agents'
 import { canSetUp } from './features/agentset/store'
 
@@ -17,7 +17,8 @@ const WelcomeSheet = lazy(() =>
 
 const KEY = 'yolren.welcome'
 
-function done(): boolean {
+/** Whether the sheet was put away with Done on this computer. */
+export function welcomeDone(): boolean {
   try {
     return localStorage.getItem(KEY) === 'done'
   } catch {
@@ -25,13 +26,34 @@ function done(): boolean {
   }
 }
 
+/* How many sheets are up now (each New chat tab draws its own), for whoever must wait for it. */
+let showing = 0
+const watchers = new Set<() => void>()
+const tell = (by: number) => {
+  showing += by
+  for (const watcher of watchers) watcher()
+}
+const watch = (watcher: () => void) => {
+  watchers.add(watcher)
+  return () => void watchers.delete(watcher)
+}
+
+/** Whether the Welcome sheet is up anywhere in this window. */
+export const useWelcomeUp = () => useSyncExternalStore(watch, () => showing > 0)
+
 export function Welcome() {
-  const [gone, setGone] = useState(done)
+  const [gone, setGone] = useState(welcomeDone)
   const agents = useAgents()
   // Once up it stays until Done, also after an agent is signed in from it.
   const [up, setUp] = useState(false)
   if (!up && !gone && canSetUp() && settled(agents) && !connected(agents.agents)) setUp(true)
-  if (!up || gone) return null
+  const shown = up && !gone
+  useEffect(() => {
+    if (!shown) return
+    tell(1)
+    return () => tell(-1)
+  }, [shown])
+  if (!shown) return null
   const finish = () => {
     try {
       localStorage.setItem(KEY, 'done')
