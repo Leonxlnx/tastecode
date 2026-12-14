@@ -537,6 +537,13 @@ An agent can use this computer's screen, mouse and keyboard through TasteCode's 
   guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
   last picture (2026-12-13, A2).
 
+### `apps/ui/src`: the Browser's address field (2026-12-14)
+
+- `panel/Browser.tsx` (`shownIn`, S05-16): the address field shows nothing for the empty page an
+  agent's new view starts on (`AGENT_BLANK`, in the agent's session) until the shell has loaded
+  the agent's address, also on focus, leaving the field and Escape. Why: it flashed
+  "about:blank" while the agent's page started. The user's own about:blank still shows.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
