@@ -307,6 +307,9 @@ type PendingTurnStart = {
   stopsBefore: number
 }
 type QueueDrain = { queueId: string; completedTurnId?: string }
+/** Who asked a Stop, for the queue's log lines: client is a client's thread.interrupt (the
+    window's Stop, or any other client). */
+type StopCause = string
 type TurnStartBarrier = { done: Promise<void>; release: () => void; turnCompleted?: boolean }
 /** How a prompt still on its way to its session hears a Stop; set once it starts listening. */
 type PromptStopListener = { cancel?: (error: Error) => void; cancelled?: Promise<never> }
@@ -936,14 +939,15 @@ export class Orchestrator {
           ),
         )
       },
-      stopChild: (threadId) => this.interrupt(threadId),
+      stopChild: (threadId) => this.interrupt(threadId, 'sub-agents (stopping a sub-agent chat)'),
       // Closing a sub-agent's chat ends its runtime and keeps its transcript.
       releaseChild: (threadId) => this.close(threadId),
       outcome: (threadId, turnId) => this.#subagentOutcome(threadId, turnId),
       recordOnParent: (parentThreadId, event) => {
         if (this.#store.thread(parentThreadId)) this.#record(parentThreadId, event)
       },
-      interruptParent: (parentThreadId) => this.interrupt(parentThreadId),
+      interruptParent: (parentThreadId) =>
+        this.interrupt(parentThreadId, 'a sub-agent (its parent chat)'),
     })
     const onComputerUseChanged = handlers.onComputerUseChanged ?? (() => {})
     this.#computerUse = new ComputerUseBroker(
@@ -952,7 +956,7 @@ export class Orchestrator {
         record: (threadId, event) => {
           if (this.#store.thread(threadId)) this.#record(threadId, event)
         },
-        interrupt: (threadId) => this.interrupt(threadId),
+        interrupt: (threadId) => this.interrupt(threadId, 'computer use'),
         enabled: () => this.#store.computerUseEnabled(),
         setEnabled: (enabled) => this.#store.setComputerUseEnabled(enabled),
         changed: (status) => onComputerUseChanged(status),
@@ -4078,7 +4082,7 @@ export class Orchestrator {
     // A prompt that was already on its way when the Stop came is not that.
     const sentBeforeAStop =
       tracked?.threadId === threadId && tracked.stopRequests !== tracked.stops.revision
-    if (!sentBeforeAStop) this.#releaseHeldQueue(threadId)
+    if (!sentBeforeAStop) this.#releaseHeldQueue(threadId, 'a new prompt')
     if (this.#changingProvider.has(threadId)) {
       throw new Error('This chat is moving to another provider. Send again once it has moved.')
     }
@@ -4221,11 +4225,29 @@ export class Orchestrator {
     )
   }
 
+  /** One line about a chat's queue in the server's log (ids and counts, never prompt text), so
+      a prompt that stays queued can be explained afterwards. */
+  #logQueue(threadId: string, what: string): void {
+    this.#onLog(`queue of ${threadId}: ${what}`)
+  }
+
+  /** A Stop holds what waits in the chat's queue until the user sends again. */
+  #holdQueue(threadId: string, by: StopCause): void {
+    if (!this.#hasQueuedTurns(threadId) || this.#heldQueues.has(threadId)) return
+    this.#heldQueues.add(threadId)
+    const count = this.#queueEntries(threadId).length
+    this.#logQueue(threadId, `held ${count} prompt(s) on a Stop by ${by}`)
+  }
+
   /** Ends a Stop's hold on the queue, and tells clients what that does to its actions. */
-  #releaseHeldQueue(threadId: string): void {
+  #releaseHeldQueue(threadId: string, by: string): void {
     if (!this.#heldQueues.has(threadId)) return
     const couldSteer = this.#canSteerQueue(threadId)
     this.#heldQueues.delete(threadId)
+    this.#logQueue(
+      threadId,
+      `released ${this.#queueEntries(threadId).length} held prompt(s) by ${by}`,
+    )
     this.#notifySteerChange(threadId, couldSteer)
   }
 
@@ -4965,7 +4987,7 @@ export class Orchestrator {
     this.#inboxProjections.delete(threadId)
     this.#staleInboxProjectionThreads.delete(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)
-    this.#releaseHeldQueue(threadId)
+    this.#releaseHeldQueue(threadId, 'the chat being deleted')
   }
 
   #forgetDeletedTurnPaths(threadId: string): void {
@@ -5289,7 +5311,7 @@ export class Orchestrator {
     if (!this.#queueEntries(threadId).some((item) => item.id === queuedTurnId))
       throw new Error('queued prompt not found')
     if (this.#drainingQueues.has(threadId)) throw new Error('a queued prompt is already being sent')
-    this.#releaseHeldQueue(threadId)
+    this.#releaseHeldQueue(threadId, `the user sending held prompt ${queuedTurnId}`)
     // The agent is still ending the stopped turn: the picked prompt goes first once it has.
     const settling = this.#settlingStops.get(threadId)
     if (settling) {
@@ -5305,18 +5327,29 @@ export class Orchestrator {
    */
   async #drainQueueOnce(threadId: string, queuedTurnId?: string): Promise<void> {
     const entry = this.#threads.get(threadId)
-    if (
-      !entry ||
-      // A panic stop empties every queue; a drain that was already in flight
-      // must not start the turn it grabbed before the panic landed.
-      this.#panicStopping ||
-      this.#drainingQueues.has(threadId) ||
-      this.isTurnRunning(threadId) ||
-      // A Stop holds what was queued before it until the user sends again.
-      this.#heldQueues.has(threadId) ||
-      // The agent is still ending a stopped turn; the queue drains once it has.
-      this.#settlingStops.has(threadId)
-    ) {
+    const skipped = !entry
+      ? 'no agent runtime attached'
+      : // A panic stop empties every queue; a drain that was already in flight
+        // must not start the turn it grabbed before the panic landed.
+        this.#panicStopping
+        ? 'Stop all under way'
+        : this.#drainingQueues.has(threadId)
+          ? 'another queued prompt is being sent'
+          : this.isTurnRunning(threadId)
+            ? 'a turn runs'
+            : // A Stop holds what was queued before it until the user sends again.
+              this.#heldQueues.has(threadId)
+              ? 'held by a Stop'
+              : // The agent is still ending a stopped turn; the queue drains once it has.
+                this.#settlingStops.has(threadId)
+                ? 'the agent still ends a stopped turn'
+                : undefined
+    if (!entry || skipped) {
+      if (skipped && this.#hasQueuedTurns(threadId))
+        this.#logQueue(
+          threadId,
+          `not sending its next of ${this.#queueEntries(threadId).length} prompt(s): ${skipped}`,
+        )
       return
     }
     const queue = this.#queueEntries(threadId)
@@ -5331,7 +5364,10 @@ export class Orchestrator {
     }
 
     const claimed = this.#store.claimQueuedTurn(threadId, next.id, 'normal')
-    if (!claimed) return
+    if (!claimed) {
+      this.#logQueue(threadId, `not sending prompt ${next.id}: the store no longer has it queued`)
+      return
+    }
     queue.splice(index, 1)
     this.#retainQueueEntries(threadId, queue)
 
@@ -6027,7 +6063,7 @@ export class Orchestrator {
     session.respondToUserInput(requestId, answers)
   }
 
-  async interrupt(threadId: string): Promise<void> {
+  async interrupt(threadId: string, by: StopCause = 'client'): Promise<void> {
     // Every Stop of the chat ends its computer use, "Always" included.
     this.#computerUse.stopped(threadId)
     // A chat's sub-agents stop with it, a background one included. A chat
@@ -6048,7 +6084,7 @@ export class Orchestrator {
           this.#runtimeGenerations.invalidate(threadId)
           this.#resumeStops.invalidate(threadId)
           // Nothing goes out on its own after a Stop, queued prompts a resume was for included.
-          if (this.#hasQueuedTurns(threadId)) this.#heldQueues.add(threadId)
+          this.#holdQueue(threadId, by)
           if (this.#sendsHeldQueue(threadId)) this.#notifySteerChange(threadId, false)
           // The prompt is cancelled now; the resume it waits on may take seconds to end.
           this.#deleteSidebarStatus(this.#resumingForPrompt, threadId)
@@ -6069,11 +6105,11 @@ export class Orchestrator {
       // and the Stop overtook the prompt on its way in. Wait for those prompts to
       // start or queue first. The queue is held meanwhile: a turn that ends in
       // the wait must not start a queued prompt that the Stop then catches.
-      if (this.#hasQueuedTurns(threadId)) this.#heldQueues.add(threadId)
+      this.#holdQueue(threadId, by)
       await Promise.allSettled(incoming)
       // Nothing goes out on its own after a Stop: what waits in the queue now
       // waits for the user, not for the stopped turn to end.
-      if (this.#hasQueuedTurns(threadId)) this.#heldQueues.add(threadId)
+      this.#holdQueue(threadId, by)
       // The checkpoint runs before the provider starts. An interrupt sent in
       // that window used to hit an idle adapter and disappear, after which the
       // turn started anyway. Wait until the adapter has accepted or rejected
