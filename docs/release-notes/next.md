@@ -4,11 +4,12 @@ Draft for Leon. Written 2026-12-10 from `dev` at `1036fae8d`, brought up to date
 (`05ef2bb2f`, `7dde4e57a`, `49cf5ba88`) and on 2026-12-14 for version 0.6.0 from `dev` at
 `24e34cc0a`, then checked line by line against `dev` at `7fdef8d92` (the 42 pull requests of
 the night to December 14 included) and brought to `dev` at `68c9adceb` with QA round 10's
-findings. Every word users see is Leon's to change. The release is cut from `dev` with the
-new interface (`apps/ui`); the latest public release before it is v0.5.1. Until 0.5.1 the
-notes were written straight into the GitHub release body (`gh release view v0.5.1`); this file
-keeps their form (New, Fixes, Update, Downloads, Verification), so everything above the line
-"For Leon" can be pasted into the release body of v0.6.0.
+findings, then to `dev` at `9c49d68c4` (the second fix round, #2959 to #2968). Every word
+users see is Leon's to change. The release is cut from `dev` with the new interface
+(`apps/ui`); the latest public release before it is v0.5.1. Until 0.5.1 the notes were written
+straight into the GitHub release body (`gh release view v0.5.1`); this file keeps their form
+(New, Fixes, Update, Downloads, Verification), so everything above the line "For Leon" can be
+pasted into the release body of v0.6.0.
 
 - The version is 0.6.0 (PR `chore(release): 0.6.0`, chosen by the coordinator).
 - The product is called Syntax since #2836. The text says "TasteCode" only where it names the
@@ -55,7 +56,8 @@ keeps their form (New, Fixes, Update, Downloads, Verification), so everything ab
   out. An agent that has sent nothing for a minute is marked as quiet.
 - **Projects, Git and pull requests.** Switch a folder's branch from the chat box, start a chat
   in a private checkout, and commit, push and open a pull request from Changes. Changes says
-  when Git isn't installed, and offers Start a repository here in a folder without one. A
+  when Git isn't installed, and offers Start a repository here in a folder without one. A new
+  project made on a computer without Git says it was made without a repository. A
   commit Git refuses for want of your name and e-mail shows the two commands that set them. Pull
   requests can be merged and reviewed from Syntax. Changes shows a pull request's checks and
   review, and Fix CI hands a failed check to the chat's agent. Comment on lines in Changes and
@@ -65,8 +67,9 @@ keeps their form (New, Fixes, Update, Downloads, Verification), so everything ab
   in, sign out, reconnect, turn off and remove per server. Adding a server for every project at
   once, New skill and Move to Trash are not there yet. A usage page by agent, model and account
   over a period you choose. Feedback from the app. About can keep a diagnostics log on this
-  computer and open its folder. An animated background behind New chat is on from the start
-  (the Quiet look); change it or turn it off in Settings › Appearance.
+  computer and open its folder, and opens the folder of the open-source licences. An animated
+  background behind New chat is on from the start (the Quiet look); change it or turn it off in
+  Settings › Appearance.
 - **Skills that come with Syntax.** tasteskill is now 2.5.4 (design-taste-frontend, for
   websites) and cinetic 2.0.0 (needs Node 22 and ffmpeg, not Python). earshot, sound effects
   made in code, is new.
@@ -99,6 +102,8 @@ keeps their form (New, Fixes, Update, Downloads, Verification), so everything ab
 - When another program holds the port Syntax's server needs, the window says so, with Retry,
   instead of trying to connect for ever. A message typed meanwhile stays in the chat box.
 - Codex says why it refused to start instead of only an exit code.
+- When Claude Code or Codex can't start, the chat says which agent, its exit code and the last
+  line the program wrote, if it wrote one, and points to Settings › Agents.
 - When Claude's service refuses a Claude Code request (for example a rate limit or an
   overload), the chat shows it once, as an error in a sentence, instead of as Claude's answer.
 - Grok keeps its full model list when a check runs while Grok is signed out.
@@ -136,11 +141,6 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
 ## Known problems
 
 - Rarely, a message typed right after a Stop stays waiting until you press Send now on it.
-- In a narrow window with the right panel open, the folder and "Local" labels under the chat
-  box can overlap.
-- `$` in a chat of a custom agent doesn't list the skills that come with Syntax.
-- Two accounts on the same plan with no name and no e-mail look alike. Rename one of them in
-  Settings › Agents to tell them apart.
 - Clearing the Browser's address and pressing Enter leaves the field empty.
 - Rarely, a program an agent started keeps running after Syntax quits.
 - Turning computer use on reaches chats started after that, not a chat whose agent is already
@@ -241,6 +241,17 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   line (#2953), the no-agent and not-in-build notes (#2949, #2950, in #2954). Focus returning
   to the chat box (#2947) got no line. The commit without a Git identity (qa10c BUG 7) is
   fixed by #2957 (`apps/ui/src/engine/git/write.ts:33-40`) and has its line under Projects.
+- Second fix round (dev `9c49d68c4`, #2959 to #2968): three known problems removed as fixed,
+  each checked in the code: the foot labels at 905 px (#2967: the model name gives way with an
+  ellipsis, `apps/ui/src/styles/desktop.css`), `$` in a custom agent's chat (#2963: the skills
+  that come with the app, `apps/ui/src/engine/resources/service.ts`), two unnamed accounts on
+  one plan (#2959: "Max", "Max 2", `nameOf` in `apps/ui/src/agents.ts`). Added: the start
+  failure of Claude Code or Codex (#2962, `apps/server/src/agent-start.ts:59-68`; only those
+  two adapters mark it), a new project without Git (#2965,
+  `apps/desktop/src/host/projects.ts:69`), the licences folder in About (#2960). No line for
+  #2964 (File › Switch Project opens the project picker; the window menu shows on macOS only)
+  or #2961 (Edit on a waiting message with a picture; the general sentence covers it). None
+  of these was seen running by the notes' author.
 
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
