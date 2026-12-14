@@ -4231,6 +4231,20 @@ export class Orchestrator {
     return session?.capabilities.steer === true && session.steer !== undefined
   }
 
+  /**
+   * Whether the chat's waiting prompts go only when the user sends again: a Stop held them, or
+   * the server started since (store.ts puts prompts it was sending back in the queue, and
+   * nothing attaches the chat's agent for them until the user sends).
+   */
+  #queueWaitsForUser(threadId: string): boolean {
+    if (this.#heldQueues.has(threadId)) return true
+    return (
+      this.#hasQueuedTurns(threadId) &&
+      !this.#threads.has(threadId) &&
+      !this.#resumingThreads.has(threadId)
+    )
+  }
+
   #sendsHeldQueue(threadId: string): boolean {
     return (
       this.#heldQueues.has(threadId) &&
@@ -4304,10 +4318,11 @@ export class Orchestrator {
     origin: ApprovalClient = 'unknown',
   ): Promise<void> {
     if (origin !== 'desktop') this.#computerUse.withdraw(threadId)
-    // A Stop held the queue; the prompt the user picks goes now, as a turn of its own. The
-    // Stop may have ended an agent that would not stop, so its chat resumes first.
+    // A Stop held the queue, or a restart left it waiting: the prompt the user picks goes now,
+    // as a turn of its own. The Stop may have ended an agent that would not stop, and after a
+    // restart no agent is attached, so its chat resumes first.
     if (
-      this.#heldQueues.has(threadId) &&
+      this.#queueWaitsForUser(threadId) &&
       !this.#activeTurns.has(threadId) &&
       !this.isTurnRunning(threadId)
     ) {

@@ -293,12 +293,14 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-14 dev 49aed8af2 (in the night to December 14, 65 pull requests merged up to the
-          last build, version 0.6.0 and the release notes among them, then this dashboard follow-up;
-          QA round 10 on the release-edition build: no blocker, its one major and ten of its twelve
-          minor bugs fixed since), on dev since 3317d2ad6 the luneri-ui landing (PR #2712, base
-          26f261e61) · launch Tuesday 2026-12-15 or Wednesday 2026-12-16 · parallel runs #2806,
-          #2808, #2809 after the launch · nightly 8a60342f · main dd8f4264</span
+          >2026-12-14 dev cc868056e, the code of the final build (49aed8af2) plus docs (in the night
+          to December 14, 65 pull requests merged up to the last build, version 0.6.0 and the
+          release notes among them, then this dashboard follow-up; QA round 10 on the
+          release-edition build: no blocker, its one major and ten of its twelve minor bugs fixed
+          since; QA round 11 on the final build: no blocker, no major), on dev since 3317d2ad6 the
+          luneri-ui landing (PR #2712, base 26f261e61) · launch Tuesday 2026-12-15 or Wednesday
+          2026-12-16 · parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f · main
+          dd8f4264</span
         >
       </div>
     </div>
@@ -774,13 +776,70 @@
           with exit 0, no console or main-process error.
         </p>
         <p class="sub">
+          QA round 11 (the final build, 11:29 to 13:31): two fresh testers used copies of the
+          release-edition build of dev 49aed8af2 off screen, with stand-in agents (reports kept
+          outside the repository). Scores out of 10, round 10's in brackets: chat list and start 9
+          (9), chat and chat box 8 (8), approvals, plan and helpers 8 (8), right panel 9 (9),
+          Browser 8 (8), computer use 9 (9), Settings 9 (7), the name 9 (9), speed 9 (9), release
+          edition 9 (8), first run 8 (7), New chat 9 (9), update from 0.5.1 8 (8), window menu 9
+          (8), shortcuts 9 (8), the audit's to-check list 9 (6; the edge cases of one tester), a
+          long day 9 (8); new in round 11: the rows changed since round 10, 8. Findings: no blocker,
+          no major, three minor. First, the waiting card's note: a message sent right after a Stop
+          seemed to stay waiting (1 of 2). A separate check of 12 runs on a copy of the build found
+          the message is always sent, 2.5 to 5 s after Enter; what is wrong is the card's note,
+          which says for 0.5 to 1.2 s between two waiting messages that they wait until you send
+          again, because the window cannot tell a held queue from one being sent. Cause found; two
+          drafts wait for Leon (see below). Second, a waiting message with a picture can have no
+          Edit when the chat's agent takes no pictures: a designed limit (Edit needs the picture's
+          saved path), listed as a known problem. Third, Enter on an emptied Browser address leaves
+          the field empty until you leave it; Escape or a click elsewhere puts the address back:
+          kept as built. Round 10's fixes seen working: the port sentence with Retry and one server
+          start, the focus after New chat, the first-run sheet and Settings, the sentence for an
+          agent that cannot start (also with the program's own line), the signed-out note with room
+          above the last line (5.3:1), the chat column at eight widths from 900 to 1500 px,
+          <code>$</code> listing the four bundled skills, a new project without Git, a commit
+          without a git identity, Appearance from 900 to 1600 px, "Max" and "Max 2" over a restart,
+          File › Switch Project opening the project picker. Not checked: "No agent is set up yet"
+          and a first run with nothing installed (both need an empty PATH, not allowed in the test
+          copies), the focus after a chat's own New chat, the turn-end notification (the needs-you
+          one works), "Always this session" skipping later asks, an Ask-first chat moved to an agent
+          that cannot ask, account names in a limit note, Help's link entries, Full Screen, Window
+          Zoom and Minimize, Cut, Copy and Paste, and the Browser rows not rerun (sign-in, extension
+          and permission over a restart, find, zoom, download, pop-ups, Clear browsing data). Speed,
+          under other programs' load: a usable list after 2.42, 1.53 and 1.06 s (round 10: 3.17,
+          1.77, 1.71 s), 469 to 480 MB, idle 0.1 to 0.3 % of a core, scroll median 15.3 ms, quits in
+          171 to 532 ms with exit 0. On a chat page the background costs nothing measurable:
+          alternating samples read 1.4, 1.4 and 2.0 % of a core with it on and 1.6 and 3.6 % with it
+          off; the field exists only on New chat. Follow-up on chats archived in 0.5.1: they show in
+          0.6.0 in the "Archived" group with its count at the end of the chat list, also after a
+          restart; a chat archived and pinned shows under "Pinned", as in 0.5.1; a chat the server
+          settled by itself stays in its project. Unarchive on such a chat was not checked.
+        </p>
+        <p class="sub">
+          Test safety in round 11: the app opens links from its host utility process, not from the
+          main process, so the test drivers' main-process recorder did not catch them. A stub
+          <code>rundll32</code> first on the copy's PATH did (it logged What's new at 12:29) and is
+          now required before any link is clicked. No browser window opened in round 11.
+        </p>
+        <p class="sub">
+          Hosted CI on the final dev cc868056e (run 49264651129): attempt 1 failed on Windows with
+          one test timeout (<code>apps/server/src/store-search-tools.test.ts</code>, 25.2 s against
+          the 20 s limit; 1.4 to 1.6 s in the two green Windows runs before it); attempt 2 passed on
+          Windows and macOS.
+        </p>
+        <p class="sub">
           Open after the night: the drafts #2909 (the program file named Syntax.exe), #2939 (the
           background's band behind a chat, not for the launch), #2925 (the dormant design-agent
-          copy), #2916 (the README for launch day) and #2881; the release itself (promote dev to
-          nightly to main, build from main, Leon publishes); a real-use pass on a real machine and
-          on a Mac. Nothing was installed, released or published. Not verified on this dev: a real
-          turn with a real agent, a real install and a real update from 0.5.1, macOS beyond the
-          hosted unit tests, notifications, packaged Linux builds.
+          copy), #2916 (the README for launch day) and #2881; the two drafts for the waiting card's
+          note, <a href="https://github.com/Leonxlnx/tastecode/pull/2973">#2973</a> (contracts: an
+          optional flag saying a chat's waiting messages are held) and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2975">#2975</a> on top of it (the
+          server sets the flag, the card's note reads it), both waiting for Leon because #2973
+          changes contracts; the release itself (promote dev to nightly to main, build from main,
+          Leon publishes); a real-use pass on a real machine and on a Mac. Nothing was installed,
+          released or published. Not verified on this dev: a real turn with a real agent, a real
+          install and a real update from 0.5.1, macOS beyond the hosted unit tests, notifications,
+          packaged Linux builds.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -1670,9 +1729,20 @@
           <div class="lane l-todo">
             <header>
               Open after the night to December 14
-              <span class="count">5</span>
+              <span class="count">6</span>
             </header>
             <ul>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The waiting card's note, two drafts
+                  <span class="d"
+                    >#2973 (contracts: an optional flag saying a chat's waiting messages are held)
+                    and #2975 on top of it (the server sets the flag, the card's note reads it);
+                    both wait for Leon (contracts)</span
+                  >
+                </span>
+              </li>
               <li>
                 <i class="tick"></i>
                 <span
@@ -1709,8 +1779,9 @@
                   >QA round 10 minor findings, no fix
                   <span class="d"
                     >two of twelve: a message typed right after a Stop can stay waiting (1 of 3; not
-                    reproduced by the fixer; log lines #2955); Enter on an emptied Browser address.
-                    The other ten are fixed (#2947, #2954, #2956, #2957, #2959, #2961, #2962, #2963,
+                    reproduced by the fixer; log lines #2955; round 11 found it is always sent and
+                    the card's note is what is wrong); Enter on an emptied Browser address. The
+                    other ten are fixed (#2947, #2954, #2956, #2957, #2959, #2961, #2962, #2963,
                     #2964, #2967 with #2970)</span
                   >
                 </span>
@@ -1843,9 +1914,9 @@
                   >After the night to December 14
                   <span class="d"
                     >the release (publishing is the point of no return); the drafts #2909, #2939,
-                    #2925, #2916, #2881; looks the coordinator decided under his go (the line above
-                    the chat box, the background on by default, the update card); QA round 10's
-                    unfixed minor findings</span
+                    #2925, #2916, #2881; #2973 and #2975 on top of it (contracts); looks the
+                    coordinator decided under his go (the line above the chat box, the background on
+                    by default, the update card); QA round 10's unfixed minor findings</span
                   >
                 </span>
               </li>
