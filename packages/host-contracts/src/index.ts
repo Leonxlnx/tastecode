@@ -2,7 +2,7 @@
  * Messages between the window and the host process. They cross a MessagePort as structured
  * clones, and both ends are ours, so there is no runtime schema check on this hot path.
  */
-import type { AgentExtras, AgentsStateExtras } from './agents-extra'
+import type { AgentAccountExtras, AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
 import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
 import type { ChatCan, ChatSendExtras, ChatSetupExtras, ChatTextExtras } from './chat-extra'
@@ -335,7 +335,7 @@ export type AgentAccount = {
   until?: number
   signingIn?: 'starting' | 'browser'
   problem?: string
-}
+} & AgentAccountExtras
 
 export type Agent = {
   id: AgentId
