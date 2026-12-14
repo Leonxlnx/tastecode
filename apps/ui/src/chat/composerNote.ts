@@ -1,5 +1,5 @@
 /** The one note the chat box shows above its card, if any. */
-export type ComposerNote = 'cant-run' | 'example' | 'switch-failed' | 'cant-ask' | null
+export type ComposerNote = 'cant-run' | 'no-agent' | 'example' | 'switch-failed' | 'cant-ask' | null
 
 /**
  * Which note wins when more than one applies: the box has room for one. Git's reason for a
@@ -11,6 +11,8 @@ export type ComposerNote = 'cant-run' | 'example' | 'switch-failed' | 'cant-ask'
  * - `example`: the project is an example, with nothing on disk.
  * - `switchFailed`: git refused the branch this new chat's folder was asked to switch to.
  * - `cantAsk`: Ask first is chosen but the model's agent can't run it (`askLost`).
+ * - `noAgent`: the full roster is in and no agent can take a chat (`canRun`). Said only when
+ *   no agent is named for the model: a named one says what keeps it from running.
  */
 export function composerNote(at: {
   agent: boolean
@@ -18,9 +20,10 @@ export function composerNote(at: {
   example: boolean
   switchFailed: boolean
   cantAsk?: boolean
+  noAgent?: boolean
 }): ComposerNote {
   if (at.switchFailed) return 'switch-failed'
-  if (!at.agent) return at.runner ? 'cant-run' : null
+  if (!at.agent) return at.runner ? 'cant-run' : at.noAgent ? 'no-agent' : null
   if (at.example) return 'example'
   return at.cantAsk ? 'cant-ask' : null
 }

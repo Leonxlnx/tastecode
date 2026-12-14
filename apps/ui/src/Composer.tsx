@@ -123,7 +123,7 @@ import {
   startModel,
   versionOf,
 } from './models'
-import { cantAsk, cantRun } from './engine/agents/words'
+import { cantAsk, cantRun, NO_AGENT } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
@@ -328,6 +328,8 @@ export function Composer({
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
     // The agent can't ask first: say so rather than only showing another chip.
     cantAsk: !!runner && askLost(permission, mode.id, plan),
+    // No agent can take a chat at all: say so rather than leave Enter doing nothing.
+    noAgent: roster.known && roster.complete && !agents.some(canRun),
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
@@ -800,6 +802,8 @@ export function Composer({
             Open folder…
           </button>
         </p>
+      ) : note === 'no-agent' ? (
+        <p className="yl-chat__note">{NO_AGENT}</p>
       ) : note === 'cant-ask' && runner ? (
         <p className="yl-chat__note">{cantAsk(runner.name)}</p>
       ) : note === 'switch-failed' && switchError ? (
