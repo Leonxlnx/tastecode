@@ -665,7 +665,7 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
 ### `apps/ui/src`: the box says when no agent is set up (2026-12-14)
 
 - `Composer.tsx` (QA round 10, bug 2): `composerNote(...)` gets `noAgent` (the full roster is
-  in and no agent passes `canRun`), and the note line has one more branch that says `NO_AGENT`
+  in and no agent that can run lists a model, `usable`), and the note line has one more branch that says `NO_AGENT`
   (`engine/agents/words.ts`, ours). Why: with no agent installed, Enter on New chat did nothing
   and said nothing.
 

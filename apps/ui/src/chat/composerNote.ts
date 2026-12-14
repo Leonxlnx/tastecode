@@ -11,7 +11,8 @@ export type ComposerNote = 'cant-run' | 'no-agent' | 'example' | 'switch-failed'
  * - `example`: the project is an example, with nothing on disk.
  * - `switchFailed`: git refused the branch this new chat's folder was asked to switch to.
  * - `cantAsk`: Ask first is chosen but the model's agent can't run it (`askLost`).
- * - `noAgent`: the full roster is in and no agent can take a chat (`canRun`). Said only when
+ * - `noAgent`: the full roster is in and no agent can take a chat (none that can run lists a
+ *   model: `usable`). Said only when
  *   no agent is named for the model: a named one says what keeps it from running.
  */
 export function composerNote(at: {
