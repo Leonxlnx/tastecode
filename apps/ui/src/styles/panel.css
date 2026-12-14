@@ -1692,6 +1692,52 @@
   user-select: none;
 }
 
+/* The field and, at rest, the page's address drawn over it: cut in its path, never in its host. */
+.yl-address__box {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.yl-address__field[data-rest] {
+  color: transparent;
+}
+
+.yl-address__rest {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  color: var(--nd-text);
+  font: 400 13px / 1 var(--font-ui);
+  white-space: pre;
+  pointer-events: none;
+}
+
+.yl-address__host,
+.yl-address__path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Whole while it fits; else its start goes, so the site's own name at its end stays. */
+.yl-address__host {
+  flex: none;
+  max-width: 100%;
+  direction: rtl;
+}
+
+.yl-address__host bdi {
+  direction: ltr;
+}
+
+.yl-address__path {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 .yl-address__field::placeholder {
   color: var(--nd-text-3);
 }

@@ -577,6 +577,12 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
 
 ### `apps/ui/src`: the Browser's address field (2026-12-14)
 
+- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__box`, `.yl-address__rest`, S05-06): at
+  rest, the page's own address is drawn over the (then transparent) field as its host and its
+  path; the path is cut at its end, the host never (when even the host doesn't fit, its start goes
+  and its end stays). Focused, the field shows the whole address as before. Why: the input cut a
+  long host at its end, so "accounts.google.com.example…" could hide the real site; pop-up titles
+  already keep the end of the host (apps/desktop browser-popups.ts).
 - `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__session`, S05-03): while the page on
   screen runs in the agent's session, the address field starts with the word Agent in
   `--nd-text-2`, outside the input (not editable or selectable with the address), with a tooltip

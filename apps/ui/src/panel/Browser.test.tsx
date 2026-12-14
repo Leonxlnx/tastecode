@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askPanel, usePanelAsks } from '../features/links/open'
 import { SESSION_PARTITION } from './AgentBrowser'
-import { BrowserPane } from './Browser'
+import { addressParts, BrowserPane } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
 vi.mock('../host', () => ({
@@ -410,7 +410,7 @@ describe('the address field says whose session the page runs in', () => {
     await act(async () => field().blur())
     await navigate(agents, 'https://shop.test/checkout')
     expect(said()).toEqual(AGENT)
-    expect(word()!.nextElementSibling).toBe(field())
+    expect(word()!.nextElementSibling!.contains(field())).toBe(true)
   })
 
   it('keeps saying Agent when Enter loads the agent’s address again in its session', async () => {
@@ -497,5 +497,74 @@ describe('the address field says whose session the page runs in', () => {
     expect(said()).toEqual(USER)
     await agentOpens('https://shop.test/again')
     expect(said()).toEqual(AGENT)
+  })
+})
+
+describe('a long address in the field at rest', () => {
+  const LONG_HOST =
+    'https://accounts.google.com.sign-in.example-of-a-long-host.net/login?next=/home'
+  const drawn = () => {
+    const over = host.querySelector('.yl-address__rest')
+    if (!over) return null
+    return {
+      host: over.querySelector('.yl-address__host')!.textContent,
+      path: over.querySelector('.yl-address__path')!.textContent,
+    }
+  }
+
+  it.each([
+    ['https://shop.test/', { host: 'shop.test', rest: '' }],
+    ['https://shop.test/cart/', { host: 'shop.test', rest: '/cart' }],
+    ['http://127.0.0.1:4703/a?b=c#d', { host: '127.0.0.1:4703', rest: '/a?b=c#d' }],
+    ['http://[::1]:5173/x', { host: '[::1]:5173', rest: '/x' }],
+    ['https://shop.test?q=1', { host: 'shop.test', rest: '?q=1' }],
+    ['about:blank', null],
+    ['file:///C:/site/index.html', null],
+  ])('splits %s into a host that stays whole and a rest that may be cut', (url, parts) => {
+    expect(addressParts(url)).toEqual(parts)
+  })
+
+  it('is drawn as its host and its path, the field holding the same words', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage(LONG_HOST)
+    expect(drawn()).toEqual({
+      host: 'accounts.google.com.sign-in.example-of-a-long-host.net',
+      path: '/login?next=/home',
+    })
+    expect(field().value).toBe(LONG_HOST.replace('https://', ''))
+    expect(field().hasAttribute('data-rest')).toBe(true)
+  })
+
+  it('shows the whole address in the field itself while it has focus', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage(LONG_HOST)
+    await act(async () => field().focus())
+    expect(drawn()).toBeNull()
+    expect(field().hasAttribute('data-rest')).toBe(false)
+    expect(field().value).toBe(LONG_HOST)
+    await act(async () => field().blur())
+    expect(drawn()).not.toBeNull()
+  })
+
+  it('follows the page to its next address', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('https://shop.test/cart')
+    await act(async () => {
+      page.dispatchEvent(
+        Object.assign(new Event('did-navigate'), {
+          url: 'https://checkout.shop.test/pay/step-2',
+          isMainFrame: true,
+        }),
+      )
+    })
+    expect(drawn()).toEqual({ host: 'checkout.shop.test', path: '/pay/step-2' })
+  })
+
+  it('draws nothing over the field on the start page or for an address that is not a web page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    expect(drawn()).toBeNull()
+    await openPage('about:blank')
+    expect(drawn()).toBeNull()
+    expect(field().value).toBe('about:blank')
   })
 })
