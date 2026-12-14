@@ -167,12 +167,21 @@ const PROCESS_EXIT = /^Codex exited \(code /
 /** How much of what Codex wrote to stderr before answering initialize is kept for that. */
 const STARTUP_STDERR_CHARS = 8192
 
-/** A start that ended with the process gone says why Codex refused, keeping the exit as the cause. */
+/** The exit alone, with nothing after the code. */
+const BARE_PROCESS_EXIT = /^Codex exited \(code (-?\d+)\)$/
+
+/**
+ * A start that ended with the process gone says why Codex refused, keeping the exit as the
+ * cause. Without a reason it carries the exit code as `startExitCode`, from which the server
+ * says the chat's agent couldn't start and where to check it.
+ */
 function startError<Cause>(error: Cause, stderr: string): Cause | Error {
   if (!(error instanceof Error) || !PROCESS_EXIT.test(error.message)) return error
   let reason: string | undefined
   for (const line of stderr.split(/\r?\n/)) reason = START_REFUSAL.exec(line.trim())?.[1] ?? reason
-  return reason ? new Error(`${error.message}: ${reason}`, { cause: error }) : error
+  if (reason) return new Error(`${error.message}: ${reason}`, { cause: error })
+  const code = BARE_PROCESS_EXIT.exec(error.message)?.[1]
+  return code === undefined ? error : Object.assign(error, { startExitCode: Number(code) })
 }
 
 /**

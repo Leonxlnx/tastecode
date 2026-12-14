@@ -1226,7 +1226,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         return operation()
       })
       .catch((error: unknown) => {
-        throw new Error(redactor.redact(error instanceof Error ? error.message : String(error)))
+        throw claudeStartError(
+          redactor.redact(error instanceof Error ? error.message : String(error)),
+          error,
+        )
       })
     // A rejected transition must not prevent a retry or a later control call.
     this.#configuration = result.then(
@@ -1655,7 +1658,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           error instanceof Error ? error.message : String(error),
         )
         await this.dispose()
-        throw new Error(message)
+        throw claudeStartError(message, error)
       })
     this.#starting = starting
     try {
@@ -1753,7 +1756,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       )
     } catch (error) {
       abort.abort()
-      throw new Error(redactor.redact(error instanceof Error ? error.message : String(error)))
+      throw claudeStartError(
+        redactor.redact(error instanceof Error ? error.message : String(error)),
+        error,
+        true,
+      )
     } finally {
       try {
         await bootstrapReady?.then(
@@ -1880,7 +1887,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.emit('disconnected')
       }
       await this.dispose()
-      throw new Error(message)
+      throw claudeStartError(message, error)
     }
   }
 
@@ -2879,6 +2886,29 @@ const CLAUDE_STARTUP_TIMEOUT_MS = 60_000
 const CLAUDE_STOP_TIMEOUT_MS = 15_000
 
 type ClaudeStartupPhase = 'start' | 'mcp'
+
+/**
+ * The SDK's and the CLI runtime's words for a process that ended with an exit code. The SDK
+ * adds the tail of what the process wrote to stderr (". stderr: …"), which the log already
+ * holds line by line.
+ */
+const CLAUDE_PROCESS_EXIT = /^Claude Code process exited with code (-?\d+)(?:\. stderr: [\s\S]*)?$/
+
+/**
+ * `message` as a new error. A start whose process ended before it answered, and said no more
+ * than its exit code, carries that code as `startExitCode`: the server names the chat's agent
+ * and where to check it. Passed through every later rethrow, which keeps only the message.
+ */
+function claudeStartError(message: string, cause: unknown, starting = false): Error {
+  const error = new Error(message)
+  const exit = starting ? CLAUDE_PROCESS_EXIT.exec(message)?.[1] : undefined
+  const carried =
+    typeof cause === 'object' && cause !== null && 'startExitCode' in cause
+      ? cause.startExitCode
+      : undefined
+  const code = exit !== undefined ? Number(exit) : carried
+  return typeof code === 'number' ? Object.assign(error, { startExitCode: code }) : error
+}
 
 function claudeStartupTimeoutMessage(phase: ClaudeStartupPhase, timeoutMs: number): string {
   const budget = describeDuration(timeoutMs)

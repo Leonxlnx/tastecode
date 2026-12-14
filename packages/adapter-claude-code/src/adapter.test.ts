@@ -1196,6 +1196,37 @@ describe('Claude Agent SDK session', () => {
     },
   )
 
+  it('marks the exit code of a process that ended before it started, and nothing else', async () => {
+    const fake = harness()
+    let failure = 'Claude Code process exited with code 1'
+    const adapter = new ClaudeCodeAdapter({
+      createQuery: (input) => {
+        const query = fake.createQuery(input) as FakeQuery
+        vi.spyOn(query, 'initializationResult').mockRejectedValue(new Error(failure))
+        return query
+      },
+    })
+    try {
+      const exit = await adapter.startThread('/repo').catch((error: unknown) => error)
+      // The words stay the process's own; the server names the chat's agent from the code.
+      expect(exit).toBeInstanceOf(Error)
+      expect((exit as Error).message).toBe('Claude Code process exited with code 1')
+      expect((exit as { startExitCode?: unknown }).startExitCode).toBe(1)
+
+      // The SDK adds the tail of stderr; the process still ended before it started.
+      failure = 'Claude Code process exited with code 2. stderr: node: bad option'
+      const tail = await adapter.startThread('/repo').catch((error: unknown) => error)
+      expect((tail as { startExitCode?: unknown }).startExitCode).toBe(2)
+
+      failure = 'Claude Code returned an error result: Invalid API key'
+      const other = await adapter.startThread('/repo').catch((error: unknown) => error)
+      expect(other).toEqual(new Error(failure))
+      expect(other).not.toHaveProperty('startExitCode')
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   it('streams assistant text through one started/delta/completed lifecycle', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
