@@ -701,6 +701,16 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   (`engine/agents/words.ts`, ours). Why: with no agent installed, Enter on New chat did nothing
   and said nothing.
 
+### `apps/ui/src`: the chat box's foot at a narrow width (2026-12-14)
+
+- `styles/desktop.css` (QA round 10, qa10a bug 2): the tray's groups and chips shrink (the
+  folder chip first, by a large weight), each chip down to its icon (`min-width: 33px`), their
+  words cut with an ellipsis and laid out as a block at rest; `.yl-chat__model` gets a
+  `max-width` that keeps it out of send's column, and the model's name gives way inside it.
+  Why: at a 900-905 px window the folder name ran into Local and the effort chip into Send.
+- `Composer.tsx` (same): the project chip's `title` is the chat's folder or the project's name
+  (was the chat's folder only); the branch and place chips get a `title` with their word.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
