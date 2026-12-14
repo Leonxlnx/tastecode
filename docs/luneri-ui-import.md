@@ -665,9 +665,18 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
 ### The server could not start (2026-12-14)
 
 - `Composer.tsx`: `useHeldSend` returns `{ hold, unsent }` and gets `failed` from
-  `features/sidebar/server-start.ts` (ours); a note `"This message wasn’t sent: … server isn’t
-running.`" above the box while `unsent`. Why: a message typed while the app's server could not
+  `features/sidebar/server-start.ts` (ours); a note "This message wasn’t sent: … server isn’t
+  running." above the box while `unsent`. Why: a message typed while the app's server could not
   start (its port taken) was held silently for good (QA round 10, qa10c bug 5).
+
+### pps/ui/src: focus after New chat opens and Settings closes (2026-12-14)
+
+- pages/NewDesign.tsx (qa10c bug 3): ocusBox skips the box while the first-run sheet is up
+  (shownChatBox, pages/focusReturn.ts, ours); the sidebar's New chat, a chat's New chat and
+  New project's Done call it too; Settings keeps what opened it and, when it closes, gives the
+  focus back to that or to the shown page's chat box (fterSettings, mayMoveFocus).
+- Welcome.tsx: onDone, called after Done (New chat puts the focus in its chat box).
+  Why: the focus fell to the page body, so the next Tab started at the sidebar's first button.
 
 ### Removed here (13)
 
