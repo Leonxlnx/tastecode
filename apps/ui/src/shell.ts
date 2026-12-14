@@ -58,6 +58,9 @@ export type ShellBridge = {
   setDiagnosticsEnabled?: (enabled: boolean) => Promise<boolean>
   /** Opens the log's folder in the system's file manager; false when it could not. */
   openDiagnostics?: () => Promise<boolean>
+  /** Opens the folder the open-source licences ship in, with their notices picked out; false
+      when they are not there (apps/desktop/src/licence-notices.ts). */
+  openLicences?: () => Promise<boolean>
 }
 
 /** The bridge, if this page runs in the desktop app. */

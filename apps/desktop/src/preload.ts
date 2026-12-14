@@ -122,6 +122,7 @@ const api = {
   setDiagnosticsEnabled: (enabled: boolean): Promise<boolean> =>
     ipcRenderer.invoke('harness:setDiagnosticsEnabled', enabled),
   openDiagnostics: (): Promise<boolean> => ipcRenderer.invoke('harness:openDiagnostics'),
+  openLicences: (): Promise<boolean> => ipcRenderer.invoke('harness:openLicences'),
   crashAgents: (): Promise<unknown> => ipcRenderer.invoke('harness:crashAgents'),
   launchCrashAgent: (agent: string, details: unknown): Promise<void> =>
     ipcRenderer.invoke('harness:launchCrashAgent', agent, details),
