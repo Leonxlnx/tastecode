@@ -63,6 +63,12 @@ export const cantAsk = (agent: string) => `${agent} can’t ask first. It runs w
     signed in) and none is named for the model. New (QA round 10, bug 2). */
 export const NO_AGENT = 'No agent is set up yet. Add one in Settings › Agents.'
 
+/** Why a chat can't run when this build doesn't offer its agent (an OpenCode chat from an
+    older profile in the release edition): the server's words for it (provider-edition.ts),
+    with the agent's proper name. New (QA round 10, bug 4). */
+export const notInBuildNote = (agent: string) =>
+  `${agent} is not part of this build. This chat stays readable.`
+
 /** The one choice of a custom harness that can't list its models: whatever it is set up to
     run. Classic client's words (model-catalog.ts, automaticModel). */
 export const PROVIDER_DEFAULT = {

@@ -662,6 +662,16 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   `cantAsk(runner.name)` (`engine/agents/words.ts`, ours). Why: a chat set to Ask first that
   moved to an agent whose declared modes leave Ask first out showed Auto-approve with no word.
 
+### `apps/ui/src`: a chat on an agent this build leaves out (2026-12-14)
+
+- `packages/host-contracts/src/agents-extra.ts`: `AgentsStateExtras.offered?: string[]`.
+- `agents.ts` (QA round 10, bug 4): the store keeps `offered` from `agents.state`.
+- `Composer.tsx`: `composerNote(...)` gets `notInBuild` (from `notInBuild` in
+  `chat/ownModel.ts`, ours, which also keeps such a chat's own agent and model in the chips),
+  and the note line has one more branch that says `notInBuildNote(name)`
+  (`engine/agents/words.ts`, ours). Why: an OpenCode chat in the release edition said "Claude
+  Code doesn't list Opus 5.5 now" under an Opus 5.5 chip.
+
 ### `apps/ui/src`: the box says when no agent is set up (2026-12-14)
 
 - `Composer.tsx` (QA round 10, bug 2): `composerNote(...)` gets `noAgent` (the full roster is
