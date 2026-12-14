@@ -4,11 +4,13 @@
  * words, held back a moment so a clean reconnect shows nothing, as the classic client does),
  * held by another app, or gone. It also says, for a few seconds, what the server just turned
  * down that no open chat shows (a chat it didn't delete or archive, a project it didn't
- * remove). It folds in and out like the agents card; nothing to press.
+ * remove). It folds in and out like the agents card. When this window's own server couldn't start
+ * (another program holds its port, or it stopped for a reason it wrote) it says why, with Retry.
  */
 import { useEffect, useState } from 'react'
 import { RunningIcon } from '../../icons'
 import { PRODUCT_NAME as PRODUCT } from '../../product'
+import { retryServer, startFailureText, useServerStartFailure } from './server-start'
 import { doneNotice, useEngineState, useNotice } from './store'
 import '../../styles/features/sidebar.css'
 
@@ -22,11 +24,20 @@ export const RECONNECTING = 'Reconnecting to the server…'
 export const OTHER_APP = `Another ${PRODUCT} is running, so this window can’t reach its own server. Quit the other one, then open this one again.`
 export const GONE = `This window’s ${PRODUCT} server has stopped. Open ${PRODUCT} again to carry on.`
 
-type Line = { key: string; text: string; tone: 'quiet' | 'high' | 'error'; running?: boolean }
+type Line = {
+  key: string
+  text: string
+  tone: 'quiet' | 'high' | 'error'
+  running?: boolean
+  /** Retry: start this window's server again. */
+  retry?: boolean
+}
 
 export function ConnectionLine() {
   const state = useEngineState()
   const notice = useNotice()
+  // Why this window's own server didn't start, said in place of "Connecting…".
+  const failed = useServerStartFailure()
   // Dialling: said only once it has gone on a moment.
   const dialling = state === 'connecting' || state === 'reconnecting'
   const [late, setLate] = useState(false)
@@ -43,20 +54,27 @@ export function ConnectionLine() {
   }, [notice])
 
   const line: Line | null =
-    state === 'gone'
-      ? { key: 'gone', text: GONE, tone: 'error' }
-      : state === 'other-app'
-        ? { key: 'other-app', text: OTHER_APP, tone: 'high' }
-        : dialling && late
-          ? {
-              key: state,
-              text: state === 'connecting' ? CONNECTING : RECONNECTING,
-              tone: 'quiet',
-              running: true,
-            }
-          : notice
-            ? { key: `notice:${notice.n}`, text: notice.text, tone: 'error' }
-            : null
+    state === 'other-app'
+      ? { key: 'other-app', text: OTHER_APP, tone: 'high' }
+      : failed && state !== 'open'
+        ? {
+            key: `failed:${failed.kind}`,
+            text: startFailureText(failed),
+            tone: 'error',
+            retry: true,
+          }
+        : state === 'gone'
+          ? { key: 'gone', text: GONE, tone: 'error' }
+          : dialling && late
+            ? {
+                key: state,
+                text: state === 'connecting' ? CONNECTING : RECONNECTING,
+                tone: 'quiet',
+                running: true,
+              }
+            : notice
+              ? { key: `notice:${notice.n}`, text: notice.text, tone: 'error' }
+              : null
 
   // What it said last stays while it folds away.
   const [last, setLast] = useState<Line | null>(null)
@@ -76,7 +94,17 @@ export function ConnectionLine() {
             <span className="f-sidebar-line__mark" aria-hidden>
               {shown.running && <RunningIcon kind="chase" />}
             </span>
-            <span className="f-sidebar-line__text">{shown.text}</span>
+            <span className="f-sidebar-line__text">
+              {shown.text}
+              {shown.retry && (
+                <>
+                  {' '}
+                  <button type="button" className="yl-set__btn" onClick={retryServer}>
+                    Retry
+                  </button>
+                </>
+              )}
+            </span>
           </p>
         )}
       </div>

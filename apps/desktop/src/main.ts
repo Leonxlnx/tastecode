@@ -107,6 +107,7 @@ import { configureRendererLifecycle } from './renderer-lifecycle.js'
 import {
   COMPUTER_USE_STOP_MESSAGE,
   ServerSupervisor,
+  type ServerStartFailure,
   type SupervisedServerProcess,
 } from './server-supervisor.js'
 import { startupSettleDelay, summarizeAppMetrics } from './startup-metrics.js'
@@ -324,6 +325,17 @@ let ownServerToken: string | undefined
 /** The line the server writes once its port is bound. */
 const SERVER_READY_LINE = '[server] listening on '
 let serverFailureNoticeOpen = false
+/** Why the server last failed to start, until it listens or Retry starts it again. */
+let serverStartFailure: ServerStartFailure | null = null
+
+function setServerStartFailure(failure: ServerStartFailure | null): void {
+  if (failure === null && serverStartFailure === null) return
+  serverStartFailure = failure
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed() && isOwnRenderer(window.webContents))
+      window.webContents.send('harness:ownServerFailure', failure)
+  }
+}
 
 function showServerFailureNotice(): void {
   const window = mainWindow
@@ -661,6 +673,7 @@ function startOwnedServer(): boolean {
   const supervisorCallbacks = {
     onLog: (line: string) => {
       console.log('[server]', line)
+      if (line.startsWith(SERVER_READY_LINE)) setServerStartFailure(null)
       if (!startupServerReady && line.startsWith(SERVER_READY_LINE)) {
         startupServerReady = true
         logStartupMilestone('server-ready')
@@ -668,6 +681,8 @@ function startOwnedServer(): boolean {
       }
     },
     onGaveUp: showServerFailureNotice,
+    // The window says why instead of "Connecting to the server…".
+    onStartFailed: setServerStartFailure,
     isReadyLine: (line: string) => line.startsWith(SERVER_READY_LINE),
     // The server says when an agent uses the computer, and acts only once the pill is up.
     onComputerUse: (using: boolean) => computerUseOverlay.update(using),
@@ -1280,6 +1295,18 @@ ipcMain.on('harness:ownServerToken', (event) => {
 // reports what it finds there as before. At once when this app owns no server.
 ipcMain.handle('harness:ownServerListening', async (event) => {
   if (isOwnRenderer(event.sender)) await serverSupervisor?.whenReady()
+})
+
+ipcMain.handle('harness:ownServerFailure', (event) =>
+  isOwnRenderer(event.sender) ? serverStartFailure : null,
+)
+
+// Retry from the window: start the server now, the failure gone until it fails again.
+ipcMain.handle('harness:retryOwnServer', (event) => {
+  if (!isOwnRenderer(event.sender) || appIsQuitting || !serverSupervisor) return false
+  const started = serverSupervisor.retryNow()
+  if (started) setServerStartFailure(null)
+  return started
 })
 
 ipcMain.on('harness:menuReady', (event) => {

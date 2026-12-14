@@ -62,8 +62,33 @@ export function computerUseNotice(value: unknown): { seq: number; using: boolean
   return { seq: value.seq as number, using: value.using }
 }
 
+/**
+ * Why a launch attempt ended before the server said it listens. `port-taken`: another
+ * program holds the server's port, so starting again cannot help until it lets go.
+ */
+export type ServerStartFailure =
+  { kind: 'port-taken'; port: number } | { kind: 'failed'; reason: string }
+
+/**
+ * The port the server's own line says is taken; mirrors the EADDRINUSE line in
+ * apps/server/src/server.ts ("[server] port 4311 is already in use — …").
+ */
+export function takenPortIn(line: string): number | undefined {
+  const match = /^\[server\] port (\d{1,5}) is already in use\b/.exec(line.trim())
+  const port = match ? Number(match[1]) : NaN
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined
+}
+
+/** The longest reason passed on from a line the server wrote. */
+const MAX_REASON = 300
+
 type SupervisorCallbacks = {
   onLog: (line: string) => void
+  /**
+   * A launch attempt ended before its server said it listens (never for a server that ran
+   * and stopped later). After a taken port nothing is started again until `retryNow()`.
+   */
+  onStartFailed?: ((failure: ServerStartFailure) => void) | undefined
   /** Called once when the supervisor gives up, for a user-facing surface. */
   onGaveUp?: (() => void) | undefined
   /** Whether a line the running server wrote says it now accepts connections. */
@@ -153,6 +178,9 @@ export class ServerSupervisor {
   #readyWaiters = new Set<() => void>()
   /** The running server last said an agent uses the computer. */
   #usingComputer = false
+  /** What the current attempt's server last wrote on stderr, and a port it said was taken. */
+  #lastError: string | undefined
+  #takenPort: number | undefined
 
   constructor(options: SupervisorOptions) {
     this.#options = options
@@ -188,6 +216,20 @@ export class ServerSupervisor {
   }
 
   /**
+   * Starts the server now: after restarts stopped (a taken port, a server that kept dying)
+   * or instead of waiting for the next one. Only a user action calls this, so it cannot loop.
+   */
+  retryNow(): boolean {
+    if (this.#stopped || this.#child) return false
+    if (this.#gaveUp) return this.restart()
+    if (!this.#restartTimer) return false
+    clearTimeout(this.#restartTimer)
+    this.#restartTimer = undefined
+    this.start()
+    return true
+  }
+
+  /**
    * Settles once the current launch attempt's child says it is ready, once that
    * attempt ends (a port another app holds, a crash), or after `timeoutMs`. At
    * once while the child already listens, and when no attempt runs or is due.
@@ -213,6 +255,8 @@ export class ServerSupervisor {
   start(): void {
     if (this.#stopped || this.#child) return
     this.#ready = false
+    this.#lastError = undefined
+    this.#takenPort = undefined
     this.#startedAt = Date.now()
     const child =
       'launch' in this.#options
@@ -229,12 +273,20 @@ export class ServerSupervisor {
     child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
     // Pipes split writes anywhere, so ready markers must be matched on whole lines.
-    const forward = (stream: NodeJS.ReadableStream | null) => {
+    const forward = (stream: NodeJS.ReadableStream | null, errors = false) => {
       if (!stream) return
       let pending = ''
       const emit = (line: string) => {
         if (!line.trim()) return
         this.#options.onLog(line)
+        if (this.#child === child && !this.#ready) {
+          this.#takenPort ??= takenPortIn(line)
+          if (errors)
+            this.#lastError = line
+              .trim()
+              .replace(/^\[server\]\s*/, '')
+              .slice(0, MAX_REASON)
+        }
         if (this.#child === child && !this.#ready && this.#options.isReadyLine?.(line)) {
           this.#ready = true
           this.#releaseReadyWaiters()
@@ -257,14 +309,20 @@ export class ServerSupervisor {
       })
     }
     forward(child.stdout)
-    forward(child.stderr)
+    forward(child.stderr, true)
     child.onMessage?.((value) => this.#serverMessage(child, value))
     child.onError((error) => {
       this.#options.onLog(`server failed to start: ${String(error)}`)
+      if (this.#child === child) this.#lastError ??= String(error).slice(0, MAX_REASON)
       this.#onExit(child)
     })
     child.onExit((code, signal) => {
       this.#options.onLog(`server exited (code ${code ?? 'null'}, signal ${signal ?? 'null'})`)
+      if (this.#child === child) {
+        this.#lastError ??= signal
+          ? `it was stopped (${signal})`
+          : `it exited with code ${code ?? 'null'}`
+      }
       this.#onExit(child)
     })
   }
@@ -348,6 +406,14 @@ export class ServerSupervisor {
     }
   }
 
+  #reportStartFailure(failure: ServerStartFailure): void {
+    try {
+      this.#options.onStartFailed?.(failure)
+    } catch (error) {
+      this.#options.onLog(`start failure could not be reported: ${String(error)}`)
+    }
+  }
+
   #onExit(child: SupervisedServerProcess): void {
     if (this.#child !== child) return
     // A server that is gone uses nothing: the pill and key go.
@@ -359,11 +425,22 @@ export class ServerSupervisor {
         // Logged when it was shown; nothing more to do here.
       }
     }
+    const startFailed = !this.#ready
     this.#child = undefined
     this.#ready = false
     // This attempt is over: its waiters go and find out what holds the port.
     this.#releaseReadyWaiters()
     if (this.#stopped) return
+    if (startFailed && this.#takenPort !== undefined) {
+      // Starting again cannot free a port another program holds: wait for Retry.
+      this.#options.onLog(`port ${this.#takenPort} is taken; not restarting until Retry`)
+      this.#gaveUp = true
+      this.#failures = 0
+      this.#reportStartFailure({ kind: 'port-taken', port: this.#takenPort })
+      return
+    }
+    if (startFailed)
+      this.#reportStartFailure({ kind: 'failed', reason: this.#lastError ?? 'it stopped' })
     const healthy = Date.now() - this.#startedAt >= HEALTHY_RUN_MS
     this.#failures = healthy ? 1 : this.#failures + 1
     if (this.#failures > MAX_CONSECUTIVE_FAILURES) {
