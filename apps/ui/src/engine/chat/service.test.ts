@@ -1467,14 +1467,41 @@ describe('a message on its way before its turn starts', () => {
   })
 
   it('keeps a Stop pressed meanwhile and sends it once the server has the message', async () => {
-    const { service, asked, take } = await slow()
+    const { service, asked, take, of, transport } = await slow()
     service.handle({ type: 'chat.stop', chat: 'th-1' })
     await wait()
     // Sent now, it could reach the server before the message and find nothing to stop.
     expect(asked('thread.interrupt')).toEqual([])
+    // At rest from the click, also once the turn it stops has started.
+    expect(stateOf(of, 'th-1')).toBe('idle')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
     take()
     await wait()
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
+  })
+
+  it('shows the turn running again when the kept Stop is refused', async () => {
+    let take: () => void = () => {}
+    const { service, of, transport } = engine({
+      'thread.sendTurn': () =>
+        new Promise((resolve) => (take = () => resolve({ queued: false, turnId: 't1' }))),
+      'thread.interrupt': () => Promise.reject(new Error('the agent refused')),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'go' }], setup })
+    await wait()
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
+    take()
+    await wait(FLUSH_MS)
+    expect(stateOf(of, 'th-1')).toBe('running')
   })
 
   it('stops a turn that runs at once, also with a message on its way', async () => {
