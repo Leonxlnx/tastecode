@@ -341,6 +341,8 @@ function showServerFailureNotice(): void {
   const window = mainWindow
   if (!serverSupervisor?.gaveUp || serverFailureNoticeOpen || !window || window.isDestroyed())
     return
+  // A taken port is no crash: the window says so, with Retry.
+  if (serverStartFailure?.kind === 'port-taken') return
   serverFailureNoticeOpen = true
   void dialog
     .showMessageBox(window, {

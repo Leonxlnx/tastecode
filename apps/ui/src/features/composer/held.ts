@@ -5,7 +5,7 @@
  * it. A hold ends without sending when the box changes first (the words are no longer the
  * ones sent) or when the roster is in and the box still can't send (it says why, as before).
  * When the app's server couldn't start (`failed`) nothing is held: the words stay in the box,
- * and `unsent` says so until they change.
+ * and `unsent` says so while the server is down and they stay the same.
  */
 import { useEffect, useState, type RefObject } from 'react'
 import type { Part } from '../../message'
@@ -53,6 +53,7 @@ export function useHeldSend(at: {
       if (failed) setUnsent(keyOf(parts))
       else if (!settled) setHeld(keyOf(parts))
     },
-    unsent: unsent !== null && unsent === now,
+    // Only while the server is down: once it is back the words can simply be sent.
+    unsent: failed && unsent !== null && unsent === now,
   }
 }

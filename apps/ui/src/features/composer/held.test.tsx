@@ -197,10 +197,11 @@ describe('holding a send', () => {
     await submit()
     expect(unsent()).toBe(true)
     expect(host.querySelector('input')!.value).toBe('hi')
-    // The server comes back: nothing goes by itself, and the note stays until the words change.
+    // The server comes back: nothing goes by itself, the words stay, and the note goes.
     await act(async () => root.render(<Box ready settled onSend={onSend} />))
     expect(onSend).not.toHaveBeenCalled()
-    expect(unsent()).toBe(true)
+    expect(unsent()).toBe(false)
+    expect(host.querySelector('input')!.value).toBe('hi')
   })
 
   it('ends a hold made before the server failed without sending it', async () => {
