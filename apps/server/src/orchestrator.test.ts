@@ -51,7 +51,14 @@ import {
 import { DESIGN_BRIEF_ATTACHMENT } from '@harness/design-agent'
 import { encodeHistoryCursor, readHistoryPage } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
-import { CREATIFY_ATTACHMENT, CREATIFY_NOTE_CLOSE, CREATIFY_NOTE_OPEN } from './creatify.js'
+import {
+  CREATIFY_ATTACHMENT,
+  CREATIFY_NOTE_CLOSE,
+  CREATIFY_NOTE_OPEN,
+  creatifyReminder,
+  withoutCreatifyNote,
+} from './creatify.js'
+import { loadDefaultSkills } from './default-skills.js'
 import { writeDefaultSkillsFixture } from './default-skills.test-support.js'
 import { serializeLimitSnapshot } from './limit-snapshot.js'
 import { McpConfigStore } from './mcp-config.js'
@@ -2453,6 +2460,37 @@ describe('default skills', () => {
           ['Build a landing page for a bakery.', ['/shot.png']],
         ])
         sessions[0]!.emit({ type: 'turn.completed', turnId: sent.turnId, status: 'completed' })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('sends the whole note once per agent session and a short reminder after it', async () => {
+      const { orchestrator, sessions, store, root, project } = await skillsHarness()
+      try {
+        const thread = await orchestrator.startThread('codex', project)
+        sessions[0]!.turnIds.push('turn-1', 'turn-2')
+        const first = await orchestrator.sendTurn(thread.id, 'Make a launch film.', [
+          CREATIFY_ATTACHMENT,
+        ])
+        sessions[0]!.emit(turnStarted(thread.id, first))
+        sessions[0]!.emit({ type: 'turn.completed', turnId: first, status: 'completed' })
+        const second = await orchestrator.sendTurn(thread.id, 'Now a sound for it.', [
+          CREATIFY_ATTACHMENT,
+        ])
+        sessions[0]!.emit(turnStarted(thread.id, second))
+
+        const [whole, later] = sessions[0]!.sent
+        expect(whole).toBe(`Make a launch film.${loadDefaultSkills(root).creatify}`)
+        expect(later).toBe(`Now a sound for it.${creatifyReminder()}`)
+        expect(later!.length - 'Now a sound for it.'.length).toBeLessThan(400)
+        // The reminder comes off like the note: the chat shows the words.
+        expect(withoutCreatifyNote(later!)).toBe('Now a sound for it.')
+        expect(shown(store, thread.id).map(([text]) => text)).toEqual([
+          'Make a launch film.',
+          'Now a sound for it.',
+        ])
+        sessions[0]!.emit({ type: 'turn.completed', turnId: second, status: 'completed' })
       } finally {
         await orchestrator.disposeAll()
       }

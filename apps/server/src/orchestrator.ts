@@ -1,5 +1,5 @@
 import { isDesignBriefAttachment } from '@harness/design-agent/attachment'
-import { isCreatifyAttachment } from './creatify.js'
+import { creatifyReminder, isCreatifyAttachment } from './creatify.js'
 import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import { DEFAULT_ACCOUNT_ID, ProviderIdSchema, PRODUCT_NAME } from '@harness/contracts'
 import {
@@ -624,6 +624,8 @@ export class Orchestrator {
   #subagentParents = new Map<string, string>()
   /** Each chat's newest user prompt, which may ask for a sub-agent on another provider. */
   #latestUserPrompts = new Map<string, string>()
+  /** Agent sessions that have the whole Creatify note; their later Creatify prompts carry a reminder. */
+  #creatifyNoted = new WeakSet<AgentSession>()
   #onSubagentEvent: SubagentEventHandler
   #subagents: SubagentBroker
   /** TasteCode's agent tools; absent when this orchestrator serves none. */
@@ -3907,7 +3909,10 @@ export class Orchestrator {
           creatify !== '' ||
           this.#store.threadNeedsRestoreContext(threadId)) &&
         (await this.#isProviderCommand(threadId, entry, text))
-      const words = `${text}${creatify}`
+      // A session that already has the whole note gets a reminder of it.
+      const creatifyNote =
+        creatify && this.#creatifyNoted.has(entry.session) ? creatifyReminder() : creatify
+      const words = `${text}${creatifyNote}`
       const own = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
       const ownPrompt = instructed ? `${PLAN_ONLY_INSTRUCTION}${own}` : own
       let prompt = unreadSubagents ? `${unreadSubagents.text}${ownPrompt}` : ownPrompt
@@ -3953,6 +3958,7 @@ export class Orchestrator {
       this.#acceptTurnStart(threadId, turnId, pendingStart)
       // A command delivered none of it; the next prompt still does.
       if (!command) {
+        if (creatify) this.#creatifyNoted.add(entry.session)
         this.#store.clearThreadRestoreContext(threadId)
         if (continuation) this.#store.clearThreadContinueContext(threadId)
         if (unreadSubagents) this.#subagents.markRead(unreadSubagents.itemIds)
@@ -4392,10 +4398,12 @@ export class Orchestrator {
     const alreadyOwned = ownedTurnKey ? this.#serverOwnedUserTurns.has(ownedTurnKey) : false
     // The creative skills note of a prompt queued with Creatify on. It needs the
     // turn's id: the transcript must show the words, not what the agent got.
-    const steerNote =
+    const fullSteerNote =
       activeTurnId && item.attachments.some(isCreatifyAttachment)
         ? this.#bundledSkills().creatify
         : ''
+    const steerNote =
+      fullSteerNote && this.#creatifyNoted.has(session) ? creatifyReminder() : fullSteerNote
     // The agent's own copy of the steered words is left out of a turn TasteCode
     // records the prompts of, so there TasteCode records these too.
     const recordsSteer = Boolean(
@@ -4423,6 +4431,7 @@ export class Orchestrator {
         `${item.text}${steerNote}`,
         item.attachments.filter((attachment) => !isModeMarker(attachment)),
       )
+      if (fullSteerNote) this.#creatifyNoted.add(session)
       if (!current()) return
       // An acknowledged steer belongs to the captured turn even when that turn
       // finished before this continuation ran; restoring it would run it twice.
