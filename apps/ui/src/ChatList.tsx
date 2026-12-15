@@ -565,11 +565,15 @@ export function ChatList({
     ? chats.filter((chat) => chat.real && chat.project === projectMenuOf.path)
     : []
 
+  const startProjectRename = (path: string) => {
+    projectEditing.current = path
+    setRenamingProject(path)
+  }
+
   const renameProject = () => {
     if (!projectMenuOf) return
     keepFocus.current = true
-    projectEditing.current = projectMenuOf.path
-    setRenamingProject(projectMenuOf.path)
+    startProjectRename(projectMenuOf.path)
   }
 
   const lookProject = () => {
@@ -905,6 +909,14 @@ export function ChatList({
   }
 
   const onProjectKey = (e: KeyboardEvent<HTMLButtonElement>, project: Project) => {
+    // F2, as on a chat: the project's name in place (one the server keeps, as its menu's
+    // Rename).
+    if (e.key === 'F2' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      if (!placeOf(project.id)) return
+      e.preventDefault()
+      startProjectRename(project.id)
+      return
+    }
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
     const ids = projectIdsBeside(project)
@@ -1096,6 +1108,10 @@ export function ChatList({
             if (e.button === 1) open(chat, true)
           }}
           onContextMenu={(e) => onContextMenu(e, chat)}
+          // A double click names it, as F2 does (the first click has opened it).
+          onDoubleClick={() => {
+            if (!editing.current) startRename(chat.id)
+          }}
           onKeyDown={(e) => onRowKey(e, chat, pinAt)}
         >
           <span className="yl-crow__mark" key={chat.status}>
@@ -1257,9 +1273,12 @@ export function ChatList({
                       className="yl-cproj"
                       aria-expanded={unfolded}
                       aria-keyshortcuts={
-                        projectGroupOf(section.project, places)
-                          ? 'Alt+ArrowUp Alt+ArrowDown'
-                          : undefined
+                        [
+                          projectGroupOf(section.project, places) && 'Alt+ArrowUp Alt+ArrowDown',
+                          placeOf(section.project.id) && 'F2',
+                        ]
+                          .filter(Boolean)
+                          .join(' ') || undefined
                       }
                       onPointerDown={(e) => pressProject(e, section.project)}
                       onKeyDown={(e) => onProjectKey(e, section.project)}
