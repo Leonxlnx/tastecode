@@ -58,6 +58,12 @@ function toUrl(text: string) {
   return `https://duckduckgo.com/?q=${encodeURIComponent(typed)}`
 }
 
+/** A load Electron refused because the session cancelled it (net::ERR_BLOCKED_BY_CLIENT, -20). */
+const isBlocked = (error: unknown) => {
+  const { errno, code } = (error ?? {}) as { errno?: unknown; code?: unknown }
+  return errno === -20 || code === 'ERR_BLOCKED_BY_CLIENT'
+}
+
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
 /** What the address field says of a page in the agent's session, before its address. */
@@ -112,6 +118,8 @@ export function BrowserPane({ active, close }: PaneProps) {
     mount: number
   } | null>(null)
   const mounts = useRef(0)
+  // Counts the loads asked of the view, so that a late answer to an earlier one changes nothing.
+  const loads = useRef(0)
   const first = page?.url ?? null
   const session = page?.session ?? 'user'
   // The page on screen runs in the agent's session: the field says so in every state, and stops
@@ -166,6 +174,7 @@ export function BrowserPane({ active, close }: PaneProps) {
   // loads in the user's session, an agent's in the agent's; a view in the other session is
   // replaced by a new one in the right session.
   const go = (target: string, by: BrowserSessionKind = 'user') => {
+    const asked = ++loads.current
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     setUrl(target)
@@ -177,9 +186,15 @@ export function BrowserPane({ active, close }: PaneProps) {
       setNav({ back: false, forward: false })
       mounts.current += 1
       setPage({ url: target, session: real ? by : 'user', mount: mounts.current })
-    } else if (real && view.current && ready.current)
-      void view.current.loadURL(target).catch(() => {})
-    else if (frame.current) frame.current.src = target
+    } else if (real && view.current && ready.current) {
+      void view.current.loadURL(target).catch((error: unknown) => {
+        // The Browser's own rules (https, and http only on this computer) cancel such a load
+        // before it starts: no did-fail-load comes, the view shows an empty error page. Only its
+        // rejection says so; without this the pane stayed blank without a word.
+        if (asked === loads.current && isBlocked(error))
+          setFailed({ url: target, reason: 'ERR_BLOCKED_BY_CLIENT' })
+      })
+    } else if (frame.current) frame.current.src = target
   }
 
   const submit = (e: FormEvent) => {
