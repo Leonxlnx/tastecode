@@ -46,6 +46,7 @@ import {
   type View,
 } from './chats'
 import { play, snapshot, stillCopy, type Snapshot } from './flip'
+import { FoldedRows } from './FoldedRows'
 import { host } from './host'
 import { archivable, onMenuCommand } from './desktopMenu'
 import { IconMenu } from './IconMenu'
@@ -864,6 +865,11 @@ export function ChatList({
       const to = ids.indexOf(chat.id) + by
       if (to < 0 || to >= ids.length) return
       refocus.current = chat.id
+      // Past the project's first rows, behind its closed "Show more": that opens, so the
+      // chat stays in sight and keeps the focus (rows of a closed fold aren't drawn).
+      const key = `project:${chat.project}`
+      if (to >= FIRST.project && chat.id !== selected && !view.more.includes(key))
+        setView({ ...view, more: [...view.more, key] })
       reorder(chat, ids, to)
       return
     }
@@ -1184,7 +1190,9 @@ export function ChatList({
         {rest.length > 0 && (
           <>
             <div className="yl-acc" data-open={more || undefined} inert={!more}>
-              <div className="yl-acc__inner">{rest.map((chat) => row(chat))}</div>
+              <div className="yl-acc__inner">
+                <FoldedRows open={more}>{() => rest.map((chat) => row(chat))}</FoldedRows>
+              </div>
             </div>
             <button
               className="yl-chats__more"
@@ -1359,11 +1367,15 @@ export function ChatList({
                   </div>
                   <div className="yl-acc" data-open={unfolded || undefined} inert={!unfolded}>
                     <div className="yl-acc__inner">
-                      {section.chats.length ? (
-                        rowsOf(section.key, section.chats, FIRST.project)
-                      ) : (
-                        <div className="yl-chats__empty">No chats yet</div>
-                      )}
+                      <FoldedRows open={unfolded}>
+                        {() =>
+                          section.chats.length ? (
+                            rowsOf(section.key, section.chats, FIRST.project)
+                          ) : (
+                            <div className="yl-chats__empty">No chats yet</div>
+                          )
+                        }
+                      </FoldedRows>
                     </div>
                   </div>
                 </div>
@@ -1387,7 +1399,9 @@ export function ChatList({
                   </button>
                   <div className="yl-acc" data-open={unfolded || undefined} inert={!unfolded}>
                     <div className="yl-acc__inner">
-                      {rowsOf(section.key, section.chats, FIRST.group)}
+                      <FoldedRows open={unfolded}>
+                        {() => rowsOf(section.key, section.chats, FIRST.group)}
+                      </FoldedRows>
                     </div>
                   </div>
                 </div>
@@ -1419,7 +1433,11 @@ export function ChatList({
                 <Count n={archived.length} />
               </button>
               <div className="yl-acc" data-open={archivedShown || undefined} inert={!archivedShown}>
-                <div className="yl-acc__inner">{rowsOf('archived', archived, FIRST.group)}</div>
+                <div className="yl-acc__inner">
+                  <FoldedRows open={archivedShown}>
+                    {() => rowsOf('archived', archived, FIRST.group)}
+                  </FoldedRows>
+                </div>
               </div>
             </div>
           </section>
