@@ -42,8 +42,13 @@ export type SitePermissionEntry = {
   permissions: Partial<Record<'camera' | 'microphone' | 'notifications', 'allow' | 'block'>>
 }
 
+/** A Browser page stopped answering (a busy loop), or answers again. */
+export type BrowserPageState = 'unresponsive' | 'responsive'
+
 type BrowserShell = {
   onBrowserShortcut?: (listener: (guestId: number, action: BrowserKey) => void) => () => void
+  onBrowserPageState?: (listener: (guestId: number, state: BrowserPageState) => void) => () => void
+  restartBrowserPage?: (guestId: number) => Promise<boolean>
   onBrowserDownload?: (listener: (download: BrowserDownload) => void) => () => void
   browserDownloadAction?: (id: string, action: 'show' | 'cancel') => Promise<void>
   browserExtensions?: () => Promise<ExtensionsAnswer>

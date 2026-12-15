@@ -24,6 +24,7 @@ import {
   useBrowserDownloads,
   type BrowserDownload,
   type BrowserKey,
+  type BrowserPageState,
 } from './shell'
 // The find box is the chat's own (chat/FindBar.tsx), so its look comes from the chat's sheet.
 import '../../styles/chat.css'
@@ -78,6 +79,47 @@ export function useBrowserKeys(guest: number | null, onKey: (key: BrowserKey) =>
   useEffect(() => {
     if (guest === null) return
     return hearKeys(guest, (key) => latest.current(key))
+  }, [guest])
+}
+
+/**
+ * Each page's state handlers, by its webContents id, behind one listener on the shell: with
+ * Browser tabs (#2988), one listener per Browser passed Node's limit of ten on the shell's
+ * channel ("MaxListenersExceededWarning: 11 harness:browserPageState").
+ */
+const stateHandlers = new Map<number, Set<(state: BrowserPageState) => void>>()
+let stopStates: (() => void) | undefined
+
+function hearStates(guest: number, handler: (state: BrowserPageState) => void): () => void {
+  if (!stateHandlers.size)
+    stopStates = browserShell().onBrowserPageState?.((from, state) => {
+      for (const one of stateHandlers.get(from) ?? []) one(state)
+    })
+  const handlers = stateHandlers.get(guest) ?? new Set()
+  handlers.add(handler)
+  stateHandlers.set(guest, handlers)
+  return () => {
+    handlers.delete(handler)
+    if (!handlers.size) stateHandlers.delete(guest)
+    if (!stateHandlers.size) {
+      stopStates?.()
+      stopStates = undefined
+    }
+  }
+}
+
+/** Calls `onState` when the page `guest` (its webContents id) stops answering or answers again. */
+export function useBrowserPageState(
+  guest: number | null,
+  onState: (state: BrowserPageState) => void,
+) {
+  const latest = useRef(onState)
+  useEffect(() => {
+    latest.current = onState
+  })
+  useEffect(() => {
+    if (guest === null) return
+    return hearStates(guest, (state) => latest.current(state))
   }, [guest])
 }
 

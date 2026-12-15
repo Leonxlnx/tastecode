@@ -5245,11 +5245,16 @@
                   the toolbar and from inside the page (Alt+Left/Right, Ctrl/Command+R or F5,
                   Ctrl/Command+L, Ctrl/Command+W closes the Browser tab, Esc restores an edited
                   address, and Enter on an emptied address puts the page's address back and loads
-                  nothing, as Esc does (#2979)), and new-window navigation (a link's target=_blank,
-                  a middle-click) retained inside the guest when it follows a click or key press on
-                  the page or in one of its frames within 5 s (a pop-up that gets no window, such as
-                  one asked after a press in a frame of another site, loads there too); without one
-                  (a page's timer or script on its own) a page in the user's session opens nothing,
+                  nothing, as Esc does (#2979)), a page whose process crashed or that stops
+                  answering said so over the page with Reload (Reload ends a page that doesn't
+                  answer before loading it again), a failed load named in plain words (certificate,
+                  refused address, unknown site, no connection, nothing answered; other failures
+                  keep Chromium's words) (#3005), and new-window navigation (a link's
+                  target=_blank, a middle-click) retained inside the guest when it follows a click
+                  or key press on the page or in one of its frames within 5 s (a pop-up that gets
+                  no window, such as one asked after a press in a frame of another site, loads
+                  there too); without one (a page's timer or script on its own) a page in the
+                  user's session opens nothing,
                   window.open gets null and the page stays, as before pop-up windows (#2856), while
                   an agent tab, driven by script clicks, keeps loading what it opens in the tab;
                   except a page's pop-up (window.open asking for a window within 1 s of a click or
