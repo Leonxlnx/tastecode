@@ -284,6 +284,15 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   app before (w11-qa12.md BUG 1) and is fixed by #3009 and #3010 (the recheck: the window
   answered in 3 to 5 ms through 60 s of flood, quit with exit code 0). None of tonight's other
   landings made a line false; the empty Browser address was already removed with #2979.
+- Checked again on 2026-12-15 against `dev` at `c2ad3e9bc` (#3014) and reports\w11-flood3.md.
+  Corrected: #3009 and #3010 fixed the console flood of a page that logs from a timer, not of a
+  page that logs in a loop that never ends, which no slow-down reaches. On the final build of
+  `d2dd694e9` such a page froze the window and the main process grew by about 260 MB a second
+  to 15 GB. #3014 ends that page's process about 2 s after the slow-down was asked for; the
+  check on the final build of `c2ad3e9bc`: the window answered again from 11 s on, the main
+  process peaked at 532 MB, and 4 of 4 quits ended with exit code 0. A page ended this way looks
+  as a crashed page does, a grey pane without a word: the known problem named above, fixed only
+  in the draft #3005.
 
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
