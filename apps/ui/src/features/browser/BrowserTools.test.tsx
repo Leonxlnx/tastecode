@@ -116,6 +116,26 @@ describe('keys pressed inside the page', () => {
     act(() => root.render(<Keys guest={null} onKey={onKey} />))
     expect(shell.keys.size).toBe(0)
   })
+
+  it('share one listener on the shell, however many Browsers are open', () => {
+    const got: [number, string][] = []
+    act(() =>
+      root.render(
+        <>
+          {Array.from({ length: 12 }, (_, i) => (
+            <Keys key={i} guest={100 + i} onKey={(key) => got.push([100 + i, key])} />
+          ))}
+        </>,
+      ),
+    )
+    expect(shell.keys.size).toBe(1)
+    for (const listener of shell.keys) listener(105, 'reload')
+    expect(got).toEqual([[105, 'reload']])
+    act(() => root.render(<Keys guest={100} onKey={() => {}} />))
+    expect(shell.keys.size).toBe(1)
+    act(() => root.render(null))
+    expect(shell.keys.size).toBe(0)
+  })
 })
 
 describe('find in page', () => {
