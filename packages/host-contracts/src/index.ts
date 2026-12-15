@@ -411,7 +411,21 @@ export type ChatSummary = {
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
   work?: string
+  /** What in it waits for you, oldest first: open asks, open questions, a plan waiting for a go.
+      Absent when nothing does, and from a host that doesn't say. */
+  waiting?: ChatWaiting[]
 } & ChatSummaryPlaces
+
+/** One thing a chat waits for you on (`ChatSummary.waiting`). */
+export type ChatWaiting = {
+  /** The request's id for an ask or a question; `plan:<turn>` for a plan. */
+  id: string
+  kind: 'approval' | 'question' | 'plan'
+  /** What is asked, on one line: the command, the file, the question; the plan's first line. */
+  text: string
+  /** When it began to wait. */
+  since: number
+}
 
 export type ChatHit = { chat: string; item: string; who: 'you' | 'agent'; text: string }
 
