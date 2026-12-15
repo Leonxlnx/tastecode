@@ -7,6 +7,7 @@ import {
   type BrowserDownloadAction,
   type BrowserDownloadMessage,
 } from './browser-download-message.js'
+import { isBrowserPageStateMessage, type BrowserPageState } from './browser-page-state.js'
 import { isBrowserShortcutMessage, type BrowserShortcutAction } from './browser-shortcuts.js'
 import { clipboardText } from './clipboard-text.js'
 import { isNativeMenuActionMessage, type NativeMenuActionSource } from './menu-contract.js'
@@ -174,6 +175,19 @@ const api = {
     ipcRenderer.on('harness:browserShortcut', handler)
     return () => ipcRenderer.removeListener('harness:browserShortcut', handler)
   },
+  /** An in-app Browser page stopped answering, or answers again, with the guest it is. */
+  onBrowserPageState: (
+    listener: (guestId: number, state: BrowserPageState) => void,
+  ): (() => void) => {
+    const handler = (_event: IpcRendererEvent, message: unknown) => {
+      if (isBrowserPageStateMessage(message)) listener(message.guestId, message.state)
+    }
+    ipcRenderer.on('harness:browserPageState', handler)
+    return () => ipcRenderer.removeListener('harness:browserPageState', handler)
+  },
+  /** Loads an in-app Browser page of this window again in a new process (crashed or not answering). */
+  restartBrowserPage: (guestId: number): Promise<boolean> =>
+    ipcRenderer.invoke('harness:restartBrowserPage', guestId),
   /** Downloads from in-app Browser pages: each goes to the Downloads folder, and how it goes. */
   onBrowserDownload: (listener: (download: BrowserDownloadMessage) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, message: unknown) => {

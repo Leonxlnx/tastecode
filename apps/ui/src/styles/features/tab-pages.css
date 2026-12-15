@@ -1,0 +1,26 @@
+/* ---------- Top tabs that hold something other than a chat (pageKinds.tsx) ----------
+   A Browser tab is the right panel's Browser at the size of the page: the pane's own head,
+   address field and body (panel.css .yl-pane), filling the main card as Pull requests does.
+   No new colours, sizes or controls. */
+.nd-body[data-page='browser'],
+.nd-body[data-page='terminal'] {
+  display: block;
+  place-items: normal;
+  padding: 0;
+  overflow: hidden;
+}
+
+.nd-body > .yl-tabpane {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+/* A page's own icon on its tab, at the size of the strip's icons. */
+.yl-ptab__favicon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  object-fit: contain;
+}

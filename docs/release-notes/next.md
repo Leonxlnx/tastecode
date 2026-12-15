@@ -83,7 +83,14 @@ pasted into the release body of v0.6.0.
   and empty at every start; the address bar says Agent on such a page, and pressing Enter on
   its address keeps it there. A pop-up a site opens when you click, such as a sign-in window,
   opens as a small window of its own, and a page that asks for a window without a click gets
-  none.
+  none. A page that crashed or stopped responding says so, with Reload, and a page that fails
+  to load says why in plain words.
+- **Tabs.** A tab at the top can also be a Browser or a Terminal. Open one from the palette
+  (New Browser tab, New Terminal tab), or move the Browser pane's page up with Open in a tab.
+  The + still opens a new chat. Tabs come back after a restart in their order. With the focus
+  on the tabs, Ctrl+Shift+PageUp and PageDown move a tab, and Escape puts a dragged tab back.
+- **Sidebar order.** Drag a chat to a new place in its project, or a project to a new place;
+  Alt+Up and Alt+Down do the same. The order stays after a restart.
 - **Computer use (Windows).** An agent can look at your screen and click, type and scroll, once
   you turn it on in Settings › Agents; it is off until then. An agent asks before it first uses
   the computer in a turn, unless you chose Always for that chat, and only the window on your
@@ -126,12 +133,12 @@ pasted into the release body of v0.6.0.
 
 Kept: every project and chat with its full history, your accounts with their names and
 sign-ins, each chat's own model, effort and permission choice, pinned chats, the models you
-hid, the defaults for new chats, unsent text in chat boxes, the code-wrap choice and which
-chats notify you.
+hid, the defaults for new chats, unsent text in chat boxes, the code-wrap choice, which
+chats notify you, and the order you dragged projects and chats into in the sidebar.
 
 Not there yet: the dark theme (the new interface is light only for now), and settings for font
 size, code font, accent colour, window background and your display name and picture. Not
-taken over: the order of projects in the sidebar, the effort you picked per model, the
+taken over: the effort you picked per model, the
 permission you picked per agent, terminal height and panel widths.
 
 After the update, a card at the foot of the sidebar says once that the app has a new look,
@@ -142,12 +149,8 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
 
 ## Known problems
 
-- While waiting messages are sent one after another, the card can say for about a second that
-  they wait until you send again. They are sent.
 - A waiting message with a picture may offer no Edit when the chat's agent takes no pictures.
   Remove it and send it again.
-- A page in the Browser that crashed or stopped responding does not say so, and Reload does not
-  reload a page that stopped responding.
 - Rarely, a program an agent started keeps running after Syntax quits.
 - Turning computer use on reaches chats started after that, not a chat whose agent is already
   running.
@@ -293,6 +296,14 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   process peaked at 532 MB, and 4 of 4 quits ended with exit code 0. A page ended this way looks
   as a crashed page does, a grey pane without a word: the known problem named above, fixed only
   in the draft #3005.
+- Brought along on 2026-12-15 with Leon's decisions of that evening (the integration of #2978,
+  #2988, #2989, #2997, #2980, #2991, #3005, #2973 and #2975). Added under New: Browser and
+  Terminal tabs with the tab keys, the sidebar order by drag, the Browser's page states; the
+  sidebar order moved from "not taken over" to "kept" (0.5.1's orders are read once). Removed
+  from Known problems as fixed: the crashed or hung Browser page without a word (#3005) and the
+  waiting card's note between two waiting messages (#2975). Not added, as Leon said no: a menu
+  on the tabs' +, rename by a double click or F2 on a project, the context reading with Compact
+  now.
 
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
@@ -410,6 +421,10 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | No agent set up; agent not in this build                                | #2949, #2950 (in #2954)                                                                    |
 | Commit without a Git name and e-mail                                    | #2957                                                                                      |
 | Known problems from the night to December 15                            | w11-browser.md BUG 2, 3; w11-browser2.md; w11-qa12.md BUG 2 and its recheck                |
+| Browser page states                                                     | #3005                                                                                      |
+| Browser and Terminal tabs; tab keys                                     | #2978, #2988, #2989; #2997                                                                 |
+| Sidebar order by drag; kept on update                                   | #2980, #2991                                                                               |
+| Waiting card's note (known problem removed)                             | #2973 (contracts), #2975                                                                   |
 
 ## Wording choices left to you
 

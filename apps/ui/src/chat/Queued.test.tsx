@@ -26,7 +26,22 @@ vi.mock('../host', () => ({
 }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
-const { QueueRowActs } = await import('./Queued')
+const { QueueRowActs, waitsForYou } = await import('./Queued')
+
+describe('whether the waiting messages wait for you', () => {
+  it('after a Stop and a new message, never says they wait for you while the server sends', () => {
+    // Between two of the released turns no turn runs: the server still sends them.
+    expect(waitsForYou(false, { items: ['q1'], steer: true, held: false })).toBe(false)
+  })
+  it('says they wait for you while a Stop holds them, also while the stopped turn ends', () => {
+    expect(waitsForYou(false, { items: ['q1'], steer: true, held: true })).toBe(true)
+    expect(waitsForYou(true, { items: ['q1'], steer: true, held: true })).toBe(true)
+  })
+  it('keeps the old rule where the server does not say', () => {
+    expect(waitsForYou(false, { items: ['q1'], steer: false })).toBe(true)
+    expect(waitsForYou(true, { items: ['q1'], steer: false })).toBe(false)
+  })
+})
 const { takeBack } = await import('../features/answers/drafts')
 
 type Said = Extract<ChatItem, { kind: 'user' }>
