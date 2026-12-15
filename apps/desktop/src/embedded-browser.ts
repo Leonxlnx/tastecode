@@ -8,6 +8,7 @@ import type {
   WebContents,
   WebPreferences,
 } from 'electron'
+import { boundConsoleMessages, slowDownPage } from './browser-console.js'
 import type { BrowserPermissions } from './browser-permissions.js'
 import {
   isDetachedPopupRequest,
@@ -197,6 +198,8 @@ export function configureEmbeddedBrowser(
       )
     configureBrowserSession(guest.session, services, kind)
     guardBrowserContents(guest, services)
+    // Every console message of a tab reaches the window; a page logging in a loop froze it.
+    boundConsoleMessages(guest, { slowDown: () => slowDownPage(guest) })
   })
 }
 
@@ -433,6 +436,9 @@ export function browserUserAgent(value: string): string {
  * guard, refuse every permission without asking and drop every download. A session keeps the
  * kind it was first configured with.
  */
+/** The requests the Browser's request guard sees: page loads of any address. */
+export const MAIN_FRAME_REQUESTS = { urls: ['<all_urls>'], types: ['mainFrame' as const] }
+
 export function configureBrowserSession(
   browserSession: Session,
   services: BrowserSessionServices = {},
@@ -443,7 +449,11 @@ export function configureBrowserSession(
   if (kind === 'user') userSession = browserSession
   // Programmatic loadURL/src changes skip will-navigate. Cancel through the
   // request API: stopping inside did-start-navigation can crash Chromium.
-  browserSession.webRequest.onBeforeRequest((details, callback) => {
+  // Only page loads are ever cancelled, so only page loads are asked about. Without the filter
+  // every request of every Browser page waited for this callback on the main process: a page
+  // fetching in a loop (about 600 requests a second) made the app window answer about 20 times
+  // slower.
+  browserSession.webRequest.onBeforeRequest(MAIN_FRAME_REQUESTS, (details, callback) => {
     callback({
       cancel:
         details.resourceType === 'mainFrame' &&
