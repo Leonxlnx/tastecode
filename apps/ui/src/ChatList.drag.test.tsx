@@ -166,6 +166,24 @@ describe('ordering a project’s chats', () => {
     expect(titlesIn('yolren')).toEqual([FIRST_FOUR[1], FIRST_FOUR[2], FIRST_FOUR[0], FIRST_FOUR[3]])
   })
 
+  it('opens the project’s Show more when Alt+Down takes a chat behind it, and keeps the focus', async () => {
+    await show()
+    const more = () =>
+      [...host.querySelectorAll('.yl-chats__group--project')]
+        .find((one) => one.querySelector('.yl-cproj__name')?.textContent === 'yolren')!
+        .querySelector('.yl-chats__more')!
+    expect(more().getAttribute('aria-expanded')).toBe('false')
+    await act(async () => {
+      main(FIRST_FOUR[3]!).focus()
+      main(FIRST_FOUR[3]!).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }),
+      )
+    })
+    expect(more().getAttribute('aria-expanded')).toBe('true')
+    expect(titlesIn('yolren').indexOf(FIRST_FOUR[3])).toBe(4)
+    expect(document.activeElement).toBe(main(FIRST_FOUR[3]!))
+  })
+
   it('does not move the top chat further up', async () => {
     await show()
     await act(async () => {
