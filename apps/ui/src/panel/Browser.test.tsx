@@ -869,11 +869,11 @@ describe('an address refused on the start page', () => {
     return el
   }
 
-  it('says it can’t reach the page and keeps the address, instead of an empty start page', async () => {
+  it('says the address can’t open here and keeps the address, instead of an empty start page', async () => {
     await act(async () => root.render(<BrowserPane active />))
     await openAddress('file:///C:/Windows/win.ini')
     await refuseAtAttach()
-    expect(host.textContent).toContain("Can't reach this page")
+    expect(host.textContent).toContain("This address can't open here")
     expect(field().value).toBe('file:///C:/Windows/win.ini')
   })
 
@@ -885,14 +885,14 @@ describe('an address refused on the start page', () => {
     const next = view()!
     expect(next).not.toBe(refused)
     expect(next.getAttribute('src')).toBe('http://127.0.0.1:4703/page')
-    expect(host.textContent).not.toContain("Can't reach this page")
+    expect(host.textContent).not.toContain("This address can't open here")
   })
 
   it('still goes back to the start page when a loaded page closes itself', async () => {
     await act(async () => root.render(<BrowserPane active />))
     const page = await openPage('http://127.0.0.1:4703/page')
     await act(async () => page.closeItself())
-    expect(host.textContent).not.toContain("Can't reach this page")
+    expect(host.textContent).not.toContain("This address can't open here")
     expect(host.querySelector('webview')).toBeNull()
   })
 })

@@ -467,7 +467,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       if (!wasReady) {
         refused.current = true
         setLoading(false)
-        setFailed({ url: first, reason: 'ERR_BLOCKED_BY_CLIENT' })
+        setFailed({ url: first, reason: 'ERR_BLOCKED_BY_CLIENT', code: -20 })
         return
       }
       closePage()
