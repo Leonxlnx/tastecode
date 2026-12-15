@@ -876,6 +876,11 @@ export function ChatList({
       const to = ids.indexOf(chat.id) + by
       if (to < 0 || to >= ids.length) return
       refocus.current = chat.id
+      // Past the project's first rows, behind its closed "Show more": that opens, so the
+      // chat stays in sight and keeps the focus (rows of a closed fold aren't drawn).
+      const key = `project:${chat.project}`
+      if (to >= FIRST.project && chat.id !== selected && !view.more.includes(key))
+        setView({ ...view, more: [...view.more, key] })
       reorder(chat, ids, to)
       return
     }
