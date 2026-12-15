@@ -10,6 +10,15 @@
  */
 export const CONSOLE_PER_SECOND = 500
 
+/**
+ * Dropping alone does not save the app from a page that logs in a tight loop: Chromium still hands
+ * main every message, and main's per-message work grew a backlog of gigabytes within seconds. A page
+ * that drops this many in one second is slowed down (see slowDownPage) until it loads another page.
+ */
+export const CONSOLE_SLOW_AT = 10_000
+/** How much slower such a page runs: its CPU time as the DevTools protocol's throttling counts it. */
+export const CONSOLE_SLOW_RATE = 20
+
 /** The warning that stands in for the messages dropped in one second. */
 export function droppedConsoleNote(dropped: number): string {
   return `${dropped} console ${dropped === 1 ? 'message was' : 'messages were'} dropped: the page logged more than ${CONSOLE_PER_SECOND} a second.`
@@ -52,7 +61,10 @@ function noteArgs([event, , , ...rest]: ConsoleArgs, dropped: number): ConsoleAr
  * second, then one warning with the count of what was dropped. Wraps the page's own emit, so
  * Electron's forwarding to the window sees only what passes.
  */
-export function boundConsoleMessages(page: Emitting, timers: Timers = realTimers): void {
+export function boundConsoleMessages(
+  page: Emitting,
+  { timers = realTimers, slowDown }: { timers?: Timers; slowDown?: () => void } = {},
+): void {
   if (typeof page.emit !== 'function' || typeof page.once !== 'function') return
   const emit = page.emit.bind(page)
   let since = -Infinity
@@ -60,8 +72,10 @@ export function boundConsoleMessages(page: Emitting, timers: Timers = realTimers
   let dropped = 0
   let last: ConsoleArgs | null = null
   let cancel: (() => void) | null = null
+  let slowed = false
   const report = () => {
     cancel = null
+    slowed = false
     const count = dropped
     const args = last
     dropped = 0
@@ -80,6 +94,10 @@ export function boundConsoleMessages(page: Emitting, timers: Timers = realTimers
       return emit(name, ...args)
     }
     dropped += 1
+    if (!slowed && dropped >= CONSOLE_SLOW_AT) {
+      slowed = true
+      slowDown?.()
+    }
     last = args as ConsoleArgs
     // The count is told once this second is over, also when the page then stays quiet.
     cancel ??= timers.later(report, Math.max(0, since + 1000 - now))
@@ -90,4 +108,51 @@ export function boundConsoleMessages(page: Emitting, timers: Timers = realTimers
     cancel = null
     last = null
   })
+}
+
+type Slowable = {
+  readonly debugger: {
+    isAttached(): boolean
+    attach(protocolVersion?: string): void
+    detach(): void
+    sendCommand(method: string, params?: object): Promise<unknown>
+  }
+  once(event: 'did-navigate', listener: () => void): unknown
+}
+
+/**
+ * Slows a page that floods its console down to CONSOLE_SLOW_RATE times less CPU, through the
+ * DevTools protocol, until its tab loads another page (a new document starts at full speed).
+ * Measured in the w11-browser2 pass: with the flooding page slowed, the app window answered in
+ * 4-5 ms and main stayed at about 130 MB; without, the window did not answer and main grew by about
+ * 1 GB every 10 s. Nothing happens when the page cannot be slowed (a debugger refuses to attach).
+ */
+const slowedPages = new WeakSet<object>()
+
+export function slowDownPage(page: Slowable): void {
+  if (slowedPages.has(page)) return
+  const tool = page.debugger
+  let attached = false
+  try {
+    if (!tool.isAttached()) {
+      tool.attach('1.3')
+      attached = true
+    }
+  } catch {
+    return
+  }
+  slowedPages.add(page)
+  void tool
+    .sendCommand('Emulation.setCPUThrottlingRate', { rate: CONSOLE_SLOW_RATE })
+    .catch(() => undefined)
+  const release = () => {
+    slowedPages.delete(page)
+    void tool
+      .sendCommand('Emulation.setCPUThrottlingRate', { rate: 1 })
+      .catch(() => undefined)
+      .finally(() => {
+        if (attached && tool.isAttached()) tool.detach()
+      })
+  }
+  page.once('did-navigate', release)
 }
