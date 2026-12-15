@@ -291,6 +291,8 @@ export function createChatService(deps: {
       questions: false,
       // Unknown until the source has said: images are offered only once it says it takes them.
       images: can ? can.imageFiles === true || can.images === true : false,
+      // Only an agent that said a message of `/compact` makes it compact now.
+      compact: !elsewhere && can?.context?.compactNow === true,
     }
   }
 
@@ -376,6 +378,19 @@ export function createChatService(deps: {
   const schedule = (chat: Open) => {
     chat.timer ??= setTimeout(() => flush(chat), FLUSH_MS)
   }
+
+  // A chat opened before its agent's capabilities arrived (a reload) learns them when they do,
+  // so what it can do, Compact among it, is not left at what was known then.
+  roster.subscribe(() => {
+    for (const chat of chats.values()) {
+      const before = chat.mirror.info.can
+      if (!before) continue
+      const can = canOf(sourceOf(chat.source), chat.elsewhere)
+      if (JSON.stringify(before) === JSON.stringify(can)) continue
+      chat.mirror.patchInfo({ can })
+      schedule(chat)
+    }
+  })
 
   const note = (chat: Open, text: string) => {
     chat.mirror.note(`note:${crypto.randomUUID()}`, text)

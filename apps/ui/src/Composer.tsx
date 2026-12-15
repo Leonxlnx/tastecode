@@ -54,6 +54,7 @@ import { useHeldSend } from './features/composer/held'
 import { useServerStartFailure } from './features/sidebar/server-start'
 import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
+import { ContextMeter } from './chat/ContextMeter'
 import { matching, SlashMenu } from './SlashMenu'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { logoFor, nameOf, tightest, useAgents } from './agents'
@@ -1091,6 +1092,13 @@ export function Composer({
           </span>
         </div>
         <div className="yl-chat__group">
+          {chat && info && (
+            <ContextMeter
+              info={info}
+              busy={working}
+              onCompact={() => sendMessage(chat.id, [{ text: '/compact' }], info.setup)}
+            />
+          )}
           {accounts.length > 1 && (
             <button
               ref={accountChip}

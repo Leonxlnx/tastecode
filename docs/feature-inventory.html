@@ -2023,7 +2023,7 @@
                 compatible current-context numerator
                 <span
                   class="ui ui-part"
-                  title="Context usage is in Chat info, not beside the picker."
+                  title="Draft: a ring in the chat box's tray, with Compact where the agent can (w11-ctx)."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -2033,7 +2033,13 @@
                   available without producing a false full-context ring, including when legacy
                   history replays; the meter draws a full faint track, the used arc and the
                   percentage, takes keyboard focus with a tooltip naming the tokens used, and keeps
-                  only the ring in a narrow composer</span
+                  only the ring in a narrow composer. Draft (w11-ctx): the new UI's chat box tray
+                  carries the ring with Fine / Getting full / Nearly full and the figures on hover
+                  or focus, nothing for an agent that reports no context (Grok print mode, Cursor);
+                  where the agent declares compaction on request (Claude Code, Codex) the ring opens
+                  Compact with one sentence on what it does, and every compaction leaves a
+                  "Compacted · context 740k → 38k" line in the agent's own figures, kept on
+                  reopening</span
                 ></span
               ></label
             >

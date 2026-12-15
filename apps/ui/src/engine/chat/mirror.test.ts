@@ -767,6 +767,53 @@ describe('what is known beside the items', () => {
     expect(chat.info.model).toBe('gpt-x')
     expect(chat.history().items.at(-1)).toMatchObject({ kind: 'turn', tokens: 300 })
   })
+
+  it('leaves one line where the agent compacted, in its own figures', () => {
+    const reading = (totalTokens: number, compactedFrom?: number) => ({
+      type: 'usage.updated' as const,
+      usage: {
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens,
+        contextWindow: 1_000_000,
+        ...(compactedFrom === undefined ? {} : { compactedFrom }),
+      },
+    })
+    const chat = run([
+      started(),
+      reading(740_000),
+      reading(38_000, 740_000),
+      // The same report read again (a reopened chat) stays one line.
+      reading(38_000, 740_000),
+      completed(),
+    ])
+    expect(chat.info.context).toEqual({ used: 38_000, max: 1_000_000 })
+    const lines = chat.history().items.filter((item) => item.kind === 'notice')
+    expect(lines).toEqual([
+      { id: 'compacted:740000:38000', kind: 'notice', text: 'Compacted · context 740k → 38k' },
+    ])
+  })
+
+  it('leaves no line for a reading without the size before', () => {
+    const chat = run([
+      started(),
+      {
+        type: 'usage.updated',
+        usage: {
+          inputTokens: 0,
+          cachedInputTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 9_000,
+          contextWindow: 200_000,
+        },
+      },
+      completed(),
+    ])
+    expect(chat.history().items.some((item) => item.kind === 'notice')).toBe(false)
+  })
 })
 
 describe('your own messages', () => {
