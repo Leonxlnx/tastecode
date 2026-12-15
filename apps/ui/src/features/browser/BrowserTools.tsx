@@ -43,6 +43,32 @@ export type PageView = HTMLElement & {
 
 type FoundEvent = Event & { result: { activeMatchOrdinal?: number; matches?: number } }
 
+/**
+ * Each page's key handlers, by its webContents id, behind one listener on the shell for all of
+ * them: with many Browsers open at once (Browser tabs), one listener each passed Node's limit of
+ * ten on the shell's channel ("MaxListenersExceededWarning: 11 harness:browserShortcut").
+ */
+const keyHandlers = new Map<number, Set<(key: BrowserKey) => void>>()
+let stopKeys: (() => void) | undefined
+
+function hearKeys(guest: number, handler: (key: BrowserKey) => void): () => void {
+  if (!keyHandlers.size)
+    stopKeys = browserShell().onBrowserShortcut?.((from, key) => {
+      for (const one of keyHandlers.get(from) ?? []) one(key)
+    })
+  const handlers = keyHandlers.get(guest) ?? new Set()
+  handlers.add(handler)
+  keyHandlers.set(guest, handlers)
+  return () => {
+    handlers.delete(handler)
+    if (!handlers.size) keyHandlers.delete(guest)
+    if (!keyHandlers.size) {
+      stopKeys?.()
+      stopKeys = undefined
+    }
+  }
+}
+
 /** Calls `onKey` for each browser key pressed inside the page `guest` (its webContents id). */
 export function useBrowserKeys(guest: number | null, onKey: (key: BrowserKey) => void) {
   const latest = useRef(onKey)
@@ -51,9 +77,7 @@ export function useBrowserKeys(guest: number | null, onKey: (key: BrowserKey) =>
   })
   useEffect(() => {
     if (guest === null) return
-    return browserShell().onBrowserShortcut?.((from, key) => {
-      if (from === guest) latest.current(key)
-    })
+    return hearKeys(guest, (key) => latest.current(key))
   }, [guest])
 }
 
