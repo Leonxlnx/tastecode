@@ -1,5 +1,5 @@
 import { isDesignBriefAttachment } from '@harness/design-agent/attachment'
-import { creatifyReminder, isCreatifyAttachment } from './creatify.js'
+import { isCreatifyAttachment } from './creatify.js'
 import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import { DEFAULT_ACCOUNT_ID, ProviderIdSchema, PRODUCT_NAME } from '@harness/contracts'
 import {
@@ -1792,7 +1792,7 @@ export class Orchestrator {
     const root = this.#defaultSkillsRoot
     this.#defaultSkills ??= root
       ? loadDefaultSkills(root)
-      : { root: '', skills: [], commands: [], catalog: '', creatify: '' }
+      : { root: '', skills: [], commands: [], catalog: '', creatify: '', creatifyAgain: '' }
     return this.#defaultSkills
   }
 
@@ -3911,7 +3911,9 @@ export class Orchestrator {
         (await this.#isProviderCommand(threadId, entry, text))
       // A session that already has the whole note gets a reminder of it.
       const creatifyNote =
-        creatify && this.#creatifyNoted.has(entry.session) ? creatifyReminder() : creatify
+        creatify && this.#creatifyNoted.has(entry.session)
+          ? this.#bundledSkills().creatifyAgain
+          : creatify
       const words = `${text}${creatifyNote}`
       const own = brief ? `${DESIGN_FOLLOW_UP_NOTICE}${words}` : words
       const ownPrompt = instructed ? `${PLAN_ONLY_INSTRUCTION}${own}` : own
@@ -4403,7 +4405,9 @@ export class Orchestrator {
         ? this.#bundledSkills().creatify
         : ''
     const steerNote =
-      fullSteerNote && this.#creatifyNoted.has(session) ? creatifyReminder() : fullSteerNote
+      fullSteerNote && this.#creatifyNoted.has(session)
+        ? this.#bundledSkills().creatifyAgain
+        : fullSteerNote
     // The agent's own copy of the steered words is left out of a turn TasteCode
     // records the prompts of, so there TasteCode records these too.
     const recordsSteer = Boolean(
