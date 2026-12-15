@@ -144,8 +144,6 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
   they wait until you send again. They are sent.
 - A waiting message with a picture may offer no Edit when the chat's agent takes no pictures.
   Remove it and send it again.
-- Clearing the Browser's address and pressing Enter leaves the field empty until you leave it.
-  Escape or a click elsewhere puts the address back.
 - Rarely, a program an agent started keeps running after Syntax quits.
 - Turning computer use on reaches chats started after that, not a chat whose agent is already
   running.
@@ -266,7 +264,9 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   agent takes no pictures (qa11a BUG 1; `editable` in `apps/ui/src/chat/Queued.tsx` needs the
   picture's saved path; a picture row that was first in the card had Edit). Made exact: the
   empty Browser address (qa11b BUG 1; `submit` and `onBlur` in
-  `apps/ui/src/panel/Browser.tsx`).
+  `apps/ui/src/panel/Browser.tsx`). Removed on 2026-12-15 as fixed: Enter on an emptied field
+  now puts the page's address back and loads nothing, as Escape does (`submit` in
+  `apps/ui/src/panel/Browser.tsx`, tests "Enter in an emptied address field").
 
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
