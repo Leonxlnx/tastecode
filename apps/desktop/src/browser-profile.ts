@@ -12,7 +12,6 @@ import {
   type WebContents,
 } from 'electron'
 import { clearBrowsingData } from './browser-clear.js'
-import { RequestFlood, stopFloodingPage } from './browser-flood.js'
 import { restartBrowserPage } from './browser-page-state.js'
 import { BrowserDownloads } from './browser-downloads.js'
 import { BrowserExtensions, type BrowserExtensionInfo } from './browser-extensions.js'
@@ -72,7 +71,6 @@ export function createBrowserProfile(options: {
     download: (item, embedder) => downloads.start(item, embedder),
     agentSession: () => agentSession(),
     userSession: () => browserSession(),
-    flood: new RequestFlood((id) => stopFloodingPage(webContents.fromId(id))),
   }
 
   const browserSession = () => {

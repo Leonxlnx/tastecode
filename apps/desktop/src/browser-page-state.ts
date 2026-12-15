@@ -8,12 +8,10 @@
  */
 
 export const BROWSER_PAGE_STATES = ['unresponsive', 'responsive'] as const
-/** Every state a window hears of: also 'flooded', a page main stopped (browser-flood.ts). */
-const HEARD = ['unresponsive', 'responsive', 'flooded'] as const
-export type BrowserPageState = (typeof HEARD)[number]
+export type BrowserPageState = (typeof BROWSER_PAGE_STATES)[number]
 export type BrowserPageStateMessage = { guestId: number; state: BrowserPageState }
 
-const states = new Set<string>(HEARD)
+const states = new Set<string>(BROWSER_PAGE_STATES)
 
 export function isBrowserPageStateMessage(value: unknown): value is BrowserPageStateMessage {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false

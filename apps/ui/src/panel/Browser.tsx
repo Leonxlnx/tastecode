@@ -55,16 +55,12 @@ type GoneEvent = Event & { details?: { reason?: string } }
  * it stopped answering (a busy loop; Chromium notices once the user clicks or types in it, and it
  * may answer again by itself).
  */
-type Trouble = 'crashed' | 'unresponsive' | 'flooded'
+type Trouble = 'crashed' | 'unresponsive'
 const TROUBLE: Record<Trouble, { title: string; detail: string }> = {
   crashed: { title: 'This page crashed', detail: 'Reload to open it again.' },
   unresponsive: {
     title: 'This page isn’t responding',
     detail: 'It may recover by itself, or reload it.',
-  },
-  flooded: {
-    title: 'This page was stopped',
-    detail: 'It kept sending requests and slowed the app down. Reload to try it again.',
   },
 }
 
@@ -380,13 +376,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   useBrowserKeys(guest, onKey)
   useBrowserPageState(guest, (state) =>
     setTrouble((was) =>
-      state === 'flooded'
-        ? 'flooded'
-        : state === 'unresponsive'
-          ? (was ?? 'unresponsive')
-          : was === 'unresponsive'
-            ? null
-            : was,
+      state === 'unresponsive' ? (was ?? 'unresponsive') : was === 'unresponsive' ? null : was,
     ),
   )
 
@@ -455,8 +445,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       const reason = (e as GoneEvent).details?.reason
       if (reason === 'clean-exit' || restarting.current) return
       setLoading(false)
-      // A page main stopped for flooding ends this way too: it keeps saying why.
-      setTrouble((was) => (was === 'flooded' ? was : 'crashed'))
+      setTrouble('crashed')
     }
     // The page closed itself (window.close()): Electron destroys it but keeps its <webview>
     // with the last picture, and nothing can be asked of it anymore. The tab goes back to its

@@ -89,8 +89,6 @@ export type BrowserSessionServices = {
   userSession?: () => Session
   /** Pop-up windows (browser-popup-windows.ts); without it every pop-up loads in its own tab. */
   popups?: BrowserPopupWindows
-  /** Counts every page's requests and stops one that floods (browser-flood.ts). */
-  flood?: { count(webContentsId: number | undefined): void }
 }
 
 /** Makes the window a page's pop-up opens in, and looks after it once it exists. */
@@ -453,13 +451,6 @@ export function configureBrowserSession(
         !isExtensionBackground(details.url, details.webContents),
     })
   })
-  // A page that keeps sending requests slows the whole app down: each finished or failed request
-  // is counted for its page, in both sessions (browser-flood.ts).
-  const flood = services.flood
-  if (flood) {
-    browserSession.webRequest.onCompleted((details) => flood.count(details.webContentsId))
-    browserSession.webRequest.onErrorOccurred((details) => flood.count(details.webContentsId))
-  }
   if (kind !== 'user') {
     browserSession.setPermissionCheckHandler(() => false)
     browserSession.setPermissionRequestHandler((_contents, _permission, callback) =>

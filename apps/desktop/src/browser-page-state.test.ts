@@ -35,7 +35,6 @@ describe('isBrowserPageStateMessage', () => {
   it('accepts exactly a guest id and a known state', () => {
     expect(isBrowserPageStateMessage({ guestId: 3, state: 'unresponsive' })).toBe(true)
     expect(isBrowserPageStateMessage({ guestId: 3, state: 'responsive' })).toBe(true)
-    expect(isBrowserPageStateMessage({ guestId: 3, state: 'flooded' })).toBe(true)
     expect(isBrowserPageStateMessage({ guestId: 3, state: 'crashed' })).toBe(false)
     expect(isBrowserPageStateMessage({ guestId: 0, state: 'responsive' })).toBe(false)
     expect(isBrowserPageStateMessage({ guestId: 1.5, state: 'responsive' })).toBe(false)
