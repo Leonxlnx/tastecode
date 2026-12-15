@@ -38,7 +38,7 @@ type Said = Extract<ChatItem, { kind: 'user' }>
 
 /** A chat's waiting messages by their items' ids, in the order they go; `steer`: one can go
     to the agent now. */
-export type Queue = { items: readonly string[]; steer: boolean }
+export type Queue = { items: readonly string[]; steer: boolean; held?: boolean }
 
 const NONE: Queue = { items: [], steer: false }
 const queues = new Map<string, Queue>()
@@ -52,7 +52,11 @@ host.on((message) => {
     was.some((id, at) => message.items[at] !== id) &&
     was.every((id) => message.items.includes(id))
   const from = moved ? places(was) : null
-  queues.set(message.chat, { items: message.items, steer: message.steer })
+  queues.set(message.chat, {
+    items: message.items,
+    steer: message.steer,
+    ...(message.held === undefined ? {} : { held: message.held }),
+  })
   for (const listener of listeners) listener()
   if (from) requestAnimationFrame(() => glide(from))
 })
@@ -115,6 +119,12 @@ export function queuedLast(rows: Row[], queue: Queue): Row[] {
   }
   return rest.concat(waits.sort((a, b) => place(a) - place(b)))
 }
+
+/** Whether the chat's waiting messages wait for you to send again, rather than going when
+    the agent finishes. The server says whether a Stop holds them (`held`): between two turns
+    of a queue it sends, no turn runs, yet nothing waits for you. Where it does not say: none
+    goes while no turn runs. */
+export const waitsForYou = (working: boolean, queue: Queue) => queue.held ?? !working
 
 /** What a waiting message's note says: the designer's while the turn runs; after a Stop,
     that it waits for you. */

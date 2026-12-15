@@ -298,7 +298,7 @@ type QueuedTurnEntry = QueuedTurn & {
    */
   fromDesktop?: true
 }
-type QueueState = { items: QueuedTurn[]; canSteer: boolean }
+type QueueState = { items: QueuedTurn[]; canSteer: boolean; held: boolean }
 type PendingTurnStart = {
   acceptedAt: number
   submission?: UserSubmission
@@ -4220,6 +4220,7 @@ export class Orchestrator {
     return {
       items: this.#queueEntries(threadId).map((item) => this.#publicQueuedTurn(item)),
       canSteer: this.#canSteerQueue(threadId),
+      held: this.#queueWaitsForUser(threadId),
     }
   }
 
@@ -4234,7 +4235,8 @@ export class Orchestrator {
   /**
    * Whether the chat's waiting prompts go only when the user sends again: a Stop held them, or
    * the server started since (store.ts puts prompts it was sending back in the queue, and
-   * nothing attaches the chat's agent for them until the user sends).
+   * nothing attaches the chat's agent for them until the user sends). Not while they go one
+   * per turn, also not in the gap between two turns. Send now asks it too (steerQueuedTurn).
    */
   #queueWaitsForUser(threadId: string): boolean {
     if (this.#heldQueues.has(threadId)) return true
@@ -4265,23 +4267,30 @@ export class Orchestrator {
     this.#heldQueues.add(threadId)
     const count = this.#queueEntries(threadId).length
     this.#logQueue(threadId, `held ${count} prompt(s) on a Stop by ${by}`)
+    // The window says they wait for the user from now, not once the stopped turn has ended.
+    this.#pushQueue(threadId)
   }
 
   /** Ends a Stop's hold on the queue, and tells clients what that does to its actions. */
   #releaseHeldQueue(threadId: string, by: string): void {
     if (!this.#heldQueues.has(threadId)) return
-    const couldSteer = this.#canSteerQueue(threadId)
     this.#heldQueues.delete(threadId)
     this.#logQueue(
       threadId,
       `released ${this.#queueEntries(threadId).length} held prompt(s) by ${by}`,
     )
-    this.#notifySteerChange(threadId, couldSteer)
+    // Always told: the window stops saying they wait for the user, whatever the agent can steer.
+    this.#pushQueue(threadId)
   }
 
   #notifySteerChange(threadId: string, previous: boolean): void {
     if (previous === this.#canSteerQueue(threadId)) return
     // Detached runtimes still need to revoke the capability clients cached.
+    this.#pushQueue(threadId)
+  }
+
+  /** Tells clients the chat's queue, attached or not. */
+  #pushQueue(threadId: string): void {
     try {
       this.#onQueue(threadId, this.queue(threadId))
     } catch {

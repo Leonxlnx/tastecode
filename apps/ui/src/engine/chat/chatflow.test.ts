@@ -219,6 +219,83 @@ describe('waiting messages', () => {
     })
   })
 
+  it('tells whether a Stop holds them, as the server says, and nothing where it does not say', async () => {
+    const { service, transport, of } = engine({
+      'thread.queue': () => ({ items: [queued('q1', 'one')], canSteer: true, held: true }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: true })
+    // The user sent again: the server sends them one per turn now.
+    transport.emit('thread.queue', {
+      threadId: 'th-1',
+      items: [queued('q1', 'one')],
+      canSteer: true,
+      held: false,
+    })
+    await wait(FLUSH_MS)
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: false })
+    // An older server does not say.
+    transport.emit('thread.queue', { threadId: 'th-1', items: [], canSteer: false })
+    await wait(FLUSH_MS)
+    expect(of('chat.queue').at(-1)).not.toHaveProperty('held')
+  })
+
+  it('says they wait for you from the window’s own Stop, before the server’s hold arrives', async () => {
+    let stopped: () => void = () => {}
+    const { service, of } = engine({
+      ...running,
+      'thread.queue': () => ({ items: [queued('q1', 'one')], canSteer: true, held: false }),
+      'thread.interrupt': () => new Promise<object>((resolve) => (stopped = () => resolve({}))),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: false })
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    // The server holds a queue on every Stop; the window says so at once.
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: true })
+    stopped()
+    await wait()
+  })
+
+  it('takes the Stop’s hold back where the server refused the Stop', async () => {
+    const { service, of } = engine({
+      ...running,
+      'thread.queue': () => ({ items: [queued('q1', 'one')], canSteer: true, held: false }),
+      'thread.interrupt': () => {
+        throw new Error('refused')
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait(FLUSH_MS)
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: false })
+  })
+
+  it('leaves the note to the old rule on a Stop where the server does not say', async () => {
+    const { service, of } = engine({
+      ...running,
+      'thread.queue': () => ({ items: [queued('q1', 'one')], canSteer: true }),
+      'thread.interrupt': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const told = of('chat.queue').length
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(
+      of('chat.queue')
+        .slice(told)
+        .some((message) => 'held' in message),
+    ).toBe(false)
+  })
+
   it('takes one back: the server forgets it, its row goes, and the window hears it went', async () => {
     const { service, asked, of, items } = engine({
       ...running,
