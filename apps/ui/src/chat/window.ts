@@ -114,14 +114,22 @@ function topOf(el: Element, base: number) {
 /**
  * A turn drawn again is already there: what comes in with an animation when it's new (a
  * message rising, a reply fading in, chat.css) is put at its end before it's painted.
+ * All of them are found before any is finished: reading a CSS animation's timing brings the
+ * page's style and layout up to date, so reading it after another one finished laid the page
+ * out once per animation (55 times for five turns drawn back).
  */
-function settled(wrap: Element) {
-  if (typeof CSSAnimation === 'undefined' || !wrap.getAnimations) return
-  for (const animation of wrap.getAnimations({ subtree: true })) {
-    if (!(animation instanceof CSSAnimation)) continue
-    if (animation.effect?.getTiming().iterations === Infinity) continue
-    animation.finish()
+export function settled(wraps: Iterable<Element>) {
+  if (typeof CSSAnimation === 'undefined') return
+  const ending: Animation[] = []
+  for (const wrap of wraps) {
+    if (!wrap.getAnimations) continue
+    for (const animation of wrap.getAnimations({ subtree: true })) {
+      if (!(animation instanceof CSSAnimation)) continue
+      if (animation.effect?.getTiming().iterations === Infinity) continue
+      ending.push(animation)
+    }
   }
+  for (const animation of ending) animation.finish()
 }
 
 /**
@@ -421,8 +429,11 @@ export function useTurnWindow({
           part: n <= FIRST_TURNS && (from > 0 || to !== null),
         }),
       )
-      for (const wrap of col.querySelectorAll<HTMLElement>(':scope > [data-turn]'))
-        if (!wasDrawn.has(wrap.dataset.turn!)) settled(wrap)
+      settled(
+        [...col.querySelectorAll<HTMLElement>(':scope > [data-turn]')].filter(
+          (wrap) => !wasDrawn.has(wrap.dataset.turn!),
+        ),
+      )
       if (!anchor) return
       const moved = turnTop(col, anchor.key, box.getBoundingClientRect().top - box.scrollTop)
       if (moved === null) return
@@ -508,8 +519,9 @@ export function useTurnWindow({
     }
     const base = box.getBoundingClientRect().top - box.scrollTop
     let anchor: { key: string; top: number } | null = null
-    for (const wrap of col.querySelectorAll<HTMLElement>(':scope > [data-turn]')) {
-      settled(wrap)
+    const wraps = col.querySelectorAll<HTMLElement>(':scope > [data-turn]')
+    settled(wraps)
+    for (const wrap of wraps) {
       const first: Element | null = anchor ? null : firstBox(wrap)
       if (first && first.getBoundingClientRect().bottom - base > box.scrollTop)
         anchor = { key: wrap.dataset.turn!, top: topOf(first, base) }
@@ -531,7 +543,7 @@ export function useTurnWindow({
     if (!finishing.current) return
     finishing.current = false
     const col = column.current
-    if (col) for (const wrap of col.querySelectorAll(':scope > [data-turn]')) settled(wrap)
+    if (col) settled(col.querySelectorAll(':scope > [data-turn]'))
   })
 
   const narrow = () => {
