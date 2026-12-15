@@ -52,7 +52,7 @@ import { followEnd, type Follower } from './follow'
 import { Folds, imageNumber, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
 import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
-import { QueueRowActs, useQueue, type Queue } from './Queued'
+import { QueueRowActs, useQueue, waitsForYou, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
 import {
   folderOf,
@@ -863,7 +863,7 @@ export function ChatView({
               </div>
               <div className="yl-queue__tray">
                 <span className="yl-queue__note">
-                  {working
+                  {!waitsForYou(working, queue)
                     ? `${queued.length > 1 ? `${queued.length} messages send` : 'Sends'} when the agent finishes`
                     : `${queued.length > 1 ? `${queued.length} messages wait` : 'Waits'} until you send again`}
                 </span>

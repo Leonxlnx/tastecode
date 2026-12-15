@@ -434,6 +434,8 @@ function harness(
   const logs: string[] = []
   const queueChanges: Array<{ threadId: string; itemIds: string[] }> = []
   const queueStates: Array<{ threadId: string; itemIds: string[]; canSteer: boolean }> = []
+  /** Whether each queue push said a Stop holds the queue. */
+  const queueHelds: Array<{ threadId: string; held: boolean | undefined }> = []
   const usageChanges: ProviderId[] = []
   const mcpChanges: Array<{ provider: ProviderId; projectPath: string }> = []
   const commandChanges: Array<{ provider: ProviderId; projectPath: string }> = []
@@ -511,6 +513,7 @@ function harness(
       const itemIds = state.items.map(({ id }) => id)
       queueChanges.push({ threadId, itemIds })
       queueStates.push({ threadId, itemIds, canSteer: state.canSteer })
+      queueHelds.push({ threadId, held: state.held })
       if (queueNotificationError.current) throw queueNotificationError.current
     },
     onSideEvent: (threadId, event) => sideReceived.push({ threadId, event }),
@@ -558,6 +561,7 @@ function harness(
     logs,
     queueChanges,
     queueStates,
+    queueHelds,
     usageChanges,
     mcpChanges,
     commandChanges,
@@ -718,7 +722,7 @@ describe('queue steering capability lifecycle', () => {
         }
         await orchestrator.submitTurn(threadId, 'First')
 
-        expect(orchestrator.queue(threadId)).toEqual({ items: [], canSteer: true })
+        expect(orchestrator.queue(threadId)).toEqual({ items: [], canSteer: true, held: false })
         expect(queueStates).toEqual([{ threadId, itemIds: [], canSteer: true }])
         sessions[0]!.emit(turnStarted(threadId, 's1-turn'))
         sessions[0]!.emit(message('Streaming', 's1-turn'))
@@ -4525,7 +4529,11 @@ describe('persisted threads', () => {
     const { orchestrator, sessions, resumedIds, resumedIn } = harness(undefined, store)
 
     try {
-      expect(orchestrator.queue('persisted-thread')).toEqual({ items: [], canSteer: false })
+      expect(orchestrator.queue('persisted-thread')).toEqual({
+        items: [],
+        canSteer: false,
+        held: false,
+      })
       const first = orchestrator.submitTurn('persisted-thread', 'first')
       const second = orchestrator.submitTurn('persisted-thread', 'second')
 
@@ -5862,6 +5870,57 @@ describe('several sessions at once', () => {
       session.emit({ type: 'turn.completed', turnId: 't2', status: 'completed' })
       await vi.waitFor(() => expect(session.sent).toEqual(['running', 'sent by accident', 'next']))
       await orchestrator.disposeAll()
+    })
+
+    describe('tell clients whether they are held', () => {
+      it('held after the Stop, and no longer once the user sends again', async () => {
+        const { orchestrator, thread, session, queueHelds } = await stoppedWithQueue()
+        expect(orchestrator.queue(thread.id).held).toBe(true)
+        expect(queueHelds.filter((item) => item.threadId === thread.id).at(-1)?.held).toBe(true)
+
+        queueHelds.length = 0
+        await orchestrator.submitTurn(thread.id, 'next')
+        // The release itself reaches the window, before any turn starts.
+        expect(queueHelds[0]).toEqual({ threadId: thread.id, held: false })
+        expect(orchestrator.queue(thread.id).held).toBe(false)
+        await vi.waitFor(() => expect(session.sent).toEqual(['running', 'sent by accident']))
+        // Between two turns of the released queue nothing runs, and still nothing is held.
+        session.emit({ type: 'turn.completed', turnId: 't2', status: 'completed' })
+        expect(orchestrator.queue(thread.id).held).toBe(false)
+        expect(queueHelds.every((item) => item.held === false)).toBe(true)
+        await orchestrator.disposeAll()
+      })
+
+      it('no longer held once the user sends one of them now', async () => {
+        const { orchestrator, thread, session, queuedId, queueHelds } = await stoppedWithQueue()
+        queueHelds.length = 0
+        await orchestrator.steerQueuedTurn(thread.id, queuedId)
+        await vi.waitFor(() => expect(session.sent).toEqual(['running', 'sent by accident']))
+        expect(queueHelds[0]).toEqual({ threadId: thread.id, held: false })
+        expect(orchestrator.queue(thread.id).held).toBe(false)
+        await orchestrator.disposeAll()
+      })
+
+      it('held after a restart, where the queue waits for the user', async () => {
+        const { orchestrator, thread, store } = await stoppedWithQueue()
+        await orchestrator.disposeAll()
+        const restarted = harness(undefined, store)
+        expect(restarted.orchestrator.queue(thread.id).items.map((item) => item.text)).toEqual([
+          'sent by accident',
+        ])
+        expect(restarted.orchestrator.queue(thread.id).held).toBe(true)
+        await restarted.orchestrator.disposeAll()
+      })
+
+      it('not held while prompts wait behind a running turn', async () => {
+        const { sessions, orchestrator } = harness()
+        const thread = await orchestrator.startThread('codex', '/repo')
+        sessions[0]!.turnIds = ['t1', 't2']
+        await orchestrator.submitTurn(thread.id, 'running')
+        await orchestrator.submitTurn(thread.id, 'waiting')
+        expect(orchestrator.queue(thread.id).held).toBe(false)
+        await orchestrator.disposeAll()
+      })
     })
 
     describe('in the server log', () => {

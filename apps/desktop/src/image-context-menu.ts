@@ -1,6 +1,15 @@
 import { clipboard, Menu, shell, type BrowserWindow, type WebContents } from 'electron'
 
-export function configureImageContextMenu(contents: WebContents, window: BrowserWindow): void {
+/**
+ * The native menu of a link or a picture. `openInTab`: where the window's own page opens a web
+ * address in a top tab of its own (the interface's Browser tab); given for the window's page
+ * only, never for a web page shown in its Browser.
+ */
+export function configureImageContextMenu(
+  contents: WebContents,
+  window: BrowserWindow,
+  openInTab?: (url: string) => void,
+): void {
   contents.on('context-menu', (_event, params) => {
     if (params.linkURL) {
       const url = params.linkURL
@@ -13,6 +22,9 @@ export function configureImageContextMenu(contents: WebContents, window: Browser
             if (canOpen) void shell.openExternal(url).catch(() => {})
           },
         },
+        ...(openInTab
+          ? [{ label: 'Open in Tab', enabled: canOpen, click: () => canOpen && openInTab(url) }]
+          : []),
         { type: 'separator' },
         { label: 'Copy Link', click: () => clipboard.writeText(url) },
       ]).popup({ window })

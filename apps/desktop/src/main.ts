@@ -65,6 +65,7 @@ import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-
 import { handleAgentBrowserIpc } from './agent-browser-access.js'
 import { createBrowserPopupWindows } from './browser-popup-windows.js'
 import { createBrowserProfile } from './browser-profile.js'
+import { forwardBrowserPageState } from './browser-page-state.js'
 import { forwardBrowserShortcuts } from './browser-shortcuts.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
@@ -809,10 +810,13 @@ function createWindow(): void {
   window.webContents.on('render-process-gone', () => keepAwake.pageGone())
   window.on('closed', () => keepAwake.pageGone())
   configureEmbeddedBrowser(window.webContents, browserProfile.services)
-  configureImageContextMenu(window.webContents, window)
+  configureImageContextMenu(window.webContents, window, (url) =>
+    window.webContents.send(LUNERI_CHANNELS.openTab, url),
+  )
   window.webContents.on('did-attach-webview', (_event, guest) => {
     configureImageContextMenu(guest, window)
     forwardBrowserShortcuts(guest, window.webContents)
+    forwardBrowserPageState(guest, window.webContents)
   })
   restoreMainWindowPresence(process.platform, app, window)
   const windowStatePersistence = persistMainWindowState(

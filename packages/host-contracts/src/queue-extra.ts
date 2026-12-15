@@ -18,7 +18,8 @@ export type QueueClientMessage =
 export type QueueHostMessage =
   /** The chat's waiting messages, by their items' ids, in the order they'll go; `steer`:
       one can be handed to the agent now (`chat.steer`). Told when a chat is opened and on
-      every change. */
-  | { type: 'chat.queue'; chat: string; items: string[]; steer: boolean }
+      every change. `held`: a Stop holds them until you send again; false while they go one
+      per turn; absent where the server does not say. */
+  | { type: 'chat.queue'; chat: string; items: string[]; steer: boolean; held?: boolean }
   /** Whether a waiting message was taken back (`chat.unqueue`), or why not. */
   | { type: 'chat.unqueued'; id: string; ok: boolean; error?: string }

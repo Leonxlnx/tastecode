@@ -24,6 +24,7 @@ import {
   useBrowserDownloads,
   type BrowserDownload,
   type BrowserKey,
+  type BrowserPageState,
 } from './shell'
 // The find box is the chat's own (chat/FindBar.tsx), so its look comes from the chat's sheet.
 import '../../styles/chat.css'
@@ -43,6 +44,32 @@ export type PageView = HTMLElement & {
 
 type FoundEvent = Event & { result: { activeMatchOrdinal?: number; matches?: number } }
 
+/**
+ * Each page's key handlers, by its webContents id, behind one listener on the shell for all of
+ * them: with many Browsers open at once (Browser tabs), one listener each passed Node's limit of
+ * ten on the shell's channel ("MaxListenersExceededWarning: 11 harness:browserShortcut").
+ */
+const keyHandlers = new Map<number, Set<(key: BrowserKey) => void>>()
+let stopKeys: (() => void) | undefined
+
+function hearKeys(guest: number, handler: (key: BrowserKey) => void): () => void {
+  if (!keyHandlers.size)
+    stopKeys = browserShell().onBrowserShortcut?.((from, key) => {
+      for (const one of keyHandlers.get(from) ?? []) one(key)
+    })
+  const handlers = keyHandlers.get(guest) ?? new Set()
+  handlers.add(handler)
+  keyHandlers.set(guest, handlers)
+  return () => {
+    handlers.delete(handler)
+    if (!handlers.size) keyHandlers.delete(guest)
+    if (!keyHandlers.size) {
+      stopKeys?.()
+      stopKeys = undefined
+    }
+  }
+}
+
 /** Calls `onKey` for each browser key pressed inside the page `guest` (its webContents id). */
 export function useBrowserKeys(guest: number | null, onKey: (key: BrowserKey) => void) {
   const latest = useRef(onKey)
@@ -51,9 +78,48 @@ export function useBrowserKeys(guest: number | null, onKey: (key: BrowserKey) =>
   })
   useEffect(() => {
     if (guest === null) return
-    return browserShell().onBrowserShortcut?.((from, key) => {
-      if (from === guest) latest.current(key)
+    return hearKeys(guest, (key) => latest.current(key))
+  }, [guest])
+}
+
+/**
+ * Each page's state handlers, by its webContents id, behind one listener on the shell: with
+ * Browser tabs (#2988), one listener per Browser passed Node's limit of ten on the shell's
+ * channel ("MaxListenersExceededWarning: 11 harness:browserPageState").
+ */
+const stateHandlers = new Map<number, Set<(state: BrowserPageState) => void>>()
+let stopStates: (() => void) | undefined
+
+function hearStates(guest: number, handler: (state: BrowserPageState) => void): () => void {
+  if (!stateHandlers.size)
+    stopStates = browserShell().onBrowserPageState?.((from, state) => {
+      for (const one of stateHandlers.get(from) ?? []) one(state)
     })
+  const handlers = stateHandlers.get(guest) ?? new Set()
+  handlers.add(handler)
+  stateHandlers.set(guest, handlers)
+  return () => {
+    handlers.delete(handler)
+    if (!handlers.size) stateHandlers.delete(guest)
+    if (!stateHandlers.size) {
+      stopStates?.()
+      stopStates = undefined
+    }
+  }
+}
+
+/** Calls `onState` when the page `guest` (its webContents id) stops answering or answers again. */
+export function useBrowserPageState(
+  guest: number | null,
+  onState: (state: BrowserPageState) => void,
+) {
+  const latest = useRef(onState)
+  useEffect(() => {
+    latest.current = onState
+  })
+  useEffect(() => {
+    if (guest === null) return
+    return hearStates(guest, (state) => latest.current(state))
   }, [guest])
 }
 
