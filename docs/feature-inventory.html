@@ -5279,17 +5279,21 @@
                   page passes at most 500 console messages a second on to the window and drops the
                   rest with one warning that counts them, so the agent's console tool still gets the
                   newest lines (#3009), and a page that sends 10,000 console lines within one second
-                  runs 20 times slower until its tab loads another page (#3010); loads after the
-                  first page keep it visible under a thin progress line; after Enter the address
-                  field keeps the address just opened, also while a new view loads or when its load
-                  fails; a Browser tab the user opened lists Recently used pages from earlier tabs
-                  and app sessions, newest first and up to 50, each with its title, address and age,
-                  and a row opens its page in that tab; a row's remove button takes one page off the
-                  list and Clear empties it; only pages that finished loading are listed, never the
-                  agent's tab or a Design preview, and the list stays in this device's renderer
-                  storage; at rest the address field cuts a long address in its path and never in
-                  its host (when even the host does not fit, its start goes and the site's own name
-                  at its end stays, as in pop-up titles); focused, it shows the whole address</span
+                  runs 20 times slower until its tab loads another page (#3010), and a page that
+                  still floods 2 s after that slow-down was asked for (a loop that never ends, which
+                  no slow-down reaches) has its page process ended, once per document, so the app
+                  stays usable and the tab can load another address, be reloaded or closed (#3014);
+                  loads after the first page keep it visible under a thin progress line; after Enter
+                  the address field keeps the address just opened, also while a new view loads or
+                  when its load fails; a Browser tab the user opened lists Recently used pages from
+                  earlier tabs and app sessions, newest first and up to 50, each with its title,
+                  address and age, and a row opens its page in that tab; a row's remove button takes
+                  one page off the list and Clear empties it; only pages that finished loading are
+                  listed, never the agent's tab or a Design preview, and the list stays in this
+                  device's renderer storage; at rest the address field cuts a long address in its
+                  path and never in its host (when even the host does not fit, its start goes and
+                  the site's own name at its end stays, as in pop-up titles); focused, it shows the
+                  whole address</span
                 ></span
               ></label
             >
