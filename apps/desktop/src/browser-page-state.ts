@@ -52,17 +52,41 @@ type RestartablePage = {
   isCrashed(): boolean
   forcefullyCrashRenderer(): void
   reload(): void
+  once(event: 'render-process-gone', listener: () => void): unknown
+  removeListener(event: 'render-process-gone', listener: () => void): unknown
 }
+
+/** How long a page that doesn't answer gets to go before it is loaded again anyway. */
+export const RESTART_WAIT_MS = 3000
 
 /**
  * Loads a Browser page again in a new process: one that crashed, or one that does not answer
  * (its process is ended first). Only a <webview> page shown by the window that asks; anything
  * else is left alone and answers false.
  */
-export function restartBrowserPage(page: RestartablePage | undefined, asker: unknown): boolean {
+export function restartBrowserPage(
+  page: RestartablePage | undefined,
+  asker: unknown,
+  wait: (fn: () => void, ms: number) => unknown = setTimeout,
+): boolean {
   if (!page || page.isDestroyed() || page.getType() !== 'webview') return false
   if (page.hostWebContents !== asker) return false
-  if (!page.isCrashed()) page.forcefullyCrashRenderer()
-  page.reload()
+  if (page.isCrashed()) {
+    page.reload()
+    return true
+  }
+  // The process ends after forcefullyCrashRenderer returns: a reload asked at once starts in the
+  // process that is going and goes with it, which left the page grey and without a word. The
+  // reload waits for the process to be gone (or, should that never be said, a few seconds).
+  let done = false
+  const load = () => {
+    if (done) return
+    done = true
+    page.removeListener('render-process-gone', load)
+    if (!page.isDestroyed()) page.reload()
+  }
+  page.once('render-process-gone', load)
+  page.forcefullyCrashRenderer()
+  wait(load, RESTART_WAIT_MS)
   return true
 }

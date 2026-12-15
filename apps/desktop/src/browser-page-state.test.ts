@@ -4,6 +4,7 @@ import {
   forwardBrowserPageState,
   isBrowserPageStateMessage,
   restartBrowserPage,
+  RESTART_WAIT_MS,
 } from './browser-page-state.js'
 
 describe('forwardBrowserPageState', () => {
@@ -46,29 +47,58 @@ describe('isBrowserPageStateMessage', () => {
 
 describe('restartBrowserPage', () => {
   const window = { name: 'app window' }
-  const page = (over: Partial<Record<string, unknown>> = {}) => ({
-    getType: () => 'webview',
-    hostWebContents: window,
-    isDestroyed: () => false,
-    isCrashed: () => false,
-    forcefullyCrashRenderer: vi.fn(),
-    reload: vi.fn(),
-    ...over,
+  const page = (over: Partial<Record<string, unknown>> = {}) => {
+    const events = new EventEmitter()
+    return Object.assign(events, {
+      getType: () => 'webview',
+      hostWebContents: window,
+      isDestroyed: () => false,
+      isCrashed: () => false,
+      forcefullyCrashRenderer: vi.fn(),
+      reload: vi.fn(),
+      ...over,
+    })
+  }
+  const never = () => undefined
+
+  it('ends a page that does not answer, then loads it again once its process is gone', () => {
+    const busy = page()
+    expect(restartBrowserPage(busy, window, never)).toBe(true)
+    expect(busy.forcefullyCrashRenderer).toHaveBeenCalledTimes(1)
+    // A reload asked before the process has gone would start in it and go with it.
+    expect(busy.reload).not.toHaveBeenCalled()
+    busy.emit('render-process-gone')
+    expect(busy.reload).toHaveBeenCalledTimes(1)
+    busy.emit('render-process-gone')
+    expect(busy.reload).toHaveBeenCalledTimes(1)
   })
 
-  it('ends a page that does not answer, then loads it again', () => {
+  it('loads it again after a few seconds when the end of its process is never said', () => {
     const busy = page()
-    expect(restartBrowserPage(busy, window)).toBe(true)
-    expect(busy.forcefullyCrashRenderer).toHaveBeenCalledTimes(1)
+    let later: (() => void) | undefined
+    restartBrowserPage(busy, window, (fn, ms) => {
+      expect(ms).toBe(RESTART_WAIT_MS)
+      later = fn
+    })
+    expect(busy.reload).not.toHaveBeenCalled()
+    later!()
     expect(busy.reload).toHaveBeenCalledTimes(1)
-    expect(busy.forcefullyCrashRenderer.mock.invocationCallOrder[0]).toBeLessThan(
-      busy.reload.mock.invocationCallOrder[0]!,
-    )
+    busy.emit('render-process-gone')
+    expect(busy.reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('loads nothing into a page that was destroyed meanwhile', () => {
+    let gone = false
+    const busy = page({ isDestroyed: () => gone })
+    restartBrowserPage(busy, window, never)
+    gone = true
+    busy.emit('render-process-gone')
+    expect(busy.reload).not.toHaveBeenCalled()
   })
 
   it('only loads a crashed page again', () => {
     const crashed = page({ isCrashed: () => true })
-    expect(restartBrowserPage(crashed, window)).toBe(true)
+    expect(restartBrowserPage(crashed, window, never)).toBe(true)
     expect(crashed.forcefullyCrashRenderer).not.toHaveBeenCalled()
     expect(crashed.reload).toHaveBeenCalledTimes(1)
   })
