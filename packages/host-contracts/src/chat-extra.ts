@@ -14,6 +14,9 @@ export type ChatCan = {
   questions?: boolean
   /** Take images with a message. */
   images?: boolean
+  /** Be asked to compact the conversation now. Unlike the flags above, only `true` offers it:
+      an agent that never said it can is not asked. */
+  compact?: boolean
 }
 
 /** What a chat's setup carries beyond the designer's fields. */

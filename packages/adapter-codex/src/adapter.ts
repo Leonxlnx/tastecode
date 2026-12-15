@@ -38,6 +38,7 @@ import type { JsonValue } from './generated/serde_json/JsonValue.js'
 import type { McpServerElicitationAction } from './generated/v2/McpServerElicitationAction.js'
 import type { RequestId } from './generated/RequestId.js'
 import { CODEX_ACCOUNT_HOME, codexAccountEnvironment } from './account-home.js'
+import { CodexCompactions } from './compaction.js'
 import { CODEX_CAPABILITIES } from './capabilities.js'
 import {
   codexCommandRequest,
@@ -766,6 +767,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   /** Configured server names, read once per status load. */
   #mcpConfigured = new Map<string, Promise<ConfiguredMcpServer[]>>()
   #threadModels = new Map<string, string>()
+  #compactions = new CodexCompactions()
   /** Threads whose last turn ran in Plan mode: their next turn sets the default mode back. */
   #planThreads = new Set<string>()
   /**
@@ -969,6 +971,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#processStop = Promise.resolve(rpc.dispose())
     this.#sessionThread = undefined
     this.#threadModels.clear()
+    this.#compactions = new CodexCompactions()
     this.#ownThreads.clear()
     this.#mcpStartup.clear()
     this.#mcpInventory.clear()
@@ -1849,6 +1852,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#mcpInventoryLoads.clear()
     this.#mcpConfigured.clear()
     this.#threadModels.clear()
+    this.#compactions = new CodexCompactions()
     this.#ownThreads.clear()
     this.#threadApprovals.clear()
     this.#activeTurns.clear()
@@ -2088,6 +2092,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
 
       case 'turn/completed': {
         const p = TurnCompletedNotificationSchema.parse(params)
+        this.#compactions.turnEnded(p.threadId)
         const activeTurn = this.#activeTurns.get(p.threadId)
         for (const completed of this.#pendingTurnCompletions) completed.add(p.turn.id)
         if (this.#activeTurns.get(p.threadId) === p.turn.id) this.#activeTurns.delete(p.threadId)
@@ -2135,6 +2140,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
             createdAt: p.completedAtMs,
           }),
         )
+        if (p.item.type === 'contextCompaction') this.#compactions.compacted(p.threadId)
         if (item) emit({ type: 'item.completed', item })
         return
       }
@@ -2218,7 +2224,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         emit({ type: 'usage.updated', usage: mapCodexUsage(p, model) })
         // Last, so the latest usage a client replays is the context reading.
         const context = mapCodexContextUsage(p, model)
-        if (context) emit({ type: 'usage.updated', usage: context })
+        if (context)
+          emit({ type: 'usage.updated', usage: this.#compactions.reading(p.threadId, context) })
         return
       }
 

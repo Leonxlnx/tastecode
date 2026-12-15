@@ -99,5 +99,7 @@ export const CLAUDE_CAPABILITIES: Capabilities = {
     compactionOff: true,
     defaultCompactAt: 93,
     latestCompactAt: 93,
+    // `/compact` is a built-in command of its own (fixtures/inventory-claude-2.1.296.json).
+    compactNow: true,
   },
 }

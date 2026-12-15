@@ -29,5 +29,7 @@ export const CODEX_CAPABILITIES: Capabilities = {
     compactionOff: false,
     defaultCompactAt: 90,
     latestCompactAt: 90,
+    // `/compact` is the app-server request thread/compact/start (commands.ts).
+    compactNow: true,
   },
 }

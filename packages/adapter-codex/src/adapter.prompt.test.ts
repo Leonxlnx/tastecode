@@ -253,4 +253,49 @@ describe('Codex token usage', () => {
       await adapter.dispose()
     }
   })
+
+  it('says what the context held before a compaction on the reading after it', async () => {
+    const { adapter, rpc } = promptAdapter()
+    const readings: Array<[number, number | undefined]> = []
+    adapter.on('event', (event) => {
+      if (event.type === 'usage.updated' && event.usage.contextWindow)
+        readings.push([event.usage.totalTokens, event.usage.compactedFrom])
+    })
+    const breakdown = (totalTokens: number) => ({
+      inputTokens: totalTokens,
+      cachedInputTokens: 0,
+      outputTokens: 0,
+      reasoningOutputTokens: 0,
+      totalTokens,
+    })
+    const used = (threadId: string, last: number) =>
+      rpc.emitNotification('thread/tokenUsage/updated', {
+        threadId,
+        turnId: 'turn-1',
+        tokenUsage: {
+          total: breakdown(900_000),
+          last: breakdown(last),
+          modelContextWindow: 258_400,
+        },
+      })
+    try {
+      await adapter.start()
+      const thread = await adapter.startThread('C:\\repo')
+      used(thread.id, 231_000)
+      // The item shape the adapter maps (map-item.ts); no live compaction frames are captured.
+      rpc.emitNotification('item/completed', {
+        threadId: thread.id,
+        turnId: 'turn-2',
+        completedAtMs: 1,
+        item: { type: 'contextCompaction', id: 'compaction-1' },
+      })
+      used(thread.id, 18_500)
+      expect(readings).toEqual([
+        [231_000, undefined],
+        [18_500, 231_000],
+      ])
+    } finally {
+      await adapter.dispose()
+    }
+  })
 })
