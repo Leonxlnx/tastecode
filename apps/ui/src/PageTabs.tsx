@@ -200,6 +200,17 @@ export function PageTabs({
 
   const onKey = (e: KeyboardEvent) => {
     const at = ids.indexOf(pages.on)
+    // Ctrl+Shift+PageUp or PageDown, as in browsers and editors: the tab one place left or
+    // right, the way a drag moves it.
+    if (e.ctrlKey && e.shiftKey && !e.altKey && (e.key === 'PageUp' || e.key === 'PageDown')) {
+      e.preventDefault()
+      const to = at + (e.key === 'PageUp' ? -1 : 1)
+      if (at < 0 || to < 0 || to >= ids.length) return
+      const id = pages.on
+      onMove(id, to)
+      requestAnimationFrame(() => document.getElementById(`yl-mtab-${id}`)?.focus())
+      return
+    }
     let next: string | undefined
     if (e.key === 'ArrowRight') next = ids[(at + 1) % ids.length]
     else if (e.key === 'ArrowLeft') next = ids[(at - 1 + ids.length) % ids.length]
@@ -269,6 +280,7 @@ export function PageTabs({
                 className="yl-ptab__main"
                 role="tab"
                 aria-selected={on}
+                aria-keyshortcuts="Control+Shift+PageUp Control+Shift+PageDown"
                 tabIndex={on ? 0 : -1}
                 onClick={() => onPick(id)}
               >

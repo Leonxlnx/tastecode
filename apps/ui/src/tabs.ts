@@ -367,6 +367,8 @@ export function useTabDrag(
     id: string
     tab: HTMLElement
     pointer: number
+    /** Its place when it was picked up: Escape puts it back there. */
+    from: number
     startX: number
     x: number
     on: boolean
@@ -502,7 +504,17 @@ export function useTabDrag(
         settle.onfinish = settle.oncancel = () => delete tab.dataset['dragging']
       } else delete tab.dataset['dragging']
     }
+    // Escape while a tab is held: it goes back to where it was picked up.
+    const key = (ev: KeyboardEvent) => {
+      const now = drag.current
+      if (ev.key !== 'Escape' || !now?.on) return
+      ev.preventDefault()
+      ev.stopPropagation()
+      end()
+      if (order.current.indexOf(now.id) !== now.from) moveTo.current(now.id, now.from)
+    }
     const stop = () => {
+      window.removeEventListener('keydown', key, true)
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', up)
@@ -515,6 +527,7 @@ export function useTabDrag(
       id,
       tab,
       pointer: e.pointerId,
+      from: order.current.indexOf(id),
       startX: e.clientX,
       x: e.clientX,
       on: false,
@@ -523,6 +536,7 @@ export function useTabDrag(
       before: null,
       stop,
     }
+    window.addEventListener('keydown', key, true)
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', up)
