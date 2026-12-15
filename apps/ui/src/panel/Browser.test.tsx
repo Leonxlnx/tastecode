@@ -686,6 +686,42 @@ describe('an address the Browser’s own rules refuse', () => {
   })
 })
 
+describe('an address refused on the start page', () => {
+  /** Main refuses the view as it attaches: Electron destroys it before it was ever ready. */
+  const refuseAtAttach = async () => {
+    const el = view()!
+    await act(async () => el.dispatchEvent(new Event('destroyed')))
+    return el
+  }
+
+  it('says it can’t reach the page and keeps the address, instead of an empty start page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openAddress('file:///C:/Windows/win.ini')
+    await refuseAtAttach()
+    expect(host.textContent).toContain("Can't reach this page")
+    expect(field().value).toBe('file:///C:/Windows/win.ini')
+  })
+
+  it('opens the next address in a new view', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openAddress('file:///C:/Windows/win.ini')
+    const refused = await refuseAtAttach()
+    await openAddress('http://127.0.0.1:4703/page')
+    const next = view()!
+    expect(next).not.toBe(refused)
+    expect(next.getAttribute('src')).toBe('http://127.0.0.1:4703/page')
+    expect(host.textContent).not.toContain("Can't reach this page")
+  })
+
+  it('still goes back to the start page when a loaded page closes itself', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await act(async () => page.closeItself())
+    expect(host.textContent).not.toContain("Can't reach this page")
+    expect(host.querySelector('webview')).toBeNull()
+  })
+})
+
 describe('Enter in an emptied address field', () => {
   it('puts the page’s address back and loads nothing, as Escape does', async () => {
     await act(async () => root.render(<BrowserPane active />))
