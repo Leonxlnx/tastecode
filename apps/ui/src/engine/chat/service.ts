@@ -379,6 +379,19 @@ export function createChatService(deps: {
     chat.timer ??= setTimeout(() => flush(chat), FLUSH_MS)
   }
 
+  // A chat opened before its agent's capabilities arrived (a reload) learns them when they do,
+  // so what it can do, Compact among it, is not left at what was known then.
+  roster.subscribe(() => {
+    for (const chat of chats.values()) {
+      const before = chat.mirror.info.can
+      if (!before) continue
+      const can = canOf(sourceOf(chat.source), chat.elsewhere)
+      if (JSON.stringify(before) === JSON.stringify(can)) continue
+      chat.mirror.patchInfo({ can })
+      schedule(chat)
+    }
+  })
+
   const note = (chat: Open, text: string) => {
     chat.mirror.note(`note:${crypto.randomUUID()}`, text)
     schedule(chat)

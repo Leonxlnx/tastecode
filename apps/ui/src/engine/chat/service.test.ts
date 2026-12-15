@@ -69,13 +69,19 @@ const SOURCES: Source[] = (['codex', 'claude-code'] as const).map((provider) => 
   modelsState: 'ready',
 }))
 
+/** The roster before the server's provider list arrived: no source yet (a reload). */
+let rosterEmpty = false
+const rosterListeners = new Set<() => void>()
 const roster: RosterStore = {
   known: true,
-  sources: () => SOURCES,
-  source: (id) => SOURCES.find((one) => one.id === id),
+  sources: () => (rosterEmpty ? [] : SOURCES),
+  source: (id) => (rosterEmpty ? undefined : SOURCES.find((one) => one.id === id)),
   defaults: () => ({ source: 'codex', model: '' }),
   activeAccount: () => undefined,
-  subscribe: () => () => {},
+  subscribe: (listener) => {
+    rosterListeners.add(listener)
+    return () => rosterListeners.delete(listener)
+  },
 }
 
 function memory(): Kept & { all: Map<string, string> } {
@@ -361,6 +367,30 @@ describe('chat.open', () => {
     service.handle({ type: 'chat.open', chat: 'th-3' })
     await wait()
     expect(of('chat.history')[0]?.info.can?.compact).toBe(true)
+  })
+
+  it('learns what the agent can do when its capabilities arrive after the chat opened', async () => {
+    rosterEmpty = true
+    try {
+      const { service, of } = engine({
+        'thread.history': () => ({
+          events: [],
+          running: false,
+          approval: 'auto',
+          page: { olderCursor: null, snapshotSeq: 0 },
+        }),
+      })
+      await wait()
+      service.handle({ type: 'chat.open', chat: 'th-3' })
+      await wait()
+      expect(of('chat.history')[0]?.info.can?.compact).toBe(false)
+      rosterEmpty = false
+      for (const listener of rosterListeners) listener()
+      await wait(1000)
+      expect(JSON.stringify(of('chat.events'))).toContain('"compact":true')
+    } finally {
+      rosterEmpty = false
+    }
   })
 
   it('answers with the chat’s history, then its events a few at a time', async () => {
