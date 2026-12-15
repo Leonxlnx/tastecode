@@ -187,6 +187,13 @@ const CHANGES_KEYS = MAC ? '⇧⌘D' : 'Ctrl Shift D'
 const FIND_KEYS = MAC ? '⌘F' : 'Ctrl F'
 /** How near a long chat's top (in px) its earlier turns are asked for. */
 const OLDER_NEAR = 600
+/** How long a tab further back waits before its rows rest (a switch never pays for it). */
+export const REST_MS = 1000
+/** What in a row keeps the rows drawn: a box being typed in (a message edited in place), an
+    open menu. */
+const KEEPS_ROWS =
+  'textarea, input, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .yl-dd:not([data-warm]), .nd-menu'
+const px = (value: string) => parseFloat(value) || 0
 
 function Tasks({ tasks }: { tasks: ChatTask[] }) {
   const [open, setOpen] = useState(() => localStorage.getItem(TASKS_KEY) !== 'folded')
@@ -347,8 +354,11 @@ export function ChatView({
   onChanges,
   onNew,
   onFork,
+  resting,
 }: {
   id: string
+  /** In a tab further back than the one just left (pages/rest.ts): its rows may rest. */
+  resting?: boolean
   onInfo: () => void
   onChanges: () => void
   onNew: () => void
@@ -455,10 +465,47 @@ export function ChatView({
   useLayoutEffect(() => {
     follower.current?.toEnd()
   }, [noteRoom])
+  // A tab out of sight gives its rows back once it has waited REST_MS: the column holds one
+  // empty block as tall as they were, so the scroll place stays where it was and nothing that
+  // watches the column's size sees a change. Not while the agent works or waits for you, with
+  // find open, or with a box or a menu open in a row; any of those, or the tab coming to the
+  // front, draws the rows again in the same render.
+  const [rest, setRest] = useState<number | null>(null)
+  const restable = resting === true && !working && !finding
+  if (!restable && rest !== null) setRest(null)
+  const narrowRef = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => {
+    if (!restable) return
+    const timer = window.setTimeout(() => {
+      const col = column.current
+      if (!col || col.querySelector(KEEPS_ROWS)) return
+      // Only the turns on the screen are drawn again when it comes back.
+      narrowRef.current?.()
+      const style = getComputedStyle(col)
+      const edges =
+        px(style.paddingTop) +
+        px(style.paddingBottom) +
+        px(style.borderTopWidth) +
+        px(style.borderBottomWidth)
+      setRest(Math.max(0, col.getBoundingClientRect().height - edges))
+    }, REST_MS)
+    return () => clearTimeout(timer)
+  }, [restable])
+  const rested = rest !== null
   // A long chat's turns are drawn near where you are only (window.ts); after the follower,
   // so a chat opening is already at its end when the window looks where you are.
   const keyOf = (turn: number) => rowKey(rows[starts[turn]!]!)
-  const span = useTurnWindow({ count: starts.length, keyOf, finding, scroller, column })
+  const span = useTurnWindow({
+    count: starts.length,
+    keyOf,
+    finding,
+    scroller,
+    column,
+    resting: rested,
+  })
+  useLayoutEffect(() => {
+    narrowRef.current = span.narrow
+  })
   const atTop = span.from === 0
   // A long chat comes with its newest turns only (TasteCode's chats can be very long, and
   // every item here is drawn): the earlier ones are asked for as you near its top. They go in
@@ -618,11 +665,11 @@ export function ChatView({
     )
   }
   const drawnTurns = []
-  for (let turn = span.from; turn < Math.min(span.to, starts.length); turn++)
+  for (let turn = span.from; !rested && turn < Math.min(span.to, starts.length); turn++)
     drawnTurns.push(drawTurn(turn))
-  if (span.between !== null)
+  if (!rested && span.between !== null)
     drawnTurns.push(<div key="between" data-space="between" style={{ height: span.between }} />)
-  for (let turn = Math.max(span.to, span.tail); turn < starts.length; turn++)
+  for (let turn = Math.max(span.to, span.tail); !rested && turn < starts.length; turn++)
     drawnTurns.push(drawTurn(turn))
 
   return (
@@ -707,9 +754,15 @@ export function ChatView({
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
             <FilesRoot value={summary?.cwd || summary?.work || null}>
-              {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
-              {drawnTurns}
-              <Restored chat={id} working={working} lastUser={lastUser} />
+              {rested ? (
+                <div aria-hidden data-space="rest" style={{ height: rest }} />
+              ) : (
+                <>
+                  {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
+                  {drawnTurns}
+                  <Restored chat={id} working={working} lastUser={lastUser} />
+                </>
+              )}
             </FilesRoot>
           </Folds>
         </div>

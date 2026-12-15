@@ -509,3 +509,49 @@ describe('the rows after a message', () => {
     expect(ids(rowsAfter(col.querySelector('#m2')!))).toEqual(['end'])
   })
 })
+
+describe('a chat tab that rests (pages/rest.ts)', () => {
+  const draw = (resting: boolean) =>
+    act(() =>
+      root!.render(
+        <ChatView
+          id="c1"
+          resting={resting}
+          onInfo={() => {}}
+          onChanges={() => {}}
+          onNew={() => {}}
+          onFork={() => {}}
+        />,
+      ),
+    )
+
+  it('comes back with only the turns on the screen drawn, at the same place, the rest drawn as you scroll up', async () => {
+    await open(turns(1, 20))
+    await settle()
+    await scrollTo(scrollTopNow() - 1500)
+    await settle()
+    expect(drawn()).toHaveLength(20)
+    const before = atTop()
+    const top = scrollTopNow()
+    const height = box().scrollHeight
+    await draw(true)
+    await wait(1100)
+    // Resting: one block as tall as the rows, the scroll place untouched.
+    expect(drawn()).toHaveLength(0)
+    expect(document.querySelector('[data-space="rest"]')).not.toBeNull()
+    expect(box().scrollHeight).toBe(height)
+    expect(scrollTopNow()).toBe(top)
+    await draw(false)
+    // Back: the turns on the screen and the newest, the same row at the same place.
+    expect(drawn().length).toBeLessThan(20)
+    expect(drawn()).toContain('u20')
+    expect(atTop()).toEqual(before)
+    expect(scrollTopNow()).toBe(top)
+    expect(box().scrollHeight).toBe(height)
+    for (let i = 0; i < 6 && !drawn().includes('u1'); i++) {
+      await scrollTo(0)
+      await settle()
+    }
+    expect(drawn()[0]).toBe('u1')
+  })
+})
