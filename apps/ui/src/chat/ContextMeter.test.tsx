@@ -90,6 +90,8 @@ describe('the context meter', () => {
       (one) => one.textContent?.includes('Compact now'),
     )
     expect(compact).toBeDefined()
+    // Only the action: no empty-search line in a menu without choices.
+    expect(document.body.textContent).not.toContain('Nothing matches')
     await act(async () => compact!.click())
     expect(document.body.textContent).toContain(COMPACT_SENTENCE)
     expect(onCompact).not.toHaveBeenCalled()

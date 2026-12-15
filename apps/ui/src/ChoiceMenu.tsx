@@ -474,7 +474,8 @@ export function ChoiceMenu({
                 </div>
               )
             })}
-            {rows.length === actions.length && (
+            {/* A menu of actions only has nothing to match. */}
+            {rows.length === actions.length && (choices.length > 0 || !!search) && (
               <div className="yl-mp__empty">Nothing matches “{query.trim()}”</div>
             )}
           </div>
