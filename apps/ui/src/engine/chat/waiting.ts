@@ -33,8 +33,9 @@ type Waits = {
   asks: Map<string, ChatWaiting>
   questions: Map<string, ChatWaiting>
   plan?: ChatWaiting | undefined
-  /** A plan turn under way, and the first line of the plan it wrote so far. */
-  planning?: { turn: string; text: string } | undefined
+  /** A plan turn under way, and the first line of its plan so far: the plan's own item, else its
+      last words (as the chat takes them, mirror.ts). */
+  planning?: { turn: string; text: string; own?: boolean } | undefined
   /** The list handed out, while nothing changed. */
   list?: ChatWaiting[] | undefined
 }
@@ -151,11 +152,13 @@ export function createWaiting(deps: {
         const planning = chats.get(threadId)?.planning
         const { item } = event
         if (!planning || item.turnId !== planning.turn) return false
-        const words =
-          item.type === 'plan' || (item.type === 'message' && item.role === 'assistant')
-            ? item.text?.trim()
-            : undefined
-        if (words) planning.text = oneLine(words.replace(/^#+\s*/, ''), LINE_MAX)
+        const own = item.type === 'plan'
+        const said = item.type === 'message' && item.role === 'assistant'
+        const words = own || (said && !planning.own) ? item.text?.trim() : undefined
+        if (words) {
+          planning.text = oneLine(words.replace(/^#+\s*/, ''), LINE_MAX)
+          if (own) planning.own = true
+        }
         return false
       }
       case 'turn.completed': {

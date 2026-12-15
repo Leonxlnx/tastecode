@@ -105,6 +105,19 @@ describe('what waits in a chat', () => {
     const waiting = createWaiting({ kept })
     waiting.heard('th', started('t1', 'native'))
     waiting.heard('th', planText('t1', '# Plan: move the button\n1. ...'))
+    // Words after the plan don't take its place (the chat shows the plan).
+    waiting.heard('th', {
+      type: 'item.completed',
+      item: {
+        id: 'm',
+        turnId: 't1',
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Here it is.',
+        createdAt: 45,
+      },
+    })
     expect(waiting.heard('th', ended('t1'))).toBe(true)
     expect(waiting.of('th')).toEqual([
       { id: 'plan:t1', kind: 'plan', text: 'Plan: move the button …', since: 50 },
