@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest'
-import { kindOf, PAGE_KINDS, shownOf } from './pageKinds'
-import { loadPages, savePages } from './PageTabs'
+import { browserStateOf, drawableIcon, kindOf, PAGE_KINDS, shownOf } from './pageKinds'
+import { closeTab, loadPages, openTab, savePages, withState } from './PageTabs'
 
 beforeEach(() => localStorage.clear())
 
@@ -17,7 +17,7 @@ describe('the kinds of top tab', () => {
   })
 
   it('own each page once', () => {
-    for (const page of ['new-chat', 'chat:a', 'settings', 'pull-requests'])
+    for (const page of ['new-chat', 'chat:a', 'settings', 'pull-requests', 'browser'])
       expect(PAGE_KINDS.filter((kind) => kind.owns(page))).toHaveLength(1)
   })
 
@@ -42,5 +42,77 @@ describe('the kinds of top tab', () => {
     expect(pages.tabs[0]!.state).toBeUndefined()
     savePages(pages)
     expect(localStorage.getItem('yolren.tabs')).toBe('{"tabs":[{"page":"chat:a"}],"on":0}')
+  })
+})
+
+describe('a Browser tab', () => {
+  it('is a kind of its own that stays mounted once visited', () => {
+    expect(kindOf('browser')?.id).toBe('browser')
+    expect(kindOf('browser')?.stays).toBe(true)
+    expect(kindOf('browser')?.dataPage).toBe('browser')
+  })
+
+  it('is named by its page’s title, else its host, else Browser', () => {
+    expect(shownOf('browser', undefined, []).label).toBe('Browser')
+    expect(shownOf('browser', { url: 'https://example.com/a?b' }, []).label).toBe('example.com')
+    expect(shownOf('browser', { url: 'https://example.com/', title: 'Example' }, []).label).toBe(
+      'Example',
+    )
+  })
+
+  it('reads only web addresses as its page, and the agent’s session only when it says so', () => {
+    expect(browserStateOf({ url: 'file:///C:/x' })).toEqual({})
+    expect(browserStateOf({ url: 'javascript:alert(1)' })).toEqual({})
+    expect(browserStateOf({ url: 'https://a.b', session: 'nope' }).session).toBe('user')
+    expect(browserStateOf({ url: 'https://a.b', session: 'agent' }).session).toBe('agent')
+    expect(browserStateOf({ url: `https://a.b/${'x'.repeat(5000)}` })).toEqual({})
+  })
+
+  it('draws a page’s icon only where the window may load it', () => {
+    expect(drawableIcon('http://127.0.0.1:4941/favicon.ico')).toBe(true)
+    expect(drawableIcon('http://localhost:3000/icon.png')).toBe(true)
+    expect(drawableIcon('data:image/png;base64,AAAA')).toBe(true)
+    expect(drawableIcon('https://example.com/favicon.ico')).toBe(false)
+    expect(drawableIcon('http://192.168.1.2/favicon.ico')).toBe(false)
+    expect(drawableIcon(undefined)).toBe(false)
+  })
+
+  it('comes back after a restart with its address, session and title, not its icon', () => {
+    let pages = openTab(loadPages(), 'browser', true, {
+      url: 'http://127.0.0.1:4941/a',
+      session: 'agent',
+      title: 'A',
+      icon: 'http://127.0.0.1:4941/favicon.ico',
+    })
+    pages = openTab(pages, 'browser', true)
+    savePages(pages)
+    const back = loadPages()
+    expect(back.tabs.map((tab) => tab.page)).toEqual(['new-chat', 'browser', 'browser'])
+    expect(back.tabs[1]!.state).toEqual({
+      url: 'http://127.0.0.1:4941/a',
+      session: 'agent',
+      title: 'A',
+    })
+    expect(back.tabs[2]!.state).toBeUndefined()
+    expect(back.on).toBe(back.tabs[2]!.id)
+  })
+
+  it('opens as many times as asked, each with its own state', () => {
+    let pages = openTab(loadPages(), 'browser', false, { url: 'https://a.b/' })
+    pages = openTab(pages, 'browser', false, { url: 'https://c.d/' })
+    expect(pages.tabs.filter((tab) => tab.page === 'browser')).toHaveLength(2)
+    const id = pages.on
+    pages = withState(pages, id, { url: 'https://e.f/' })
+    expect(pages.tabs.find((tab) => tab.id === id)!.state).toEqual({ url: 'https://e.f/' })
+    pages = withState(pages, id, undefined)
+    expect('state' in pages.tabs.find((tab) => tab.id === id)!).toBe(false)
+    expect(withState(pages, 'nope', { url: 'https://x.y/' })).toBe(pages)
+  })
+
+  it('closing the last one leaves New chat', () => {
+    let pages = openTab(loadPages(), 'browser')
+    pages = closeTab(pages, pages.tabs[0]!.id)
+    pages = closeTab(pages, pages.tabs[0]!.id)
+    expect(pages.tabs.map((tab) => tab.page)).toEqual(['new-chat'])
   })
 })

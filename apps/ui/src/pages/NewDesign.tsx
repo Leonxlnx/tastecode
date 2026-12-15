@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { flushSync } from 'react-dom'
 import '../styles/new-design.css'
+import '../styles/features/tab-pages.css'
 import { AgentsCard } from '../AgentsCard'
 import { NewLook } from '../features/upgrade/NewLook'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
@@ -31,6 +32,7 @@ import { creatifyBoxOf, onMenuCommand, shownProjectChip, steppedTab } from '../d
 import { toggleFast } from '../features/agentset/fast'
 import { isCreatify, setCreatify } from '../features/composer/creatify'
 import {
+  BrowserIcon,
   ChatIcon,
   HideChatIcon,
   NewTabIcon,
@@ -68,9 +70,11 @@ import {
   turnTo,
   withoutChats,
   withPanel,
+  withState,
 } from '../PageTabs'
 import { moved } from '../tabs'
-import { kindOf } from '../pageKinds'
+import { browserStateOf, kindOf } from '../pageKinds'
+import { linkTabOf, onTabAsk, type TabAsk } from '../tabAsk'
 import { ZoomPill } from '../ZoomPill'
 import { ImagePeek } from '../ImagePeek'
 import { ProfileMenu } from '../ProfileMenu'
@@ -149,6 +153,7 @@ const NewProject = lazy(() => import('../NewProject').then((m) => ({ default: m.
 const PullRequests = lazy(() =>
   import('../PullRequests').then((m) => ({ default: m.PullRequests })),
 )
+const BrowserPane = lazy(() => import('../panel/Browser').then((m) => ({ default: m.BrowserPane })))
 
 const MAC = navigator.userAgent.includes('Mac')
 const SIDEBAR_KEYS = MAC ? '⌘B' : 'Ctrl B'
@@ -520,11 +525,33 @@ export function NewDesign() {
 
   const toggleRightPanel = () => setPanelOpen(!panel.open)
 
-  const newTab = () => {
+  // A new tab: New chat (its key, the strip's first choice), or another kind the strip offers.
+  const newTab = (page = 'new-chat') => {
     if (panel.open && panel.wide) setWide(false)
-    setPages((was) => openTab(was, 'new-chat'))
-    focusBox()
+    setPages((was) => openTab(was, page))
+    if (page === 'new-chat') focusBox()
   }
+
+  // A tab asked for elsewhere (the Browser pane's Open in a tab, a link's menu): it opens
+  // after the one up and comes up, as a new tab does.
+  const openAsked = useRef<(ask: TabAsk) => void>(() => {})
+  useEffect(() => {
+    openAsked.current = ({ page, state }) => {
+      if (!kindOf(page)) return
+      if (panel.open && panel.wide) setWide(false)
+      setPages((was) => openTab(was, page, false, state))
+    }
+  })
+  useEffect(() => onTabAsk((ask) => openAsked.current(ask)), [])
+  // A link's native menu, Open in Tab: the page in a Browser tab, in the user's session.
+  useEffect(() => {
+    const hear = (event: MessageEvent) => {
+      const url = linkTabOf(event)
+      if (url) openAsked.current({ page: 'browser', state: { url, session: 'user' } })
+    }
+    window.addEventListener('message', hear)
+    return () => window.removeEventListener('message', hear)
+  }, [])
 
   const showPane = (tab: TabId) => {
     if (tab !== panel.pane) keepPanel({ pane: tab })
@@ -614,7 +641,19 @@ export function NewDesign() {
     }
     const actions: (Omit<PaletteItem, 'group'> | false)[] = [
       { id: 'new-chat', label: 'New chat', icon: <NewChatIcon />, run: fresh },
-      { id: 'new-tab', label: 'New tab', keys: NEW_TAB_KEYS, icon: <NewTabIcon />, run: newTab },
+      {
+        id: 'new-tab',
+        label: 'New tab',
+        keys: NEW_TAB_KEYS,
+        icon: <NewTabIcon />,
+        run: () => newTab(),
+      },
+      {
+        id: 'new-browser-tab',
+        label: 'New Browser tab',
+        icon: <BrowserIcon />,
+        run: () => newTab('browser'),
+      },
       (pages.tabs.length > 1 || active !== 'new-chat') && {
         id: 'close-tab',
         label: 'Close tab',
@@ -992,6 +1031,21 @@ export function NewDesign() {
                     run={settingsAt.run}
                   />
                 </Suspense>
+              )}
+              {kind?.id === 'browser' && (
+                <section className="yl-pane yl-tabpane" data-on="" aria-label="Browser">
+                  <Suspense fallback={null}>
+                    <BrowserPane
+                      active={on && !(panel.open && panel.wide)}
+                      close={() => closePage(tab.id)}
+                      tab={{
+                        start: browserStateOf(tab.state),
+                        onPage: (page) =>
+                          setPages((was) => withState(was, tab.id, page.url ? page : undefined)),
+                      }}
+                    />
+                  </Suspense>
+                </section>
               )}
               {tab.page === 'pull-requests' && (
                 <Suspense fallback={null}>

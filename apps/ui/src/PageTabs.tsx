@@ -1,6 +1,8 @@
-import { useEffect, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { useChats } from './chat/store'
-import { PlusIcon } from './icons'
+import { ChoiceMenu } from './ChoiceMenu'
+import { BrowserIcon, PlusIcon } from './icons'
+import { NewChatIcon } from './pages/NewChatIcon'
 import { chatOf, kindOf, shownOf, type TabState } from './pageKinds'
 import { CloseIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
@@ -110,8 +112,8 @@ export function turnTo(pages: Pages, id: string, page: string): Pages {
   return { ...pages, tabs: pages.tabs.map((tab) => (tab.id === id ? { ...tab, page } : tab)) }
 }
 
-export function openTab(pages: Pages, page: string, last = false): Pages {
-  const tab = { id: newId(pages.tabs), page }
+export function openTab(pages: Pages, page: string, last = false, state?: TabState): Pages {
+  const tab: PageTab = { id: newId(pages.tabs), page, ...(state ? { state } : {}) }
   const at = last ? pages.tabs.length : pages.tabs.findIndex((one) => one.id === pages.on) + 1
   return { tabs: [...pages.tabs.slice(0, at), tab, ...pages.tabs.slice(at)], on: tab.id }
 }
@@ -131,6 +133,20 @@ export function withPanel(pages: Pages, id: string, change: Partial<TabPanel>): 
     tabs: pages.tabs.map((tab) =>
       tab.id === id ? { ...tab, panel: { ...(tab.panel ?? SHUT), ...change } } : tab,
     ),
+  }
+}
+
+/** A tab's kind's own state, replaced (none: dropped). */
+export function withState(pages: Pages, id: string, state: TabState | undefined): Pages {
+  const tab = pages.tabs.find((one) => one.id === id)
+  if (!tab || tab.state === state) return pages
+  return {
+    ...pages,
+    tabs: pages.tabs.map((one) => {
+      if (one.id !== id) return one
+      const { state: _was, ...rest } = one
+      return state ? { ...rest, state } : rest
+    }),
   }
 }
 
@@ -156,6 +172,12 @@ export function withoutChats(pages: Pages, gone: (chat: string) => boolean): Pag
 const keysFor = (at: number) => (at < 9 ? (MAC ? `⌘${at + 1}` : `Ctrl ${at + 1}`) : undefined)
 export const NEW_TAB_KEYS = MAC ? '⌘T' : 'Ctrl T'
 
+/** What a new tab can hold, as the strip's + offers it. */
+const NEW_TAB_CHOICES = [
+  { id: 'new-chat', label: 'New chat', Icon: NewChatIcon, keys: NEW_TAB_KEYS },
+  { id: 'browser', label: 'Browser', Icon: BrowserIcon, keys: undefined },
+] as const
+
 export function PageTabs({
   pages,
   corner,
@@ -170,20 +192,26 @@ export function PageTabs({
   hidden: boolean
   onPick: (id: string) => void
   onClose: (id: string) => void
-  onNew: () => void
+  onNew: (page?: string) => void
   onMove: (id: string, to: number) => void
 }) {
+  // The new tab's choice: what the next tab holds (New tab's key opens New chat at once).
+  const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
+  const plus = useRef<HTMLButtonElement>(null)
   const chats = useChats()
   const ids = pages.tabs.map((tab) => tab.id)
   const { list, mark, drawn, folded } = useTabStrip(ids, pages.on, corner)
   const drag = useTabDrag(list, mark, corner, ids, onMove)
   const pageOf = (id: string) => pages.tabs.find((tab) => tab.id === id)?.page ?? lastOn.get(id)
-  const stateOf = (id: string) =>
-    pages.tabs.find((tab) => tab.id === id)?.state ?? lastState.get(id)
+  const stateOf = (id: string) => {
+    const tab = pages.tabs.find((one) => one.id === id)
+    return tab ? tab.state : lastState.get(id)
+  }
   useEffect(() => {
     for (const tab of pages.tabs) {
       lastOn.set(tab.id, tab.page)
       if (tab.state) lastState.set(tab.id, tab.state)
+      else lastState.delete(tab.id)
     }
   })
 
@@ -299,10 +327,37 @@ export function PageTabs({
         })}
         onPick={onPick}
       />
-      <button className="nd-top__icon yl-ptabs__add" aria-label="New tab" onClick={onNew}>
+      <button
+        ref={plus}
+        className="nd-top__icon yl-ptabs__add"
+        aria-label="New tab"
+        aria-haspopup="menu"
+        aria-expanded={!!menu}
+        onClick={(e) => setMenu(menu ? null : { fromKeys: e.detail === 0 })}
+      >
         <PlusIcon />
-        <Tip label="New tab" keys={NEW_TAB_KEYS} />
+        {!menu && <Tip label="New tab" keys={NEW_TAB_KEYS} />}
       </button>
+      <ChoiceMenu
+        open={!!menu}
+        fromKeys={menu?.fromKeys ?? false}
+        anchor={plus}
+        label="New tab"
+        width={MAC ? 240 : 260}
+        iconMid={14}
+        choices={NEW_TAB_CHOICES.map(({ id, label, Icon, keys }) => ({
+          id,
+          label,
+          icon: <Icon size={16} />,
+          ...(keys ? { end: keys } : {}),
+        }))}
+        value=""
+        onPick={(id) => onNew(id)}
+        onClose={(returnFocus) => {
+          setMenu(null)
+          if (returnFocus) plus.current?.focus({ preventScroll: true })
+        }}
+      />
     </nav>
   )
 }

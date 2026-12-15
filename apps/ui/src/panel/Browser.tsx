@@ -11,9 +11,11 @@ import {
 import type { BrowserKey } from '../features/browser/shell'
 import { takeAsk, usePanelAsk } from '../features/links/open'
 import { host, listPorts } from '../host'
-import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
+import { ArrowIcon, BrowserIcon, NewTabIcon, RefreshIcon, StopIcon } from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
+import type { BrowserTabState } from '../pageKinds'
 import type { PaneProps } from '../RightPanel'
+import { askTab, canAskTab } from '../tabAsk'
 import { AgentBar } from './AgentBar'
 import {
   AGENT_BLANK,
@@ -102,7 +104,23 @@ function sameAddress(text: string, current: string): boolean {
   }
 }
 
-export function BrowserPane({ active, close }: PaneProps) {
+/**
+ * A Browser in a top tab rather than the right panel (pages/NewDesign.tsx): it starts on the
+ * page the tab had, says where it is for the tab's title, icon and saved address, and is never
+ * the Browser an agent's commands or a chat's links go to (those stay the panel's).
+ */
+export type BrowserTab = {
+  start: BrowserTabState
+  onPage: (page: BrowserTabState) => void
+}
+
+const MOST_ICON = 4096
+
+export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserTab }) {
+  const real = host.available
+  const start = tab?.start.url
+    ? { url: tab.start.url, session: real ? (tab.start.session ?? 'user') : ('user' as const) }
+    : null
   // The page first asked for (it mounts the view; later ones load into it), the session its
   // view runs in (the user's, or the agent's: apps/desktop embedded-browser.ts) and which view it
   // is (a new one whenever the session changes: a page can't change sessions), and where it is.
@@ -110,16 +128,19 @@ export function BrowserPane({ active, close }: PaneProps) {
     url: string
     session: BrowserSessionKind
     mount: number
-  } | null>(null)
-  const mounts = useRef(0)
+  } | null>(() => (start ? { ...start, mount: 1 } : null))
+  const mounts = useRef(start ? 1 : 0)
   const first = page?.url ?? null
   const session = page?.session ?? 'user'
   // The page on screen runs in the agent's session: the field says so in every state, and stops
   // saying it as soon as the page is closed or replaced by one in the user's session.
   const agentPage = !!page && page.session === 'agent'
   const tipId = useId()
-  const [url, setUrl] = useState('')
-  const [address, setAddress] = useState('')
+  const [url, setUrl] = useState(() => start?.url ?? '')
+  const [address, setAddress] = useState(() => (start ? shownIn(start.url, start.session) : ''))
+  // The page's own title and icon, for a tab's title and icon.
+  const [title, setTitle] = useState<string | undefined>(() => tab?.start.title)
+  const [icon, setIcon] = useState<string | undefined>(undefined)
   const [editing, setEditing] = useState(false)
   // At rest, the page's own address is drawn over the field in two parts, so that a long one is
   // cut in its path and never in its host; focused, the field shows the whole address itself.
@@ -146,9 +167,9 @@ export function BrowserPane({ active, close }: PaneProps) {
   const [guest, setGuest] = useState<number | null>(null)
   const [find, setFind] = useState({ open: false, ask: 0 })
   const [zoom, setZoom] = useState(1)
-  const real = host.available
+  // An agent's commands are run by the panel's Browser only, never a tab's.
   const agent = useAgentBrowser({
-    active,
+    active: active && !tab,
     view,
     ready,
     hasPage: !!first,
@@ -159,8 +180,24 @@ export function BrowserPane({ active, close }: PaneProps) {
   // A link clicked in a chat (features/links), taken by the Browser that's up.
   const asked = usePanelAsk('browser')
   useEffect(() => {
-    if (active && asked && takeAsk(asked.id)) go(asked.url)
-  }, [active, asked])
+    if (active && !tab && asked && takeAsk(asked.id)) go(asked.url)
+  }, [active, asked, tab])
+
+  // Where a tab's page is, told to the tab when it changes (the latest teller is called).
+  const tell = useRef(tab?.onPage)
+  useEffect(() => {
+    tell.current = tab?.onPage
+  })
+  useEffect(() => {
+    if (!tell.current) return
+    if (!first || !/^https?:\/\//i.test(url)) return tell.current({})
+    tell.current({
+      url,
+      session,
+      ...(title ? { title } : {}),
+      ...(icon && icon.length <= MOST_ICON ? { icon } : {}),
+    })
+  }, [first, url, session, title, icon])
 
   // `by`: whose page it is. The user's own (address field, start page, a chat link) always
   // loads in the user's session, an agent's in the agent's; a view in the other session is
@@ -168,6 +205,10 @@ export function BrowserPane({ active, close }: PaneProps) {
   const go = (target: string, by: BrowserSessionKind = 'user') => {
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
+    if (target !== url) {
+      setTitle(undefined)
+      setIcon(undefined)
+    }
     setUrl(target)
     showAddress(shownIn(target, by))
     if (!first || (real && session !== by)) {
@@ -200,6 +241,8 @@ export function BrowserPane({ active, close }: PaneProps) {
 
   const closePage = () => {
     setPage(null)
+    setTitle(undefined)
+    setIcon(undefined)
     setUrl('')
     showAddress('')
     setLoading(false)
@@ -258,6 +301,11 @@ export function BrowserPane({ active, close }: PaneProps) {
     const onNavigate = (e: Event) => {
       const { url: to, isMainFrame } = e as NavEvent
       if (isMainFrame === false) return
+      // Another document: its own icon comes with it (the title too, or the address stands).
+      if (e.type === 'did-navigate') {
+        setTitle(undefined)
+        setIcon(undefined)
+      }
       setUrl(to)
       showAddress(shownIn(to, session))
       sync()
@@ -276,7 +324,11 @@ export function BrowserPane({ active, close }: PaneProps) {
     const onGone = () => {
       if (view.current === el) closePage()
     }
+    const onTitle = (e: Event) => setTitle((e as Event & { title?: string }).title || undefined)
+    const onIcon = (e: Event) => setIcon((e as Event & { favicons?: string[] }).favicons?.[0])
     const events: [string, (e: Event) => void][] = [
+      ['page-title-updated', onTitle],
+      ['page-favicon-updated', onIcon],
       ['dom-ready', onReady],
       ['did-start-loading', onStart],
       ['did-stop-loading', onStop],
@@ -350,6 +402,15 @@ export function BrowserPane({ active, close }: PaneProps) {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [active, first])
+
+  // The page goes up to a top tab of its own and leaves this Browser: it is shown once, in the
+  // tab (a page can't move between views, so the tab loads its address again), in the session
+  // it ran in here: an agent's page stays the agent's there.
+  const moveToTab = () => {
+    if (!first || !/^https?:\/\//i.test(url)) return
+    if (askTab({ page: 'browser', state: { url, session, ...(title ? { title } : {}) } }))
+      closePage()
+  }
 
   const reload = () => {
     if (loading) view.current?.stop()
@@ -426,6 +487,13 @@ export function BrowserPane({ active, close }: PaneProps) {
           )}
           {first && !editing && <ZoomLevel factor={zoom} onReset={() => zoomPage('zoomReset')} />}
         </form>
+        {!tab && canAskTab() && (
+          <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
+            <Tool label="Open in a tab" onClick={moveToTab}>
+              <NewTabIcon />
+            </Tool>
+          </span>
+        )}
         <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
           <Tool label="Close page" onClick={closePage}>
             <CloseIcon />
