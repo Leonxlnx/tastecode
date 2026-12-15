@@ -1074,6 +1074,35 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  it('gives a toolless writing job its own words as the whole system prompt', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    await adapter.startThread('/repo', {
+      ephemeral: true,
+      toolless: true,
+      instructions: 'Return only the title.',
+    })
+
+    expect(fake.inputs[0]!.options.systemPrompt).toEqual({
+      type: 'custom',
+      prompt: 'Return only the title.',
+    })
+    adapter.dispose()
+  })
+
+  it('keeps Claude Code agent prompt for a chat and appends the app instructions', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    await adapter.startThread('/repo', { instructions: 'Answer briefly.' })
+
+    expect(fake.inputs[0]!.options.systemPrompt).toEqual({
+      type: 'preset',
+      preset: 'claude_code',
+      append: 'Answer briefly.',
+    })
+    adapter.dispose()
+  })
+
   it('keeps every tool and the user MCP servers for a chat', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })

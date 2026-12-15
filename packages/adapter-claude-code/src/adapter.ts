@@ -578,8 +578,8 @@ export type ClaudeStartOptions = {
   plugins?: readonly string[] | undefined
   /**
    * A writing job that must not use tools: the session starts without Claude Code's
-   * built-in tools and without MCP servers other than `mcpServers`, so their
-   * definitions are not in every request.
+   * built-in tools, without MCP servers other than `mcpServers`, and with `instructions`
+   * as its whole system prompt instead of Claude Code's agent prompt.
    */
   toolless?: boolean | undefined
 }
@@ -1712,15 +1712,18 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
                 ...(options.model ? { model: options.model } : {}),
                 ...effortOptions,
                 ...codeModeOptions,
-                systemPrompt: {
-                  type: 'preset',
-                  preset: 'claude_code',
-                  ...(options.instructions
-                    ? {
-                        append: options.instructions,
-                      }
-                    : {}),
-                },
+                // A toolless writing job needs none of Claude Code's agent prompt: only its own words.
+                systemPrompt: options.toolless
+                  ? { type: 'custom', prompt: options.instructions ?? '' }
+                  : {
+                      type: 'preset',
+                      preset: 'claude_code',
+                      ...(options.instructions
+                        ? {
+                            append: options.instructions,
+                          }
+                        : {}),
+                    },
                 settingSources: ['user', 'project', 'local'],
                 ...(options.toolless ? { tools: [], strictMcpConfig: true } : {}),
                 ...(options.plugins?.length
