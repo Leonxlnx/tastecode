@@ -4,7 +4,9 @@ Draft for Leon. Written 2026-12-10 from `dev` at `1036fae8d`, brought up to date
 (`05ef2bb2f`, `7dde4e57a`, `49cf5ba88`) and on 2026-12-14 for version 0.6.0 from `dev` at
 `24e34cc0a`, then checked line by line against `dev` at `7fdef8d92` (the 42 pull requests of
 the night to December 14 included) and brought to `dev` at `68c9adceb` with QA round 10's
-findings, then to `dev` at `9c49d68c4` (the second fix round, #2959 to #2968). Every word
+findings, then to `dev` at `9c49d68c4` (the second fix round, #2959 to #2968), and on
+2026-12-15 its known problems checked against `dev` at `d2dd694e9` (the night to December 15,
+#2979 to #3011). Every word
 users see is Leon's to change. The release is cut from `dev` with the new interface
 (`apps/ui`); the latest public release before it is v0.5.1. Until 0.5.1 the notes were written
 straight into the GitHub release body (`gh release view v0.5.1`); this file keeps their form
@@ -144,6 +146,8 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
   they wait until you send again. They are sent.
 - A waiting message with a picture may offer no Edit when the chat's agent takes no pictures.
   Remove it and send it again.
+- A page in the Browser that crashed or stopped responding does not say so, and Reload does not
+  reload a page that stopped responding.
 - Rarely, a program an agent started keeps running after Syntax quits.
 - Turning computer use on reaches chats started after that, not a chat whose agent is already
   running.
@@ -267,6 +271,19 @@ not tested at all. Drop a line from the notes if it is not seen working before t
   `apps/ui/src/panel/Browser.tsx`). Removed on 2026-12-15 as fixed: Enter on an emptied field
   now puts the page's address back and loads nothing, as Escape does (`submit` in
   `apps/ui/src/panel/Browser.tsx`, tests "Enter in an emptied address field").
+- Known problems checked on 2026-12-15 against `dev` at `d2dd694e9` (the 13 pull requests of the
+  night to December 15) and reports\w11-browser.md, w11-browser2.md, w11-qa12.md. Added: a
+  crashed or hung Browser page gives no sign (w11-browser.md BUG 2; w11-qa12.md BUG 2, in the
+  final build of `d82bc5d4e` and in final build 4 of `581195cd5`), and Reload never reloads a
+  page in a busy loop (w11-browser.md BUG 3); both are fixed only in the draft #3005. Not added:
+  a page that floods the app with requests. After #3008 the window's round trip in such a flood
+  was 34 ms median of medians against 3 ms idle in w11-browser2.md's pairs (about ten times
+  slower), and 4 to 18 ms medians at about 773 requests a second in w11-qa12.md's recheck of the
+  final build of `d2dd694e9`; a page sending hundreds of requests a second is rare, and at those
+  delays the window stays usable. Not added either: a page flooding its console, which froze the
+  app before (w11-qa12.md BUG 1) and is fixed by #3009 and #3010 (the recheck: the window
+  answered in 3 to 5 ms through 60 s of flood, quit with exit code 0). None of tonight's other
+  landings made a line false; the empty Browser address was already removed with #2979.
 
 - Added on 2026-12-12 from what merged into `dev` on 2026-12-10 and 2026-12-11 (#2805 with
   the designer's #2773 to #2800, #2823 to #2835, #2839, #2841, #2844). These lines are
@@ -383,6 +400,7 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 | Port in use, with Retry                                                 | #2953                                                                                      |
 | No agent set up; agent not in this build                                | #2949, #2950 (in #2954)                                                                    |
 | Commit without a Git name and e-mail                                    | #2957                                                                                      |
+| Known problems from the night to December 15                            | w11-browser.md BUG 2, 3; w11-browser2.md; w11-qa12.md BUG 2 and its recheck                |
 
 ## Wording choices left to you
 
