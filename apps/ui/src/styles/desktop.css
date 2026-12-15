@@ -2010,6 +2010,16 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
+/* How full the chat's context is (chat/ContextMeter.tsx): the status band's ring, by the
+   tray's other chips, marked only once the context is nearly full. */
+.yl-chat__ctx {
+  padding: 0 7px;
+}
+
+.yl-chat__ctx[data-level='full'] .yl-top__ring circle + circle {
+  stroke: #b7791f;
+}
+
 .yl-chat__btn:focus-visible,
 .yl-chat__chip:focus-visible,
 .yl-chat__part:focus-visible,
