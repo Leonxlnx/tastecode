@@ -307,7 +307,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
         // before it starts: no did-fail-load comes, the view shows an empty error page. Only its
         // rejection says so; without this the pane stayed blank without a word.
         if (asked === loads.current && isBlocked(error))
-          setFailed({ url: target, reason: 'ERR_BLOCKED_BY_CLIENT' })
+          setFailed({ url: target, reason: 'ERR_BLOCKED_BY_CLIENT', code: -20 })
       })
     } else if (frame.current) frame.current.src = target
   }

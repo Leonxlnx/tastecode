@@ -658,14 +658,14 @@ describe('an address the Browser’s own rules refuse', () => {
       code: 'ERR_BLOCKED_BY_CLIENT',
     })
 
-  it('says it can’t reach the page instead of leaving it blank', async () => {
+  it('says the address can’t open here instead of leaving it blank', async () => {
     await act(async () => root.render(<BrowserPane active />))
     const page = await openPage('http://127.0.0.1:4703/page')
     page.loadURL.mockImplementationOnce(async () => {
       throw blocked()
     })
     await openAddress('file:///C:/Windows/win.ini')
-    expect(host.textContent).toContain("Can't reach this page")
+    expect(host.textContent).toContain("This address can't open here")
     expect(field().value).toBe('file:///C:/Windows/win.ini')
   })
 
@@ -678,7 +678,7 @@ describe('an address the Browser’s own rules refuse', () => {
       )
     })
     await openAddress('http://192.168.1.1/')
-    expect(host.textContent).toContain("Can't reach this page")
+    expect(host.textContent).toContain("This address can't open here")
   })
   it('says nothing for a load that failed in another way (did-fail-load speaks for those)', async () => {
     await act(async () => root.render(<BrowserPane active />))
@@ -687,7 +687,7 @@ describe('an address the Browser’s own rules refuse', () => {
       throw Object.assign(new Error('ERR_ABORTED (-3)'), { errno: -3, code: 'ERR_ABORTED' })
     })
     await openAddress('http://127.0.0.1:4703/notes')
-    expect(host.textContent).not.toContain("Can't reach this page")
+    expect(host.textContent).not.toContain("This address can't open here")
   })
 
   it('ignores a refusal that comes after the next address was asked for', async () => {
@@ -700,7 +700,7 @@ describe('an address the Browser’s own rules refuse', () => {
     await openAddress('http://192.168.1.1/')
     await openAddress('http://127.0.0.1:4703/notes')
     await act(async () => refuse(blocked()))
-    expect(host.textContent).not.toContain("Can't reach this page")
+    expect(host.textContent).not.toContain("This address can't open here")
   })
 })
 
