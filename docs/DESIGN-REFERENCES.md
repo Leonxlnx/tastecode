@@ -196,7 +196,7 @@ How the phases apply the decision:
 
 ## Bundled library and local overrides
 
-Fresh checkouts and desktop packages use `packages/design-agent/references/library` automatically:
+Fresh checkouts use `packages/design-agent/references/library` automatically (desktop packages leave every reference image out, since nothing in the shipped app shows them; the text references stay):
 172 composition groups, 24 heroes, and 316 raster files including 144 mobile pairs. The files are
 ordinary Git assets, so another developer can pull and run without a separate library installation.
 The images are lossy WebP (cwebp quality 90, sharp YUV) at the original pixel dimensions; the PNG

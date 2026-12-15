@@ -611,7 +611,7 @@ test('NSIS smoke cannot alter a normal developer or self-hosted installation', (
   )
 })
 
-test('real ASAR resources retain every reference byte, license file, and the resolved updater channel', async (t) => {
+test('real ASAR resources retain every text reference byte, no reference image, every license file, and the resolved updater channel', async (t) => {
   const temporaryRoot = await temporary(t)
   const source = path.join(temporaryRoot, 'source')
   const resources = path.join(temporaryRoot, 'resources')
@@ -643,7 +643,12 @@ test('real ASAR resources retain every reference byte, license file, and the res
   ])
     await writeFile(path.join(references, 'app-screens', name), text)
   await mkdir(packedReferences, { recursive: true })
-  await cp(references, packedReferences, { recursive: true })
+  const packTextReferences = () =>
+    cp(references, packedReferences, {
+      recursive: true,
+      filter: (from) => !/\.(webp|png|jpe?g)$/i.test(from),
+    })
+  await packTextReferences()
   await writeFile(path.join(archiveInput, 'package.json'), '{"name":"@harness/desktop"}')
   await mkdir(resources)
   const archive = path.join(resources, 'app.asar')
@@ -653,7 +658,12 @@ test('real ASAR resources retain every reference byte, license file, and the res
       unpackDir: 'node_modules/@harness/design-agent/references/library',
     })
   await pack()
-  assert.equal(await verifyBundledDesignReferences(archive, references), 8)
+  assert.equal(await verifyBundledDesignReferences(archive, references), 6)
+  await cp(path.join(references, 'direction.webp'), path.join(packedReferences, 'direction.webp'))
+  await pack()
+  await assert.rejects(verifyBundledDesignReferences(archive, references), /reference filenames/)
+  await rm(path.join(packedReferences, 'direction.webp'))
+  await pack()
   verifyReleaseEdition(archive)
   await writeFile(
     path.join(archiveInput, 'package.json'),
@@ -719,8 +729,8 @@ test('real ASAR resources retain every reference byte, license file, and the res
   await rm(path.join(packedReferences, 'library', 'catalog.json'))
   await pack()
   await assert.rejects(verifyBundledDesignReferences(archive, references), /reference filenames/)
-  await cp(references, packedReferences, { recursive: true })
-  await writeFile(path.join(packedReferences, 'direction.webp'), 'Changed image bytes')
+  await packTextReferences()
+  await writeFile(path.join(packedReferences, 'motion', 'reveal.js'), 'Changed reveal bytes')
   await pack()
   await assert.rejects(verifyPackagedResources(resources, releaseConfig, source), /reference bytes/)
   await writeFile(path.join(packedReferences, 'unexpected.webp'), 'Extra image bytes')
@@ -1041,7 +1051,12 @@ test('workflow is manual, pinned, read-only by default, and has one optional wri
     { provider: 'github', owner: 'Leonxlnx', repo: 'tastecode', releaseType: 'draft' },
   ])
   assert.ok(
-    desktop.build.asarUnpack.includes('node_modules/@harness/design-agent/references/library/**/*'),
+    !desktop.build.asarUnpack.some((pattern) => pattern.includes('design-agent/references')),
+  )
+  assert.ok(
+    desktop.build.files.includes(
+      '!node_modules/@harness/design-agent/references/**/*.{webp,png,jpg,jpeg}',
+    ),
   )
   for (const name of [
     'LICENSE',

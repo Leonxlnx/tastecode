@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  assertPackagedDesignReferences,
+  assertNoPackagedDesignImages,
   assertPackagedNativeModules,
   proveKeyringBinding,
   provePtyBinding,
@@ -19,12 +19,12 @@ function referenceFixture() {
   fixtures.push(root)
   const archive = path.join(root, 'app.asar')
   const packageRoot = path.join(archive, 'node_modules', '@harness', 'design-agent')
-  const references = path.join(packageRoot, 'references', 'directions', 'product')
+  const references = path.join(packageRoot, 'references', 'motion')
   mkdirSync(references, { recursive: true })
   return {
     proof: path.join(archive, 'dist', 'native-binding-proof.js'),
     entry: path.join(packageRoot, 'dist', 'index.js'),
-    image: path.join(references, 'product.webp'),
+    text: path.join(references, 'reveal.js'),
   }
 }
 
@@ -65,18 +65,20 @@ function fakePty(echoOnly = false) {
 }
 
 describe('packaged native binding proof', () => {
-  it('requires packaged reference files with WebP signatures', () => {
+  it('keeps the text references and refuses a packaged reference image', () => {
     const fixture = referenceFixture()
-    expect(() => assertPackagedDesignReferences(fixture.proof, fixture.entry)).toThrow('missing')
-    writeFileSync(fixture.image, 'not a WebP image')
-    expect(() => assertPackagedDesignReferences(fixture.proof, fixture.entry)).toThrow('invalid')
-    writeFileSync(
-      fixture.image,
-      Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP')]),
-    )
-    expect(assertPackagedDesignReferences(fixture.proof, fixture.entry)).toBe(1)
+    writeFileSync(fixture.text, 'export function installReferenceReveals() {}')
+    expect(assertNoPackagedDesignImages(fixture.proof, fixture.entry)).toBe(1)
+    for (const name of ['product.webp', 'hero.png', 'shot.JPG']) {
+      const image = path.join(path.dirname(fixture.text), name)
+      writeFileSync(image, 'image bytes')
+      expect(() => assertNoPackagedDesignImages(fixture.proof, fixture.entry)).toThrow(
+        'Design reference image was packaged',
+      )
+      rmSync(image)
+    }
     expect(() =>
-      assertPackagedDesignReferences(fixture.proof, path.resolve('dist', 'index.js')),
+      assertNoPackagedDesignImages(fixture.proof, path.resolve('dist', 'index.js')),
     ).toThrow('inside the packaged application')
   })
 
