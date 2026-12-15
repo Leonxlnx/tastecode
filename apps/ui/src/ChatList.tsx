@@ -126,6 +126,9 @@ type Drag = {
   dx: number
   dy: number
   returning: boolean
+  /** The pointer is over the list: a pinned chat let go there is unpinned; outside it,
+      nothing changes. */
+  inside?: boolean
 }
 
 function Mark({ status, id }: { status: ChatStatus | null; id: string }) {
@@ -593,10 +596,17 @@ export function ChatList({
     const update = () => {
       if (!current) return
       const over = landing(pointer.x, pointer.y, from)
+      const area = scroller.current?.getBoundingClientRect()
+      const inside =
+        !!area &&
+        pointer.x >= area.left - SLACK &&
+        pointer.x <= area.right + SLACK &&
+        pointer.y >= area.top &&
+        pointer.y <= area.bottom
       if (over !== current.over) {
-        current = { ...current, over }
+        current = { ...current, over, inside }
         setDrag(current)
-      }
+      } else current = { ...current, inside }
     }
 
     const scroll = () => {
@@ -631,6 +641,7 @@ export function ChatList({
           returning: false,
         }
         setDrag(current)
+        update()
         return
       }
       current = { ...current, dx, dy }
@@ -663,7 +674,7 @@ export function ChatList({
     const place: Snapshot = copy
       ? new Map([[`chat:${done.id}`, { box: copy.getBoundingClientRect(), copy: stillCopy(copy) }]])
       : new Map()
-    if (done.over !== null || done.from !== null) {
+    if (done.over !== null || (done.from !== null && done.inside)) {
       const box = list.current
       if (box) {
         box.dataset['instant'] = ''
