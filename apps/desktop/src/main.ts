@@ -1848,6 +1848,8 @@ if (ownsSingleInstance) {
   void app.whenReady().then(async () => {
     logStartupMilestone('app-ready')
     await mkdir(productDataPath, { recursive: true, mode: 0o700 })
+    // The chat list waits for the server, so it starts first; nothing below is on its path.
+    if (!startOwnedServer()) return
     diagnostics = new LocalDiagnostics(localDiagnosticsDirectory(app.getPath('userData')))
     process.on('uncaughtExceptionMonitor', (error) =>
       diagnostics?.recordSync('main crash', error.stack ?? String(error)),
@@ -1895,7 +1897,6 @@ if (ownsSingleInstance) {
     })
     appUpdater.start()
     powerMonitor.on('resume', () => appUpdater?.resume())
-    if (!startOwnedServer()) return
     // The interface's host boots while the window loads, not after.
     startLuneriHost()
     configureAttachmentPreviews()
