@@ -50,7 +50,12 @@ export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryE
   const compacted: HistoryEntry[] = []
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]!
-    if (replayStateEvents.has(entry.event.type) && !retainedState.has(index)) continue
+    if (
+      replayStateEvents.has(entry.event.type) &&
+      !retainedState.has(index) &&
+      !reportsCompaction(entry.event)
+    )
+      continue
 
     const itemId = historyItemId(entry.event)
     if (itemId === undefined) {
@@ -85,6 +90,15 @@ export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryE
 /** A usage report that sets the context meter, not only the token counts. */
 export function carriesContextWindow(event: DomainEvent): boolean {
   return event.type === 'usage.updated' && event.usage.contextWindow !== undefined
+}
+
+/**
+ * A reading that says the agent compacted the conversation (`compactedFrom`). Each one is kept
+ * where it happened, so the chat still shows that it compacted after it is opened again. They
+ * are rare: one per compaction.
+ */
+export function reportsCompaction(event: DomainEvent): boolean {
+  return event.type === 'usage.updated' && event.usage.compactedFrom !== undefined
 }
 
 /** Whether compaction would change the replay at all. */
