@@ -139,6 +139,46 @@ describe('history replay compaction', () => {
     expect(reduceEventLog(emptyThread, compactHistoryReplay(history)).usage).toEqual(live.usage)
   })
 
+  it('keeps every reading that says the agent compacted, where it happened', () => {
+    const reading = (totalTokens: number, compactedFrom?: number): DomainEvent => ({
+      type: 'usage.updated',
+      usage: {
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens,
+        contextWindow: 200_000,
+        ...(compactedFrom === undefined ? {} : { compactedFrom }),
+      },
+    })
+    const turn = (id: string, createdAt: number): DomainEvent[] => [
+      { type: 'turn.started', turn: { id, threadId: 'thread-1', status: 'running', createdAt } },
+      { type: 'turn.completed', turnId: id, status: 'completed', completedAt: createdAt + 1 },
+    ]
+    const history = entries([
+      ...turn('turn-1', 1),
+      reading(150_000),
+      reading(12_000, 150_000),
+      ...turn('turn-2', 3),
+      reading(90_000),
+      reading(9_000, 90_000),
+      reading(20_000),
+    ])
+
+    const kept = compactHistoryReplay(history).flatMap(({ event }) =>
+      event.type === 'usage.updated' ? [[event.usage.totalTokens, event.usage.compactedFrom]] : [],
+    )
+    expect(kept).toEqual([
+      [12_000, 150_000],
+      [9_000, 90_000],
+      [20_000, undefined],
+    ])
+    expect(reduceEventLog(emptyThread, compactHistoryReplay(history)).usage).toEqual(
+      reduceEventLog(emptyThread, history).usage,
+    )
+  })
+
   it('leaves an already-final replay exact', () => {
     const history = entries([
       {
