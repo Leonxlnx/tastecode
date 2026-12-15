@@ -2,7 +2,8 @@
    A Browser tab is the right panel's Browser at the size of the page: the pane's own head,
    address field and body (panel.css .yl-pane), filling the main card as Pull requests does.
    No new colours, sizes or controls. */
-.nd-body[data-page='browser'] {
+.nd-body[data-page='browser'],
+.nd-body[data-page='terminal'] {
   display: block;
   place-items: normal;
   padding: 0;

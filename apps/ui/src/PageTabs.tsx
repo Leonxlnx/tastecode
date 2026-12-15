@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { useChats } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
-import { BrowserIcon, PlusIcon } from './icons'
+import { BrowserIcon, PlusIcon, TerminalIcon } from './icons'
 import { NewChatIcon } from './pages/NewChatIcon'
 import { chatOf, kindOf, shownOf, type TabState } from './pageKinds'
 import { CloseIcon } from './pages/NavIcons'
@@ -176,6 +176,7 @@ export const NEW_TAB_KEYS = MAC ? '⌘T' : 'Ctrl T'
 const NEW_TAB_CHOICES = [
   { id: 'new-chat', label: 'New chat', Icon: NewChatIcon, keys: NEW_TAB_KEYS },
   { id: 'browser', label: 'Browser', Icon: BrowserIcon, keys: undefined },
+  { id: 'terminal', label: 'Terminal', Icon: TerminalIcon, keys: undefined },
 ] as const
 
 export function PageTabs({

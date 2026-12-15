@@ -17,7 +17,7 @@ describe('the kinds of top tab', () => {
   })
 
   it('own each page once', () => {
-    for (const page of ['new-chat', 'chat:a', 'settings', 'pull-requests', 'browser'])
+    for (const page of ['new-chat', 'chat:a', 'settings', 'pull-requests', 'browser', 'terminal'])
       expect(PAGE_KINDS.filter((kind) => kind.owns(page))).toHaveLength(1)
   })
 
@@ -114,5 +114,20 @@ describe('a Browser tab', () => {
     pages = closeTab(pages, pages.tabs[0]!.id)
     pages = closeTab(pages, pages.tabs[0]!.id)
     expect(pages.tabs.map((tab) => tab.page)).toEqual(['new-chat'])
+  })
+})
+
+describe('a Terminal tab', () => {
+  it('is a kind of its own that stays mounted once visited, named Terminal', () => {
+    expect(kindOf('terminal')?.id).toBe('terminal')
+    expect(kindOf('terminal')?.stays).toBe(true)
+    expect(shownOf('terminal', undefined, []).label).toBe('Terminal')
+  })
+
+  it('comes back after a restart, with no state', () => {
+    savePages(openTab(loadPages(), 'terminal', true, { cwd: 'C:/somewhere' }))
+    const back = loadPages()
+    expect(back.tabs.map((tab) => tab.page)).toEqual(['new-chat', 'terminal'])
+    expect(back.tabs[1]!.state).toBeUndefined()
   })
 })
