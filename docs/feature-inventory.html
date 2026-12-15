@@ -5240,7 +5240,11 @@
                   sandboxing with Node disabled, back and forward history, browser shortcuts from
                   the toolbar and from inside the page (Alt+Left/Right, Ctrl/Command+R or F5,
                   Ctrl/Command+L, Ctrl/Command+W closes the Browser tab, Esc restores an edited
-                  address), and new-window navigation (a link's target=_blank, a middle-click)
+                  address), a page whose process crashed or that stops answering said so over the
+                  page with Reload (Reload ends a page that doesn't answer before loading it again),
+                  a failed load named in plain words (certificate, refused address, unknown site, no
+                  connection, nothing answered; other failures keep Chromium's words) (draft
+                  w11-browser), and new-window navigation (a link's target=_blank, a middle-click)
                   retained inside the guest when it follows a click or key press on the page or in
                   one of its frames within 5 s (a pop-up that gets no window, such as one asked
                   after a press in a frame of another site, loads there too); without one (a page's
