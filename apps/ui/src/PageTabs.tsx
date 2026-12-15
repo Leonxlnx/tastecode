@@ -1,8 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useEffect, type KeyboardEvent, type RefObject } from 'react'
 import { useChats } from './chat/store'
-import { ChoiceMenu } from './ChoiceMenu'
-import { BrowserIcon, PlusIcon, TerminalIcon } from './icons'
-import { NewChatIcon } from './pages/NewChatIcon'
+import { PlusIcon } from './icons'
 import { chatOf, kindOf, shownOf, type TabState } from './pageKinds'
 import { CloseIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
@@ -182,13 +180,6 @@ export function withoutChats(pages: Pages, gone: (chat: string) => boolean): Pag
 const keysFor = (at: number) => (at < 9 ? (MAC ? `⌘${at + 1}` : `Ctrl ${at + 1}`) : undefined)
 export const NEW_TAB_KEYS = MAC ? '⌘T' : 'Ctrl T'
 
-/** What a new tab can hold, as the strip's + offers it. */
-const NEW_TAB_CHOICES = [
-  { id: 'new-chat', label: 'New chat', Icon: NewChatIcon, keys: NEW_TAB_KEYS },
-  { id: 'browser', label: 'Browser', Icon: BrowserIcon, keys: undefined },
-  { id: 'terminal', label: 'Terminal', Icon: TerminalIcon, keys: undefined },
-] as const
-
 export function PageTabs({
   pages,
   corner,
@@ -203,12 +194,9 @@ export function PageTabs({
   hidden: boolean
   onPick: (id: string) => void
   onClose: (id: string) => void
-  onNew: (page?: string) => void
+  onNew: () => void
   onMove: (id: string, to: number) => void
 }) {
-  // The new tab's choice: what the next tab holds (New tab's key opens New chat at once).
-  const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
-  const plus = useRef<HTMLButtonElement>(null)
   const chats = useChats()
   const ids = pages.tabs.map((tab) => tab.id)
   const { list, mark, drawn, folded } = useTabStrip(ids, pages.on, corner)
@@ -350,37 +338,10 @@ export function PageTabs({
         })}
         onPick={onPick}
       />
-      <button
-        ref={plus}
-        className="nd-top__icon yl-ptabs__add"
-        aria-label="New tab"
-        aria-haspopup="menu"
-        aria-expanded={!!menu}
-        onClick={(e) => setMenu(menu ? null : { fromKeys: e.detail === 0 })}
-      >
+      <button className="nd-top__icon yl-ptabs__add" aria-label="New tab" onClick={onNew}>
         <PlusIcon />
-        {!menu && <Tip label="New tab" keys={NEW_TAB_KEYS} />}
+        <Tip label="New tab" keys={NEW_TAB_KEYS} />
       </button>
-      <ChoiceMenu
-        open={!!menu}
-        fromKeys={menu?.fromKeys ?? false}
-        anchor={plus}
-        label="New tab"
-        width={MAC ? 240 : 260}
-        iconMid={14}
-        choices={NEW_TAB_CHOICES.map(({ id, label, Icon, keys }) => ({
-          id,
-          label,
-          icon: <Icon size={16} />,
-          ...(keys ? { end: keys } : {}),
-        }))}
-        value=""
-        onPick={(id) => onNew(id)}
-        onClose={(returnFocus) => {
-          setMenu(null)
-          if (returnFocus) plus.current?.focus({ preventScroll: true })
-        }}
-      />
     </nav>
   )
 }

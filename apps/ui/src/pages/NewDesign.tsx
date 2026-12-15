@@ -529,7 +529,7 @@ export function NewDesign() {
 
   const toggleRightPanel = () => setPanelOpen(!panel.open)
 
-  // A new tab: New chat (its key, the strip's first choice), or another kind the strip offers.
+  // A new tab: New chat (its key, the strip's +), or another kind the palette offers.
   const newTab = (page = 'new-chat') => {
     if (panel.open && panel.wide) setWide(false)
     setPages((was) => openTab(was, page))
@@ -1094,7 +1094,7 @@ export function NewDesign() {
         hidden={panel.open && panel.wide}
         onPick={(id) => setPages((was) => (was.on === id ? was : { ...was, on: id }))}
         onClose={closePage}
-        onNew={newTab}
+        onNew={() => newTab()}
         onMove={(id, to) => setPages((was) => moveTab(was, id, to))}
       />
       <ZoomPill />

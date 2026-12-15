@@ -13,7 +13,17 @@ vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
 vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
 vi.mock('../Welcome', () => ({ Welcome: nothing }))
 vi.mock('../ModuleNav', () => ({ ModuleNav: nothing }))
-vi.mock('../Palette', () => ({ Palette: nothing }))
+// The palette draws nothing here; its items are read and run as a pick in it would.
+type Item = { label: string; run: () => void }
+const palette = vi.hoisted(() => ({
+  open: null as null | { itemsOf: () => Item[]; onClose: () => void },
+}))
+vi.mock('../Palette', () => ({
+  Palette: (props: { itemsOf: () => Item[]; onClose: () => void }) => {
+    palette.open = props
+    return null
+  },
+}))
 vi.mock('../features/sidebar/ConnectionLine', () => ({ ConnectionLine: nothing }))
 vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
 vi.mock('../ImagePeek', () => ({ ImagePeek: nothing }))
@@ -85,6 +95,7 @@ beforeEach(() => {
   browsers.tabs.clear()
   terminals.made = 0
   terminals.gone = 0
+  palette.open = null
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -130,30 +141,51 @@ const saved = () =>
     on: number
   }
 const start = () => act(async () => root.render(<NewDesign />))
-const pickNew = async (label: string) => {
-  await act(async () =>
+const plus = () =>
+  act(async () =>
     document.querySelector<HTMLButtonElement>('.yl-mtabs button[aria-label="New tab"]')!.click(),
   )
-  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((one) =>
-    one.textContent?.includes(label),
-  )
-  expect(option, `the new tab's choice offers ${label}`).toBeTruthy()
-  await act(async () => option!.click())
+// The palette's item of that name, picked: the palette opens by its key and runs it.
+const fromPalette = async (label: string) => {
+  await press('k')
+  const item = palette.open?.itemsOf().find((one) => one.label === label)
+  expect(item, `the palette offers ${label}`).toBeTruthy()
+  await act(async () => {
+    palette.open!.onClose()
+    item!.run()
+  })
+}
+// A new tab of that kind: New chat from the strip's +, a Browser or a Terminal from the palette.
+const pickNew = async (kind: 'New chat' | 'Browser' | 'Terminal') => {
+  if (kind === 'New chat') await plus()
+  else await fromPalette(kind === 'Browser' ? 'New Browser tab' : 'New Terminal tab')
 }
 
-describe('the new tab choice', () => {
-  it('offers New chat, Browser and Terminal', async () => {
+describe('the strip’s +', () => {
+  it('opens a New chat tab at once, with no menu, as New tab’s key does', async () => {
     await start()
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('.yl-mtabs button[aria-label="New tab"]')!.click(),
-    )
-    const options = [...document.querySelectorAll('[role="option"]')].map((one) =>
-      one.textContent?.replace(/(Ctrl T|⌘T)$/, ''),
-    )
-    expect(options).toEqual(['New chat', 'Browser', 'Terminal'])
+    const button = document.querySelector<HTMLButtonElement>(
+      '.yl-mtabs button[aria-label="New tab"]',
+    )!
+    expect(button.hasAttribute('aria-haspopup')).toBe(false)
+    await plus()
+    expect(document.querySelector('[role="option"], [role="menu"]')).toBeNull()
+    expect(labels()).toEqual(['New chat', 'New chat'])
+    expect(onLabel()).toBe('New chat')
+    await press('t')
+    expect(labels()).toEqual(['New chat', 'New chat', 'New chat'])
+    expect(stubs()).toHaveLength(0)
   })
 
-  it('opens a Browser tab on its start page, up and in front', async () => {
+  it('leaves a Browser tab and a Terminal tab to the palette', async () => {
+    await start()
+    await press('k')
+    const names = palette.open!.itemsOf().map((one) => one.label)
+    expect(names).toContain('New Browser tab')
+    expect(names).toContain('New Terminal tab')
+  })
+
+  it('opens a Browser tab from the palette on its start page, up and in front', async () => {
     await start()
     await pickNew('Browser')
     expect(labels()).toEqual(['New chat', 'Browser'])
@@ -162,14 +194,6 @@ describe('the new tab choice', () => {
     expect(stubs()[0]!.dataset['active']).toBe('true')
     expect(stubs()[0]!.dataset['start']).toBe('')
     expect(host.querySelector('.nd-body[data-page="browser"][data-on]')).toBeTruthy()
-  })
-
-  it('opens New chat from its first choice, and New tab’s key still opens New chat at once', async () => {
-    await start()
-    await pickNew('New chat')
-    await press('t')
-    expect(labels()).toEqual(['New chat', 'New chat', 'New chat'])
-    expect(stubs()).toHaveLength(0)
   })
 })
 
@@ -312,7 +336,7 @@ describe('a tab asked for elsewhere', () => {
 describe('a Terminal tab', () => {
   const terms = () => [...host.querySelectorAll<HTMLElement>('.stub-terminal')]
 
-  it('opens from the new tab choice, up and active', async () => {
+  it('opens from the palette, up and active', async () => {
     await start()
     await pickNew('Terminal')
     expect(labels()).toEqual(['New chat', 'Terminal'])
@@ -338,7 +362,14 @@ describe('a Terminal tab', () => {
 
   it('ten tabs of mixed kinds come back after a restart in their order', async () => {
     await start()
-    for (const kind of ['Browser', 'Terminal', 'New chat', 'Browser', 'Terminal', 'Browser'])
+    for (const kind of [
+      'Browser',
+      'Terminal',
+      'New chat',
+      'Browser',
+      'Terminal',
+      'Browser',
+    ] as const)
       await pickNew(kind)
     await press('t')
     await press('t')
