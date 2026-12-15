@@ -76,6 +76,40 @@ function toUrl(text: string) {
 
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
+/**
+ * What the Browser says over a page that failed to load, from Chromium's error code
+ * (net_error_list.h): a plain sentence for the failures a person meets, the engine's own words
+ * for the rest. A site's own error page (a 404 or 500) is no failure: it loads and shows.
+ */
+export function loadFailure(
+  code: number,
+  reason: string,
+  url: string,
+): { title: string; detail: string } {
+  const where = shown(url)
+  // -200 to -299: the site's certificate.
+  if (code <= -200 && code > -300)
+    return {
+      title: "This site's certificate isn't trusted",
+      detail: `${where} · the connection isn't private, so the page wasn't opened`,
+    }
+  // Blocked by the Browser's own rules (only https, and http on this computer) or not a web address.
+  if (code === -20 || code === -10 || code === -300 || code === -301)
+    return {
+      title: "This address can't open here",
+      detail: `${where} · the Browser opens https pages, and http pages on this computer`,
+    }
+  if (code === -106) return { title: 'No internet connection', detail: where }
+  if (code === -105 || code === -137)
+    return { title: "Can't find this site", detail: `${where} · check the address` }
+  if (code === -102)
+    return { title: "Can't reach this page", detail: `${where} · nothing answered` }
+  return {
+    title: "Can't reach this page",
+    detail: `${where} · ${reason.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase()}`,
+  }
+}
+
 /** What the address field says of a page in the agent's session, before its address. */
 const AGENT_WORD = 'Agent'
 const AGENT_TIP = "This page runs in the agent's own browser session, without your sign-ins."
@@ -152,7 +186,7 @@ export function BrowserPane({ active, close }: PaneProps) {
   const [runs, setRuns] = useState(0)
   const progress = useRef<HTMLSpanElement>(null)
   const [nav, setNav] = useState({ back: false, forward: false })
-  const [failed, setFailed] = useState<{ url: string; reason: string } | null>(null)
+  const [failed, setFailed] = useState<{ url: string; reason: string; code: number } | null>(null)
   const [trouble, setTrouble] = useState<Trouble | null>(null)
   // A restart ends a page that doesn't answer before it loads it again: that end is no crash.
   const restarting = useRef(false)
@@ -318,7 +352,7 @@ export function BrowserPane({ active, close }: PaneProps) {
       if (!fail.isMainFrame || fail.errorCode === -3) return
       restarting.current = false
       setTrouble(null)
-      setFailed({ url: fail.validatedURL, reason: fail.errorDescription })
+      setFailed({ url: fail.validatedURL, reason: fail.errorDescription, code: fail.errorCode })
     }
     // The page's process is gone (a crash, out of memory, ended): the view keeps its last
     // picture and nothing in it answers. Not when a restart ended it on purpose.
@@ -526,8 +560,7 @@ export function BrowserPane({ active, close }: PaneProps) {
         {failed && (
           <div className="yl-browser__over">
             <Empty
-              title="Can't reach this page"
-              detail={`${shown(failed.url)} · ${failed.reason.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase()}`}
+              {...loadFailure(failed.code, failed.reason, failed.url)}
               action={{
                 label: 'Try again',
                 icon: <RefreshIcon />,
