@@ -1859,6 +1859,35 @@
   flex: none;
 }
 
+/* A recent address: the row opens it, the X beside it (shown on hover or focus) forgets it. */
+.yl-start__recent {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.yl-start__recent > .yl-start__row {
+  flex: 1;
+  min-width: 0;
+}
+
+.yl-start__recent .yl-start__port {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yl-start__recent > :last-child {
+  opacity: 0;
+}
+
+.yl-start__recent:hover > :last-child,
+.yl-start__recent:focus-within > :last-child {
+  opacity: 1;
+}
+
 .yl-start__favicon {
   width: 14px;
   height: 14px;

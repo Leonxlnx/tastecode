@@ -8,6 +8,7 @@ import {
   ZoomLevel,
   type PageView,
 } from '../features/browser/BrowserTools'
+import { forgetPage, rememberPage, useRecentPages } from '../features/browser/recent'
 import type { BrowserKey } from '../features/browser/shell'
 import { takeAsk, usePanelAsk } from '../features/links/open'
 import { host, listPorts } from '../host'
@@ -147,6 +148,7 @@ export function BrowserPane({ active, close }: PaneProps) {
   const [find, setFind] = useState({ open: false, ask: 0 })
   const [zoom, setZoom] = useState(1)
   const real = host.available
+  const recent = useRecentPages()
   const agent = useAgentBrowser({
     active,
     view,
@@ -268,6 +270,8 @@ export function BrowserPane({ active, close }: PaneProps) {
       if (isMainFrame === false) return
       setUrl(to)
       showAddress(shownIn(to, session))
+      // A page the user opened in his own session is offered again on the start page.
+      if (e.type === 'did-navigate' && session === 'user') rememberPage(to)
       sync()
       // Zoom is kept per site, so another site can bring another level.
       if (ready.current) setZoom(el.getZoomFactor() / appZoom())
@@ -483,7 +487,7 @@ export function BrowserPane({ active, close }: PaneProps) {
             />
           </div>
         )}
-        {!first && <StartPage ports={ports} onOpen={go} />}
+        {!first && <StartPage ports={ports} recent={recent} onOpen={go} />}
       </div>
       {real && <Downloads />}
     </>
@@ -506,9 +510,11 @@ function ServerIcon({ port }: { port: number }) {
 
 function StartPage({
   ports,
+  recent,
   onOpen,
 }: {
   ports: { port: number; command: string }[] | null
+  recent: readonly string[]
   onOpen: (url: string) => void
 }) {
   return (
@@ -536,6 +542,28 @@ function StartPage({
             </button>
           ))}
         </div>
+      )}
+      {recent.length > 0 && (
+        <>
+          <h3 className="yl-start__heading">Recent</h3>
+          <div className="yl-start__list">
+            {recent.map((address) => (
+              <div key={address} className="yl-start__recent">
+                <button className="yl-row yl-start__row" onClick={() => onOpen(address)}>
+                  <span className="yl-row__icon">
+                    <BrowserIcon size={14} />
+                  </span>
+                  <span className="yl-start__port" title={address}>
+                    {shown(address)}
+                  </span>
+                </button>
+                <Tool label="Remove from recent" onClick={() => forgetPage(address)}>
+                  <CloseIcon size={14} />
+                </Tool>
+              </div>
+            ))}
+          </div>
+        </>
       )}
     </div>
   )

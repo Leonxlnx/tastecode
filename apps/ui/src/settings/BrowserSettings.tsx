@@ -19,6 +19,7 @@ import {
   type ExtensionsAnswer,
   type SitePermissionEntry,
 } from '../features/browser/shell'
+import { forgetRecentPages } from '../features/browser/recent'
 import { Heading } from '../Settings'
 import '../styles/features/browser-page.css'
 
@@ -243,7 +244,10 @@ export function BrowserSettings() {
                     void shell
                       .clearBrowserData?.()
                       .then(
-                        () => setClearing('done'),
+                        () => {
+                          forgetRecentPages()
+                          setClearing('done')
+                        },
                         () => setClearing(null),
                       )
                       // Clearing forgets the sites' permissions first, also when a session

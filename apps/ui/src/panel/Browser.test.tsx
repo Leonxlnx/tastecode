@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askPanel, usePanelAsks } from '../features/links/open'
 import { AGENT_BLANK, SESSION_PARTITION } from './AgentBrowser'
+import { resetRecentForTests } from '../features/browser/recent'
 import { addressParts, BrowserPane } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
@@ -675,5 +676,56 @@ describe('Enter in an emptied address field', () => {
     expect(view()).toBeNull()
     expect(field().value).toBe('')
     expect(host.textContent).toContain('Open a page')
+  })
+})
+
+describe('recent addresses on the start page', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    resetRecentForTests()
+  })
+  const navigate = (el: Element, url: string) =>
+    act(async () => {
+      el.dispatchEvent(Object.assign(new Event('did-navigate'), { url, isMainFrame: true }))
+    })
+
+  it('offers the user’s pages again, newest first, and opens one', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await navigate(page, 'http://127.0.0.1:4703/page')
+    await navigate(page, 'http://127.0.0.1:4703/notes')
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Close page"]')!.click(),
+    )
+    const rows = [...host.querySelectorAll('.yl-start__recent .yl-start__row')]
+    expect(host.textContent).toContain('Recent')
+    expect(rows.map((r) => r.textContent)).toEqual(['127.0.0.1:4703/notes', '127.0.0.1:4703/page'])
+    await act(async () => (rows[1] as HTMLButtonElement).click())
+    expect(view()!.getAttribute('src')).toBe('http://127.0.0.1:4703/page')
+  })
+
+  it('never keeps an agent’s page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await act(async () => agent.open!('https://shop.test/cart', 'agent'))
+    const agents = view()!
+    await act(async () => agents.dispatchEvent(new Event('dom-ready')))
+    await navigate(agents, 'https://shop.test/cart')
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Close page"]')!.click(),
+    )
+    expect(host.querySelector('.yl-start__recent')).toBeNull()
+  })
+
+  it('forgets one with its X', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await navigate(page, 'http://127.0.0.1:4703/page')
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Close page"]')!.click(),
+    )
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Remove from recent"]')!.click(),
+    )
+    expect(host.querySelector('.yl-start__recent')).toBeNull()
   })
 })
