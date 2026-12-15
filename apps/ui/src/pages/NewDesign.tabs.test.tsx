@@ -42,6 +42,25 @@ vi.mock('../panel/Browser', async () => {
   }
 })
 
+// The Terminal has its own tests: here, whether a tab's Terminal is mounted and active. Its
+// shell closes when it unmounts (Terminal.tsx), which the tab's close does.
+const terminals = vi.hoisted(() => ({ made: 0, gone: 0 }))
+vi.mock('../panel/Terminal', async () => {
+  const { useEffect, useState } = await import('react')
+  return {
+    TerminalPane: ({ active }: { active: boolean }) => {
+      const [n] = useState(() => ++terminals.made)
+      useEffect(
+        () => () => {
+          terminals.gone += 1
+        },
+        [],
+      )
+      return <div className="stub-terminal" data-n={n} data-active={String(active)} />
+    },
+  }
+})
+
 const { NewDesign } = await import('./NewDesign')
 const { askTab } = await import('../tabAsk')
 
@@ -64,6 +83,8 @@ beforeEach(() => {
   localStorage.clear()
   browsers.made = 0
   browsers.tabs.clear()
+  terminals.made = 0
+  terminals.gone = 0
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -121,7 +142,7 @@ const pickNew = async (label: string) => {
 }
 
 describe('the new tab choice', () => {
-  it('offers New chat and Browser', async () => {
+  it('offers New chat, Browser and Terminal', async () => {
     await start()
     await act(async () =>
       document.querySelector<HTMLButtonElement>('.yl-mtabs button[aria-label="New tab"]')!.click(),
@@ -129,7 +150,7 @@ describe('the new tab choice', () => {
     const options = [...document.querySelectorAll('[role="option"]')].map((one) =>
       one.textContent?.replace(/(Ctrl T|⌘T)$/, ''),
     )
-    expect(options).toEqual(['New chat', 'Browser'])
+    expect(options).toEqual(['New chat', 'Browser', 'Terminal'])
   })
 
   it('opens a Browser tab on its start page, up and in front', async () => {
@@ -285,5 +306,48 @@ describe('a tab asked for elsewhere', () => {
     await start()
     await act(async () => void askTab({ page: 'nowhere' }))
     expect(labels()).toEqual(['New chat'])
+  })
+})
+
+describe('a Terminal tab', () => {
+  const terms = () => [...host.querySelectorAll<HTMLElement>('.stub-terminal')]
+
+  it('opens from the new tab choice, up and active', async () => {
+    await start()
+    await pickNew('Terminal')
+    expect(labels()).toEqual(['New chat', 'Terminal'])
+    expect(onLabel()).toBe('Terminal')
+    expect(terms()).toHaveLength(1)
+    expect(terms()[0]!.dataset['active']).toBe('true')
+    expect(host.querySelector('.nd-body[data-page="terminal"][data-on]')).toBeTruthy()
+  })
+
+  it('keeps its shells while another tab is up, and closes them when it closes', async () => {
+    await start()
+    await pickNew('Terminal')
+    await pickNew('Browser')
+    expect(terms()).toHaveLength(1)
+    expect(terms()[0]!.dataset['active']).toBe('false')
+    await press('2')
+    expect(terms()[0]!.dataset['n']).toBe('1')
+    expect(terms()[0]!.dataset['active']).toBe('true')
+    await press('w')
+    expect(terms()).toHaveLength(0)
+    expect(terminals.gone).toBe(1)
+  })
+
+  it('ten tabs of mixed kinds come back after a restart in their order', async () => {
+    await start()
+    for (const kind of ['Browser', 'Terminal', 'New chat', 'Browser', 'Terminal', 'Browser'])
+      await pickNew(kind)
+    await press('t')
+    await press('t')
+    await act(async () => void askTab({ page: 'browser', state: { url: 'https://example.com/' } }))
+    expect(labels()).toHaveLength(10)
+    const before = labels()
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await start()
+    expect(labels()).toEqual(before)
   })
 })

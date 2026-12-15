@@ -9,7 +9,15 @@
 import { useState, type ReactNode } from 'react'
 import type { ChatSummary } from '@yolren/contracts'
 import { listed, runningLook } from './chats'
-import { BrowserIcon, ChatIcon, FailedIcon, RunningIcon, SettingsIcon, WaitingIcon } from './icons'
+import {
+  BrowserIcon,
+  ChatIcon,
+  FailedIcon,
+  RunningIcon,
+  SettingsIcon,
+  TerminalIcon,
+  WaitingIcon,
+} from './icons'
 import { PullRequestIcon } from './pages/NavIcons'
 import { NewChatIcon } from './pages/NewChatIcon'
 
@@ -180,7 +188,28 @@ const BROWSER: PageKind = {
   },
 }
 
-export const PAGE_KINDS: readonly PageKind[] = [NEW_CHAT, CHAT, SETTINGS, PULL_REQUESTS, BROWSER]
+/**
+ * A Terminal tab: the right panel's Terminal at the size of the page, its shells in the
+ * project's folder. It keeps no state: a shell can't outlive the app, so after a restart the
+ * tab is back with a new shell, as the panel's Terminal is.
+ */
+const TERMINAL: PageKind = {
+  id: 'terminal',
+  owns: (page) => page === 'terminal',
+  shown: () => ({ label: 'Terminal', look: 'terminal', icon: <TerminalIcon size={16} /> }),
+  stays: true,
+  keeps: true,
+  dataPage: 'terminal',
+}
+
+export const PAGE_KINDS: readonly PageKind[] = [
+  NEW_CHAT,
+  CHAT,
+  SETTINGS,
+  PULL_REQUESTS,
+  BROWSER,
+  TERMINAL,
+]
 
 /** The kind a page is, if it's one this window knows. */
 export const kindOf = (page: string): PageKind | undefined =>

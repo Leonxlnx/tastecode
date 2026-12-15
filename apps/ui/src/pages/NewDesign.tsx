@@ -40,6 +40,7 @@ import {
   RightPanelIcon,
   SettingsIcon,
   StopIcon,
+  TerminalIcon,
   YouIcon,
 } from '../icons'
 import { Palette, type PaletteItem } from '../Palette'
@@ -154,6 +155,9 @@ const PullRequests = lazy(() =>
   import('../PullRequests').then((m) => ({ default: m.PullRequests })),
 )
 const BrowserPane = lazy(() => import('../panel/Browser').then((m) => ({ default: m.BrowserPane })))
+const TerminalPane = lazy(() =>
+  import('../panel/Terminal').then((m) => ({ default: m.TerminalPane })),
+)
 
 const MAC = navigator.userAgent.includes('Mac')
 const SIDEBAR_KEYS = MAC ? '⌘B' : 'Ctrl B'
@@ -654,6 +658,12 @@ export function NewDesign() {
         icon: <BrowserIcon />,
         run: () => newTab('browser'),
       },
+      {
+        id: 'new-terminal-tab',
+        label: 'New Terminal tab',
+        icon: <TerminalIcon />,
+        run: () => newTab('terminal'),
+      },
       (pages.tabs.length > 1 || active !== 'new-chat') && {
         id: 'close-tab',
         label: 'Close tab',
@@ -1044,6 +1054,13 @@ export function NewDesign() {
                           setPages((was) => withState(was, tab.id, page.url ? page : undefined)),
                       }}
                     />
+                  </Suspense>
+                </section>
+              )}
+              {kind?.id === 'terminal' && (
+                <section className="yl-pane yl-tabpane" data-on="" aria-label="Terminal">
+                  <Suspense fallback={null}>
+                    <TerminalPane active={on && !(panel.open && panel.wide)} />
                   </Suspense>
                 </section>
               )}
