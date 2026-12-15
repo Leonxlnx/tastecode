@@ -8,6 +8,12 @@ import {
   moveId,
   parseChatOrder,
   saveChatOrder,
+  applyProjectOrder,
+  CLASSIC_PROJECT_ORDER_KEY,
+  loadProjectOrder,
+  parseProjectOrder,
+  PROJECT_ORDER_KEY,
+  saveProjectOrder,
 } from './order'
 
 const chat = (id: string, created: number) => ({ id, created })
@@ -93,5 +99,36 @@ describe('the saved order', () => {
       },
     } as unknown as Storage
     expect(loadChatOrder(refusing)).toEqual({})
+  })
+})
+
+describe('the projects’ order', () => {
+  const projects = ['a', 'b', 'c'].map((id) => ({ id }))
+
+  it('lists them in your order, ones added since first, gone ones passed over', () => {
+    expect(applyProjectOrder(projects, [])).toBe(projects)
+    expect(applyProjectOrder(projects, ['c', 'a', 'b']).map((one) => one.id)).toEqual([
+      'c',
+      'a',
+      'b',
+    ])
+    expect(applyProjectOrder(projects, ['gone', 'c', 'a']).map((one) => one.id)).toEqual([
+      'b',
+      'c',
+      'a',
+    ])
+    expect(applyProjectOrder(projects, ['gone'])).toBe(projects)
+  })
+
+  it('reads 0.5.1’s order until one is saved here, and leaves it as it is', () => {
+    localStorage.clear()
+    expect(parseProjectOrder('{"a":1}')).toBeNull()
+    expect(loadProjectOrder()).toEqual([])
+    localStorage.setItem(CLASSIC_PROJECT_ORDER_KEY, '["D:\\\\b","D:\\\\a"]')
+    expect(loadProjectOrder()).toEqual(['D:\\b', 'D:\\a'])
+    saveProjectOrder(['D:\\a', 'D:\\b'])
+    expect(loadProjectOrder()).toEqual(['D:\\a', 'D:\\b'])
+    expect(localStorage.getItem(PROJECT_ORDER_KEY)).toBe('["D:\\\\a","D:\\\\b"]')
+    expect(localStorage.getItem(CLASSIC_PROJECT_ORDER_KEY)).toBe('["D:\\\\b","D:\\\\a"]')
   })
 })

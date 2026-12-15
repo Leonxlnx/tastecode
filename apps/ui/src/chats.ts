@@ -5,7 +5,7 @@
  * you've read) and how you like the list shown, kept in localStorage.
  */
 import type { ChatSummary, Place } from '@yolren/contracts'
-import { applyChatOrder, type ChatOrder } from './features/sidebar/order'
+import { applyChatOrder, applyProjectOrder, type ChatOrder } from './features/sidebar/order'
 import type { RunningKind } from './icons'
 import { EXAMPLE_PROJECTS, NO_FOLDER, type Project } from './places'
 
@@ -63,8 +63,14 @@ export function pinsOf(kept: string[], chats: Chat[]): string[] {
 /** The projects the chats are in: a folder for each place the host's chats run, by name
     (so they don't swap places as chats move), No folder for those that have none, then
     the examples' projects. With the server's projects (`places`), those too (with no
-    chats as well), by their names there, the pinned ones first. */
-export function projectsOf(chats: Chat[], examples: boolean, places?: Place[] | null): Project[] {
+    chats as well), by their names there, the pinned ones first. Once you've moved one,
+    each group keeps your `order` (features/sidebar/order). */
+export function projectsOf(
+  chats: Chat[],
+  examples: boolean,
+  places?: Place[] | null,
+  order: readonly string[] = [],
+): Project[] {
   const folders = new Map<string, Project>()
   for (const place of places ?? [])
     folders.set(place.path, {
@@ -90,10 +96,30 @@ export function projectsOf(chats: Chat[], examples: boolean, places?: Place[] | 
   }
   const none = folders.delete(NO_FOLDER.id)
   const pinned = new Set(places?.filter((place) => place.pinned).map((place) => place.path))
-  const named = [...folders.values()].sort(
-    (a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)) || a.name.localeCompare(b.name),
-  )
-  return [...named, ...(none ? [NO_FOLDER] : []), ...(examples ? EXAMPLE_PROJECTS : [])]
+  const named = [...folders.values()].sort((a, b) => a.name.localeCompare(b.name))
+  return [
+    ...applyProjectOrder(
+      named.filter((project) => pinned.has(project.id)),
+      order,
+    ),
+    ...applyProjectOrder(
+      named.filter((project) => !pinned.has(project.id)),
+      order,
+    ),
+    ...(none ? [NO_FOLDER] : []),
+    ...(examples ? applyProjectOrder(EXAMPLE_PROJECTS, order) : []),
+  ]
+}
+
+/** Which projects trade places with each other: pinned ones among themselves, the rest
+    among themselves, the examples among themselves. No folder stays where it is. */
+export function projectGroupOf(
+  project: Project,
+  places?: Place[] | null,
+): 'pinned' | 'rest' | 'examples' | null {
+  if (project === NO_FOLDER) return null
+  if (EXAMPLE_PROJECTS.includes(project)) return 'examples'
+  return places?.some((place) => place.path === project.id && place.pinned) ? 'pinned' : 'rest'
 }
 
 export type Organize = 'project' | 'activity' | 'date' | 'list'

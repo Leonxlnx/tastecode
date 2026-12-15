@@ -1,5 +1,6 @@
 /**
- * The order you dragged a project's chats into (ChatList.tsx), kept in localStorage.
+ * The order you dragged a project's chats into, and the projects themselves (ChatList.tsx),
+ * kept in localStorage.
  *
  * Only projects whose chats you moved have an order; the rest stay newest first by the
  * list's sort. The classic interface (0.5.1 and before, the same window storage) kept the
@@ -89,4 +90,62 @@ export function moveId(ids: readonly string[], id: string, to: number): string[]
   if (rest.length === ids.length) return [...ids]
   const at = Math.max(0, Math.min(to, rest.length))
   return [...rest.slice(0, at), id, ...rest.slice(at)]
+}
+
+/* ---------- Projects ---------- */
+
+/** The projects' folders, top first. */
+export const PROJECT_ORDER_KEY = 'yolren.projects.order'
+/** 0.5.1's, the same shape: read as it is until an order is saved here. */
+export const CLASSIC_PROJECT_ORDER_KEY = 'harness.projectOrder'
+
+export function parseProjectOrder(raw: string | null): string[] | null {
+  if (raw === null) return null
+  try {
+    const value: unknown = JSON.parse(raw)
+    return isIds(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
+export function loadProjectOrder(storage: Storage = localStorage): string[] {
+  try {
+    return (
+      parseProjectOrder(storage.getItem(PROJECT_ORDER_KEY)) ??
+      parseProjectOrder(storage.getItem(CLASSIC_PROJECT_ORDER_KEY)) ??
+      []
+    )
+  } catch {
+    return []
+  }
+}
+
+export function saveProjectOrder(order: string[], storage: Storage = localStorage) {
+  try {
+    storage.setItem(PROJECT_ORDER_KEY, JSON.stringify(order))
+  } catch {
+    // Storage refused: the order holds until the window closes.
+  }
+}
+
+/**
+ * Projects in your order. Ones that aren't in it (added since) go first, in the order
+ * they came, as 0.5.1 put them; ids of projects that are gone are passed over.
+ */
+export function applyProjectOrder<T extends { id: string }>(
+  projects: T[],
+  order: readonly string[],
+): T[] {
+  if (order.length === 0 || projects.length < 2) return projects
+  const byId = new Map(projects.map((project) => [project.id, project]))
+  const known: T[] = []
+  for (const id of order) {
+    const project = byId.get(id)
+    if (!project) continue
+    known.push(project)
+    byId.delete(id)
+  }
+  if (known.length === 0) return projects
+  return [...byId.values(), ...known]
 }
