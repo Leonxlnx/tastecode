@@ -651,6 +651,17 @@ describe('an address the Browser’s own rules refuse', () => {
     expect(field().value).toBe('file:///C:/Windows/win.ini')
   })
 
+  it('reads the refusal as the <webview> passes it on: a message only', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    page.loadURL.mockImplementationOnce(async () => {
+      throw new Error(
+        "Error invoking remote method 'GUEST_VIEW_MANAGER_CALL': Error: ERR_FAILED (-2) loading 'http://192.168.1.1/'",
+      )
+    })
+    await openAddress('http://192.168.1.1/')
+    expect(host.textContent).toContain("Can't reach this page")
+  })
   it('says nothing for a load that failed in another way (did-fail-load speaks for those)', async () => {
     await act(async () => root.render(<BrowserPane active />))
     const page = await openPage('http://127.0.0.1:4703/page')

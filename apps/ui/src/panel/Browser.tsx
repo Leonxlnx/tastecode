@@ -58,12 +58,26 @@ function toUrl(text: string) {
   return `https://duckduckgo.com/?q=${encodeURIComponent(typed)}`
 }
 
-/** A load Electron refused because the session cancelled it (net::ERR_BLOCKED_BY_CLIENT, -20). */
+/**
+ * A load the session cancelled before it started. Through the <webview> its rejection arrives as
+ * a plain message ("... ERR_FAILED (-2) loading '<url>'", seen in a packaged copy), without the
+ * errno and code a webContents' own loadURL error carries; both forms are read.
+ */
 const isBlocked = (error: unknown) => {
-  const { errno, code } = (error ?? {}) as { errno?: unknown; code?: unknown }
-  return errno === -20 || code === 'ERR_BLOCKED_BY_CLIENT'
+  const { errno, code, message } = (error ?? {}) as {
+    errno?: unknown
+    code?: unknown
+    message?: unknown
+  }
+  return (
+    errno === -20 ||
+    errno === -2 ||
+    code === 'ERR_BLOCKED_BY_CLIENT' ||
+    code === 'ERR_FAILED' ||
+    (typeof message === 'string' &&
+      /\bERR_(?:BLOCKED_BY_CLIENT \(-20\)|FAILED \(-2\)) loading\b/.test(message))
+  )
 }
-
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
 /** What the address field says of a page in the agent's session, before its address. */
