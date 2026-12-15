@@ -100,6 +100,7 @@ const isContextControl = objectValidator<NonNullable<Capabilities['context']>>({
   latestCompactAt: optional(
     (value) => typeof value === 'number' && Number.isInteger(value) && value >= 10 && value <= 99,
   ),
+  compactNow: optional(isBoolean),
 })
 const isRuntimeOption = objectValidator<ProviderRuntimeOption>({
   id: isNonEmptyString,

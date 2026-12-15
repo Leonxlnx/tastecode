@@ -325,6 +325,12 @@ export const UsageSchema = z.object({
   /** Actual cost reported by the provider. Absent when it would be an estimate. */
   costUsd: z.number().nonnegative().optional(),
   contextWindow: z.number().optional(),
+  /**
+   * On a context reading (one with `contextWindow`): the agent compacted the
+   * conversation just before it, and this is how many tokens the context held
+   * before. `totalTokens` is the size after. Only the agent's own figures.
+   */
+  compactedFrom: z.number().int().nonnegative().optional(),
 })
 export type Usage = z.infer<typeof UsageSchema>
 
@@ -392,6 +398,12 @@ export const ContextControlSchema = z.object({
   defaultCompactAt: z.number().int().min(1).max(100).optional(),
   /** The latest compaction point the engine honours. A later one would have no effect. */
   latestCompactAt: z.number().int().min(10).max(99).optional(),
+  /**
+   * A message of exactly `/compact` makes the engine compact the conversation
+   * now; the adapter turns it into whatever the engine needs. Absent: it can't
+   * be asked to.
+   */
+  compactNow: z.boolean().optional(),
 })
 export type ContextControl = z.infer<typeof ContextControlSchema>
 
