@@ -5240,11 +5240,12 @@
                   sandboxing with Node disabled, back and forward history, browser shortcuts from
                   the toolbar and from inside the page (Alt+Left/Right, Ctrl/Command+R or F5,
                   Ctrl/Command+L, Ctrl/Command+W closes the Browser tab, Esc restores an edited
-                  address), and new-window navigation (a link's target=_blank, a middle-click)
-                  retained inside the guest when it follows a click or key press on the page or in
-                  one of its frames within 5 s (a pop-up that gets no window, such as one asked
-                  after a press in a frame of another site, loads there too); without one (a page's
-                  timer or script on its own) a page in the user's session opens nothing,
+                  address, and Enter on an emptied address puts the page's address back and loads
+                  nothing, as Esc does (#2979)), and new-window navigation (a link's target=_blank,
+                  a middle-click) retained inside the guest when it follows a click or key press on
+                  the page or in one of its frames within 5 s (a pop-up that gets no window, such as
+                  one asked after a press in a frame of another site, loads there too); without one
+                  (a page's timer or script on its own) a page in the user's session opens nothing,
                   window.open gets null and the page stays, as before pop-up windows (#2856), while
                   an agent tab, driven by script clicks, keeps loading what it opens in the tab;
                   except a page's pop-up (window.open asking for a window within 1 s of a click or
@@ -5273,17 +5274,22 @@
                   then a browser's white, and page captures for comments and the agent are put on
                   white too; a failed load shows a calm view in the canvas with the host, one plain
                   sentence, Retry and Edit address, reported once and not at all after Stop, while a
-                  refused address says why; loads after the first page keep it visible under a thin
-                  progress line; after Enter the address field keeps the address just opened, also
-                  while a new view loads or when its load fails; a Browser tab the user opened lists
-                  Recently used pages from earlier tabs and app sessions, newest first and up to 50,
-                  each with its title, address and age, and a row opens its page in that tab; a
-                  row's remove button takes one page off the list and Clear empties it; only pages
-                  that finished loading are listed, never the agent's tab or a Design preview, and
-                  the list stays in this device's renderer storage; at rest the address field cuts a
-                  long address in its path and never in its host (when even the host does not fit,
-                  its start goes and the site's own name at its end stays, as in pop-up titles);
-                  focused, it shows the whole address</span
+                  refused address says why, also over an open page, which no longer goes blank
+                  (#2996), and on the start page, where the address stays in the field (#3007); each
+                  page passes at most 500 console messages a second on to the window and drops the
+                  rest with one warning that counts them, so the agent's console tool still gets the
+                  newest lines (#3009), and a page that sends 10,000 console lines within one second
+                  runs 20 times slower until its tab loads another page (#3010); loads after the
+                  first page keep it visible under a thin progress line; after Enter the address
+                  field keeps the address just opened, also while a new view loads or when its load
+                  fails; a Browser tab the user opened lists Recently used pages from earlier tabs
+                  and app sessions, newest first and up to 50, each with its title, address and age,
+                  and a row opens its page in that tab; a row's remove button takes one page off the
+                  list and Clear empties it; only pages that finished loading are listed, never the
+                  agent's tab or a Design preview, and the list stays in this device's renderer
+                  storage; at rest the address field cuts a long address in its path and never in
+                  its host (when even the host does not fit, its start goes and the site's own name
+                  at its end stays, as in pop-up titles); focused, it shows the whole address</span
                 ></span
               ></label
             >
@@ -5537,7 +5543,11 @@
                 <span class="d"
                   ><code>ports.list</code> through his desktop host; a tab whose page closes itself
                   (<code>window.close()</code>) goes back to it as Close page does, and the next
-                  address, chat link or agent page opens in a new view (#2866)</span
+                  address, chat link or agent page opens in a new view (#2866); on Windows the list
+                  is checked every 3 s with netstat, and the process names come from tasklist only
+                  when a listening process is not named yet or the names are a minute old, so a
+                  process id reused within that minute can show under the old name or be missing for
+                  up to 60 s (#3004)</span
                 ></span
               ></label
             >
