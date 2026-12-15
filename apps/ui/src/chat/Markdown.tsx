@@ -11,7 +11,7 @@
  * in code, a link or the text, opens in the panel's Files once the reply has settled
  * (features/links). It never takes the window anywhere. Styles: chat.css.
  */
-import { useContext, type ReactNode } from 'react'
+import { memo, useContext, type ReactNode } from 'react'
 import {
   FileLink,
   FilesRoot,
@@ -273,9 +273,11 @@ function Blocks({ blocks }: { blocks: Block[] }) {
   return blocks.map((block, i) => <BlockView key={i} block={block} />)
 }
 
-function Chunk({ source }: { source: string }) {
+// A chunk whose text is the same as last time is not read again (memo compares the strings):
+// while an answer streams, only its last chunk changes.
+const Chunk = memo(function Chunk({ source }: { source: string }) {
   return <Blocks blocks={parse(source)} />
-}
+})
 
 function chunks(text: string): string[] {
   const out: string[] = []
