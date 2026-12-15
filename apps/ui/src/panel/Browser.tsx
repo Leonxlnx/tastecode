@@ -240,7 +240,15 @@ export function BrowserPane({ active, close }: PaneProps) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!address.trim()) return
+    if (!address.trim()) {
+      // Enter on an emptied field loads nothing and puts the page's address back, as Escape does;
+      // on the start page there is no address to put back and the field stays as it is.
+      if (url) {
+        showAddress(shownIn(url, session))
+        field.current?.blur()
+      }
+      return
+    }
     const target = toUrl(address)
     // Enter on the page's own address (not typed over, or typed in any spelling of it) loads it again in
     // the page's session: an agent's address never loads with the user's sign-ins just because

@@ -45,6 +45,7 @@ import {
   type View,
 } from './chats'
 import { play, snapshot, stillCopy, type Snapshot } from './flip'
+import { FoldedRows } from './FoldedRows'
 import { host } from './host'
 import { archivable, onMenuCommand } from './desktopMenu'
 import { IconMenu } from './IconMenu'
@@ -125,6 +126,9 @@ type Drag = {
   dx: number
   dy: number
   returning: boolean
+  /** The pointer is over the list: a pinned chat let go there is unpinned; outside it,
+      nothing changes. */
+  inside?: boolean
 }
 
 function Mark({ status, id }: { status: ChatStatus | null; id: string }) {
@@ -592,10 +596,17 @@ export function ChatList({
     const update = () => {
       if (!current) return
       const over = landing(pointer.x, pointer.y, from)
+      const area = scroller.current?.getBoundingClientRect()
+      const inside =
+        !!area &&
+        pointer.x >= area.left - SLACK &&
+        pointer.x <= area.right + SLACK &&
+        pointer.y >= area.top &&
+        pointer.y <= area.bottom
       if (over !== current.over) {
-        current = { ...current, over }
+        current = { ...current, over, inside }
         setDrag(current)
-      }
+      } else current = { ...current, inside }
     }
 
     const scroll = () => {
@@ -630,6 +641,7 @@ export function ChatList({
           returning: false,
         }
         setDrag(current)
+        update()
         return
       }
       current = { ...current, dx, dy }
@@ -662,7 +674,7 @@ export function ChatList({
     const place: Snapshot = copy
       ? new Map([[`chat:${done.id}`, { box: copy.getBoundingClientRect(), copy: stillCopy(copy) }]])
       : new Map()
-    if (done.over !== null || done.from !== null) {
+    if (done.over !== null || (done.from !== null && done.inside)) {
       const box = list.current
       if (box) {
         box.dataset['instant'] = ''
@@ -819,7 +831,9 @@ export function ChatList({
         {rest.length > 0 && (
           <>
             <div className="yl-acc" data-open={more || undefined} inert={!more}>
-              <div className="yl-acc__inner">{rest.map((chat) => row(chat))}</div>
+              <div className="yl-acc__inner">
+                <FoldedRows open={more}>{() => rest.map((chat) => row(chat))}</FoldedRows>
+              </div>
             </div>
             <button
               className="yl-chats__more"
@@ -976,11 +990,15 @@ export function ChatList({
                   </div>
                   <div className="yl-acc" data-open={unfolded || undefined} inert={!unfolded}>
                     <div className="yl-acc__inner">
-                      {section.chats.length ? (
-                        rowsOf(section.key, section.chats, FIRST.project)
-                      ) : (
-                        <div className="yl-chats__empty">No chats yet</div>
-                      )}
+                      <FoldedRows open={unfolded}>
+                        {() =>
+                          section.chats.length ? (
+                            rowsOf(section.key, section.chats, FIRST.project)
+                          ) : (
+                            <div className="yl-chats__empty">No chats yet</div>
+                          )
+                        }
+                      </FoldedRows>
                     </div>
                   </div>
                 </div>
@@ -1004,7 +1022,9 @@ export function ChatList({
                   </button>
                   <div className="yl-acc" data-open={unfolded || undefined} inert={!unfolded}>
                     <div className="yl-acc__inner">
-                      {rowsOf(section.key, section.chats, FIRST.group)}
+                      <FoldedRows open={unfolded}>
+                        {() => rowsOf(section.key, section.chats, FIRST.group)}
+                      </FoldedRows>
                     </div>
                   </div>
                 </div>
@@ -1036,7 +1056,11 @@ export function ChatList({
                 <Count n={archived.length} />
               </button>
               <div className="yl-acc" data-open={archivedShown || undefined} inert={!archivedShown}>
-                <div className="yl-acc__inner">{rowsOf('archived', archived, FIRST.group)}</div>
+                <div className="yl-acc__inner">
+                  <FoldedRows open={archivedShown}>
+                    {() => rowsOf('archived', archived, FIRST.group)}
+                  </FoldedRows>
+                </div>
               </div>
             </div>
           </section>

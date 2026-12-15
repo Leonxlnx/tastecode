@@ -807,3 +807,47 @@ describe('what the Browser says over a page that failed to load', () => {
     })
   })
 })
+describe('Enter in an emptied address field', () => {
+  it('puts the page’s address back and loads nothing, as Escape does', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const open = await openPage('http://127.0.0.1:4703/page')
+    await act(async () => field().focus())
+    await openAddress('')
+
+    expect(field().value).toBe('127.0.0.1:4703/page')
+    expect(document.activeElement).not.toBe(field())
+    expect(view()).toBe(open)
+    expect(open.loadURL).not.toHaveBeenCalled()
+    expect(open.reload).not.toHaveBeenCalled()
+  })
+
+  it('puts back only spaces typed over the address too', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage('http://127.0.0.1:4703/page')
+    await act(async () => field().focus())
+    await openAddress('   ')
+    expect(field().value).toBe('127.0.0.1:4703/page')
+  })
+
+  it('keeps an agent’s page in the agent’s session, its address back in the field', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await act(async () => agent.open!('https://shop.test/cart', 'agent'))
+    const agents = view()!
+    await act(async () => agents.dispatchEvent(new Event('dom-ready')))
+    await act(async () => field().focus())
+    await openAddress('')
+
+    expect(field().value).toBe('shop.test/cart')
+    expect(view()).toBe(agents)
+    expect(agents.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
+    expect(host.querySelector('.yl-address__session')?.textContent).toBe('Agent')
+  })
+
+  it('opens nothing on the start page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openAddress('')
+    expect(view()).toBeNull()
+    expect(field().value).toBe('')
+    expect(host.textContent).toContain('Open a page')
+  })
+})
