@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { boundConsoleMessages, CONSOLE_PER_SECOND, droppedConsoleNote } from './browser-console.js'
+import {
+  boundConsoleMessages,
+  CONSOLE_PER_SECOND,
+  CONSOLE_SLOW_AT,
+  CONSOLE_SLOW_RATE,
+  droppedConsoleNote,
+  slowDownPage,
+} from './browser-console.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
 
 /** A page as main sees it: an emitter whose listeners stand in for Electron's forwarding. */
@@ -62,7 +69,7 @@ describe('Browser console bound', () => {
   it('hands on every message of a page that logs normally', () => {
     const { page, heard } = fakePage()
     const c = clock()
-    boundConsoleMessages(page, c.timers)
+    boundConsoleMessages(page, { timers: c.timers })
     log(page, 20)
     c.advance(1500)
     expect(heard).toHaveLength(20)
@@ -72,7 +79,7 @@ describe('Browser console bound', () => {
   it('hands on at most the bound in a second, then one warning with the count', () => {
     const { page, heard } = fakePage()
     const c = clock()
-    boundConsoleMessages(page, c.timers)
+    boundConsoleMessages(page, { timers: c.timers })
     log(page, 20_000)
     expect(heard).toHaveLength(CONSOLE_PER_SECOND)
     c.advance(1000)
@@ -98,13 +105,79 @@ describe('Browser console bound', () => {
       return inner(name, ...args)
     }
     const c = clock()
-    boundConsoleMessages(page, c.timers)
+    boundConsoleMessages(page, { timers: c.timers })
     log(page, CONSOLE_PER_SECOND + 5)
     page.emit('did-finish-load')
     expect(emitted.filter((n) => n === 'did-finish-load')).toHaveLength(1)
     expect(c.pending).toHaveLength(1)
     destroy()
     expect(c.pending).toHaveLength(0)
+  })
+
+  it('slows a page down once it drops ten thousand lines in a second, not before', () => {
+    const { page } = fakePage()
+    const c = clock()
+    const slowDown = vi.fn()
+    boundConsoleMessages(page, { timers: c.timers, slowDown })
+    log(page, CONSOLE_PER_SECOND + CONSOLE_SLOW_AT - 1)
+    expect(slowDown).not.toHaveBeenCalled()
+    log(page, 5)
+    expect(slowDown).toHaveBeenCalledOnce()
+    // a page logging a few hundred lines a second is never slowed
+    const quiet = fakePage()
+    const slowQuiet = vi.fn()
+    boundConsoleMessages(quiet.page, { timers: c.timers, slowDown: slowQuiet })
+    for (let s = 0; s < 5; s++) {
+      log(quiet.page, 400)
+      c.advance(1000)
+    }
+    expect(slowQuiet).not.toHaveBeenCalled()
+  })
+
+  it('slows through the DevTools protocol and lets the next page run at full speed', async () => {
+    let navigate: (() => void) | undefined
+    const tool = {
+      attached: false,
+      isAttached: () => tool.attached,
+      attach: vi.fn(() => {
+        tool.attached = true
+      }),
+      detach: vi.fn(() => {
+        tool.attached = false
+      }),
+      sendCommand: vi.fn(async () => ({})),
+    }
+    const page = {
+      debugger: tool,
+      once: vi.fn((_name: 'did-navigate', listener: () => void) => {
+        navigate = listener
+      }),
+    }
+    slowDownPage(page)
+    slowDownPage(page)
+    expect(tool.attach).toHaveBeenCalledOnce()
+    expect(tool.sendCommand).toHaveBeenCalledExactlyOnceWith('Emulation.setCPUThrottlingRate', {
+      rate: CONSOLE_SLOW_RATE,
+    })
+    navigate!()
+    await vi.waitFor(() => expect(tool.detach).toHaveBeenCalledOnce())
+    expect(tool.sendCommand).toHaveBeenLastCalledWith('Emulation.setCPUThrottlingRate', { rate: 1 })
+  })
+
+  it('leaves a page alone that cannot be slowed', () => {
+    const page = {
+      debugger: {
+        isAttached: () => false,
+        attach: () => {
+          throw new Error('Another debugger is already attached')
+        },
+        detach: vi.fn(),
+        sendCommand: vi.fn(async () => ({})),
+      },
+      once: vi.fn(),
+    }
+    expect(() => slowDownPage(page)).not.toThrow()
+    expect(page.debugger.sendCommand).not.toHaveBeenCalled()
   })
 
   it('is put on every tab that attaches', () => {

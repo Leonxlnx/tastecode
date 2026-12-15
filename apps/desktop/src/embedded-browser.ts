@@ -8,7 +8,7 @@ import type {
   WebContents,
   WebPreferences,
 } from 'electron'
-import { boundConsoleMessages } from './browser-console.js'
+import { boundConsoleMessages, slowDownPage } from './browser-console.js'
 import type { BrowserPermissions } from './browser-permissions.js'
 import {
   isDetachedPopupRequest,
@@ -199,7 +199,7 @@ export function configureEmbeddedBrowser(
     configureBrowserSession(guest.session, services, kind)
     guardBrowserContents(guest, services)
     // Every console message of a tab reaches the window; a page logging in a loop froze it.
-    boundConsoleMessages(guest)
+    boundConsoleMessages(guest, { slowDown: () => slowDownPage(guest) })
   })
 }
 
