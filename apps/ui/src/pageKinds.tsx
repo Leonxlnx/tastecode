@@ -6,10 +6,10 @@
  * tab stays mounted read the kind and nothing else, so a new kind is one entry here and its
  * page in pages/NewDesign.tsx.
  */
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ChatSummary } from '@yolren/contracts'
 import { listed, runningLook } from './chats'
-import { ChatIcon, FailedIcon, RunningIcon, SettingsIcon, WaitingIcon } from './icons'
+import { BrowserIcon, ChatIcon, FailedIcon, RunningIcon, SettingsIcon, WaitingIcon } from './icons'
 import { PullRequestIcon } from './pages/NavIcons'
 import { NewChatIcon } from './pages/NewChatIcon'
 
@@ -27,6 +27,9 @@ export type PageKind = {
   shown: (page: string, state: TabState | undefined, chats: ChatSummary[]) => TabShown
   /** Whether its page stays mounted, once visited, while another tab is up. */
   stays: boolean
+  /** Whether a tab of this kind keeps its page: a page asked for while it is up (a chat picked in
+      the sidebar, Pull requests) opens in a new tab instead of replacing it. */
+  keeps?: boolean
   /** The page's `data-page` in the window, if it has one. */
   dataPage?: string
   /** Its state as read back after a restart: undefined for none (or nothing readable). */
@@ -91,7 +94,93 @@ const PULL_REQUESTS: PageKind = {
   dataPage: 'pull-requests',
 }
 
-export const PAGE_KINDS: readonly PageKind[] = [NEW_CHAT, CHAT, SETTINGS, PULL_REQUESTS]
+/**
+ * A Browser tab's state: the page it shows (none: its start page), the session that page runs
+ * in (the user's, or an agent's page that was moved here and stays the agent's), and the
+ * page's title and icon for the tab. Its address and session come back after a restart; what
+ * was typed into the page does not.
+ */
+export type BrowserTabState = {
+  url?: string
+  session?: 'user' | 'agent'
+  title?: string
+  icon?: string
+}
+
+const MOST_URL = 4096
+const MOST_TITLE = 300
+
+export function browserStateOf(state: TabState | undefined): BrowserTabState {
+  const raw = (state ?? {}) as Record<string, unknown>
+  const url =
+    typeof raw['url'] === 'string' &&
+    raw['url'].length <= MOST_URL &&
+    /^https?:\/\//i.test(raw['url'])
+      ? raw['url']
+      : undefined
+  if (!url) return {}
+  const title =
+    typeof raw['title'] === 'string' && raw['title'].trim()
+      ? raw['title'].slice(0, MOST_TITLE)
+      : undefined
+  const icon = typeof raw['icon'] === 'string' ? raw['icon'] : undefined
+  return {
+    url,
+    session: raw['session'] === 'agent' ? 'agent' : 'user',
+    ...(title ? { title } : {}),
+    ...(icon ? { icon } : {}),
+  }
+}
+
+/**
+ * A page's own icon, where the window may draw it: the window's content rules allow pictures
+ * from this machine's servers and data only (apps/ui/index.html), so any other site's tab has
+ * the Browser's icon. One that fails to load has it too.
+ */
+export const drawableIcon = (icon: string | undefined) =>
+  !!icon &&
+  icon.length <= MOST_URL &&
+  (/^data:image\//i.test(icon) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(icon))
+
+function PageIcon({ icon }: { icon: string | undefined }) {
+  const [failed, setFailed] = useState<string | null>(null)
+  if (!icon || !drawableIcon(icon) || failed === icon) return <BrowserIcon size={16} />
+  return (
+    <img
+      className="yl-ptab__favicon"
+      src={icon}
+      alt=""
+      width={16}
+      height={16}
+      draggable={false}
+      onError={() => setFailed(icon)}
+    />
+  )
+}
+
+const hostOf = (url: string) => /^https?:\/\/([^/?#]*)/i.exec(url)?.[1] ?? url
+
+const BROWSER: PageKind = {
+  id: 'browser',
+  owns: (page) => page === 'browser',
+  shown: (_page, state) => {
+    const { url, title, icon } = browserStateOf(state)
+    return {
+      label: title ?? (url ? hostOf(url) : 'Browser'),
+      look: 'browser',
+      icon: <PageIcon icon={icon} />,
+    }
+  },
+  stays: true,
+  keeps: true,
+  dataPage: 'browser',
+  restore: (raw) => {
+    const { url, session, title } = browserStateOf(raw as TabState | undefined)
+    return url ? { url, session, ...(title ? { title } : {}) } : undefined
+  },
+}
+
+export const PAGE_KINDS: readonly PageKind[] = [NEW_CHAT, CHAT, SETTINGS, PULL_REQUESTS, BROWSER]
 
 /** The kind a page is, if it's one this window knows. */
 export const kindOf = (page: string): PageKind | undefined =>

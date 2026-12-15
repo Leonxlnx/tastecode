@@ -809,7 +809,9 @@ function createWindow(): void {
   window.webContents.on('render-process-gone', () => keepAwake.pageGone())
   window.on('closed', () => keepAwake.pageGone())
   configureEmbeddedBrowser(window.webContents, browserProfile.services)
-  configureImageContextMenu(window.webContents, window)
+  configureImageContextMenu(window.webContents, window, (url) =>
+    window.webContents.send(LUNERI_CHANNELS.openTab, url),
+  )
   window.webContents.on('did-attach-webview', (_event, guest) => {
     configureImageContextMenu(guest, window)
     forwardBrowserShortcuts(guest, window.webContents)
