@@ -10,8 +10,17 @@ import {
 } from '../features/browser/BrowserTools'
 import type { BrowserKey } from '../features/browser/shell'
 import { takeAsk, usePanelAsk } from '../features/links/open'
+import { ChoiceMenu, type Action, type Choice } from '../ChoiceMenu'
 import { host, listPorts } from '../host'
-import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
+import {
+  ArrowIcon,
+  BrowserIcon,
+  LaptopIcon,
+  MoreIcon,
+  RefreshIcon,
+  StopIcon,
+  ToolIcon,
+} from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { AgentBar } from './AgentBar'
@@ -28,6 +37,9 @@ const DONE_MS = 420
 
 /** The part of Electron's <webview> used here. */
 type Webview = PageView & {
+  openDevTools(): void
+  closeDevTools(): void
+  isDevToolsOpened(): boolean
   loadURL(url: string): Promise<void>
   goBack(): void
   goForward(): void
@@ -36,6 +48,29 @@ type Webview = PageView & {
   stop(): void
   canGoBack(): boolean
   canGoForward(): boolean
+}
+
+/**
+ * The sizes a page can be shown at, as Sable's Browser offers them: the page fills the pane, or
+ * gets a device's viewport (its layout and media queries follow it), scaled down to fit the pane.
+ */
+export const PAGE_SIZES = {
+  fill: { label: 'Fit the pane' },
+  laptop: { label: 'Laptop · 1280 × 800', width: 1280, height: 800 },
+  tablet: { label: 'Tablet · 768 × 1024', width: 768, height: 1024 },
+  phone: { label: 'Phone · 390 × 844', width: 390, height: 844 },
+} as const
+export type PageSize = keyof typeof PAGE_SIZES
+
+/** How a page of size sits in a pane of pane pixels: its own size and the scale that fits it. */
+export function pageFrame(
+  size: PageSize,
+  pane: { width: number; height: number },
+): { width: number; height: number; scale: number } | null {
+  const device = PAGE_SIZES[size]
+  if (!('width' in device)) return null
+  const scale = Math.min(1, pane.width / device.width, pane.height / device.height)
+  return { width: device.width, height: device.height, scale: scale > 0 ? scale : 1 }
 }
 
 type NavEvent = Event & { url: string; isMainFrame?: boolean }
@@ -146,6 +181,15 @@ export function BrowserPane({ active, close }: PaneProps) {
   const [guest, setGuest] = useState<number | null>(null)
   const [find, setFind] = useState({ open: false, ask: 0 })
   const [zoom, setZoom] = useState(1)
+  // The More menu: developer tools and the page's size.
+  const [more, setMore] = useState<{ open: boolean; fromKeys: boolean }>({
+    open: false,
+    fromKeys: false,
+  })
+  const moreButton = useRef<HTMLSpanElement>(null)
+  const [size, setSize] = useState<PageSize>('fill')
+  const body = useRef<HTMLDivElement>(null)
+  const [paneSize, setPaneSize] = useState({ width: 0, height: 0 })
   const real = host.available
   const agent = useAgentBrowser({
     active,
@@ -215,6 +259,7 @@ export function BrowserPane({ active, close }: PaneProps) {
     setNav({ back: false, forward: false })
     setGuest(null)
     setFind({ open: false, ask: 0 })
+    setMore({ open: false, fromKeys: false })
     setZoom(1)
     ready.current = false
   }
@@ -359,6 +404,39 @@ export function BrowserPane({ active, close }: PaneProps) {
     return () => document.removeEventListener('keydown', onKey)
   }, [active, first])
 
+  // The pane's size, for a page shown at a device's size (only measured while one is chosen).
+  useEffect(() => {
+    const el = body.current
+    if (size === 'fill' || !el || typeof ResizeObserver === 'undefined') return
+    const measure = () => setPaneSize({ width: el.clientWidth, height: el.clientHeight })
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [size])
+  const frameOf = first && real ? pageFrame(size, paneSize) : null
+
+  const toggleDevTools = () => {
+    const el = view.current
+    if (!el || !ready.current) return
+    if (el.isDevToolsOpened()) el.closeDevTools()
+    else el.openDevTools()
+  }
+  const moreChoices: Choice[] = [{ id: 'devtools', label: 'Developer tools', icon: <ToolIcon /> }]
+  const moreActions: Action[] = [
+    {
+      id: 'size',
+      label: 'Page size',
+      icon: <LaptopIcon />,
+      options: (Object.keys(PAGE_SIZES) as PageSize[]).map((id) => ({
+        id,
+        label: PAGE_SIZES[id].label,
+      })),
+      value: size,
+      onChange: (id) => setSize(id as PageSize),
+    },
+  ]
+
   const reload = () => {
     if (loading) view.current?.stop()
     else if (failed) go(failed.url, session)
@@ -434,12 +512,40 @@ export function BrowserPane({ active, close }: PaneProps) {
           )}
           {first && !editing && <ZoomLevel factor={zoom} onReset={() => zoomPage('zoomReset')} />}
         </form>
+        {real && (
+          <span ref={moreButton}>
+            <Tool
+              label="More"
+              disabled={!first}
+              onClick={() => setMore((was) => ({ open: !was.open, fromKeys: false }))}
+            >
+              <MoreIcon />
+            </Tool>
+          </span>
+        )}
         <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
           <Tool label="Close page" onClick={closePage}>
             <CloseIcon />
           </Tool>
         </span>
       </header>
+      {real && (
+        <ChoiceMenu
+          open={more.open && !!first}
+          fromKeys={more.fromKeys}
+          anchor={moreButton}
+          label="Browser"
+          width={232}
+          choices={moreChoices}
+          value=""
+          actions={moreActions}
+          onPick={(id) => {
+            setMore({ open: false, fromKeys: false })
+            if (id === 'devtools') toggleDevTools()
+          }}
+          onClose={() => setMore({ open: false, fromKeys: false })}
+        />
+      )}
       <AgentBar use={agent.use} onStop={agent.stop} />
       {real && (
         <FindBar
@@ -449,7 +555,7 @@ export function BrowserPane({ active, close }: PaneProps) {
           onClose={() => setFind((was) => ({ ...was, open: false }))}
         />
       )}
-      <div className="yl-pane__body yl-browser">
+      <div ref={body} className="yl-pane__body yl-browser" data-size={frameOf ? size : undefined}>
         {first &&
           (real ? (
             <webview
@@ -458,6 +564,15 @@ export function BrowserPane({ active, close }: PaneProps) {
                 view.current = el as Webview | null
               }}
               className="yl-browser__view"
+              style={
+                frameOf
+                  ? {
+                      width: frameOf.width,
+                      height: frameOf.height,
+                      transform: `translateX(-50%) scale(${frameOf.scale})`,
+                    }
+                  : undefined
+              }
               src={first}
               partition={SESSION_PARTITION[session]}
             />
@@ -465,6 +580,15 @@ export function BrowserPane({ active, close }: PaneProps) {
             <iframe
               ref={frame}
               className="yl-browser__view"
+              style={
+                frameOf
+                  ? {
+                      width: frameOf.width,
+                      height: frameOf.height,
+                      transform: `translateX(-50%) scale(${frameOf.scale})`,
+                    }
+                  : undefined
+              }
               src={first}
               title="Browser"
               onLoad={() => setLoading(false)}

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askPanel, usePanelAsks } from '../features/links/open'
 import { AGENT_BLANK, SESSION_PARTITION } from './AgentBrowser'
-import { addressParts, BrowserPane } from './Browser'
+import { addressParts, BrowserPane, pageFrame } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
 vi.mock('../host', () => ({
@@ -675,5 +675,27 @@ describe('Enter in an emptied address field', () => {
     expect(view()).toBeNull()
     expect(field().value).toBe('')
     expect(host.textContent).toContain('Open a page')
+  })
+})
+
+describe('a page shown at a device’s size', () => {
+  it('keeps the device’s viewport and scales it down to fit the pane, never up', () => {
+    expect(pageFrame('fill', { width: 435, height: 800 })).toBeNull()
+    expect(pageFrame('phone', { width: 435, height: 900 })).toEqual({
+      width: 390,
+      height: 844,
+      scale: 1,
+    })
+    const laptop = pageFrame('laptop', { width: 640, height: 900 })!
+    expect([laptop.width, laptop.height, laptop.scale]).toEqual([1280, 800, 0.5])
+    expect(pageFrame('tablet', { width: 1000, height: 512 })!.scale).toBe(0.5)
+    expect(pageFrame('tablet', { width: 0, height: 0 })!.scale).toBe(1)
+  })
+
+  it('offers More only while a page is open', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.disabled).toBe(true)
+    await openPage('http://127.0.0.1:4703/page')
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.disabled).toBe(false)
   })
 })

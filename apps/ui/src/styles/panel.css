@@ -1807,6 +1807,13 @@
   mask-image: none;
 }
 
+/* A page shown at a device's size (Browser > More > Page size): its own viewport, scaled to fit,
+   at the top centre of the pane. */
+.yl-browser[data-size] > .yl-browser__view {
+  inset: 0 auto auto 50%;
+  transform-origin: top center;
+}
+
 .yl-browser__view {
   position: absolute;
   inset: 0;
