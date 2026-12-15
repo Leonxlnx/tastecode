@@ -35,6 +35,9 @@ export type PageKind = {
   shown: (page: string, state: TabState | undefined, chats: ChatSummary[]) => TabShown
   /** Whether its page stays mounted, once visited, while another tab is up. */
   stays: boolean
+  /** Whether a tab of this kind keeps its page: a page asked for while it is up (a chat picked in
+      the sidebar, Pull requests) opens in a new tab instead of replacing it. */
+  keeps?: boolean
   /** The page's `data-page` in the window, if it has one. */
   dataPage?: string
   /** Its state as read back after a restart: undefined for none (or nothing readable). */
@@ -177,6 +180,7 @@ const BROWSER: PageKind = {
     }
   },
   stays: true,
+  keeps: true,
   dataPage: 'browser',
   restore: (raw) => {
     const { url, session, title } = browserStateOf(raw as TabState | undefined)
@@ -194,6 +198,7 @@ const TERMINAL: PageKind = {
   owns: (page) => page === 'terminal',
   shown: () => ({ label: 'Terminal', look: 'terminal', icon: <TerminalIcon size={16} /> }),
   stays: true,
+  keeps: true,
   dataPage: 'terminal',
 }
 

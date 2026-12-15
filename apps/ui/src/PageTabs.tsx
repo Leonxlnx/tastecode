@@ -104,12 +104,22 @@ export const pageOn = (pages: Pages) =>
 export function goTo(pages: Pages, page: string): Pages {
   const there = pages.tabs.find((tab) => tab.page === page)
   if (there) return there.id === pages.on ? pages : { ...pages, on: there.id }
+  // A tab that keeps its page (a Browser) isn't replaced: the page opens in a tab of its own.
+  if (kindOf(pageOn(pages))?.keeps) return openTab(pages, page)
   return turnTo(pages, pages.on, page)
 }
 
 export function turnTo(pages: Pages, id: string, page: string): Pages {
   if (!pages.tabs.some((tab) => tab.id === id && tab.page !== page)) return pages
-  return { ...pages, tabs: pages.tabs.map((tab) => (tab.id === id ? { ...tab, page } : tab)) }
+  return {
+    ...pages,
+    tabs: pages.tabs.map((tab) => {
+      if (tab.id !== id) return tab
+      // Its state was its old kind's.
+      const { state: _state, ...rest } = tab
+      return kindOf(page) === kindOf(tab.page) ? { ...tab, page } : { ...rest, page }
+    }),
+  }
 }
 
 export function openTab(pages: Pages, page: string, last = false, state?: TabState): Pages {
