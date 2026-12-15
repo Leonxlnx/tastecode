@@ -755,6 +755,21 @@ describe('a page whose process crashed or stopped answering', () => {
     expect(host.textContent).toContain('This page crashed')
   })
 
+  it('says the page was stopped for flooding, also when its end comes before the word', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/flood')
+    await tell(7, 'flooded' as 'responsive')
+    await gone(page, 'killed')
+    expect(host.textContent).toContain('This page was stopped')
+    expect(host.textContent).not.toContain('This page crashed')
+    await act(async () => overReload()!.click())
+    expect(restartBrowserPage).toHaveBeenCalledWith(7)
+
+    const next = await openPage('http://127.0.0.1:4703/flood')
+    await gone(next, 'killed')
+    await tell(7, 'flooded' as 'responsive')
+    expect(host.textContent).toContain('This page was stopped')
+  })
   it('leaves the start page when the crashed page is closed', async () => {
     await act(async () => root.render(<BrowserPane active />))
     const page = await openPage('http://127.0.0.1:4703/page')
