@@ -807,6 +807,96 @@ describe('what the Browser says over a page that failed to load', () => {
     })
   })
 })
+
+describe('an address the Browser’s own rules refuse', () => {
+  const blocked = () =>
+    Object.assign(new Error("ERR_BLOCKED_BY_CLIENT (-20) loading 'file:///C:/Windows/win.ini'"), {
+      errno: -20,
+      code: 'ERR_BLOCKED_BY_CLIENT',
+    })
+
+  it('says it can’t reach the page instead of leaving it blank', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    page.loadURL.mockImplementationOnce(async () => {
+      throw blocked()
+    })
+    await openAddress('file:///C:/Windows/win.ini')
+    expect(host.textContent).toContain("Can't reach this page")
+    expect(field().value).toBe('file:///C:/Windows/win.ini')
+  })
+
+  it('reads the refusal as the <webview> passes it on: a message only', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    page.loadURL.mockImplementationOnce(async () => {
+      throw new Error(
+        "Error invoking remote method 'GUEST_VIEW_MANAGER_CALL': Error: ERR_FAILED (-2) loading 'http://192.168.1.1/'",
+      )
+    })
+    await openAddress('http://192.168.1.1/')
+    expect(host.textContent).toContain("Can't reach this page")
+  })
+  it('says nothing for a load that failed in another way (did-fail-load speaks for those)', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    page.loadURL.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('ERR_ABORTED (-3)'), { errno: -3, code: 'ERR_ABORTED' })
+    })
+    await openAddress('http://127.0.0.1:4703/notes')
+    expect(host.textContent).not.toContain("Can't reach this page")
+  })
+
+  it('ignores a refusal that comes after the next address was asked for', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    let refuse: (error: Error) => void = () => {}
+    page.loadURL.mockImplementationOnce(
+      () => new Promise<undefined>((_resolve, reject) => (refuse = reject)),
+    )
+    await openAddress('http://192.168.1.1/')
+    await openAddress('http://127.0.0.1:4703/notes')
+    await act(async () => refuse(blocked()))
+    expect(host.textContent).not.toContain("Can't reach this page")
+  })
+})
+
+describe('an address refused on the start page', () => {
+  /** Main refuses the view as it attaches: Electron destroys it before it was ever ready. */
+  const refuseAtAttach = async () => {
+    const el = view()!
+    await act(async () => el.dispatchEvent(new Event('destroyed')))
+    return el
+  }
+
+  it('says it can’t reach the page and keeps the address, instead of an empty start page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openAddress('file:///C:/Windows/win.ini')
+    await refuseAtAttach()
+    expect(host.textContent).toContain("Can't reach this page")
+    expect(field().value).toBe('file:///C:/Windows/win.ini')
+  })
+
+  it('opens the next address in a new view', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openAddress('file:///C:/Windows/win.ini')
+    const refused = await refuseAtAttach()
+    await openAddress('http://127.0.0.1:4703/page')
+    const next = view()!
+    expect(next).not.toBe(refused)
+    expect(next.getAttribute('src')).toBe('http://127.0.0.1:4703/page')
+    expect(host.textContent).not.toContain("Can't reach this page")
+  })
+
+  it('still goes back to the start page when a loaded page closes itself', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await act(async () => page.closeItself())
+    expect(host.textContent).not.toContain("Can't reach this page")
+    expect(host.querySelector('webview')).toBeNull()
+  })
+})
+
 describe('Enter in an emptied address field', () => {
   it('puts the page’s address back and loads nothing, as Escape does', async () => {
     await act(async () => root.render(<BrowserPane active />))

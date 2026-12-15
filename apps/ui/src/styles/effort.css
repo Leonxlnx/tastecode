@@ -35,7 +35,7 @@
     color var(--dur-hover) ease;
 }
 
-.nd-model:has(.nd-effort-trigger[data-covered]) > * {
+.nd-model[data-effort-covered] > * {
   opacity: 0;
   pointer-events: none;
   transition-duration: 140ms;

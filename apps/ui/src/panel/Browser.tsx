@@ -74,6 +74,26 @@ function toUrl(text: string) {
   return `https://duckduckgo.com/?q=${encodeURIComponent(typed)}`
 }
 
+/**
+ * A load the session cancelled before it started. Through the <webview> its rejection arrives as
+ * a plain message ("... ERR_FAILED (-2) loading '<url>'", seen in a packaged copy), without the
+ * errno and code a webContents' own loadURL error carries; both forms are read.
+ */
+const isBlocked = (error: unknown) => {
+  const { errno, code, message } = (error ?? {}) as {
+    errno?: unknown
+    code?: unknown
+    message?: unknown
+  }
+  return (
+    errno === -20 ||
+    errno === -2 ||
+    code === 'ERR_BLOCKED_BY_CLIENT' ||
+    code === 'ERR_FAILED' ||
+    (typeof message === 'string' &&
+      /\bERR_(?:BLOCKED_BY_CLIENT \(-20\)|FAILED \(-2\)) loading\b/.test(message))
+  )
+}
 const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
 /**
@@ -162,6 +182,10 @@ export function BrowserPane({ active, close }: PaneProps) {
     mount: number
   } | null>(null)
   const mounts = useRef(0)
+  // Counts the loads asked of the view, so that a late answer to an earlier one changes nothing.
+  const loads = useRef(0)
+  // The view on screen was refused as it attached (see onGone): it can load nothing more.
+  const refused = useRef(false)
   const first = page?.url ?? null
   const session = page?.session ?? 'user'
   // The page on screen runs in the agent's session: the field says so in every state, and stops
@@ -219,6 +243,7 @@ export function BrowserPane({ active, close }: PaneProps) {
   // loads in the user's session, an agent's in the agent's; a view in the other session is
   // replaced by a new one in the right session.
   const go = (target: string, by: BrowserSessionKind = 'user') => {
+    const asked = ++loads.current
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     // A crashed page's view loads the next address in a new process; one that doesn't answer
@@ -226,16 +251,24 @@ export function BrowserPane({ active, close }: PaneProps) {
     setTrouble((was) => (was === 'crashed' ? null : was))
     setUrl(target)
     showAddress(shownIn(target, by))
-    if (!first || (real && session !== by)) {
+    // A view main refused at attach is gone: the next address needs a new one.
+    if (!first || refused.current || (real && session !== by)) {
+      refused.current = false
       ready.current = false
       setGuest(null)
       setLoading(false)
       setNav({ back: false, forward: false })
       mounts.current += 1
       setPage({ url: target, session: real ? by : 'user', mount: mounts.current })
-    } else if (real && view.current && ready.current)
-      void view.current.loadURL(target).catch(() => {})
-    else if (frame.current) frame.current.src = target
+    } else if (real && view.current && ready.current) {
+      void view.current.loadURL(target).catch((error: unknown) => {
+        // The Browser's own rules (https, and http only on this computer) cancel such a load
+        // before it starts: no did-fail-load comes, the view shows an empty error page. Only its
+        // rejection says so; without this the pane stayed blank without a word.
+        if (asked === loads.current && isBlocked(error))
+          setFailed({ url: target, reason: 'ERR_BLOCKED_BY_CLIENT' })
+      })
+    } else if (frame.current) frame.current.src = target
   }
 
   const submit = (e: FormEvent) => {
@@ -275,6 +308,7 @@ export function BrowserPane({ active, close }: PaneProps) {
     setFind({ open: false, ask: 0 })
     setZoom(1)
     ready.current = false
+    refused.current = false
   }
 
   const openFind = () => setFind((was) => ({ open: true, ask: was.ask + 1 }))
@@ -327,7 +361,10 @@ export function BrowserPane({ active, close }: PaneProps) {
     const el = view.current
     if (!real || !first || !el) return
     const sync = () => setNav({ back: el.canGoBack(), forward: el.canGoForward() })
+    // This view was ready once (a page closing itself first says 'close', which resets `ready`).
+    let wasReady = false
     const onReady = () => {
+      wasReady = true
       ready.current = true
       setGuest(el.getWebContentsId())
       setZoom(el.getZoomFactor() / appZoom())
@@ -375,7 +412,17 @@ export function BrowserPane({ active, close }: PaneProps) {
     // start page, as Close page does; the next page mounts a new view. Only while this view is
     // still the tab's: a view already replaced has nothing to close.
     const onGone = () => {
-      if (view.current === el) closePage()
+      if (view.current !== el) return
+      // Destroyed before it was ever ready: main refused the view as it attached, because its
+      // address breaks the Browser's own rules (file:, plain http off this computer). That says
+      // so as a refused load over an open page does, instead of a start page without a word.
+      if (!wasReady) {
+        refused.current = true
+        setLoading(false)
+        setFailed({ url: first, reason: 'ERR_BLOCKED_BY_CLIENT' })
+        return
+      }
+      closePage()
     }
     const events: [string, (e: Event) => void][] = [
       ['dom-ready', onReady],
