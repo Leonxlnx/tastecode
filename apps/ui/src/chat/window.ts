@@ -487,12 +487,25 @@ export function useTurnWindow({
   // at its end (they were there all along), and the turn at the top of the screen is kept
   // where it was while what came back settles (a picture decodes again).
   const rested = useRef(resting)
+  // How wide the column was when it was narrowed to the screen, and whether turns drawn again
+  // are still to be put at their end.
+  const narrowedAt = useRef<number | null>(null)
+  const finishing = useRef(false)
   useLayoutEffect(() => {
     const woke = rested.current && !resting
     rested.current = resting
     const box = scroller.current
     const col = column.current
     if (!woke || !box || !col) return
+    const width = narrowedAt.current
+    narrowedAt.current = null
+    if (width !== null && col.clientWidth !== width && live.current.win.part) {
+      // The column isn't as wide as when its turns were measured (the panel opened or
+      // closed meanwhile): their sizes are no longer theirs, so all of it is drawn again.
+      finishing.current = true
+      setWin((was) => ({ ...BLANK, gap: was.gap }))
+      return
+    }
     const base = box.getBoundingClientRect().top - box.scrollTop
     let anchor: { key: string; top: number } | null = null
     for (const wrap of col.querySelectorAll<HTMLElement>(':scope > [data-turn]')) {
@@ -513,8 +526,18 @@ export function useTurnWindow({
       until: performance.now() + SETTLE_MS,
     }
   }, [resting, scroller, column])
+  // Drawn whole again after waking: what came in is at its end before it's painted.
+  useLayoutEffect(() => {
+    if (!finishing.current) return
+    finishing.current = false
+    const col = column.current
+    if (col) for (const wrap of col.querySelectorAll(':scope > [data-turn]')) settled(wrap)
+  })
 
-  const narrow = () => update.current(true)
+  const narrow = () => {
+    update.current(true)
+    narrowedAt.current = column.current?.clientWidth ?? null
+  }
   return win.all || finding
     ? { from: 0, to: count, tail: count, above: null, between: null, narrow }
     : { ...span, narrow }
