@@ -153,6 +153,11 @@ describe('a Terminal tab', () => {
     expect(shownOf('terminal', undefined, []).label).toBe('Terminal')
   })
 
+  it('is not replaced by a chat picked while it is up', () => {
+    const pages = goTo(openTab(loadPages(), 'terminal', true), 'chat:x')
+    expect(pages.tabs.map((tab) => tab.page)).toEqual(['new-chat', 'terminal', 'chat:x'])
+  })
+
   it('comes back after a restart, with no state', () => {
     savePages(openTab(loadPages(), 'terminal', true, { cwd: 'C:/somewhere' }))
     const back = loadPages()

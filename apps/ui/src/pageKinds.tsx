@@ -198,6 +198,7 @@ const TERMINAL: PageKind = {
   owns: (page) => page === 'terminal',
   shown: () => ({ label: 'Terminal', look: 'terminal', icon: <TerminalIcon size={16} /> }),
   stays: true,
+  keeps: true,
   dataPage: 'terminal',
 }
 
