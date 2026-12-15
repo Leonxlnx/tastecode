@@ -18,9 +18,9 @@ const BUDGET = {
   visualFormat: 1_124,
   subagent: 388,
   catalogPerSkill: 160,
-  toolsAgent: 3_606,
-  toolsBrowser: 7_112,
-  toolsComputer: 11_300,
+  toolsAgent: 3_572,
+  toolsBrowser: 7_078,
+  toolsComputer: 11_266,
 }
 
 type Modules = {
