@@ -163,11 +163,13 @@ function seed(location: string, root: string, turns = GONE_TURNS) {
   store.close()
   const raw = new DatabaseSync(location)
   raw.exec('PRAGMA foreign_keys = ON')
-  // A search row whose event is gone: the delete must still remove it.
+  // A search row whose event is gone: the delete must still remove it. Its rowid
+  // lies past every event and two search windows on, so the search pass reads
+  // three windows to reach it (one turn each in small turns, not 500).
   raw
     .prepare(
       `INSERT INTO session_search (rowid, thread_id, event_seq, turn_id, created_at, text)
-       VALUES (10000000, 'gone', 10000000, 'gone-turn-0', 1, 'searchable orphan')`,
+       VALUES (50000, 'gone', 50000, 'gone-turn-0', 1, 'searchable orphan')`,
     )
     .run()
   // A neighbour's open lifecycle that started on a deleted event loses that start.
@@ -255,16 +257,17 @@ function smallTurns(budget: number) {
 
 it('deletes chats in bounded batches to the end state of one transaction', async () => {
   const { root, seeded, location } = prepare()
-  const turns = smallTurns(40)
+  const turns = smallTurns(400)
   const store = new Store(location)
   const before = count(location, `SELECT count(*) AS n FROM events WHERE thread_id = 'gone'`)
   for (const id of DELETED) store.beginThreadDelete(id, { keepSessionOut: true })
   await store.finishThreadDeletes()
   store.close()
 
-  // 40 units remove ten events a turn: the long chat alone takes dozens.
+  // 400 units remove at most a hundred events a turn: the long chat alone takes
+  // several, each its own transaction on a slow disk too.
   expect(before).toBeGreaterThan(400)
-  expect(turns.mock.calls.length).toBeGreaterThan(before / 10)
+  expect(turns.mock.calls.length).toBeGreaterThan(before / 100)
   const after = contents(location)
   expect(after).toEqual(deletedAtOnce(seeded, root))
   expect(after.threads!.map((row) => JSON.parse(row).id).sort()).toEqual(['keep'])
