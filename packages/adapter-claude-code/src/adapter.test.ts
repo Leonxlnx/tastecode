@@ -1183,6 +1183,26 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  it('starts a toolless writing job without built-in tools or outside MCP servers', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    await adapter.startThread('/repo', { ephemeral: true, toolless: true })
+
+    expect(fake.inputs[0]!.options.tools).toEqual([])
+    expect(fake.inputs[0]!.options.strictMcpConfig).toBe(true)
+    adapter.dispose()
+  })
+
+  it('keeps every tool and the user MCP servers for a chat', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    await adapter.startThread('/repo')
+
+    expect(fake.inputs[0]!.options.tools).toBeUndefined()
+    expect(fake.inputs[0]!.options.strictMcpConfig).toBeUndefined()
+    adapter.dispose()
+  })
+
   it('always uses the installed Claude CLI instead of the SDK bundled executable', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })

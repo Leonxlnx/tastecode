@@ -760,6 +760,12 @@ export type ClaudeStartOptions = {
   plugins?: readonly string[] | undefined
   /** The session looks and never changes anything, whatever the user's settings allow (read-only.ts). */
   readOnly?: boolean | undefined
+  /**
+   * A writing job that must not use tools: the session starts without Claude Code's
+   * built-in tools and without MCP servers other than `mcpServers`, so their
+   * definitions are not in every request.
+   */
+  toolless?: boolean | undefined
 }
 
 /**
@@ -2171,6 +2177,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
                     : {}),
                 },
                 settingSources: ['user', 'project', 'local'],
+                ...(options.toolless ? { tools: [], strictMcpConfig: true } : {}),
                 ...(options.plugins?.length
                   ? {
                       plugins: options.plugins.map((plugin) => ({
