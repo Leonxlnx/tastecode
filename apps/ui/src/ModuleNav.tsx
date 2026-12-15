@@ -15,7 +15,12 @@ import { WAITING_WORDS, waitingCount } from './features/waiting/items'
 type Module = { id: string; label: string; Icon: ComponentType<{ size?: number }> }
 
 /** The sidebar's mark for a chat that waits for you, at the size of the rows' icons. */
-const WaitingNavIcon = ({ size }: { size?: number }) => <WaitingIcon size={size ?? 16} />
+const WaitingNavIcon = ({ size }: { size?: number }) => (
+  // In the box the rows' own icons come in (new-design.css spaces them from the label).
+  <span className="nd-icon">
+    <WaitingIcon size={size ?? 16} />
+  </span>
+)
 
 const MODULES: Module[] = [
   { id: 'new-chat', label: 'New chat', Icon: NewChatIcon },
