@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { CapabilitiesSchema, ContextControlSchema, DomainEventSchema, UsageSchema } from './domain.js'
+import {
+  CapabilitiesSchema,
+  ContextControlSchema,
+  DomainEventSchema,
+  UsageSchema,
+} from './domain.js'
 
 const control = { windows: [200_000], compaction: true, compactionOff: false }
 const reading = {
