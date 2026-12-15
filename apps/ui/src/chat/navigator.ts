@@ -8,7 +8,6 @@
  */
 import { useSyncExternalStore } from 'react'
 import type { ChatItem } from '@yolren/contracts'
-import { wordsOf } from './store'
 
 const MAC = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac')
 
@@ -48,7 +47,8 @@ export function marksOf(items: readonly ChatItem[], working: boolean): Mark[] {
   for (const item of items) {
     if (item.kind === 'user') {
       if (item.queued) continue
-      open = { id: item.id, words: firstLine(wordsOf(item)), at: item.at, answer: null }
+      const text = item.parts.map((part) => ('text' in part ? part.text : '')).join('')
+      open = { id: item.id, words: firstLine(text), at: item.at, answer: null }
       marks.push(open)
     } else if (item.kind === 'turn' && open) {
       open.answer = item.state

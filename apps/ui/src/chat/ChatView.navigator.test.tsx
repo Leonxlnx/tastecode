@@ -479,8 +479,8 @@ describe('the message index', () => {
     const details = [...document.querySelectorAll('#yl-index-list .yl-pal__detail')].map(
       (el) => el.textContent,
     )
-    expect(details[0]).toMatch(/Stopped$/)
-    expect(details[1]).toMatch(/Done$/)
+    expect(details[0]).toMatch(/^Stopped · /)
+    expect(details[1]).toMatch(/^Done · /)
     await press('Escape', {}, field())
     await wait(200)
     expect(document.querySelector('.yl-pal')).toBeNull()

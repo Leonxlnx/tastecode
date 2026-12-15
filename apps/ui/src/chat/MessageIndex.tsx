@@ -8,7 +8,7 @@
  * the chat's state changes, not on each streamed piece of an answer.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { when } from '../agents'
+import { ago } from '../chats'
 import { YouIcon, SearchIcon } from '../icons'
 import { light } from '../menu'
 import { olderChat, useChat, useSummary } from './store'
@@ -47,6 +47,7 @@ function MessageIndex({ chat, closing }: { chat: string; closing: boolean }) {
   const list = useRef<HTMLDivElement>(null)
   const highlight = useRef<HTMLSpanElement>(null)
   const [before] = useState(() => document.activeElement as HTMLElement | null)
+  const [now] = useState(() => Date.now())
 
   useEffect(() => {
     field.current?.focus()
@@ -160,7 +161,9 @@ function MessageIndex({ chat, closing }: { chat: string; closing: boolean }) {
                   </span>
                   <span className="yl-pal__label">{mark.words || 'Image or file'}</span>
                   <span className="yl-pal__detail">
-                    {mark.answer ? `${when(mark.at)} · ${ANSWER[mark.answer]}` : when(mark.at)}
+                    {mark.answer
+                      ? `${ANSWER[mark.answer]} · ${ago(mark.at, now)}`
+                      : ago(mark.at, now)}
                   </span>
                 </div>
               ))}
