@@ -70,6 +70,7 @@ import {
   withPanel,
 } from '../PageTabs'
 import { moved } from '../tabs'
+import { kindOf } from '../pageKinds'
 import { ZoomPill } from '../ZoomPill'
 import { ImagePeek } from '../ImagePeek'
 import { ProfileMenu } from '../ProfileMenu'
@@ -953,20 +954,16 @@ export function NewDesign() {
       <main className="nd-main" ref={mainCard} inert={panel.open && panel.wide}>
         {pages.tabs.map((tab) => {
           const on = tab.id === pages.on
-          if (!on && (tab.page === 'settings' || !visited.includes(tab.id))) return null
+          const kind = kindOf(tab.page)
+          // A visited tab's page stays mounted while another is up, if its kind keeps it.
+          if (!on && (!kind?.stays || !visited.includes(tab.id))) return null
           const id = chatOf(tab.page)
           const turn = (page: string) => setPages((was) => turnTo(was, tab.id, page))
           return (
             <div
               key={tab.id}
               className="nd-body yl-page"
-              data-page={
-                tab.page === 'settings' || tab.page === 'pull-requests'
-                  ? tab.page
-                  : id
-                    ? 'chat'
-                    : undefined
-              }
+              data-page={kind?.dataPage}
               data-on={on || undefined}
               inert={!on}
             >
