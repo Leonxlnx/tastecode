@@ -293,9 +293,9 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-15 dev d2dd694e9; the final build is final build 2 of the night, of dev d2dd694e9
-          (in the night to December 15, 13 pull requests merged: speed and memory changes with no
-          visible change, Browser fixes and tests; 21 drafts wait for Leon; the morning's test pass
+          >2026-12-15 dev c2ad3e9bc; the final build is final build 3 of the night, of dev c2ad3e9bc
+          (in the night to December 15, 14 pull requests merged: speed and memory changes with no
+          visible change, Browser fixes and tests; 22 drafts wait for Leon; the morning's test pass
           found no new bug in the landings), on dev since 3317d2ad6 the luneri-ui landing (PR #2712,
           base 26f261e61) · the launch is delayed (Leon, 15 December, about 00:30) · parallel runs
           #2806, #2808, #2809 after the launch · nightly 8a60342f · main dd8f4264</span
@@ -916,9 +916,10 @@
           a Browser or something else, not only a chat. The rule for the night: the coordinator
           lands bug fixes and speed or memory changes that change nothing a user sees, each with its
           numbers; anything a user sees or does differently, contracts and host-contracts stay
-          drafts for Leon and go into a preview build. 13 pull requests merged, each after the
-          coordinator read its diff and with a green hosted CI run on its exact head. Speed and
-          memory: the sidebar draws a folded group's rows only while it is open
+          drafts for Leon and go into a preview build. 13 pull requests merged by the morning and a
+          fourteenth, #3014, at 09:15 (see "Later on December 15" below), each after the coordinator
+          read its diff and with a green hosted CI run on its exact head. Speed and memory: the
+          sidebar draws a folded group's rows only while it is open
           <a href="https://github.com/Leonxlnx/tastecode/pull/2987">#2987</a>; with 2,000 chats the
           start page goes from 42,957 to 2,637 DOM elements (16.3x fewer), listeners from 6,305 to
           545, the renderer's heap after GC from 35.6 to 18.7 MB, its private bytes from 379 to 110
@@ -1056,14 +1057,15 @@
           interface's 181 files each identical to the first final build's) and an unsigned installer
           file TasteCode-0.6.0-win-x64.exe (144,069,393 bytes; SHA-256
           C622EA54F07AB683ECF0725D57441E241DCA581A387989C4CC7756EC2A3AF98B), under
-          installer\final-d2dd694e9 in the coordination folder outside the repository; it is the
-          build for Leon now. It is not installed, was never started where it lies, its installer
-          was never run, and it is not a release. The first final build of the night (dev d82bc5d4e,
-          04:52 to 04:54) and final build 4 are superseded. The preview build is the release edition
-          of the branch preview/1215 at e061be010, made from 04:26 to 04:29: the drafts of the night
-          (without #2994 and #3003) and Monday's two waiting-card drafts merged into one branch that
-          has no pull request and is never merged, with port 4411 baked in; 1,621 files, 352,621,900
-          bytes (42 MB less, because #3002 leaves the reference images out); app.asar SHA-256
+          installer\final-d2dd694e9 in the coordination folder outside the repository; it was the
+          build for Leon until final build 3 replaced it (see "Later on December 15" below). It is
+          not installed, was never started where it lies, its installer was never run, and it is not
+          a release. The first final build of the night (dev d82bc5d4e, 04:52 to 04:54) and final
+          build 4 are superseded. The first preview build was the release edition of the branch
+          preview/1215 at e061be010, made from 04:26 to 04:29: the drafts of the night (without
+          #2994 and #3003) and Monday's two waiting-card drafts merged into one branch that has no
+          pull request and is never merged, with port 4411 baked in; 1,621 files, 352,621,900 bytes
+          (42 MB less, because #3002 leaves the reference images out); app.asar SHA-256
           FC084C552DEB625298F06BCE65266B862FEF7E8A0B0B3C2412CD5C4824FE5F18; its updater file removed
           and no installer file copied. It is not the final build, and it was built before #3007 to
           #3011 landed. It runs only through its launcher <code>Try-Preview.cmd</code> (its own port
@@ -1144,6 +1146,68 @@
           commits, because their branches carried a merge of dev. Nothing was installed, released or
           published; main and nightly were not touched. Not verified on this dev: a real turn with a
           real agent, an installed build, macOS beyond the hosted unit tests.
+        </p>
+        <p class="sub">
+          Later on December 15, dev c2ad3e9bc. Two testers had contradicted each other about the
+          console flood: one found it fixed on final build 2, the other found the app frozen. A
+          third agent settled it with a driver that does nothing to the page (w11-flood3.md). The
+          first was right about a page that logs from a timer: fixed by #3010, the window answered
+          in 1 to 5 ms and the main process stayed at 100 to 127 MB. The second had measured
+          Monday's build by mistake (its runner fell back to final build 4, which has neither the
+          bound nor the slow-down), but was right about a page that logs in a loop that never ends:
+          the slow-down attached and had no effect, the window never answered, and the main process
+          grew by about 260 MB a second to 15 GB.
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3014">#3014</a> landed at 09:15 as a
+          bug fix with no new sentence or control: a page that still drops 10,000 console messages
+          within a second, 2 s or more after the slow-down was asked for, has its page process ended
+          from the main process, once per document. In 3 alternating pairs of 60 s, before: no
+          answer from the window, 14.4 to 16.0 GB, every run ended by the watchdog, the hard timer
+          or the main process's own out-of-memory crash; after: the window answered again from 11 to
+          18 s on, the main process peaked at 503 to 659 MB and fell back to about 117 MB, and a
+          message typed during the flood reached the stand-in agent in 2.2 to 2.4 s. The timer flood
+          and heavy logging that is not a flood (400 lines a second for 30 s; one burst of 5,000
+          lines) were never ended. After a page was ended, another address loads and Close page
+          works; Reload floods again and is ended again; the pane shows a grey area without a word,
+          as a crashed page does until #3005 lands. One of 3 quits after such a run, on a copy with
+          the fix swapped in, ended with 0x80000003 after the server had exited; whether that is
+          connected was not established. Final build 3 of the night is the release edition of dev
+          c2ad3e9bc, made from 09:15 to 09:19: an unpacked app of 1,941 files (394,507,849 bytes;
+          app.asar SHA-256 3F9FC4131D90354F4D969240E5847074E2EE1A52FEB99E7EC435408939725D27; the
+          interface's files each identical to final build 2's) and an unsigned installer file
+          TasteCode-0.6.0-win-x64.exe (144,069,608 bytes; SHA-256
+          1E8223DDC24DF3D67177D91718D57EDC6410D96CC4F21E2F1D777A2B6D6E237C), under
+          installer\final-c2ad3e9bc in the coordination folder; it is the build for Leon now and
+          supersedes final build 2. It is not installed, was never started where it lies, its
+          installer was never run, and it is not a release. The check on a copy of it (09:20 to
+          09:26): with the endless loop the page was ended, the window answered from 11 s on and the
+          main process peaked at 532 MB; 4 of 4 quits with an ended page on screen ended with exit
+          code 0; a 30 s timer flood answered at 2 ms and was not ended; the stand-in agent's
+          Browser tools worked on an ordinary page; in 5 of 5 starts the sidebar was usable a median
+          1.37 s after the start. The preview was rebuilt twice. Preview build 2, of preview/1215 at
+          c170d9baa (07:08 to 07:10): dev up to #3011 merged in and the earlier request flood guard
+          branch reverted out as superseded by #3008; the launcher's proof repeated on it with 10 of
+          10 starts and all 62 written files in its own data folder. Preview build 3, of the branch
+          at 8d8c16b6f (16:26 to 16:30): dev c2ad3e9bc merged in, so with #3014; 1,621 files,
+          352,623,070 bytes; app.asar SHA-256
+          ECC5E2373116D320A0A59326D3969FC178EAF62FC8CFF6C1A6368AD36ABC9D5E; its updater file removed
+          and no installer file copied; under installer\preview-8d8c16b6f with
+          <code>Try-Preview.cmd</code> beside it. Compared file by file with preview build 2, 1,619
+          of its 1,621 files are identical; app.asar and the program file differ. Nobody has started
+          preview build 3. On preview build 2 a Browser tab restored on a page with an endless
+          console loop froze the app at every start (2 of 2); whether #3014 ends that lock-out in
+          preview build 3 is not tested. A rule for the Browser tab's draft #2988 is written down: a
+          restored Browser tab loads its address only when the user brings it to the front, and
+          after a start that did not end cleanly Browser tabs come back unloaded. A 22nd draft,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3013">#3013</a>, lets a chat tab that
+          is neither in front nor the one just left give its rows back after a second and draw only
+          the visible ones when it comes back: with 10 tabs in 5 alternating runs, memory after many
+          switches 377 to 251 MB, page elements 34,735 to 8,078, a switch back 119 to 39 ms; with
+          the Chat info panel open, switching back to a long resting chat is slower than today
+          (about 335 to 485 ms, 2 measurements). It is not in the preview. Usage: the Ultra1 account
+          stood at 89 % of its week at 09:23, when Leon asked for another account; the chat moved to
+          the Max1 account, and the work stood still from about 09:30 to 16:25. An empty file a
+          shell had created in the main checkout at 07:15 was removed by the coordinator and two
+          more at 08:15 by the agent that made them; its git status is as at the session's start.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -2125,7 +2189,7 @@
           </div>
 
           <div class="lane l-done">
-            <header>Merged in the night to December 15 <span class="count">13</span></header>
+            <header>Merged in the night to December 15 <span class="count">14</span></header>
             <ul>
               <li>
                 <i class="tick">✓</i>
@@ -2170,10 +2234,11 @@
                 <i class="tick">✓</i>
                 <span
                   >Browser floods: the request guard asked about page loads only; console messages
-                  bounded; a page flooding its console slowed down
+                  bounded; a page flooding its console slowed down, and ended when the slow-down
+                  does not reach it
                   <span class="d"
-                    >#3008 (partial), #3009 (partial), #3010 (landed as a bug fix; Leon can take it
-                    out)</span
+                    >#3008 (partial), #3009 (partial), #3010 and #3014 (landed as bug fixes; Leon
+                    can take them out)</span
                   >
                 </span>
               </li>
@@ -2252,9 +2317,10 @@
                 <span
                   >Open findings, not fixed
                   <span class="d"
-                    >hidden tabs stay mounted; a long open list is slow to draw and drag; every list
-                    change makes every window re-read the chat list (needs contracts); the Browser
-                    pane's memory is not freed</span
+                    >hidden tabs stay mounted (the draft #3013 lets resting chat tabs give their
+                    rows back; Leon's decision); a long open list is slow to draw and drag; every
+                    list change makes every window re-read the chat list (needs contracts); the
+                    Browser pane's memory is not freed</span
                   >
                 </span>
               </li>
@@ -2263,8 +2329,8 @@
                 <span
                   >The preview build to try
                   <span class="d"
-                    >preview/1215 at e061be010, only through Try-Preview.cmd; never merged; built
-                    before #3007 to #3011</span
+                    >preview build 3, of preview/1215 at 8d8c16b6f with dev c2ad3e9bc merged in,
+                    only through Try-Preview.cmd; never merged; not started by anyone yet</span
                   >
                 </span>
               </li>
@@ -2273,8 +2339,8 @@
                 <span
                   >Leon's decisions
                   <span class="d"
-                    >the launch day (delayed); Monday's decisions still open; whether #3010 stays
-                    in</span
+                    >the launch day (delayed); Monday's decisions still open; whether #3010 and
+                    #3014 stay in</span
                   >
                 </span>
               </li>
