@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { flushSync } from 'react-dom'
 import '../styles/new-design.css'
+import '../styles/features/tab-pages.css'
 import { AgentsCard } from '../AgentsCard'
 import { NewLook } from '../features/upgrade/NewLook'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
@@ -31,6 +32,7 @@ import { creatifyBoxOf, onMenuCommand, shownProjectChip, steppedTab } from '../d
 import { toggleFast } from '../features/agentset/fast'
 import { isCreatify, setCreatify } from '../features/composer/creatify'
 import {
+  BrowserIcon,
   ChatIcon,
   HideChatIcon,
   NewTabIcon,
@@ -38,6 +40,7 @@ import {
   RightPanelIcon,
   SettingsIcon,
   StopIcon,
+  TerminalIcon,
   YouIcon,
 } from '../icons'
 import { Palette, type PaletteItem } from '../Palette'
@@ -68,8 +71,11 @@ import {
   turnTo,
   withoutChats,
   withPanel,
+  withState,
 } from '../PageTabs'
 import { moved } from '../tabs'
+import { browserStateOf, kindOf } from '../pageKinds'
+import { linkTabOf, onTabAsk, type TabAsk } from '../tabAsk'
 import { ZoomPill } from '../ZoomPill'
 import { ImagePeek } from '../ImagePeek'
 import { ProfileMenu } from '../ProfileMenu'
@@ -147,6 +153,10 @@ const Settings = lazy(() => import('../Settings').then((m) => ({ default: m.Sett
 const NewProject = lazy(() => import('../NewProject').then((m) => ({ default: m.NewProject })))
 const PullRequests = lazy(() =>
   import('../PullRequests').then((m) => ({ default: m.PullRequests })),
+)
+const BrowserPane = lazy(() => import('../panel/Browser').then((m) => ({ default: m.BrowserPane })))
+const TerminalPane = lazy(() =>
+  import('../panel/Terminal').then((m) => ({ default: m.TerminalPane })),
 )
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -519,11 +529,33 @@ export function NewDesign() {
 
   const toggleRightPanel = () => setPanelOpen(!panel.open)
 
-  const newTab = () => {
+  // A new tab: New chat (its key, the strip's first choice), or another kind the strip offers.
+  const newTab = (page = 'new-chat') => {
     if (panel.open && panel.wide) setWide(false)
-    setPages((was) => openTab(was, 'new-chat'))
-    focusBox()
+    setPages((was) => openTab(was, page))
+    if (page === 'new-chat') focusBox()
   }
+
+  // A tab asked for elsewhere (the Browser pane's Open in a tab, a link's menu): it opens
+  // after the one up and comes up, as a new tab does.
+  const openAsked = useRef<(ask: TabAsk) => void>(() => {})
+  useEffect(() => {
+    openAsked.current = ({ page, state }) => {
+      if (!kindOf(page)) return
+      if (panel.open && panel.wide) setWide(false)
+      setPages((was) => openTab(was, page, false, state))
+    }
+  })
+  useEffect(() => onTabAsk((ask) => openAsked.current(ask)), [])
+  // A link's native menu, Open in Tab: the page in a Browser tab, in the user's session.
+  useEffect(() => {
+    const hear = (event: MessageEvent) => {
+      const url = linkTabOf(event)
+      if (url) openAsked.current({ page: 'browser', state: { url, session: 'user' } })
+    }
+    window.addEventListener('message', hear)
+    return () => window.removeEventListener('message', hear)
+  }, [])
 
   const showPane = (tab: TabId) => {
     if (tab !== panel.pane) keepPanel({ pane: tab })
@@ -613,7 +645,25 @@ export function NewDesign() {
     }
     const actions: (Omit<PaletteItem, 'group'> | false)[] = [
       { id: 'new-chat', label: 'New chat', icon: <NewChatIcon />, run: fresh },
-      { id: 'new-tab', label: 'New tab', keys: NEW_TAB_KEYS, icon: <NewTabIcon />, run: newTab },
+      {
+        id: 'new-tab',
+        label: 'New tab',
+        keys: NEW_TAB_KEYS,
+        icon: <NewTabIcon />,
+        run: () => newTab(),
+      },
+      {
+        id: 'new-browser-tab',
+        label: 'New Browser tab',
+        icon: <BrowserIcon />,
+        run: () => newTab('browser'),
+      },
+      {
+        id: 'new-terminal-tab',
+        label: 'New Terminal tab',
+        icon: <TerminalIcon />,
+        run: () => newTab('terminal'),
+      },
       (pages.tabs.length > 1 || active !== 'new-chat') && {
         id: 'close-tab',
         label: 'Close tab',
@@ -953,20 +1003,16 @@ export function NewDesign() {
       <main className="nd-main" ref={mainCard} inert={panel.open && panel.wide}>
         {pages.tabs.map((tab) => {
           const on = tab.id === pages.on
-          if (!on && (tab.page === 'settings' || !visited.includes(tab.id))) return null
+          const kind = kindOf(tab.page)
+          // A visited tab's page stays mounted while another is up, if its kind keeps it.
+          if (!on && (!kind?.stays || !visited.includes(tab.id))) return null
           const id = chatOf(tab.page)
           const turn = (page: string) => setPages((was) => turnTo(was, tab.id, page))
           return (
             <div
               key={tab.id}
               className="nd-body yl-page"
-              data-page={
-                tab.page === 'settings' || tab.page === 'pull-requests'
-                  ? tab.page
-                  : id
-                    ? 'chat'
-                    : undefined
-              }
+              data-page={kind?.dataPage}
               data-on={on || undefined}
               inert={!on}
             >
@@ -995,6 +1041,28 @@ export function NewDesign() {
                     run={settingsAt.run}
                   />
                 </Suspense>
+              )}
+              {kind?.id === 'browser' && (
+                <section className="yl-pane yl-tabpane" data-on="" aria-label="Browser">
+                  <Suspense fallback={null}>
+                    <BrowserPane
+                      active={on && !(panel.open && panel.wide)}
+                      close={() => closePage(tab.id)}
+                      tab={{
+                        start: browserStateOf(tab.state),
+                        onPage: (page) =>
+                          setPages((was) => withState(was, tab.id, page.url ? page : undefined)),
+                      }}
+                    />
+                  </Suspense>
+                </section>
+              )}
+              {kind?.id === 'terminal' && (
+                <section className="yl-pane yl-tabpane" data-on="" aria-label="Terminal">
+                  <Suspense fallback={null}>
+                    <TerminalPane active={on && !(panel.open && panel.wide)} />
+                  </Suspense>
+                </section>
               )}
               {tab.page === 'pull-requests' && (
                 <Suspense fallback={null}>

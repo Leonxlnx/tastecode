@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LUNERI_ARGUMENT } from './interface-mode.js'
-import { HOST_PORT_MESSAGE, LUNERI_CHANNELS, MENU_COMMAND_MESSAGE } from './luneri-channels.js'
+import {
+  HOST_PORT_MESSAGE,
+  LUNERI_CHANNELS,
+  MENU_COMMAND_MESSAGE,
+  OPEN_TAB_MESSAGE,
+} from './luneri-channels.js'
 
 const electron = vi.hoisted(() => {
   const handlers = new Map<string, ((event: unknown, ...args: unknown[]) => void)[]>()
@@ -93,6 +98,19 @@ describe('createLuneriBridge', () => {
     emit(LUNERI_CHANNELS.command, {}, { command: 'nextChat' })
     expect(postMessage).toHaveBeenCalledExactlyOnceWith(
       { type: MENU_COMMAND_MESSAGE, command: 'openPullRequests' },
+      '*',
+      [],
+    )
+  })
+
+  it('hands a web address to open in a tab to the page and drops anything else', async () => {
+    await bridge()
+    emit(LUNERI_CHANNELS.openTab, {}, 'https://example.com/a')
+    emit(LUNERI_CHANNELS.openTab, {}, 'file:///C:/Windows')
+    emit(LUNERI_CHANNELS.openTab, {}, { url: 'https://example.com/' })
+    emit(LUNERI_CHANNELS.openTab, {}, `https://example.com/${'x'.repeat(5000)}`)
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+      { type: OPEN_TAB_MESSAGE, url: 'https://example.com/a' },
       '*',
       [],
     )
