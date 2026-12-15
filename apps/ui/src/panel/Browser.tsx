@@ -5,10 +5,11 @@ import {
   FindBar,
   nextZoom,
   useBrowserKeys,
+  useBrowserPageState,
   ZoomLevel,
   type PageView,
 } from '../features/browser/BrowserTools'
-import type { BrowserKey } from '../features/browser/shell'
+import { browserShell, type BrowserKey } from '../features/browser/shell'
 import { takeAsk, usePanelAsk } from '../features/links/open'
 import { host, listPorts } from '../host'
 import { ArrowIcon, BrowserIcon, RefreshIcon, StopIcon } from '../icons'
@@ -44,6 +45,21 @@ type FailEvent = Event & {
   errorDescription: string
   validatedURL: string
   isMainFrame: boolean
+}
+type GoneEvent = Event & { details?: { reason?: string } }
+
+/**
+ * What happened to the page's process, shown over it with Reload: it crashed (or was ended), or
+ * it stopped answering (a busy loop; Chromium notices once the user clicks or types in it, and it
+ * may answer again by itself).
+ */
+type Trouble = 'crashed' | 'unresponsive'
+const TROUBLE: Record<Trouble, { title: string; detail: string }> = {
+  crashed: { title: 'This page crashed', detail: 'Reload to open it again.' },
+  unresponsive: {
+    title: 'This page isn’t responding',
+    detail: 'It may recover by itself, or reload it.',
+  },
 }
 
 function toUrl(text: string) {
@@ -137,6 +153,9 @@ export function BrowserPane({ active, close }: PaneProps) {
   const progress = useRef<HTMLSpanElement>(null)
   const [nav, setNav] = useState({ back: false, forward: false })
   const [failed, setFailed] = useState<{ url: string; reason: string } | null>(null)
+  const [trouble, setTrouble] = useState<Trouble | null>(null)
+  // A restart ends a page that doesn't answer before it loads it again: that end is no crash.
+  const restarting = useRef(false)
   const [ports, setPorts] = useState<{ port: number; command: string }[] | null>(null)
   const view = useRef<Webview | null>(null)
   const frame = useRef<HTMLIFrameElement | null>(null)
@@ -168,6 +187,9 @@ export function BrowserPane({ active, close }: PaneProps) {
   const go = (target: string, by: BrowserSessionKind = 'user') => {
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
+    // A crashed page's view loads the next address in a new process; one that doesn't answer
+    // keeps saying so until a page answers in it.
+    setTrouble((was) => (was === 'crashed' ? null : was))
     setUrl(target)
     showAddress(shownIn(target, by))
     if (!first || (real && session !== by)) {
@@ -204,6 +226,8 @@ export function BrowserPane({ active, close }: PaneProps) {
     showAddress('')
     setLoading(false)
     setFailed(null)
+    setTrouble(null)
+    restarting.current = false
     setNav({ back: false, forward: false })
     setGuest(null)
     setFind({ open: false, ask: 0 })
@@ -236,6 +260,26 @@ export function BrowserPane({ active, close }: PaneProps) {
     else if (key === 'hardReload') el.reloadIgnoringCache()
   }
   useBrowserKeys(guest, onKey)
+  useBrowserPageState(guest, (state) =>
+    setTrouble((was) =>
+      state === 'unresponsive' ? (was ?? 'unresponsive') : was === 'unresponsive' ? null : was,
+    ),
+  )
+
+  // Loads the page again in a new process: the shell ends one that doesn't answer first (a plain
+  // reload would wait for it). Outside the desktop shell a reload is all there is.
+  const restart = () => {
+    const id = guest
+    const shell = browserShell()
+    setTrouble(null)
+    setFailed(null)
+    if (id !== null && shell.restartBrowserPage) {
+      restarting.current = true
+      void shell.restartBrowserPage(id).catch(() => {
+        restarting.current = false
+      })
+    } else view.current?.reload()
+  }
 
   useEffect(() => {
     const el = view.current
@@ -258,6 +302,11 @@ export function BrowserPane({ active, close }: PaneProps) {
     const onNavigate = (e: Event) => {
       const { url: to, isMainFrame } = e as NavEvent
       if (isMainFrame === false) return
+      // A document came in: the page's process is up and answering.
+      if (e.type === 'did-navigate') {
+        restarting.current = false
+        setTrouble(null)
+      }
       setUrl(to)
       showAddress(shownIn(to, session))
       sync()
@@ -267,7 +316,17 @@ export function BrowserPane({ active, close }: PaneProps) {
     const onFail = (e: Event) => {
       const fail = e as FailEvent
       if (!fail.isMainFrame || fail.errorCode === -3) return
+      restarting.current = false
+      setTrouble(null)
       setFailed({ url: fail.validatedURL, reason: fail.errorDescription })
+    }
+    // The page's process is gone (a crash, out of memory, ended): the view keeps its last
+    // picture and nothing in it answers. Not when a restart ended it on purpose.
+    const onCrash = (e: Event) => {
+      const reason = (e as GoneEvent).details?.reason
+      if (reason === 'clean-exit' || restarting.current) return
+      setLoading(false)
+      setTrouble('crashed')
     }
     // The page closed itself (window.close()): Electron destroys it but keeps its <webview>
     // with the last picture, and nothing can be asked of it anymore. The tab goes back to its
@@ -283,6 +342,7 @@ export function BrowserPane({ active, close }: PaneProps) {
       ['did-navigate', onNavigate],
       ['did-navigate-in-page', onNavigate],
       ['did-fail-load', onFail],
+      ['render-process-gone', onCrash],
       ['close', onGone],
       ['destroyed', onGone],
     ]
@@ -352,7 +412,8 @@ export function BrowserPane({ active, close }: PaneProps) {
   }, [active, first])
 
   const reload = () => {
-    if (loading) view.current?.stop()
+    if (trouble && real) restart()
+    else if (loading) view.current?.stop()
     else if (failed) go(failed.url, session)
     else if (real) view.current?.reload()
     else if (frame.current) frame.current.src = url
@@ -472,6 +533,15 @@ export function BrowserPane({ active, close }: PaneProps) {
                 icon: <RefreshIcon />,
                 onClick: () => go(failed.url, session),
               }}
+            />
+          </div>
+        )}
+        {trouble && first && !failed && (
+          <div className="yl-browser__over">
+            <Empty
+              title={TROUBLE[trouble].title}
+              detail={TROUBLE[trouble].detail}
+              action={{ label: 'Reload', icon: <RefreshIcon />, onClick: restart }}
             />
           </div>
         )}

@@ -31,7 +31,25 @@ vi.mock('./parts', () => ({
       {children}
     </button>
   ),
-  Empty: ({ title }: { title: string }) => <p>{title}</p>,
+  Empty: ({
+    title,
+    detail,
+    action,
+  }: {
+    title: string
+    detail?: string
+    action?: { label: string; onClick: () => void }
+  }) => (
+    <div>
+      <p>{title}</p>
+      {detail && <p>{detail}</p>}
+      {action && (
+        <button data-empty-action onClick={action.onClick}>
+          {action.label}
+        </button>
+      )}
+    </div>
+  ),
 }))
 // The agent's part of the pane, without the engine: a test opens a page as the agent would.
 const agent = vi.hoisted(() => ({
@@ -630,5 +648,121 @@ describe('the address field while an agent’s page starts', () => {
     await openPage('about:blank')
     expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
     expect(field().value).toBe('about:blank')
+  })
+})
+
+describe('a page whose process crashed or stopped answering', () => {
+  const states = new Set<(guestId: number, state: 'unresponsive' | 'responsive') => void>()
+  const restartBrowserPage = vi.fn(async () => true)
+  beforeEach(() => {
+    states.clear()
+    restartBrowserPage.mockClear()
+    ;(globalThis as { harness?: unknown }).harness = {
+      onBrowserPageState: (
+        listener: (guestId: number, state: 'unresponsive' | 'responsive') => void,
+      ) => {
+        states.add(listener)
+        return () => states.delete(listener)
+      },
+      restartBrowserPage,
+    }
+  })
+  afterEach(() => {
+    delete (globalThis as { harness?: unknown }).harness
+  })
+
+  const gone = (el: Element, reason: string) =>
+    act(async () => {
+      el.dispatchEvent(
+        Object.assign(new Event('render-process-gone'), { details: { reason, exitCode: 1 } }),
+      )
+    })
+  const tell = (guestId: number, state: 'unresponsive' | 'responsive') =>
+    act(async () => {
+      for (const listener of states) listener(guestId, state)
+    })
+  const navigate = (el: Element, url: string) =>
+    act(async () => {
+      el.dispatchEvent(Object.assign(new Event('did-navigate'), { url, isMainFrame: true }))
+    })
+  const overReload = () => host.querySelector<HTMLButtonElement>('[data-empty-action]')
+
+  it('says the page crashed, and Reload loads it again in a new process', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await gone(page, 'crashed')
+    expect(host.textContent).toContain('This page crashed')
+
+    await act(async () => overReload()!.click())
+    expect(restartBrowserPage).toHaveBeenCalledWith(7)
+    // The restart ends nothing more here; the new document clears the state.
+    await navigate(page, 'http://127.0.0.1:4703/page')
+    expect(host.textContent).not.toContain('This page crashed')
+    expect(overReload()).toBeNull()
+  })
+
+  it('says nothing when the process ended cleanly', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await gone(page, 'clean-exit')
+    expect(host.textContent).not.toContain('This page crashed')
+  })
+
+  it('reloads a crashed page through the toolbar’s Reload too', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await gone(page, 'oom')
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Reload"]')!.click(),
+    )
+    expect(restartBrowserPage).toHaveBeenCalledWith(7)
+    expect(page.reload).not.toHaveBeenCalled()
+  })
+
+  it('opens the next typed address over a crashed page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await gone(page, 'crashed')
+    await openAddress('http://127.0.0.1:4703/notes')
+    expect(host.textContent).not.toContain('This page crashed')
+    expect(page.loadURL).toHaveBeenCalledWith('http://127.0.0.1:4703/notes')
+  })
+
+  it('says the page isn’t responding, and stops saying it when it answers again', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage('http://127.0.0.1:4703/busy')
+    await tell(8, 'unresponsive')
+    expect(host.textContent).not.toContain('responding')
+    await tell(7, 'unresponsive')
+    expect(host.textContent).toContain('This page isn’t responding')
+    await tell(7, 'responsive')
+    expect(host.textContent).not.toContain('responding')
+  })
+
+  it('does not call the end of a restarted page a crash', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/busy')
+    await tell(7, 'unresponsive')
+    await act(async () => overReload()!.click())
+    expect(restartBrowserPage).toHaveBeenCalledWith(7)
+    // The shell ends the busy process before it loads the page again.
+    await gone(page, 'killed')
+    expect(host.textContent).not.toContain('This page crashed')
+    expect(host.textContent).not.toContain('responding')
+    // A later crash of the reloaded page is one again.
+    await navigate(page, 'http://127.0.0.1:4703/busy')
+    await gone(page, 'crashed')
+    expect(host.textContent).toContain('This page crashed')
+  })
+
+  it('leaves the start page when the crashed page is closed', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await gone(page, 'crashed')
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Close page"]')!.click(),
+    )
+    expect(host.textContent).not.toContain('This page crashed')
+    expect(host.textContent).toContain('Open a page')
   })
 })

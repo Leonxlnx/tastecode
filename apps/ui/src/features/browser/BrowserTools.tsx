@@ -24,6 +24,7 @@ import {
   useBrowserDownloads,
   type BrowserDownload,
   type BrowserKey,
+  type BrowserPageState,
 } from './shell'
 // The find box is the chat's own (chat/FindBar.tsx), so its look comes from the chat's sheet.
 import '../../styles/chat.css'
@@ -53,6 +54,23 @@ export function useBrowserKeys(guest: number | null, onKey: (key: BrowserKey) =>
     if (guest === null) return
     return browserShell().onBrowserShortcut?.((from, key) => {
       if (from === guest) latest.current(key)
+    })
+  }, [guest])
+}
+
+/** Calls `onState` when the page `guest` (its webContents id) stops answering or answers again. */
+export function useBrowserPageState(
+  guest: number | null,
+  onState: (state: BrowserPageState) => void,
+) {
+  const latest = useRef(onState)
+  useEffect(() => {
+    latest.current = onState
+  })
+  useEffect(() => {
+    if (guest === null) return
+    return browserShell().onBrowserPageState?.((from, state) => {
+      if (from === guest) latest.current(state)
     })
   }, [guest])
 }
