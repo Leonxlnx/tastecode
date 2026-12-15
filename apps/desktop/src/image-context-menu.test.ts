@@ -6,7 +6,7 @@ const { buildFromTemplate, popup } = vi.hoisted(() => ({
   buildFromTemplate: vi.fn(),
   popup: vi.fn(),
 }))
-vi.mock('electron', () => ({ Menu: { buildFromTemplate } }))
+vi.mock('electron', () => ({ Menu: { buildFromTemplate }, shell: { openExternal: vi.fn() } }))
 
 describe('native image context menu', () => {
   beforeEach(() => {
@@ -48,5 +48,40 @@ describe('native image context menu', () => {
     contents.isDestroyed.mockReturnValue(true)
     buildFromTemplate.mock.calls[0]![0][0].click()
     expect(contents.copyImageAt).not.toHaveBeenCalled()
+  })
+
+  describe('of a link', () => {
+    const labels = () =>
+      (buildFromTemplate.mock.calls[0]![0] as { label?: string }[]).map((item) => item.label)
+
+    it('offers Open in Tab only where the window gave a way to open one', () => {
+      const contents = { on: vi.fn() }
+      configureImageContextMenu(contents as unknown as WebContents, {} as BrowserWindow)
+      contents.on.mock.calls[0]![1]({}, { linkURL: 'https://example.com/' })
+      expect(labels()).toEqual(['Open', undefined, 'Copy Link'])
+    })
+
+    it('opens a web address in a tab through the window', () => {
+      const contents = { on: vi.fn() }
+      const openInTab = vi.fn()
+      configureImageContextMenu(contents as unknown as WebContents, {} as BrowserWindow, openInTab)
+      contents.on.mock.calls[0]![1]({}, { linkURL: 'https://example.com/a' })
+      expect(labels()).toEqual(['Open', 'Open in Tab', undefined, 'Copy Link'])
+      const item = buildFromTemplate.mock.calls[0]![0][1]
+      expect(item.enabled).toBe(true)
+      item.click()
+      expect(openInTab).toHaveBeenCalledWith('https://example.com/a')
+    })
+
+    it('never opens another kind of address in a tab', () => {
+      const contents = { on: vi.fn() }
+      const openInTab = vi.fn()
+      configureImageContextMenu(contents as unknown as WebContents, {} as BrowserWindow, openInTab)
+      contents.on.mock.calls[0]![1]({}, { linkURL: 'file:///C:/Windows/notepad.exe' })
+      const item = buildFromTemplate.mock.calls[0]![0][1]
+      expect(item.enabled).toBe(false)
+      item.click()
+      expect(openInTab).not.toHaveBeenCalled()
+    })
   })
 })
