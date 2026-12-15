@@ -111,7 +111,11 @@ describe('the top tabs over a restart', () => {
   it('come back in their order, with the one up and its panel', () => {
     let pages = openTab(loadPages(), 'chat:a', true)
     pages = openTab(pages, 'pull-requests', true)
-    pages = withPanel(pages, pages.tabs[1]!.id, { open: true, tabs: ['terminal'], pane: 'terminal' })
+    pages = withPanel(pages, pages.tabs[1]!.id, {
+      open: true,
+      tabs: ['terminal'],
+      pane: 'terminal',
+    })
     pages = { ...pages, on: pages.tabs[1]!.id }
     const back = restart(pages)
     expect(pagesOf(back)).toEqual(['new-chat', 'chat:a', 'pull-requests'])

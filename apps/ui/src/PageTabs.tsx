@@ -1,10 +1,8 @@
-import { useEffect, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
-import type { ChatSummary } from '@yolren/contracts'
+import { useEffect, type KeyboardEvent, type RefObject } from 'react'
 import { useChats } from './chat/store'
-import { listed, runningLook } from './chats'
-import { ChatIcon, FailedIcon, PlusIcon, RunningIcon, SettingsIcon, WaitingIcon } from './icons'
-import { CloseIcon, PullRequestIcon } from './pages/NavIcons'
-import { NewChatIcon } from './pages/NewChatIcon'
+import { PlusIcon } from './icons'
+import { chatOf, kindOf, shownOf, type TabState } from './pageKinds'
+import { CloseIcon } from './pages/NavIcons'
 import { SwapText } from './pages/SwapText'
 import { MoreTabs } from './MoreTabs'
 import { isTab, type PanelState } from './RightPanel'
@@ -17,19 +15,17 @@ export type TabPanel = Omit<PanelState, 'width'>
 export const SHUT: TabPanel = { open: false, tabs: [], pane: null, wide: false }
 
 /** A tab: its own id (kept while it's open, whatever page it turns to), the page on it
-    (`new-chat`, `chat:<id>`, `settings`, or a module's id) and its right panel. */
-export type PageTab = { id: string; page: string; panel?: TabPanel }
+    (`new-chat`, `chat:<id>`, `settings`, or a module's id: its kind, pageKinds.tsx), its
+    right panel, and its kind's own state, if the kind keeps one. */
+export type PageTab = { id: string; page: string; panel?: TabPanel; state?: TabState }
 export type Pages = { tabs: PageTab[]; on: string }
 
 const KEY = 'yolren.tabs'
-const NAMES: Record<string, string> = {
-  'new-chat': 'New chat',
-  'pull-requests': 'Pull requests',
-  settings: 'Settings',
-}
 const MAC = navigator.userAgent.includes('Mac')
 
+// What a tab showed, while it slides away after it closed.
 const lastOn = new Map<string, string>()
+const lastState = new Map<string, TabState>()
 
 let made = 0
 function newId(tabs: PageTab[]) {
@@ -39,9 +35,8 @@ function newId(tabs: PageTab[]) {
   return id
 }
 
-export const chatOf = (page: string) => (page.startsWith('chat:') ? page.slice(5) : null)
-const valid = (page: unknown): page is string =>
-  typeof page === 'string' && (page in NAMES || /^chat:[\w-]{1,64}$/.test(page))
+export { chatOf }
+const valid = (page: unknown): page is string => typeof page === 'string' && !!kindOf(page)
 
 function panelOf(value: unknown): TabPanel | undefined {
   if (!value || typeof value !== 'object') return undefined
@@ -69,11 +64,18 @@ export function loadPages(): Pages {
       const kept = (typeof each === 'string' ? { page: each } : (each ?? {})) as {
         page?: unknown
         panel?: unknown
+        state?: unknown
       }
       const page = kept.page
       if (!valid(page)) return
       const panel = panelOf(kept.panel)
-      const tab: PageTab = { id: newId(tabs), page, ...(panel ? { panel } : {}) }
+      const state = kindOf(page)?.restore?.(kept.state)
+      const tab: PageTab = {
+        id: newId(tabs),
+        page,
+        ...(panel ? { panel } : {}),
+        ...(state ? { state } : {}),
+      }
       tabs.push(tab)
       if (at === saved?.on) on = tab.id
     })
@@ -87,7 +89,7 @@ export function savePages(pages: Pages) {
     localStorage.setItem(
       KEY,
       JSON.stringify({
-        tabs: pages.tabs.map(({ page, panel }) => ({ page, panel })),
+        tabs: pages.tabs.map(({ page, panel, state }) => ({ page, panel, state })),
         on: pages.tabs.findIndex((tab) => tab.id === pages.on),
       }),
     )
@@ -151,37 +153,6 @@ export function withoutChats(pages: Pages, gone: (chat: string) => boolean): Pag
   return next
 }
 
-function shownOf(
-  page: string,
-  chats: ChatSummary[],
-): { label: string; icon: ReactNode; look: string } {
-  const id = chatOf(page)
-  if (id) {
-    const chat = chats.find((one) => one.id === id)
-    const status = chat ? listed(chat).status : null
-    return {
-      label: chat?.title ?? 'Chat',
-      look: status ?? 'chat',
-      icon:
-        status === 'running' ? (
-          <RunningIcon {...runningLook(id)} />
-        ) : status === 'waiting' ? (
-          <WaitingIcon />
-        ) : status === 'failed' ? (
-          <FailedIcon />
-        ) : status === 'ready' ? (
-          <span className="yl-dot" />
-        ) : (
-          <ChatIcon />
-        ),
-    }
-  }
-  const label = NAMES[page] ?? 'New chat'
-  if (page === 'settings') return { label, look: page, icon: <SettingsIcon /> }
-  if (page === 'pull-requests') return { label, look: page, icon: <PullRequestIcon size={16} /> }
-  return { label, look: 'new-chat', icon: <NewChatIcon size={16} /> }
-}
-
 const keysFor = (at: number) => (at < 9 ? (MAC ? `⌘${at + 1}` : `Ctrl ${at + 1}`) : undefined)
 export const NEW_TAB_KEYS = MAC ? '⌘T' : 'Ctrl T'
 
@@ -207,8 +178,13 @@ export function PageTabs({
   const { list, mark, drawn, folded } = useTabStrip(ids, pages.on, corner)
   const drag = useTabDrag(list, mark, corner, ids, onMove)
   const pageOf = (id: string) => pages.tabs.find((tab) => tab.id === id)?.page ?? lastOn.get(id)
+  const stateOf = (id: string) =>
+    pages.tabs.find((tab) => tab.id === id)?.state ?? lastState.get(id)
   useEffect(() => {
-    for (const tab of pages.tabs) lastOn.set(tab.id, tab.page)
+    for (const tab of pages.tabs) {
+      lastOn.set(tab.id, tab.page)
+      if (tab.state) lastState.set(tab.id, tab.state)
+    }
   })
 
   const close = (id: string) => {
@@ -255,7 +231,7 @@ export function PageTabs({
           <span className="yl-on__r" />
         </span>
         {drawn.map(({ id, gone, place }) => {
-          const { label, icon, look } = shownOf(pageOf(id) ?? 'new-chat', chats)
+          const { label, icon, look } = shownOf(pageOf(id) ?? 'new-chat', stateOf(id), chats)
           const on = id === pages.on
           if (gone)
             return (
@@ -318,7 +294,7 @@ export function PageTabs({
       </div>
       <MoreTabs
         tabs={folded.map((id) => {
-          const { label, icon } = shownOf(pageOf(id) ?? 'new-chat', chats)
+          const { label, icon } = shownOf(pageOf(id) ?? 'new-chat', stateOf(id), chats)
           return { id, label, icon }
         })}
         onPick={onPick}
