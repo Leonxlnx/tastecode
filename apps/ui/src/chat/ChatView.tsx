@@ -513,9 +513,9 @@ export function ChatView({
   useLayoutEffect(() => {
     nav.current = { rows, starts, more: info?.older === true, show: span.show }
   })
-  // A step up past the earliest message here asked for earlier turns: taken again when they
-  // come in (or a jump to a message that wasn't here yet).
-  const pending = useRef<{ item: string | null } | null>(null)
+  // Steps up past the earliest message here asked for earlier turns: taken (as many as were
+  // pressed meanwhile) when they come in; or a jump to a message that wasn't here yet.
+  const pending = useRef<{ item: string | null; steps: number; at: number } | null>(null)
   const atTop = span.from === 0
   // A long chat comes with its newest turns only (TasteCode's chats can be very long, and
   // every item here is drawn): the earlier ones are asked for as you near its top. They go in
@@ -589,11 +589,12 @@ export function ChatView({
     const box = scroller.current
     const col = column.current
     if (!box || !col) return
-    nav.current.show?.(turn)
-    const el = itemEl(col, item)
-    if (!el) return
-    follower.current?.hold()
-    box.scrollTop += el.getBoundingClientRect().top - lineOf(box, col)
+    nav.current.show?.(turn, () => {
+      const el = itemEl(col, item)
+      if (!el) return
+      follower.current?.hold()
+      box.scrollTop += el.getBoundingClientRect().top - lineOf(box, col)
+    })
   }
   const yours = () => {
     const order: string[] = []
@@ -640,8 +641,15 @@ export function ChatView({
     if (at < 0) {
       // Past the earliest message here: earlier turns are asked for, as scrolling up does.
       if (nav.current.more) {
-        pending.current = { item: null }
-        olderChat(id)
+        const was = pending.current
+        // Asked again if nothing came for a while (a page that failed).
+        const ask = !was || Date.now() - was.at > 5000
+        pending.current = {
+          item: null,
+          steps: (was?.item === null ? was.steps : 0) + 1,
+          at: ask ? Date.now() : was.at,
+        }
+        if (ask) olderChat(id)
       }
       return
     }
@@ -656,7 +664,7 @@ export function ChatView({
     const { order, turnOf } = yours()
     if (order.includes(item)) return land(item, turnOf.get(item)!)
     if (!nav.current.more) return
-    pending.current = { item }
+    pending.current = { item, steps: 0, at: Date.now() }
     olderChat(id, true)
   }
   const navRef = useRef({ step, jumpTo })
@@ -669,10 +677,10 @@ export function ChatView({
     if (!p) return
     pending.current = null
     queueMicrotask(() => {
-      if (p.item) navRef.current.jumpTo(p.item)
-      else navRef.current.step(-1)
+      if (p.item) return navRef.current.jumpTo(p.item)
+      for (let i = 0; i < p.steps; i++) navRef.current.step(-1)
     })
-  }, [first])
+  }, [first, more])
   const jumpAsk = useJumpAsk(id)
   useEffect(() => {
     if (!jumpAsk) return

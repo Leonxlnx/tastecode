@@ -384,7 +384,11 @@ describe('steps to your messages', () => {
     expect(landed()).toBe('u91')
     sent.length = 0
     await up()
-    expect(olderAsked().length).toBeGreaterThan(0)
+    const asked = olderAsked().length
+    expect(asked).toBeGreaterThan(0)
+    // A second press while the page loads is kept, and asks for nothing more.
+    await up()
+    expect(olderAsked()).toHaveLength(asked)
     await tell({
       type: 'chat.history',
       chat: 'c1',
@@ -392,7 +396,7 @@ describe('steps to your messages', () => {
       info: { setup: {}, tasks: [] },
     })
     await wait()
-    expect(landed()).toBe('u90')
+    expect(landed()).toBe('u89')
   })
 
   it('stops following a streaming answer once it steps away, and follows again past the last', async () => {
