@@ -3516,7 +3516,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text);
 }
 
-.yl-chats__list[data-dragging] .yl-chats__pins > .yl-crow {
+.yl-chats__list[data-dragging] .yl-chats__pins > .yl-crow,
+.yl-chats__list[data-dragging] :is(.yl-crow, .yl-chats__group)[data-shift] {
   transition: translate 200ms var(--nd-glide);
 }
 
@@ -3532,11 +3533,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   width: 0;
 }
 
-.yl-crow[data-dragged] {
+:is(.yl-crow, .yl-chats__group--project)[data-dragged] {
   opacity: 0.35;
 }
 
-.yl-chats__pins > .yl-crow[data-dragged] {
+/* Held over its project's rows: its place is the room they make. */
+.yl-chats__pins > .yl-crow[data-dragged],
+:is(.yl-crow, .yl-chats__group--project)[data-dragged][data-slot] {
   opacity: 0;
 }
 
@@ -3594,7 +3597,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   .yl-cproj__icon > *,
   .yl-cgroup__chevron,
   .yl-chats__pins,
-  .yl-chats__list[data-dragging] .yl-chats__pins > .yl-crow {
+  .yl-chats__list[data-dragging] .yl-chats__pins > .yl-crow,
+  .yl-chats__list[data-dragging] :is(.yl-crow, .yl-chats__group)[data-shift] {
     transition: none;
   }
 
