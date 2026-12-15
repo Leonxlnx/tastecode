@@ -2544,6 +2544,11 @@ export const methods = {
     result: z.object({
       items: z.array(QueuedTurnSchema),
       canSteer: z.boolean(),
+      /**
+       * A Stop holds these prompts: none goes until the user sends again (or sends one of
+       * them). False while they go one per turn. Absent: an older server that does not say.
+       */
+      held: z.boolean().optional(),
     }),
   },
   'thread.deleteQueuedTurn': {
@@ -2934,6 +2939,11 @@ export const channels = {
     threadId: z.string(),
     items: z.array(QueuedTurnSchema),
     canSteer: z.boolean(),
+    /**
+     * A Stop holds these prompts: none goes until the user sends again (or sends one of
+     * them). False while they go one per turn. Absent: an older server that does not say.
+     */
+    held: z.boolean().optional(),
   }),
   /** The desktop hid or showed models in its picker. */
   'models.hidden': z.object({ keys: z.array(z.string()) }),

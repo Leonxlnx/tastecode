@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react'
 import type { ChatItem } from '@yolren/contracts'
 import { host } from '../host'
-import { QueuedActs, waitNote, type Queue } from './Queued'
+import { QueuedActs, waitNote, waitsForYou, type Queue } from './Queued'
 import { RestoreAct, RestoreCard, UndoChanges, type Points } from './Restore'
 
 type Said = Extract<ChatItem, { kind: 'user' }>
@@ -43,7 +43,7 @@ export function chatflow({
         acts: (hints: boolean) => (
           <QueuedActs chat={chat} item={item} queue={queue} hints={hints} />
         ),
-        note: waitNote(working),
+        note: waitNote(!waitsForYou(working, queue)),
       }
     },
     /** Restore's card, under the row it was pressed on. */
