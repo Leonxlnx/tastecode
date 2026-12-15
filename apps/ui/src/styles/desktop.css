@@ -1177,6 +1177,23 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   visibility: hidden;
 }
 
+/* The right panel belongs to a tab, but it narrows the main card that every page sits in: a
+   chat page out of sight keeps the width it has in front (its own tab's panel open or not),
+   so its rows are not laid out again for another width on every switch. While the chat is
+   hidden behind a wide panel the main card has no width to keep: pages follow it as before. */
+.nd:not([data-wide]) > .nd-main > .yl-page[data-page='chat']:not([data-on]) {
+  --yl-panel-now: inherit;
+  --yl-panel-fit: inherit;
+  --yl-panel-col: inherit;
+  right: calc(0px - var(--yl-panel-now, var(--yl-panel-col)));
+}
+
+.nd:not([data-wide]) > .nd-main > .yl-page[data-page='chat'][data-panel-open]:not([data-on]) {
+  right: calc(
+    var(--yl-panel-fit) + var(--nd-card-inset) - var(--yl-panel-now, var(--yl-panel-col))
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nd > .nd-main {
     transition: none;

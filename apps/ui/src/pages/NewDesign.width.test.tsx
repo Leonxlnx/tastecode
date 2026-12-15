@@ -1,0 +1,149 @@
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// A chat page out of sight keeps the width it has in front: the right panel belongs to a tab
+// but narrows the main card every page sits in, so each page says whether its own tab's panel
+// is open and desktop.css lays a hidden page out at that width. (happy-dom lays nothing out:
+// the widths themselves are measured in the packaged app, see the PR.)
+const nothing = () => null
+vi.mock('../chat/ChatView', () => ({ ChatView: ({ id }: { id: string }) => <p>{id}</p> }))
+vi.mock('../Composer', () => ({ Composer: nothing }))
+vi.mock('../ChatList', () => ({ ChatList: nothing }))
+vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
+vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
+vi.mock('../Welcome', () => ({ Welcome: nothing }))
+vi.mock('../ModuleNav', () => ({ ModuleNav: nothing }))
+vi.mock('../Settings', () => ({ Settings: nothing }))
+vi.mock('../Palette', () => ({ Palette: nothing }))
+vi.mock('../features/sidebar/ConnectionLine', () => ({ ConnectionLine: nothing }))
+vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
+vi.mock('../ImagePeek', () => ({ ImagePeek: nothing }))
+vi.mock('../ProfileMenu', () => ({ ProfileMenu: nothing }))
+vi.mock('../UpdateButton', () => ({ UpdateButton: nothing }))
+vi.mock('../WindowControls', () => ({ WindowControls: nothing }))
+vi.mock('../Tip', () => ({ Tip: nothing }))
+
+const { NewDesign } = await import('./NewDesign')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+proto['getAnimations'] ??= () => []
+
+let root: Root
+let host: HTMLElement
+
+beforeEach(() => {
+  localStorage.clear()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  document.body.innerHTML = ''
+})
+
+const MAC = /Mac/.test(navigator.platform)
+const toTab = (n: number) =>
+  act(async () => {
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: String(n),
+        code: `Digit${n}`,
+        ctrlKey: !MAC,
+        metaKey: MAC,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+const page = (chat: string) =>
+  [...host.querySelectorAll<HTMLElement>('.nd-main > .yl-page')].find(
+    (one) => one.textContent === chat,
+  )
+
+describe('a chat page out of sight', () => {
+  it("says whether its own tab's panel is open, whichever tab is in front", async () => {
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({
+        tabs: [
+          { page: 'chat:a', panel: { open: true, tabs: [], pane: null, wide: false } },
+          { page: 'chat:b' },
+        ],
+        on: 0,
+      }),
+    )
+    await act(async () => root.render(<NewDesign />))
+    await toTab(2)
+    const shell = host.querySelector('.nd')!
+    expect(shell.getAttribute('data-panel')).toBe('closed')
+    expect(page('a')!.hasAttribute('data-on')).toBe(false)
+    expect(page('a')!.hasAttribute('data-panel-open')).toBe(true)
+    expect(page('b')!.hasAttribute('data-on')).toBe(true)
+    expect(page('b')!.hasAttribute('data-panel-open')).toBe(false)
+
+    await toTab(1)
+    expect(shell.getAttribute('data-panel')).toBe('open')
+    expect(page('a')!.hasAttribute('data-on')).toBe(true)
+    expect(page('b')!.hasAttribute('data-panel-open')).toBe(false)
+  })
+
+  it('behind a wide panel has no column width to keep', async () => {
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({
+        tabs: [{ page: 'chat:a', panel: { open: true, tabs: [], pane: null, wide: true } }],
+        on: 0,
+      }),
+    )
+    await act(async () => root.render(<NewDesign />))
+    expect(host.querySelector('.nd')!.hasAttribute('data-wide')).toBe(true)
+    expect(page('a')!.hasAttribute('data-panel-open')).toBe(false)
+  })
+})
+
+describe('the width a hidden chat page is laid out at (desktop.css)', () => {
+  const css = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'styles', 'desktop.css'),
+    'utf8',
+  )
+  const rule = (selector: string) =>
+    css.match(
+      new RegExp(`\\n${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`),
+    )?.[1]
+  const hidden = ".nd:not([data-wide]) > .nd-main > .yl-page[data-page='chat']"
+
+  it('takes back the panel column of the tab in front, as it slides too', () => {
+    const closed = rule(`${hidden}:not([data-on])`)
+    expect(closed).toMatch(/--yl-panel-now:\s*inherit/)
+    expect(closed).toMatch(/--yl-panel-col:\s*inherit/)
+    expect(closed).toMatch(/--yl-panel-fit:\s*inherit/)
+    expect(closed).toMatch(/right:\s*calc\(0px - var\(--yl-panel-now, var\(--yl-panel-col\)\)\)/)
+  })
+
+  it("leaves room for its own tab's panel when that is open", () => {
+    const open = rule(`${hidden}[data-panel-open]:not([data-on])`)
+    expect(open?.replace(/\s+/g, ' ')).toMatch(
+      /right: calc\( ?var\(--yl-panel-fit\) \+ var\(--nd-card-inset\) - var\(--yl-panel-now, var\(--yl-panel-col\)\) ?\)/,
+    )
+  })
+
+  it('is the same column the panel takes in the shell', () => {
+    // panel.css: the open panel's column is the fitted width plus the card's inset.
+    const panel = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'styles', 'panel.css'),
+      'utf8',
+    )
+    expect(panel).toMatch(
+      /\.nd\[data-panel='open'\] \{\s*--yl-panel-col: calc\(var\(--yl-panel-fit\) \+ var\(--nd-card-inset\)\);/,
+    )
+  })
+})

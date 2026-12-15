@@ -973,6 +973,7 @@ export function NewDesign() {
                     : undefined
               }
               data-on={on || undefined}
+              data-panel-open={(tab.panel?.open && !tab.panel.wide) || undefined}
               inert={!on}
             >
               {tab.page === 'new-chat' && <HomeBackdrop />}
