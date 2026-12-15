@@ -1,7 +1,16 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest'
 import { browserStateOf, drawableIcon, kindOf, PAGE_KINDS, shownOf } from './pageKinds'
-import { closeTab, loadPages, openTab, savePages, withState } from './PageTabs'
+import {
+  closeTab,
+  goTo,
+  loadPages,
+  openTab,
+  pageOn,
+  savePages,
+  turnTo,
+  withState,
+} from './PageTabs'
 
 beforeEach(() => localStorage.clear())
 
@@ -107,6 +116,26 @@ describe('a Browser tab', () => {
     pages = withState(pages, id, undefined)
     expect('state' in pages.tabs.find((tab) => tab.id === id)!).toBe(false)
     expect(withState(pages, 'nope', { url: 'https://x.y/' })).toBe(pages)
+  })
+
+  it('is not replaced by a page asked for while it is up: that page opens in a new tab', () => {
+    let pages = openTab(loadPages(), 'browser', true, { url: 'https://a.b/' })
+    pages = goTo(pages, 'chat:x')
+    expect(pages.tabs.map((tab) => tab.page)).toEqual(['new-chat', 'browser', 'chat:x'])
+    expect(pageOn(pages)).toBe('chat:x')
+    expect(pages.tabs[1]!.state).toEqual({ url: 'https://a.b/' })
+    // From a chat, the chat's tab still turns as before.
+    expect(goTo(pages, 'chat:y').tabs.map((tab) => tab.page)).toEqual([
+      'new-chat',
+      'browser',
+      'chat:y',
+    ])
+  })
+
+  it('loses its state when its tab turns into another kind of page', () => {
+    const pages = openTab(loadPages(), 'browser', true, { url: 'https://a.b/' })
+    const turned = turnTo(pages, pages.on, 'chat:x')
+    expect(turned.tabs[1]).toEqual({ id: pages.on, page: 'chat:x' })
   })
 
   it('closing the last one leaves New chat', () => {
