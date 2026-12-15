@@ -293,14 +293,12 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-14 dev 581195cd5; the final build is final build 4, of dev 581195cd5 (the code QA
-          round 11 tested, 49aed8af2, plus #2976) (in the night to December 14, 68 pull requests
-          merged, version 0.6.0, the release notes and the Send-now fix #2976 among them; QA round
-          10 on the release-edition build: no blocker, its one major and ten of its twelve minor
-          bugs fixed since; QA round 11: no blocker, no major; the major found after it fixed by
-          #2976), on dev since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · launch
-          Tuesday 2026-12-15 or Wednesday 2026-12-16 · parallel runs #2806, #2808, #2809 after the
-          launch · nightly 8a60342f · main dd8f4264</span
+          >2026-12-15 dev d2dd694e9; the final build is final build 2 of the night, of dev d2dd694e9
+          (in the night to December 15, 13 pull requests merged: speed and memory changes with no
+          visible change, Browser fixes and tests; 21 drafts wait for Leon; the morning's test pass
+          found no new bug in the landings), on dev since 3317d2ad6 the luneri-ui landing (PR #2712,
+          base 26f261e61) · the launch is delayed (Leon, 15 December, about 00:30) · parallel runs
+          #2806, #2808, #2809 after the launch · nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -909,6 +907,243 @@
           released or published. Not verified on this dev: a real turn with a real agent, a real
           install and a real update from 0.5.1, macOS beyond the hosted unit tests, notifications,
           packaged Linux builds.
+        </p>
+        <p class="sub">
+          The night to December 15, dev d2dd694e9: Leon delayed the launch (15 December, about
+          00:30) and asked for work until at least Tuesday noon on six things: speed and memory,
+          found by measuring; dragging chats and renaming; what Sable, his other app, has that
+          Syntax should have; token efficiency; the Browser clean and working; top tabs that can be
+          a Browser or something else, not only a chat. The rule for the night: the coordinator
+          lands bug fixes and speed or memory changes that change nothing a user sees, each with its
+          numbers; anything a user sees or does differently, contracts and host-contracts stay
+          drafts for Leon and go into a preview build. 13 pull requests merged, each after the
+          coordinator read its diff and with a green hosted CI run on its exact head. Speed and
+          memory: the sidebar draws a folded group's rows only while it is open
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2987">#2987</a>; with 2,000 chats the
+          start page goes from 42,957 to 2,637 DOM elements (16.3x fewer), listeners from 6,305 to
+          545, the renderer's heap after GC from 35.6 to 18.7 MB, its private bytes from 379 to 110
+          MB (3.5x), all app processes from 847 to 602 MB, and spawn to a usable list from 4.45 to
+          1.72 s (median of 5 alternating starts in a release-edition copy with only the interface
+          swapped, under a foreign CPU load); re-measured after that load ended, with other agents
+          still working, 4.8 to 1.4 s (3.4x, three runs). The effort picker marks its row instead of
+          a <code>:has()</code> rule
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3006">#3006</a>: that one CSS rule
+          made every DOM insertion on a long chat's page cost 90 to 140 ms of style work, which a
+          streamed answer pays on every batch. In packaged copies with only the interface rebuilt (a
+          1,000-item chat, 2,000 chats, 3 alternating runs, machine load 0 to 34 %) one insertion
+          went from 140 / 92 ms to 6 / 5 ms, style recalculation during one streamed answer from 3.8
+          to 0.53 s (7.2x less), frames over 100 ms from 41 to 1, the slowest 5 % of frames from 168
+          to 46 ms; the picker's fade looks the same. A chat whose compacted replay is over the 16 M
+          character cache budget is kept in memory alone while its older pages are read, and dropped
+          after 60 s unread <a href="https://github.com/Leonxlnx/tastecode/pull/2999">#2999</a>:
+          with a 21 M character replay (seeded data, 5 alternating runs) all 21 older pages took
+          3,008 ms before and 790 ms after (3.8x) in the packaged runtime with the window's page
+          size; on the server's own build 7 older pages 1,579 to 836 ms and peak RSS 537 to 299 MB;
+          every page reply byte-identical before and after; the window itself was not driven. On
+          Windows the Browser's start page no longer runs a full process listing on every check
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3004">#3004</a>: it asked for local
+          dev servers every 3 s and ran tasklist each time (2.5 to 2.7 s here with about 1,000
+          processes); now netstat (44 to 73 ms) runs on every check and tasklist only when a
+          listening process is not named yet or the names are a minute old. Timed outside the app;
+          the CPU saving inside the packaged app is not measured. A process id reused by another
+          listening process within the minute can show under the old name or be missing for up to 60
+          s. Browser: Enter on an emptied address puts the page's address back
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2979">#2979</a>; a refused address
+          over an open page says why with the existing "Can't reach this page" line instead of a
+          blank pane <a href="https://github.com/Leonxlnx/tastecode/pull/2996">#2996</a>, and on the
+          start page too, with the address kept
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3007">#3007</a>; the request guard is
+          asked about page loads only, where every request of every page waited for a JavaScript
+          callback in the main process
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3008">#3008</a>, partial: in 5
+          alternating pairs on packaged copies under 2 to 66 % other load, with a page sending about
+          600 requests a second, the main process's delay went from 1,695 to 357 ms median, the
+          requests the page got done from 42-188 to 135-992 a second, the window's round trip from
+          41 to 34 ms (median of medians; idle 3 ms), so still about ten times slower than idle; a
+          page with 300 pictures loaded all of them in 1.0 to 2.2 s, not throttled; the guard
+          cancels what it cancelled before. Each Browser page passes at most 500 console messages a
+          second on and drops the rest with one counted warning
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3009">#3009</a>, partial: the window's
+          memory stayed at 177 to 243 MB where it rose from 417 to 1,033 MB, but a page logging over
+          100,000 lines a second still saturated the main process. A page that sends 10,000 console
+          lines within one second is slowed 20 times through the DevTools protocol until its tab
+          loads another page <a href="https://github.com/Leonxlnx/tastecode/pull/3010">#3010</a>; no
+          new sentence or control. Its agent had called it a draft because the page itself runs
+          slower; the coordinator landed it as a bug fix, because without it one runaway page froze
+          the whole app at 8.5 GB and it could not be quit, in every build. Leon can take it out.
+          Sidebar: a pinned chat dropped outside the list stays pinned
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2983">#2983</a>. Tests: what every
+          agent session gets from the app is pinned in characters
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2990">#2990</a> (reply style 904,
+          visual format 1,124, sub-agent 388, per skill 160, agent tools 3,606, browser tools 8,841,
+          computer tools 14,361); the two store tests that stalled hosted CI on Windows do less
+          setup <a href="https://github.com/Leonxlnx/tastecode/pull/3011">#3011</a> (the search
+          test's setup 630 commits to 31 and 31 connections to 2, the delete test 577 delete
+          transactions to 11; assertions unchanged). The Sable audit (no code) found that Sable has
+          no top tab row and does not drag single chats, and listed 15 things Syntax lacks or has in
+          part; nine of them were not started tonight, one of those (a chat moving to the next
+          account at a limit) on purpose, because of the vendors' terms.
+        </p>
+        <p class="sub">
+          The answers that were no. The shell: no "many times" saving in Electron's settings, the
+          processes or the packaging; memory and start savings were 2 to 10 % each, and the large
+          saving is the size on disk (the draft #3002). Memory at rest on final build 4 with 11
+          chats, before #2987: 455 to 496 MB private in 6 processes (GPU 142 to 168, server 100 to
+          143, interface 85 to 108, main 78 to 84, host 26 to 29, network service 12). The Node
+          compile cache was measured and rejected a third time; starting the server before
+          diagnostics saves 9 ms. The server and the wire are already well tuned: spreading the
+          startup batch of requests was built and rejected by its own measurement (on dev the
+          window's first 13 requests come back in 30 to 70 ms after "listening"; the earlier 160 to
+          800 ms hit only requests sent during background work and were inflated by the test's guard
+          shims); a server bundled into one file started no faster (528 against 514 ms median);
+          memory over a soak is flat. The interface: the first suspected cause of the streaming
+          cost, rows and Markdown drawn again on every batch, was wrong (the React Compiler already
+          stops that; a memo branch measured no gain); the other 21
+          <code>:has()</code> rules cost nothing measurable (one insertion 2.7 ms of style work with
+          all of them on, 3.5 ms with all removed; medians of 5, machine load 4 %).
+        </p>
+        <p class="sub">
+          Not fixed: every visited top tab stays fully mounted (a kept long-chat tab costs 40 to 70
+          MB and about 10,000 elements; switching among 10 tabs adds 120 MB; one switch costs about
+          104 ms of style work on a 7,352-element page, because the switch changes inert, visibility
+          and data-on on two pages; a fix changes what users see unless scroll position and a stream
+          in a hidden tab are handled). A long open list: with 2,002 rows open in one project,
+          moving the pointer costs 76 to 92 ms a frame, a drag 138 to 275 ms a frame, and picking a
+          chat up can freeze 1.1 to 2.5 s; with "Show more" closed, the default, a drag runs at 15.3
+          ms a frame. Every list change makes every window re-read the whole chat list (484 KB at
+          2,000 chats; the fix needs contracts). The Browser pane adds about 85 MB, none of it freed
+          when the panel closes or after 5 minutes, and the host grows from 28 to 62 MB when the
+          Browser opens and stays there (cause not found). Smaller ones from the interface: pictures
+          in replies decoded at full size, the chat list sorted again on every update, timers at
+          rest, Ctrl+K building its whole list on every render, a forced layout on every chat
+          render. In the Browser: a crashed or hung page gives no sign (the fix is the draft #3005);
+          a page's title is shown nowhere; location requests are refused without asking; there is
+          one Browser page per window, not per chat. Not measured at all: a start into a restored
+          chat, a second chat streaming in the background, the app at rest, a long day.
+        </p>
+        <p class="sub">
+          The test pass of the morning (qa12, 04:55 to 06:19) used copies of the release-edition
+          build of dev d82bc5d4e (the first twelve landings) off screen, with stand-in agents,
+          against final build 4 as the baseline: no new bug in the landings. 20 of 20 plain starts
+          on a hidden desktop, median 1.76 s (1.50 to 3.52 s). The sidebar with 2,000 chats: 2,637
+          elements at the start (80 rows drawn) against 42,884 on final build 4; all projects folded
+          837, one project open 927, after its "Show 96 more" 2,943. Streaming into the 1,000-item
+          chat, 3 alternating pairs at 5 to 19 % load: style recalculation 457 to 498 ms against
+          3,404 to 3,527 ms (7.3x less), frames over 100 ms 0, 0 and 2 against 36 to 41, the slowest
+          5 % of frames 30.7 ms against 183 to 245 ms. The 20,000-event chat scrolled to its top:
+          689 of 689 turns, 25 page loads, median 766 against 938 ms (one run each). The dev-server
+          list shows a server after 1.0 s and drops it 2.6 s after it ends. Rename, pin, archive,
+          the Archived group and a pinned chat dropped outside the list worked as on Monday. Not
+          verified: Delete from the row menu, the agent's click tool, its console tool during a
+          flood. Two major bugs, both known and both in Monday's build too: a page flooding its
+          console froze the whole app (the main process reached 8.5 GB in about 20 s and quit did
+          not finish), and a crashed or hung page gives no sign. The recheck on final build 2 (06:34
+          to 06:46): with the console-flood page for 60 s the window answered every 5 s in 3 to 5 ms
+          (on the build before, every check timed out at 20 s), the main process stayed at 125 to
+          166 MB (before: 8,524 MB), a message typed during the flood reached the stand-in agent and
+          a normal quit ended with exit code 0; after the tab loaded another page, a fixed piece of
+          page work took 3 to 4 ms, also after 1, 3 and 5 minutes. Heavy logging that is not a flood
+          was not slowed: 400 lines a second for 30 s, and one burst of 5,000 lines. A 30 s request
+          flood at about 773 a second: the window's round-trip medians 4 to 18 ms, the main
+          process's lag at most 99 ms; 300 pictures in 0.89 s. 10 of 10 starts on the hidden
+          desktop, median 1.36 s. Not checkable in that set-up: whether the agent's console tool
+          reports dropped lines.
+        </p>
+        <p class="sub">
+          Final build 2 of the night is the release edition of dev d2dd694e9, made from 06:31 to
+          06:33 with <code>dist:release</code>: an unpacked app of 1,941 files (394,507,343 bytes;
+          app.asar SHA-256 CF5DD6C6DDA4CD2DD1CA91E12252A567194DA0BEE8E6739E337B81BBE09CE9C8; the
+          interface's 181 files each identical to the first final build's) and an unsigned installer
+          file TasteCode-0.6.0-win-x64.exe (144,069,393 bytes; SHA-256
+          C622EA54F07AB683ECF0725D57441E241DCA581A387989C4CC7756EC2A3AF98B), under
+          installer\final-d2dd694e9 in the coordination folder outside the repository; it is the
+          build for Leon now. It is not installed, was never started where it lies, its installer
+          was never run, and it is not a release. The first final build of the night (dev d82bc5d4e,
+          04:52 to 04:54) and final build 4 are superseded. The preview build is the release edition
+          of the branch preview/1215 at e061be010, made from 04:26 to 04:29: the drafts of the night
+          (without #2994 and #3003) and Monday's two waiting-card drafts merged into one branch that
+          has no pull request and is never merged, with port 4411 baked in; 1,621 files, 352,621,900
+          bytes (42 MB less, because #3002 leaves the reference images out); app.asar SHA-256
+          FC084C552DEB625298F06BCE65266B862FEF7E8A0B0B3C2412CD5C4824FE5F18; its updater file removed
+          and no installer file copied. It is not the final build, and it was built before #3007 to
+          #3011 landed. It runs only through its launcher <code>Try-Preview.cmd</code> (its own port
+          4411, data folder and temp folder; GitHub's hosts unresolvable inside it, so its updater
+          cannot install a release over the installed app); its program started directly would use
+          the installed app's data. The launcher's proof on this build: with an updater file it
+          refuses to start; otherwise only port 4411, nothing left 127.0.0.1, every process used the
+          preview's own data folder, and ~/.tastecode, the updater cache and
+          %LOCALAPPDATA%\TasteCode did not change in 130 s; in %APPDATA%\TasteCode 3 files changed
+          during the preview run and 4 during a control run without it (the running app's own
+          timers). Not proven: a run with a real home folder and real agents. Notifications from the
+          preview show under the installed app's name. On the preview, crashed and hung pages show
+          their sentences and Reload works; dragging and renaming, Browser and Terminal tabs and a
+          restart with 12 mixed tabs work; "Compact now" could not be checked (the stand-in agent
+          declares no compaction).
+        </p>
+        <p class="sub">
+          21 drafts of the night, all open. Top tabs, Leon's decision:
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2978">#2978</a> (the tab model, a
+          refactor), <a href="https://github.com/Leonxlnx/tastecode/pull/2988">#2988</a> (a top tab
+          can be a Browser), <a href="https://github.com/Leonxlnx/tastecode/pull/2989">#2989</a> (a
+          Terminal), <a href="https://github.com/Leonxlnx/tastecode/pull/2994">#2994</a> (reopen a
+          closed tab from the palette; unfinished, unit-tested only),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2997">#2997</a> (Ctrl+Shift+PageUp and
+          PageDown move a tab; Escape puts a dragged tab back). Dragging and renaming, Leon's
+          decision: <a href="https://github.com/Leonxlnx/tastecode/pull/2980">#2980</a> (drag a chat
+          to a new place in its project, Alt+Up/Down, 0.5.1's order carried over),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2991">#2991</a> (drag projects),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3000">#3000</a> (rename a chat by
+          double click, a project by F2). How full the context is, contracts and a real run:
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2981">#2981</a> (contracts: three
+          optional fields), <a href="https://github.com/Leonxlnx/tastecode/pull/2982">#2982</a>
+          (Claude Code reports the context after a compaction),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2984">#2984</a> (Claude Code and Codex
+          declare compaction on request),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2986">#2986</a>
+          (the server keeps each compaction record),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3001">#3001</a> (a ring under the chat
+          box with "Compact now"); two of the wire shapes are inferred and need a real run. What
+          agents are told, a real run each (tokens counted as characters / 4, about ±20 %, with
+          stand-in CLIs): <a href="https://github.com/Leonxlnx/tastecode/pull/2985">#2985</a>
+          (Claude title and commit-message runs without tools; the saving guessed at 12k to 17k
+          tokens per title, not measured),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2998">#2998</a> (title runs get only
+          the app's prompt), <a href="https://github.com/Leonxlnx/tastecode/pull/2992">#2992</a>
+          (the browser and computer tool rules once: about 2,210 to 1,778 tokens per request, 3,590
+          to 2,825 with computer use),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2993">#2993</a> (the Creatify note
+          once a session: about 354 to 233 tokens per later turn),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2995">#2995</a> (three lines for
+          agents). The Browser, Leon's wording:
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3005">#3005</a> ("This page crashed"
+          and "This page isn't responding" with Reload, plain words for failed loads). The package:
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3002">#3002</a> (the design agent's
+          reference images left out: installer 144.1 to 101.7 MB; nothing reads them; Leon's call),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3003">#3003</a> (only the target
+          architecture's node-pty prebuilds, 1.6 MB less on disk; the macOS packaging cannot be
+          checked here, so it waits for whoever builds the Mac release).
+        </p>
+        <p class="sub">
+          Usage and the change of plan: the Ultra1 account's weekly use stood at 54 % at the start
+          and at 71 % at 02:49 (6 points in 30 minutes). At 02:50 the coordinator started no more
+          agents and had the feature agents wrap up; from 03:23 at most two agents ran at a time
+          (the preview branch, the remaining Browser bugs, the test fixes, the test pass). 84 % at
+          06:47. Mistakes and slips: merging dev into #3010's branch, the coordinator's first
+          resolution took the whole <code>embedded-browser.ts</code> from the branch and so dropped
+          #3008's request filter; caught by checking for the filter before anything was pushed, and
+          redone. Two agents changed one line each in the main checkout through a relative path;
+          both were reverted the same minute, and its git status is as at the session's start. A
+          stopped measuring run left a stale lock that blocked the queue for about 40 minutes. The
+          preview agent's claim that a second waiting message stayed waiting was withdrawn by the
+          agent itself: its probe read the card while it was disappearing; the server sent the
+          message 1.8 s after the slow turn ended, and 8 of 8 rounds on a copy of the final build
+          were correct. Hosted CI on dev 8ed4c9829 failed once on Windows with one store test timing
+          out (22.0 s against 20 s; 0.78 and 0.68 s in the two runs before), the second such stall
+          in two days; attempt 2 passed, and #3011 makes both stalling tests do less setup. #3011
+          was opened ready for review instead of as a draft. #2996 and #3010 landed with merge
+          commits, because their branches carried a merge of dev. Nothing was installed, released or
+          published; main and nightly were not touched. Not verified on this dev: a real turn with a
+          real agent, an installed build, macOS beyond the hosted unit tests.
         </p>
         <div class="lanes">
           <div class="lane l-done">
@@ -1883,6 +2118,163 @@
                   <span class="d"
                     >computer use switched on mid-chat needs a new chat (S06-03); Grok's Ask first
                     (it declares no approvals); @ for files</span
+                  >
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-done">
+            <header>Merged in the night to December 15 <span class="count">13</span></header>
+            <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Sidebar: a folded group's rows drawn only while it is open; a pinned chat stays
+                  pinned when dropped outside the list
+                  <span class="d"
+                    >#2987 (2,000 chats: 42,957 to 2,637 DOM elements at the start), #2983</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Streaming: the effort picker marks its row instead of a :has() rule
+                  <span class="d"
+                    >#3006 (one DOM insertion on a long chat's page 92 to 140 ms before, 5 to 6 ms
+                    after)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Server: a chat over the cache budget is kept in memory while its older pages are
+                  read
+                  <span class="d"
+                    >#2999 (21 older pages 3.8x faster in the packaged runtime; the window not
+                    driven)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Browser: the emptied address comes back on Enter; a refused address says why; the
+                  dev-server list without a process listing on every check
+                  <span class="d">#2979, #2996, #3007, #3004</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Browser floods: the request guard asked about page loads only; console messages
+                  bounded; a page flooding its console slowed down
+                  <span class="d"
+                    >#3008 (partial), #3009 (partial), #3010 (landed as a bug fix; Leon can take it
+                    out)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Tests: what every agent session gets is pinned; the two store tests that stalled
+                  CI do less setup
+                  <span class="d">#2990, #3011 (tests only)</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lane l-todo">
+            <header>
+              Open after the night to December 15
+              <span class="count">9</span>
+            </header>
+            <ul>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Top tabs, five drafts
+                  <span class="d"
+                    >#2978 (the tab model), #2988 (Browser tab), #2989 (Terminal tab), #2994 (reopen
+                    a closed tab; unfinished), #2997 (tab keys); Leon's decision</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Dragging and renaming, three drafts
+                  <span class="d"
+                    >#2980 (chats in their project), #2991 (projects), #3000 (rename by double click
+                    and F2); Leon's decision</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >How full the context is, with Compact, five drafts
+                  <span class="d"
+                    >#2981 (contracts), #2982, #2984, #2986, #3001; contracts and a real run</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >What agents are told, five drafts
+                  <span class="d">#2985, #2998, #2992, #2993, #2995; a real run each</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The Browser's crashed and not-responding pages
+                  <span class="d">#3005; Leon's wording</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The package, two drafts
+                  <span class="d"
+                    >#3002 (reference images left out, installer 144.1 to 101.7 MB; Leon's call),
+                    #3003 (node-pty prebuilds; waits for the Mac build)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Open findings, not fixed
+                  <span class="d"
+                    >hidden tabs stay mounted; a long open list is slow to draw and drag; every list
+                    change makes every window re-read the chat list (needs contracts); the Browser
+                    pane's memory is not freed</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >The preview build to try
+                  <span class="d"
+                    >preview/1215 at e061be010, only through Try-Preview.cmd; never merged; built
+                    before #3007 to #3011</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >Leon's decisions
+                  <span class="d"
+                    >the launch day (delayed); Monday's decisions still open; whether #3010 stays
+                    in</span
                   >
                 </span>
               </li>
