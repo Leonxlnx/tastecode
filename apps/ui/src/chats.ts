@@ -5,6 +5,7 @@
  * you've read) and how you like the list shown, kept in localStorage.
  */
 import type { ChatSummary, Place } from '@yolren/contracts'
+import { applyChatOrder, type ChatOrder } from './features/sidebar/order'
 import type { RunningKind } from './icons'
 import { EXAMPLE_PROJECTS, NO_FOLDER, type Project } from './places'
 
@@ -261,7 +262,8 @@ function dayOf(time: number, now: number): (typeof DAYS)[number] {
 /**
  * The list as it's drawn: the pinned chats (in your order, whatever the organizing), then
  * the rest in sections, newest first by the sort, then the archived ones. Projects keep
- * their own order (the project menu's), so they don't swap places as chats move.
+ * their own order (the project menu's), so they don't swap places as chats move. In the
+ * Projects view, a project whose chats you moved keeps your `order` (features/sidebar/order).
  */
 export function organize(
   chats: Chat[],
@@ -270,6 +272,7 @@ export function organize(
   now: number,
   hold: Hold | null,
   projects: Project[],
+  order: ChatOrder = {},
 ): { pinned: Chat[]; sections: Section[]; archived: Chat[] } {
   const pins = pinned.flatMap((id) => chats.find((chat) => chat.id === id) ?? [])
   const all = chats
@@ -292,7 +295,7 @@ export function organize(
       kind: 'project',
       key: `project:${project.id}`,
       project,
-      chats: byProject.get(project.id) ?? [],
+      chats: applyChatOrder(byProject.get(project.id) ?? [], order[project.id]),
     }))
   } else if (view.organize === 'activity') {
     sections = ACTIVITY.map(({ key, label, holds }) => ({
