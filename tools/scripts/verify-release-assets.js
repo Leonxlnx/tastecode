@@ -88,9 +88,11 @@ export async function verifyBundledDesignReferences(
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const child = path.join(relative, entry.name)
       if (entry.isDirectory()) await collect(path.join(directory, entry.name), child)
+      // The pictures stay out of the package: nothing in the shipped app shows them.
+      else if (entry.isFile() && /\.(webp|png|jpe?g)$/i.test(entry.name)) continue
       else if (
         entry.isFile() &&
-        (/\.(webp|png|jpe?g|json|md)$/.test(entry.name) || REFERENCE_CODE_FILES.has(child))
+        (/\.(json|md)$/.test(entry.name) || REFERENCE_CODE_FILES.has(child))
       )
         expected.push(child)
       else throw new Error('Unexpected design reference asset')

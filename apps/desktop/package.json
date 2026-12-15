@@ -57,8 +57,7 @@
       "node_modules/**/*.node",
       "node_modules/node-pty/prebuilds/*/spawn-helper",
       "node_modules/node-pty/build/Release/spawn-helper",
-      "dist/sim-input",
-      "node_modules/@harness/design-agent/references/library/**/*"
+      "dist/sim-input"
     ],
     "files": [
       "dist/{main.js,preload.cjs,host.cjs,native-binding-proof.js}",
@@ -74,6 +73,7 @@
       "!node_modules/@harness/*/dist/**/*.profile.js",
       "!node_modules/@harness/*/dist/**/*.test-support.js",
       "!node_modules/@harness/adapter-codex/dist/generated{,/**/*}",
+      "!node_modules/@harness/design-agent/references/**/*.{webp,png,jpg,jpeg}",
       "!node_modules/@anthropic-ai/claude-agent-sdk-*{,/**/*}",
       "!node_modules/@anthropic-ai/claude-agent-sdk/{bridge.mjs,browser-sdk.js}",
       "!node_modules/zod/src{,/**/*}",

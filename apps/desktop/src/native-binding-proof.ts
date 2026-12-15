@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { closeSync, openSync, readFileSync, readSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -80,13 +80,21 @@ function isInsideArchive(pathname: string, archive: string): boolean {
   return normalized.startsWith(packed) || normalized.startsWith(unpacked)
 }
 
-export function assertPackagedDesignReferences(proofFile: string, designEntry: string): number {
+const REFERENCE_IMAGE = /\.(webp|png|jpe?g)$/i
+
+/**
+ * Nothing in the shipped app shows the design-agent's reference pictures (the server imports
+ * only its attachment check), and they were about 40 MB of a 137 MB installer payload. Its
+ * small text references stay: the package's entry reads one of them when it loads.
+ * Returns how many packaged reference files were checked.
+ */
+export function assertNoPackagedDesignImages(proofFile: string, designEntry: string): number {
   const archive = archiveRoot(proofFile)
-  const referenceRoot = path.resolve(path.dirname(designEntry), '..', 'references', 'directions')
+  const referenceRoot = path.resolve(path.dirname(designEntry), '..', 'references')
   if (!archive || !isInsideArchive(referenceRoot, archive)) {
     throw new Error('Design references must resolve inside the packaged application')
   }
-  let imageCount = 0
+  let fileCount = 0
   let entryCount = 0
   function visit(directory: string): void {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -96,28 +104,14 @@ export function assertPackagedDesignReferences(proofFile: string, designEntry: s
         visit(filename)
         continue
       }
-      if (!entry.isFile() || path.extname(entry.name).toLowerCase() !== '.webp') {
-        throw new Error(`unexpected packaged Design reference: ${filename}`)
+      if (REFERENCE_IMAGE.test(entry.name)) {
+        throw new Error(`a Design reference image was packaged: ${filename}`)
       }
-      const descriptor = openSync(filename, 'r')
-      try {
-        const header = Buffer.alloc(12)
-        if (
-          readSync(descriptor, header, 0, header.length, 0) !== header.length ||
-          header.toString('ascii', 0, 4) !== 'RIFF' ||
-          header.toString('ascii', 8, 12) !== 'WEBP'
-        ) {
-          throw new Error(`invalid packaged Design reference image: ${filename}`)
-        }
-      } finally {
-        closeSync(descriptor)
-      }
-      imageCount++
+      fileCount++
     }
   }
   visit(referenceRoot)
-  if (imageCount === 0) throw new Error('packaged Design references are missing')
-  return imageCount
+  return fileCount
 }
 
 export function assertPackagedNativeModules(
@@ -265,7 +259,7 @@ export async function runNativeBindingProof(
     throw new Error('native proof is a Windows and macOS release gate')
   }
   const modules = options.modules ?? (await loadPackagedNativeModules())
-  assertPackagedDesignReferences(proofFile, modules.designEntry)
+  assertNoPackagedDesignImages(proofFile, modules.designEntry)
   if (process.platform === 'win32') {
     // Exercise the provider launcher inside Electron, where inherited PATH may be spelled Path.
     const result = await runCli('cmd.exe', ['/d', '/c', 'echo TASTECODE_CLI_PATH_OK'])
