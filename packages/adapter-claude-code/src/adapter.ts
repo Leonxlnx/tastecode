@@ -1156,10 +1156,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   /**
    * The conversation was compacted (`/compact`, or Claude Code on its own), so the count of the
    * last request before it no longer says what the context holds. With Claude's own count of
-   * what is left, that is the reading; without one, nothing is reported until the next answer
+   * what is left, that is the reading, and it says what the context held before; without one, nothing is reported until the next answer
    * rather than the old fill again at the end of the turn.
    */
-  #onCompacted(after: number | undefined): void {
+  #onCompacted(before: number | undefined, after: number | undefined): void {
     if (typeof after !== 'number' || !Number.isFinite(after) || after <= 0) {
       this.#contextTokens = 0
       return
@@ -1168,7 +1168,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!this.#contextWindow) return
     this.emit('event', {
       type: 'usage.updated',
-      usage: contextUsage(this.#contextTokens, this.#contextWindow, this.#reportedModel),
+      usage: {
+        ...contextUsage(this.#contextTokens, this.#contextWindow, this.#reportedModel),
+        ...(typeof before === 'number' && Number.isFinite(before) && before > after
+          ? { compactedFrom: Math.floor(before) }
+          : {}),
+      },
     })
   }
 
@@ -2199,7 +2204,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
 
     if (message.type === 'system' && message.subtype === 'compact_boundary') {
-      this.#onCompacted(message.compact_metadata.post_tokens)
+      this.#onCompacted(message.compact_metadata.pre_tokens, message.compact_metadata.post_tokens)
       return
     }
 

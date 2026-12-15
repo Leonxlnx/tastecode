@@ -2621,7 +2621,7 @@ describe('Claude Agent SDK session', () => {
         uuid: crypto.randomUUID(),
         session_id: 'session-1',
       }) as unknown as SDKMessage
-    const readings = (events: DomainEvent[]) =>
+    const readingsOf = (events: DomainEvent[]) =>
       events.flatMap((event) =>
         event.type === 'usage.updated' && event.usage.contextWindow
           ? [event.usage.totalTokens]
@@ -2644,15 +2644,23 @@ describe('Claude Agent SDK session', () => {
       query.emitMessage(result())
       await tick()
       adapter.dispose()
-      return readings(events)
+      return { readings: readingsOf(events), events }
     }
 
     it("reports Claude's own count of what is left, not the fill before", async () => {
-      expect(await compacted({ post_tokens: 12_000 })).toEqual([150_010, 12_000, 12_000])
+      const { readings, events } = await compacted({ post_tokens: 12_000 })
+      expect(readings).toEqual([150_010, 12_000, 12_000])
+      // The reading the compaction gave says what the context held before, once.
+      const from = events.flatMap((event) =>
+        event.type === 'usage.updated' && event.usage.compactedFrom !== undefined
+          ? [[event.usage.compactedFrom, event.usage.totalTokens]]
+          : [],
+      )
+      expect(from).toEqual([[150_010, 12_000]])
     })
 
     it('reports nothing until the next answer when Claude gives no count', async () => {
-      expect(await compacted({})).toEqual([150_010])
+      expect((await compacted({})).readings).toEqual([150_010])
     })
   })
 
