@@ -65,6 +65,7 @@ import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-
 import { handleAgentBrowserIpc } from './agent-browser-access.js'
 import { createBrowserPopupWindows } from './browser-popup-windows.js'
 import { createBrowserProfile } from './browser-profile.js'
+import { forwardBrowserPageState } from './browser-page-state.js'
 import { forwardBrowserShortcuts } from './browser-shortcuts.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
@@ -815,6 +816,7 @@ function createWindow(): void {
   window.webContents.on('did-attach-webview', (_event, guest) => {
     configureImageContextMenu(guest, window)
     forwardBrowserShortcuts(guest, window.webContents)
+    forwardBrowserPageState(guest, window.webContents)
   })
   restoreMainWindowPresence(process.platform, app, window)
   const windowStatePersistence = persistMainWindowState(

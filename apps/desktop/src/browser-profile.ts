@@ -7,10 +7,12 @@ import {
   session,
   shell,
   systemPreferences,
+  webContents,
   type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron'
 import { clearBrowsingData } from './browser-clear.js'
+import { restartBrowserPage } from './browser-page-state.js'
 import { BrowserDownloads } from './browser-downloads.js'
 import { BrowserExtensions, type BrowserExtensionInfo } from './browser-extensions.js'
 import {
@@ -110,6 +112,12 @@ export function createBrowserProfile(options: {
     flush,
     handleIpc(requireOwnRenderer) {
       const own = (event: IpcMainInvokeEvent) => requireOwnRenderer(event.sender)
+
+      ipcMain.handle('harness:restartBrowserPage', (event, guestId: unknown) => {
+        own(event)
+        if (!Number.isSafeInteger(guestId)) return false
+        return restartBrowserPage(webContents.fromId(guestId as number), event.sender)
+      })
 
       ipcMain.handle('harness:browserDownloadAction', (event, id: unknown, action: unknown) => {
         own(event)

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askPanel, usePanelAsks } from '../features/links/open'
 import { AGENT_BLANK, SESSION_PARTITION } from './AgentBrowser'
-import { addressParts, BrowserPane } from './Browser'
+import { addressParts, BrowserPane, loadFailure } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
 vi.mock('../host', () => ({
@@ -31,7 +31,25 @@ vi.mock('./parts', () => ({
       {children}
     </button>
   ),
-  Empty: ({ title }: { title: string }) => <p>{title}</p>,
+  Empty: ({
+    title,
+    detail,
+    action,
+  }: {
+    title: string
+    detail?: string
+    action?: { label: string; onClick: () => void }
+  }) => (
+    <div>
+      <p>{title}</p>
+      {detail && <p>{detail}</p>}
+      {action && (
+        <button data-empty-action onClick={action.onClick}>
+          {action.label}
+        </button>
+      )}
+    </div>
+  ),
 }))
 // The agent's part of the pane, without the engine: a test opens a page as the agent would.
 const agent = vi.hoisted(() => ({
@@ -459,7 +477,7 @@ describe('the address field says whose session the page runs in', () => {
         }),
       )
     })
-    expect(host.textContent).toContain("Can't reach this page")
+    expect(host.textContent).toContain("Can't find this site")
     expect(said()).toEqual(AGENT)
   })
 
@@ -686,6 +704,162 @@ describe('an address the Browser’s own rules refuse', () => {
   })
 })
 
+describe('a page whose process crashed or stopped answering', () => {
+  const states = new Set<(guestId: number, state: 'unresponsive' | 'responsive') => void>()
+  const restartBrowserPage = vi.fn(async () => true)
+  beforeEach(() => {
+    states.clear()
+    restartBrowserPage.mockClear()
+    ;(globalThis as { harness?: unknown }).harness = {
+      onBrowserPageState: (
+        listener: (guestId: number, state: 'unresponsive' | 'responsive') => void,
+      ) => {
+        states.add(listener)
+        return () => states.delete(listener)
+      },
+      restartBrowserPage,
+    }
+  })
+  afterEach(() => {
+    delete (globalThis as { harness?: unknown }).harness
+  })
+
+  const gone = (el: Element, reason: string) =>
+    act(async () => {
+      el.dispatchEvent(
+        Object.assign(new Event('render-process-gone'), { details: { reason, exitCode: 1 } }),
+      )
+    })
+  const tell = (guestId: number, state: 'unresponsive' | 'responsive') =>
+    act(async () => {
+      for (const listener of states) listener(guestId, state)
+    })
+  const navigate = (el: Element, url: string) =>
+    act(async () => {
+      el.dispatchEvent(Object.assign(new Event('did-navigate'), { url, isMainFrame: true }))
+    })
+  const overReload = () => host.querySelector<HTMLButtonElement>('[data-empty-action]')
+
+  it('says the page crashed, and Reload loads it again in a new process', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await gone(page, 'crashed')
+    expect(host.textContent).toContain('This page crashed')
+
+    await act(async () => overReload()!.click())
+    expect(restartBrowserPage).toHaveBeenCalledWith(7)
+    // The restart ends nothing more here; the new document clears the state.
+    await navigate(page, 'http://127.0.0.1:4703/page')
+    expect(host.textContent).not.toContain('This page crashed')
+    expect(overReload()).toBeNull()
+  })
+
+  it('says nothing when the process ended cleanly', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await gone(page, 'clean-exit')
+    expect(host.textContent).not.toContain('This page crashed')
+  })
+
+  it('reloads a crashed page through the toolbar’s Reload too', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await gone(page, 'oom')
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Reload"]')!.click(),
+    )
+    expect(restartBrowserPage).toHaveBeenCalledWith(7)
+    expect(page.reload).not.toHaveBeenCalled()
+  })
+
+  it('opens the next typed address over a crashed page', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await gone(page, 'crashed')
+    await openAddress('http://127.0.0.1:4703/notes')
+    expect(host.textContent).not.toContain('This page crashed')
+    expect(page.loadURL).toHaveBeenCalledWith('http://127.0.0.1:4703/notes')
+  })
+
+  it('says the page isn’t responding, and stops saying it when it answers again', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    await openPage('http://127.0.0.1:4703/busy')
+    await tell(8, 'unresponsive')
+    expect(host.textContent).not.toContain('responding')
+    await tell(7, 'unresponsive')
+    expect(host.textContent).toContain('This page isn’t responding')
+    await tell(7, 'responsive')
+    expect(host.textContent).not.toContain('responding')
+  })
+
+  it('does not call the end of a restarted page a crash', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/busy')
+    await tell(7, 'unresponsive')
+    await act(async () => overReload()!.click())
+    expect(restartBrowserPage).toHaveBeenCalledWith(7)
+    // The shell ends the busy process before it loads the page again.
+    await gone(page, 'killed')
+    expect(host.textContent).not.toContain('This page crashed')
+    expect(host.textContent).not.toContain('responding')
+    // A later crash of the reloaded page is one again.
+    await navigate(page, 'http://127.0.0.1:4703/busy')
+    await gone(page, 'crashed')
+    expect(host.textContent).toContain('This page crashed')
+  })
+
+  it('leaves the start page when the crashed page is closed', async () => {
+    await act(async () => root.render(<BrowserPane active />))
+    const page = await openPage('http://127.0.0.1:4703/page')
+    await gone(page, 'crashed')
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Close page"]')!.click(),
+    )
+    expect(host.textContent).not.toContain('This page crashed')
+    expect(host.textContent).toContain('Open a page')
+  })
+})
+
+describe('what the Browser says over a page that failed to load', () => {
+  it('names a certificate the site has wrong', () => {
+    expect(loadFailure(-202, 'ERR_CERT_AUTHORITY_INVALID', 'https://127.0.0.1:4965/a')).toEqual({
+      title: "This site's certificate isn't trusted",
+      detail: "127.0.0.1:4965/a · the connection isn't private, so the page wasn't opened",
+    })
+    expect(loadFailure(-201, 'ERR_CERT_DATE_INVALID', 'https://x.test/').title).toBe(
+      "This site's certificate isn't trusted",
+    )
+  })
+
+  it('says which addresses the Browser opens when its rules refused one', () => {
+    for (const code of [-20, -10, -300, -301])
+      expect(loadFailure(code, 'ERR_BLOCKED_BY_CLIENT', 'file:///C:/Windows/win.ini')).toEqual({
+        title: "This address can't open here",
+        detail:
+          'file:///C:/Windows/win.ini · the Browser opens https pages, and http pages on this computer',
+      })
+  })
+
+  it('says it plainly when nothing answered, the site is unknown or there is no connection', () => {
+    expect(loadFailure(-102, 'ERR_CONNECTION_REFUSED', 'http://127.0.0.1:4969/x')).toEqual({
+      title: "Can't reach this page",
+      detail: '127.0.0.1:4969/x · nothing answered',
+    })
+    expect(loadFailure(-105, 'ERR_NAME_NOT_RESOLVED', 'https://nope.invalid/').title).toBe(
+      "Can't find this site",
+    )
+    expect(loadFailure(-106, 'ERR_INTERNET_DISCONNECTED', 'https://a.test/').title).toBe(
+      'No internet connection',
+    )
+  })
+
+  it('keeps the engine’s words for any other failure', () => {
+    expect(loadFailure(-118, 'ERR_CONNECTION_TIMED_OUT', 'https://a.test/')).toEqual({
+      title: "Can't reach this page",
+      detail: 'a.test · connection timed out',
+    })
+  })
+})
 describe('Enter in an emptied address field', () => {
   it('puts the page’s address back and loads nothing, as Escape does', async () => {
     await act(async () => root.render(<BrowserPane active />))
