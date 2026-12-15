@@ -60,6 +60,10 @@ const SOURCES: Source[] = (['codex', 'claude-code'] as const).map((provider) => 
     reasoningItems: true,
     approvals: true,
     images: true,
+    // One of the two can be asked to compact, the other never said so.
+    ...(provider === 'claude-code'
+      ? { context: { windows: [200_000], compaction: true, compactionOff: true, compactNow: true } }
+      : {}),
   },
   models: [],
   modelsState: 'ready',
@@ -344,6 +348,21 @@ describe('chat.watch', () => {
 })
 
 describe('chat.open', () => {
+  it('offers Compact only for an agent that declared it can compact on request', async () => {
+    const { service, of } = engine({
+      'thread.history': () => ({
+        events: [],
+        running: false,
+        approval: 'auto',
+        page: { olderCursor: null, snapshotSeq: 0 },
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-3' })
+    await wait()
+    expect(of('chat.history')[0]?.info.can?.compact).toBe(true)
+  })
+
   it('answers with the chat’s history, then its events a few at a time', async () => {
     const { service, of, transport, asked } = engine({
       'thread.history': () => ({
@@ -376,6 +395,7 @@ describe('chat.open', () => {
       stop: true,
       questions: false,
       images: true,
+      compact: false,
     })
 
     transport.emit('thread.event', { threadId: 'th-1', event: started('t2'), seq: 4 })

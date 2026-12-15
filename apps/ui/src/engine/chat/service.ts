@@ -291,6 +291,8 @@ export function createChatService(deps: {
       questions: false,
       // Unknown until the source has said: images are offered only once it says it takes them.
       images: can ? can.imageFiles === true || can.images === true : false,
+      // Only an agent that said a message of `/compact` makes it compact now.
+      compact: !elsewhere && can?.context?.compactNow === true,
     }
   }
 

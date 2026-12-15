@@ -36,6 +36,7 @@ import type {
   UserInputRequest,
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
+import { compactedText } from './context-level'
 import { filesOf, mergeFiles } from './diff'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
@@ -653,8 +654,17 @@ export class ChatMirror {
     // session's running totals (or more than the window holds): those are spend, not context.
     // The classic client reads it the same way (thread-store.ts).
     const window = usage.contextWindow
-    if (window !== undefined && usage.totalTokens <= window && !(usage.cumulative && counted))
+    if (window !== undefined && usage.totalTokens <= window && !(usage.cumulative && counted)) {
       info.context = { used: usage.totalTokens, max: window }
+      // The agent compacted just before this reading: a line where it happened, in its figures.
+      if (usage.compactedFrom !== undefined && usage.compactedFrom > usage.totalTokens)
+        this.put({
+          // Keyed by its figures, so the same report read again stays one line.
+          id: `compacted:${usage.compactedFrom}:${usage.totalTokens}`,
+          kind: 'notice',
+          text: compactedText(usage.compactedFrom, usage.totalTokens),
+        })
+    }
     if (counted) {
       const { tokens } = this.info
       info.tokens = usage.cumulative
