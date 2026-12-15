@@ -246,6 +246,33 @@ describe('embedded browser guest', () => {
     expect(download).toHaveBeenCalledExactlyOnceWith(item, embedder)
   })
 
+  it('asks the main process about page loads only, not about every request of a page', () => {
+    const owner = ownerHarness()
+    configureEmbeddedBrowser(owner.contents)
+    const session = {
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    }
+    owner.listener('did-attach-webview')(
+      {},
+      {
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn(),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session,
+      },
+    )
+    expect(session.webRequest.onBeforeRequest).toHaveBeenCalledOnce()
+    const [filter, listener] = session.webRequest.onBeforeRequest.mock.calls[0]!
+    // A filter first: subresource requests (a page's fetches, pictures, scripts) never reach main.
+    expect(filter).toEqual({ urls: ['<all_urls>'], types: ['mainFrame'] })
+    expect(typeof listener).toBe('function')
+  })
+
   it('lets an extension background page load, and nothing else off the web', () => {
     const owner = ownerHarness()
     configureEmbeddedBrowser(owner.contents)
@@ -266,7 +293,7 @@ describe('embedded browser guest', () => {
         session,
       },
     )
-    const beforeRequest = session.webRequest.onBeforeRequest.mock.calls[0]![0]
+    const beforeRequest = session.webRequest.onBeforeRequest.mock.calls[0]![1]
     const cancelled = (url: string, type: string) => {
       const callback = vi.fn()
       beforeRequest(
@@ -315,7 +342,7 @@ describe('embedded browser guest', () => {
     willNavigate?.(event, 'http://127.0.0.1:4311/preview')
     expect(event.preventDefault).toHaveBeenCalledTimes(2)
 
-    const beforeRequest = guest.session.webRequest.onBeforeRequest.mock.calls[0]![0]
+    const beforeRequest = guest.session.webRequest.onBeforeRequest.mock.calls[0]![1]
     for (const [url, cancel] of [
       ['http://example.invalid/', true],
       ['file:///private/data', true],
@@ -410,7 +437,7 @@ describe('embedded browser guest', () => {
     )
 
     // The same request guard as the user's tabs.
-    const beforeRequest = agentSession.webRequest.onBeforeRequest.mock.calls[0]![0]
+    const beforeRequest = agentSession.webRequest.onBeforeRequest.mock.calls[0]![1]
     for (const [url, cancel] of [
       ['file:///C:/x.html', true],
       ['http://192.168.1.1/', true],
