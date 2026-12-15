@@ -41,6 +41,15 @@ function onDisk() {
   return { file, store: new Store(file) }
 }
 
+type IndexedRow = { seq: number; item: Completed['item'] }
+
+/** Appends items in one transaction and returns each with its sequence number. */
+function appendAll(store: Store, threadId: string, events: Completed[]): IndexedRow[] {
+  return store
+    .appendBatchWithSerializedEvents(events.map((event) => ({ threadId, event })))
+    .map(({ seq }, index) => ({ seq, item: events[index]!.item }))
+}
+
 /** Appends items and indexes their text the way builds before this change did. */
 function appendIndexedAsBefore(
   store: Store,
@@ -48,10 +57,11 @@ function appendIndexedAsBefore(
   threadId: string,
   events: Completed[],
 ): void {
-  const rows = events.map((event) => {
-    store.append(threadId, event)
-    return { seq: store.lastSeq(threadId), item: event.item }
-  })
+  indexAsBefore(file, threadId, appendAll(store, threadId, events))
+}
+
+/** Indexes rows' text the way builds before this change did, through one second connection. */
+function indexAsBefore(file: string, threadId: string, rows: IndexedRow[]): void {
   const raw = new DatabaseSync(file)
   try {
     const insert = raw.prepare(
@@ -124,17 +134,24 @@ describe('search leaves tool calls and errors out', () => {
     const { file, store } = onDisk()
     chat(store, 'long')
     const messages: string[] = []
+    const oldToolRows: IndexedRow[] = []
+    // One transaction per run and one second connection for every old row: a
+    // commit per row took 20 s and more on a slow CI disk.
     for (let run = 0; run < 30; run += 1) {
       const index = run * 20
-      store.append('long', item(`m${index}`, 'message', `otter message ${index}`, index))
       messages.push(`turn-m${index}`)
       // Many repeats rank these old rows ahead of the messages.
       const tools = Array.from({ length: 19 }, (_, offset) => {
         const at = index + offset + 1
         return item(`t${at}`, 'tool_call', JSON.stringify({ otter: 'otter '.repeat(30), at }), at)
       })
-      appendIndexedAsBefore(store, file, 'long', tools)
+      const [, ...toolRows] = appendAll(store, 'long', [
+        item(`m${index}`, 'message', `otter message ${index}`, index),
+        ...tools,
+      ])
+      oldToolRows.push(...toolRows)
     }
+    indexAsBefore(file, 'long', oldToolRows)
 
     const seen: string[] = []
     let cursor: string | undefined
