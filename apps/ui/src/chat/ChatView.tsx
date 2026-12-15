@@ -74,7 +74,17 @@ import { ContinueRow } from './ErrorActions'
 import { ComputerRow } from '../features/computer/ComputerRow'
 import { rowsOf, type Row } from './rows'
 import { useTurnWindow } from './window'
-import { doneJump, keysWelcome, navKey, openIndex, stepFrom, useJumpAsk } from './navigator'
+import {
+  doneJump,
+  keysWelcome,
+  marksOf,
+  navKey,
+  openIndex,
+  stepFrom,
+  useJumpAsk,
+  type Mark,
+} from './navigator'
+import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { phaseOf, useThinkingWord } from './words'
 import { REVEAL } from '../system'
@@ -671,6 +681,16 @@ export function ChatView({
   useLayoutEffect(() => {
     navRef.current = { step, jumpTo }
   })
+  // The rail's marks: worked out again when the number of items or the state changes, not on
+  // each streamed piece of an answer (ChatRail.tsx).
+  const pick = useRef((item: string) => navRef.current.jumpTo(item))
+  const marksKey = `${data.items.length}:${working}`
+  const [kept, setKept] = useState<{ key: string; marks: Mark[] } | null>(null)
+  let marks = kept?.marks ?? []
+  if (kept?.key !== marksKey) {
+    marks = marksOf(data.items, working)
+    setKept({ key: marksKey, marks })
+  }
   // Both out of React's commit (a microtask): a turn far away is drawn at once (flushSync).
   useEffect(() => {
     const p = pending.current
@@ -904,6 +924,15 @@ export function ChatView({
         </div>
         {noteRoom > 0 && <div aria-hidden data-space="note" style={{ height: noteRoom }} />}
       </div>
+      {!rested && (
+        <ChatRail
+          marks={marks}
+          drawn={`${span.from}:${span.to}:${span.tail}:${starts.length}`}
+          scroller={scroller}
+          column={column}
+          onPick={pick}
+        />
+      )}
 
       <div className="yl-thread__dock" ref={dock}>
         <button

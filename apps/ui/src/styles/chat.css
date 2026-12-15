@@ -3885,3 +3885,48 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-queue__row:is(:hover, :focus-within) .yl-queue__acts .yl-act {
   opacity: 1;
 }
+
+/* The rail at the column's right edge: one mark per message you sent, the one at the view's top
+   marked (ChatRail.tsx). Clear of the scroll bar; only the marks take the pointer. */
+.yl-navrail {
+  position: absolute;
+  right: 14px;
+  z-index: 4;
+  width: 12px;
+  pointer-events: none;
+}
+
+.yl-navrail__mark {
+  position: absolute;
+  right: 0;
+  width: 8px;
+  height: 2px;
+  margin-top: -1px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: var(--nd-text-3);
+  opacity: 0.45;
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    opacity 120ms ease-out,
+    width 120ms ease-out;
+}
+
+/* A larger target than the line it draws. */
+.yl-navrail__mark::before {
+  content: '';
+  position: absolute;
+  inset: -3px -4px;
+}
+
+.yl-navrail__mark:hover {
+  opacity: 1;
+}
+
+.yl-navrail__mark[data-on] {
+  width: 12px;
+  background: var(--nd-text);
+  opacity: 0.85;
+}
