@@ -524,6 +524,24 @@ export function ChatView({
     if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })
   }
 
+  // What the rows call back with keeps one identity for the view's life (it reads the chat's
+  // current values when called): new functions each render made every drawn row draw again
+  // on every streamed batch, though ChatRow is memoised to skip the rows that didn't change.
+  const now = useRef({ id, info, onFork })
+  useLayoutEffect(() => {
+    now.current = { id, info, onFork }
+  })
+  const [{ say, fork }] = useState(() => ({
+    say: (text: string) => {
+      const { id, info } = now.current
+      if (info) sendMessage(id, [{ text }], info.setup)
+    },
+    fork: (at: { before: string } | { after: string }) => {
+      const made = forkChat(now.current.id, at)
+      if (made) now.current.onFork(made)
+    },
+  }))
+
   if (!summary) {
     if (!known) return null
     return (
@@ -543,13 +561,6 @@ export function ChatView({
     )
   }
 
-  const say = (text: string) => {
-    if (info) sendMessage(id, [{ text }], info.setup)
-  }
-  const fork = (at: { before: string } | { after: string }) => {
-    const made = forkChat(id, at)
-    if (made) onFork(made)
-  }
   const placeOf = (item: ChatItem) => data.items.indexOf(item)
   const forkable = (turn: Extract<ChatItem, { kind: 'turn' }>) =>
     (turn.state === 'done' && Boolean(turn.point)) ||
