@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { statSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type {
@@ -27,7 +28,7 @@ import type {
   UserInputQuestion,
   UserInputRequest,
 } from '@harness/contracts'
-import { JsonRpcValueSchema, killTree, spawnCli } from '@harness/proc'
+import { JsonRpcValueSchema, killTree, locateCommandSync, spawnCli } from '@harness/proc'
 import { z } from 'zod'
 import { PRODUCT_NAME } from '@harness/contracts'
 import { CLAUDE_ACCOUNT_HOME, withClaudeAccount } from './account-home.js'
@@ -838,6 +839,36 @@ function isClaudeCodeModeSession(error: unknown): boolean {
   )
 }
 
+/**
+ * A Claude CLI that does not know a flag fails at once with a usage error: commander
+ * prints "error: unknown option '--x'". No real CLI may run where this was written,
+ * so any such refusal of a toolless start counts, not one exact text.
+ */
+function isRefusedOption(error: unknown): boolean {
+  return /unknown option|unrecognized option|unknown argument|invalid option|too many arguments/i.test(
+    error instanceof Error ? error.message : String(error),
+  )
+}
+
+/**
+ * Claude CLIs, by file and its size and time (a new version is a new file), that refused a
+ * toolless start. Their writing jobs start with every tool, as before, without paying the
+ * failed start again.
+ */
+const toollessRefusedBy = new Set<string>()
+
+/** The Claude CLI this environment starts, as a file and its size and time. */
+function claudeCliIdentity(environment: NodeJS.ProcessEnv): string | undefined {
+  const file = locateCommandSync('claude', environment)
+  if (!file) return undefined
+  try {
+    const stats = statSync(file)
+    return `${file}\u0000${stats.size}\u0000${stats.mtimeMs}`
+  } catch {
+    return file
+  }
+}
+
 type ClaudeSettings = Exclude<ClaudeQueryOptions['settings'], string | undefined>
 
 function withClaudeCodeMode(settings: ClaudeSettings | undefined): ClaudeSettings {
@@ -959,6 +990,7 @@ type StreamBlock = {
 export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   readonly #createQuery: ClaudeQueryFactory
   readonly #spawn: ClaudeSpawn
+  readonly #cliIdentity: () => string | undefined
   readonly #environment: NodeJS.ProcessEnv
   /** The config folder the CLI runs in, where its sessions are saved. */
   readonly #configDir: string
@@ -1123,9 +1155,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
        * models and plan are that account's. Absent: the default one.
        */
       accountHome?: string | undefined
+      /** Names the Claude CLI that starts, to remember one that refused a toolless start. */
+      cliIdentity?: () => string | undefined
     } = {},
   ) {
     super()
+    this.#cliIdentity = options.cliIdentity ?? (() => claudeCliIdentity(this.#environment))
     this.#createQuery =
       options.createQuery ?? (options.runtime === 'cli' ? createClaudeCliQuery : createClaudeQuery)
     this.#spawn = options.spawn ?? spawnCli
@@ -2080,9 +2115,29 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#resumeOnRestart = resume !== false
     this.#codeModeSession = false
     this.#workspacePath = workspacePath
+    if (options.toolless) {
+      const cli = this.#cliIdentity()
+      if (cli !== undefined && toollessRefusedBy.has(cli))
+        options = { ...options, toolless: undefined }
+    }
     this.#options = options
     this.#reportedModel = options.model
     const starting = this.#startQuery(resume ? sessionId : undefined)
+      .catch(async (error: unknown) => {
+        if (!this.#options.toolless || this.#disposed || !isRefusedOption(error)) throw error
+        // An older CLI that lacks a flag of the toolless start: the job runs as before.
+        const cli = this.#cliIdentity()
+        if (cli !== undefined) toollessRefusedBy.add(cli)
+        this.#log('This Claude CLI refused a start without tools; starting with every tool')
+        // A new generation keeps the failed query's late end from reporting a disconnect.
+        this.#queryGeneration += 1
+        this.#promptQueue?.close()
+        this.#query?.close()
+        this.#promptQueue = undefined
+        this.#query = undefined
+        this.#options = { ...this.#options, toolless: undefined }
+        await this.#startQuery(resume ? sessionId : undefined)
+      })
       .catch(async (error: unknown) => {
         if (resume === false || this.#disposed || !isClaudeCodeModeSession(error)) throw error
         this.#log(
