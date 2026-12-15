@@ -193,6 +193,16 @@ export function EffortPicker(props: EffortProps) {
   const moved = useRef({ value: shown, dir: 1 as 1 | -1 })
   if (moved.current.value !== shown)
     moved.current = { value: shown, dir: shown > moved.current.value ? 1 : -1 }
+  // While the picker covers the trigger, the model row's parts fade (effort.css). The row is
+  // marked itself: a `:has()` rule for this (`.nd-model:has(.nd-effort-trigger[data-covered])`)
+  // made every DOM insertion anywhere on a long chat's page cost ~90 ms of style work, which a
+  // streamed answer pays on every batch.
+  useLayoutEffect(() => {
+    const row = trigger.current?.closest('.nd-model')
+    if (!row || !covered) return
+    row.setAttribute('data-effort-covered', '')
+    return () => row.removeAttribute('data-effort-covered')
+  }, [covered])
 
   return (
     <>
