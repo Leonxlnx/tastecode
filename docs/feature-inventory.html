@@ -1743,7 +1743,7 @@
                 >Queued prompts are editable and reorderable by drag handle before they fire
                 <span
                   class="ui ui-part"
-                  title="Waiting messages stand in a card over the chat box with Send now on each and Send next now, which stop the turn and send that message first (#2788); each row has Edit (back into the chat box with its words and pictures, read back as pictures while the message waits; not for a message with a file attached; a row whose picture path is listed while the chat is read again still gets it) and Remove, also for rows held after a Stop or a restart (G-10); Move up and Move down (#2722) are in the code but drawn nowhere; no drag handle. After a Stop they wait until you send again (#2751)."
+                  title="Waiting messages stand in a card over the chat box with Send now on each and Send next now, which stop the turn and send that message first (#2788); each row has Edit (back into the chat box with its words and pictures, read back as pictures while the message waits; not for a message with a file attached; a row whose picture path is listed while the chat is read again still gets it) and Remove, also for rows held after a Stop or a restart (G-10); Move up and Move down (#2722) are in the code but drawn nowhere; no drag handle. After a Stop they wait until you send again (#2751). The card's note follows what the server says (#2973 adds an optional held to the queue state; #2975): &#8220;Waits until you send again&#8221; only while a Stop holds them (at once on the window's own Stop), &#8220;Sends when the agent finishes&#8221; while the server sends them one per turn."
                   >new UI: partial, gap 8</span
                 >
                 <span class="d"
@@ -3520,7 +3520,7 @@
                 imported later from another provider slot in by date
                 <span
                   class="ui ui-part"
-                  title="Pins reorder. A project's chats reorder by drag or Alt+Up/Down in the Projects view, kept on restart, 0.5.1's order read once (draft). Projects reorder by drag or Alt+Up/Down within pinned / the rest, kept on restart, 0.5.1's project order read once (draft)."
+                  title="Pins reorder. A project's chats reorder by drag or Alt+Up/Down in the Projects view (Escape or a drop outside the list changes nothing), kept on restart, 0.5.1's order read once (#2980). Projects reorder by drag or Alt+Up/Down within pinned / the rest, kept on restart, 0.5.1's project order read once (#2991). The rows make room under the held row instead of drawing a drop line. A chat is renamed by F2 or its menu, not by a double click."
                   >new UI: partial, gap 48</span
                 >
                 <span class="d"
@@ -5249,12 +5249,11 @@
                   answering said so over the page with Reload (Reload ends a page that doesn't
                   answer before loading it again), a failed load named in plain words (certificate,
                   refused address, unknown site, no connection, nothing answered; other failures
-                  keep Chromium's words) (#3005), and new-window navigation (a link's
-                  target=_blank, a middle-click) retained inside the guest when it follows a click
-                  or key press on the page or in one of its frames within 5 s (a pop-up that gets
-                  no window, such as one asked after a press in a frame of another site, loads
-                  there too); without one (a page's timer or script on its own) a page in the
-                  user's session opens nothing,
+                  keep Chromium's words) (#3005), and new-window navigation (a link's target=_blank,
+                  a middle-click) retained inside the guest when it follows a click or key press on
+                  the page or in one of its frames within 5 s (a pop-up that gets no window, such as
+                  one asked after a press in a frame of another site, loads there too); without one
+                  (a page's timer or script on its own) a page in the user's session opens nothing,
                   window.open gets null and the page stays, as before pop-up windows (#2856), while
                   an agent tab, driven by script clicks, keeps loading what it opens in the tab;
                   except a page's pop-up (window.open asking for a window within 1 s of a click or
@@ -5470,13 +5469,16 @@
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
                   >chats, Pull requests and Settings each in a tab; reorder by drag (Escape puts a
-                  held tab back) or Ctrl+Shift+PageUp/PageDown (draft), Ctrl/Cmd+T, W and 1-9; each
-                  tab keeps its own right panel; tabs that don't fit fold into an N more button
-                  (#2780); a tab can also be a Browser or a Terminal (drafts): the + offers New
-                  chat, Browser or Terminal, the Browser pane's Open in a tab moves its page up, a
-                  chat link's menu has Open in Tab; the tab is named by its page and comes back
-                  after a restart on its address (<code>PageTabs.tsx</code>,
-                  <code>pageKinds.tsx</code>, <code>tabs.ts</code>, <code>MoreTabs.tsx</code>)</span
+                  held tab back) or Ctrl+Shift+PageUp/PageDown with the focus in the strip (#2997),
+                  Ctrl/Cmd+T, W and 1-9; each tab keeps its own right panel; tabs that don't fit
+                  fold into an N more button (#2780); a tab can also be a Browser or a Terminal
+                  (#2978 #2988 #2989): the + and Ctrl/Cmd+T open a New chat tab at once, a Browser
+                  or Terminal tab opens from the palette (New Browser tab, New Terminal tab), the
+                  Browser pane's Open in a tab moves its page up, and a link's menu has Open in Tab;
+                  a Browser tab is named by its page, a Terminal tab keeps its shell while another
+                  tab is up, and both come back after a restart in their order, a Browser tab on its
+                  address (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>,
+                  <code>tabs.ts</code>, <code>MoreTabs.tsx</code>)</span
                 ></span
               ></label
             >

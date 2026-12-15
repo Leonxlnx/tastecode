@@ -293,7 +293,8 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-15 dev c2ad3e9bc; the final build is final build 3 of the night, of dev c2ad3e9bc
+          >2026-12-15 dev 2b821fc2b (c2ad3e9bc plus docs); Leon's decisions of December 15 land by
+          integrate/decisions-1215; the final build is final build 3 of the night, of dev c2ad3e9bc
           (in the night to December 15, 14 pull requests merged: speed and memory changes with no
           visible change, Browser fixes and tests; 22 drafts wait for Leon; the morning's test pass
           found no new bug in the landings), on dev since 3317d2ad6 the luneri-ui landing (PR #2712,
@@ -907,6 +908,34 @@
           released or published. Not verified on this dev: a real turn with a real agent, a real
           install and a real update from 0.5.1, macOS beyond the hosted unit tests, notifications,
           packaged Linux builds.
+        </p>
+        <p class="sub">
+          Leon's decisions of December 15 (he answered the night's fourteen questions himself, about
+          21:20): (1) a top tab can also be a Browser or a Terminal: yes; (2) the + beside the tabs
+          shows a menu of chat, Browser and Terminal: no, it stays one click for a new chat; (3)
+          chats and projects reorder by dragging in the sidebar: yes; (4) a double click renames a
+          chat and F2 a project: no; (5) how full the context is, under the chat box, with Compact
+          now: no; (6) the Browser says when a page crashed or hangs, with Reload: yes; (7) a page
+          that freezes the app is slowed down and ended if need be (already in): keep it; (8)
+          shorter instructions for agents so messages cost fewer tokens: yes, after one test with a
+          real agent; (9) 448 unused pictures out of the installer: no; (10) chat tabs in the
+          background give their memory back: yes; (11) every chat gets its own Browser page, as in
+          Sable: yes, after the launch; (12) the chat list loads only what changed: before the
+          launch; (13) what Sable has that is still missing: before the launch; (14) his
+          recommendations for Monday's 15 open points: yes. Landing by
+          <code>integrate/decisions-1215</code>: the tabs
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2978">#2978</a>
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2988">#2988</a>
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2989">#2989</a> with the + kept as one
+          click, the tab keys <a href="https://github.com/Leonxlnx/tastecode/pull/2997">#2997</a>,
+          dragging chats and projects
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2980">#2980</a>
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2991">#2991</a>, the Browser's page
+          states <a href="https://github.com/Leonxlnx/tastecode/pull/3005">#3005</a> and the waiting
+          card's note <a href="https://github.com/Leonxlnx/tastecode/pull/2973">#2973</a>
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2975">#2975</a>. Closed with their
+          branches kept: #3000, #3001, #2981, #2984, #2986, #3002, #2939, #2925. Waiting for a run
+          with a real agent: #2985, #2998, #2992, #2993, #2995 and #2982.
         </p>
         <p class="sub">
           The night to December 15, dev d2dd694e9: Leon delayed the launch (15 December, about
@@ -2253,63 +2282,95 @@
             </ul>
           </div>
 
+          <div class="lane l-done">
+            <header>
+              Landing with Leon's decisions of December 15
+              <span class="count">5</span>
+            </header>
+            <ul>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Top tabs can be a Browser or a Terminal; the + stays one click for a new chat
+                  <span class="d"
+                    >#2978, #2988, #2989; Browser and Terminal tabs open from the palette, the
+                    Browser pane's Open in a tab and a link's Open in Tab</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Tab keys: Ctrl+Shift+PageUp/PageDown move a tab, Escape puts a dragged tab back
+                  <span class="d">#2997</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >Dragging chats in their project and projects, Alt+Up/Down, kept on restart
+                  <span class="d"
+                    >#2980, #2991 (no rename by double click or F2: #3000 closed)</span
+                  >
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The Browser's crashed, not responding and failed-load pages
+                  <span class="d">#3005, its sentences as built</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick">✓</i>
+                <span
+                  >The waiting card's note follows whether a Stop holds the messages
+                  <span class="d">#2973 (contracts, an optional field), #2975</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+
           <div class="lane l-todo">
             <header>
               Open after the night to December 15
-              <span class="count">9</span>
+              <span class="count">7</span>
             </header>
             <ul>
               <li>
                 <i class="tick"></i>
                 <span
-                  >Top tabs, five drafts
+                  >Reopen a closed tab
+                  <span class="d">#2994 (unfinished)</span>
+                </span>
+              </li>
+              <li>
+                <i class="tick"></i>
+                <span
+                  >What agents are told, five drafts, and an adapter fix
                   <span class="d"
-                    >#2978 (the tab model), #2988 (Browser tab), #2989 (Terminal tab), #2994 (reopen
-                    a closed tab; unfinished), #2997 (tab keys); Leon's decision</span
+                    >#2985, #2998, #2992, #2993, #2995, #2982; Leon's yes, after a run with a real
+                    agent</span
                   >
                 </span>
               </li>
               <li>
                 <i class="tick"></i>
                 <span
-                  >Dragging and renaming, three drafts
+                  >Before the launch, as drafts with a preview build
                   <span class="d"
-                    >#2980 (chats in their project), #2991 (projects), #3000 (rename by double click
-                    and F2); Leon's decision</span
+                    >resting chat tabs give their rows back (#3013, its slow case with Chat info
+                    open first); the chat list sends only what changed (contracts); what Sable has
+                    that is missing: an overview of what waits for you, a navigator for long chats,
+                    better Browser tools for agents</span
                   >
                 </span>
               </li>
               <li>
                 <i class="tick"></i>
                 <span
-                  >How full the context is, with Compact, five drafts
-                  <span class="d"
-                    >#2981 (contracts), #2982, #2984, #2986, #3001; contracts and a real run</span
-                  >
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >What agents are told, five drafts
-                  <span class="d">#2985, #2998, #2992, #2993, #2995; a real run each</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >The Browser's crashed and not-responding pages
-                  <span class="d">#3005; Leon's wording</span>
-                </span>
-              </li>
-              <li>
-                <i class="tick"></i>
-                <span
-                  >The package, two drafts
-                  <span class="d"
-                    >#3002 (reference images left out, installer 144.1 to 101.7 MB; Leon's call),
-                    #3003 (node-pty prebuilds; waits for the Mac build)</span
-                  >
+                  >The package
+                  <span class="d">#3003 (node-pty prebuilds; waits for the Mac build)</span>
                 </span>
               </li>
               <li>
@@ -2339,8 +2400,9 @@
                 <span
                   >Leon's decisions
                   <span class="d"
-                    >the launch day (delayed); Monday's decisions still open; whether #3010 and
-                    #3014 stay in</span
+                    >the launch day (delayed), a release, promoting dev to nightly or main (#2972),
+                    installing anything on his machine; after the launch: one Browser page per
+                    chat</span
                   >
                 </span>
               </li>
