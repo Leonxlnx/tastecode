@@ -926,6 +926,8 @@ type CachedReplaySnapshot = {
   entries: ReplayEntry[]
   characters: number
   tail: boolean
+  /** Set on a replay over the character budget: when it was last read. */
+  usedAt?: number
 }
 
 /** Keep hot thread metadata without retaining every thread in a large workspace. */
@@ -946,6 +948,11 @@ const REPLAY_SNAPSHOT_WRITE_DELAY_MS = 250
 // of them fits; past either bound a replay is written at once, as before.
 const UNSAVED_REPLAY_SNAPSHOT_LIMIT = 16
 const UNSAVED_REPLAY_SNAPSHOT_CHARACTER_LIMIT = 2 * REPLAY_SNAPSHOT_CACHE_CHARACTER_LIMIT
+// A replay over the character budget is kept alone, and only while it is being read: each
+// older page of such a chat read its whole saved row again and parsed it (0.1-1 s a page for
+// a 21 M character replay). It goes when another replay is kept or after this long unread.
+const OVERSIZED_REPLAY_SNAPSHOT_CHARACTER_LIMIT = UNSAVED_REPLAY_SNAPSHOT_CHARACTER_LIMIT
+const OVERSIZED_REPLAY_SNAPSHOT_IDLE_MS = 60_000
 // Streams that interleave (reasoning and answer, parallel tools) name a few items at a time.
 // Forgetting one only writes its keys again.
 const HISTORY_DELTA_RUNS_PER_THREAD = 8
@@ -1093,6 +1100,7 @@ export class Store {
    */
   #replaySnapshotCache = new Map<string, CachedReplaySnapshot>()
   #replaySnapshotCacheCharacters = 0
+  #oversizedReplaySnapshotTimer: ReturnType<typeof setTimeout> | undefined
   /** Replays still to be written, oldest first; a read of the saved row writes its own first. */
   #unsavedReplaySnapshots = new Map<string, { seq: number; payload: string }>()
   #unsavedReplaySnapshotCharacters = 0
@@ -1730,6 +1738,8 @@ export class Store {
     this.#searchSnapshots.clear()
     clearTimeout(this.#replaySnapshotWrite)
     this.#replaySnapshotWrite = undefined
+    clearTimeout(this.#oversizedReplaySnapshotTimer)
+    this.#oversizedReplaySnapshotTimer = undefined
     for (const threadId of this.#unsavedReplaySnapshots.keys())
       this.#writeUnsavedReplaySnapshot(threadId)
     try {
@@ -4494,6 +4504,7 @@ export class Store {
   #promoteCachedReplaySnapshot(threadId: string, cached: CachedReplaySnapshot): void {
     this.#replaySnapshotCache.delete(threadId)
     this.#replaySnapshotCache.set(threadId, cached)
+    if (cached.usedAt !== undefined) cached.usedAt = Date.now()
   }
 
   #rememberReplaySnapshot(
@@ -4504,7 +4515,21 @@ export class Store {
     tail: boolean,
   ): void {
     this.#deleteCachedReplaySnapshot(threadId)
-    if (characters > REPLAY_SNAPSHOT_CACHE_CHARACTER_LIMIT) return
+    if (characters > REPLAY_SNAPSHOT_CACHE_CHARACTER_LIMIT) {
+      if (characters > OVERSIZED_REPLAY_SNAPSHOT_CHARACTER_LIMIT) return
+      // Alone: every other replay goes, and the next one kept evicts this one first.
+      for (const other of this.#replaySnapshotCache.keys()) this.#deleteCachedReplaySnapshot(other)
+      this.#replaySnapshotCache.set(threadId, {
+        seq,
+        entries,
+        characters,
+        tail,
+        usedAt: Date.now(),
+      })
+      this.#replaySnapshotCacheCharacters += characters
+      this.#scheduleOversizedReplaySnapshotRelease()
+      return
+    }
     while (
       this.#replaySnapshotCache.size >= REPLAY_SNAPSHOT_CACHE_LIMIT ||
       this.#replaySnapshotCacheCharacters + characters > REPLAY_SNAPSHOT_CACHE_CHARACTER_LIMIT
@@ -4515,6 +4540,23 @@ export class Store {
     }
     this.#replaySnapshotCache.set(threadId, { seq, entries, characters, tail })
     this.#replaySnapshotCacheCharacters += characters
+  }
+
+  /** Drops a replay kept over the character budget once it has gone unread for a while. */
+  #scheduleOversizedReplaySnapshotRelease(): void {
+    if (this.#oversizedReplaySnapshotTimer) return
+    this.#oversizedReplaySnapshotTimer = setTimeout(() => {
+      this.#oversizedReplaySnapshotTimer = undefined
+      let kept = false
+      for (const [threadId, cached] of this.#replaySnapshotCache) {
+        if (cached.usedAt === undefined) continue
+        if (Date.now() - cached.usedAt >= OVERSIZED_REPLAY_SNAPSHOT_IDLE_MS)
+          this.#deleteCachedReplaySnapshot(threadId)
+        else kept = true
+      }
+      if (kept) this.#scheduleOversizedReplaySnapshotRelease()
+    }, OVERSIZED_REPLAY_SNAPSHOT_IDLE_MS)
+    this.#oversizedReplaySnapshotTimer.unref?.()
   }
 
   /** For a replay that no longer holds: neither kept in memory nor written later. */
