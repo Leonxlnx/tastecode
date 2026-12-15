@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   boundConsoleMessages,
+  CONSOLE_END_AFTER_MS,
   CONSOLE_PER_SECOND,
   CONSOLE_SLOW_AT,
   CONSOLE_SLOW_RATE,
   droppedConsoleNote,
+  endFloodingPage,
   slowDownPage,
 } from './browser-console.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
@@ -178,6 +180,135 @@ describe('Browser console bound', () => {
     }
     expect(() => slowDownPage(page)).not.toThrow()
     expect(page.debugger.sendCommand).not.toHaveBeenCalled()
+  })
+
+  it('ends a page that still floods after the slow-down, once', () => {
+    const { page } = fakePage()
+    const c = clock()
+    const slowDown = vi.fn()
+    const endPage = vi.fn()
+    boundConsoleMessages(page, { timers: c.timers, slowDown, endPage })
+    // a loop that never yields: the slow-down cannot take effect, ~50,000 a second keep coming
+    for (let s = 0; s < 5; s++) {
+      log(page, 50_000)
+      c.advance(1000)
+    }
+    expect(slowDown).toHaveBeenCalled()
+    expect(endPage).toHaveBeenCalledOnce()
+    // what the ended renderer had already sent is dropped without another end
+    log(page, 50_000)
+    c.advance(1000)
+    expect(endPage).toHaveBeenCalledOnce()
+  })
+
+  it('waits the named time after the slow-down before it ends a page', () => {
+    const { page } = fakePage()
+    const c = clock()
+    const endPage = vi.fn()
+    boundConsoleMessages(page, { timers: c.timers, slowDown: vi.fn(), endPage })
+    log(page, 50_000)
+    for (let ms = 250; ms < CONSOLE_END_AFTER_MS; ms += 250) {
+      c.advance(250)
+      log(page, 12_000)
+    }
+    expect(endPage).not.toHaveBeenCalled()
+    c.advance(1000)
+    log(page, CONSOLE_PER_SECOND + CONSOLE_SLOW_AT)
+    expect(endPage).toHaveBeenCalledOnce()
+  })
+
+  it('never ends a page that only logs a lot or that the slow-down calms', () => {
+    const c = clock()
+    const run = (script: (page: ReturnType<typeof fakePage>['page']) => void) => {
+      const { page } = fakePage()
+      const endPage = vi.fn()
+      boundConsoleMessages(page, { timers: c.timers, slowDown: vi.fn(), endPage })
+      script(page)
+      return endPage
+    }
+    // 400 lines a second for 30 s
+    const steady = run((page) => {
+      for (let s = 0; s < 30; s++) {
+        log(page, 400)
+        c.advance(1000)
+      }
+    })
+    // one burst of 5,000
+    const burst = run((page) => {
+      log(page, 5000)
+      c.advance(5000)
+    })
+    // the timer flood: ~25,000 before the slow-down takes effect, then at most ~2,600 a second
+    const timer = run((page) => {
+      log(page, 25_000)
+      c.advance(1000)
+      for (let s = 0; s < 30; s++) {
+        log(page, 2600)
+        c.advance(1000)
+      }
+    })
+    expect(steady).not.toHaveBeenCalled()
+    expect(burst).not.toHaveBeenCalled()
+    expect(timer).not.toHaveBeenCalled()
+  })
+
+  it('gives a new document, also a reload of an ended page, a clean slate', () => {
+    const { page } = fakePage()
+    const c = clock()
+    const endPage = vi.fn()
+    boundConsoleMessages(page, { timers: c.timers, slowDown: vi.fn(), endPage })
+    for (let s = 0; s < 4; s++) {
+      log(page, 50_000)
+      c.advance(1000)
+    }
+    expect(endPage).toHaveBeenCalledOnce()
+    page.emit('did-navigate')
+    // the reloaded page floods again: it is slowed first and ended only after the named time
+    log(page, 50_000)
+    c.advance(1000)
+    expect(endPage).toHaveBeenCalledOnce()
+    for (let s = 0; s < 3; s++) {
+      log(page, 50_000)
+      c.advance(1000)
+    }
+    expect(endPage).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops everything once the page is gone and never ends it', () => {
+    const { page, heard, destroy } = fakePage()
+    const c = clock()
+    const endPage = vi.fn()
+    boundConsoleMessages(page, { timers: c.timers, slowDown: vi.fn(), endPage })
+    log(page, 50_000)
+    destroy()
+    for (let s = 0; s < 4; s++) {
+      c.advance(1000)
+      log(page, 50_000)
+    }
+    expect(endPage).not.toHaveBeenCalled()
+    expect(heard).toHaveLength(CONSOLE_PER_SECOND)
+  })
+
+  it('ends the renderer of a live page once and leaves a gone or crashed page alone', () => {
+    const page = (state: { destroyed?: boolean; crashed?: boolean }) => ({
+      isDestroyed: () => state.destroyed ?? false,
+      isCrashed: () => state.crashed ?? false,
+      forcefullyCrashRenderer: vi.fn(() => {
+        state.crashed = true
+      }),
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const live = page({})
+    endFloodingPage(live)
+    endFloodingPage(live)
+    expect(live.forcefullyCrashRenderer).toHaveBeenCalledOnce()
+    const gone = page({ destroyed: true })
+    endFloodingPage(gone)
+    expect(gone.forcefullyCrashRenderer).not.toHaveBeenCalled()
+    const crashed = page({ crashed: true })
+    endFloodingPage(crashed)
+    expect(crashed.forcefullyCrashRenderer).not.toHaveBeenCalled()
+    warn.mockRestore()
   })
 
   it('is put on every tab that attaches', () => {

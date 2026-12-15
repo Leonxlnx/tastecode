@@ -19,6 +19,15 @@ export const CONSOLE_SLOW_AT = 10_000
 /** How much slower such a page runs: its CPU time as the DevTools protocol's throttling counts it. */
 export const CONSOLE_SLOW_RATE = 20
 
+/**
+ * The slow-down is a DevTools command the page itself must process. A page in a loop that never
+ * yields processes nothing and keeps flooding at full speed; main's backlog grew by about 260 MB a
+ * second to 15 GB within a minute (w11-flood3). A page that still drops CONSOLE_SLOW_AT messages in
+ * one second that starts this long after the slow-down was asked is ended (see endFloodingPage).
+ * A slowed timer flood dropped at most about 2,600 a second from its second second on.
+ */
+export const CONSOLE_END_AFTER_MS = 2000
+
 /** The warning that stands in for the messages dropped in one second. */
 export function droppedConsoleNote(dropped: number): string {
   return `${dropped} console ${dropped === 1 ? 'message was' : 'messages were'} dropped: the page logged more than ${CONSOLE_PER_SECOND} a second.`
@@ -63,7 +72,11 @@ function noteArgs([event, , , ...rest]: ConsoleArgs, dropped: number): ConsoleAr
  */
 export function boundConsoleMessages(
   page: Emitting,
-  { timers = realTimers, slowDown }: { timers?: Timers; slowDown?: () => void } = {},
+  {
+    timers = realTimers,
+    slowDown,
+    endPage,
+  }: { timers?: Timers; slowDown?: () => void; endPage?: () => void } = {},
 ): void {
   if (typeof page.emit !== 'function' || typeof page.once !== 'function') return
   const emit = page.emit.bind(page)
@@ -73,6 +86,12 @@ export function boundConsoleMessages(
   let last: ConsoleArgs | null = null
   let cancel: (() => void) | null = null
   let slowed = false
+  // When the slow-down was first asked for the document on screen, and how many messages were
+  // dropped in the current second: the escalation reads both.
+  let slowAskedAt: number | null = null
+  let droppedNow = 0
+  // Once a page is ended (or gone), what its renderer had already sent is dropped at once.
+  let ended = false
   const report = () => {
     cancel = null
     slowed = false
@@ -83,20 +102,40 @@ export function boundConsoleMessages(
     if (count > 0 && args) emit('console-message', ...noteArgs(args, count))
   }
   page.emit = (name: string | symbol, ...args: unknown[]): boolean => {
-    if (name !== 'console-message') return emit(name, ...args)
+    if (name !== 'console-message') {
+      // A new document (also a reload of an ended page) starts with a clean slate.
+      if (name === 'did-navigate') {
+        slowAskedAt = null
+        ended = false
+      }
+      return emit(name, ...args)
+    }
+    if (ended) return false
     const now = timers.now()
     if (now - since >= 1000) {
       since = now
       passed = 0
+      droppedNow = 0
     }
     if (passed < CONSOLE_PER_SECOND) {
       passed += 1
       return emit(name, ...args)
     }
     dropped += 1
+    droppedNow += 1
     if (!slowed && dropped >= CONSOLE_SLOW_AT) {
       slowed = true
+      slowAskedAt ??= now
       slowDown?.()
+    }
+    if (
+      endPage &&
+      slowAskedAt !== null &&
+      droppedNow >= CONSOLE_SLOW_AT &&
+      since - slowAskedAt >= CONSOLE_END_AFTER_MS
+    ) {
+      ended = true
+      endPage()
     }
     last = args as ConsoleArgs
     // The count is told once this second is over, also when the page then stays quiet.
@@ -104,10 +143,30 @@ export function boundConsoleMessages(
     return false
   }
   page.once('destroyed', () => {
+    ended = true
     cancel?.()
     cancel = null
     last = null
   })
+}
+
+type Endable = {
+  isDestroyed(): boolean
+  isCrashed(): boolean
+  forcefullyCrashRenderer(): void
+}
+
+/**
+ * Ends the renderer of a page that kept flooding its console after it was slowed down: the page
+ * stops and the app stays alive. The tab is left as a crashed page is left; reloading it or loading
+ * another address starts a new renderer. A page that is already gone or crashed is left alone.
+ */
+export function endFloodingPage(page: Endable): void {
+  if (page.isDestroyed() || page.isCrashed()) return
+  console.warn(
+    `[browser] ended a page that still flooded its console ${CONSOLE_END_AFTER_MS / 1000} s after it was slowed down`,
+  )
+  page.forcefullyCrashRenderer()
 }
 
 type Slowable = {
