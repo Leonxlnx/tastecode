@@ -15,6 +15,7 @@ import { NewLook } from '../features/upgrade/NewLook'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { Welcome } from '../Welcome'
 import { afterSettings, mayMoveFocus, shownChatBox } from './focusReturn'
+import { recentFirst, rests } from './rest'
 import { ChatView } from '../chat/ChatView'
 import {
   folderOf,
@@ -184,6 +185,10 @@ export function NewDesign() {
   const [visited, setVisited] = useState(() => [pages.on])
   if (!visited.includes(pages.on))
     setVisited([...visited.filter((id) => pages.tabs.some((tab) => tab.id === id)), pages.on])
+  // The tabs in the order they were last in front: a chat in a tab further back than the one
+  // just left gives its column back while it waits (ChatView's `resting`).
+  const [recent, setRecent] = useState(() => [pages.on])
+  if (recent[0] !== pages.on) setRecent(recentFirst(recent, pages.on, pages.tabs))
   const [before, setBefore] = useState<string | null>(null)
   // What had the focus when Settings opened: it gets it back when Settings closes.
   const settingsOpener = useRef<Element | null>(null)
@@ -1014,6 +1019,7 @@ export function NewDesign() {
               className="nd-body yl-page"
               data-page={kind?.dataPage}
               data-on={on || undefined}
+              data-panel-open={(tab.panel?.open && !tab.panel.wide) || undefined}
               inert={!on}
             >
               {tab.page === 'new-chat' && <HomeBackdrop />}
@@ -1024,6 +1030,7 @@ export function NewDesign() {
                 <ChatView
                   key={id}
                   id={id}
+                  resting={rests(recent, tab.id)}
                   onInfo={() => openTool('info')}
                   onChanges={() => openTool('changes')}
                   onNew={() => {

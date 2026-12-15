@@ -50,6 +50,8 @@ export type Span = {
   /** Heights of the spaces before `from` and between `to` and `tail`; null: no space. */
   above: number | null
   between: number | null
+  /** Before the rows rest: only the turns on the screen stay drawn (ChatView). */
+  narrow?: () => void
 }
 
 type Win = {
@@ -66,6 +68,8 @@ type Win = {
   all: boolean
   /** The column's gap, as last measured. */
   gap: number
+  /** A chat of FIRST_TURNS or fewer drawn in part: narrowed before it rested, until all of it is drawn again. */
+  part: boolean
 }
 
 const BLANK: Win = {
@@ -79,6 +83,7 @@ const BLANK: Win = {
   between: null,
   all: false,
   gap: 0,
+  part: false,
 }
 
 const px = (value: string) => parseFloat(value) || 0
@@ -109,14 +114,22 @@ function topOf(el: Element, base: number) {
 /**
  * A turn drawn again is already there: what comes in with an animation when it's new (a
  * message rising, a reply fading in, chat.css) is put at its end before it's painted.
+ * All of them are found before any is finished: reading a CSS animation's timing brings the
+ * page's style and layout up to date, so reading it after another one finished laid the page
+ * out once per animation (55 times for five turns drawn back).
  */
-function settled(wrap: Element) {
-  if (typeof CSSAnimation === 'undefined' || !wrap.getAnimations) return
-  for (const animation of wrap.getAnimations({ subtree: true })) {
-    if (!(animation instanceof CSSAnimation)) continue
-    if (animation.effect?.getTiming().iterations === Infinity) continue
-    animation.finish()
+export function settled(wraps: Iterable<Element>) {
+  if (typeof CSSAnimation === 'undefined') return
+  const ending: Animation[] = []
+  for (const wrap of wraps) {
+    if (!wrap.getAnimations) continue
+    for (const animation of wrap.getAnimations({ subtree: true })) {
+      if (!(animation instanceof CSSAnimation)) continue
+      if (animation.effect?.getTiming().iterations === Infinity) continue
+      ending.push(animation)
+    }
   }
+  for (const animation of ending) animation.finish()
 }
 
 /**
@@ -201,6 +214,7 @@ export function useTurnWindow({
   finding,
   scroller,
   column,
+  resting,
 }: {
   /** The chat's turns. */
   count: number
@@ -209,6 +223,8 @@ export function useTurnWindow({
   finding: boolean
   scroller: RefObject<HTMLElement | null>
   column: RefObject<HTMLElement | null>
+  /** The chat's tab is out of sight and its rows rest (ChatView): nothing is measured. */
+  resting?: boolean
 }): Span {
   // Each turn's height as last drawn, by key (kept for this view of the chat only).
   const [sizes] = useState(() => new Map<string, number>())
@@ -252,12 +268,14 @@ export function useTurnWindow({
     }
   }
 
-  const live = useRef({ count, keyOf, finding, win, span })
+  const live = useRef({ count, keyOf, finding, win, span, resting })
   useLayoutEffect(() => {
-    live.current = { count, keyOf, finding, win, span }
+    live.current = { count, keyOf, finding, win, span, resting }
   })
 
-  const update = useRef(() => {})
+  // tight: before the rows rest (ChatView), only the turns on the screen stay drawn, so they
+  // are all that is drawn again when the tab comes back.
+  const update = useRef((tight = false) => void tight)
   // The turn kept in place after turns came back, where it is on the screen, and until when.
   // (`top`: the scroll place it was seen at; scrolled since, it's not put back.)
   const settle = useRef<{ key: string; offset: number; top: number; until: number } | null>(null)
@@ -265,12 +283,19 @@ export function useTurnWindow({
   // Until when turns just drawn stay, and the timer that looks again then.
   const quiet = useRef({ until: 0, timer: 0, fonts: false })
   useLayoutEffect(() => {
-    update.current = () => {
-      const { count: n, keyOf: key, finding: busy, win: was, span: now } = live.current
+    update.current = (tight = false) => {
+      const {
+        count: n,
+        keyOf: key,
+        finding: busy,
+        win: was,
+        span: now,
+        resting: out,
+      } = live.current
       const box = scroller.current
       const col = column.current
-      if (!box || !col || n === 0 || busy) return
-      if (n <= FIRST_TURNS) {
+      if (!box || !col || n === 0 || busy || out) return
+      if (n <= FIRST_TURNS && !tight && !was.part) {
         if (was.all) flushSync(() => setWin({ ...was, all: false }))
         return
       }
@@ -287,7 +312,7 @@ export function useTurnWindow({
         watch.current.observer.observe(col)
         watch.current.col = col
       }
-      if (!was.all && calm(col, box, now, n, key)) return
+      if (!was.all && !tight && calm(col, box, now, n, key)) return
       const m = measure(col, box, sizes)
       const top = box.scrollTop
       const height = box.clientHeight
@@ -316,10 +341,10 @@ export function useTurnWindow({
         for (let i = n - 1; i > first; i--) if (pos[i]! < edge) return i
         return first
       }
-      const over = Math.max(600, height * 1.5)
+      const over = tight ? Math.max(200, height * 0.5) : Math.max(600, height * 1.5)
       const needFrom = after(top - over / 2)
       const needTo = Math.max(needFrom, before(top + height + over / 2))
-      const grow = needFrom === first && first > 0
+      const grow = !tight && needFrom === first && first > 0
       const drawn = (i: number) => was.all || (i >= now.from && i < now.to) || i >= now.tail
       let covered = !grow && !was.all
       for (let i = needFrom; covered && i <= needTo; i++) covered = drawn(i)
@@ -331,10 +356,10 @@ export function useTurnWindow({
       let fine = covered
       for (let i = now.from; fine && i < Math.min(now.to, n); i++) fine = !away(i)
       for (let i = Math.max(now.to, now.tail); fine && i < n; i++) fine = !away(i)
-      if (fine) return
+      if (fine && !tight) return
       const wait = quiet.current.until - performance.now()
       const fonts = typeof document.fonts !== 'undefined' && document.fonts.status === 'loading'
-      if (covered && (wait > 0 || fonts)) {
+      if (!tight && covered && (wait > 0 || fonts)) {
         if (!quiet.current.timer)
           quiet.current.timer = window.setTimeout(
             () => {
@@ -401,10 +426,14 @@ export function useTurnWindow({
           between: between > 0 ? between - m.gap : null,
           all: false,
           gap: m.gap,
+          part: n <= FIRST_TURNS && (from > 0 || to !== null),
         }),
       )
-      for (const wrap of col.querySelectorAll<HTMLElement>(':scope > [data-turn]'))
-        if (!wasDrawn.has(wrap.dataset.turn!)) settled(wrap)
+      settled(
+        [...col.querySelectorAll<HTMLElement>(':scope > [data-turn]')].filter(
+          (wrap) => !wasDrawn.has(wrap.dataset.turn!),
+        ),
+      )
       if (!anchor) return
       const moved = turnTop(col, anchor.key, box.getBoundingClientRect().top - box.scrollTop)
       if (moved === null) return
@@ -462,10 +491,68 @@ export function useTurnWindow({
     quiet.current.until = performance.now() + QUIET_MS
     const frame = requestAnimationFrame(() => update.current())
     return () => cancelAnimationFrame(frame)
-  }, [count, finding, win.all])
+  }, [count, finding, win.all, resting])
   useEffect(() => () => clearTimeout(quiet.current.timer), [])
 
-  return win.all || finding ? { from: 0, to: count, tail: count, above: null, between: null } : span
+  // The rows back from resting, before they're painted: what comes in with an animation is
+  // at its end (they were there all along), and the turn at the top of the screen is kept
+  // where it was while what came back settles (a picture decodes again).
+  const rested = useRef(resting)
+  // How wide the column was when it was narrowed to the screen, and whether turns drawn again
+  // are still to be put at their end.
+  const narrowedAt = useRef<number | null>(null)
+  const finishing = useRef(false)
+  useLayoutEffect(() => {
+    const woke = rested.current && !resting
+    rested.current = resting
+    const box = scroller.current
+    const col = column.current
+    if (!woke || !box || !col) return
+    const width = narrowedAt.current
+    narrowedAt.current = null
+    if (width !== null && col.clientWidth !== width && live.current.win.part) {
+      // The column isn't as wide as when its turns were measured (the panel opened or
+      // closed meanwhile): their sizes are no longer theirs, so all of it is drawn again.
+      finishing.current = true
+      setWin((was) => ({ ...BLANK, gap: was.gap }))
+      return
+    }
+    const base = box.getBoundingClientRect().top - box.scrollTop
+    let anchor: { key: string; top: number } | null = null
+    const wraps = col.querySelectorAll<HTMLElement>(':scope > [data-turn]')
+    settled(wraps)
+    for (const wrap of wraps) {
+      const first: Element | null = anchor ? null : firstBox(wrap)
+      if (first && first.getBoundingClientRect().bottom - base > box.scrollTop)
+        anchor = { key: wrap.dataset.turn!, top: topOf(first, base) }
+    }
+    if (!anchor) return
+    if (watch.current && watch.current.col !== col) {
+      watch.current.observer.observe(col)
+      watch.current.col = col
+    }
+    settle.current = {
+      key: anchor.key,
+      offset: anchor.top - box.scrollTop,
+      top: box.scrollTop,
+      until: performance.now() + SETTLE_MS,
+    }
+  }, [resting, scroller, column])
+  // Drawn whole again after waking: what came in is at its end before it's painted.
+  useLayoutEffect(() => {
+    if (!finishing.current) return
+    finishing.current = false
+    const col = column.current
+    if (col) settled(col.querySelectorAll(':scope > [data-turn]'))
+  })
+
+  const narrow = () => {
+    update.current(true)
+    narrowedAt.current = column.current?.clientWidth ?? null
+  }
+  return win.all || finding
+    ? { from: 0, to: count, tail: count, above: null, between: null, narrow }
+    : { ...span, narrow }
 }
 
 /**
