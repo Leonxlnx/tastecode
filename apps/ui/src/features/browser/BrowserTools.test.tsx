@@ -8,6 +8,7 @@ import {
   FindBar,
   nextZoom,
   useBrowserKeys,
+  useBrowserPageState,
   ZoomLevel,
   type PageView,
 } from './BrowserTools'
@@ -38,6 +39,7 @@ vi.mock('../../panel/parts', () => ({
 /** The desktop shell's Browser calls, recorded; the test plays what the shell says. */
 const shell = vi.hoisted(() => ({
   keys: new Set<(guest: number, key: string) => void>(),
+  states: new Set<(guest: number, state: string) => void>(),
   downloads: new Set<(download: unknown) => void>(),
   actions: [] as [string, string][],
 }))
@@ -45,6 +47,10 @@ const shell = vi.hoisted(() => ({
   onBrowserShortcut: (listener: (guest: number, key: string) => void) => {
     shell.keys.add(listener)
     return () => shell.keys.delete(listener)
+  },
+  onBrowserPageState: (listener: (guest: number, state: string) => void) => {
+    shell.states.add(listener)
+    return () => shell.states.delete(listener)
   },
   onBrowserDownload: (listener: (download: unknown) => void) => {
     shell.downloads.add(listener)
@@ -135,6 +141,31 @@ describe('keys pressed inside the page', () => {
     expect(shell.keys.size).toBe(1)
     act(() => root.render(null))
     expect(shell.keys.size).toBe(0)
+  })
+})
+
+describe('a page that stops answering', () => {
+  function States({ guest, onState }: { guest: number; onState: (state: string) => void }) {
+    useBrowserPageState(guest, onState)
+    return null
+  }
+
+  it('shares one listener on the shell, however many Browsers are open', () => {
+    const got: [number, string][] = []
+    act(() =>
+      root.render(
+        <>
+          {Array.from({ length: 12 }, (_, i) => (
+            <States key={i} guest={100 + i} onState={(state) => got.push([100 + i, state])} />
+          ))}
+        </>,
+      ),
+    )
+    expect(shell.states.size).toBe(1)
+    for (const listener of shell.states) listener(105, 'unresponsive')
+    expect(got).toEqual([[105, 'unresponsive']])
+    act(() => root.render(null))
+    expect(shell.states.size).toBe(0)
   })
 })
 
