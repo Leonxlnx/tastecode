@@ -576,6 +576,12 @@ export type ClaudeStartOptions = {
   context?: ProviderContextSettings | undefined
   /** Local plugin folders the session loads, as `--plugin-dir` does; never written to the config folder. */
   plugins?: readonly string[] | undefined
+  /**
+   * A writing job that must not use tools: the session starts without Claude Code's
+   * built-in tools and without MCP servers other than `mcpServers`, so their
+   * definitions are not in every request.
+   */
+  toolless?: boolean | undefined
 }
 
 /**
@@ -1716,6 +1722,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
                     : {}),
                 },
                 settingSources: ['user', 'project', 'local'],
+                ...(options.toolless ? { tools: [], strictMcpConfig: true } : {}),
                 ...(options.plugins?.length
                   ? {
                       plugins: options.plugins.map((plugin) => ({
