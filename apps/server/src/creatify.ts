@@ -57,6 +57,22 @@ export function creatifyNote(skills: readonly CreatifySkill[]): string {
 }
 
 /**
+ * What later prompts of the same agent session carry instead of the whole note: the
+ * skills by name and file, without the summaries and the explanation the first note
+ * gave. It holds what the agent needs on its own, so it still works after the agent
+ * compacted the first note away. It opens and closes like the note, so
+ * withoutCreatifyNote takes it off imported prompts as well. '' without a skill.
+ */
+export function creatifyReminder(skills: readonly CreatifySkill[]): string {
+  if (skills.length === 0) return ''
+  return [
+    `${CREATIFY_NOTE_OPEN}${CREATIFY_NOTE_FIRST.trimEnd()}`,
+    `Choose the ${PRODUCT_NAME} skills that fit and use them (your skill tool, or read the SKILL.md in full): ${skills.map((skill) => `${skill.name} (${skill.file})`).join(', ')}.`,
+    `${CREATIFY_NOTE_LAST.trimStart()}${CREATIFY_NOTE_CLOSE}`,
+  ].join('\n')
+}
+
+/**
  * The user's words of a prompt that carried the note; any other text as it is. Only the
  * note as creatifyNote writes it comes off: a user may quote the tags in their own words.
  */

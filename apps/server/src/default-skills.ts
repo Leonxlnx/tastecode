@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ProviderCommand, Skill } from '@harness/contracts'
 import { PRODUCT_NAME } from '@harness/contracts'
-import { creatifyNote, type CreatifySkill } from './creatify.js'
+import { creatifyNote, creatifyReminder, type CreatifySkill } from './creatify.js'
 import { parseSkillFrontmatter, skillName } from './skill-inventory.js'
 
 /** Ids of the skills that ship with TasteCode; no provider owns them, so none can switch them. */
@@ -25,6 +25,11 @@ export type DefaultSkills = {
   catalog: string
   /** What follows a prompt sent with Creatify on, or '' when no skill is installed. */
   creatify: string
+  /**
+   * What later Creatify prompts of the same agent session carry instead: the skills by name and
+   * file without the explanation, so it still works after the agent compacted the first note away.
+   */
+  creatifyAgain: string
 }
 
 type BundledEntry = { folder?: unknown; summary?: unknown }
@@ -63,7 +68,7 @@ export function loadDefaultSkills(root = defaultSkillsRoot()): DefaultSkills {
     const name = manifest.plugin?.name
     plugin = typeof name === 'string' && BUNDLE_NAME.test(name) ? name : undefined
   } catch {
-    return { root, skills: [], commands: [], catalog: '', creatify: '' }
+    return { root, skills: [], commands: [], catalog: '', creatify: '', creatifyAgain: '' }
   }
   const skills: Skill[] = []
   const commands: ProviderCommand[] = []
@@ -102,6 +107,7 @@ export function loadDefaultSkills(root = defaultSkillsRoot()): DefaultSkills {
     commands,
     catalog: lines.length ? catalogText(path.join(root, 'skills'), lines) : '',
     creatify: creatifyNote(creative),
+    creatifyAgain: creatifyReminder(creative),
   }
 }
 
