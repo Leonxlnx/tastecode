@@ -74,6 +74,7 @@ import { PRODUCT_NAME } from './product'
 import { ArchiveIcon, UnarchiveIcon } from './features/sidebar/icons'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import { loadChatOrder, moveId, saveChatOrder } from './features/sidebar/order'
+import { clearShifts, heldAmong, showShifts, slotAt, type Held } from './features/sidebar/slots'
 import {
   archiveChat,
   pinChat,
@@ -132,17 +133,6 @@ type Drag = {
   /** The pointer is over the list (a pinned chat let go there is unpinned; outside it,
       nothing changes). */
   inside?: boolean
-}
-
-/** A project's rows a held chat moves among, measured when it's picked up. */
-type Slots = {
-  rows: HTMLElement[]
-  ids: string[]
-  /** Each row's top and bottom from the held row's top (that row never moves). */
-  tops: number[]
-  bottoms: number[]
-  source: number
-  step: number
 }
 
 const shownRow = (row: HTMLElement) =>
@@ -635,27 +625,16 @@ export function ChatList({
     const from = pinned.includes(chat.id) ? pinned.indexOf(chat.id) : null
     // In the Projects view a chat also moves among its project's chats (those shown).
     const ids = projectChatsOf(chat)
-    let slots: Slots | null = null
+    let slots: Held | null = null
     let current: Drag | null = null
     let pointer = { x: startX, y: startY }
     let frame = 0
 
-    const measure = (): Slots | null => {
+    const measure = (): Held | null => {
       const group = ids && row.closest<HTMLElement>('.yl-chats__group--project')
       if (!ids || !group) return null
       const rows = [...group.querySelectorAll<HTMLElement>('.yl-crow')].filter(shownRow)
-      const source = rows.indexOf(row)
-      if (source < 0 || rows.length < 2) return null
-      const top = row.getBoundingClientRect().top
-      const boxes = rows.map((one) => one.getBoundingClientRect())
-      return {
-        rows,
-        ids: rows.map((one) => one.dataset['flip']!.slice('chat:'.length)),
-        tops: boxes.map((one) => one.top - top),
-        bottoms: boxes.map((one) => one.bottom - top),
-        source,
-        step: boxes[1]!.top - boxes[0]!.top || STEP,
-      }
+      return heldAmong(rows, row, (one) => one.dataset['flip']!.slice('chat:'.length))
     }
 
     /** The slot among the project's shown rows (counted without the held one), if the
@@ -663,41 +642,17 @@ export function ChatList({
     const placeAt = (x: number, y: number): number | null => {
       const area = scroller.current?.getBoundingClientRect()
       if (!slots || !area || x < area.left - SLACK || x > area.right + SLACK) return null
-      const top = row.getBoundingClientRect().top
-      const { tops, bottoms, source } = slots
-      if (y < top + tops[0]! - SLACK || y > top + bottoms[bottoms.length - 1]! + SLACK) return null
-      let at = 0
-      for (let i = 0; i < tops.length; i++) {
-        if (i !== source && y > top + (tops[i]! + bottoms[i]!) / 2) at++
-      }
-      return at
+      return slotAt(slots, y - row.getBoundingClientRect().top, SLACK)
     }
 
     /** Opens the slot the held chat would land in: the rows after it make room. */
     const showPlace = (place: number | null) => {
-      if (!slots) return
-      const { rows, source, step } = slots
-      row.toggleAttribute('data-slot', place !== null)
-      for (const [i, one] of rows.entries()) {
-        if (i === source) continue
-        const without = i < source ? i : i - 1
-        const shift = place === null ? 0 : ((without < place ? without : without + 1) - i) * step
-        if (shift) {
-          one.dataset['shift'] = ''
-          one.style.translate = `0 ${shift}px`
-        } else if (one.style.translate) one.style.translate = '0 0'
-      }
+      if (slots) showShifts(slots, place)
     }
 
     const clearPlace = () => {
-      if (!slots) return
-      row.removeAttribute('data-slot')
-      for (const one of slots.rows) {
-        delete one.dataset['shift']
-        one.style.translate = ''
-      }
+      if (slots) clearShifts(slots)
     }
-
     const insideList = (x: number, y: number) => {
       const area = scroller.current?.getBoundingClientRect()
       return (
@@ -807,7 +762,7 @@ export function ChatList({
   const drop = (
     done: Drag,
     cancelled: boolean,
-    among: { ids: string[]; slots: Slots; clear: () => void } | null,
+    among: { ids: string[]; slots: Held; clear: () => void } | null,
   ) => {
     const copy = ghost.current
     const place: Snapshot = copy
