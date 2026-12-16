@@ -3,7 +3,8 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 
-const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+/** taste-skill v2.6's archive is 99 MB (its photo library, which is never bundled, is most of it). */
+const MAX_ARCHIVE_BYTES = 160 * 1024 * 1024
 /** Pictures and the credits files beside them. Pages and scripts in the same folders still ship. */
 const MEDIA_FILE = /\.(?:avif|gif|jpe?g|json|png|svg|webp)$/i
 
