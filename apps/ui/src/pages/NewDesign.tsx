@@ -183,6 +183,8 @@ export function NewDesign() {
   }
   const active = pageOn(pages)
   const [visited, setVisited] = useState(() => [pages.on])
+  // The tab in front when the window opened: a Browser page there waits for the user (BrowserTab.wait).
+  const [startOn] = useState(() => pages.on)
   if (!visited.includes(pages.on))
     setVisited([...visited.filter((id) => pages.tabs.some((tab) => tab.id === id)), pages.on])
   // The tabs in the order they were last in front: a chat in a tab further back than the one
@@ -1057,6 +1059,7 @@ export function NewDesign() {
                       close={() => closePage(tab.id)}
                       tab={{
                         start: browserStateOf(tab.state),
+                        wait: tab.id === startOn,
                         onPage: (page) =>
                           setPages((was) => withState(was, tab.id, page.url ? page : undefined)),
                       }}
