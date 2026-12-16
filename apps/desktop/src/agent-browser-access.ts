@@ -16,6 +16,42 @@ export type AgentBrowserAct =
   | { kind: 'isolated'; code: string }
   | { kind: 'capture' }
   | { kind: 'load'; url: string }
+  /** A real key press on the page's focused element (Electron's keyCode names). */
+  | { kind: 'key'; key: string; modifiers: AgentKeyModifier[] }
+
+export type AgentKeyModifier = 'control' | 'shift' | 'alt' | 'meta'
+const KEY_MODIFIERS: readonly string[] = ['control', 'shift', 'alt', 'meta']
+/** The named keys an agent may press; any other key is one printable character. */
+const NAMED_KEYS = new Set([
+  'Enter',
+  'Tab',
+  'Escape',
+  'Backspace',
+  'Delete',
+  'Space',
+  'Up',
+  'Down',
+  'Left',
+  'Right',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  ...Array.from({ length: 12 }, (_, n) => `F${n + 1}`),
+])
+
+/** A key an agent may press: a named key, or one printable character. */
+export function isAgentKey(key: unknown): key is string {
+  return typeof key === 'string' && (NAMED_KEYS.has(key) || /^[^\p{C}\s]$/u.test(key))
+}
+
+/**
+ * Pastes would hand the user's clipboard to the agent's page, so no chord with ctrl or meta
+ * and V (or shift+Insert, which is not a key here) is pressed.
+ */
+function isPaste(key: string, modifiers: readonly string[]): boolean {
+  return key.toLowerCase() === 'v' && (modifiers.includes('control') || modifiers.includes('meta'))
+}
 
 export const NOT_AGENT_TAB = 'Not an agent browser tab'
 const MAX_SCRIPT = 40_000
@@ -35,6 +71,7 @@ type Guest = Pick<
   | 'capturePage'
   | 'loadURL'
   | 'isDestroyed'
+  | 'sendInputEvent'
 >
 
 /** The guest an agent may use, or an error. `lookup` is webContents.fromId. */
@@ -54,6 +91,18 @@ export function parseAgentAct(value: unknown): AgentBrowserAct {
     if (typeof code === 'string' && code.length <= MAX_SCRIPT) return { kind, code }
   }
   if (kind === 'load') return { kind, url: browserGuestUrl(act!['url']) }
+  if (kind === 'key') {
+    const key = act!['key']
+    const modifiers = act!['modifiers']
+    if (
+      isAgentKey(key) &&
+      Array.isArray(modifiers) &&
+      modifiers.length <= 4 &&
+      modifiers.every((modifier) => KEY_MODIFIERS.includes(modifier as string)) &&
+      !isPaste(key, modifiers as string[])
+    )
+      return { kind, key, modifiers: [...new Set(modifiers as AgentKeyModifier[])] }
+  }
   throw new Error('Invalid agent browser request')
 }
 
@@ -112,5 +161,17 @@ export async function runAgentAct(guest: Guest, act: AgentBrowserAct): Promise<u
     case 'load':
       await guest.loadURL(act.url)
       return { url: guest.getURL(), title: guest.getTitle() }
+    case 'key': {
+      // A trusted press, so the page's own defaults run (Enter submits a form, Tab moves on).
+      // A printable key without ctrl, alt or meta also sends its character; Enter sends a
+      // carriage return, which is what submits a form.
+      const { key, modifiers } = act
+      guest.sendInputEvent({ type: 'keyDown', keyCode: key, modifiers })
+      const plain = !modifiers.some((modifier) => modifier !== 'shift')
+      const char = key === 'Enter' ? '\r' : key === 'Space' ? ' ' : key.length === 1 ? key : ''
+      if (plain && char) guest.sendInputEvent({ type: 'char', keyCode: char, modifiers })
+      guest.sendInputEvent({ type: 'keyUp', keyCode: key, modifiers })
+      return true
+    }
   }
 }
