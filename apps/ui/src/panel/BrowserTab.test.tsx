@@ -186,65 +186,6 @@ describe('a Browser in a top tab', () => {
   })
 })
 
-describe('a Browser tab that was in front when the app started', () => {
-  const waiting = (start: BrowserTabState) => {
-    const { tab, told } = tabOf(start)
-    return { tab: { ...tab, wait: true }, told }
-  }
-
-  it('shows its address and loads nothing, and keeps what the tab saved', async () => {
-    const { tab, told } = waiting({ url: 'http://127.0.0.1:4941/a', session: 'user', title: 'A' })
-    await act(async () => root.render(<BrowserPane active tab={tab} />))
-    expect(view()).toBeNull()
-    expect(field().value).toBe('127.0.0.1:4941/a')
-    expect(told).toEqual([])
-  })
-
-  it('loads its page on Enter in the address, in the session it was saved in', async () => {
-    const { tab, told } = waiting({ url: 'http://127.0.0.1:4941/b', session: 'agent' })
-    await act(async () => root.render(<BrowserPane active tab={tab} />))
-    await act(async () => {
-      field().form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    })
-    expect(view()!.getAttribute('src')).toBe('http://127.0.0.1:4941/b')
-    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
-    expect(told.at(-1)).toEqual({ url: 'http://127.0.0.1:4941/b', session: 'agent' })
-  })
-
-  it('loads another address typed over its own in the user’s session', async () => {
-    const { tab } = waiting({ url: 'http://127.0.0.1:4941/b', session: 'agent' })
-    await act(async () => root.render(<BrowserPane active tab={tab} />))
-    await openAddress('http://127.0.0.1:4941/typed')
-    expect(view()!.getAttribute('src')).toBe('http://127.0.0.1:4941/typed')
-    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
-  })
-
-  it('loads its page on Reload', async () => {
-    const { tab } = waiting({ url: 'http://127.0.0.1:4941/c', session: 'user' })
-    await act(async () => root.render(<BrowserPane active tab={tab} />))
-    expect(button('Reload')!.disabled).toBe(false)
-    await act(async () => button('Reload')!.click())
-    expect(view()!.getAttribute('src')).toBe('http://127.0.0.1:4941/c')
-  })
-
-  it('loads its page when the user brings the tab to the front again', async () => {
-    const { tab } = waiting({ url: 'http://127.0.0.1:4941/d', session: 'user' })
-    await act(async () => root.render(<BrowserPane active tab={tab} />))
-    await act(async () => root.render(<BrowserPane active={false} tab={tab} />))
-    expect(view()).toBeNull()
-    await act(async () => root.render(<BrowserPane active tab={tab} />))
-    expect(view()!.getAttribute('src')).toBe('http://127.0.0.1:4941/d')
-  })
-
-  it('has nothing to wait for on its start page', async () => {
-    const { tab, told } = waiting({})
-    await act(async () => root.render(<BrowserPane active tab={tab} />))
-    expect(view()).toBeNull()
-    expect(button('Reload')!.disabled).toBe(true)
-    expect(told.at(-1)).toEqual({})
-  })
-})
-
 describe('Open in a tab on the panel’s Browser', () => {
   const asked: TabAsk[] = []
   beforeEach(() => {

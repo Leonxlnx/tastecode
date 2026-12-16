@@ -182,8 +182,6 @@ function sameAddress(text: string, current: string): boolean {
 export type BrowserTab = {
   start: BrowserTabState
   onPage: (page: BrowserTabState) => void
-  /** The tab was in front when the app started: its page waits for the user (see `waiting`). */
-  wait?: boolean
 }
 
 const MOST_ICON = 4096
@@ -193,11 +191,6 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   const start = tab?.start.url
     ? { url: tab.start.url, session: real ? (tab.start.session ?? 'user') : ('user' as const) }
     : null
-  // A tab restored in front at the start shows its address but loads nothing until the user asks
-  // for the page: Enter in the field, Reload, or bringing the tab to the front again. A page that
-  // flooded its console when the app quit froze the window for 9-12 s at the next start while it
-  // loaded again (w12-lockout); a tab further back already loads only when the user goes to it.
-  const [waiting, setWaiting] = useState(() => !!start && !!tab?.wait)
   // The page first asked for (it mounts the view; later ones load into it), the session its
   // view runs in (the user's, or the agent's: apps/desktop embedded-browser.ts) and which view it
   // is (a new one whenever the session changes: a page can't change sessions), and where it is.
@@ -205,8 +198,8 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     url: string
     session: BrowserSessionKind
     mount: number
-  } | null>(() => (start && !waiting ? { ...start, mount: 1 } : null))
-  const mounts = useRef(start && !waiting ? 1 : 0)
+  } | null>(() => (start ? { ...start, mount: 1 } : null))
+  const mounts = useRef(start ? 1 : 0)
   // Counts the loads asked of the view, so that a late answer to an earlier one changes nothing.
   const loads = useRef(0)
   // The view on screen was refused as it attached (see onGone): it can load nothing more.
@@ -217,7 +210,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   // saying it as soon as the page is closed or replaced by one in the user's session.
   const agentPage = !!page && page.session === 'agent'
   const tipId = useId()
-  const [url, setUrl] = useState(() => (waiting ? '' : (start?.url ?? '')))
+  const [url, setUrl] = useState(() => start?.url ?? '')
   const [address, setAddress] = useState(() => (start ? shownIn(start.url, start.session) : ''))
   // The page's own title and icon, for a tab's title and icon.
   const [title, setTitle] = useState<string | undefined>(() => tab?.start.title)
@@ -273,8 +266,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     tell.current = tab?.onPage
   })
   useEffect(() => {
-    // A waiting page keeps the tab's saved address, title and session as they are.
-    if (!tell.current || waiting) return
+    if (!tell.current) return
     if (!first || !/^https?:\/\//i.test(url)) return tell.current({})
     tell.current({
       url,
@@ -282,14 +274,13 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       ...(title ? { title } : {}),
       ...(icon && icon.length <= MOST_ICON ? { icon } : {}),
     })
-  }, [waiting, first, url, session, title, icon])
+  }, [first, url, session, title, icon])
 
   // `by`: whose page it is. The user's own (address field, start page, a chat link) always
   // loads in the user's session, an agent's in the agent's; a view in the other session is
   // replaced by a new one in the right session.
   const go = (target: string, by: BrowserSessionKind = 'user') => {
     const asked = ++loads.current
-    setWaiting(false)
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     if (target !== url) {
@@ -330,12 +321,6 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
         showAddress(shownIn(url, session))
         field.current?.blur()
       }
-      return
-    }
-    // Enter on a waiting tab's own address loads it in the session it was saved in.
-    if (waiting && start && !typed.current) {
-      field.current?.blur()
-      go(start.url, start.session)
       return
     }
     const target = toUrl(address)
@@ -574,17 +559,8 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       closePage()
   }
 
-  // The tab comes to the front again: a waiting page loads now.
-  const wasActive = useRef(active)
-  useEffect(() => {
-    const was = wasActive.current
-    wasActive.current = active
-    if (waiting && active && !was && start) go(start.url, start.session)
-  }, [active])
-
   const reload = () => {
-    if (waiting && start) go(start.url, start.session)
-    else if (trouble && real) restart()
+    if (trouble && real) restart()
     else if (loading) view.current?.stop()
     else if (failed) go(failed.url, session)
     else if (real) view.current?.reload()
@@ -600,7 +576,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
         <Tool label="Forward" disabled={!nav.forward} onClick={() => view.current?.goForward()}>
           <ArrowIcon forward />
         </Tool>
-        <Tool label={loading ? 'Stop' : 'Reload'} disabled={!first && !waiting} onClick={reload}>
+        <Tool label={loading ? 'Stop' : 'Reload'} disabled={!first} onClick={reload}>
           {loading ? <StopIcon /> : <RefreshIcon />}
         </Tool>
         <form className="yl-address" data-editing={editing || undefined} onSubmit={submit}>
