@@ -2786,6 +2786,21 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >The chat list sends only what changed
+                <span class="ui ui-na">server or adapter</span>
+                <span class="d"
+                  >projects.list carries a revision and projects.changed the changed chat rows (a
+                  chat renamed, pinned, new or deleted, its title, status or unread mark, new chats
+                  a history refresh found); a window applies them when it holds the revision before,
+                  and reads the whole list as before on a gap, a project-level change, rows over 64
+                  KB, an older server or a reconnect (#3023 #3024 #3025)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Provider history import reads only what changed
                 <span class="ui ui-na">server or adapter</span>
                 <span class="d"
