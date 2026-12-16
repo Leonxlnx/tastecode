@@ -675,6 +675,9 @@ export function startServer(
               if (!historyClosing) {
                 lifecycleScheduler.changed()
                 push.broadcast('providerHistory.changed', { threadIds })
+                // A refresh adds the chats it found to the list (or changes their rows):
+                // without this the clients' lists miss them until another change.
+                announceListChange()
               }
             },
             // An open chat reads what its running session saved since; the others wait.

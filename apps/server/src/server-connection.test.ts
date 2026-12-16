@@ -38,6 +38,8 @@ const state = vi.hoisted(() => ({
   historyReads: [] as number[],
   historyRefresh: Promise.resolve() as Promise<void>,
   historyChanged: new Set<string>(),
+  /** The hooks the server gave the history service. */
+  historyHooks: undefined as { changed: (threadIds: string[]) => void } | undefined,
   prewarmed: 0,
   recovered: 0,
   historyScans: new Map<string, Promise<void>>(),
@@ -439,8 +441,13 @@ vi.mock('./provider-history.js', () => ({
     turnId: string | undefined,
   ) => events.filter(({ event }) => !(event.type === 'turn.completed' && event.turnId === turnId)),
   ProviderHistory: class {
-    constructor(_store: unknown, sources: Array<{ provider: string }>) {
+    constructor(
+      _store: unknown,
+      sources: Array<{ provider: string }>,
+      hooks: { changed: (threadIds: string[]) => void },
+    ) {
       if (state.failHistoryService) throw new Error('history service failed')
+      state.historyHooks = hooks
       state.historySources.push(sources.map(({ provider }) => provider))
     }
     refresh() {
@@ -535,6 +542,7 @@ afterEach(async () => {
   state.historyReads.length = 0
   state.historyRefresh = Promise.resolve()
   state.historyChanged.clear()
+  state.historyHooks = undefined
   state.historyElsewhere.clear()
   state.turnRunning = true
   state.prewarmed = 0
@@ -1524,6 +1532,36 @@ describe('unavailable provider history', () => {
       client.terminate()
     }
   })
+  it('tells every client the list changed when a history refresh finds chats', async () => {
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const messages: Array<{ id?: string; channel?: string; data?: unknown }> = []
+    client.on('message', (message) => messages.push(JSON.parse(String(message))))
+    await once(client, 'message')
+    try {
+      // The first list read starts the background work, the history service with it.
+      client.send(JSON.stringify({ id: 'list', method: 'projects.list', params: {} }))
+      await vi.waitFor(() => expect(state.historyHooks).toBeDefined())
+      const before = messages.filter((message) => message.channel === 'projects.changed').length
+
+      state.historyHooks!.changed(['external:codex:found'])
+
+      await vi.waitFor(() =>
+        expect(messages.filter((message) => message.channel === 'projects.changed')).toHaveLength(
+          before + 1,
+        ),
+      )
+      expect(messages).toContainEqual(
+        expect.objectContaining({
+          channel: 'providerHistory.changed',
+          data: { threadIds: ['external:codex:found'] },
+        }),
+      )
+    } finally {
+      client.terminate()
+    }
+  })
+
   it('fails only imported chats when the history service cannot start', async () => {
     state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.failHistoryService = true
