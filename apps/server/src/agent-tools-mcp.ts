@@ -172,6 +172,14 @@ type ToolName = (typeof TOOLS)[number]['name']
 
 const BROWSER_FRAME = `It drives this chat's own browser tab in ${PRODUCT_NAME}, which the user sees, in a browser session of its own: the user's sign-ins and site data are not there, so sites start signed out. Only http and https pages (local dev servers included); never password or payment fields, no downloads or permission prompts. Each call has 30 s.`
 
+/**
+ * What a first step needs: open a page, then see it as an outline or as text. Claude Code loads
+ * a tool with this mark upfront and the rest of our tools through its tool search
+ * (code.claude.com/docs/en/mcp, "Mark a tool to load upfront or stay deferred"); a client that
+ * does not know the key ignores it and loads every tool, as before.
+ */
+const ALWAYS_LOAD = { 'anthropic/alwaysLoad': true } as const
+
 const urlInput = {
   type: 'object',
   properties: { url: { type: 'string', description: 'An http or https URL.' } },
@@ -182,31 +190,33 @@ const urlInput = {
 const BROWSER_TOOLS = [
   {
     name: 'browser_open',
-    description: `Open a page in the browser tab, showing the tab if it is hidden. ${BROWSER_FRAME}`,
+    description: `Open a page in the browser tab, showing the tab if it is hidden. ${BROWSER_FRAME} The other browser_ tools act on this tab.`,
     inputSchema: urlInput,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    _meta: ALWAYS_LOAD,
   },
   {
     name: 'browser_navigate',
-    description: `Load another page in the open browser tab. ${BROWSER_FRAME}`,
+    description: `Load another page in the open browser tab.`,
     inputSchema: urlInput,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   {
     name: 'browser_screenshot',
-    description: `A PNG of the visible page, one image pixel per CSS pixel, so a point on it is a point browser_click takes. A page wider than 1600 CSS pixels is scaled down to 1600 px. ${BROWSER_FRAME}`,
+    description: `A PNG of the visible page, one image pixel per CSS pixel, so a point on it is a point browser_click takes. A page wider than 1600 CSS pixels is scaled down to 1600 px.`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   {
     name: 'browser_snapshot',
-    description: `An outline of the page: headings and every element you can click or type into, with its role, name, value and a ref (e1, e2, ...) that browser_click, browser_type, browser_wait and browser_press take. Far smaller than a screenshot. A ref stays valid until the element leaves the page. ${BROWSER_FRAME}`,
+    description: `An outline of the page: headings and every element you can click or type into, with its role, name, value and a ref (e1, e2, ...) that browser_click, browser_type, browser_wait and browser_press take. Far smaller than a screenshot. A ref stays valid until the element leaves the page.`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: true },
+    _meta: ALWAYS_LOAD,
   },
   {
     name: 'browser_click',
-    description: `Click an element by ref from browser_snapshot, by CSS selector, or a point (x, y) in CSS pixels of the visible page. ${BROWSER_FRAME}`,
+    description: `Click an element by ref from browser_snapshot, by CSS selector, or a point (x, y) in CSS pixels of the visible page.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -221,7 +231,7 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_type',
-    description: `Type text into the input or text area a ref from browser_snapshot or a CSS selector names. ${BROWSER_FRAME}`,
+    description: `Type text into the input or text area a ref from browser_snapshot or a CSS selector names.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -236,7 +246,7 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_wait',
-    description: `Wait until text appears on the page, an element (selector or ref) is there, or with load: true until the page has loaded and stopped changing. One of them; at most timeout_ms (default 10000, at most 25000). ${BROWSER_FRAME}`,
+    description: `Wait until text appears on the page, an element (selector or ref) is there, or with load: true until the page has loaded and stopped changing. One of them; at most timeout_ms (default 10000, at most 25000).`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -252,7 +262,7 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_press',
-    description: `Press a key or chord, such as "Enter", "Tab", "Escape", "ArrowDown" or "ctrl+a", on the element a ref or selector names (focused first) or on the focused one. ${BROWSER_FRAME}`,
+    description: `Press a key or chord, such as "Enter", "Tab", "Escape", "ArrowDown" or "ctrl+a", on the element a ref or selector names (focused first) or on the focused one.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -267,7 +277,7 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_scroll',
-    description: `Scroll the page by dx and dy CSS pixels. ${BROWSER_FRAME}`,
+    description: `Scroll the page by dx and dy CSS pixels.`,
     inputSchema: {
       type: 'object',
       properties: { dx: { type: 'integer' }, dy: { type: 'integer' } },
@@ -278,17 +288,18 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_read_text',
-    description: `Read the page's visible text, or one element's by CSS selector. ${BROWSER_FRAME}`,
+    description: `Read the page's visible text, or one element's by CSS selector.`,
     inputSchema: {
       type: 'object',
       properties: { selector: { type: 'string' } },
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
+    _meta: ALWAYS_LOAD,
   },
   {
     name: 'browser_console',
-    description: `Read the page's console messages, optionally only those since a time in ms since the epoch. ${BROWSER_FRAME}`,
+    description: `Read the page's console messages, optionally only those since a time in ms since the epoch.`,
     inputSchema: {
       type: 'object',
       properties: { since: { type: 'number', minimum: 0 } },
