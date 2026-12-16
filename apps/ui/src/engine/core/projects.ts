@@ -2,12 +2,15 @@
  * The server's projects and their chats, kept current: `projects.list` read at the start,
  * again when the server says the list changed (`projects.changed`: a chat started, renamed
  * or deleted, by any client), and after a reconnect. The server has no list of chats of its
- * own: they come inside their projects.
+ * own: they come inside their projects. When the change names its chats and the list held is
+ * the revision before it, those chats are applied instead of reading the whole list.
  *
  * Changes of ours (a chat's name, pin or lifecycle; a project's name, pin or removal) show
  * at once, over the list, until a list read after them says the same: one already on its
  * way when the change was made doesn't take it back.
  */
+import type { DataOf } from '@harness/contracts'
+import { applyProjectSessionsChanges } from './project-list-changes'
 import type { Connection, ProjectsStore, ServerProject, ServerSession, SessionEntry } from './types'
 
 /** The server says "changed" once per change; several come together when a chat starts. */
@@ -43,6 +46,23 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
   /** Asked for while a read was under way: that read may be from before the change. */
   let again = false
   let timer: ReturnType<typeof setTimeout> | undefined
+  /** The revision of `read` when the server named one: a change at the next one applies to it. */
+  let revision: number | undefined
+  /** Changes heard while a read was on its way, applied after it from its revision on. */
+  let heard: DataOf<'projects.changed'>[] = []
+
+  /** Applies a change to `read`; false when it doesn't fit, and the list must be read. */
+  function apply(change: DataOf<'projects.changed'>): boolean {
+    if (change.revision === undefined || revision === undefined) return false
+    // Heard before a reply that already has it.
+    if (change.revision <= revision) return true
+    if (change.sessions === undefined || change.revision !== revision + 1) return false
+    const next = applyProjectSessionsChanges(read, change.sessions)
+    if (!next) return false
+    read = next
+    revision = change.revision
+    return true
+  }
 
   function settle() {
     // A change of ours the server now says too is done with; one it doesn't have yet stays.
@@ -96,14 +116,21 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
     }
     reading = connection
       .request('projects.list', {})
-      .then(({ projects }) => {
+      .then((list) => {
         known = true
-        read = projects
+        read = list.projects
+        revision = list.revision
+        const missed = heard
+        heard = []
+        // Heard before this reply: already in it, or the next ones after it.
+        if (!missed.every(apply)) again = true
         settle()
         build()
       })
       .catch(() => {
         // Not read (the connection went): the reconnect reads it again.
+        revision = undefined
+        heard = []
       })
       .finally(() => {
         reading = undefined
@@ -115,7 +142,17 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
     return reading
   }
 
-  connection.on('projects.changed', () => {
+  connection.on('projects.changed', (change) => {
+    if (reading) {
+      heard.push(change)
+      return
+    }
+    if (apply(change)) {
+      settle()
+      build()
+      return
+    }
+    revision = undefined
     clearTimeout(timer)
     timer = setTimeout(() => void refresh(), CHANGED_MS)
   })
@@ -142,7 +179,12 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
     }
     build()
   })
-  connection.onResync(() => void refresh())
+  connection.onResync(() => {
+    // Changes were missed: the list held is no revision's any more.
+    revision = undefined
+    heard = []
+    void refresh()
+  })
   void refresh()
 
   return {
