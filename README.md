@@ -2,48 +2,68 @@
 
 # Syntax
 
-[Download Windows](https://github.com/Leonxlnx/tastecode/releases/download/v0.5.1/TasteCode-0.5.1-win-x64.exe) · [Download macOS](https://github.com/Leonxlnx/tastecode/releases/download/v0.5.1/TasteCode-0.5.1-mac-arm64.dmg)
+[Download Windows](https://github.com/Leonxlnx/tastecode/releases/download/v0.6.0/TasteCode-0.6.0-win-x64.exe) · [Download macOS](https://github.com/Leonxlnx/tastecode/releases/download/v0.6.0/TasteCode-0.6.0-mac-arm64.dmg)
 
-> A local desktop workspace for AI coding agents, with Design Mode built in.
+> A local desktop workspace for AI coding agents.
 
-**Early beta (`0.5.1`).** Expect bugs, rough edges, and changes as we keep working
+**Early beta (`0.6.0`).** Expect bugs, rough edges, and changes as we keep working
 on Syntax. Please [report any issues](https://github.com/Leonxlnx/tastecode/issues) you find.
+
+<!-- Screenshot of the 0.6.0 interface goes here: docs/screenshots/syntax-0.6.0.png -->
 
 ## What Syntax does
 
-Syntax puts multiple coding agents in one desktop app while keeping orchestration,
-project state, terminal access, diffs, checkpoints, and history local to your machine.
+Syntax runs the coding agents you already use in one desktop app. Chats, projects, the
+terminal, diffs, and history stay on your machine, and each agent runs under your own account.
 
-The public beta ships with:
+Public builds ship with these agents:
 
-- Codex
 - Claude Code
+- Codex
 - Grok
-- provider-aware models, permissions, and session controls
-- project and session search, rename, and pinning
-- terminal, browser preview, attachments, git context, and readable diffs
-- Design Mode for inspecting and editing web interfaces
+- Cursor
 
-Provider capabilities differ. Syntax hides or degrades unavailable controls instead of
-pretending every provider supports the same features.
+What you can do with them:
+
+- chats with plan mode, restore to before a message, helpers (sub-agents) on other agents
+  or accounts, and a choice of account per chat
+- skills (`$`), MCP servers (`@`), Creatify and voice dictation in the chat box
+- Git from the app: branches, private checkouts, commit, push, pull requests, checks, and
+  comments on diff lines
+- a Browser in the right panel that the chat's agent can use, in a session of its own
+- computer use on Windows, off until you turn it on in Settings
+- usage and limits per agent, model and account, with a note when an account runs out
+
+Agents differ in what they can do. Syntax hides or turns off controls an agent does not
+support instead of pretending every agent supports the same features.
 
 ## Download
 
-- [Download for Windows x64 (.exe)](https://github.com/Leonxlnx/tastecode/releases/download/v0.5.1/TasteCode-0.5.1-win-x64.exe)
-- [Download for macOS Apple Silicon (.dmg)](https://github.com/Leonxlnx/tastecode/releases/download/v0.5.1/TasteCode-0.5.1-mac-arm64.dmg)
+- [Download for Windows x64 (.exe)](https://github.com/Leonxlnx/tastecode/releases/download/v0.6.0/TasteCode-0.6.0-win-x64.exe)
+- [Download for macOS Apple Silicon (.dmg)](https://github.com/Leonxlnx/tastecode/releases/download/v0.6.0/TasteCode-0.6.0-mac-arm64.dmg)
+- [Download for macOS Intel (.dmg)](https://github.com/Leonxlnx/tastecode/releases/download/v0.6.0/TasteCode-0.6.0-mac-x64.dmg)
 - [Release notes, checksums, and all versions](https://github.com/Leonxlnx/tastecode/releases)
 
-The Windows beta is unsigned and may show a SmartScreen warning. The macOS beta is
-Developer ID signed and notarized. Beta 7 and Beta 9 users can update through
-**Settings > About > Check for updates**, then **Restart to update**. Beta 6 and earlier
-users who missed the Beta 7 bridge need the current installer above.
-See [release details](docs/RELEASING.md).
+The installers keep the name `TasteCode` so that installed copies can find and apply
+updates. The Windows build is unsigned and may show a SmartScreen warning. The macOS builds
+are Developer ID signed and notarized. See [release details](docs/RELEASING.md).
+
+### Updating from 0.5.1
+
+TasteCode 0.5.1 updates on its own: it checks shortly after start and every hour, downloads
+in the background, and installs when you quit. You can also use
+**Settings > About > Check for updates**, then **Restart to update**. After the update the
+app opens as Syntax, with a new interface. Your projects, chats, accounts, and sign-ins are
+kept. The new interface is light only for now, and it has no settings yet for font,
+colours, or keyboard shortcuts. The [release notes](https://github.com/Leonxlnx/tastecode/releases) list what
+is kept and what is not.
 
 ## Requirements
 
-- Windows 10/11 x64 or macOS on Apple Silicon
-- at least one supported provider CLI installed and signed in
-- Git for project checkpoints and worktree features
+- Windows 10/11 x64, or macOS on Apple Silicon or Intel
+- at least one supported agent CLI installed and signed in
+- Git for project checkpoints and private checkouts
+- the GitHub CLI (`gh`), signed in, for pull requests
 
 For local development, install Node 24 LTS and pnpm, then run:
 
@@ -53,14 +73,13 @@ pnpm dev
 ```
 
 `pnpm dev` starts the local server (`127.0.0.1:4311`), the interface from `apps/ui` (Vite on
-`127.0.0.1:5184`) and the desktop shell. On `dev` the interface is the designer's new one, which
-replaced the previous interface (`apps/web`, deleted) on 2026-12-08; the published beta above still
-has the previous one. See [the designer's interface](./docs/luneri-ui-import.md).
+`127.0.0.1:5184`) and the desktop shell. The interface in `apps/ui` replaced the previous one
+(`apps/web`, deleted) on 2026-12-08. See [the designer's interface](./docs/luneri-ui-import.md).
 
 ## Local-first security model
 
-The local server owns state and orchestration. Provider processes run on your machine,
-credentials stay with the provider or operating-system credential store, and the renderer
+The local server owns state and orchestration. Agent processes run on your machine,
+credentials stay with the agent or the operating-system credential store, and the interface
 does not receive raw credentials. See [SECURITY.md](./SECURITY.md) and
 [rules/security.md](./rules/security.md).
 
@@ -93,7 +112,8 @@ Read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request. Keep ch
 cross-platform, and covered by the repository checks. Product discussion and bug reports
 belong in [GitHub Issues](https://github.com/Leonxlnx/tastecode/issues).
 
-Questions and beta feedback: [hello@tasteskill.dev](mailto:hello@tasteskill.dev).
+Questions and beta feedback: [hello@tasteskill.dev](mailto:hello@tasteskill.dev), or
+**Send feedback** in the app.
 
 ## License
 
