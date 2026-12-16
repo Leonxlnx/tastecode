@@ -149,6 +149,8 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
 
 ## Known problems
 
+- A Browser tab left open on a page that writes to its console in a loop that never ends makes
+  every start freeze for 10 to 15 seconds. Close that tab once the window answers.
 - A waiting message with a picture may offer no Edit when the chat's agent takes no pictures.
   Remove it and send it again.
 - Rarely, a program an agent started keeps running after Syntax quits.
