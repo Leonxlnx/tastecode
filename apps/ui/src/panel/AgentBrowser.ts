@@ -23,6 +23,10 @@
  * session.
  *
  * Only the desktop app drives it: a plain browser's iframe can't be scripted across sites.
+ *
+ * An outline (`snapshot`) gives each usable element a reference that click, type, wait and
+ * press take; the references live in TasteCode's own world on the agent's page, so they never
+ * exist for a page in the user's session either.
  */
 import { useEffect, useRef, useSyncExternalStore, type RefObject } from 'react'
 import type {
@@ -45,6 +49,7 @@ export type AgentAct =
   | { kind: 'script'; code: string }
   | { kind: 'capture' }
   | { kind: 'load'; url: string }
+  | { kind: 'key'; key: string; modifiers: KeyModifier[] }
 
 type AgentShell = {
   setAgentBrowserGuest?: (webContentsId: number, driven: boolean) => Promise<void>
@@ -105,6 +110,8 @@ export type AgentGuest = {
   executeIsolated(code: string): Promise<unknown>
   /** The visible page as a PNG data URL. */
   capturePng(): Promise<string>
+  /** A real key press on the page's focused element (the shell sends it). */
+  pressKey(key: string, modifiers: KeyModifier[]): Promise<void>
 }
 
 /** Scales a PNG data URL to at most a width (exactly that width with `exact`): its base64. */
@@ -144,6 +151,235 @@ const REFUSED_FIELD = {
 /** What the agent reads when there's no page to act on. */
 export const NO_PAGE = 'No page of yours is open in the browser. Open one first.'
 
+/** What the agent reads for a reference that no longer names an element on the page. */
+export const staleRef = (ref: string) =>
+  `The reference ${ref} is stale: the page changed since the snapshot. Take a new browser_snapshot.`
+
+/** A snapshot's outline is cut at this many characters, with a note saying so. */
+export const SNAPSHOT_MAX = 12_000
+/** How long a wait lasts when the agent names no time, and how often it looks. */
+export const WAIT_DEFAULT_MS = 10_000
+const WAIT_POLL_MS = 250
+
+/**
+ * The references of the agent's outlines, kept in TasteCode's own world on the page (the page
+ * can't see or change them). A reference names one element for as long as that element is on
+ * the page; a new document (the page changed) starts empty, so an old reference reads as stale.
+ * An element keeps its reference across snapshots, and a reference is never given again.
+ */
+const REFS = `(globalThis.__agentRefs ??= { n: 0, byRef: new Map(), byEl: new WeakMap() })`
+
+/** The element a reference names, or 'stale'. */
+const byRef = (ref: string) =>
+  `((refs) => { const element = refs.byRef.get(${JSON.stringify(ref)}); return element && element.isConnected ? element : 'stale' })(${REFS})`
+
+/** The element a command names by reference or selector (null: none matches; 'stale'). */
+function targetOf(command: { ref?: string; selector?: string }): string {
+  if (command.ref !== undefined) return byRef(command.ref)
+  if (command.selector !== undefined)
+    return `document.querySelector(${JSON.stringify(command.selector)})`
+  return 'document.activeElement'
+}
+
+/**
+ * The outline of the page, run in TasteCode's own world: headings, and every visible element an
+ * agent can click or type into with its role, name, value and reference. A password or payment
+ * field shows no value. Frames of the same site are outlined under their frame; another site's
+ * frame is named and not entered. Cut at `max` characters, with a note.
+ */
+const SNAPSHOT_SCRIPT = `((max, sensitive) => {
+  const refs = ${REFS}
+  for (const [ref, element] of refs.byRef) if (!element.isConnected) refs.byRef.delete(ref)
+  const lines = []
+  let size = 0
+  let cut = 0
+  let visited = 0
+  const emit = (depth, line) => {
+    const text = '  '.repeat(depth) + '- ' + line
+    if (cut > 0 || size + text.length + 1 > max) { cut++; return }
+    lines.push(text)
+    size += text.length + 1
+  }
+  const clip = (value, n = 80) => {
+    const text = String(value ?? '').replace(/\\s+/g, ' ').trim()
+    return text.length > n ? text.slice(0, n - 1) + '\\u2026' : text
+  }
+  const TAG_ROLE = { BUTTON: 'button', SELECT: 'combobox', TEXTAREA: 'textbox', SUMMARY: 'button' }
+  const INPUT_ROLE = { checkbox: 'checkbox', radio: 'radio', button: 'button', submit: 'button',
+    reset: 'button', image: 'button', range: 'slider', search: 'searchbox', file: 'file', color: 'button' }
+  const USABLE = new Set(['link', 'button', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio',
+    'slider', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'spinbutton',
+    'file', 'treeitem'])
+  const VALUED = new Set(['textbox', 'searchbox', 'combobox', 'slider', 'spinbutton'])
+  const roleOf = (element) => {
+    const explicit = element.getAttribute('role')
+    if (explicit) return explicit.trim().split(/\\s+/)[0]
+    const tag = element.tagName
+    if (/^H[1-6]$/.test(tag)) return 'heading'
+    if (tag === 'A') return element.hasAttribute('href') ? 'link' : null
+    if (tag === 'INPUT') {
+      const type = String(element.type || 'text').toLowerCase()
+      return type === 'hidden' ? null : INPUT_ROLE[type] || 'textbox'
+    }
+    if (element.isContentEditable && !(element.parentElement && element.parentElement.isContentEditable))
+      return 'textbox'
+    return TAG_ROLE[tag] || null
+  }
+  const nameOf = (element) => {
+    const doc = element.ownerDocument
+    const by = element.getAttribute('aria-labelledby')
+    if (by) {
+      const text = by.split(/\\s+/).map((id) => (doc.getElementById(id) || {}).textContent || '').join(' ')
+      if (text.trim()) return clip(text)
+    }
+    const label = element.getAttribute('aria-label')
+    if (label && label.trim()) return clip(label)
+    if (element.labels && element.labels.length)
+      return clip([...element.labels].map((each) => each.textContent).join(' '))
+    if (element.tagName === 'INPUT' && /^(button|submit|reset)$/i.test(element.type)) return clip(element.value)
+    if (element.tagName !== 'INPUT' && element.tagName !== 'TEXTAREA' && element.tagName !== 'SELECT') {
+      const text = clip(element.innerText || element.textContent)
+      if (text) return text
+      const image = element.querySelector('img[alt]')
+      if (image) return clip(image.getAttribute('alt'))
+    }
+    return clip(element.getAttribute('alt') || element.getAttribute('title') || element.getAttribute('placeholder'))
+  }
+  const visible = (element) => {
+    if (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') === 'true' || element.hasAttribute('inert')) return false
+    return typeof element.checkVisibility === 'function'
+      ? element.checkVisibility({ visibilityProperty: true }) || getComputedStyle(element).display === 'contents'
+      : true
+  }
+  const refOf = (element) => {
+    let ref = refs.byEl.get(element)
+    if (!ref || refs.byRef.get(ref) !== element) {
+      ref = 'e' + ++refs.n
+      refs.byEl.set(element, ref)
+      refs.byRef.set(ref, element)
+    }
+    return ref
+  }
+  const describe = (element, role) => {
+    let line = role + ' ' + JSON.stringify(nameOf(element))
+    if (role === 'heading') {
+      const level = /^H([1-6])$/.exec(element.tagName)
+      return line + (level ? ' [h' + level[1] + ']' : '')
+    }
+    if (VALUED.has(role)) {
+      if (sensitive(element) !== 'ok') line += ' [protected]'
+      else if (element.tagName === 'SELECT') {
+        const chosen = element.selectedOptions && element.selectedOptions[0]
+        if (chosen) line += ' = ' + JSON.stringify(clip(chosen.textContent))
+      } else if ('value' in element && element.value !== '') line += ' = ' + JSON.stringify(clip(element.value))
+      else if (element.isContentEditable && element.textContent) line += ' = ' + JSON.stringify(clip(element.textContent))
+    }
+    if (element.checked === true || element.getAttribute('aria-checked') === 'true') line += ' [checked]'
+    if (element.getAttribute('aria-expanded') === 'true') line += ' [expanded]'
+    if (element.disabled === true || element.getAttribute('aria-disabled') === 'true') line += ' [disabled]'
+    return line + ' [' + refOf(element) + ']'
+  }
+  const walk = (parent, depth) => {
+    for (const element of parent.children || []) {
+      if (++visited > 60000) { cut++; return }
+      const tag = element.tagName
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEMPLATE' || tag === 'NOSCRIPT') continue
+      if (!visible(element)) continue
+      if (tag === 'IFRAME' || tag === 'FRAME') {
+        let doc = null
+        try { doc = element.contentDocument } catch {}
+        const source = JSON.stringify(clip(element.src || element.getAttribute('src') || 'about:blank', 120))
+        if (doc && doc.body) {
+          emit(depth, 'frame ' + source)
+          walk(doc.body, depth + 1)
+        } else emit(depth, 'frame ' + source + ' (another site: not outlined)')
+        continue
+      }
+      const role = roleOf(element)
+      if (role === 'heading' || USABLE.has(role)) emit(depth, describe(element, role))
+      if (tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'INPUT') continue
+      if (element.shadowRoot) walk(element.shadowRoot, depth)
+      walk(element, depth)
+    }
+  }
+  if (document.body) walk(document.body, 0)
+  if (lines.length === 0 && cut === 0) return '(no headings or usable elements on this page)'
+  return lines.join('\\n') + (cut > 0 ? '\\n[cut at ' + max + ' characters: ' + cut + ' more not listed. Use browser_read_text with a selector, or a selector in the other tools, for the rest.]' : '')
+})`
+
+/** What a wait looks for, run in TasteCode's own world: true when it is there, or 'stale'. */
+function waitProbe(command: { text?: string; selector?: string; ref?: string }): string {
+  if (command.text !== undefined)
+    return `(() => { const body = document.body; return !!body && (body.innerText || body.textContent || '').includes(${JSON.stringify(command.text)}) })()`
+  if (command.selector !== undefined)
+    return `document.querySelector(${JSON.stringify(command.selector)}) !== null`
+  if (command.ref !== undefined)
+    return `((element) => element === 'stale' ? 'stale' : true)(${byRef(command.ref)})`
+  // Settled: loaded, and the same size twice in a row.
+  return `(() => {
+    const refs = ${REFS}
+    const body = document.body
+    const size = document.getElementsByTagName('*').length + ':' + (body ? (body.innerText || body.textContent || '').length : 0)
+    const same = refs.settle === size
+    refs.settle = size
+    return document.readyState === 'complete' && same
+  })()`
+}
+
+export type KeyModifier = 'control' | 'shift' | 'alt' | 'meta'
+const MODIFIERS: Record<string, KeyModifier> = {
+  ctrl: 'control',
+  control: 'control',
+  shift: 'shift',
+  alt: 'alt',
+  option: 'alt',
+  meta: 'meta',
+  cmd: 'meta',
+  command: 'meta',
+  win: 'meta',
+  super: 'meta',
+}
+const KEYS: Record<string, string> = {
+  enter: 'Enter',
+  return: 'Enter',
+  tab: 'Tab',
+  escape: 'Escape',
+  esc: 'Escape',
+  backspace: 'Backspace',
+  delete: 'Delete',
+  del: 'Delete',
+  space: 'Space',
+  up: 'Up',
+  arrowup: 'Up',
+  down: 'Down',
+  arrowdown: 'Down',
+  left: 'Left',
+  arrowleft: 'Left',
+  right: 'Right',
+  arrowright: 'Right',
+  home: 'Home',
+  end: 'End',
+  pageup: 'PageUp',
+  pagedown: 'PageDown',
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, n) => [`f${n + 1}`, `F${n + 1}`])),
+}
+
+/** "ctrl+shift+a" as the shell takes it; undefined for a key it doesn't know. */
+export function parseKey(chord: string): { key: string; modifiers: KeyModifier[] } | undefined {
+  const parts = chord.trim() === '+' ? ['+'] : chord.split('+').map((part) => part.trim())
+  const last = parts.pop()
+  if (!last) return undefined
+  const modifiers = new Set<KeyModifier>()
+  for (const part of parts) {
+    const modifier = MODIFIERS[part.toLowerCase()]
+    if (!modifier) return undefined
+    modifiers.add(modifier)
+  }
+  const key = KEYS[last.toLowerCase()] ?? ([...last].length === 1 ? last : undefined)
+  if (!key) return undefined
+  return { key, modifiers: [...modifiers] }
+}
+
 /**
  * Runs one command on a page and answers it. Every refusal is an `ok: false` answer with a
  * reason the agent reads; nothing here leans on the engine's checks alone.
@@ -179,16 +415,17 @@ export async function runAgentCommand(
       case 'click': {
         // A DOM click from TasteCode's own world: native input events don't reach a page
         // whose window is in the background, which is where an agent often works.
-        const target =
-          command.selector === undefined
-            ? `document.elementFromPoint(${command.x ?? 0}, ${command.y ?? 0})`
-            : `document.querySelector(${JSON.stringify(command.selector)})`
+        const named = command.ref !== undefined || command.selector !== undefined
+        const target = named
+          ? targetOf(command)
+          : `document.elementFromPoint(${command.x ?? 0}, ${command.y ?? 0})`
         const outcome = await guest.executeIsolated(
           `(() => {
             const element = ${target}
+            if (element === 'stale') return 'stale'
             if (!element) return 'missing'
             // Found at a point it's in view already; scrolling would move it from the point.
-            if (${command.selector !== undefined}) element.scrollIntoView({ block: 'center', inline: 'center' })
+            if (${named}) element.scrollIntoView({ block: 'center', inline: 'center' })
             // An icon's <svg> or <path> has no click(); its click bubbles to its button. A
             // chart reads where it was clicked, so a point click keeps the agent's position.
             if (typeof element.click === 'function') element.click()
@@ -197,13 +434,17 @@ export async function runAgentCommand(
             return 'ok'
           })()`,
         )
+        if (outcome === 'stale') return refuse(staleRef(command.ref ?? ''))
         if (outcome !== 'ok') return refuse(REFUSED_FIELD.missing)
         return await page()
       }
       case 'type': {
+        if (command.ref === undefined && command.selector === undefined)
+          return refuse('Name the field with a ref or a selector.')
         const outcome = await guest.executeIsolated(
           `(() => {
-            const element = document.querySelector(${JSON.stringify(command.selector)})
+            const element = ${targetOf(command)}
+            if (element === 'stale') return 'stale'
             const verdict = (${SENSITIVE_FIELD_CHECK})(element)
             if (verdict !== 'ok') return verdict
             element.focus()
@@ -218,10 +459,74 @@ export async function runAgentCommand(
             return 'ok'
           })()`,
         )
+        if (outcome === 'stale') return refuse(staleRef(command.ref ?? ''))
         if (outcome !== 'ok')
           return refuse(
             REFUSED_FIELD[outcome as keyof typeof REFUSED_FIELD] ?? REFUSED_FIELD.missing,
           )
+        return await page()
+      }
+      case 'snapshot': {
+        const text = await guest.executeIsolated(
+          `${SNAPSHOT_SCRIPT}(${SNAPSHOT_MAX}, ${SENSITIVE_FIELD_CHECK})`,
+        )
+        if (typeof text !== 'string') return refuse('The page could not be outlined.')
+        return { ...(await page()), text }
+      }
+      case 'wait': {
+        const limit = command.timeoutMs ?? WAIT_DEFAULT_MS
+        const probe = waitProbe(command)
+        const started = Date.now()
+        for (;;) {
+          // A page between documents can't be asked: that counts as not there yet.
+          const outcome = await guest.executeIsolated(probe).catch(() => false)
+          if (outcome === 'stale') return refuse(staleRef(command.ref ?? ''))
+          if (outcome === true) return await page()
+          if (Date.now() - started >= limit) {
+            const what =
+              command.text !== undefined
+                ? `the text ${JSON.stringify(command.text)} did not appear`
+                : command.load
+                  ? 'the page did not settle'
+                  : 'no element matched'
+            return refuse(`Waited ${Math.round(limit / 100) / 10} s: ${what}.`)
+          }
+          await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS))
+        }
+      }
+      case 'press': {
+        const chord = parseKey(command.key)
+        if (!chord) return refuse(`Unknown key: ${command.key}.`)
+        if (
+          chord.key.toLowerCase() === 'v' &&
+          chord.modifiers.some((modifier) => modifier === 'control' || modifier === 'meta')
+        )
+          return refuse(`${PRODUCT_NAME} does not let an agent paste: use browser_type.`)
+        // A character typed into a password or payment field is typing: refused as browser_type is.
+        const types =
+          [...chord.key].length === 1 && !chord.modifiers.some((modifier) => modifier !== 'shift')
+        const outcome = await guest.executeIsolated(
+          `(() => {
+            const element = ${targetOf(command)}
+            if (element === 'stale') return 'stale'
+            if (!element) return ${command.ref !== undefined || command.selector !== undefined ? "'missing'" : "'ok'"}
+            if (${types}) {
+              const verdict = (${SENSITIVE_FIELD_CHECK})(element)
+              if (verdict === 'password' || verdict === 'payment') return verdict
+            }
+            if (${command.ref !== undefined || command.selector !== undefined}) {
+              element.scrollIntoView({ block: 'center', inline: 'center' })
+              if (typeof element.focus === 'function') element.focus()
+            }
+            return 'ok'
+          })()`,
+        )
+        if (outcome === 'stale') return refuse(staleRef(command.ref ?? ''))
+        if (outcome !== 'ok')
+          return refuse(
+            REFUSED_FIELD[outcome as keyof typeof REFUSED_FIELD] ?? REFUSED_FIELD.missing,
+          )
+        await guest.pressKey(chord.key, chord.modifiers)
         return await page()
       }
       case 'scroll':
@@ -589,6 +894,7 @@ export function useAgentBrowser(pane: {
           executeJavaScript: (code) => act(id, { kind: 'script', code }),
           executeIsolated: (code) => isolated(id, code),
           capturePng: async () => (await act(id, { kind: 'capture' })) as string,
+          pressKey: async (key, modifiers) => void (await act(id, { kind: 'key', key, modifiers })),
         },
         () => logged.current,
         scalePng,

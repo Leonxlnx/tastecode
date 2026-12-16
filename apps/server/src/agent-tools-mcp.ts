@@ -199,11 +199,18 @@ const BROWSER_TOOLS = [
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
   {
+    name: 'browser_snapshot',
+    description: `An outline of the page: headings and every element you can click or type into, with its role, name, value and a ref (e1, e2, ...) that browser_click, browser_type, browser_wait and browser_press take. Far smaller than a screenshot. A ref stays valid until the element leaves the page. ${BROWSER_FRAME}`,
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  {
     name: 'browser_click',
-    description: `Click an element by CSS selector, or a point (x, y) in CSS pixels of the visible page. ${BROWSER_FRAME}`,
+    description: `Click an element by ref from browser_snapshot, by CSS selector, or a point (x, y) in CSS pixels of the visible page. ${BROWSER_FRAME}`,
     inputSchema: {
       type: 'object',
       properties: {
+        ref: { type: 'string' },
         selector: { type: 'string' },
         x: { type: 'integer', minimum: 0 },
         y: { type: 'integer', minimum: 0 },
@@ -214,11 +221,46 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_type',
-    description: `Type text into the input or text area a CSS selector names. ${BROWSER_FRAME}`,
+    description: `Type text into the input or text area a ref from browser_snapshot or a CSS selector names. ${BROWSER_FRAME}`,
     inputSchema: {
       type: 'object',
-      properties: { selector: { type: 'string' }, text: { type: 'string' } },
-      required: ['selector', 'text'],
+      properties: {
+        ref: { type: 'string' },
+        selector: { type: 'string' },
+        text: { type: 'string' },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  },
+  {
+    name: 'browser_wait',
+    description: `Wait until text appears on the page, an element (selector or ref) is there, or with load: true until the page has loaded and stopped changing. One of them; at most timeout_ms (default 10000, at most 25000). ${BROWSER_FRAME}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        selector: { type: 'string' },
+        ref: { type: 'string' },
+        load: { type: 'boolean', const: true },
+        timeout_ms: { type: 'integer', minimum: 100, maximum: 25_000 },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  {
+    name: 'browser_press',
+    description: `Press a key or chord, such as "Enter", "Tab", "Escape", "ArrowDown" or "ctrl+a", on the element a ref or selector names (focused first) or on the focused one. ${BROWSER_FRAME}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        key: { type: 'string' },
+        ref: { type: 'string' },
+        selector: { type: 'string' },
+      },
+      required: ['key'],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
@@ -355,12 +397,35 @@ const BROWSER_ARGS = {
   browser_open: z.strictObject({ url: z.string() }),
   browser_navigate: z.strictObject({ url: z.string() }),
   browser_screenshot: z.strictObject({}),
+  browser_snapshot: z.strictObject({}),
   browser_click: z.strictObject({
+    ref: z.string().optional(),
     selector: z.string().optional(),
     x: z.number().int().optional(),
     y: z.number().int().optional(),
   }),
-  browser_type: z.strictObject({ selector: z.string(), text: z.string() }),
+  browser_type: z.strictObject({
+    ref: z.string().optional(),
+    selector: z.string().optional(),
+    text: z.string(),
+  }),
+  browser_wait: z
+    .strictObject({
+      text: z.string().optional(),
+      selector: z.string().optional(),
+      ref: z.string().optional(),
+      load: z.literal(true).optional(),
+      timeout_ms: z.number().int().optional(),
+    })
+    .transform(({ timeout_ms, ...rest }) => ({
+      ...rest,
+      ...(timeout_ms === undefined ? {} : { timeoutMs: timeout_ms }),
+    })),
+  browser_press: z.strictObject({
+    key: z.string(),
+    ref: z.string().optional(),
+    selector: z.string().optional(),
+  }),
   browser_scroll: z.strictObject({ dx: z.number().int(), dy: z.number().int() }),
   browser_read_text: z.strictObject({ selector: z.string().optional() }),
   browser_console: z.strictObject({ since: z.number().optional() }),
