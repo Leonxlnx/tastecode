@@ -20,7 +20,7 @@ const BUDGET = {
   catalogPerSkill: 160,
   toolsAgent: 3_606,
   toolsBrowser: 8_272,
-  toolsComputer: 13_792,
+  toolsComputer: 12_460,
   /** The tools a client that honours anthropic/alwaysLoad loads upfront (Claude Code). */
   toolsAlwaysLoaded: 1_560,
 }

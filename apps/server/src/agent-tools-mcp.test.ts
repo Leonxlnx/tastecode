@@ -504,10 +504,10 @@ describe('agent computer tools', () => {
     expect(withFrame('the user is asked before your first action')).toEqual(['computer_screenshot'])
     for (const name of COMPUTER.slice(1))
       expect(describe(name)).toContain('never type passwords or other secrets')
-    for (const name of ['browser_click', 'browser_type', 'browser_console'])
-      expect(describe(name)).toContain('as browser_open: never password or payment fields')
-    // All 18 tools: 11,300 characters of tools/list instead of 14,361.
-    expect(JSON.stringify(tools).length).toBeLessThanOrEqual(11_300)
+    // With #3022 the other browser tools carry no rule line; browser_open says the frame once for all of them.
+    expect(describe('browser_open')).toContain('The other browser_ tools act on this tab.')
+    // All 21 tools (with #3022's snapshot, wait and press): 12,450 characters of tools/list.
+    expect(JSON.stringify(tools).length).toBeLessThanOrEqual(12_450)
   })
 
   it('runs an action for the calling chat with defaults filled in', async () => {
