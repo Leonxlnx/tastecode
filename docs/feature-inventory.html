@@ -5477,10 +5477,13 @@
                   Browser pane's Open in a tab moves its page up, and a link's menu has Open in Tab;
                   a Browser tab is named by its page, a Terminal tab keeps its shell while another
                   tab is up, and both come back after a restart in their order, a Browser tab on its
-                  address; a chat tab further back than the one just left gives its rows back after
-                  a second and draws only what is on the screen when it comes back, at the same
-                  place (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>,
-                  <code>tabs.ts</code>, <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>)</span
+                  address, whose page loads only when the user goes to it (the one in front at the
+                  start shows its address and loads on Enter, Reload or coming to the front again,
+                  so a page that flooded at quit cannot freeze the next start); a chat tab further
+                  back than the one just left gives its rows back after a second and draws only what
+                  is on the screen when it comes back, at the same place (<code>PageTabs.tsx</code>,
+                  <code>pageKinds.tsx</code>, <code>tabs.ts</code>, <code>MoreTabs.tsx</code>,
+                  <code>pages/rest.ts</code>)</span
                 ></span
               ></label
             >
