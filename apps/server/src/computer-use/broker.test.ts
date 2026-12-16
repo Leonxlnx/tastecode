@@ -782,6 +782,43 @@ describe('computer use broker', () => {
     await expect(again).resolves.toBeDefined()
   })
 
+  it('Stop of a chat that holds "Always" stops its running turn before it acts again', async () => {
+    const { broker, signal, answerNext, host, turns, asks } = setup()
+    answerNext('approve-session')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    broker.turnEnded('chat-a')
+    // The next turn runs under "Always" and has not acted yet.
+    turns.set('chat-a', 'turn-2')
+    expect(broker.status().controlling).toEqual([])
+    broker.stop('chat-a')
+    expect(host.interrupt).toHaveBeenCalledWith('chat-a')
+    // "Always" is gone: an action asks again.
+    const again = broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    await vi.waitFor(() => expect(asks()).toHaveLength(2))
+    broker.answer('chat-a', asks()[1]!.id, 'deny', 'desktop')
+    await expect(again).rejects.toThrow(/did not allow/)
+  })
+
+  it('Stop all stops the running turn of every chat that holds "Always"', async () => {
+    const { broker, signal, answerNext, host, turns } = setup()
+    answerNext('approve-session')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    broker.turnEnded('chat-a')
+    turns.set('chat-a', 'turn-2')
+    broker.stop()
+    expect(host.interrupt).toHaveBeenCalledWith('chat-a')
+  })
+
+  it('Stop of a chat that holds "Always" but has no turn running stops nothing', async () => {
+    const { broker, signal, answerNext, host, turns } = setup()
+    answerNext('approve-session')
+    await broker.run({ threadId: 'chat-a' }, { action: 'screenshot' }, signal)
+    turns.delete('chat-a')
+    broker.turnEnded('chat-a')
+    broker.stop('chat-a')
+    expect(host.interrupt).not.toHaveBeenCalled()
+  })
+
   it('ends the action under way when the turn ends or the agent hangs up', async () => {
     const typing = () =>
       fakeDriver({
