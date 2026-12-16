@@ -293,13 +293,12 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-15 dev 2b821fc2b (c2ad3e9bc plus docs); Leon's decisions of December 15 land by
-          integrate/decisions-1215; the final build is final build 3 of the night, of dev c2ad3e9bc
-          (in the night to December 15, 14 pull requests merged: speed and memory changes with no
-          visible change, Browser fixes and tests; 22 drafts wait for Leon; the morning's test pass
-          found no new bug in the landings), on dev since 3317d2ad6 the luneri-ui landing (PR #2712,
-          base 26f261e61) · the launch is delayed (Leon, 15 December, about 00:30) · parallel runs
-          #2806, #2808, #2809 after the launch · nightly 8a60342f · main dd8f4264</span
+          >2026-12-16 dev 992779750; Leon's decisions of December 15 have landed (#3017, #3013,
+          #3023 to #3025); the final build is final build 6, of dev 992779750 (six new drafts wait
+          for Leon: #3018, #3019, #3020, #3021, #3022, #3026; six more wait for a run with a real
+          agent), on dev since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · the
+          launch is delayed (Leon, 15 December, about 00:30) · parallel runs #2806, #2808, #2809
+          after the launch · nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -936,6 +935,70 @@
           <a href="https://github.com/Leonxlnx/tastecode/pull/2975">#2975</a>. Closed with their
           branches kept: #3000, #3001, #2981, #2984, #2986, #3002, #2939, #2925. Waiting for a run
           with a real agent: #2985, #2998, #2992, #2993, #2995 and #2982.
+        </p>
+        <p class="sub">
+          The night to December 16, dev 992779750. What Leon's answers approved has landed: the
+          integration <a href="https://github.com/Leonxlnx/tastecode/pull/3017">#3017</a> at 22:40
+          (tabs that can be a Browser or a Terminal with the tab strip's + one click, the tab keys,
+          dragging chats and projects, the Browser's page states with a fix found in its walk,
+          Reload over a page that doesn't answer now waits for the page's process to be gone, and
+          the waiting card's note),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3013">#3013</a> at 23:27 (chat tabs
+          that are not in front give their rows back; with the Chat info panel open, back to a
+          rested 1,000-item chat took 353 ms on dev, 555 ms in the first version and 142 ms with the
+          fix, the top turn at the same pixel in 15 of 15; with ten mixed tabs, memory after 28
+          switches 399.6 to 310.9 MB, no Browser page reloaded and the Terminal's screen kept;
+          timings under foreign load), and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3023">#3023</a>
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3024">#3024</a>
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3025">#3025</a> at 05:06 (the chat
+          list sends only what changed: an optional revision on projects.list and optional changed
+          rows on projects.changed; with 2,004 chats a chat-level change costs under 1 KB and no
+          read, where it cost about 486 KB and one full read per window; project-level changes still
+          read again; no main-thread gain is claimed. Proven in the packaged build with two windows,
+          the auto title and the working and unread marks, fixture history and a reconnect in a
+          burst; that proof found a wrong list dev already had, a timed history refresh added chats
+          without announcing the change, fixed in #3024). Closed on Leon's no: #3000, #3001 with
+          #2981 #2984 #2986, #3002, #2939, #2925. Found on the landed code: a Browser tab left open
+          in front on a page with an endless console loop freezes every start for 10 to 15 s (the
+          page loads, is ended again by #3014 and shows "This page crashed"; nobody is locked out,
+          the tab can be closed once the window answers); the fix is the draft
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3026">#3026</a> (the Browser tab in
+          front at the start shows its address and loads only on Enter, Reload or coming back to it;
+          0.2 to 0.4 s in every case measured, most of them once). A Terminal tab opens only from
+          the palette. New drafts for Leon:
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3018">#3018</a> (one page for
+          everything that waits on the user, with a count; adds an optional host-contracts field),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3019">#3019</a> and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3020">#3020</a> (steps between the
+          user's messages, an index, a rail),
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3021">#3021</a> and
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3022">#3022</a> (the agents' Browser
+          tools: an outline with references, wait, press; fewer characters per request where every
+          tool is loaded; contracts), and #3026. Still waiting for a run with a real agent: #2985
+          #2998 #2992 #2993 #2995 and #2982. Final build 6 is the release edition of dev 992779750,
+          made from 05:07 to 05:10: an unpacked app of 1,941 files (394,540,180 bytes; app.asar
+          SHA-256 C7B81875C7A5199A9BA86B6DAEA730C581E1D446AD23EAE81382CE9DF8194D12) and an unsigned
+          installer file TasteCode-0.6.0-win-x64.exe (144,076,920 bytes; SHA-256
+          3534FBA5B348DC5D7AD3C28A5FA4BC902D416351E7459320424FA99F30833A7D), under
+          installer\final-992779750 in the coordination folder; not installed, never started where
+          it lies, its installer never run, not a release. The preview build is the branch
+          preview/1216 at 63d96102e (dev 09da439d7 plus the six new drafts, the token drafts, #2982
+          and the chat-list change at its earlier head, so without the history-refresh fix; port
+          4411 baked; 1,941 files, 394,590,560 bytes; app.asar SHA-256
+          70A367638CE9F792F13A8208C5798C11F1AF553BACBF2709EE7B892B59FF27ED), under
+          installer\preview-63d96102e with <code>Try-Preview.cmd</code>; the launcher's proof was
+          made on its predecessor e032b0930 (only port 4411 listened, nothing connected to 4311, all
+          62 written files in its own data folder, nothing of the installed app changed), with 10 of
+          10 starts on both. Mistakes of the night: the coordinator sent every agent to one build
+          worktree, and at 03:13 two builds overwrote each other's checkout, so one "BUILD OK" was
+          the other agent's branch (found from the logs' times; the build was discarded unused and
+          redone in the agent's own worktree; a rule was added); one agent's interface swap left the
+          port in index.html, so two starts of its copies tried to open port 4311, found it taken by
+          the installed app and exited (the installed app was not touched; a rule was added); the
+          laptop ran on battery for half an hour. Nothing was installed, released or published; main
+          and nightly were not touched. Not verified: a real agent, macOS beyond the hosted tests, a
+          real keyboard for the new keys.
         </p>
         <p class="sub">
           The night to December 15, dev d2dd694e9: Leon delayed the launch (15 December, about
@@ -2284,7 +2347,7 @@
 
           <div class="lane l-done">
             <header>
-              Landing with Leon's decisions of December 15
+              Landed with Leon's decisions of December 15
               <span class="count">5</span>
             </header>
             <ul>
