@@ -148,8 +148,12 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
       return
     }
     if (apply(change)) {
-      settle()
-      build()
+      // Shown on the same beat a read was: a burst of changes rebuilds the list once.
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        settle()
+        build()
+      }, CHANGED_MS)
       return
     }
     revision = undefined

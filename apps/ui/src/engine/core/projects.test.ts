@@ -182,6 +182,7 @@ describe('projects store: changes the server names', () => {
       [project('/one', [chat('a', { title: 'x' }), chat('b'), chat('c')]), two],
       [{ path: '/one', update: [chat('a', { title: 'x' })] }],
     )
+    await vi.advanceTimersByTimeAsync(1000)
     expect(t.store.projects()[1]).toBe(before[1])
     expect(t.store.projects()[0]!.sessions[1]).toBe(before[0]!.sessions[1])
   })
@@ -270,6 +271,7 @@ describe('projects store: changes the server names', () => {
       [project('/one', [chat('a'), chat('b', { title: 'B' }), chat('c')]), two],
       [{ path: '/one', update: [chat('b', { title: 'B' })] }],
     )
+    await vi.advanceTimersByTimeAsync(1000)
     expect(t.store.session('a')?.session.title).toBe('Mine')
     expect(t.store.session('b')?.session.title).toBe('B')
     t.store.patch('a', { title: 'Mine' })
@@ -279,5 +281,25 @@ describe('projects store: changes the server names', () => {
     )
     t.store.unpatch('a', 'title')
     expect(t.store.session('a')?.session.title).toBe('Mine')
+  })
+
+  it('rebuilds once for a burst of changes, on the beat a read had', async () => {
+    const t = setup([one, two])
+    await flush()
+    const listener = vi.fn()
+    t.store.subscribe(listener)
+    let sessions = one.sessions
+    for (let index = 0; index < 5; index += 1) {
+      sessions = sessions.map((session) =>
+        session.id === 'a' ? { ...session, title: `T${index}` } : session,
+      )
+      t.change([project('/one', sessions), two], [{ path: '/one', update: [sessions[0]!] }])
+      await vi.advanceTimersByTimeAsync(40)
+    }
+    expect(listener).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(150)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(t.reads).toBe(1)
+    expect(t.store.projects()).toEqual([project('/one', sessions), two])
   })
 })
