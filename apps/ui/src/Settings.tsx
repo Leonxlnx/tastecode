@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { WAITING_KEYS } from './features/waiting/keys'
+import { WAITING_WORDS } from './features/waiting/items'
 import type { Agent, AgentAccount, GitHubStatus } from '@yolren/contracts'
 import {
   addAccount,
@@ -811,6 +813,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
       name: 'Everywhere',
       keys: [
         ['Search', mod('K')],
+        [WAITING_WORDS.title, WAITING_KEYS],
         ['Settings', mod(',')],
         ['Keyboard shortcuts', mod('/')],
         ['Open or close the sidebar', mod('B')],

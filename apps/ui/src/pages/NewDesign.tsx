@@ -42,8 +42,11 @@ import {
   SettingsIcon,
   StopIcon,
   TerminalIcon,
+  WaitingIcon,
   YouIcon,
 } from '../icons'
+import { isWaitingKey, WAITING_KEYS } from '../features/waiting/keys'
+import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
 import { NO_FOLDER } from '../places'
 import {
@@ -152,6 +155,9 @@ const railFade = (open: number) => {
 
 const Settings = lazy(() => import('../Settings').then((m) => ({ default: m.Settings })))
 const NewProject = lazy(() => import('../NewProject').then((m) => ({ default: m.NewProject })))
+const Waiting = lazy(() =>
+  import('../features/waiting/Waiting').then((m) => ({ default: m.Waiting })),
+)
 const PullRequests = lazy(() =>
   import('../PullRequests').then((m) => ({ default: m.PullRequests })),
 )
@@ -696,6 +702,13 @@ export function NewDesign() {
         run: () => go('pull-requests'),
       },
       {
+        id: 'waiting',
+        label: WAITING_WORDS.title,
+        keys: WAITING_KEYS,
+        icon: <WaitingIcon />,
+        run: () => inTab('waiting'),
+      },
+      {
         id: 'open-folder',
         label: 'Open folder…',
         icon: <FolderOpenIcon />,
@@ -819,6 +832,14 @@ export function NewDesign() {
           setPages({ ...pages, on: tab.id })
           return
         }
+      }
+      if (isWaitingKey(e)) {
+        e.preventDefault()
+        // The overview of what waits: up, or closed when it's up.
+        const on = pages.tabs.find((tab) => tab.id === pages.on)
+        if (on?.page === 'waiting') closePage(on.id)
+        else inTab('waiting')
+        return
       }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === '/') {
         e.preventDefault()
@@ -982,7 +1003,9 @@ export function NewDesign() {
           <ModuleNav
             active={active}
             onSelect={(page) => {
-              go(page)
+              // The overview of what waits comes up beside the page that's up, not in its place.
+              if (page === 'waiting') inTab(page)
+              else go(page)
               if (page === 'new-chat') focusBox()
             }}
           />
@@ -1070,6 +1093,15 @@ export function NewDesign() {
                     <TerminalPane active={on && !(panel.open && panel.wide)} />
                   </Suspense>
                 </section>
+              )}
+              {tab.page === 'waiting' && (
+                <Suspense fallback={null}>
+                  <Waiting
+                    active={on && !(panel.open && panel.wide)}
+                    onOpen={(sent) => inTab(`chat:${sent}`)}
+                    onClose={() => closePage(tab.id)}
+                  />
+                </Suspense>
               )}
               {tab.page === 'pull-requests' && (
                 <Suspense fallback={null}>
