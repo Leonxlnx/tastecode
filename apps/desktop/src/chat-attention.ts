@@ -54,6 +54,8 @@ export type ChatAttentionChange = {
   notify: ChatNotification[]
   /** Chats whose state changed: a notification still up for one of them is out of date. */
   stale: string[]
+  /** At least one chat newly needs an answer while the window is away. */
+  requestAttention: boolean
   /** The badge count after this report. */
   badge: number
 }
@@ -104,12 +106,17 @@ export class ChatAttention {
 
     const notify: ChatNotification[] = []
     const stale: string[] = []
+    let requestAttention = false
     for (const chat of report.chats) {
-      if (previous.get(chat.id) === chat.state) continue
+      const before = previous.get(chat.id)
+      if (before === chat.state) continue
       stale.push(chat.id)
       if (!isWaiting(chat.state)) {
         this.#unseen.delete(chat.id)
       } else if (announce) {
+        if (chat.state !== 'failed' && before !== 'approval' && before !== 'input') {
+          requestAttention = true
+        }
         this.#unseen.add(chat.id)
         if (shows)
           notify.push({ chatId: chat.id, title: this.#titles.get(chat.id)!, notice: chat.state })
@@ -125,7 +132,7 @@ export class ChatAttention {
         notify.push({ chatId: id, title: previousTitles.get(id) ?? 'New chat', notice: 'finished' })
       }
     }
-    return { notify, stale, badge: this.badge }
+    return { notify, stale, requestAttention, badge: this.badge }
   }
 }
 
