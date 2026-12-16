@@ -1180,6 +1180,77 @@ export const ComposerDefaultsSchema = z.object({
 })
 export type ComposerDefaults = z.infer<typeof ComposerDefaultsSchema>
 
+/** One chat in `projects.list`, as listed inside its project. */
+export const ProjectSessionSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  provider: ProviderIdSchema,
+  agent: z.string().optional(),
+  /** Server-owned API connection used when restoring this chat. */
+  connectionId: z.string().min(1).optional(),
+  /** The provider account this chat is pinned to. Absent means default. */
+  accountId: z.string().min(1).optional(),
+  /**
+   * The earlier chat this one carries on (`thread.start`'s
+   * `continueFrom`), so the earlier chat can link to it.
+   */
+  continuedFrom: z.string().min(1).optional(),
+  createdAt: z.number(),
+  /** True while the agent is actively working on a turn. */
+  running: z.boolean(),
+  /**
+   * A turn of this chat is running outside TasteCode, in the provider's
+   * CLI or its own app. TasteCode shows it but cannot stop or steer it.
+   */
+  runningElsewhere: z.boolean().optional(),
+  /** Pinned chats appear in the rail's shared Pinned section. */
+  pinned: z.boolean().optional(),
+  /** Richer server-derived state for the inbox sidebar. */
+  status: ThreadInboxStatusSchema.optional(),
+  unread: z.boolean().optional(),
+  /**
+   * Its last turn was cut when the app closed (the server ended it as
+   * interrupted as it started again): the chat reads as stopped until
+   * another turn ends. Absent from servers that predate it.
+   */
+  stopped: z.boolean().optional(),
+  /** Absent until the server supports the inbox lifecycle. */
+  lifecycle: ThreadLifecycleSchema.optional(),
+  closedAt: z.number().optional(),
+  /** The private checkout branch, when this session is isolated. */
+  worktreeBranch: z.string().optional(),
+  /**
+   * The model of the chat's shared setup (`thread.settings`), so a
+   * list can show or filter by it. Absent until a client chose one.
+   */
+  model: z.string().min(1).optional(),
+  /**
+   * When the chat last had activity: a prompt, a turn starting or
+   * ending, a request for the user. Lets a list order chats by
+   * recency. Absent from servers that predate it.
+   */
+  lastActiveAt: z.number().optional(),
+})
+export type ProjectSession = z.infer<typeof ProjectSessionSchema>
+
+/**
+ * The chats of one project that changed since the list a client holds, in
+ * `projects.changed`. Applied in this order: `remove` drops chats by id,
+ * `update` replaces chats in place by id, `insert` adds chats at their index
+ * in the project's new list (in the order given), and `order`, when present,
+ * is every chat id of the project in its new order.
+ */
+export const ProjectSessionsChangeSchema = z.object({
+  path: z.string(),
+  remove: z.array(z.string()).optional(),
+  update: z.array(ProjectSessionSchema).optional(),
+  insert: z
+    .array(z.object({ index: z.number().int().nonnegative(), session: ProjectSessionSchema }))
+    .optional(),
+  order: z.array(z.string()).optional(),
+})
+export type ProjectSessionsChange = z.infer<typeof ProjectSessionsChangeSchema>
+
 export const methods = {
   'client.capabilities': {
     params: z.object({
@@ -2044,60 +2115,15 @@ export const methods = {
            * rather than as a project of their own.
            */
           chat: z.boolean().optional(),
-          sessions: z.array(
-            z.object({
-              id: z.string(),
-              title: z.string(),
-              provider: ProviderIdSchema,
-              agent: z.string().optional(),
-              /** Server-owned API connection used when restoring this chat. */
-              connectionId: z.string().min(1).optional(),
-              /** The provider account this chat is pinned to. Absent means default. */
-              accountId: z.string().min(1).optional(),
-              /**
-               * The earlier chat this one carries on (`thread.start`'s
-               * `continueFrom`), so the earlier chat can link to it.
-               */
-              continuedFrom: z.string().min(1).optional(),
-              createdAt: z.number(),
-              /** True while the agent is actively working on a turn. */
-              running: z.boolean(),
-              /**
-               * A turn of this chat is running outside TasteCode, in the provider's
-               * CLI or its own app. TasteCode shows it but cannot stop or steer it.
-               */
-              runningElsewhere: z.boolean().optional(),
-              /** Pinned chats appear in the rail's shared Pinned section. */
-              pinned: z.boolean().optional(),
-              /** Richer server-derived state for the inbox sidebar. */
-              status: ThreadInboxStatusSchema.optional(),
-              unread: z.boolean().optional(),
-              /**
-               * Its last turn was cut when the app closed (the server ended it as
-               * interrupted as it started again): the chat reads as stopped until
-               * another turn ends. Absent from servers that predate it.
-               */
-              stopped: z.boolean().optional(),
-              /** Absent until the server supports the inbox lifecycle. */
-              lifecycle: ThreadLifecycleSchema.optional(),
-              closedAt: z.number().optional(),
-              /** The private checkout branch, when this session is isolated. */
-              worktreeBranch: z.string().optional(),
-              /**
-               * The model of the chat's shared setup (`thread.settings`), so a
-               * list can show or filter by it. Absent until a client chose one.
-               */
-              model: z.string().min(1).optional(),
-              /**
-               * When the chat last had activity: a prompt, a turn starting or
-               * ending, a request for the user. Lets a list order chats by
-               * recency. Absent from servers that predate it.
-               */
-              lastActiveAt: z.number().optional(),
-            }),
-          ),
+          sessions: z.array(ProjectSessionSchema),
         }),
       ),
+      /**
+       * The list's revision: `projects.changed` with the next revision and
+       * `sessions` carries what changed since. Absent when the server cannot
+       * name one (older servers, or a list newer than its last change).
+       */
+      revision: z.number().int().nonnegative().optional(),
     }),
   },
   /**
@@ -3004,8 +3030,17 @@ export const channels = {
    * was started, renamed, pinned, moved or deleted, or a project was added,
    * renamed, pinned or removed, possibly by another client. Clients call
    * `projects.list` again; older clients ignore it.
+   *
+   * `revision` is the list's revision after the change. With `sessions`, the
+   * change touched chats only: a client whose list has revision `revision - 1`
+   * may apply `sessions` (each project's changed chats; projects not named are
+   * unchanged) instead of reading the list. Any other client, and every client
+   * when `sessions` is absent, reads `projects.list` again.
    */
-  'projects.changed': z.object({}),
+  'projects.changed': z.object({
+    revision: z.number().int().nonnegative().optional(),
+    sessions: z.array(ProjectSessionsChangeSchema).optional(),
+  }),
   /** Phone access changed: turned on or off, a phone paired, connected or left. */
   'phone.changed': PhoneAccessStatusSchema,
   /** Computer use was turned on or off, or a chat began or ended controlling the computer. */
