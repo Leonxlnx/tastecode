@@ -180,9 +180,6 @@ const BROWSER_FRAME = `It drives this chat's own browser tab in ${PRODUCT_NAME},
  */
 const ALWAYS_LOAD = { 'anthropic/alwaysLoad': true } as const
 
-/** The other browser tools point at browser_open's description instead of repeating it. */
-const BROWSER_SAME = 'Same browser tab and rules as browser_open: never password or payment fields.'
-
 const urlInput = {
   type: 'object',
   properties: { url: { type: 'string', description: 'An http or https URL.' } },
@@ -200,13 +197,13 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_navigate',
-    description: `Load another page in the open browser tab. ${BROWSER_SAME}`,
+    description: `Load another page in the open browser tab.`,
     inputSchema: urlInput,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
   {
     name: 'browser_screenshot',
-    description: `A PNG of the visible page, one image pixel per CSS pixel, so a point on it is a point browser_click takes. A page wider than 1600 CSS pixels is scaled down to 1600 px. ${BROWSER_SAME}`,
+    description: `A PNG of the visible page, one image pixel per CSS pixel, so a point on it is a point browser_click takes. A page wider than 1600 CSS pixels is scaled down to 1600 px.`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
@@ -219,7 +216,7 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_click',
-    description: `Click an element by ref from browser_snapshot, by CSS selector, or a point (x, y) in CSS pixels of the visible page. ${BROWSER_SAME}`,
+    description: `Click an element by ref from browser_snapshot, by CSS selector, or a point (x, y) in CSS pixels of the visible page.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -234,7 +231,7 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_type',
-    description: `Type text into the input or text area a ref from browser_snapshot or a CSS selector names. ${BROWSER_SAME}`,
+    description: `Type text into the input or text area a ref from browser_snapshot or a CSS selector names.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -280,7 +277,7 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_scroll',
-    description: `Scroll the page by dx and dy CSS pixels. ${BROWSER_SAME}`,
+    description: `Scroll the page by dx and dy CSS pixels.`,
     inputSchema: {
       type: 'object',
       properties: { dx: { type: 'integer' }, dy: { type: 'integer' } },
@@ -291,7 +288,7 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_read_text',
-    description: `Read the page's visible text, or one element's by CSS selector. ${BROWSER_SAME}`,
+    description: `Read the page's visible text, or one element's by CSS selector.`,
     inputSchema: {
       type: 'object',
       properties: { selector: { type: 'string' } },
@@ -302,7 +299,7 @@ const BROWSER_TOOLS = [
   },
   {
     name: 'browser_console',
-    description: `Read the page's console messages, optionally only those since a time in ms since the epoch. ${BROWSER_SAME}`,
+    description: `Read the page's console messages, optionally only those since a time in ms since the epoch.`,
     inputSchema: {
       type: 'object',
       properties: { since: { type: 'number', minimum: 0 } },
