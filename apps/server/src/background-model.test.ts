@@ -425,6 +425,8 @@ describe('background completion', () => {
         effort: 'low',
         approval: 'ask',
         ephemeral: true,
+        // A writing job never uses tools; their definitions stay out of its requests.
+        toolless: true,
       })
       expect(session.disposed).toBe(true)
       expect(startOptions?.serviceTier).toBe(serviceTier)
