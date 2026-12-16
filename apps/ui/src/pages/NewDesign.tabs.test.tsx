@@ -273,6 +273,28 @@ describe('a Browser tab among the others', () => {
     expect(stubs()[0]!.dataset['start']).toBe('http://127.0.0.1:4941/b')
     expect(stubs()[0]!.dataset['session']).toBe('agent')
   })
+
+  it('tells only the Browser tab in front at the start to wait for the user', async () => {
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({
+        tabs: [
+          { page: 'browser', state: { url: 'http://127.0.0.1:4941/a', session: 'user' } },
+          { page: 'browser', state: { url: 'http://127.0.0.1:4941/b', session: 'user' } },
+        ],
+        on: 0,
+      }),
+    )
+    await start()
+    // Only the tab in front is mounted at the start, and it waits.
+    expect(stubs()).toHaveLength(1)
+    expect(browsers.tabs.get(1)!.wait).toBe(true)
+    // A tab further back mounts when the user goes to it, and loads at once.
+    await press('2')
+    expect(stubs()).toHaveLength(2)
+    expect(browsers.tabs.get(2)!.start.url).toBe('http://127.0.0.1:4941/b')
+    expect(browsers.tabs.get(2)!.wait).toBe(false)
+  })
 })
 
 describe('a tab asked for elsewhere', () => {
