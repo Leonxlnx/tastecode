@@ -2272,6 +2272,10 @@ describe('reply style', () => {
         'When a task is done, end the turn with a short wrap-up',
       )
       expect(startedOptions[0]?.instructions).toContain('Skip file-by-file inventories')
+      expect(startedOptions[0]?.instructions).toContain(
+        'The app shows every change and step, so do not list the files you changed',
+      )
+      expect(startedOptions[0]?.instructions).toContain('keep your words to the conclusion')
     },
   )
 
