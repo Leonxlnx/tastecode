@@ -190,7 +190,10 @@ const isProject = objectValidator<Project>({
   chat: optional(isBoolean),
   sessions: arrayOf(isSession),
 })
-const isProjectsList = objectValidator<ResultOf<'projects.list'>>({ projects: arrayOf(isProject) })
+const isProjectsList = objectValidator<ResultOf<'projects.list'>>({
+  projects: arrayOf(isProject),
+  revision: optional(isNonnegativeInteger),
+})
 const isProvidersList = objectValidator<ResultOf<'providers.list'>>({
   providers: arrayOf(isProvider),
 })
