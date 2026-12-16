@@ -19,8 +19,10 @@ const BUDGET = {
   subagent: 388,
   catalogPerSkill: 160,
   toolsAgent: 3_606,
-  toolsBrowser: 8_841,
-  toolsComputer: 14_361,
+  toolsBrowser: 8_272,
+  toolsComputer: 13_792,
+  /** The tools a client that honours anthropic/alwaysLoad loads upfront (Claude Code). */
+  toolsAlwaysLoaded: 1_560,
 }
 
 type Modules = {
@@ -185,5 +187,24 @@ describe('what Syntax adds to every agent session', () => {
     expect(texts).not.toMatch(/\b20\d\d-\d\d-\d\d\b/)
     expect(texts).not.toMatch(/\b\d\d:\d\d(:\d\d)?\b/)
     expect(texts).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)
+  })
+  it('marks only what a first step needs to load upfront, and says the browser frame once', async () => {
+    const modules = await load()
+    const { tools } = JSON.parse(await toolsList(modules, { browser: true, computer: true })) as {
+      tools: Array<{ name: string; description: string; _meta?: Record<string, unknown> }>
+    }
+    const upfront = tools.filter((tool) => tool._meta?.['anthropic/alwaysLoad'] === true)
+    expect(upfront.map((tool) => tool.name)).toEqual([
+      'browser_open',
+      'browser_snapshot',
+      'browser_read_text',
+    ])
+    expect(JSON.stringify(upfront).length).toBeLessThanOrEqual(BUDGET.toolsAlwaysLoaded)
+    // Every tool a client may defer is still listed whole for a client that does not.
+    expect(tools.length).toBeGreaterThan(upfront.length + 8)
+    const frame = 'in a browser session of its own'
+    expect(
+      tools.filter((tool) => tool.description.includes(frame)).map((tool) => tool.name),
+    ).toEqual(['browser_open'])
   })
 })

@@ -35,6 +35,7 @@ function fakeGuest(session: Session, type = 'webview') {
     executeJavaScriptInIsolatedWorld: vi.fn(async () => 'own world'),
     capturePage: vi.fn(async () => ({ toDataURL: () => 'data:image/png;base64,AAAA' })),
     loadURL: vi.fn(async () => undefined),
+    sendInputEvent: vi.fn(),
   }
 }
 
@@ -86,6 +87,26 @@ describe('what an agent may reach in the in-app browser', () => {
     expect(() => parseAgentAct(null)).toThrow()
   })
 
+  it('presses only known keys, never a paste', () => {
+    expect(parseAgentAct({ kind: 'key', key: 'Enter', modifiers: [] })).toEqual({
+      kind: 'key',
+      key: 'Enter',
+      modifiers: [],
+    })
+    expect(parseAgentAct({ kind: 'key', key: 'a', modifiers: ['control'] })).toEqual({
+      kind: 'key',
+      key: 'a',
+      modifiers: ['control'],
+    })
+    // The user's clipboard never reaches an agent's page.
+    expect(() => parseAgentAct({ kind: 'key', key: 'v', modifiers: ['control'] })).toThrow()
+    expect(() => parseAgentAct({ kind: 'key', key: 'V', modifiers: ['meta', 'shift'] })).toThrow()
+    expect(() => parseAgentAct({ kind: 'key', key: 'PrintScreen', modifiers: [] })).toThrow()
+    expect(() => parseAgentAct({ kind: 'key', key: 'ab', modifiers: [] })).toThrow()
+    expect(() => parseAgentAct({ kind: 'key', key: 'a', modifiers: ['hyper'] })).toThrow()
+    expect(() => parseAgentAct({ kind: 'key', key: 'a' })).toThrow()
+  })
+
   it('runs each act on the checked page', async () => {
     expect(await runAgentAct(agentTab, { kind: 'page' })).toEqual({
       url: 'https://shop.test/',
@@ -99,6 +120,18 @@ describe('what an agent may reach in the in-app browser', () => {
     expect(await runAgentAct(agentTab, { kind: 'capture' })).toBe('data:image/png;base64,AAAA')
     await runAgentAct(agentTab, { kind: 'load', url: 'https://b.test/' })
     expect(agentTab.loadURL).toHaveBeenCalledWith('https://b.test/')
+    await runAgentAct(agentTab, { kind: 'key', key: 'Enter', modifiers: [] })
+    expect(agentTab.sendInputEvent.mock.calls.map(([event]) => event)).toEqual([
+      { type: 'keyDown', keyCode: 'Enter', modifiers: [] },
+      { type: 'char', keyCode: '\r', modifiers: [] },
+      { type: 'keyUp', keyCode: 'Enter', modifiers: [] },
+    ])
+    agentTab.sendInputEvent.mockClear()
+    await runAgentAct(agentTab, { kind: 'key', key: 'a', modifiers: ['control'] })
+    expect(agentTab.sendInputEvent.mock.calls.map(([event]) => event.type)).toEqual([
+      'keyDown',
+      'keyUp',
+    ])
   })
 })
 
@@ -130,12 +163,14 @@ describe('the window’s agent browser calls in main', () => {
     expect(guest.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled()
     expect(guest.capturePage).not.toHaveBeenCalled()
     expect(guest.loadURL).not.toHaveBeenCalled()
+    expect(guest.sendInputEvent).not.toHaveBeenCalled()
   }
   const acts = [
     { kind: 'page' },
     { kind: 'script', code: 'document.body.innerText' },
     { kind: 'capture' },
     { kind: 'load', url: 'https://evil.test/' },
+    { kind: 'key', key: 'Enter', modifiers: [] },
   ]
 
   it('refuses a tab in the user’s session, the app window and pop-up windows, for every call', async () => {

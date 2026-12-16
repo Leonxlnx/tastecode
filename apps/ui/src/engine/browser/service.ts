@@ -45,12 +45,39 @@ function commandOf(command: BrowserCommand, chat: string, url?: string): AgentBr
       return {
         ...base,
         action: 'click',
+        ...(command.ref !== undefined ? { ref: command.ref } : {}),
         ...(command.selector !== undefined ? { selector: command.selector } : {}),
         ...(command.x !== undefined ? { x: command.x } : {}),
         ...(command.y !== undefined ? { y: command.y } : {}),
       }
     case 'type':
-      return { ...base, action: 'type', selector: command.selector, text: command.text }
+      return {
+        ...base,
+        action: 'type',
+        ...(command.ref !== undefined ? { ref: command.ref } : {}),
+        ...(command.selector !== undefined ? { selector: command.selector } : {}),
+        text: command.text,
+      }
+    case 'snapshot':
+      return { ...base, action: 'snapshot' }
+    case 'wait':
+      return {
+        ...base,
+        action: 'wait',
+        ...(command.text !== undefined ? { text: command.text } : {}),
+        ...(command.selector !== undefined ? { selector: command.selector } : {}),
+        ...(command.ref !== undefined ? { ref: command.ref } : {}),
+        ...(command.load !== undefined ? { load: command.load } : {}),
+        ...(command.timeoutMs !== undefined ? { timeoutMs: command.timeoutMs } : {}),
+      }
+    case 'press':
+      return {
+        ...base,
+        action: 'press',
+        key: command.key,
+        ...(command.ref !== undefined ? { ref: command.ref } : {}),
+        ...(command.selector !== undefined ? { selector: command.selector } : {}),
+      }
     case 'scroll':
       return { ...base, action: 'scroll', dx: command.dx, dy: command.dy }
     case 'read_text':
