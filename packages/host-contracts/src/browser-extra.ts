@@ -13,11 +13,24 @@ export type AgentBrowserAction =
   | { action: 'open' | 'navigate'; url: string }
   /** The visible page as a PNG. */
   | { action: 'screenshot' }
-  /** Clicks the element a selector names, or the one at a point (CSS pixels of the visible
-      page). One or the other. */
-  | { action: 'click'; selector?: string; x?: number; y?: number }
-  /** Types into the field a selector names. Never a password or payment field. */
-  | { action: 'type'; selector: string; text: string }
+  /** Clicks the element a reference (from the latest snapshot) or a selector names, or the one
+      at a point (CSS pixels of the visible page). One of them. */
+  | { action: 'click'; ref?: string; selector?: string; x?: number; y?: number }
+  /** Types into the field a reference or a selector names. Never a password or payment field. */
+  | { action: 'type'; ref?: string; selector?: string; text: string }
+  /** An outline of the page: roles, names, values, and a reference for each usable element. */
+  | { action: 'snapshot' }
+  /** Waits for text, an element or the page settling, at most `timeoutMs`. */
+  | {
+      action: 'wait'
+      text?: string
+      selector?: string
+      ref?: string
+      load?: true
+      timeoutMs?: number
+    }
+  /** Presses a key or a chord, on an element (focused first) or the focused one. */
+  | { action: 'press'; key: string; ref?: string; selector?: string }
   | { action: 'scroll'; dx: number; dy: number }
   /** The page's text, or one element's. */
   | { action: 'read_text'; selector?: string }
