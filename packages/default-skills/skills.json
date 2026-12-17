@@ -9,7 +9,7 @@
   "skills": [
     {
       "folder": "cinetic",
-      "summary": "cinematic videos and motion design made in code",
+      "summary": "Remotion/React videos and existing Cinetic projects",
       "repository": "Leonxlnx/cinetic",
       "ref": "v3.0.0",
       "commit": "ba59853731b5c1a8053fcdc979120f62921ce040",
@@ -23,7 +23,7 @@
     },
     {
       "folder": "cinetic-studio",
-      "summary": "launch films and motion graphics with music and sound",
+      "summary": "new launch films and motion graphics with music and sound",
       "repository": "Leonxlnx/cinetic",
       "ref": "v3.0.0",
       "commit": "ba59853731b5c1a8053fcdc979120f62921ce040",
@@ -37,7 +37,7 @@
     },
     {
       "folder": "design-taste-frontend",
-      "summary": "art direction for websites (tasteskill)",
+      "summary": "art direction for websites and web dashboards (tasteskill)",
       "repository": "Leonxlnx/taste-skill",
       "ref": "v2.6.0",
       "commit": "7de35f0ae302b709f3d3e402d637288bd0298632",
