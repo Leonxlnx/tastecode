@@ -296,8 +296,10 @@ export function startEngine(
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
       else if (isSetupMessage(message)) setup.handle(message)
-      else if (isAgents(message)) agents.handle(message)
-      else if (isShell(message)) shell.handle(message)
+      else if (isAgents(message)) {
+        if (message.type === 'agents.refresh' && message.now) setup.refresh()
+        agents.handle(message)
+      } else if (isShell(message)) shell.handle(message)
       else if (isPhone(message)) phone.handle(message)
       else if (isRepo(message)) repo.handle(message)
       else if (isMcp(message)) mcp.handle(message)
