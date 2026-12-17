@@ -203,6 +203,18 @@ describe('phone access', () => {
     expect(await afterSimulator).toBe(
       '{"channel":"skills.changed","sequence":2,"data":{"provider":"codex","projectPath":"/repo"}}',
     )
+    // The desktop's terminals stay on the desktop: their output can hold anything typed there.
+    const afterTerminal = nextFrame(linked)
+    bus.broadcast('terminal.output', { terminalId: 'term', data: 'export TOKEN=secret\r\n' })
+    bus.broadcast('terminal.exit', { terminalId: 'term', exitCode: 0 })
+    bus.broadcast('skills.changed', { provider: 'codex', projectPath: '/repo' })
+    expect(await afterTerminal).toBe(
+      '{"channel":"skills.changed","sequence":3,"data":{"provider":"codex","projectPath":"/repo"}}',
+    )
+    const direct = nextFrame(linked)
+    server!.send('{"channel":"terminal.output","sequence":4,"data":{}}')
+    server!.send('{"channel":"thread.event","sequence":4,"data":{}}')
+    expect(await direct).toBe('{"channel":"thread.event","sequence":4,"data":{}}')
     linked.socket.close()
   })
 
