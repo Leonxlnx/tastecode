@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -18,6 +19,8 @@ const BUDGET = {
   visualFormat: 1_124,
   subagent: 388,
   catalogPerSkill: 160,
+  /** The lines of the skills packages/default-skills ships (five since cinetic v3). */
+  catalogShipped: 324,
   toolsAgent: 3_606,
   toolsBrowser: 8_841,
   toolsComputer: 14_361,
@@ -91,14 +94,15 @@ async function toolsList(
   }
 }
 
-/** A bundle of two skills, as the packaged app lays it out. */
-function bundle(): string {
-  const root = mkdtempSync(path.join(tmpdir(), 'harness-budget-skills-'))
-  folders.push(root)
-  const skills = [
+/** A bundle of two skills, or of the given ones, as the packaged app lays it out. */
+function bundle(
+  skills: ReadonlyArray<{ folder: string; summary: string }> = [
     { folder: 'alpha', summary: 'first test skill' },
     { folder: 'beta', summary: 'second test skill' },
-  ]
+  ],
+): string {
+  const root = mkdtempSync(path.join(tmpdir(), 'harness-budget-skills-'))
+  folders.push(root)
   writeFileSync(path.join(root, 'skills.json'), JSON.stringify({ skills }))
   for (const { folder } of skills) {
     mkdirSync(path.join(root, 'skills', folder), { recursive: true })
@@ -146,6 +150,20 @@ describe('what Syntax adds to every agent session', () => {
     expect(added.toolsAgent.length).toBeLessThanOrEqual(BUDGET.toolsAgent)
     expect(added.toolsBrowser.length).toBeLessThanOrEqual(BUDGET.toolsBrowser)
     expect(added.toolsComputer.length).toBeLessThanOrEqual(BUDGET.toolsComputer)
+  })
+
+  it('keeps the catalog of the skills it ships within its budget', async () => {
+    const manifest = JSON.parse(
+      readFileSync(
+        fileURLToPath(new URL('../../../packages/default-skills/skills.json', import.meta.url)),
+        'utf8',
+      ),
+    ) as { skills: Array<{ folder: string; summary: string }> }
+    const added = await snapshot(bundle(manifest.skills))
+    const catalogLines = added.catalog.split('\n').slice(1)
+    expect(catalogLines).toHaveLength(manifest.skills.length)
+    for (const line of catalogLines) expect(line.length).toBeLessThanOrEqual(BUDGET.catalogPerSkill)
+    expect(catalogLines.join('\n').length).toBeLessThanOrEqual(BUDGET.catalogShipped)
   })
 
   it('is the same bytes on another day and in a fresh process', async () => {
