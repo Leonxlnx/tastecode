@@ -293,14 +293,15 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-17 dev 1b0b8cc35; the designer's dark mode, his new app icon and the bundled
-          skills cinetic v3, taste-skill v2.6 and cook have landed (#3028, #3029, #3030, #3036); the
-          build for Leon's machine is the developer edition of dev 1b0b8cc35 (seven new drafts wait
-          for Leon: #3031, #3032, #3033, #3034, #3035, #3037, #3038; six from the night before are
-          brought up to dev; six more wait for a run with a real agent), on dev since 3317d2ad6 the
-          luneri-ui landing (PR #2712, base 26f261e61) · the launch is delayed (Leon, 15 December,
-          about 00:30) · parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f ·
-          main dd8f4264</span
+          >2026-12-17 dev 85730624c; the designer's dark mode, his new app icon and the bundled
+          skills cinetic v3, taste-skill v2.6 and cook have landed (#3028, #3029, #3030, #3036), and
+          waiting messages are held when a turn stops at a plan limit (#3040); the build for Leon's
+          machine is the developer edition of dev 85730624c (seven new drafts wait for Leon: #3031,
+          #3032, #3033, #3034, #3035, #3037, #3038; six from the night before are brought up to dev;
+          six more wait for a run with a real agent), on dev since 3317d2ad6 the luneri-ui landing
+          (PR #2712, base 26f261e61) · the launch is delayed (Leon, 15 December, about 00:30) ·
+          parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f · main
+          dd8f4264</span
         >
       </div>
     </div>
@@ -1003,7 +1004,7 @@
           real keyboard for the new keys.
         </p>
         <p class="sub">
-          The night to December 17, dev 1b0b8cc35. Leon asked (17 December, about 00:33) for cinetic
+          The night to December 17, dev 85730624c. Leon asked (17 December, about 00:33) for cinetic
           v3, taste-skill v2.6 and cook as the bundled skills, for the designer's assets and dark
           mode, and for the newest build to be installed on his machine after 14:00. The designer's
           repository had one push dev had not imported (his commit 551b32f: dark mode, a profile
@@ -1023,25 +1024,31 @@
           drawn in his dark colours; his profile page left out because it needs his own host; in
           dark his secondary text grey has a contrast of 2.95 to 3.75 where 4.5 is recommended, not
           changed); <a href="https://github.com/Leonxlnx/tastecode/pull/3036">#3036</a> (a skipped
-          theme transition's rejection is handled). Hosted CI also ran green on dev f9abd8745, where
-          two separate landings met. An independent tester on the developer edition of dev
-          7927ede34: INSTALL yes, with notes: the upgrade of a profile made by a copy of the
-          installed build c1e6a6152 kept every chat, project, pin, waiting message, setting and tab
-          and was dark from its first captured frame; every surface in dark and light, with all 20
-          agents of that edition, had nothing unreadable; 20 of 20 plain starts and 10 of 10 clean
-          quits; no S1 or S2 bug; two S3 (the console error fixed by #3036; Settings > Skills says
-          "Pick a project in the sidebar first" although clicking a project only folds it). Settled:
-          two testers could not drag a chat with a simulated mouse; the original steps moved it 3 of
-          3 times on four builds, today's dev among them (the list moves 44 px when a chat is picked
-          up, and their scripts aimed at a spot measured before). Closing the window hides the app
-          to the tray by design; "Quit Syntax" in the tray's menu ends it. Not fixed: a quit ends
-          with 0x80000003 in about 1 of 8 quits when a page that was ended for flooding sits in the
-          Browser pane (after the server has exited; cause not found). Drafts of the night for Leon:
-          <a href="https://github.com/Leonxlnx/tastecode/pull/3031">#3031</a> (only a Browser tab
-          whose page flooded waits at the next start: 0.2 to 0.7 s where dev froze 9 to 19 s),
-          <a href="https://github.com/Leonxlnx/tastecode/pull/3032">#3032</a> (a slowed page is
-          ended only if it still floods 10 s later; the original failure did not reproduce), the
-          designer's profile page on our own data
+          theme transition's rejection is handled);
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3040">#3040</a> at 08:01 (when a turn
+          fails and the chat's account is full by the readings the server holds, the waiting
+          messages are held as after a Stop, with the existing note; before, they went out one after
+          another on the full account: in a packaged build with stand-ins dev sent both others in
+          the same second, with the fix both stay and "Send next now" sends exactly one; an ordinary
+          error and a chat without readings behave as before; 8 tests). Hosted CI also ran green on
+          dev f9abd8745, where two separate landings met. An independent tester on the developer
+          edition of dev 7927ede34: INSTALL yes, with notes: the upgrade of a profile made by a copy
+          of the installed build c1e6a6152 kept every chat, project, pin, waiting message, setting
+          and tab and was dark from its first captured frame; every surface in dark and light, with
+          all 20 agents of that edition, had nothing unreadable; 20 of 20 plain starts and 10 of 10
+          clean quits; no S1 or S2 bug; two S3 (the console error fixed by #3036; Settings > Skills
+          says "Pick a project in the sidebar first" although clicking a project only folds it).
+          Settled: two testers could not drag a chat with a simulated mouse; the original steps
+          moved it 3 of 3 times on four builds, today's dev among them (the list moves 44 px when a
+          chat is picked up, and their scripts aimed at a spot measured before). Closing the window
+          hides the app to the tray by design; "Quit Syntax" in the tray's menu ends it. Not fixed:
+          a quit ends with 0x80000003 in about 1 of 8 quits when a page that was ended for flooding
+          sits in the Browser pane (after the server has exited; cause not found). Drafts of the
+          night for Leon: <a href="https://github.com/Leonxlnx/tastecode/pull/3031">#3031</a> (only
+          a Browser tab whose page flooded waits at the next start: 0.2 to 0.7 s where dev froze 9
+          to 19 s), <a href="https://github.com/Leonxlnx/tastecode/pull/3032">#3032</a> (a slowed
+          page is ended only if it still floods 10 s later; the original failure did not reproduce),
+          the designer's profile page on our own data
           <a href="https://github.com/Leonxlnx/tastecode/pull/3033">#3033</a>
           <a href="https://github.com/Leonxlnx/tastecode/pull/3034">#3034</a>
           <a href="https://github.com/Leonxlnx/tastecode/pull/3038">#3038</a>, his newer limit card
@@ -1052,34 +1059,47 @@
           <a href="https://github.com/Leonxlnx/tastecode/pull/3037">#3037</a> (dev used a typed @
           for the MCP servers' menu; in the draft that menu opens from the + menu only). The drafts
           #3018, #3019 and #3020 were merged up to dev on their branches and needed no change for
-          dark. A written comparison with the designer's app: 39 of his features are in dev (30 as
-          his code, 9 as dev's own version), 21 are not (among them: agents are never told that
-          visuals exist, acting on pull requests, integrations, resuming a Claude Code session). The
-          build for Leon's machine is the developer edition of dev 1b0b8cc35, built 05:40 to 05:43
-          the way his build of 12 December was made: TasteCode-0.6.0-win-x64.exe, 147,585,602 bytes,
-          SHA-256 A2EAF4B748C30A0D871DEFE0A8EABAD6B104395E5EBEF07FEDC4EB2B18C45264, app.asar SHA-256
-          C0A98EE24F1B3C3A6D5C2F9310CA757FE4DE392302001C5276419E2ACC68868D, port 4311, unsigned,
-          under installer\install-1b0b8cc35 in the coordination folder; nobody has started it (it
-          uses the installed app's port); the install procedure, rehearsed twice with made-up data,
-          backs up his data, starts this build once on a copy of the backup and only then runs the
-          installer, and keeps the installer of his current build as the way back (running it over
-          the newer version has never been tried). The release edition of the same commit is under
-          installer\final-1b0b8cc35 (2,715 files, 406,030,087 bytes; app.asar SHA-256
-          3400B08975DCBAA39914039BA5C1A47349623F7612AC00F029A73591782C17EE). The preview build is
-          preview/1217 at a47b843e4 (dev 1b0b8cc35 plus every waiting draft except #2994, #3003 and
-          #3026; port 4411; 2,717 files, 406,159,145 bytes; app.asar SHA-256
-          74BA738403F310384A7B3B57E0BB0C0F929B1E45BF4D26ACE6AF08AAC4CFB738), under
-          installer\preview-a47b843e4 with <code>Try-Preview.cmd</code>; its launcher was proven on
-          a copy (only port 4411 listened, nothing connected to 4311, 10 of 10 starts). The night
-          ran on one subscription: a chat started on another account may only begin in a mode that
-          asks before every command. Mistakes and slips: a preview script copied the wrong build
-          into the new preview folder and its agent caught it from its own facts file before
-          anything started; a stopped run left the shared lock taken for about three minutes; one
-          check build was baked with port 5060, which Chromium refuses; one agent ran a git fetch in
-          the main checkout (remote refs only). Nothing was released or published; main and nightly
-          were not touched. Not verified: a real agent (the skills in use, the drafts that change
-          what agents are told), the install build started, the installer run, macOS and Linux
-          beyond the hosted tests, a real keyboard and mouse.
+          dark. An agent then tested the drafts together on a build of the preview branch: all
+          twelve work side by side; one defect, in #3019 (Ctrl+G did not open the message index
+          while the focus sat on a chat row in the sidebar), is fixed on its branch; the bar "Agent
+          is using the browser" leaves 4 s after the agent's last command by design. A written
+          comparison with the designer's app: 39 of his features are in dev (30 as his code, 9 as
+          dev's own version), 21 are not (among them: agents are never told that visuals exist,
+          acting on pull requests, integrations, resuming a Claude Code session). The build for
+          Leon's machine is the developer edition of dev 85730624c, built 08:00 to 08:04 the way his
+          build of 12 December was made: TasteCode-0.6.0-win-x64.exe, 147,585,975 bytes, SHA-256
+          0C78F2E87B9789A5FF1E5BA6980A2E67D6A3F5194A0B20EED9315CA8EE4A6A08, app.asar SHA-256
+          C70DF635D78A8019E168F819C1DC417D7D2EF1A638011B4FA31BB8E8C017011E, port 4311, unsigned,
+          under installer\install-85730624c in the coordination folder (a first install build of dev
+          1b0b8cc35, made before #3040, is superseded). Nobody has started it in place (it uses the
+          installed app's port); a copy with only the port changed was run through the whole install
+          procedure with made-up data: a profile made by a copy of the installed build c1e6a6152
+          kept every chat, tab, waiting message and setting, the trial start passed 14 of 14 checks,
+          the copy made one HTTPS connection per start to an address in GitHub's range and none to
+          the feedback host, and the way back worked. The procedure backs up his data, starts this
+          build once on a copy of the backup and only then runs the installer, and keeps the
+          installer of his current build as the way back (running it over the newer version has
+          never been tried). The release edition of the same commit is under
+          installer\final-85730624c (2,715 files, 406,031,343 bytes; app.asar SHA-256
+          F5D8E92D6E7B069096CCBB69BBC12117A4AD4A7B4716C44EAE5A3168BA8648B8). The preview build is
+          preview/1217 at 900f56350 (dev 85730624c plus every waiting draft except #2994, #3003 and
+          #3026; port 4411; 2,717 files, 406,160,395 bytes; app.asar SHA-256
+          25937705A3C7055F7321AB96FE09634EB6DDE7F5B037323C6CECB9BF72D3040C), under
+          installer\preview-900f56350 with <code>Try-Preview.cmd</code>; its launcher was proven on
+          a copy (only port 4411 listened, nothing connected to 4311), and on it a turn that stopped
+          at a limit with two messages waiting kept both and kept the limit card up. The night ran
+          on one subscription: a chat started on another account may only begin in a mode that asks
+          before every command. Mistakes and slips: the coordinator's runs had never cleaned up
+          their test copies, and at 06:16 drive E: had 0.01 GB free (162 GB of copies from five
+          nights; the copies of the earlier nights were deleted, 146 GB free again; a rule was
+          added); a preview script copied the wrong build into the new preview folder and its agent
+          caught it from its own facts file before anything started; a stopped run left the shared
+          lock taken for about three minutes; one check build was baked with port 5060, which
+          Chromium refuses; one agent ran a git fetch in the main checkout (remote refs only).
+          Nothing was released or published; main and nightly were not touched. Not verified: a real
+          agent (the skills in use, the drafts that change what agents are told), the install build
+          started, the installer run, macOS and Linux beyond the hosted tests, a real keyboard and
+          mouse.
         </p>
         <p class="sub">
           The night to December 15, dev d2dd694e9: Leon delayed the launch (15 December, about
