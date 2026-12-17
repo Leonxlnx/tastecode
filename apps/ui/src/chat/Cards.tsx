@@ -1,10 +1,14 @@
-import { accountOf, nameOf, resets, tightest, useAgents, useNow } from '../agents'
-import { WarningIcon } from '../icons'
+import type { ChatSetup } from '@yolren/contracts'
+import { accountOf, nameOf, resets, resetsLeft, tightest, useAgents, useNow, when } from '../agents'
+import { LimitIcon } from '../icons'
+import { ResetButton } from '../ResetButton'
 import { PRODUCT_NAME } from '../product'
 import { askSettings } from '../settingsAsk'
-import { took } from './store'
+import { armResume, CONTINUE, disarmResume, useArmed } from './resume'
+import { roomElsewhere } from './accountRoom'
+import { setChatSetup, took } from './store'
 
-export const CONTINUE = 'Continue where you left off.'
+export { CONTINUE }
 
 const limitName = (label: string | undefined) =>
   label ? (/limit/i.test(label) ? label : `${label} limit`).toLowerCase() : 'usage limit'
@@ -37,31 +41,54 @@ export function CutCard({
   )
 }
 
+/**
+ * A turn stopped at its account's limit (the designer's newer card): what the account says,
+ * and the ways forward, each only by the person's click:
+ *
+ * - "Continue on <another account>": this chat, now, on another signed-in account of the same
+ *   agent that has room by the readings (accountRoom.ts). The chat moves there and says so.
+ * - "Use a reset": one of the account's resets, after a confirmation (ResetButton.tsx).
+ * - "Continue at <reset time>": arms the turn to go out by itself once THIS account's window
+ *   has reset, on this account and no other (resume.ts). Not offered in a side chat's window.
+ */
 export function LimitCard({
+  chat,
+  turn,
   agent: agentId,
   account: chosen,
+  setup,
   busy,
   onSay,
 }: {
+  chat: string
+  turn: string
   agent: string | undefined
   account: string | undefined
+  setup: ChatSetup | undefined
   busy: boolean
   onSay: (text: string) => void
 }) {
   const { agents } = useAgents()
-  const now = useNow()
+  const armedFor = useArmed(chat)
+  const armed = armedFor?.turn === turn ? armedFor : undefined
+  const now = useNow(armed ? 5_000 : 30_000)
   const agent = agents.find((one) => one.id === agentId)
   const account = agent ? accountOf(agent, chosen ?? agent.active) : undefined
   const full = account ? tightest(account) : undefined
   const out = account?.standing === 'held' || account?.standing === 'spent'
   const back = account?.until ?? full?.resetsAt
   const waiting = out && !!back && back > now
+  const spare = agentId ? roomElsewhere(agents, agentId, account?.id)?.account : undefined
   const who = agent && account ? nameOf(agent, account) : (agent?.name ?? 'The agent')
+  const spared = !!spare || (out && !!account?.resets)
+  // Arming lives in the main window, which sends it (chat/resumeWatch.ts).
+  const canArm =
+    !!chat && !location.hash.startsWith('#side-chat') && !!agent && !!account && !!setup
   return (
     <section className="yl-wrap yl-limitc" aria-label="Limit reached">
       <div className="yl-wrap__card yl-limitc__card">
         <span className="yl-limitc__mark" aria-hidden>
-          <WarningIcon size={16} />
+          <LimitIcon size={16} />
         </span>
         <div className="yl-limitc__words">
           <p className="yl-resume__title">
@@ -69,11 +96,13 @@ export function LimitCard({
           </p>
           <p className="yl-resume__line">
             {waiting
-              ? `${resets(back, now)}. `
+              ? armed
+                ? `${resets(back, now)}. The turn carries on by itself then.`
+                : `${resets(back, now)}.`
               : out
-                ? ''
-                : 'It’s back now, so the turn can carry on. '}
-            The turn stopped here, and nothing moved to another account.
+                ? 'Its limit hasn’t reset yet.'
+                : 'It’s back now, so the turn can carry on.'}
+            {out && account?.resets ? ` ${resetsLeft(account.resets)} left on this account.` : ''}
           </p>
         </div>
       </div>
@@ -82,14 +111,53 @@ export function LimitCard({
           Accounts
         </button>
         <span className="yl-files__gap" />
-        <button
-          className="yl-set__btn"
-          data-ink=""
-          disabled={busy || waiting}
-          onClick={() => onSay(CONTINUE)}
-        >
-          {waiting ? 'Waiting for the reset' : 'Try again'}
-        </button>
+        {spare && agent && (
+          <button
+            className="yl-set__btn"
+            disabled={busy}
+            onClick={() => {
+              disarmResume(chat)
+              setChatSetup(chat, { account: spare.id })
+              onSay(CONTINUE)
+            }}
+          >
+            Continue on {nameOf(agent, spare)}
+          </button>
+        )}
+        {agent && account && (
+          <ResetButton agent={agent} account={account} className="yl-set__btn" ink={!spare} />
+        )}
+        {waiting && back && armed ? (
+          <button className="yl-set__btn" disabled={busy} onClick={() => disarmResume(chat)}>
+            Don’t continue at {when(back, now)}
+          </button>
+        ) : waiting && back && canArm ? (
+          <button
+            className="yl-set__btn"
+            data-ink={spared ? undefined : ''}
+            disabled={busy}
+            onClick={() =>
+              armResume(chat, {
+                turn,
+                at: back,
+                agent: agent.id,
+                account: account.id,
+                setup: { ...setup, agent: agent.id },
+              })
+            }
+          >
+            Continue at {when(back, now)}
+          </button>
+        ) : (
+          <button
+            className="yl-set__btn"
+            data-ink={spared ? undefined : ''}
+            disabled={busy || waiting}
+            onClick={() => onSay(CONTINUE)}
+          >
+            {waiting ? 'Waiting for the reset' : out ? 'Try again' : 'Continue'}
+          </button>
+        )}
       </div>
     </section>
   )

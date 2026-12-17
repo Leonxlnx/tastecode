@@ -327,6 +327,8 @@ const ChatRow = memo(function ChatRow({
     case 'turn':
       return (
         <Turn
+          chat={id}
+          setup={info?.setup}
           agent={info?.setup.agent}
           account={info?.account}
           item={item}

@@ -7402,3 +7402,15 @@ button.yl-usage__use {
 .yl-set__submit:disabled {
   opacity: 0.35;
 }
+
+/* The designer's "Use a reset" (ResetButton.tsx). */
+.yl-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.yl-reset:disabled {
+  cursor: default;
+}
