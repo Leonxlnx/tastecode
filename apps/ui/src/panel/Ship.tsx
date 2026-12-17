@@ -56,8 +56,11 @@ export function ShipForm({
   onDone: (result: ShipResult, message: string) => void
   onCancel: () => void
 }) {
-  const base = onDefaultBranch(branch, state)
-  const into = state?.defaultBranch ?? base
+  // Fixed once Ship runs: the branch it starts moves the folder off the default branch, and the
+  // form must keep showing the plan it runs.
+  const [frozen, setFrozen] = useState<{ base?: string; into?: string } | null>(null)
+  const base = frozen ? frozen.base : onDefaultBranch(branch, state)
+  const into = frozen ? frozen.into : (state?.defaultBranch ?? base)
   const [name, setName] = useState(() => (base ? branchFrom(title) : ''))
   const [message, setMessage] = useState(typed)
   const [draft, setDraft] = useState(false)
@@ -99,6 +102,7 @@ export function ShipForm({
   const submit = async () => {
     if (!ready) return
     const text = message
+    setFrozen({ ...(base ? { base } : {}), ...(into ? { into } : {}) })
     setDone([])
     const result = await ship(
       { ...(base ? { branch: name.trim() } : {}), message: text, draft },

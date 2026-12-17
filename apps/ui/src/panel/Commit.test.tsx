@@ -603,6 +603,38 @@ describe('Ship: commit, push and open the pull request in one go', () => {
     expect($('.f-commit-done')?.textContent).toBe('Shipped: pull request #12 is open.Show')
   })
 
+  it('keeps showing its plan while it runs, though the folder has left the default branch', async () => {
+    happy()
+    engine.answers['repo.branch'] = (m) => ({ branch: (m as { branch: string }).branch })
+    let release = () => {}
+    engine.answers['repo.commit'] = () =>
+      new Promise((resolve) => {
+        release = () => resolve({ commit: HASH, branch: 'fix' })
+      })
+    engine.answers['repo.read'] = state({ branch: 'main', defaultBranch: 'main' })
+    await draw({ ...changes(), branch: 'main' })
+    await settle()
+    await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'Fix')
+    await click(button('Ship'))
+    await type($<HTMLInputElement>('.f-ship-branch')!, 'fix')
+    await click($('button[aria-label="Commit, push and open a pull request"][data-ink]'))
+    await settle()
+    // The branch was started: Changes now reads another branch.
+    engine.answers['repo.read'] = state({ branch: 'fix', defaultBranch: 'main' })
+    await draw({ ...changes(), branch: 'fix' })
+    await settle()
+    expect([...place.querySelectorAll('.f-ship-steps li')].map((li) => li.textContent)).toEqual([
+      'Start branch',
+      'Commit',
+      'Push',
+      'Open pull request',
+    ])
+    expect($('.f-commit-route')?.textContent).toContain('intomain')
+    release()
+    await settle()
+    await settle()
+  })
+
   it('a failed step stops the chain and says which, with the server’s words', async () => {
     happy()
     engine.answers['repo.read'] = state({ branch: 'feature', defaultBranch: 'main' })
