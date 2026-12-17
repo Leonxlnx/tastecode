@@ -30,7 +30,7 @@ const claude: Agent = {
   version: '2.1.0',
   active: 'default',
   chosen: 'default',
-  login: true,
+  login: 'browser',
   can: { accounts: true },
   accounts: [
     account('default', { email: 'me@example.com' }),
@@ -40,7 +40,7 @@ const claude: Agent = {
     account('acc-3', { label: 'Broken', signedIn: null, problem: 'auth.status failed' }),
     account('acc-4', { label: 'Out', signedIn: false, standing: 'off' }),
   ],
-} as Agent
+}
 const refreshed = vi.hoisted(() => ({ count: 0 }))
 vi.mock('../agents', async (original) => ({
   ...(await original<object>()),
