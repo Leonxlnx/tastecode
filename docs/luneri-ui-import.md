@@ -779,6 +779,15 @@ N%)`). `.yl-view img` keeps its white ground (a picture's).
 - Our own style sheets (`styles/features/*.css`) and `features/backdrop/DitherField.tsx`: the
   same literals on his roles, and the background field's ground follows the shown theme.
 
+### `apps/ui/src`: a skipped theme transition (2026-12-17)
+
+- `theme.ts` (his, new in `551b32f`): `paint` keeps the view transition it starts, catches the
+  rejection of its `ready` and ends the swap with `finished.then(done, done)` instead of
+  `finished.finally(done)`. Why: switching the theme again within about a second and a half
+  makes Chromium skip the running transition, which rejects `ready` with "AbortError: Transition
+  was skipped"; nothing handled it, so every quick second switch left an uncaught error in the
+  window's console. The look and its timing are unchanged.
+
 ### The limit card's ways forward (yolren `9898674`, 2026-12-17)
 
 From his `chat/Cards.tsx` (`LimitCard`), `chat/resume.ts`, `ResetButton.tsx`, `icons.tsx`
