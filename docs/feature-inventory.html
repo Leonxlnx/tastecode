@@ -2806,6 +2806,21 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >The chat list sends only what changed
+                <span class="ui ui-na">server or adapter</span>
+                <span class="d"
+                  >projects.list carries a revision and projects.changed the changed chat rows (a
+                  chat renamed, pinned, new or deleted, its title, status or unread mark, new chats
+                  a history refresh found); a window applies them when it holds the revision before,
+                  and reads the whole list as before on a gap, a project-level change, rows over 64
+                  KB, an older server or a reconnect (#3023 #3024 #3025)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Provider history import reads only what changed
                 <span class="ui ui-na">server or adapter</span>
                 <span class="d"
@@ -4003,21 +4018,23 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Default skills: cinetic, taste-skill (design-taste-frontend), cook and earshot ship
-                with TasteCode for every provider
+                >Default skills: cinetic and cinetic-studio (cinetic v3), taste-skill
+                (design-taste-frontend), cook and earshot ship with TasteCode for every provider
                 <span class="ui ui-na">server or adapter</span>
                 <span class="d"
-                  >cinetic (v2.0.0) needs Node 22 and ffmpeg, no Python, and fetches its own
-                  licensed sounds, music and logos (it no longer calls earshot); earshot (sound
-                  effects made in code) ships as its instructions; its tool is a Python package the
-                  skill tells the agent to install when it is missing; all are pinned to exact
-                  upstream commits in packages/default-skills/skills.json, fetched and hash-checked
-                  by its sync script (the files are not in git) and packaged as real files in
-                  resources/default-skills; taste-skill (v2.5.4) ships without any photograph or
-                  sample picture of its own (no photo library, no live photo search, no sample
-                  photographs, posters, films or product specs), with a local patch that points it
-                  at the user's own pictures (packages/default-skills/patches); the Skills page
-                  lists them read-only under Included with TasteCode, and $ offers them in the
+                  >cinetic (v3.0.0, the Remotion kit) needs Node 22 and ffmpeg, no Python, and
+                  fetches its own licensed sounds, music and logos (it no longer calls earshot);
+                  cinetic-studio (v3.0.0) makes original launch films and motion graphics with music
+                  and sound, its optional tools need Python 3.10 and ffmpeg; earshot (sound effects
+                  made in code) ships as its instructions; its tool is a Python package the skill
+                  tells the agent to install when it is missing; all are pinned to exact upstream
+                  commits in packages/default-skills/skills.json, fetched and hash-checked by its
+                  sync script (the files are not in git) and packaged as real files in
+                  resources/default-skills; taste-skill (v2.6, branch v2.6) ships without any
+                  photograph or sample picture of its own (no photo library, no live photo search,
+                  no sample photographs, posters, films or product specs), with a local patch that
+                  points it at the user's own pictures (packages/default-skills/patches); the Skills
+                  page lists them read-only under Included with TasteCode, and $ offers them in the
                   composer (where the provider loads them as a plugin, every command list carries
                   the bare SKILL.md name with tastecode:&lt;folder&gt; as an alias, so / shows and
                   inserts /&lt;name&gt; even before a chat runs; a live probe's qualified row
@@ -4101,12 +4118,21 @@
             <label
               ><input type="checkbox" /><span
                 >Theme preview: System, Light, Dark
-                <span class="ui ui-gap" title="Light theme only.">UI removed, gap 71</span>
+                <span
+                  class="ui ui-part"
+                  title="apps/ui/src/theme.ts; no accent or background per mode"
+                  >new UI: partial</span
+                >
                 <span class="d"
-                  >Three previews starting at the column edge, each a miniature TasteCode window
-                  (sidebar, reply, prompt bar) painted in that mode's chosen background and accent,
-                  so a color change shows in its preview at once. The chosen one is ringed just
-                  outside its edge</span
+                  >The designer's dark mode (yolren 551b32f): Settings &gt; General &gt; Appearance
+                  offers System (the default, following Windows or macOS as it changes), Light and
+                  Dark, each a small preview of the window, and search has Dark or Light appearance;
+                  the choice is kept in the window (<code>yolren.theme</code>) and by the desktop
+                  shell (<code>interface-theme.json</code>), put on the page before its first paint,
+                  and the window's own colour follows it. Classic: three previews starting at the
+                  column edge, each a miniature TasteCode window (sidebar, reply, prompt bar)
+                  painted in that mode's chosen background and accent, so a color change shows in
+                  its preview at once. The chosen one is ringed just outside its edge</span
                 ></span
               ></label
             >
@@ -5390,10 +5416,10 @@
                   >an install whose window storage holds the classic client's
                   <code>harness.*</code> settings gets a card at the foot of the sidebar, above the
                   agents card and in its style: the product has a new look, chats, projects and
-                  accounts are all here, light only for now, with What’s new (the release notes Help
-                  links to) and Close; Close puts it away for good
-                  (<code>yolren.upgrade.newLook.1</code>); fresh installs never see it, and it waits
-                  while the welcome sheet is up or may still come up</span
+                  accounts are all here, with What’s new (the release notes Help links to) and
+                  Close; Close puts it away for good (<code>yolren.upgrade.newLook.1</code>); fresh
+                  installs never see it, and it waits while the welcome sheet is up or may still
+                  come up</span
                 ></span
               ></label
             >

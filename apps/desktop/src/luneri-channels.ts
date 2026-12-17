@@ -14,6 +14,8 @@ export const LUNERI_CHANNELS = {
   minimize: 'luneri:minimize',
   toggleMaximize: 'luneri:toggleMaximize',
   close: 'luneri:close',
+  /** The interface's light or dark choice; answers whether the window is dark. */
+  theme: 'luneri:theme',
   /** A menu item, as the key press the page listens for (luneri-menu.ts). */
   key: 'luneri:key',
   /** A menu item the page does as a command of its own, with no key (luneri-menu.ts). */

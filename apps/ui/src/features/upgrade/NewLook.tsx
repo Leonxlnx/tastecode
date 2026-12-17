@@ -74,9 +74,6 @@ export function NewLook() {
         <section className="yl-agents__card" aria-label="What’s new">
           <div className="yl-agents__title">{PRODUCT_NAME} has a new look</div>
           <div className="yl-agents__line">Your chats, projects and accounts are all here.</div>
-          <div className="yl-agents__line">
-            It is light only for now. Dark mode comes back in a later update.
-          </div>
           <div className="yl-newlook__acts">
             <button className="yl-agents__go" onClick={() => openLink(WHATS_NEW)}>
               What’s new

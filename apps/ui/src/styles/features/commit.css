@@ -73,7 +73,7 @@
 }
 
 .f-commit-btn:not([data-ink]) {
-  --yl-hover: rgb(0 0 0 / 5%);
+  --yl-hover: rgb(var(--yl-fg) / 5%);
 }
 
 .f-commit-btn:hover:not(:disabled) {
@@ -82,12 +82,12 @@
 
 .f-commit-btn[data-ink] {
   background: var(--nd-text);
-  color: #fff;
+  color: var(--yl-on-ink);
 }
 
 .f-commit-btn[data-ink]:hover:not(:disabled) {
-  background: #36363b;
-  color: #fff;
+  background: var(--yl-ink-hover);
+  color: var(--yl-on-ink);
 }
 
 .f-commit-btn:disabled {
@@ -189,7 +189,7 @@
   overflow: hidden;
   padding: 1px 5px;
   border-radius: 5px;
-  background: rgb(0 0 0 / 5%);
+  background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text-2);
   font: 400 11.5px / 16px var(--font-mono);
   text-overflow: ellipsis;

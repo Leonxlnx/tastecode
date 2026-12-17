@@ -6,7 +6,7 @@
 
 /* A branch switch that didn't go through: git's reason, above the box, in the error red. */
 .nd .f-git-error {
-  color: #c4372b;
+  color: var(--yl-error);
 }
 
 /* Merge and Review on a pull request's page. */
@@ -38,9 +38,9 @@
 }
 
 .f-git-pr-quiet {
-  background: #fff;
+  background: var(--yl-paper);
   box-shadow: var(--yl-card-edge);
-  --yl-hover: rgb(0 0 0 / 4%);
+  --yl-hover: rgb(var(--yl-fg) / 4%);
 }
 
 .f-git-pr-quiet:disabled {
@@ -59,7 +59,7 @@
   gap: 8px;
   margin: 8px 0 0;
   padding: 0 14px;
-  color: #c4372b;
+  color: var(--yl-error);
   font: 400 12.5px / 18px var(--font-ui);
   text-wrap: pretty;
 }

@@ -14,6 +14,7 @@ import {
   methods,
   PreviewCaptureRequestSchema,
   PreviewCaptureResultSchema,
+  ProjectSessionSchema,
   PushSchema,
   RequestSchema,
   ResponseSchema,
@@ -2991,5 +2992,68 @@ describe('accounts.pool', () => {
         windows: [],
       }).success,
     ).toBe(false)
+  })
+})
+
+describe('chat list changes', () => {
+  const session = {
+    id: 'thread-1',
+    title: 'Fix the build',
+    provider: 'codex',
+    createdAt: 1,
+    running: false,
+    lastActiveAt: 2,
+  }
+  const list = {
+    projects: [{ path: 'C:/work', name: 'work', pinned: false, createdAt: 1, sessions: [session] }],
+  }
+
+  it('still parses a list and a change from a server without revisions', () => {
+    expect(methods['projects.list'].result.parse(list)).toEqual(list)
+    expect(channels['projects.changed'].parse({})).toEqual({})
+  })
+
+  it('round-trips a revision on the list', () => {
+    const revised = { ...list, revision: 1_734_000_000_000 }
+    expect(methods['projects.list'].result.parse(revised)).toEqual(revised)
+  })
+
+  it('round-trips a change that carries its chats', () => {
+    const change = {
+      revision: 7,
+      sessions: [
+        {
+          path: 'C:/work',
+          remove: ['thread-0'],
+          update: [{ ...session, title: 'Fix the build on Windows', pinned: true }],
+          insert: [{ index: 0, session: { ...session, id: 'thread-2', running: true } }],
+          order: ['thread-2', 'thread-1'],
+        },
+      ],
+    }
+    expect(channels['projects.changed'].parse(change)).toEqual(change)
+    expect(channels['projects.changed'].parse({ revision: 8 })).toEqual({ revision: 8 })
+  })
+
+  it('rejects a malformed change instead of applying it', () => {
+    expect(channels['projects.changed'].safeParse({ revision: -1 }).success).toBe(false)
+    expect(channels['projects.changed'].safeParse({ revision: 1.5 }).success).toBe(false)
+    expect(
+      channels['projects.changed'].safeParse({
+        revision: 2,
+        sessions: [{ path: 'C:/work', insert: [{ index: -1, session }] }],
+      }).success,
+    ).toBe(false)
+    expect(
+      channels['projects.changed'].safeParse({
+        revision: 2,
+        sessions: [{ path: 'C:/work', update: [{ id: 'thread-1' }] }],
+      }).success,
+    ).toBe(false)
+  })
+
+  it('keeps the list rows and the changed rows one schema', () => {
+    const row = methods['projects.list'].result.shape.projects.element.shape.sessions.element
+    expect(row).toBe(ProjectSessionSchema)
   })
 })

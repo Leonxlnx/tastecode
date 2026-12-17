@@ -40,7 +40,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #c4372b;
+  color: var(--yl-error);
 }
 
 .f-usage-failed .yl-set__btn {

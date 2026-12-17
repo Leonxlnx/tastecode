@@ -14,6 +14,7 @@ import { isLuneriKeyChord, isLuneriPageCommand, type LuneriKeyChord } from './lu
  * luneri-bridge-contract.ts (type-checked with the host's settings).
  */
 export type LuneriMaterial = 'glass' | 'vibrancy' | 'acrylic' | 'none'
+export type LuneriTheme = 'system' | 'light' | 'dark'
 
 export type LuneriBridge = {
   platform: string
@@ -28,6 +29,7 @@ export type LuneriBridge = {
   setPinned(pinned: boolean): void
   notify(note: { title: string; body: string; tag: string }): void
   onNotificationClick(listener: (tag: string) => void): void
+  theme(source: LuneriTheme): Promise<boolean>
   frame: {
     minimize(): void
     toggleMaximize(): void
@@ -139,6 +141,7 @@ export function createLuneriBridge(): LuneriBridge {
         if (typeof tag === 'string') listener(tag)
       })
     },
+    theme: async (source) => (await ipcRenderer.invoke(C.theme, source)) === true,
     frame: {
       minimize: () => ipcRenderer.send(C.minimize),
       toggleMaximize: () => ipcRenderer.send(C.toggleMaximize),

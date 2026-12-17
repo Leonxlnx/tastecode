@@ -99,5 +99,5 @@
 }
 
 .f-chatflow-error {
-  color: #c4372b;
+  color: var(--yl-error);
 }
