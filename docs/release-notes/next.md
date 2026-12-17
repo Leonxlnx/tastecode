@@ -136,7 +136,7 @@ sign-ins, each chat's own model, effort and permission choice, pinned chats, the
 hid, the defaults for new chats, unsent text in chat boxes, the code-wrap choice, which
 chats notify you, and the order you dragged projects and chats into in the sidebar.
 
-Not there yet: the dark theme (the new interface is light only for now), and settings for font
+Not there yet: settings for font
 size, code font, accent colour, window background and your display name and picture. Not
 taken over: the effort you picked per model, the
 permission you picked per agent, terminal height and panel widths.
@@ -431,9 +431,7 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 ## Wording choices left to you
 
 - Whether to name Luneri as the designer of the interface.
-- Whether to list the "not kept" settings at all, and whether the light-only interface needs
-  its own line for users of 0.5.1's dark theme (dark mode is dropped from this release; PR
-  #2755 is closed, not merged).
+- Whether to list the "not kept" settings at all.
 - Whether computer use belongs on the release page at all, and how much of its limits to say
   there (it asks for consent and shows that it runs; it is not a sandbox).
 - The lines added on 2026-12-12 (listed in the pull requests) are new copy in the draft's

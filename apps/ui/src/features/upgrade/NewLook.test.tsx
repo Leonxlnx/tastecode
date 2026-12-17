@@ -98,10 +98,7 @@ describe('the new-look card', () => {
     )
     expect(
       [...card()!.querySelectorAll('.yl-agents__line')].map((line) => line.textContent),
-    ).toEqual([
-      'Your chats, projects and accounts are all here.',
-      'It is light only for now. Dark mode comes back in a later update.',
-    ])
+    ).toEqual(['Your chats, projects and accounts are all here.'])
   })
 
   it('never shows on a fresh install', async () => {
