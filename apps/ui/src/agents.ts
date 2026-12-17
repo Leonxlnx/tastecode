@@ -105,6 +105,24 @@ if (!host.demo) {
 
 export const useAgents = () => useSyncExternalStore(subscribe, () => state)
 
+/**
+ * Whether the agent's account (none: the one in use) is full by its readings (`held` or
+ * `spent`), asked only where `ask` holds. A yes/no, so a turn that asks re-renders only when
+ * the answer changes, not on every roster the engine sends.
+ */
+export function useAccountOut(
+  agent: AgentId | undefined,
+  account: string | undefined,
+  ask: boolean,
+) {
+  return useSyncExternalStore(subscribe, () => {
+    if (!ask || !agent) return false
+    const found = state.agents.find((one) => one.id === agent)
+    const own = found?.accounts.find((one) => one.id === (account ?? found.active))
+    return own?.signedIn === true && (own.standing === 'held' || own.standing === 'spent')
+  })
+}
+
 /** The agents as last heard, outside React (models.ts reads its models from them). */
 export const agentsNow = () => state
 
@@ -129,6 +147,14 @@ export const cancelSignIn = (agent: AgentId, account: string) =>
   send({ type: 'agents.cancelSignIn', agent, account })
 export const signOut = (agent: AgentId, account: string) =>
   send({ type: 'agents.signOut', agent, account })
+/** Spends one of the account's limit resets: only from ResetButton's confirmed click. */
+export const spendReset = (agent: AgentId, account: string) =>
+  send({ type: 'agents.reset', agent, account })
+
+export const isOut = (account: AgentAccount) =>
+  account.standing === 'held' || account.standing === 'spent'
+
+export const resetsLeft = (count: number) => (count === 1 ? '1 reset' : `${count} resets`)
 
 /** Each agent's logo: only its shape is used, painted in the text's colour. Keyed by the
     agent's `logo`; one without a picture here gets TasteCode's mark for it (or its generic

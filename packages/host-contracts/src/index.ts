@@ -90,6 +90,9 @@ export type ClientMessage =
   | { type: 'agents.signIn'; agent: AgentId; account: string }
   | { type: 'agents.cancelSignIn'; agent: AgentId; account: string }
   | { type: 'agents.signOut'; agent: AgentId; account: string }
+  /** Spends one of an account's limit resets (`AgentAccount.resets`): only on the person's
+      confirmed click, once per click. */
+  | { type: 'agents.reset'; agent: AgentId; account: string }
   | { type: 'chat.watch' }
   | { type: 'chat.open'; chat: string }
   /** More of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one of them
@@ -349,6 +352,11 @@ export type AgentAccount = {
   until?: number
   signingIn?: 'starting' | 'browser'
   problem?: string
+  /** How many limit resets the account has to spend (the designer's); none: it has none, or
+      its agent has no such thing. */
+  resets?: number
+  /** A reset is being spent. */
+  resetting?: boolean
 } & AgentAccountExtras
 
 export type Agent = {
