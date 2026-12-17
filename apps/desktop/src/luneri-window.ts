@@ -7,9 +7,10 @@ import {
 
 /**
  * Window geometry and title bar of the designer's interface (luneri-dev
- * apps/desktop/src/main/index.ts). No title bar or menu bar anywhere: the page's 40px top
- * row takes their place. macOS keeps its traffic lights inside that row; Windows and Linux
- * get no native buttons at all, the page draws its own and asks main for each action.
+ * apps/desktop/src/main/index.ts). No title bar or menu bar anywhere: the page's top row
+ * (LUNERI_HEAD_HEIGHT) takes their place. macOS keeps its traffic lights inside that row;
+ * Windows and Linux get no native buttons at all, the page draws its own and asks main for
+ * each action.
  */
 export const LUNERI_MIN_SIZE = { width: 900, height: 560 }
 /**
