@@ -49,6 +49,8 @@ import {
 import { isWaitingKey, WAITING_KEYS } from '../features/waiting/keys'
 import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
+import { MessageIndexHost } from '../chat/MessageIndex'
+import { INDEX_KEYS, openIndex } from '../chat/navigator'
 import { shownLook, toggleLook } from '../theme'
 import { NO_FOLDER } from '../places'
 import {
@@ -684,6 +686,13 @@ export function NewDesign() {
         icon: <CloseIcon />,
         run: () => closePage(pages.on),
       },
+      here !== undefined && {
+        id: 'message-index',
+        label: 'Go to a message…',
+        keys: INDEX_KEYS,
+        icon: <YouIcon />,
+        run: () => openIndex(here.id),
+      },
       working && {
         id: 'stop',
         label: 'Stop the agent',
@@ -1256,6 +1265,7 @@ export function NewDesign() {
           onClose={closeSearch}
         />
       )}
+      <MessageIndexHost />
       <FeedbackSheet />
     </div>
   )
