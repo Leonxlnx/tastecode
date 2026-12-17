@@ -32,6 +32,7 @@ import {
   UsageSchema,
 } from './domain.js'
 import { PhoneAccessStatusSchema, PhonePairingSchema, ProjectBrowseResultSchema } from './phone.js'
+import { ScheduleSchema, ScheduleSetupSchema } from './schedules.js'
 import {
   CheckoutPullRequestResultSchema,
   GitHubRepositoryNameSchema,
@@ -2827,6 +2828,42 @@ export const methods = {
     }),
     result: SimulatorStateSchema,
   },
+  /** Every scheduled chat, of every project, with its next and last run. */
+  'schedules.list': {
+    params: z.object({}),
+    result: z.object({ schedules: z.array(ScheduleSchema) }),
+  },
+  /**
+   * Make a schedule, or replace the setup of the one `id` names (its last run
+   * stays). Refused for the `full` access level unless `confirmFullAccess`:
+   * a run starts an agent with nobody there to watch it.
+   */
+  'schedules.save': {
+    params: z.object({
+      id: z.string().min(1).max(64).optional(),
+      setup: ScheduleSetupSchema,
+      confirmFullAccess: z.boolean().optional(),
+    }),
+    result: ScheduleSchema,
+  },
+  /** A paused schedule keeps its setup and starts nothing until resumed. */
+  'schedules.setPaused': {
+    params: z.object({ id: z.string().min(1).max(64), paused: z.boolean() }),
+    result: ScheduleSchema,
+  },
+  /** Chats the schedule already started stay. */
+  'schedules.remove': {
+    params: z.object({ id: z.string().min(1).max(64) }),
+    result: z.object({}),
+  },
+  /**
+   * Start a run now, as if it were due, paused or not. Refused while the
+   * previous run's chat still has a turn going.
+   */
+  'schedules.runNow': {
+    params: z.object({ id: z.string().min(1).max(64) }),
+    result: z.object({ threadId: z.string().min(1) }),
+  },
 } as const
 
 export type MethodName = keyof typeof methods
@@ -3018,6 +3055,8 @@ export const channels = {
   'simulator.changed': SimulatorStateSchema,
   /** A simulator was opened for a thread (for example by an agent calling `device_open`). */
   'simulator.opened': SimulatorOpenedEventSchema,
+  /** A schedule was made, changed, removed, or ran or was skipped: the whole list again. */
+  'schedules.changed': z.object({ schedules: z.array(ScheduleSchema) }),
 } as const
 
 export type ChannelName = keyof typeof channels
