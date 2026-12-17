@@ -30,6 +30,7 @@ import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
 import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
+import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
 
 export * from './agents-extra'
 export * from './agentset-extra'
@@ -54,6 +55,7 @@ export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
 export * from './composer-extra'
+export * from './schedules-extra'
 
 /** Window → host. */
 export type ClientMessage =
@@ -199,6 +201,7 @@ export type ClientMessage =
   | AgentBrowserClientMessage
   | DevicesClientMessage
   | ComputerClientMessage
+  | SchedulesClientMessage
   | ChangesClientMessage
 
 export type HostMessage =
@@ -315,6 +318,7 @@ export type HostMessage =
   | AgentBrowserHostMessage
   | DevicesHostMessage
   | ComputerHostMessage
+  | SchedulesHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
