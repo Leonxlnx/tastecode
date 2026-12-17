@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agents } from '../agents'
 import { RESET_WORDS } from '../ResetButton'
 import { CONTINUE, LimitCard } from './Cards'
-import { armedNow, reloadResumes } from './resume'
+import { armedNow, armResume, reloadResumes } from './resume'
 
 const NOW = Date.UTC(2026, 11, 17, 4, 0)
 const BACK = NOW + 60_000
@@ -170,6 +170,21 @@ describe('LimitCard', () => {
     expect(host.textContent).toContain('The turn carries on by itself then.')
     click('Don’t continue at')
     expect(armedNow()).toEqual({})
+  })
+
+  it('keeps an armed turn on screen after a restart, before the limits are read again', () => {
+    set([{ ...account('default', false), limits: [], standing: 'unknown' }, account('work', false)])
+    armResume('chat-1', {
+      turn: 'turn-1',
+      at: BACK,
+      agent: 'codex',
+      account: 'default',
+      setup: SETUP,
+    })
+    render()
+    expect(host.textContent).toContain('The turn carries on by itself then.')
+    expect(button('Don’t continue at')).toBeTruthy()
+    expect(onSay).not.toHaveBeenCalled()
   })
 
   it('spends one reset only after the confirming click, never on a double click or twice', async () => {

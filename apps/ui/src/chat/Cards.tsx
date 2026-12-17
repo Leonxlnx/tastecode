@@ -76,8 +76,10 @@ export function LimitCard({
   const account = agent ? accountOf(agent, chosen ?? agent.active) : undefined
   const full = account ? tightest(account) : undefined
   const out = account?.standing === 'held' || account?.standing === 'spent'
-  const back = account?.until ?? full?.resetsAt
-  const waiting = out && !!back && back > now
+  // After a restart the limits are not read yet: an armed turn still says when it goes.
+  const unread = account?.standing === 'unknown'
+  const back = account?.until ?? full?.resetsAt ?? (armed && unread ? armed.at : undefined)
+  const waiting = (out || (!!armed && unread)) && !!back && back > now
   const spare = agentId ? roomElsewhere(agents, agentId, account?.id)?.account : undefined
   const who = agent && account ? nameOf(agent, account) : (agent?.name ?? 'The agent')
   const spared = !!spare || (out && !!account?.resets)

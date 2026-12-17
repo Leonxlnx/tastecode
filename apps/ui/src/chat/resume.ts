@@ -97,6 +97,11 @@ const subscribe = (listener: () => void) => {
 }
 
 export const useArmed = (chat: string) => useSyncExternalStore(subscribe, () => armed[chat])
+/** Whether this turn of the chat is the armed one: a yes/no, so a turn re-renders only when it
+    changes. It keeps the card (and its "Don't continue") on screen after a restart, before
+    the account's limits are read again. */
+export const useArmedTurn = (chat: string | undefined, turn: string) =>
+  useSyncExternalStore(subscribe, () => !!chat && armed[chat]?.turn === turn)
 export const armedNow = (): Readonly<Record<string, Armed>> => armed
 
 export const armResume = (chat: string, entry: Armed) => write({ ...read(), [chat]: entry })

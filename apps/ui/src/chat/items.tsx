@@ -36,6 +36,7 @@ import { refill } from './refill'
 import { HelperMeta } from '../features/subagents/parts'
 import { CutCard, LimitCard } from './Cards'
 import { useAccountOut } from '../agents'
+import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
 import {
   answerAsk,
@@ -1021,7 +1022,9 @@ export function Turn({
     account,
     last && !busy && item.state === 'failed' && !item.cut,
   )
-  const limit = !!item.limit || atLimit
+  // A turn armed to carry on at the reset keeps its card, also before the limits are read again.
+  const armedHere = useArmedTurn(chat, item.id)
+  const limit = !!item.limit || atLimit || armedHere
   const card = last && !busy && (!!item.cut || limit)
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
