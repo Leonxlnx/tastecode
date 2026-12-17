@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -67,6 +68,7 @@ import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import { commitCheckout, pushCheckout } from './workspace-git.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
+import { localTimeZone, ScheduleBook } from './schedules.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
 import { InvalidHistoryCursorError } from './history-page.js'
@@ -579,6 +581,79 @@ export function startServer(
     else lifecycleScheduler.changed()
   }
   lifecycleScheduler.refreshNow()
+  // Scheduled chats: each run is a new chat started here, as `thread.start` and
+  // `thread.sendTurn` would, with nobody at the window.
+  const schedules = new ScheduleBook({
+    now: () => Date.now(),
+    timeZone: localTimeZone,
+    read: () => store.schedulesSnapshot(),
+    write: (value) => store.setSchedulesSnapshot(value),
+    changed: (list) => push.broadcast('schedules.changed', { schedules: list }),
+    projectMissing: (projectPath) => {
+      const resolved = resolveWorkspacePath(projectPath)
+      if (!store.projects().some((project) => resolveWorkspacePath(project.path) === resolved))
+        return 'The project was removed from the list.'
+      try {
+        if (fs.statSync(resolved).isDirectory()) return undefined
+      } catch {
+        // Gone or unreadable: either way no agent can work there.
+      }
+      return "The project's folder is gone."
+    },
+    atLimit: (setup) => {
+      try {
+        const accountId = setup.accountId ?? accounts.active(setup.provider)
+        return orchestrator
+          .accountPool(setup.provider)
+          .accounts.some((entry) => entry.accountId === accountId && entry.atLimit)
+      } catch {
+        // No held reading says the account is at a limit.
+        return false
+      }
+    },
+    busy: (threadId) => {
+      if (orchestrator.isTurnRunning(threadId)) return true
+      try {
+        return orchestrator.queue(threadId).items.length > 0
+      } catch {
+        return false
+      }
+    },
+    start: async (schedule, title) => {
+      const options = {
+        model: schedule.model,
+        serviceTier: schedule.serviceTier,
+        effort: schedule.effort,
+        approval: schedule.approval,
+        agent: schedule.agent,
+        accountId: schedule.accountId,
+      }
+      const thread = await orchestrator.startThread(
+        schedule.provider,
+        schedule.projectPath,
+        options,
+      )
+      store.markThreadThisRun(thread.id, 'started')
+      store.setThreadSettings(thread.id, options)
+      store.renameThread(thread.id, title)
+      announceListChange()
+      await orchestrator.trackSubmission(thread.id, async () => {
+        await loadProviderHistory(thread.id)
+        // Nobody sent it from this computer's window: computer use is not carried over.
+        return orchestrator.submitTurn(thread.id, schedule.prompt, [], {
+          model: schedule.model,
+          effort: schedule.effort,
+          serviceTier: schedule.serviceTier,
+        })
+      })
+      // The first prompt may have titled the chat; the schedule's name stays.
+      store.renameThread(thread.id, title)
+      announceListChange()
+      return thread.id
+    },
+    log: (line) => console.log(line),
+  })
+  schedules.start()
   let historyClosing = false
   let historySessionStarts = 0
   // Each provider's saved chats load on their own: an adapter that cannot be
@@ -2344,6 +2419,24 @@ export function startServer(
         return settings
       }
 
+      case 'schedules.list':
+        return { schedules: schedules.list() }
+
+      case 'schedules.save':
+        return schedules.save(parseParams(method, params))
+
+      case 'schedules.setPaused': {
+        const p = parseParams(method, params)
+        return schedules.setPaused(p.id, p.paused)
+      }
+
+      case 'schedules.remove':
+        schedules.remove(parseParams(method, params).id)
+        return {}
+
+      case 'schedules.runNow':
+        return { threadId: await schedules.runNow(parseParams(method, params).id) }
+
       case 'simulator.state':
         return simulator.state()
 
@@ -2432,6 +2525,8 @@ export function startServer(
       computerIndicator?.confirm(seq, shown)
     },
     close: async () => {
+      // First: no scheduled run may start an agent while the app quits.
+      schedules.dispose()
       historyClosing = true
       clearTimeout(backgroundTimer)
       historySchedule.stop()
