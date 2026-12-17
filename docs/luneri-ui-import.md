@@ -779,6 +779,34 @@ N%)`). `.yl-view img` keeps its white ground (a picture's).
 - Our own style sheets (`styles/features/*.css`) and `features/backdrop/DitherField.tsx`: the
   same literals on his roles, and the background field's ground follows the shown theme.
 
+### `apps/ui/src`: a skipped theme transition (2026-12-17)
+
+- `theme.ts` (his, new in `551b32f`): `paint` keeps the view transition it starts, catches the
+  rejection of its `ready` and ends the swap with `finished.then(done, done)` instead of
+  `finished.finally(done)`. Why: switching the theme again within about a second and a half
+  makes Chromium skip the running transition, which rejects `ready` with "AbortError: Transition
+  was skipped"; nothing handled it, so every quick second switch left an uncaught error in the
+  window's console. The look and its timing are unchanged.
+
+### The product's logo at the top left, and the app icon's small sizes (2026-12-17)
+
+Leon, after the first install of the build with the designer's icon: the app's top left showed
+the designer's own picture instead of the product's logo, and the taskbar icon was not clean
+along its top and bottom.
+
+- `assets/logo.png` (his profile picture, 1000 px): replaced by the product's logo, a 256 px
+  square made of his icon's background (`Yolren.icon/Assets/background.png`) with his icon
+  (`apps/desktop/assets/icon.png`) on it, without the light on the icon's outer edge. It is the
+  picture beside the product's name in the sidebar's top left (`.nd-workspace__avatar`) and in
+  the profile menu (`.yl-dd__avatar`); no code changed. A later push of his that touches this
+  file must not bring the portrait back.
+- `apps/desktop/assets/tastecode-app-icon.ico` (his `apps/desktop/assets/icon.ico`): the frames
+  of 16 to 64 px are his frames with one change, the outermost ring of pixels takes the colour of
+  the pixel next to it on the inside (alpha untouched). The frames of 96, 128 and 256 px and
+  `tastecode-app-icon.png` are byte for byte his. Why: his icon carries a light on its outer
+  edge that reads as glass at 256 px and as a hard bright line along the top and bottom at the
+  taskbar's size.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
