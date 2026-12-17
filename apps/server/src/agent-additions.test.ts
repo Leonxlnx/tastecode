@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /** Characters, today's sizes. */
 const BUDGET = {
-  replyStyle: 904,
+  replyStyle: 1_189,
   visualFormat: 1_124,
   subagent: 388,
   catalogPerSkill: 160,
