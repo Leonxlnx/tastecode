@@ -142,24 +142,27 @@ function ServerRow({
           </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
-        {waiting
-          ? state.can.cancelSignIn && (
-              <button className="yl-set__btn" onClick={() => void run('cancelSignIn')}>
-                Cancel
-              </button>
-            )
-          : server.auth === 'needed' &&
-            server.can.signIn && (
-              <button
-                className="yl-set__btn"
-                data-ink=""
-                disabled={busy !== null || state.signIn?.state === 'waiting'}
-                onClick={() => void run('signIn')}
-              >
-                {busy === 'signIn' && <RunningIcon kind="chase" />}
-                Sign in
-              </button>
-            )}
+        {waiting ? (
+          // Always: no agent declares it can cancel on its side, and without this a sign-in
+          // left in the browser kept the row waiting with every button off. Cancel stops the
+          // waiting here (and asks the agent to stop where it can).
+          <button className="yl-set__btn" onClick={() => void run('cancelSignIn')}>
+            Cancel
+          </button>
+        ) : (
+          server.auth === 'needed' &&
+          server.can.signIn && (
+            <button
+              className="yl-set__btn"
+              data-ink=""
+              disabled={busy !== null || state.signIn?.state === 'waiting'}
+              onClick={() => void run('signIn')}
+            >
+              {busy === 'signIn' && <RunningIcon kind="chase" />}
+              Sign in
+            </button>
+          )
+        )}
       </div>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">

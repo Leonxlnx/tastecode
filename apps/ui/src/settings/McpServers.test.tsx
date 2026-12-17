@@ -65,6 +65,32 @@ describe('Settings › Connections: an agent without MCP', () => {
     expect(page.textContent).not.toContain('can’t be shown here')
   })
 
+  it('offers Cancel on a sign-in under way, though no agent declares it can cancel', () => {
+    shown.state = {
+      ...state('claude-code', 'Claude Code', { listed: true, add: true, hide: false }),
+      servers: [
+        {
+          id: 'docs',
+          name: 'docs',
+          from: 'agent',
+          on: true,
+          state: 'ready',
+          auth: 'needed',
+          tools: [],
+          resources: 0,
+          templates: 0,
+          can: { signIn: true },
+        },
+      ],
+      signIn: { server: 'docs', state: 'waiting' },
+    } as unknown as AgentMcpState
+    act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
+    const line = page.querySelector('.yl-set__line')!
+    expect(
+      [...line.querySelectorAll(':scope > button.yl-set__btn')].map((b) => b.textContent),
+    ).toEqual(['Cancel'])
+  })
+
   it('keeps "No MCP servers yet." for an agent that can add them', () => {
     shown.state = state('codex', 'Codex', { listed: true, add: true, hide: true })
     act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))
