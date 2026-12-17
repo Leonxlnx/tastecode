@@ -118,7 +118,7 @@ import { HomeBackdrop } from '../features/backdrop/home'
 import { HomeLine } from '../features/home/HomeLine'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
-import { settingsSectionFor } from '../engine/lib/shortcut-keys'
+import { settingsSectionFor, typesCharacter } from '../engine/lib/shortcut-keys'
 import logo from '../assets/logo.png'
 import { PRODUCT_NAME } from '../product'
 
@@ -839,6 +839,8 @@ export function NewDesign() {
       }
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey) return
       if (e.altKey) {
+        // TasteCode's: AltGr arrives as Ctrl+Alt on Windows; AltGr+E types €, it hides nothing.
+        if (typesCharacter(e, MAC)) return
         if (e.code === 'KeyB') {
           e.preventDefault()
           toggleRightPanel()
