@@ -488,6 +488,10 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
   }
   const loading = !!current && (current.loading || current.checking)
   const servers = current?.known ? current.servers : null
+  // An agent that can neither list, add nor hide a server takes no MCP servers at all (Pi):
+  // "No MCP servers yet" and "its own settings' servers load in its chats" were both untrue.
+  const noMcp =
+    !!current?.known && !current.listed && !current.can.add && !current.can.turnOffByName
 
   return (
     <>
@@ -538,7 +542,10 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
                 {agentName} is still looking for its servers…
               </p>
             ) : (
-              <p className="yl-set__loading">{current?.error || 'No MCP servers yet.'}</p>
+              <p className="yl-set__loading">
+                {current?.error ||
+                  (noMcp ? `${agentName} can’t use MCP servers.` : 'No MCP servers yet.')}
+              </p>
             )
           ) : (
             servers.map((server) => (
@@ -578,7 +585,7 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
       {current?.error && servers && servers.length > 0 && (
         <p className="yl-set__hint yl-set__hint--after f-mcp-error">{current.error}</p>
       )}
-      {current?.known && !current.listed && (
+      {current?.known && !current.listed && !noMcp && (
         <p className="yl-set__hint yl-set__hint--after">
           Servers in {agentName}’s own settings load in its chats, but can’t be shown here.
         </p>
