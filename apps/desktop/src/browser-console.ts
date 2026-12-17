@@ -176,7 +176,26 @@ type Slowable = {
     detach(): void
     sendCommand(method: string, params?: object): Promise<unknown>
   }
-  once(event: 'did-navigate', listener: () => void): unknown
+  once(event: 'did-navigate' | 'render-process-gone' | 'destroyed', listener: () => void): unknown
+}
+
+/** The debuggers slowDownPage attached and has not let go of yet. */
+const attachedDebuggers = new Set<Slowable['debugger']>()
+
+const letGo = (tool: Slowable['debugger']) => {
+  attachedDebuggers.delete(tool)
+  try {
+    if (tool.isAttached()) tool.detach()
+  } catch {}
+}
+
+/**
+ * Lets go of every debugger a slow-down still holds: before the app quits. A debugger left on a
+ * page that was ended went with the app at its quit, which then sometimes exited with 0x80000003
+ * (w11-flood3, w12-lockout).
+ */
+export function releaseSlowedPages(): void {
+  for (const tool of attachedDebuggers) letGo(tool)
 }
 
 /**
@@ -201,17 +220,31 @@ export function slowDownPage(page: Slowable): void {
     return
   }
   slowedPages.add(page)
+  if (attached) attachedDebuggers.add(tool)
   void tool
     .sendCommand('Emulation.setCPUThrottlingRate', { rate: CONSOLE_SLOW_RATE })
     .catch(() => undefined)
+  let done = false
   const release = () => {
+    if (done) return
+    done = true
     slowedPages.delete(page)
     void tool
       .sendCommand('Emulation.setCPUThrottlingRate', { rate: 1 })
       .catch(() => undefined)
       .finally(() => {
-        if (attached && tool.isAttached()) tool.detach()
+        if (attached) letGo(tool)
       })
   }
+  // A page whose process is gone (ended for flooding, or crashed) never navigates by itself: its
+  // debugger is let go at once, with nothing more to ask of it. Loaded again, it starts afresh.
+  const gone = () => {
+    if (done) return
+    done = true
+    slowedPages.delete(page)
+    if (attached) letGo(tool)
+  }
   page.once('did-navigate', release)
+  page.once('render-process-gone', gone)
+  page.once('destroyed', gone)
 }

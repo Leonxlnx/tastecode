@@ -7,6 +7,7 @@ import {
   CONSOLE_SLOW_RATE,
   droppedConsoleNote,
   endFloodingPage,
+  releaseSlowedPages,
   slowDownPage,
 } from './browser-console.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
@@ -53,6 +54,27 @@ function clock() {
     },
     pending,
   }
+}
+
+/** A page with a debugger, as slowDownPage sees it; `on` holds its once-listeners by event. */
+function slowable() {
+  const on = new Map<string, () => void>()
+  const tool = {
+    attached: false,
+    isAttached: () => tool.attached,
+    attach: vi.fn(() => {
+      tool.attached = true
+    }),
+    detach: vi.fn(() => {
+      tool.attached = false
+    }),
+    sendCommand: vi.fn(async () => ({})),
+  }
+  const page = {
+    debugger: tool,
+    once: vi.fn((name: string, listener: () => void) => void on.set(name, listener)),
+  }
+  return { page, tool, on }
 }
 
 const log = (page: { emit: (...a: any[]) => boolean }, n: number) => {
@@ -137,33 +159,48 @@ describe('Browser console bound', () => {
   })
 
   it('slows through the DevTools protocol and lets the next page run at full speed', async () => {
-    let navigate: (() => void) | undefined
-    const tool = {
-      attached: false,
-      isAttached: () => tool.attached,
-      attach: vi.fn(() => {
-        tool.attached = true
-      }),
-      detach: vi.fn(() => {
-        tool.attached = false
-      }),
-      sendCommand: vi.fn(async () => ({})),
-    }
-    const page = {
-      debugger: tool,
-      once: vi.fn((_name: 'did-navigate', listener: () => void) => {
-        navigate = listener
-      }),
-    }
+    const { page, tool, on } = slowable()
     slowDownPage(page)
     slowDownPage(page)
     expect(tool.attach).toHaveBeenCalledOnce()
     expect(tool.sendCommand).toHaveBeenCalledExactlyOnceWith('Emulation.setCPUThrottlingRate', {
       rate: CONSOLE_SLOW_RATE,
     })
-    navigate!()
+    on.get('did-navigate')!()
     await vi.waitFor(() => expect(tool.detach).toHaveBeenCalledOnce())
     expect(tool.sendCommand).toHaveBeenLastCalledWith('Emulation.setCPUThrottlingRate', { rate: 1 })
+    // Gone later, it has nothing more to let go of.
+    on.get('render-process-gone')!()
+    expect(tool.detach).toHaveBeenCalledOnce()
+  })
+
+  it('lets go of the debugger at once when the page’s process is gone, and slows it again once loaded', () => {
+    const { page, tool, on } = slowable()
+    slowDownPage(page)
+    on.get('render-process-gone')!()
+    expect(tool.detach).toHaveBeenCalledOnce()
+    expect(tool.attached).toBe(false)
+    // Nothing is asked of a page that is gone.
+    expect(tool.sendCommand).toHaveBeenCalledOnce()
+    on.get('did-navigate')!()
+    expect(tool.detach).toHaveBeenCalledOnce()
+    // The page loaded again and flooding again is slowed again.
+    slowDownPage(page)
+    expect(tool.attach).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets go of every debugger it still holds before the app quits, and of no one else’s', () => {
+    const mine = slowable()
+    const other = slowable()
+    other.tool.attached = true
+    slowDownPage(mine.page)
+    slowDownPage(other.page)
+    expect(other.tool.attach).not.toHaveBeenCalled()
+    releaseSlowedPages()
+    expect(mine.tool.detach).toHaveBeenCalledOnce()
+    expect(other.tool.detach).not.toHaveBeenCalled()
+    releaseSlowedPages()
+    expect(mine.tool.detach).toHaveBeenCalledOnce()
   })
 
   it('leaves a page alone that cannot be slowed', () => {

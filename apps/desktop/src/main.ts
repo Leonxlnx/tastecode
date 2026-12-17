@@ -63,6 +63,7 @@ import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
 import { handleAgentBrowserIpc } from './agent-browser-access.js'
+import { releaseSlowedPages } from './browser-console.js'
 import { createBrowserPopupWindows } from './browser-popup-windows.js'
 import { createBrowserProfile } from './browser-profile.js'
 import { forwardBrowserPageState } from './browser-page-state.js'
@@ -1745,6 +1746,8 @@ if (ownsSingleInstance) {
   app.on('before-quit', (event) => {
     // Pop-ups go first, so that no page in one can hold up the quit.
     browserPopups.closeAll()
+    // No slow-down's debugger stays on a Browser page while the app goes (browser-console.ts).
+    releaseSlowedPages()
     if (waitingForUpdateCleanup || waitingForServerShutdown || waitingForHostShutdown) {
       event.preventDefault()
       return
