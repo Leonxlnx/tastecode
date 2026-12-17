@@ -43,7 +43,7 @@
   height: 22px;
   padding: 0 8px;
   border-radius: 7px;
-  background: #fff;
+  background: var(--yl-paper);
   color: var(--nd-text-2);
   font: 500 11.5px / 1 var(--font-ui);
   white-space: nowrap;
@@ -109,7 +109,7 @@
 }
 
 .f-code-chip:hover {
-  background: rgb(0 0 0 / 10%);
+  background: rgb(var(--yl-fg) / 10%);
 }
 
 .f-code-chip:focus-visible {
@@ -168,7 +168,8 @@
   overflow: auto;
   border-radius: calc(var(--yl-r-panel) - 4px);
   corner-shape: squircle;
-  background: repeating-conic-gradient(var(--yl-menu-hover) 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+  background: repeating-conic-gradient(var(--yl-menu-hover) 0 25%, var(--yl-paper) 0 50%) 0 0 / 16px
+    16px;
   scrollbar-width: thin;
 }
 
@@ -242,7 +243,7 @@
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   background: var(--yl-code-bg);
-  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 10%);
+  box-shadow: 0 0 0 0.5px rgb(var(--yl-fg) / 10%);
   cursor: default;
 }
 

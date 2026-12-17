@@ -9,11 +9,13 @@ import { StrictMode, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { Recover } from './Recover'
+import { startTheme } from './theme'
 import { warmShaders } from './warm'
 import { startZoom } from './zoom'
 
 document.documentElement.dataset['platform'] = window.yolren?.platform ?? 'web'
 document.documentElement.dataset['material'] = window.yolren?.material ?? 'none'
+startTheme()
 window.yolren?.onFullScreen?.((full) => {
   if (full) document.documentElement.dataset['fullscreen'] = ''
   else delete document.documentElement.dataset['fullscreen']

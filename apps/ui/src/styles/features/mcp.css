@@ -62,7 +62,7 @@
 
 /* Errors that belong to the group, not a row: in his error colour, on the hint's line. */
 .f-mcp-error {
-  color: #c4372b;
+  color: var(--yl-error);
 }
 
 p.f-mcp-error:not(.yl-set__hint--after) {

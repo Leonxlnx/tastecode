@@ -9,6 +9,7 @@ import {
   ErrorCode,
   methods,
   PROTOCOL_VERSION,
+  type DataOf,
   type MethodName,
   type ProviderHistorySource,
   type ProviderId,
@@ -69,7 +70,12 @@ import { LifecycleScheduler } from './lifecycle-scheduler.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
 import { InvalidHistoryCursorError } from './history-page.js'
-import { createSerializedResultCache, serializeSuccessResponse } from './response-serializer.js'
+import {
+  createSerializedResultCache,
+  SerializedResult,
+  serializeSuccessResponse,
+} from './response-serializer.js'
+import { createProjectListRevisions } from './project-list-changes.js'
 import { ChatImportService } from './chat-import.js'
 import { createT3CodeReader } from './chat-import-t3.js'
 import { SimulatorService } from './simulator/service.js'
@@ -553,6 +559,16 @@ export function startServer(
     revision: () => orchestrator.sidebarStatusRevision(),
     changesSince: (revision) => orchestrator.sidebarStatusChangesSince(revision),
   }
+  /** Lets a client that holds the list apply what changed instead of reading it again. */
+  const listRevisions = createProjectListRevisions({
+    read: () =>
+      projectList(
+        store.projects(),
+        store.sidebarThreads(),
+        store.queuedThreadIds(),
+        projectListState,
+      ),
+  })
   const lifecycleScheduler = new LifecycleScheduler(
     () => orchestrator.refreshLifecycle(),
     () => store.nextLifecycleRefreshAt(),
@@ -659,6 +675,9 @@ export function startServer(
               if (!historyClosing) {
                 lifecycleScheduler.changed()
                 push.broadcast('providerHistory.changed', { threadIds })
+                // A refresh adds the chats it found to the list (or changes their rows):
+                // without this the clients' lists miss them until another change.
+                announceListChange()
               }
             },
             // An open chat reads what its running session saved since; the others wait.
@@ -967,8 +986,18 @@ export function startServer(
   function announceListChange(): void {
     listChange ??= setTimeout(() => {
       listChange = undefined
-      push.broadcast('projects.changed', {})
+      push.broadcast('projects.changed', listChangeData())
     }, 50)
+  }
+
+  /** What changed in the list; a plain "read it again" when the list cannot be projected. */
+  function listChangeData(): DataOf<'projects.changed'> {
+    try {
+      return listRevisions.changed()
+    } catch (error) {
+      console.warn(`[server] project list change sent without its chats: ${messageOf(error)}`)
+      return {}
+    }
   }
 
   /** Tells every client a chat's setup, after any change to it. */
@@ -1661,9 +1690,12 @@ export function startServer(
         reportStartupMilestone('server-projects-store-ready')
         const projected = projectList(projects, threads, queuedThreadIds, projectListState)
         reportStartupMilestone('server-projects-projected')
+        const revision = listRevisions.revisionOf(projected)
         const serialized = serializeProjectList(projected)
         reportStartupMilestone('server-projects-serialized')
-        return serialized
+        if (revision === undefined) return serialized
+        // The cached list without the revision, which changes while the list stays the same.
+        return new SerializedResult(`${serialized.json.slice(0, -1)},"revision":${revision}}`)
       }
 
       case 'projects.browse': {

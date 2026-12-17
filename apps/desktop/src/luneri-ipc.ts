@@ -87,6 +87,12 @@ export function parseLuneriNote(value: unknown): LuneriNote | undefined {
   return { title: title.slice(0, 120), body: body.slice(0, 240), tag }
 }
 
+export type LuneriTheme = 'system' | 'light' | 'dark'
+
+export function parseLuneriTheme(value: unknown): LuneriTheme | undefined {
+  return value === 'system' || value === 'light' || value === 'dark' ? value : undefined
+}
+
 export type LuneriIpcDependencies = {
   ipcMain: Pick<IpcMain, 'on' | 'handle'>
   isAllowedSender: (event: IpcMainEvent | IpcMainInvokeEvent) => boolean
@@ -101,6 +107,12 @@ export type LuneriIpcDependencies = {
   popOut: (from: BrowserWindow | null) => void
   isSideChatWindow: (window: BrowserWindow) => boolean
   notify: (note: LuneriNote, sender: WebContents) => void
+  /**
+   * The page's light or dark choice (the designer's `app:theme`): sets what
+   * `prefers-color-scheme` follows and answers whether the window is dark now. Undefined only
+   * asks.
+   */
+  setTheme: (theme: LuneriTheme | undefined) => boolean
 }
 
 export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
@@ -132,6 +144,10 @@ export function registerLuneriIpc(deps: LuneriIpcDependencies): void {
   on(C.notify, (event, value) => {
     const note = parseLuneriNote(value)
     if (note) deps.notify(note, event.sender)
+  })
+  ipcMain.handle(C.theme, (event, value: unknown) => {
+    if (!deps.isAllowedSender(event)) return false
+    return deps.setTheme(parseLuneriTheme(value))
   })
   on(C.minimize, (event) => deps.windowOf(event.sender)?.minimize())
   on(C.toggleMaximize, (event) => {
