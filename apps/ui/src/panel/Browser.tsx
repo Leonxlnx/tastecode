@@ -11,12 +11,27 @@ import {
 } from '../features/browser/BrowserTools'
 import { browserShell, type BrowserKey } from '../features/browser/shell'
 import { notesToParts, type PageNote } from '../features/browser/notes'
-import { NotesBar, PageNotes, type NotesState, type NoteView } from '../features/browser/PageNotes'
+import {
+  NotesBar,
+  pagePicture,
+  PageNotes,
+  type NotesState,
+  type NoteView,
+} from '../features/browser/PageNotes'
+import { critiqueParts, pageWidth } from '../features/browser/critique'
 import { handToBox } from '../features/answers/drafts'
 import { takeAsk, usePanelAsk } from '../features/links/open'
 import { useChat, useCurrentChat } from '../chat/store'
 import { host, listPorts } from '../host'
-import { ArrowIcon, BrowserIcon, NewTabIcon, PencilIcon, RefreshIcon, StopIcon } from '../icons'
+import {
+  ArrowIcon,
+  BrowserIcon,
+  NewTabIcon,
+  PencilIcon,
+  RefreshIcon,
+  ReviewIcon,
+  StopIcon,
+} from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { BrowserTabState } from '../pageKinds'
 import type { PaneProps } from '../RightPanel'
@@ -194,6 +209,8 @@ export type BrowserTab = {
 const notesCount = (count: number) => (count === 1 ? '1 note' : `${count} notes`)
 /** How long the Browser says where its notes went. */
 const SAID_MS = 3_000
+/** What Critique says for a chat whose agent can't see a picture. */
+const CRITIQUE_NO_PICTURES = 'Critique needs an agent that takes pictures'
 
 const MOST_ICON = 4096
 
@@ -619,6 +636,30 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     if (!notable) endNotes()
   }, [notable])
 
+  // Critique (features/browser/critique.ts): the visible page's picture and a request naming the
+  // taste skill go into the chat box; a chat whose agent takes no pictures is told instead.
+  const [critiquing, setCritiquing] = useState(false)
+  const critique = async () => {
+    const el = notesView
+    if (!el || critiquing) return
+    if (!images) {
+      setSaid(CRITIQUE_NO_PICTURES)
+      return
+    }
+    endNotes()
+    setCritiquing(true)
+    try {
+      const width = pageWidth(await el.executeJavaScript('innerWidth').catch(() => undefined))
+      const picture = await pagePicture(el, { width: width ?? 1, height: 1 })
+      handToBox(boxChat, critiqueParts(picture, el.getURL(), width))
+      setSaid('Critique added to the chat box')
+    } catch {
+      setSaid('Couldn’t take a picture of this page')
+    } finally {
+      setCritiquing(false)
+    }
+  }
+
   const reload = () => {
     if (trouble && real) restart()
     else if (loading) view.current?.stop()
@@ -703,6 +744,17 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
               onClick={() => (notesOn ? endNotes() : setNotesOn(true))}
             >
               <PencilIcon />
+            </Tool>
+          </span>
+        )}
+        {real && (
+          <span className="yl-browser__close" data-shown={notable || undefined} inert={!notable}>
+            <Tool
+              label={images ? 'Critique' : CRITIQUE_NO_PICTURES}
+              disabled={critiquing}
+              onClick={() => void critique()}
+            >
+              <ReviewIcon />
             </Tool>
           </span>
         )}

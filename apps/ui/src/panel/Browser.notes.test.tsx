@@ -21,6 +21,16 @@ vi.mock('../features/answers/drafts', () => ({
   handToBox: (to: string | null, parts: ChatPart[]) => box.handed.push({ chat: to, parts }),
 }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+// Critique's picture (no canvas in this test's window): a stand-in, or a failure when asked.
+const shot = vi.hoisted(() => ({ fail: false, asked: [] as unknown[] }))
+vi.mock('../features/browser/PageNotes', async (original) => ({
+  ...(await original<typeof import('../features/browser/PageNotes')>()),
+  pagePicture: async (...args: unknown[]) => {
+    shot.asked.push(args)
+    if (shot.fail) throw new Error('capture failed')
+    return 'UElDVFVSRQ=='
+  },
+}))
 vi.mock('./parts', () => ({
   Tool: ({
     label,
@@ -70,6 +80,7 @@ function fakeView(el: Element) {
     getURL: () => 'http://127.0.0.1:5137/shop',
     getTitle: () => 'Shop',
     executeJavaScript: vi.fn(async (code: string) => {
+      if (code === 'innerWidth') return 760
       pageReads.push(code)
       return { width: 760, height: 900, targets: [], hit }
     }),
@@ -88,6 +99,8 @@ beforeEach(() => {
   chat.images = true
   chat.shown = 'chat-1'
   box.handed = []
+  shot.fail = false
+  shot.asked = []
   pageReads.length = 0
   host = document.createElement('div')
   document.body.append(host)
@@ -268,5 +281,42 @@ describe('notes on the page', () => {
     await note('Here')
     await act(async () => button('Stop taking notes')!.click())
     expect(box.handed[0]!.chat).toBeNull()
+  })
+})
+
+describe('Critique', () => {
+  it('puts the page’s picture and a request naming the taste skill into the box, sending nothing', async () => {
+    await openPage()
+    await act(async () => button('Critique')!.click())
+    expect(box.handed).toHaveLength(1)
+    expect(box.handed[0]).toEqual({
+      chat: 'chat-1',
+      parts: [
+        { image: { name: 'page.png', mime: 'image/png', data: 'UElDVFVSRQ==' } },
+        {
+          text: ' Critique this page with the design-taste-frontend skill. The picture shows http://127.0.0.1:5137/shop at 760 px wide. Say what looks off, then fix it in the code.',
+        },
+      ],
+    })
+    expect(bar()).toBe('Critique added to the chat box')
+  })
+
+  it('says so for a chat whose agent takes no pictures, and takes none', async () => {
+    chat.images = false
+    await openPage()
+    const critique = button('Critique needs an agent that takes pictures')!
+    expect(critique).not.toBeNull()
+    await act(async () => critique.click())
+    expect(shot.asked).toEqual([])
+    expect(box.handed).toEqual([])
+    expect(bar()).toBe('Critique needs an agent that takes pictures')
+  })
+
+  it('says it when the picture can’t be taken, and puts nothing in the box', async () => {
+    shot.fail = true
+    await openPage()
+    await act(async () => button('Critique')!.click())
+    expect(box.handed).toEqual([])
+    expect(bar()).toBe('Couldn’t take a picture of this page')
   })
 })

@@ -820,6 +820,10 @@ it with a picture"). The mode itself is ours (`features/browser/PageNotes.tsx`, 
   one page and go into one chat's box.
 - `pages/NewDesign.tsx`: a Browser tab is given `chat: lastChat`, the chat of the card tab last
   in front. Why: a top Browser tab belongs to no chat of its own.
+- `panel/Browser.tsx` (Leon's item 5, Critique): one more tool after Notes on the page, Critique
+  (`ReviewIcon`, same folding slot), which puts the visible page's picture and a request naming
+  the bundled taste skill into the same chat box (`features/browser/critique.ts`, ours); for a
+  chat whose agent takes no pictures its label and the notes' bar say so instead.
 
 ### Removed here (13)
 
