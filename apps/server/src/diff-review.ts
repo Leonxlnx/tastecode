@@ -284,6 +284,15 @@ function parseHunks(filePath: string, patch: string, renamed: boolean): ParsedHu
 
 /** Reverse one provider or Git-generated patch without touching unrelated work. */
 export async function reverseUnifiedDiff(repoPath: string, patch: string): Promise<void> {
+  return applyUnifiedDiff(repoPath, patch, { reverse: true })
+}
+
+/** Apply one provider or Git-generated patch, or reverse it, without touching unrelated work. */
+async function applyUnifiedDiff(
+  repoPath: string,
+  patch: string,
+  { reverse }: { reverse: boolean },
+): Promise<void> {
   const roots = new Set([gitPath(path.resolve(repoPath)), gitPath(await realpath(repoPath))])
   let insideContent = false
   let binary = false
@@ -356,7 +365,15 @@ export async function reverseUnifiedDiff(repoPath: string, patch: string): Promi
   const apply = (extra: readonly string[]) => {
     const child = spawnCli(
       'git',
-      ['apply', '--reverse', '--binary', '--recount', '--whitespace=nowarn', ...extra, '-'],
+      [
+        'apply',
+        ...(reverse ? ['--reverse'] : []),
+        '--binary',
+        '--recount',
+        '--whitespace=nowarn',
+        ...extra,
+        '-',
+      ],
       // Untranslated, so the checks below can read Git's verbose lines.
       { cwd: repoPath, env: gitEnvironment({ LC_ALL: 'C' }) },
     )
