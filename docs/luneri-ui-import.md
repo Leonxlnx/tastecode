@@ -807,6 +807,18 @@ along its top and bottom.
   edge that reads as glass at 256 px and as a hard bright line along the top and bottom at the
   taskbar's size.
 
+### Scheduled chats (2026-12-18)
+
+Leon's item 8 of the last-day plan: a chat that starts by itself at a set time.
+
+- `Settings.tsx`: a `schedules` section between Skills and Browser (`SettingsSection`,
+  `SECTIONS` with `HistoryIcon`, and the section's line in the content). The section itself is
+  ours (`settings/Schedules.tsx`, `features/schedules/schedules.ts`), built from his sheets,
+  rows, forms, `Segments`, `Field` and the chat box's `ModelPicker`.
+- `packages/host-contracts`: `schedules-extra.ts` (ours) and its two lines in `index.ts`.
+- `engine/chat/service.ts` (ours): `serverSetup`, so a schedule's setup reaches the server as a
+  new chat's does; `engine/schedules/service.ts` (ours) answers `schedules.*`.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
