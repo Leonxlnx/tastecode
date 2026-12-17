@@ -204,8 +204,8 @@ if (typeof window !== 'undefined') {
 
 /**
  * How long a page that flooded its console must run, loaded again, without the shell saying it
- * floods again before its tab forgets the flood. The shell says so every second the page still
- * floods (apps/desktop browser-console.ts), and it ends one that cannot be slowed within seconds.
+ * floods before its tab forgets the flood. A document the shell said floods keeps it for as long
+ * as it is on screen: the shell may say so only once, and ends one that cannot be slowed.
  */
 export const FLOOD_FORGET_MS = 10_000
 
@@ -220,8 +220,8 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   // froze the window for 9-15 s at every start while its tab stayed open (w12-lockout). Every
   // other page loads as before.
   const [flooded, setFlooded] = useState(() => tab?.start.flooded)
-  // Each time the shell says the page floods (again), the time to forget it starts anew.
-  const [floods, setFloods] = useState(0)
+  // The shell said the document on screen floods: it is not forgotten while it is up.
+  const [floodedHere, setFloodedHere] = useState(false)
   const [waiting, setWaiting] = useState(() => !!start && tab?.start.flooded === start.url)
   // The page first asked for (it mounts the view; later ones load into it), the session its
   // view runs in (the user's, or the agent's: apps/desktop embedded-browser.ts) and which view it
@@ -315,10 +315,10 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   useEffect(() => {
     if (!flooded || waiting || !first || !url) return
     if (url !== flooded) return setFlooded(undefined)
-    if (trouble === 'crashed') return
+    if (floodedHere || trouble === 'crashed') return
     const timer = setTimeout(() => setFlooded(undefined), FLOOD_FORGET_MS)
     return () => clearTimeout(timer)
-  }, [flooded, floods, waiting, first, url, trouble])
+  }, [flooded, floodedHere, waiting, first, url, trouble])
 
   // `by`: whose page it is. The user's own (address field, start page, a chat link) always
   // loads in the user's session, an agent's in the agent's; a view in the other session is
@@ -434,7 +434,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     if (state === 'flooded') {
       if (/^https?:\/\//i.test(url)) {
         setFlooded(url)
-        setFloods((n) => n + 1)
+        setFloodedHere(true)
       }
       return
     }
@@ -496,6 +496,8 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
         setIcon(undefined)
         restarting.current = false
         setTrouble(null)
+        // A new document has not flooded (yet).
+        setFloodedHere(false)
       }
       setUrl(to)
       showAddress(shownIn(to, session))

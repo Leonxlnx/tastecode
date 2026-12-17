@@ -291,13 +291,29 @@ describe('a Browser tab whose page flooded its console', () => {
     await act(async () => root.render(<BrowserPane active tab={tab} />))
     await act(async () => button('Reload')!.click())
     await fire('did-attach', {})
-    await act(async () => void vi.advanceTimersByTime(FLOOD_FORGET_MS - 1000))
-    // It floods again: the time starts anew.
-    await shellSays(9, 'flooded')
+    await fire('did-navigate', { url: A, isMainFrame: true })
     await act(async () => void vi.advanceTimersByTime(FLOOD_FORGET_MS - 1000))
     expect(told.at(-1)).toEqual({ url: A, session: 'user', flooded: A })
     await act(async () => void vi.advanceTimersByTime(1000))
     expect(told.at(-1)).toEqual({ url: A, session: 'user' })
+  })
+
+  it('stays remembered while the document that flooded is up, however long the shell is silent', async () => {
+    vi.useFakeTimers()
+    const { tab, told } = tabOf({})
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    await openAddress(A)
+    await fire('did-attach', {})
+    await fire('did-navigate', { url: A, isMainFrame: true })
+    await shellSays(9, 'flooded')
+    await act(async () => void vi.advanceTimersByTime(FLOOD_FORGET_MS * 3))
+    expect(told.at(-1)).toEqual({ url: A, session: 'user', flooded: A })
+    // Loaded again and calm: forgotten after FLOOD_FORGET_MS; flooding again: remembered again.
+    await fire('did-navigate', { url: A, isMainFrame: true })
+    await act(async () => void vi.advanceTimersByTime(FLOOD_FORGET_MS))
+    expect(told.at(-1)).toEqual({ url: A, session: 'user' })
+    await shellSays(9, 'flooded')
+    expect(told.at(-1)).toEqual({ url: A, session: 'user', flooded: A })
   })
 
   it('stays remembered while the page the shell ended is on screen', async () => {
