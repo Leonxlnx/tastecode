@@ -834,6 +834,7 @@ along its top and bottom.
   `tastecode-app-icon.png` are byte for byte his. Why: his icon carries a light on its outer
   edge that reads as glass at 256 px and as a hard bright line along the top and bottom at the
   taskbar's size.
+
 ### The designer's profile page (yolren `551b32f`, 2026-12-17)
 
 His page as he built it, on this app's data: the name and picture kept by the desktop shell, the
@@ -874,6 +875,7 @@ count is left out (see "Not imported"). Imported files:
 - `apps/ui/src/engine/profile/service.ts` (ours): `profile.stats` from the server's
   `profile.stats` (days in the window's time zone; sources and accounts named as `Agent.id` and
   `AgentAccount.id`).
+
 ### The limit card's ways forward (yolren `9898674`, 2026-12-17)
 
 From his `chat/Cards.tsx` (`LimitCard`), `chat/resume.ts`, `ResetButton.tsx`, `icons.tsx`
