@@ -67,6 +67,8 @@ describe('history replay compaction', () => {
           outputTokens: 1,
           reasoningTokens: 0,
           totalTokens: 2,
+          // Running totals: the later report replaces this one.
+          cumulative: true,
         },
       },
       {
@@ -77,6 +79,7 @@ describe('history replay compaction', () => {
           outputTokens: 2,
           reasoningTokens: 0,
           totalTokens: 4,
+          cumulative: true,
         },
       },
       { type: 'item.completed', item: item('reply', '', 'completed') },
@@ -137,6 +140,64 @@ describe('history replay compaction', () => {
     const live = reduceEventLog(emptyThread, history)
     expect(live.usage?.contextWindow).toBe(200_000)
     expect(reduceEventLog(emptyThread, compactHistoryReplay(history)).usage).toEqual(live.usage)
+  })
+
+  it("keeps every turn's token counts, which a client adds up", () => {
+    // As Claude Code reports a turn: the turn's own counts, then a context reading of
+    // its own with no counts (adapter-claude-code toUsage and contextUsage).
+    const counts = (inputTokens: number, outputTokens: number, costUsd: number): DomainEvent => ({
+      type: 'usage.updated',
+      usage: {
+        inputTokens,
+        cachedInputTokens: 50_000,
+        outputTokens,
+        reasoningTokens: 0,
+        totalTokens: inputTokens + 50_000 + outputTokens,
+        costUsd,
+      },
+    })
+    const reading = (totalTokens: number): DomainEvent => ({
+      type: 'usage.updated',
+      usage: {
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens,
+        contextWindow: 1_000_000,
+      },
+    })
+    const turn = (id: string, reports: DomainEvent[]): DomainEvent[] => [
+      { type: 'turn.started', turn: { id, threadId: 'thread-1', status: 'running', createdAt: 1 } },
+      ...reports,
+      { type: 'turn.completed', turnId: id, status: 'completed', completedAt: 2 },
+    ]
+    const history = entries([
+      ...turn('turn-1', [counts(4, 141, 0.11), reading(34_026)]),
+      ...turn('turn-2', [counts(6, 197, 0.02), reading(34_176)]),
+      ...turn('turn-3', [counts(1, 5, 0.01), reading(34_300)]),
+    ])
+    const spent = (list: Array<{ event: DomainEvent }>) =>
+      list.reduce(
+        (sum, { event }) =>
+          event.type === 'usage.updated'
+            ? {
+                in: sum.in + event.usage.inputTokens,
+                out: sum.out + event.usage.outputTokens,
+                cost: sum.cost + (event.usage.costUsd ?? 0),
+              }
+            : sum,
+        { in: 0, out: 0, cost: 0 },
+      )
+
+    const compacted = compactHistoryReplay(history)
+
+    expect(spent(compacted)).toEqual(spent(history))
+    // The context readings are snapshots: only the last one stays.
+    expect(
+      compacted.filter(({ event }) => event.type === 'usage.updated' && event.usage.contextWindow),
+    ).toHaveLength(1)
+    expect(reduceEventLog(emptyThread, compacted)).toEqual(reduceEventLog(emptyThread, history))
   })
 
   it('leaves an already-final replay exact', () => {
