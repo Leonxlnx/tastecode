@@ -105,4 +105,19 @@ describe('the keys', () => {
     main.remove()
     side.remove()
   })
+
+  it('opens the index from a sidebar row, but steps only in the chat', () => {
+    const aside = document.createElement('aside')
+    const row = document.createElement('button')
+    const rename = document.createElement('input')
+    aside.append(row, rename)
+    document.body.append(aside)
+    // The row a click opened the chat from keeps the focus: Ctrl G still opens the index.
+    expect(keysWelcome(row, false, false)).toBe(true)
+    // Alt ↑/↓ there move the row (ChatList), not the view.
+    expect(keysWelcome(row, true, false)).toBe(false)
+    // A box you type in outside the chat keeps its keys.
+    expect(keysWelcome(rename, false, false)).toBe(false)
+    aside.remove()
+  })
 })
