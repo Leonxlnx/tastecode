@@ -1,7 +1,7 @@
 # apps/ui: the designer's interface
 
 This folder is the designer's interface, imported from branch `luneri-dev` commit
-`14aa60ec5` (his `apps/web`). It is TasteCode's only visible interface on `dev`.
+`14aa60ec5` (his `apps/web`), with his yolren push `551b32f` (dark mode) on top. It is TasteCode's only visible interface on `dev`.
 
 - Keep his files as close to his originals as possible, so his later pushes can be applied
   as a diff (see `docs/luneri-ui-import.md`). Do not reformat, rename or reorganize them.

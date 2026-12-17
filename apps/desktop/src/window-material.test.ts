@@ -65,6 +65,6 @@ describe('windowBackdropOptions', () => {
     const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8')
     expect(main).not.toMatch(/\btransparent:\s*true/)
     // The designer's window is the only one main opens: an opaque colour of its own.
-    expect(main).toContain('backgroundColor: LUNERI_BACKGROUND,')
+    expect(main).toContain('backgroundColor: luneriBackground(applyLuneriTheme(undefined)),')
   })
 })

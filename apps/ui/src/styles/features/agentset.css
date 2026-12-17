@@ -39,7 +39,7 @@
 }
 
 .f-agentset-run[data-phase='failed'] .yl-set__icon {
-  color: #c4372b;
+  color: var(--yl-error);
 }
 
 .f-agentset-run__line {
@@ -110,7 +110,7 @@
 .nd-body:has(> .f-agentset-welcome) {
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: rgb(0 0 0 / 14%) transparent;
+  scrollbar-color: rgb(var(--yl-fg) / 14%) transparent;
   /* As Settings' page: a gutter on both sides, so the centred sheet doesn't move over
      when the scrollbar comes. */
   scrollbar-gutter: stable both-edges;
@@ -225,7 +225,7 @@
   corner-shape: squircle;
   outline: none;
   background: var(--nd-main-bg);
-  box-shadow: 0 0 0 1px #dcdde2;
+  box-shadow: 0 0 0 1px var(--yl-edge);
   color: var(--nd-text);
   font: 400 14px / 18px var(--font-ui);
 }

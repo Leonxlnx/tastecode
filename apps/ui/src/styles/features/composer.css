@@ -84,7 +84,7 @@
 
 /* What went wrong with a recording: the box's note, as error text. */
 .f-composer-note {
-  color: #c4372b;
+  color: var(--yl-error);
 }
 
 /* A skill or server that can't be picked now: its row quieter, why at its end. */

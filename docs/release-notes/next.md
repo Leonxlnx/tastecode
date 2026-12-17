@@ -72,9 +72,10 @@ pasted into the release body of v0.6.0.
   computer and open its folder, and opens the folder of the open-source licences. An animated
   background behind New chat is on from the start (the Quiet look); change it or turn it off in
   Settings › Appearance.
-- **Skills that come with Syntax.** tasteskill is now 2.5.4 (design-taste-frontend, for
-  websites) and cinetic 2.0.0 (needs Node 22 and ffmpeg, not Python). earshot, sound effects
-  made in code, is new.
+- **Skills that come with Syntax.** tasteskill is now 2.6 (design-taste-frontend, for
+  websites) and cinetic 3.0.0: the cinetic Remotion kit (needs Node 22 and ffmpeg) and the new
+  cinetic-studio, for launch films and motion graphics with their music and sound (its tools
+  need Python 3.10 and ffmpeg). earshot, sound effects made in code, is new.
 - **Browser.** The chat's agent can use the Browser in the right panel, and you can stop it
   from the bar above the page. The Browser keeps your sign-ins, runs Chrome extensions, asks
   before a site uses the camera, microphone or notifications, saves downloads, and can find
@@ -136,7 +137,7 @@ sign-ins, each chat's own model, effort and permission choice, pinned chats, the
 hid, the defaults for new chats, unsent text in chat boxes, the code-wrap choice, which
 chats notify you, and the order you dragged projects and chats into in the sidebar.
 
-Not there yet: the dark theme (the new interface is light only for now), and settings for font
+Not there yet: settings for font
 size, code font, accent colour, window background and your display name and picture. Not
 taken over: the effort you picked per model, the
 permission you picked per agent, terminal height and panel widths.
@@ -149,6 +150,8 @@ starts Syntax. To see the new name, unpin it and pin Syntax again.
 
 ## Known problems
 
+- A Browser tab left open on a page that writes to its console in a loop that never ends makes
+  every start freeze for 10 to 15 seconds. Close that tab once the window answers.
 - A waiting message with a picture may offer no Edit when the chat's agent takes no pictures.
   Remove it and send it again.
 - Rarely, a program an agent started keeps running after Syntax quits.
@@ -429,9 +432,7 @@ not tested at all. Drop a line from the notes if it is not seen working before t
 ## Wording choices left to you
 
 - Whether to name Luneri as the designer of the interface.
-- Whether to list the "not kept" settings at all, and whether the light-only interface needs
-  its own line for users of 0.5.1's dark theme (dark mode is dropped from this release; PR
-  #2755 is closed, not merged).
+- Whether to list the "not kept" settings at all.
 - Whether computer use belongs on the release page at all, and how much of its limits to say
   there (it asks for consent and shows that it runs; it is not a sandbox).
 - The lines added on 2026-12-12 (listed in the pull requests) are new copy in the draft's

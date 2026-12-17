@@ -33,6 +33,7 @@ import { creatifyBoxOf, onMenuCommand, shownProjectChip, steppedTab } from '../d
 import { toggleFast } from '../features/agentset/fast'
 import { isCreatify, setCreatify } from '../features/composer/creatify'
 import {
+  AppearanceIcon,
   BrowserIcon,
   ChatIcon,
   HideChatIcon,
@@ -47,6 +48,7 @@ import {
 import { Palette, type PaletteItem } from '../Palette'
 import { MessageIndexHost } from '../chat/MessageIndex'
 import { INDEX_KEYS, openIndex } from '../chat/navigator'
+import { shownLook, toggleLook } from '../theme'
 import { NO_FOLDER } from '../places'
 import {
   allProjects,
@@ -718,6 +720,12 @@ export function NewDesign() {
         run: openSettings,
       },
       ...paletteActions(),
+      {
+        id: 'appearance',
+        label: shownLook() === 'dark' ? 'Light appearance' : 'Dark appearance',
+        icon: <AppearanceIcon />,
+        run: toggleLook,
+      },
       {
         id: 'sidebar',
         label: railOpen ? 'Close sidebar' : 'Open sidebar',

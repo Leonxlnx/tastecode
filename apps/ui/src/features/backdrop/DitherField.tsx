@@ -11,6 +11,7 @@ import {
 import type { FieldMessage, FieldReply } from './field.worker'
 import FieldWorker from './field.worker?worker&inline'
 import '../../styles/features/backdrop.css'
+import { onLook, shownLook } from '../../theme'
 
 export type { DitherPalette, DitherTexture, DitherVariant } from './field'
 
@@ -372,10 +373,13 @@ export function DitherField({
   const [ready, setReady] = useState(false)
   // Bumped when the worker fails, so every field rebuilds on the main thread.
   const [gen, setGen] = useState(0)
+  // The ground the field melts into: the page in the shown theme (the designer's light or dark).
+  const [ground, setGround] = useState(shownLook)
+  useEffect(() => onLook(setGround), [])
   const look: Look = {
     variant,
     palette,
-    ground: 'light',
+    ground,
     focus,
     gain,
     speed,
@@ -694,6 +698,7 @@ export function DitherField({
     hue,
     sat,
     pointer,
+    ground,
   ])
 
   const style = { '--cell': `${cell}px`, '--dither-opacity': opacity } as CSSProperties

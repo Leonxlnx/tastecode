@@ -173,6 +173,14 @@ test('ships TasteSkill with no picture of its own', async () => {
     'assets/objects/product-render/specs/city-bike.json',
     'assets/objects/product-render/specs/robot-arm.fallback.png',
     'assets/photos/img/photo-326-1200.webp',
+    'assets/exemplars/aster/img/bench-1800.webp',
+    'assets/exemplars/aster/img/credits.json',
+    'assets/exemplars/aster/stills/hero.webp',
+    'assets/exemplars/okan/fonts/newsreader.woff2',
+    'assets/exemplars/okan/credits.html',
+    'assets/moves/demo/img/habs-wyo50-photo-1200.webp',
+    'assets/three/thrown-piece/poster.webp',
+    'assets/three/product-turn/stills/beat-1.webp',
   ])
     assert.equal(
       omitFiles(new Map([[sample, Buffer.alloc(0)]]), skill.omit).size,

@@ -5,7 +5,8 @@ commit `14aa60ec5` ("Yolren: a fast desktop app for coding agents"). It runs on 
 backend through a bridge under `apps/ui/src/engine/`. His files are kept as close to his
 originals as possible so his later pushes apply as a diff.
 
-Last imported commit: `14aa60ec5`.
+Last imported commit: `14aa60ec5`, then the designer's `itsluneri/yolren` push `551b32f` (head
+`9898674`, his dark mode; see "The designer's dark mode" below).
 
 ## Path mapping
 
@@ -740,6 +741,44 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   host (`apps/desktop/src/host/projects.ts`, ours) now returns "Git isn’t installed, so
   <folder> was made without a repository."
 
+### The designer's dark mode (yolren `551b32f`, 2026-12-17)
+
+His repository `itsluneri/yolren` carries his history under other SHAs: `14aa60ec5` here has the
+same tree as yolren's `af9d962` (and `1df529d`). His push imported here is `551b32f` "Dark mode,
+the profile page and the Liquid Glass icon" (head `9898674`, his PR #14), applied as the change
+`1a6e64e..9898674`. The interface's files were merged three ways (`git merge-file`, his
+`1a6e64e` as the base); the three style sheets were ported rule by rule, keyed by selector,
+because many of our rules sit elsewhere in the file than in his `1a6e64e` (his change to a rule
+was applied where the rule is here; 25 changed rules belong to his unfinished pushes below and
+have no counterpart here). Taken: `theme.ts` (new), the Appearance choice in General, the
+palette's Dark or Light appearance, his colour roles and their dark values, every literal he
+turned into a role, the terminal's dark set, the editor's `light-dark()` colours, the
+`DesktopBridge.theme` contract line and, in the desktop shell, what `app:theme` does.
+
+- `index.html`: his inline start script is `public/theme-start.js` (ours), loaded by a plain
+  `<script src>` after the policy. Why: the page's Content-Security-Policy has
+  `script-src 'self'` and would block an inline script.
+- `Settings.tsx`: our backdrop page is imported as `Backdrop` (`Appearance as Backdrop`), so his
+  new `Appearance` (the theme choice, first in General) keeps its name; `import { WINDOWS }`
+  from `./system` (his line also names `SHOW_IN` and `TRASH`, which this file does not use).
+- `pages/NewDesign.tsx`: his palette item `appearance` and its imports; his Profile parts left
+  out (see "Not imported").
+- `styles/desktop.css`: his roles block, `:root[data-theme='dark']`, the theme-swap and
+  view-transition rules at the top as in his file; his dark `.nd.nd` block after
+  `:root[data-theme='light'] .nd`; his `.yl-look*` rules after `.yl-set__state-text`. Our own
+  rules in his files (`.yl-seg__pill`, `.yl-set__form …`, `.yl-md__copy`) use his roles for the
+  literals he gave roles (`#fff` → `--yl-paper`, `rgb(0 0 0 / N%)` rings → `rgb(var(--yl-fg) /
+N%)`). `.yl-view img` keeps its white ground (a picture's).
+- `apps/desktop` (ours, his `main/index.ts` and `preload/index.ts` carried over by step 6):
+  `luneri-channels.ts` `theme`, `luneri-bridge.ts` `theme(source)`, `luneri-ipc.ts`
+  `parseLuneriTheme` and the handler, `luneri-window.ts` `luneriBackground(dark)` (his
+  `groundColour`: `#090909` or `#f3f4f6`), `main.ts` `applyLuneriTheme` (his `themeSource`
+  switch, also kept in `interface-theme.json` so a window opens in the chosen colour; his shell
+  starts on `system` every launch) and a `nativeTheme` `updated` listener that recolours the
+  interface's windows. The interface's windows no longer force `themeSource = 'light'`.
+- Our own style sheets (`styles/features/*.css`) and `features/backdrop/DitherField.tsx`: the
+  same literals on his roles, and the background field's ground follows the shown theme.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
@@ -755,6 +794,24 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
 
 ## Not imported
 
+From yolren `551b32f`: the profile page (`Profile.tsx`, `PictureCrop.tsx`, `me.ts`,
+`profile-demo.ts`, his `ProfileIcon` and `ShareIcon`, the profile parts of `ProfileMenu.tsx`,
+`PageTabs.tsx`, `NewDesign.tsx` and `host.ts`, the `.yl-prof*`, `.yl-heat*`, `.yl-crop*`,
+`.yl-dd__me` and `.yl-ptab__face` rules, the `profile.*` messages and types in his contracts,
+and in his host `profile.ts`, `chat/stats.ts`, `readChatRecord` and the `profile.*` cases). Its
+name and picture are kept by his host in `~/.yolren/profile.json`, which nothing here may write,
+and its figures are added up from his host's chat files, which this app does not have (the
+server owns chats); its Share does nothing yet. Shipping it needs the name and picture kept by
+the server or the desktop shell and `profile.stats` answered by the engine from the server's
+chats. The desktop shell's icon files of the same commit (`apps/desktop/assets`, `Yolren.icon`,
+`scripts/icons.js`, the `electron-builder.yml` icon line, `dockIcon`) are brought in separately.
+
+From yolren's history between `af9d962` and `1a6e64e`: his merged `unfinished/*` pull requests
+#3 to #13 (eleven commits, 170 files). Much of them came here earlier as his tastecode pull
+requests #2773 to #2800; the rest is not here (among others `FilePeek`, `Integrations`,
+`LinkMenu`, `MentionMenu`, `PullRequestActions`, `ResetButton`, `Sessions`, `chat/FileChip`,
+`chat/SitePreview`, `chat/resume`, `chat/worktree`, `drafts`, `links`, `repo`).
+
 `packages/mac-glass` (his macOS Liquid Glass addon, 6 files) is not in this repository: the
 scaffold imported it and the desktop step removed it. His own switches leave it off, and on
 Windows `@electron/rebuild` failed compiling it against AppKit.
@@ -769,7 +826,9 @@ imported paths instead of rewriting his code.
 
 ## Applying a later push
 
-No later push has been imported yet, so this procedure has not been run. `<old>` is the last
+It was run once, for yolren `551b32f` (2026-12-17). His repository is not a remote here: the
+three-way merges took his blobs with `git -C <his clone> show` and `git merge-file` instead of
+`git apply -3`, and his style sheets needed a port keyed by selector (above). `<old>` is the last
 imported commit (top of this file), `<new>` the commit of his to import: use its SHA, not the
 moving branch name.
 

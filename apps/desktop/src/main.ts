@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { createReadStream, readFileSync } from 'node:fs'
-import { mkdir, readdir, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
@@ -138,13 +138,15 @@ import { LUNERI_CHANNELS } from './luneri-channels.js'
 import { LuneriHost } from './luneri-host-supervisor.js'
 import {
   isAllowedLuneriSender,
+  parseLuneriTheme,
   registerLuneriIpc,
   reportLuneriFrame,
   type LuneriNote,
+  type LuneriTheme,
 } from './luneri-ipc.js'
 import { luneriRouteFor, LUNERI_ZOOM_KEYS, unroutedLuneriActions } from './luneri-menu.js'
 import {
-  LUNERI_BACKGROUND,
+  luneriBackground,
   LUNERI_MIN_SIZE,
   luneriInitialState,
   luneriTitleBarOptions,
@@ -178,6 +180,12 @@ if (process.platform !== 'darwin') {
 const here = path.dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
 const productIconPath = path.join(here, '../assets/tastecode-app-icon.png')
+// Windows picks the title bar's and the taskbar's size from the .ico, whose small sizes are
+// drawn with a larger glyph; scaled down from the PNG the mark is a blur at 16 pixels.
+const windowIconPath =
+  process.platform === 'win32'
+    ? path.join(here, '../assets/tastecode-app-icon.ico')
+    : productIconPath
 const nativeAppName = PRODUCT_OS_NAME
 // Performance runs must never read or rewrite the user's real window and
 // Chromium state. Keep the override opt-in so normal installs stay on the
@@ -200,6 +208,35 @@ const browserProfile = createBrowserProfile({
 const browserPopups = createBrowserPopupWindows({ inactive: offscreen })
 browserProfile.services.popups = browserPopups
 const windowChromePath = path.join(productDataPath, 'window-chrome.json')
+/** The interface's last light or dark choice, so a window opens in its colour, not light first. */
+const luneriThemePath = path.join(productDataPath, 'interface-theme.json')
+let luneriTheme: LuneriTheme | undefined
+
+/**
+ * What `prefers-color-scheme` follows in the interface (the designer's `app:theme`): its
+ * System, Light or Dark choice, kept here too so the next window opens in that colour before
+ * its page says so. Answers whether the windows are dark now. Undefined only asks.
+ */
+function applyLuneriTheme(theme: LuneriTheme | undefined): boolean {
+  if (luneriTheme === undefined) {
+    let saved: LuneriTheme | undefined
+    try {
+      saved = parseLuneriTheme(JSON.parse(readFileSync(luneriThemePath, 'utf8')))
+    } catch {
+      saved = undefined
+    }
+    luneriTheme = saved ?? 'system'
+    nativeTheme.themeSource = luneriTheme
+  }
+  if (theme && theme !== luneriTheme) {
+    luneriTheme = theme
+    nativeTheme.themeSource = theme
+    writeFile(luneriThemePath, JSON.stringify(theme), { mode: 0o600 }).catch((error: unknown) =>
+      console.warn('[desktop] failed to save the interface theme', error),
+    )
+  }
+  return nativeTheme.shouldUseDarkColors
+}
 /** What window-chrome.json holds, so an unchanged report does not rewrite it. */
 let savedWindowChrome: string | undefined
 /** The colour each window was last given, so an unchanged report repaints nothing. */
@@ -791,14 +828,14 @@ function createWindow(): void {
     savedWorkArea,
   )
   const window = new BrowserWindow({
-    icon: productIconPath,
+    icon: windowIconPath,
     title: nativeAppName,
     ...restoredWindowState.bounds,
     ...(offscreen ? { x: -32_000, y: -32_000 } : {}),
     ...(restoredWindowState.fullScreen && !offscreen ? { fullscreen: true } : {}),
     minWidth: LUNERI_MIN_SIZE.width,
     minHeight: LUNERI_MIN_SIZE.height,
-    backgroundColor: LUNERI_BACKGROUND,
+    backgroundColor: luneriBackground(applyLuneriTheme(undefined)),
     ...luneriTitleBarOptions(process.platform),
     show: false,
     webPreferences: luneriWebPreferences(),
@@ -1017,7 +1054,6 @@ function configureLuneriWindow(window: BrowserWindow): void {
   contents.on('will-redirect', restrict)
   window.on('page-title-updated', (event) => event.preventDefault())
   reportLuneriFrame(window)
-  nativeTheme.themeSource = 'light'
 }
 
 function isHttpsUrl(value: string): boolean {
@@ -1047,10 +1083,10 @@ function openSideChatWindow(from: BrowserWindow | null): void {
     minWidth: SIDE_CHAT_MIN_SIZE.width,
     minHeight: SIDE_CHAT_MIN_SIZE.height,
     title: 'Side chat',
-    icon: productIconPath,
+    icon: windowIconPath,
     show: false,
     fullscreenable: false,
-    backgroundColor: LUNERI_BACKGROUND,
+    backgroundColor: luneriBackground(applyLuneriTheme(undefined)),
     ...luneriTitleBarOptions(process.platform, 14),
     webPreferences: luneriWebPreferences(),
   })
@@ -1215,6 +1251,15 @@ registerLuneriIpc({
   popOut: openSideChatWindow,
   isSideChatWindow: (window) => window === sideChatWindow,
   notify: showLuneriNotification,
+  setTheme: applyLuneriTheme,
+})
+
+// A theme change (the interface's choice, or the system's while it follows it) repaints the
+// colour the interface's windows show before and around the page.
+nativeTheme.on('updated', () => {
+  const ground = luneriBackground(nativeTheme.shouldUseDarkColors)
+  for (const window of [mainWindow, sideChatWindow])
+    if (window && !window.isDestroyed()) window.setBackgroundColor(ground)
 })
 
 function appWindows(): BrowserWindow[] {
