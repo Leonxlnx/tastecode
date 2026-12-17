@@ -4261,6 +4261,26 @@ export class Orchestrator {
     this.#onLog(`queue of ${threadId}: ${what}`)
   }
 
+  /**
+   * Whether the chat's account is full by the readings the server holds now (a window every
+   * model shares at 100 %, as `accountRoom` reads it). It names no provider and reads no error
+   * text: it covers the providers whose adapters report plan limits; without a reading the
+   * answer is no, and the queue goes on as before.
+   */
+  #accountFullNow(threadId: string): boolean {
+    const stored = this.#store.thread(threadId)
+    if (!stored) return false
+    const accountId = stored.accountId ?? DEFAULT_ACCOUNT_ID
+    try {
+      const entry = this.accountPool(stored.provider).accounts.find(
+        (one) => one.accountId === accountId,
+      )
+      return !!entry && accountRoom(entry, Date.now()) === 'full'
+    } catch {
+      return false
+    }
+  }
+
   /** A Stop holds what waits in the chat's queue until the user sends again. */
   #holdQueue(threadId: string, by: StopCause): void {
     if (!this.#hasQueuedTurns(threadId) || this.#heldQueues.has(threadId)) return
@@ -4682,6 +4702,11 @@ export class Orchestrator {
       this.#recordUserSubmission(threadId, event.turn.id, matchedStart.submission)
     }
     if (event.type === 'turn.completed' && this.#hasQueuedTurns(threadId)) {
+      // A turn that failed on an account its readings now show full stopped at a plan or rate
+      // limit: what waits would go to the same full account and be refused one after another,
+      // so it is held as after a Stop, until the user sends again or sends one of them.
+      if (event.status === 'failed' && this.#accountFullNow(threadId))
+        this.#holdQueue(threadId, 'a plan limit')
       // A held queue does not drain; its prompts can now be sent on their own instead.
       if (this.#sendsHeldQueue(threadId)) this.#notifySteerChange(threadId, false)
       void this.#drainQueue(threadId)
