@@ -48,7 +48,7 @@ export function limitsOf(rows: readonly ProviderLimit[]): AgentLimit[] {
 }
 
 /** A limit as it stands now: a window whose reset has passed has started over. */
-function live(limit: AgentLimit, now: number): AgentLimit {
+export function live(limit: AgentLimit, now: number): AgentLimit {
   if (!limit.resetsAt || limit.resetsAt > now) return limit
   const { resetsAt: _passed, ...rest } = limit
   return { ...rest, percent: 0 }

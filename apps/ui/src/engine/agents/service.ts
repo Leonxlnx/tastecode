@@ -5,6 +5,7 @@
  * an in-app OAuth page (`auth.startLogin`) or its CLI in a server-side terminal
  * (`providers.launch`, dev's provider-install.ts), whose first sign-in link is opened.
  */
+import type { Agent } from '@yolren/contracts'
 import type { AgentsClientMessage, Connection, Emit, RosterStore, Source } from '../core/types'
 import type { ProviderId } from '../core/dev'
 import {
@@ -102,23 +103,43 @@ export function createAgentsService(deps: {
       queued = false
       const whole = isComplete()
       const offered = (roster as Partial<Roster>).offered?.()
+      const now = Date.now()
+      const agents = agentsOf({
+        sources: roster.sources(),
+        detail: extra.detail,
+        accounts: extra.accounts,
+        activeAccount: (provider) => roster.activeAccount(provider),
+        auth,
+        signing,
+        problems,
+        limits,
+        now,
+      })
       emit({
         type: 'agents.state',
         complete: whole,
         ...(offered ? { offered: [...offered] } : {}),
-        agents: agentsOf({
-          sources: roster.sources(),
-          detail: extra.detail,
-          accounts: extra.accounts,
-          activeAccount: (provider) => roster.activeAccount(provider),
-          auth,
-          signing,
-          problems,
-          limits,
-          now: Date.now(),
-        }),
+        agents,
       })
+      sayAtNextReset(agents, now)
     })
+  }
+
+  // A window's reset passing changes what the window shows (its share starts over, an account
+  // at its limit is back) with nothing new from the server: the state is said again then.
+  let resetTimer: ReturnType<typeof setTimeout> | undefined
+  const sayAtNextReset = (agents: readonly Agent[], now: number) => {
+    if (resetTimer !== undefined) clearTimeout(resetTimer)
+    resetTimer = undefined
+    let next = Infinity
+    for (const agent of agents)
+      for (const account of agent.accounts)
+        for (const limit of account.limits)
+          if (limit.resetsAt !== undefined && limit.resetsAt > now)
+            next = Math.min(next, limit.resetsAt)
+    if (next === Infinity) return
+    // Timers longer than about 24.8 days overflow; a later state sets it again anyway.
+    resetTimer = setTimeout(say, Math.min(next - now + 250, 2 ** 31 - 1))
   }
 
   /** The ids of a source's accounts, the default first. */
