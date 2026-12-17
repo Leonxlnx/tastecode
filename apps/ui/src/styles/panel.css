@@ -1945,7 +1945,7 @@
 }
 
 .yl-sidewin > .yl-pane__head {
-  height: 40px;
+  height: var(--nd-head-h);
   padding: 0 8px 0 16px;
 }
 
