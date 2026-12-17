@@ -779,6 +779,28 @@ N%)`). `.yl-view img` keeps its white ground (a picture's).
 - Our own style sheets (`styles/features/*.css`) and `features/backdrop/DitherField.tsx`: the
   same literals on his roles, and the background field's ground follows the shown theme.
 
+### The limit card's ways forward (yolren `9898674`, 2026-12-17)
+
+From his `chat/Cards.tsx` (`LimitCard`), `chat/resume.ts`, `ResetButton.tsx`, `icons.tsx`
+(`LimitIcon`), `agents.ts` (`spendReset`, `isOut`, `resetsLeft`), the `.yl-reset` rules of
+`styles/desktop.css`, and in his contracts `agents.reset` with `AgentAccount.resets` and
+`resetting` (added to `packages/host-contracts` as optional fields and one message). His host's
+`spendReset` is the engine's `agents.reset` (`engine/agents/service.ts`), which asks the
+server's `usage.consumeReset`; the count comes from the limit row that declares it can be spent
+(`action: 'consume-reset'`). His words and layout are kept. Ours, for Leon's rule that no
+account is ever switched by itself:
+
+- `chat/resume.ts`: an armed turn also remembers its agent, account and setup; `decide` (pure,
+  clock as input) sends it once on that account or drops it; it goes out from the main window
+  (`chat/resumeWatch.ts`), not from the card, so it does not need the chat on screen; a Web Lock
+  and a fresh read of the storage make it go once across windows. An arming whose time passed
+  while the app was closed is dropped and the card asks (his card sends it late).
+- `ResetButton.tsx`: a confirming click before a reset is spent (his spends on the first click),
+  and one spend per account a minute across windows.
+- `chat/items.tsx`: the server marks no turn as stopped at a limit, so the newest failed turn
+  whose account is full by the readings gets the card.
+- `chat/store.ts`: sending, stopping, deleting or moving the chat drops its armed turn.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
@@ -809,8 +831,8 @@ chats. The desktop shell's icon files of the same commit (`apps/desktop/assets`,
 From yolren's history between `af9d962` and `1a6e64e`: his merged `unfinished/*` pull requests
 #3 to #13 (eleven commits, 170 files). Much of them came here earlier as his tastecode pull
 requests #2773 to #2800; the rest is not here (among others `FilePeek`, `Integrations`,
-`LinkMenu`, `MentionMenu`, `PullRequestActions`, `ResetButton`, `Sessions`, `chat/FileChip`,
-`chat/SitePreview`, `chat/resume`, `chat/worktree`, `drafts`, `links`, `repo`).
+`LinkMenu`, `MentionMenu`, `PullRequestActions`, `Sessions`, `chat/FileChip`,
+`chat/SitePreview`, `chat/worktree`, `drafts`, `links`, `repo`).
 
 `packages/mac-glass` (his macOS Liquid Glass addon, 6 files) is not in this repository: the
 scaffold imported it and the desktop step removed it. His own switches leave it off, and on
