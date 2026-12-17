@@ -954,6 +954,8 @@ export function startServer(
       write: (value) => writeCredential(phoneKeyCredential, value),
     },
     port: Number(process.env['HARNESS_PHONE_PORT'] ?? DEFAULT_PHONE_PORT),
+    // Tests and check builds keep the phone listener on loopback; phones need every interface.
+    ...(process.env['HARNESS_PHONE_HOST'] ? { host: process.env['HARNESS_PHONE_HOST'] } : {}),
     onConnection: (link: PhoneLinkSocket) => {
       phoneLinks.add(link)
       acceptConnection(link, (message, closed) => {

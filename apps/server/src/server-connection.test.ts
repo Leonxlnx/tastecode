@@ -2221,12 +2221,55 @@ describe('phone links', () => {
     })
   }
 
+  it('keeps the phone port closed in a normal build until the user turns it on', async () => {
+    const phonePort = await freePort()
+    vi.stubEnv('HARNESS_PHONE_PORT', String(phonePort))
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '')
+    // An "on" a dev build stored before phone access was in every build.
+    state.phoneAccessState = JSON.stringify({ enabled: true, devices: [] })
+    const listenCalls = vi.spyOn(Server.prototype, 'listen')
+    const { port } = await listen()
+    const desktop = await desktopClient(port)
+    const call = async (id: string, method: string, params: object) => {
+      desktop.client.send(JSON.stringify({ id, method, params }))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === id)).toBeDefined(),
+      )
+      return desktop.messages.find((message) => message['id'] === id)
+    }
+    try {
+      expect(await call('status', 'phone.status', {})).toMatchObject({
+        result: { available: true, enabled: false, listening: false, addresses: [] },
+      })
+      expect(listenCalls.mock.calls.filter(([first]) => first === phonePort)).toEqual([])
+      await expect(tcpConnect(phonePort)).rejects.toMatchObject({ code: 'ECONNREFUSED' })
+
+      expect(await call('on', 'phone.setEnabled', { enabled: true })).toMatchObject({
+        result: { available: true, enabled: true, listening: true, port: phonePort },
+      })
+      await tcpConnect(phonePort)
+      expect(listenCalls.mock.calls.filter(([first]) => first === phonePort)).toEqual([
+        [phonePort, '127.0.0.1', expect.any(Function)],
+      ])
+
+      expect(await call('off', 'phone.setEnabled', { enabled: false })).toMatchObject({
+        result: { available: true, enabled: false, listening: false },
+      })
+      await expect(tcpConnect(phonePort)).rejects.toMatchObject({ code: 'ECONNREFUSED' })
+    } finally {
+      listenCalls.mockRestore()
+      desktop.client.terminate()
+    }
+  }, 15_000)
+
   it('keeps the phone port closed in a build without phone access, even if left on', async () => {
     const phonePort = await freePort()
     vi.stubEnv('HARNESS_PHONE_PORT', String(phonePort))
-    vi.stubEnv('HARNESS_PHONE_ACCESS', '')
-    // What an earlier dev build left behind.
-    state.phoneAccessState = JSON.stringify({ enabled: true, devices: [] })
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '0')
+    // What a build with phone access left behind.
+    state.phoneAccessState = JSON.stringify({ version: 2, enabled: true, devices: [] })
     const listenCalls = vi.spyOn(Server.prototype, 'listen')
     const { port } = await listen()
     const desktop = await desktopClient(port)
@@ -2264,6 +2307,7 @@ describe('phone links', () => {
 
   it('serves a paired phone the desktop protocol, limited to what a phone may do', async () => {
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     const { port } = await listen()
     const desktop = await desktopClient(port)
@@ -2336,6 +2380,7 @@ describe('phone links', () => {
 
   it('lets only the desktop allow computer use; a phone may say no, and its messages take back an allow', async () => {
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     const { port } = await listen(undefined, 'window-a')
     const desktop = await desktopClient(port, 'window-a')
@@ -2562,6 +2607,7 @@ describe('phone links', () => {
 
   it('keeps one setup per chat that the phone and the desktop both follow', async () => {
     vi.stubEnv('HARNESS_PHONE_PORT', '0')
+    vi.stubEnv('HARNESS_PHONE_HOST', '127.0.0.1')
     vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
     state.threads.set('t', { projectPath: '/p', provider: 'codex' })
     const { port } = await listen()
