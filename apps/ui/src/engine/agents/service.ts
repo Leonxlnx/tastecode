@@ -25,7 +25,7 @@ import {
 import { parseSourceId, sourceId } from '../core/sources'
 import { rosterComplete } from './complete'
 import type { LimitSource } from './limits'
-import { accountLabel } from './words'
+import { freeAccountLabel } from './words'
 import { accountKey, agentsOf, limitKey, type AuthRead, type SigningIn } from './state'
 
 /** Focus fires often: a refresh without `now` skips what was read this recently. */
@@ -337,11 +337,11 @@ export function createAgentsService(deps: {
         if (!found || extra.detail(found.source.id)?.kind !== 'provider') return
         if (found.source.capabilities?.multipleAccounts !== true) return
         const provider: ProviderId = found.source.ref.provider
-        const count = extra.accounts(provider).length
+        const taken = extra.accounts(provider).map((account) => account.label)
         void connection
           .request('accounts.create', {
             provider,
-            label: accountLabel(Math.max(2, count + 1)),
+            label: freeAccountLabel(taken),
             home: { kind: 'managed' },
           })
           .then(async ({ account }) => {
