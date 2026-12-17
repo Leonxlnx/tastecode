@@ -9190,12 +9190,69 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     expect(store.thread(thread.id)?.worktreePath).toBeUndefined()
   })
 
-  it('refuses diff review in a shared project checkout', async () => {
+  it('reviews hunks in a shared project checkout, and puts an undo back until the next turn', async () => {
     const { orchestrator } = harness(trees)
     const thread = await orchestrator.startThread('codex', repo)
+    const original = readFileSync(path.join(repo, 'file.txt'), 'utf8')
+    writeFileSync(path.join(repo, 'file.txt'), 'agent work\n')
 
-    // The Edited files card matches this text to show the turn's patch instead.
-    await expect(orchestrator.diff(thread.id)).rejects.toThrow('requires an isolated session')
+    // Changes shows the project folder against its last commit; so does the review.
+    const diff = await orchestrator.diff(thread.id)
+    const file = diff.files.find((entry) => entry.path === 'file.txt')!
+    const rejected = await orchestrator.reviewHunk(
+      thread.id,
+      diff.version,
+      file.path,
+      file.hunks[0]!.id,
+      'reject',
+    )
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(original)
+    expect(rejected.undo).toEqual(expect.any(String))
+    expect(rejected.diff.files.find((entry) => entry.path === 'file.txt')).toBeUndefined()
+
+    const back = await orchestrator.undoReview(thread.id, rejected.undo!)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('agent work\n')
+    // Put back, the hunk is undecided again, not shown as rejected.
+    expect(back.files.find((entry) => entry.path === 'file.txt')?.hunks[0]?.decision).toBe(
+      undefined,
+    )
+    await expect(orchestrator.undoReview(thread.id, rejected.undo!)).rejects.toThrow(
+      'can’t be put back any more',
+    )
+
+    const again = await orchestrator.diff(thread.id)
+    const second = await orchestrator.reviewFile(thread.id, again.version, 'file.txt', 'reject')
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(original)
+    // The next turn ends what can be put back.
+    await orchestrator.submitTurn(thread.id, 'next')
+    await expect(orchestrator.undoReview(thread.id, second.undo!)).rejects.toThrow(
+      'can’t be put back any more',
+    )
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(original)
+    await orchestrator.disposeAll()
+  })
+
+  it('keeps a hunk without writing and answers no undo for it', async () => {
+    const { orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo)
+    writeFileSync(path.join(repo, 'file.txt'), 'agent work\n')
+    const diff = await orchestrator.diff(thread.id)
+    const file = diff.files.find((entry) => entry.path === 'file.txt')!
+
+    const kept = await orchestrator.reviewHunk(
+      thread.id,
+      diff.version,
+      file.path,
+      file.hunks[0]!.id,
+      'accept',
+    )
+
+    expect(kept.undo).toBeUndefined()
+    expect(kept.diff.files.find((entry) => entry.path === 'file.txt')?.hunks[0]?.decision).toBe(
+      'accept',
+    )
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('agent work\n')
+    await orchestrator.disposeAll()
   })
 
   it('does not reject work while the agent turn is running', async () => {

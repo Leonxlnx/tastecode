@@ -126,10 +126,12 @@ import type {
 } from '@harness/contracts'
 import {
   readSessionDiff,
+  restoreRejectedFiles,
   reviewDiffFile,
   reviewDiffHunk,
   reverseUnifiedDiff,
   StaleDiffSnapshotError,
+  type RejectedFiles,
 } from './diff-review.js'
 import { McpConfigStore } from './mcp-config.js'
 import { readCredential } from './credentials.js'
@@ -675,6 +677,8 @@ export class Orchestrator {
   readonly #stopSettleMs: number
   #restoringThreads = new Map<string, Promise<void>>()
   #reviewingDiffs = new Set<string>()
+  /** Chat -> what each reject in Changes took out, by its undo token, until the next turn. */
+  #reviewUndos = new Map<string, Map<string, RejectedFiles>>()
   #queuedTurns = new Map<string, QueuedTurnEntry[]>()
   /** Chat -> ids of the engine's own sub-agents that run now (see #noteEngineSubagent). */
   #engineSubagents = new Map<string, Set<string>>()
@@ -3864,6 +3868,8 @@ export class Orchestrator {
     const panicGeneration = this.#panicGeneration
     const pendingStart = this.#beginTurnStart(threadId, submission, planMode)
     this.#addSidebarStatus(this.#startingTurns, threadId)
+    // An undo in Changes can be put back only until the next turn.
+    this.#reviewUndos.delete(threadId)
     let releaseTurnStart: () => void = () => undefined
     const turnStartBarrier: TurnStartBarrier = {
       done: new Promise<void>((resolve) => {
@@ -4903,7 +4909,8 @@ export class Orchestrator {
     filePath: string,
     hunkId: string,
     decision: DiffDecision,
-  ): Promise<SessionDiff> {
+  ): Promise<{ diff: SessionDiff; undo?: string }> {
+    let undo: string | undefined
     const review = () =>
       reviewDiffHunk(
         this.#diffRepoPath(threadId),
@@ -4913,8 +4920,10 @@ export class Orchestrator {
         hunkId,
         decision,
         this.#store,
+        (rejected) => (undo = this.#keepReviewUndo(threadId, rejected)),
       )
-    return decision === 'reject' ? this.#rejectDiff(threadId, review) : review()
+    const diff = await (decision === 'reject' ? this.#rejectDiff(threadId, review) : review())
+    return undo ? { diff, undo } : { diff }
   }
 
   async reviewFile(
@@ -4922,7 +4931,8 @@ export class Orchestrator {
     version: string,
     filePath: string,
     decision: DiffDecision,
-  ): Promise<SessionDiff> {
+  ): Promise<{ diff: SessionDiff; undo?: string }> {
+    let undo: string | undefined
     const review = () =>
       reviewDiffFile(
         this.#diffRepoPath(threadId),
@@ -4931,8 +4941,37 @@ export class Orchestrator {
         filePath,
         decision,
         this.#store,
+        (rejected) => (undo = this.#keepReviewUndo(threadId, rejected)),
       )
-    return decision === 'reject' ? this.#rejectDiff(threadId, review) : review()
+    const diff = await (decision === 'reject' ? this.#rejectDiff(threadId, review) : review())
+    return undo ? { diff, undo } : { diff }
+  }
+
+  /**
+   * Puts back what one reject in Changes took out (`undo`, as the reject answered). Good until
+   * the chat's next turn; refused with nothing written when the files changed since.
+   */
+  async undoReview(threadId: string, undo: string): Promise<SessionDiff> {
+    const rejected = this.#reviewUndos.get(threadId)?.get(undo)
+    if (!rejected) throw new Error('This undo can’t be put back any more.')
+    return this.#rejectDiff(threadId, async () => {
+      const diff = await restoreRejectedFiles(
+        this.#diffRepoPath(threadId),
+        threadId,
+        rejected,
+        this.#store,
+      )
+      this.#reviewUndos.get(threadId)?.delete(undo)
+      return diff
+    })
+  }
+
+  #keepReviewUndo(threadId: string, rejected: RejectedFiles): string {
+    const token = crypto.randomUUID()
+    let undos = this.#reviewUndos.get(threadId)
+    if (!undos) this.#reviewUndos.set(threadId, (undos = new Map()))
+    undos.set(token, rejected)
+    return token
   }
 
   /** Whether a session is still live, as opposed to merely on record. */
@@ -5337,10 +5376,13 @@ export class Orchestrator {
     return stored.worktreePath ?? resolveWorkspacePath(stored.projectPath)
   }
 
+  /**
+   * The folder whose changes a chat reviews: its own checkout when isolated, else the project
+   * folder it works in, which Changes shows and the user may also edit. Reads and rejects are
+   * scoped to that folder, never its repository's other folders.
+   */
   #diffRepoPath(threadId: string): string {
-    const worktreePath = this.#store.thread(threadId)?.worktreePath
-    if (!worktreePath) throw new Error('diff review requires an isolated session')
-    return worktreePath
+    return this.#repoPath(threadId)
   }
 
   async #rejectDiff(threadId: string, review: () => Promise<SessionDiff>): Promise<SessionDiff> {
