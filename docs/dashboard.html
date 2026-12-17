@@ -293,15 +293,16 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-17 dev 85730624c; the designer's dark mode, his new app icon and the bundled
-          skills cinetic v3, taste-skill v2.6 and cook have landed (#3028, #3029, #3030, #3036), and
-          waiting messages are held when a turn stops at a plan limit (#3040); the build for Leon's
-          machine is the developer edition of dev 85730624c (seven new drafts wait for Leon: #3031,
-          #3032, #3033, #3034, #3035, #3037, #3038; six from the night before are brought up to dev;
-          six more wait for a run with a real agent), on dev since 3317d2ad6 the luneri-ui landing
-          (PR #2712, base 26f261e61) · the launch is delayed (Leon, 15 December, about 00:30) ·
-          parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f · main
-          dd8f4264</span
+          >2026-12-17 dev 0ab295c12; the designer's dark mode, his new app icon and the bundled
+          skills cinetic v3, taste-skill v2.6 and cook have landed (#3028, #3029, #3030, #3036),
+          waiting messages are held when a turn stops at a plan limit (#3040), and the product's
+          logo sits at the app's top left with an app icon free of the bright edge line (#3042); the
+          developer edition of dev 0ab295c12 is installed on Leon's machine since 17 December, 17:26
+          (seven new drafts wait for Leon: #3031, #3032, #3033, #3034, #3035, #3037, #3038; six from
+          the night before are brought up to dev; six more wait for a run with a real agent), on dev
+          since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · the launch is delayed
+          (Leon, 15 December, about 00:30) · parallel runs #2806, #2808, #2809 after the launch ·
+          nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -1100,6 +1101,47 @@
           agent (the skills in use, the drafts that change what agents are told), the install build
           started, the installer run, macOS and Linux beyond the hosted tests, a real keyboard and
           mouse.
+        </p>
+        <p class="sub">
+          The install, 17 December, dev 0ab295c12. Leon had asked for the newest build after 14:00.
+          The session that held the hourly wake-up restarted in the morning and the wake-up was
+          lost; the install began at 16:44. First install, 16:45 to 16:50: the developer edition of
+          dev 85730624c over his 0.5.1 by the rehearsed procedure (clean quit in 3.1 s, a backup of
+          his data, a trial start of the new build on a copy of the backup, the installer, a start
+          through the Start menu); 78 chats, 31 projects and 49,219 events before and after; his app
+          was down for about four minutes. One of the trial start's 14 checks failed on his data and
+          was judged a fault of the check: it looks for the five most recent chats in the sidebar,
+          and 30 of his 31 projects are folded, whose rows are not drawn. Leon then named three
+          things: the taskbar's right-click menu showed the old mark, the app's top left showed the
+          designer's own picture, and the taskbar icon was not clean along its top and bottom.
+          Found: the picture beside the product's name was the designer's profile picture, imported
+          with his interface; his icon carries a light on its outer edge that reads as glass at 256
+          px and is a hard bright line at the taskbar's size; the old mark in the right-click menu
+          is in no file of the build (the installed exe, the shortcuts and the app's entry by its id
+          all hand out the new icon when asked), the Windows shell kept it in memory.
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3042">#3042</a> landed at 17:19 on the
+          head its hosted CI run was green for: the product's logo in the sidebar's top left and in
+          the profile menu (a square made of the designer's icon background with his icon on it),
+          and the icon's frames of 16 to 64 px without the edge light (his frames, the outermost
+          ring of pixels recoloured from the pixel inside it; 96, 128 and 256 px byte for byte his).
+          Before the merge a developer-edition check build of the head passed 14 of 14 checks of the
+          trial start on made-up data and showed the logo, and the icon read back out of the built
+          exe and installer matched the cleaned frames in every pixel. Second install, 17:25 to
+          17:29: the developer edition of dev 0ab295c12 (TasteCode-0.6.0-win-x64.exe, 147,448,318
+          bytes, SHA-256 817138E04F89853C5A4725513DBDBCA78174AD438ACB9BB1FD35BD0AD8583B59, app.asar
+          SHA-256 998794C8EF6EFE744544603CD5190DF62BB615DCE3D063BD627060E4BF5B60B8, port 4311,
+          unsigned, under installer\install-0ab295c12 in the coordination folder) by the same
+          procedure: the same 78 chats and 31 projects after, and the logo file inside the installed
+          interface and the icon frames inside the installed exe compared with the made ones
+          (equal). Found at the second install: a manual run of the installer takes the app's pin
+          off the taskbar, because the old uninstaller runs without
+          <code>--keep-shortcuts</code> when the install folder may be changed and the run is not an
+          update; the app's own updater passes <code>--updated</code>, which keeps it. Not verified:
+          the taskbar's right-click menu after Windows' icon store was refreshed, and the taskbar
+          icon on the screen (the screen was locked when the second install ended). Mistakes: the
+          lost wake-up; three scripted right-clicks meant to photograph that menu took the keyboard
+          for about a second and a half each while Leon was typing, and the pictures did not contain
+          the menu. Nothing was released or published; main and nightly were not touched.
         </p>
         <p class="sub">
           The night to December 15, dev d2dd694e9: Leon delayed the launch (15 December, about
