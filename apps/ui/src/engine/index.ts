@@ -44,6 +44,7 @@ import { createPrService } from './prs/service'
 import { createRosterStore } from './core/roster'
 import { createPhoneService, type PhoneClientMessage } from './phone/service'
 import { createComputerService, type ComputerClientMessage } from './computer/service'
+import { createSchedulesService, type SchedulesClientMessage } from './schedules/service'
 import { createRepoService } from './git/write'
 import { pickSkillFolder } from './core/dev-mcp'
 import { createMcpService, type McpClientMessage } from './mcp/service'
@@ -69,7 +70,7 @@ export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
       `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
-      `engine.`, `browser.`, `devices.` or `computer.`. */
+      `engine.`, `browser.`, `devices.`, `computer.` or `schedules.`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -131,6 +132,8 @@ const isDevices = (message: ClientMessage): message is DevicesClientMessage =>
   message.type.startsWith('devices.')
 const isComputer = (message: ClientMessage): message is ComputerClientMessage =>
   message.type.startsWith('computer.')
+const isSchedules = (message: ClientMessage): message is SchedulesClientMessage =>
+  message.type.startsWith('schedules.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -258,6 +261,7 @@ export function startEngine(
     threadOf: chat.threadOf,
     onThread: chat.onThread,
   })
+  const schedules = createSchedulesService({ connection, emit, serverSetup: chat.serverSetup })
   if (isStartupBenchmark) reportWhenKnown(projects, roster)
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
@@ -291,7 +295,8 @@ export function startEngine(
       isPlaces(message) ||
       isBrowser(message) ||
       isDevices(message) ||
-      isComputer(message),
+      isComputer(message) ||
+      isSchedules(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
@@ -312,6 +317,7 @@ export function startEngine(
       else if (isBrowser(message)) browser.handle(message)
       else if (isDevices(message)) devices.handle(message)
       else if (isComputer(message)) computer.handle(message)
+      else if (isSchedules(message)) schedules.handle(message)
     },
     on,
   }
