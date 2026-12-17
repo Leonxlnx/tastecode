@@ -543,10 +543,10 @@ export function Composer({
     return inside ? inside.cloneRange() : endOf(box)
   }
 
-  const attach = (files: Iterable<File>, at?: Range | null) => {
+  /** Sets chips in where you were typing (or at `at`), a space on either side. */
+  const setIn = (added: Attachment[], at?: Range | null) => {
     const box = field.current
     if (!box) return
-    const added = [...files].map(attachmentOf)
     if (added.length === 0) return
     const range = placeFor(at)
     range.deleteContents()
@@ -576,6 +576,9 @@ export function Composer({
     caretAt(onward)
     sync()
   }
+
+  const attach = (files: Iterable<File>, at?: Range | null) =>
+    setIn([...files].map(attachmentOf), at)
 
   const takeOut = async (chip: HTMLElement) => {
     const box = field.current
