@@ -520,7 +520,8 @@ function General() {
           Send a test
           <span className="yl-set__end" key={tested ?? ''}>
             {tested === 'sent'
-              ? 'Sent: look at the top right of your screen'
+              ? // TasteCode's: Windows shows notifications at the bottom right.
+                `Sent: look at the ${WINDOWS ? 'bottom' : 'top'} right of your screen`
               : tested === 'blocked'
                 ? 'Your browser blocks them'
                 : ''}
