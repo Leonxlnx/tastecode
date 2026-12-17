@@ -5807,6 +5807,136 @@ describe('several sessions at once', () => {
     ])
   })
 
+  // reports/w13-draftqa.md finding 13: a turn that ends at a plan limit with prompts waiting.
+  describe('prompts queued behind a turn that ends at a plan limit', () => {
+    /** The chat's account as the held readings show it: its 5-hour window full, or not. */
+    function readings(orchestrator: InstanceType<typeof Orchestrator>, full: boolean) {
+      return vi.spyOn(orchestrator, 'accountPool').mockImplementation(
+        (provider) =>
+          ({
+            provider,
+            accounts: [
+              {
+                accountId: 'default',
+                label: 'Default',
+                status: 'ready',
+                windows: [
+                  {
+                    id: 'five_hour',
+                    label: '5 hours',
+                    kind: 'session',
+                    usedPercent: full ? 100 : 40,
+                    resetsAt: Date.now() + 3_600_000,
+                  },
+                ],
+              },
+            ],
+          }) as unknown as ReturnType<typeof orchestrator.accountPool>,
+      )
+    }
+
+    async function waiting(full: boolean) {
+      const context = harness()
+      const { sessions, orchestrator } = context
+      const thread = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.turnIds = ['t1', 't2', 't3', 't4']
+      await orchestrator.submitTurn(thread.id, 'running')
+      const first = await orchestrator.submitTurn(thread.id, 'first waiting')
+      const second = await orchestrator.submitTurn(thread.id, 'second waiting')
+      if (!first.queued || !second.queued) throw new Error('expected the prompts to queue')
+      readings(orchestrator, full)
+      return { ...context, thread, session, firstId: first.queuedTurn.id }
+    }
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+    it('are held, as after a Stop, when the turn failed on an account the readings show full', async () => {
+      const { orchestrator, thread, session, queueHelds } = await waiting(true)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await settle()
+      expect(session.sent).toEqual(['running'])
+      expect(orchestrator.queue(thread.id).held).toBe(true)
+      expect(queueHelds.filter((one) => one.threadId === thread.id).at(-1)?.held).toBe(true)
+      expect(orchestrator.queue(thread.id).items.map((item) => item.text)).toEqual([
+        'first waiting',
+        'second waiting',
+      ])
+      await orchestrator.disposeAll()
+    })
+
+    it('Send now sends exactly that one, and the rest follow as after a Stop', async () => {
+      const { orchestrator, thread, session, firstId } = await waiting(true)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await settle()
+      await orchestrator.steerQueuedTurn(thread.id, firstId)
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'first waiting']))
+      await settle()
+      expect(session.sent).toEqual(['running', 'first waiting'])
+      expect(orchestrator.queue(thread.id).held).toBe(false)
+      session.emit({ type: 'turn.completed', turnId: 't2', status: 'completed' })
+      await vi.waitFor(() =>
+        expect(session.sent).toEqual(['running', 'first waiting', 'second waiting']),
+      )
+      await orchestrator.disposeAll()
+    })
+
+    it('go out in order once the user sends again', async () => {
+      const { orchestrator, thread, session } = await waiting(true)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await settle()
+      await orchestrator.submitTurn(thread.id, 'next')
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'first waiting']))
+      await orchestrator.disposeAll()
+    })
+
+    it('stay held after a restart', async () => {
+      const { orchestrator, thread, session, store } = await waiting(true)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await settle()
+      await orchestrator.disposeAll()
+      const restarted = harness(undefined, store)
+      expect(restarted.orchestrator.queue(thread.id).held).toBe(true)
+      expect(restarted.orchestrator.queue(thread.id).items).toHaveLength(2)
+      await restarted.orchestrator.disposeAll()
+    })
+
+    it('go on as today after an ordinary error: the next one is sent', async () => {
+      const { orchestrator, thread, session } = await waiting(false)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'first waiting']))
+      expect(orchestrator.queue(thread.id).held).toBe(false)
+      await orchestrator.disposeAll()
+    })
+
+    it('go on as today after a normal end, even on a full account', async () => {
+      const { orchestrator, thread, session } = await waiting(true)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'completed' })
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'first waiting']))
+      expect(orchestrator.queue(thread.id).held).toBe(false)
+      await orchestrator.disposeAll()
+    })
+
+    it('go on as today when the account has no readings', async () => {
+      const { orchestrator, session } = await waiting(true)
+      vi.spyOn(orchestrator, 'accountPool').mockImplementation(() => {
+        throw new Error('no readings')
+      })
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'failed' })
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'first waiting']))
+      await orchestrator.disposeAll()
+    })
+
+    it('a Stop still holds them', async () => {
+      const { orchestrator, thread, session } = await waiting(false)
+      await orchestrator.interrupt(thread.id)
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'interrupted' })
+      await settle()
+      expect(session.sent).toEqual(['running'])
+      expect(orchestrator.queue(thread.id).held).toBe(true)
+      await orchestrator.disposeAll()
+    })
+  })
+
   describe('prompts queued before a Stop', () => {
     async function stoppedWithQueue() {
       const context = harness()
