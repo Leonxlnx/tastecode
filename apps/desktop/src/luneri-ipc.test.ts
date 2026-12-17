@@ -127,6 +127,7 @@ describe('registerLuneriIpc', () => {
       popOut: vi.fn(),
       isSideChatWindow: () => false,
       notify: vi.fn(),
+      setTheme: vi.fn(() => true),
     }
     registerLuneriIpc(deps)
     const sender = { id: 1 }
@@ -167,5 +168,17 @@ describe('registerLuneriIpc', () => {
     expect(await allowed.call(LUNERI_CHANNELS.trash, path.resolve('home', 'me'))).toBe(false)
     expect(await allowed.call(LUNERI_CHANNELS.trash, path.resolve('home'))).toBe(false)
     expect(allowed.deps.trash).toHaveBeenCalledOnce()
+  })
+
+  it('sets the theme only for an allowed sender, and only to a known choice', async () => {
+    const allowed = setup(true)
+    expect(await allowed.call(LUNERI_CHANNELS.theme, 'dark')).toBe(true)
+    expect(allowed.deps.setTheme).toHaveBeenLastCalledWith('dark')
+    await allowed.call(LUNERI_CHANNELS.theme, 'sepia')
+    expect(allowed.deps.setTheme).toHaveBeenLastCalledWith(undefined)
+
+    const refused = setup(false)
+    expect(await refused.call(LUNERI_CHANNELS.theme, 'dark')).toBe(false)
+    expect(refused.deps.setTheme).not.toHaveBeenCalled()
   })
 })
