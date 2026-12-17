@@ -7229,6 +7229,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
+.yl-mention__list:has(.yl-mp__match) .yl-qo__name {
+  color: var(--nd-text-2);
+}
+
 .yl-dd__me {
   display: flex;
   flex: 1;

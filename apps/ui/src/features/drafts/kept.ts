@@ -2,7 +2,8 @@
  * What you typed in a chat box and didn't send, kept per chat: it is there again when you
  * come back to that chat (in the same tab or another) and after a restart, as TasteCode's
  * classic client kept its composer drafts (apps/web composer-drafts.ts, key
- * `harness.composerDrafts.v1`). Only the words are kept; attachments are not.
+ * `harness.composerDrafts.v1`). Only the words are kept; attachments are not, but a file
+ * mentioned with @ is kept as the words it would go as (its path in the project).
  *
  * Kept in the window's storage under `yolren.drafts`: `{ [chat]: { text, at } }`, New chat's
  * box under the key ''. The classic client's drafts are taken over once (read only: its key
@@ -74,9 +75,18 @@ export function keepDraft(chat: string | null, text: string) {
   write(kept)
 }
 
-/** The words in a box's parts (attachments left out). */
-export const wordsIn = (parts: Part[]) =>
-  parts.map((part) => ('text' in part ? part.text : '')).join('')
+/** The words a box holds, a file mentioned with @ as the words it goes as (message.ts). */
+export function wordsOfBox(box: HTMLElement) {
+  return partsOf(box)
+    .map((part) =>
+      'text' in part
+        ? part.text
+        : (box.querySelector<HTMLElement>(`.yl-inline[data-id="${part.attachment}"]`)?.dataset[
+            'words'
+          ] ?? ''),
+    )
+    .join('')
+}
 
 /**
  * A chat box's draft: put back when the box is drawn empty, kept as it changes. Call it after
@@ -94,7 +104,7 @@ export function useKeptDraft(
     // runs (`/clear`) empties the box and turns the tab to a new chat in one go, so the
     // keeping below never saw the box empty and the command came back with the chat.
     const leave = () => {
-      if (box) keepDraft(chat, wordsIn(partsOf(box)))
+      if (box) keepDraft(chat, wordsOfBox(box))
     }
     if (!box || box.textContent !== '' || box.querySelector('.yl-inline')) return leave
     const draft = keptDraft(chat)
@@ -107,6 +117,6 @@ export function useKeptDraft(
 
   useEffect(() => {
     const box = field.current
-    if (box) keepDraft(chat, wordsIn(partsOf(box)))
+    if (box) keepDraft(chat, wordsOfBox(box))
   }, [field, chat, parts])
 }

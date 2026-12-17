@@ -55,6 +55,8 @@ import { useServerStartFailure } from './features/sidebar/server-start'
 import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
+import { MentionMenu } from './MentionMenu'
+import { filesFor, readFiles, useFiles } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { logoFor, nameOf, tightest, useAgents } from './agents'
 import {
@@ -84,6 +86,7 @@ import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { useKeptDraft } from './features/drafts/kept'
 import { host } from './host'
+import { joinPath } from './paths'
 import {
   BranchIcon,
   LaptopIcon,
@@ -95,6 +98,8 @@ import {
 } from './icons'
 import {
   attachmentOf,
+  mentionFor,
+  mentionTyped,
   caretAt,
   chipBeside,
   chipFor,
@@ -358,6 +363,18 @@ export function Composer({
       )
     : []
   const slashOpen = slash !== null && slashShut !== slash.typed && commands.length > 0
+  // Yolren's @ mentions: the project's files, from the host's list (as Go to file reads it).
+  const root = cwd ?? ''
+  const files = useFiles(root)
+  const [mention, setMention] = useState<{ typed: string; active: number } | null>(null)
+  const [mentionShut, setMentionShut] = useState<string | null>(null)
+  const typedAt = mention?.typed
+  const found = useMemo(
+    () => (typedAt !== undefined && files ? filesFor(files, root, typedAt) : []),
+    [files, root, typedAt],
+  )
+  const mentionAt = Math.min(mention?.active ?? 0, Math.max(0, found.length - 1))
+  const mentionOpen = mention !== null && mentionShut !== mention.typed && found.length > 0
   const form = useRef<HTMLFormElement>(null)
   // TasteCode's: Ctrl Enter (⌘Enter on a Mac) while the agent works hands the message to it
   // now instead of after its turn (chat/Queued.tsx).
@@ -470,6 +487,13 @@ export function Composer({
     for (const chip of chips) if (!shown.current.has(Number(chip.dataset['id']))) growIn(chip)
     shown.current = new Set(chips.map((chip) => Number(chip.dataset['id'])))
     setParts(partsOf(box))
+    const named = root ? mentionTyped(lineBefore(box) ?? '') : null
+    if (named !== null && !extras.serving()) {
+      if (!mention) readFiles(root)
+      setSlash(null)
+      return setMention((was) => (was?.typed === named ? was : { typed: named, active: 0 }))
+    }
+    setMention(null)
     const typing = /^\/([\w:.-]*)$/.exec(box.textContent ?? '')
     if (typing && !chips.length) {
       if (cwd !== null) askCommands(cwd)
@@ -580,6 +604,16 @@ export function Composer({
   const attach = (files: Iterable<File>, at?: Range | null) =>
     setIn([...files].map(attachmentOf), at)
 
+  /** A file picked from the @ sheet: a chip in place of the @ and what was typed after it. */
+  const putMention = (relative: string) => {
+    const box = field.current
+    if (!box || !mention || !root) return
+    box.focus({ preventScroll: true })
+    replaceBefore(mention.typed.length + 1, '')
+    setMention(null)
+    setIn([mentionFor(joinPath(root, relative), relative)], selectionIn(box))
+  }
+
   const takeOut = async (chip: HTMLElement) => {
     const box = field.current
     if (!box || chip.dataset['leaving'] !== undefined) return
@@ -656,6 +690,7 @@ export function Composer({
     field.current?.replaceChildren()
     caret.current = null
     setParts([])
+    setMention(null)
     field.current?.focus()
     void outgoing(sending, files).then((message) => {
       for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
@@ -862,9 +897,32 @@ export function Composer({
             onFocus={() => {
               if (cwd !== null) askCommands(cwd)
             }}
-            onBlur={() => setSlash(null)}
+            onBlur={() => {
+              setSlash(null)
+              setMention(null)
+            }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
+              if (mentionOpen && mention) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  const by = e.key === 'ArrowDown' ? 1 : -1
+                  setMention({ ...mention, active: (mentionAt + by + found.length) % found.length })
+                  return
+                }
+                const picked = found[mentionAt]
+                if (((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') && picked) {
+                  e.preventDefault()
+                  putMention(picked.path)
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setMentionShut(mention.typed)
+                  return
+                }
+              }
               if (slashOpen && slash) {
                 const count = commands.length
                 const move = (by: number) =>
@@ -1341,6 +1399,14 @@ export function Composer({
         onPick={(command) => putCommand(command, !command.hint)}
       />
       {extras.menu}
+      <MentionMenu
+        open={mentionOpen}
+        anchor={form}
+        found={found}
+        active={mentionAt}
+        onActive={(at) => mention && setMention({ ...mention, active: at })}
+        onPick={putMention}
+      />
       <ModelPicker
         open={picker !== null}
         fromKeys={picker?.fromKeys ?? false}

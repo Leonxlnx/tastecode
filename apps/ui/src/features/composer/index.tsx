@@ -46,6 +46,8 @@ export function useComposerExtras({
     menu: resources.menu,
     /** The + menu's Skills (`$`) and MCP servers (`@`) rows. */
     start: resources.start,
+    /** The @ at the caret is the MCP servers row's, so the box lists no files for it. */
+    serving: resources.serving,
     /** In the row, after the permissions. */
     creatify: <CreatifyButton chat={chat} />,
     /** In the row, between its two ends: it takes the room there, the microphone at its end. */
