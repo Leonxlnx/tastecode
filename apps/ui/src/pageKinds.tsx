@@ -21,6 +21,7 @@ import {
 import { faceOf, useMe } from './me'
 import { PullRequestIcon } from './pages/NavIcons'
 import { NewChatIcon } from './pages/NewChatIcon'
+import { WAITING_WORDS } from './features/waiting/items'
 
 /** A kind's own state on a tab: plain data, saved with the tab as it is. */
 export type TabState = Readonly<Record<string, unknown>>
@@ -101,6 +102,17 @@ const PULL_REQUESTS: PageKind = {
   }),
   stays: true,
   dataPage: 'pull-requests',
+}
+
+/** Everything that waits for you across the chats (features/waiting). */
+const WAITING: PageKind = {
+  id: 'waiting',
+  owns: (page) => page === 'waiting',
+  shown: () => ({ label: WAITING_WORDS.title, look: 'waiting', icon: <WaitingIcon /> }),
+  stays: true,
+  // A chat opened from it opens beside it: the list stays up for the next one.
+  keeps: true,
+  dataPage: 'waiting',
 }
 
 /** The profile's tab shows the user's picture (the designer's 551b32f). */
@@ -223,6 +235,7 @@ export const PAGE_KINDS: readonly PageKind[] = [
   CHAT,
   SETTINGS,
   PULL_REQUESTS,
+  WAITING,
   PROFILE,
   BROWSER,
   TERMINAL,

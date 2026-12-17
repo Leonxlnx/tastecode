@@ -5234,7 +5234,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   outline-offset: 1px;
 }
 
-.nd-body[data-page='pull-requests'] {
+.nd-body[data-page='pull-requests'],
+.nd-body[data-page='waiting'] {
   container: prs / inline-size;
   display: block;
   place-items: normal;
@@ -8110,4 +8111,22 @@ button.yl-usage__use {
     scale: 1;
     transition: opacity 120ms ease var(--yl-tip-delay);
   }
+}
+
+/* Waiting (features/waiting): the Pull requests page's rows, with the chat's own card under the
+   row picked. */
+.yl-waiting__card {
+  padding: 6px 0 10px;
+}
+
+.yl-waiting__open {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+.nd-nav__count {
+  margin-left: auto;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
 }
