@@ -6,7 +6,7 @@
  * holds the account until it resets, a full week spends it; a model's own window holds only
  * that model back.
  */
-import type { AgentLimit, AgentStanding } from '@yolren/contracts'
+import type { Agent, AgentLimit, AgentStanding } from '@yolren/contracts'
 import type { ResultOf } from '../core/dev'
 
 export type ProviderLimit = ResultOf<'usage.summary'>['limits'][number]
@@ -74,6 +74,19 @@ export function standingOf(
     standing: full.some((limit) => limit.kind === 'week') ? 'spent' : 'held',
     ...(known ? { until: Math.max(...resets) } : {}),
   }
+}
+
+/** Whether a signed-in account on a plan shows no limits although its agent reports them:
+    not read yet (a provider that reads them only for a view that shows them), so a view that
+    shows them asks for them. */
+export function limitsUnread(agents: readonly Agent[]): boolean {
+  return agents.some(
+    (agent) =>
+      agent.can?.limits !== false &&
+      agent.accounts.some(
+        (account) => account.signedIn === true && !account.metered && account.limits.length === 0,
+      ),
+  )
 }
 
 /** The rows a limit source holds: none when it reports none or could not be read. */

@@ -72,6 +72,7 @@ import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { renameAccount } from './features/agentset/store'
+import { limitsUnread } from './engine/agents/limits'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -585,8 +586,17 @@ function SendTestIcon() {
 }
 
 function Agents() {
-  const { known, agents } = useAgents()
+  const { known, complete, agents } = useAgents()
   const now = useNow()
+  // TasteCode's: a provider whose limits are read only for a view that shows them (Claude
+  // Code) read "Its limits haven't been read yet" until Read limits again was pressed. This
+  // page shows them, so it reads them once as it opens.
+  const readLimits = useRef(false)
+  useEffect(() => {
+    if (readLimits.current || !complete || !limitsUnread(agents)) return
+    readLimits.current = true
+    refreshAgents()
+  }, [complete, agents])
   return (
     <>
       <Heading title="Agents">

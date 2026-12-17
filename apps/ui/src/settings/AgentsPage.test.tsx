@@ -44,7 +44,7 @@ const claude: Agent = {
 const refreshed = vi.hoisted(() => ({ count: 0 }))
 vi.mock('../agents', async (original) => ({
   ...(await original<object>()),
-  useAgents: () => ({ known: true, agents: [claude] }),
+  useAgents: () => ({ known: true, complete: true, agents: [claude] }),
   refreshAgents: () => {
     refreshed.count += 1
   },
@@ -80,5 +80,11 @@ const lineButtons = () =>
 describe('Settings › Agents: what each account offers', () => {
   it('offers no Sign in or Use while an account’s sign-in is still being checked', () => {
     expect(lineButtons()).toEqual([[], [], ['Sign in'], ['Sign in']])
+  })
+
+  it('reads limits once as it opens when a signed-in account shows none yet', () => {
+    expect(refreshed.count).toBe(1)
+    act(() => root.render(<Settings section="agents" onClose={() => {}} />))
+    expect(refreshed.count).toBe(1)
   })
 })
