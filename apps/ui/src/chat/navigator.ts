@@ -76,12 +76,14 @@ export function navKey(e: KeyboardEvent): -1 | 1 | 'index' | null {
 /**
  * Where the focus may be for the keys to act on the chat: in the chat's page but not in a box
  * you type in, or in the chat box. On a Mac ⌥↑/⌥↓ move the caret in a box with words in it,
- * so there they're left to the box.
+ * so there they're left to the box. The index also opens from outside the chat (the sidebar's
+ * row just clicked keeps the focus), where nothing else takes the key; the steps don't, as the
+ * sidebar's rows move with ⌥↑/⌥↓ (Alt ↑/↓).
  */
 export function keysWelcome(focus: Element | null, step: boolean, mac = MAC) {
   if (!focus || focus === document.body) return true
-  if (!focus.closest('.nd-main')) return false
   const typing = focus.closest('textarea, input, [contenteditable=""], [contenteditable="true"]')
+  if (!focus.closest('.nd-main')) return !step && !typing
   if (!typing) return true
   if (!typing.classList.contains('yl-chat__field')) return false
   if (!step || !mac) return true
