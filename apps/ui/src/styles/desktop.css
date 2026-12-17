@@ -8134,3 +8134,15 @@ button.yl-usage__use {
   color: var(--nd-text-3);
   font-variant-numeric: tabular-nums;
 }
+
+/* The designer's "Use a reset" (ResetButton.tsx). */
+.yl-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.yl-reset:disabled {
+  cursor: default;
+}
