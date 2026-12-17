@@ -512,3 +512,33 @@ describe('the message index', () => {
     expect(document.querySelector('.yl-mp__empty')?.textContent).toBe('No messages yet')
   })
 })
+
+describe('the rail', () => {
+  const marks = () => [...document.querySelectorAll<HTMLElement>('.yl-navrail__mark')]
+
+  it('draws a mark per message you sent and goes to one on a click', async () => {
+    await openNav(turns(1, 100))
+    expect(marks()).toHaveLength(100)
+    expect(marks()[0]!.style.top).toBe('0.5%')
+    await act(() => marks()[4]!.click())
+    await wait()
+    expect(landed()).toBe('u5')
+  })
+
+  it('marks the message at the view top as the observer tells it, and none in a short chat', async () => {
+    const told: ((entries: unknown[]) => void)[] = []
+    const was = globalThis.IntersectionObserver
+    globalThis.IntersectionObserver = class {
+      constructor(then: (entries: unknown[]) => void) {
+        told.push(then)
+      }
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof IntersectionObserver
+    await openNav(turns(1, 12))
+    const target = document.querySelector('[data-item="u7"]')!
+    await act(() => told.at(-1)!([{ target, isIntersecting: true }]))
+    expect(document.querySelector('.yl-navrail__mark[data-on]')).toBe(marks()[6])
+    globalThis.IntersectionObserver = was
+  })
+})
