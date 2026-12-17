@@ -7295,9 +7295,9 @@ button.yl-usage__use {
   left: 0;
   border-radius: calc(var(--yl-r-control) - 3px);
   corner-shape: squircle;
-  background: #fff;
+  background: var(--yl-paper);
   box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 8%),
+    0 0 0 0.5px rgb(var(--yl-fg) / 8%),
     0 1px 2px rgb(0 0 0 / 8%);
   transition:
     translate 360ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -7347,16 +7347,16 @@ button.yl-usage__use {
 }
 
 .yl-set__form .yl-np__field {
-  background: #fff;
+  background: var(--yl-paper);
   box-shadow:
     inset 0 0 0 1px transparent,
-    0 0 0 0.5px rgb(0 0 0 / 6%);
+    0 0 0 0.5px rgb(var(--yl-fg) / 6%);
 }
 
 .yl-set__form .yl-np__field:focus-within {
   box-shadow:
     inset 0 0 0 1px var(--yl-chat-edge),
-    0 0 0 0.5px rgb(0 0 0 / 6%);
+    0 0 0 0.5px rgb(var(--yl-fg) / 6%);
 }
 
 .yl-np__input[data-mono] {
@@ -7379,7 +7379,7 @@ button.yl-usage__use {
 }
 
 .yl-set__form .yl-seg {
-  background: rgb(0 0 0 / 5%);
+  background: rgb(var(--yl-fg) / 5%);
 }
 
 .yl-seg--small .yl-seg__tab {

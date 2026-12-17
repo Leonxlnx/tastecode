@@ -738,7 +738,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   height: 22px;
   padding: 0 8px;
   border-radius: 7px;
-  background: #fff;
+  background: var(--yl-paper);
   color: var(--nd-text-2);
   font: 500 11.5px / 1 var(--font-ui);
   box-shadow: var(--yl-card-edge);
