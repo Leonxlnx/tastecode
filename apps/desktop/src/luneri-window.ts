@@ -12,8 +12,11 @@ import {
  * get no native buttons at all, the page draws its own and asks main for each action.
  */
 export const LUNERI_MIN_SIZE = { width: 900, height: 560 }
-/** The sidebar's colour (--nd-rail-bg), shown before the first frame paints. */
-export const LUNERI_BACKGROUND = '#f3f4f6'
+/**
+ * The sidebar's colour (--yl-ground, the designer's `groundColour`), shown before the first
+ * frame paints: light or dark as the window is.
+ */
+export const luneriBackground = (dark: boolean) => (dark ? '#090909' : '#f3f4f6')
 export const SIDE_CHAT_SIZE = { width: 400, height: 620 }
 export const SIDE_CHAT_MIN_SIZE = { width: 320, height: 400 }
 

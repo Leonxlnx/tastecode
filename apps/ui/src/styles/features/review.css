@@ -12,7 +12,7 @@
 /* A line's number: pressed for a comment on that line, dragged over for a range. Live numbers
    say so as the pointer crosses their line; the one under the pointer goes ink. */
 .f-review-n {
-  --yl-hover: rgb(0 0 0 / 5%);
+  --yl-hover: rgb(var(--yl-fg) / 5%);
   height: 18px;
   border-radius: 5px;
   transition: color var(--dur-hover) ease;
@@ -41,7 +41,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  background: rgb(0 0 0 / 5%);
+  background: rgb(var(--yl-fg) / 5%);
   pointer-events: none;
 }
 
@@ -117,7 +117,7 @@
 }
 
 .f-review-count {
-  --yl-hover: rgb(0 0 0 / 5%);
+  --yl-hover: rgb(var(--yl-fg) / 5%);
   height: 24px;
   padding: 0 9px;
   border-radius: var(--yl-r-control);

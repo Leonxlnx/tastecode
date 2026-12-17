@@ -4098,12 +4098,21 @@
             <label
               ><input type="checkbox" /><span
                 >Theme preview: System, Light, Dark
-                <span class="ui ui-gap" title="Light theme only.">UI removed, gap 71</span>
+                <span
+                  class="ui ui-part"
+                  title="apps/ui/src/theme.ts; no accent or background per mode"
+                  >new UI: partial</span
+                >
                 <span class="d"
-                  >Three previews starting at the column edge, each a miniature TasteCode window
-                  (sidebar, reply, prompt bar) painted in that mode's chosen background and accent,
-                  so a color change shows in its preview at once. The chosen one is ringed just
-                  outside its edge</span
+                  >The designer's dark mode (yolren 551b32f): Settings &gt; General &gt; Appearance
+                  offers System (the default, following Windows or macOS as it changes), Light and
+                  Dark, each a small preview of the window, and search has Dark or Light appearance;
+                  the choice is kept in the window (<code>yolren.theme</code>) and by the desktop
+                  shell (<code>interface-theme.json</code>), put on the page before its first paint,
+                  and the window's own colour follows it. Classic: three previews starting at the
+                  column edge, each a miniature TasteCode window (sidebar, reply, prompt bar)
+                  painted in that mode's chosen background and accent, so a color change shows in
+                  its preview at once. The chosen one is ringed just outside its edge</span
                 ></span
               ></label
             >
@@ -5387,10 +5396,10 @@
                   >an install whose window storage holds the classic client's
                   <code>harness.*</code> settings gets a card at the foot of the sidebar, above the
                   agents card and in its style: the product has a new look, chats, projects and
-                  accounts are all here, light only for now, with What’s new (the release notes Help
-                  links to) and Close; Close puts it away for good
-                  (<code>yolren.upgrade.newLook.1</code>); fresh installs never see it, and it waits
-                  while the welcome sheet is up or may still come up</span
+                  accounts are all here, with What’s new (the release notes Help links to) and
+                  Close; Close puts it away for good (<code>yolren.upgrade.newLook.1</code>); fresh
+                  installs never see it, and it waits while the welcome sheet is up or may still
+                  come up</span
                 ></span
               ></label
             >

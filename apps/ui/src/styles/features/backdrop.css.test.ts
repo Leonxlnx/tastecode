@@ -33,6 +33,6 @@ describe('Settings › Appearance rows on a narrow card', () => {
     expect(rule('\\.yl-bg__row > \\.yl-seg > \\.yl-seg__pill', body)).toMatch(/display:\s*none/)
     expect(
       rule("\\.yl-bg__row > \\.yl-seg > \\.yl-seg__tab\\[aria-checked='true'\\]", body),
-    ).toMatch(/background:\s*#fff/)
+    ).toMatch(/background:\s*var\(--yl-paper\)/)
   })
 })

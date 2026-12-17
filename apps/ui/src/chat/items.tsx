@@ -534,7 +534,7 @@ function EditMessage({
       ),
       timing,
     )
-    paper.animate(ends({ backgroundColor: '#f3f4f6', boxShadow: 'none' }, {}), timing)
+    paper.animate(ends({ backgroundColor: 'var(--yl-soft)', boxShadow: 'none' }, {}), timing)
     field.animate(
       ends({ translate: `${Math.max(0, to.width - bubble.width)}px 0` }, { translate: '0 0' }),
       timing,

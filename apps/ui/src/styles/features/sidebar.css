@@ -25,11 +25,11 @@
 }
 
 .f-sidebar-line[data-tone='high'] {
-  color: #b77f00;
+  color: var(--yl-warn);
 }
 
 .f-sidebar-line[data-tone='error'] {
-  color: #c4372b;
+  color: var(--yl-error);
 }
 
 .f-sidebar-line__mark {
@@ -68,7 +68,7 @@
   corner-shape: squircle;
   outline: none;
   background: var(--nd-main-bg);
-  box-shadow: 0 0 0 1px #dcdde2;
+  box-shadow: 0 0 0 1px var(--yl-edge);
   color: var(--nd-text);
   font: 500 14px / 16px var(--font-ui);
   animation: f-sidebar-rename-in 280ms var(--nd-glide) backwards;

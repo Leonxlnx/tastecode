@@ -656,6 +656,7 @@ export type DesktopBridge = {
   setPinned(pinned: boolean): void
   notify(note: { title: string; body: string; tag: string }): void
   onNotificationClick(listener: (tag: string) => void): void
+  theme(source: 'system' | 'light' | 'dark'): Promise<boolean>
   frame: {
     minimize(): void
     toggleMaximize(): void
