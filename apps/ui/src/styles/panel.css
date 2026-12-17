@@ -240,10 +240,10 @@
 .yl-on {
   position: absolute;
   z-index: 1;
-  top: 6px;
+  top: var(--nd-tab-top);
   left: 0;
   width: 0;
-  height: calc(var(--nd-head-h) - 5px);
+  height: calc(var(--nd-head-h) - var(--nd-tab-top) + 1px);
   pointer-events: none;
   transition:
     --yl-on-x 320ms var(--nd-glide),
@@ -318,8 +318,8 @@
   flex: 0 1 auto;
   width: 176px;
   min-width: 34px;
-  height: calc(var(--nd-head-h) - 6px);
-  margin-top: 6px;
+  height: calc(var(--nd-head-h) - var(--nd-tab-top));
+  margin-top: var(--nd-tab-top);
   overflow: hidden;
   -webkit-app-region: no-drag;
 }
@@ -507,7 +507,7 @@
 .nd :is(.yl-ptabs__add, .yl-ptabs__more) {
   position: relative;
   flex: none;
-  margin-top: 6px;
+  margin-top: var(--nd-tab-top);
   isolation: isolate;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;

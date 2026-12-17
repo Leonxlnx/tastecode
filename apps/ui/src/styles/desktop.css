@@ -1334,6 +1334,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 :root .nd {
   --nd-head-h: 40px;
+  /* The tabs' 28px pills sit on the row's middle line, as its centred buttons do. */
+  --nd-tab-top: calc(var(--nd-head-h) / 2 - 14px);
 }
 
 [data-platform='darwin'] .nd {
