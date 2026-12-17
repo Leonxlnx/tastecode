@@ -851,6 +851,34 @@ account is ever switched by itself:
   whose account is full by the readings gets the card.
 - `chat/store.ts`: sending, stopping, deleting or moving the chat drops its armed turn.
 
+### The designer's @ mentions of files (yolren `9898674`, 2026-12-17, draft)
+
+His @ mentions came from the same push (`MentionMenu.tsx`, the `mention` attachment in
+`message.ts`, `useFiles`/`filesFor` in `panel/QuickOpen.tsx`, the box's part in `Composer.tsx`).
+`MentionMenu.tsx` is his file unchanged under a header comment; his `.yl-mention__list` rule
+went into `styles/desktop.css` before `.yl-dd__me`, where his file has it.
+
+- `message.ts`: his `mention` attachment, `mentionFor` and the chip's `mention` branch, plus
+  `mentionWords` and `mentionTyped` (ours): the words a mention goes as and his `@` trigger as
+  functions, so the box, the draft and the tests share them. The chip also carries
+  `data-words`. Why: his engine sends a mention as a `file` part with `mention: true` (a field
+  in his contracts that ours do not have) and his host writes it into the agent's words as the
+  path in the project; here the window writes the same words itself, so nothing in
+  `packages/contracts` changes and every agent reads it the same way.
+- `chat/outgoing.ts`: a mention goes as those words, run on with the text around it (his
+  `outgoing` pushed a `file` part).
+- `panel/QuickOpen.tsx`: his `readFiles`, `useFiles`, `filesFor`, `Found` and `Marked` exports;
+  `readFiles` also forgets a read that failed, so the next @ asks again.
+- `Composer.tsx`: his mention state, keys, `putMention` and sheet. The folder is our `cwd`
+  (his `root`), `found` is memoised on the list and what is typed, and his chip placing
+  (`setIn`) is ours split out of `attach`. A typed `@` that the + menu's MCP servers row put in
+  lists servers, not files (`extras.serving()`).
+- `ResourceMenu.tsx` (ours): a typed `@` no longer lists MCP servers; only the + menu's MCP
+  servers row does. Why: his `@` is the file sheet.
+- `features/drafts/kept.ts` (ours): a kept draft writes a mention as its words (`wordsOfBox`).
+- Not taken: his transcript's `FileChip` for a mention (it needs the `mention` field on the
+  shown message); a sent mention shows as its path in the words.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
