@@ -497,6 +497,23 @@ Comments on a diff's lines, gathered as the chat's pending review and sent to it
 - `styles/features/review.css` (ours) styles `.yl-diff__line[data-picked]` (a shade over the
   line) and `.f-review-n` beside his `.yl-diff__n`; his rules are not changed.
 
+### `apps/ui/src`: keep or undo a hunk in Changes (2026-12-18)
+
+Leon's item 7 of 17 December, "Accept or reject single hunks in Changes", answered by the
+server's review (`features/review/hunks.tsx`, ours; `styles/features/hunks.css`, ours; the
+engine's `engine/chat/review.ts`; the messages in `packages/host-contracts/src/review-extra.ts`).
+
+- `panel/Changes.tsx`: `ChangesPane` reads the chat on the card (`useCurrentChat`, `useSummary`)
+  and calls `useHunkReview`, draws `HunkNotes` (what was undone, with Put back, or why nothing
+  was) at the top of the pane's body, and hands each `ChangeRow` its file's review. `Diff` draws
+  `FileActions` over the diff (also over a binary file's line), keeps each hunk header's own
+  `@@` line (`raw` on his `Line`) to find the server's hunk by its numbers, draws `HunkActions`
+  at the end of that header line, and folds the lines under a kept hunk until Show. His
+  markup, classes and words are unchanged; without a chat on the card, or without the server,
+  nothing is drawn.
+- `styles/features/hunks.css` (ours) sizes his quiet `.yl-set__btn` to sit in a header line and
+  uses his text colours; his rules are not changed.
+
 ### Plan mode (2026-12-11)
 
 A chat can plan first: its agent explores and writes a plan but changes no files, and the plan

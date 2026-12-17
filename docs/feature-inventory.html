@@ -2616,10 +2616,20 @@
             <label
               ><input type="checkbox" /><span
                 >Per-hunk and per-file accept or reject
-                <span class="ui ui-gap">UI removed, gap 33</span>
+                <span
+                  class="ui ui-yes"
+                  title="Changes: Keep and Undo on each hunk's header line, Keep file and Undo file over the diff, an undo said over the list with Put back (features/review/hunks.tsx)."
+                  >new UI</span
+                >
                 <span class="d"
-                  >isolated chats only; Review in a Local chat shows the turn's patch, since its
-                  edits share the user's own checkout</span
+                  >in every chat with a folder, Local ones included: against the folder's last
+                  commit, as Changes shows it, never outside the chat's folder. Undo reverses only
+                  that hunk's lines and refuses when the file changed so it no longer applies; Put
+                  back restores the bytes exactly, until the chat's next turn, and only if the files
+                  still stand as the undo left them. Keep writes nothing: the hunk folds to its
+                  header, marked Kept, and counts toward "n of m kept". A rename or a binary file is
+                  one action; a new or deleted file is one hunk. The actions wait while the agent
+                  works. Line endings stay as they were under core.autocrlf</span
                 ></span
               ></label
             >

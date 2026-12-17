@@ -43,6 +43,7 @@ import type { ShownPart } from './items'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
+import { createReview } from './review'
 import type { PlacesService } from './places'
 import { atRest, sending, stopping, summaryOf, track, type Live } from './summary'
 import {
@@ -395,6 +396,7 @@ export function createChatService(deps: {
     reload: reread,
     why,
   })
+  const review = createReview({ request, emit, threadOf, why })
 
   /* ---------- Events ---------- */
 
@@ -1487,6 +1489,11 @@ export function createChatService(deps: {
       case 'chat.undoRestore':
       case 'chat.undoTurn':
         return points.handle(message)
+      case 'chat.diff':
+      case 'chat.reviewHunk':
+      case 'chat.reviewFile':
+      case 'chat.undoReview':
+        return review.handle(message)
     }
   }
 
