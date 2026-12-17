@@ -180,6 +180,12 @@ if (process.platform !== 'darwin') {
 const here = path.dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
 const productIconPath = path.join(here, '../assets/tastecode-app-icon.png')
+// Windows picks the title bar's and the taskbar's size from the .ico, whose small sizes are
+// drawn with a larger glyph; scaled down from the PNG the mark is a blur at 16 pixels.
+const windowIconPath =
+  process.platform === 'win32'
+    ? path.join(here, '../assets/tastecode-app-icon.ico')
+    : productIconPath
 const nativeAppName = PRODUCT_OS_NAME
 // Performance runs must never read or rewrite the user's real window and
 // Chromium state. Keep the override opt-in so normal installs stay on the
@@ -822,7 +828,7 @@ function createWindow(): void {
     savedWorkArea,
   )
   const window = new BrowserWindow({
-    icon: productIconPath,
+    icon: windowIconPath,
     title: nativeAppName,
     ...restoredWindowState.bounds,
     ...(offscreen ? { x: -32_000, y: -32_000 } : {}),
@@ -1077,7 +1083,7 @@ function openSideChatWindow(from: BrowserWindow | null): void {
     minWidth: SIDE_CHAT_MIN_SIZE.width,
     minHeight: SIDE_CHAT_MIN_SIZE.height,
     title: 'Side chat',
-    icon: productIconPath,
+    icon: windowIconPath,
     show: false,
     fullscreenable: false,
     backgroundColor: luneriBackground(applyLuneriTheme(undefined)),

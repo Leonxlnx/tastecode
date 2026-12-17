@@ -19,6 +19,7 @@
     "start": "tsc -b && node scripts/build-main.js && node scripts/build-preload.js && node scripts/build-host.js && node scripts/build-native.js && node scripts/start.js",
     "test": "vitest run src --passWithNoTests",
     "dist": "pnpm -w licenses:verify && pnpm --filter @harness/default-skills sync && pnpm -w build && node scripts/build-preload.js && node scripts/build-host.js && node scripts/build-native.js && electron-builder -c.extraMetadata.tastecodeEdition=dev",
+    "icons": "node scripts/icons.js",
     "dist:dir": "pnpm -w licenses:verify && pnpm --filter @harness/default-skills sync && pnpm -w build && node scripts/build-preload.js && node scripts/build-host.js && node scripts/build-native.js && electron-builder --dir -c.extraMetadata.tastecodeEdition=dev",
     "dist:release": "pnpm -w licenses:verify && pnpm --filter @harness/default-skills sync && pnpm -w build && node scripts/build-preload.js && node scripts/build-host.js && node scripts/build-native.js && electron-builder",
     "verify:native-bindings": "node scripts/run-native-binding-proof.js"
@@ -65,6 +66,7 @@
       "dist/sim-input",
       "dist/chunks/*.js",
       "assets/tastecode-app-icon.png",
+      "assets/tastecode-app-icon.ico",
       "package.json",
       "!node_modules/@harness/*/src{,/**/*}",
       "!node_modules/@harness/*/tsconfig*.json",
@@ -143,6 +145,7 @@
     "artifactName": "TasteCode-${version}-${os}-${arch}.${ext}",
     "win": {
       "executableName": "Taste Code",
+      "icon": "assets/tastecode-app-icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -162,6 +165,9 @@
     },
     "dmg": {
       "format": "UDZO"
+    },
+    "linux": {
+      "icon": "assets/tastecode-app-icon.png"
     },
     "mac": {
       "icon": "assets/tastecode-icon.icon",

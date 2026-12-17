@@ -72,9 +72,10 @@ pasted into the release body of v0.6.0.
   computer and open its folder, and opens the folder of the open-source licences. An animated
   background behind New chat is on from the start (the Quiet look); change it or turn it off in
   Settings › Appearance.
-- **Skills that come with Syntax.** tasteskill is now 2.5.4 (design-taste-frontend, for
-  websites) and cinetic 2.0.0 (needs Node 22 and ffmpeg, not Python). earshot, sound effects
-  made in code, is new.
+- **Skills that come with Syntax.** tasteskill is now 2.6 (design-taste-frontend, for
+  websites) and cinetic 3.0.0: the cinetic Remotion kit (needs Node 22 and ffmpeg) and the new
+  cinetic-studio, for launch films and motion graphics with their music and sound (its tools
+  need Python 3.10 and ffmpeg). earshot, sound effects made in code, is new.
 - **Browser.** The chat's agent can use the Browser in the right panel, and you can stop it
   from the bar above the page. The Browser keeps your sign-ins, runs Chrome extensions, asks
   before a site uses the camera, microphone or notifications, saves downloads, and can find
