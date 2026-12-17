@@ -30,6 +30,22 @@ describe('the kinds of top tab', () => {
       expect(PAGE_KINDS.filter((kind) => kind.owns(page))).toHaveLength(1)
   })
 
+  it('keep a Browser tab’s flood over a restart only for the address the tab is on', () => {
+    const A = 'http://127.0.0.1:4941/flood'
+    expect(browserStateOf({ url: A, flooded: A }).flooded).toBe(A)
+    expect(browserStateOf({ url: A, flooded: 'http://127.0.0.1:4941/other' })).toEqual({
+      url: A,
+      session: 'user',
+    })
+    expect(browserStateOf({ url: A, flooded: true }).flooded).toBeUndefined()
+    expect(browserStateOf({ flooded: A })).toEqual({})
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({ tabs: [{ page: 'browser', state: { url: A, flooded: A } }], on: 0 }),
+    )
+    expect(loadPages().tabs[0]!.state).toEqual({ url: A, session: 'user', flooded: A })
+  })
+
   it('say which pages stay mounted once visited: all but Settings', () => {
     expect(PAGE_KINDS.filter((kind) => !kind.stays).map((kind) => kind.id)).toEqual(['settings'])
   })
