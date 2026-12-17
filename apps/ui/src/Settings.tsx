@@ -122,15 +122,19 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
 
   // The one thing to do with it now, at the row's end (signing in only where the agent can
   // be signed in from here).
+  // TasteCode's: nothing while its sign-in is still being checked ("Checking"), where Sign in
+  // or Use would act on a state not known yet.
   const act = account.signingIn
     ? { label: 'Cancel', run: () => cancelSignIn(agent.id, account.id) }
-    : !account.signedIn
-      ? agent.login
-        ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
-        : null
-      : !inUse
-        ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
-        : null
+    : account.signedIn === null && !account.problem
+      ? null
+      : !account.signedIn
+        ? agent.login
+          ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
+          : null
+        : !inUse
+          ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
+          : null
 
   return (
     <div className="yl-set__account" data-open={open ? '' : undefined}>
