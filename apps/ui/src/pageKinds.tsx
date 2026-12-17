@@ -18,6 +18,7 @@ import {
   TerminalIcon,
   WaitingIcon,
 } from './icons'
+import { faceOf, useMe } from './me'
 import { PullRequestIcon } from './pages/NavIcons'
 import { NewChatIcon } from './pages/NewChatIcon'
 import { WAITING_WORDS } from './features/waiting/items'
@@ -112,6 +113,21 @@ const WAITING: PageKind = {
   // A chat opened from it opens beside it: the list stays up for the next one.
   keeps: true,
   dataPage: 'waiting',
+}
+
+/** The profile's tab shows the user's picture (the designer's 551b32f). */
+function ProfileFace() {
+  const face = faceOf(useMe())
+  return <span className="yl-ptab__face" style={{ backgroundImage: `url(${face})` }} />
+}
+
+const PROFILE: PageKind = {
+  id: 'profile',
+  owns: (page) => page === 'profile',
+  shown: () => ({ label: 'Profile', look: 'profile', icon: <ProfileFace /> }),
+  // Like Settings, drawn afresh each time it comes up.
+  stays: false,
+  dataPage: 'profile',
 }
 
 /**
@@ -227,6 +243,7 @@ export const PAGE_KINDS: readonly PageKind[] = [
   SETTINGS,
   PULL_REQUESTS,
   WAITING,
+  PROFILE,
   BROWSER,
   TERMINAL,
 ]

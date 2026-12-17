@@ -1240,6 +1240,16 @@ export function YouIcon({ size: sizeIn }: { size?: number }) {
   )
 }
 
+export function ProfileIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <circle cx="8" cy="5.2" r="2.95" />
+      <path d="M2.6 13.15c0-2.6 2.4-4.45 5.4-4.45s5.4 1.85 5.4 4.45c0 .68-.53 1.1-1.2 1.1H3.8c-.67 0-1.2-.42-1.2-1.1Z" />
+    </svg>
+  )
+}
+
 export function QuestionIcon({ size: sizeIn }: { size?: number }) {
   const size = sizeIn ?? 16
   const cut = useMaskId('question')

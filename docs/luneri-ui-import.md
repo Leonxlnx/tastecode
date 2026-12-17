@@ -761,8 +761,8 @@ turned into a role, the terminal's dark set, the editor's `light-dark()` colours
 - `Settings.tsx`: our backdrop page is imported as `Backdrop` (`Appearance as Backdrop`), so his
   new `Appearance` (the theme choice, first in General) keeps its name; `import { WINDOWS }`
   from `./system` (his line also names `SHOW_IN` and `TRASH`, which this file does not use).
-- `pages/NewDesign.tsx`: his palette item `appearance` and its imports; his Profile parts left
-  out (see "Not imported").
+- `pages/NewDesign.tsx`: his palette item `appearance` and its imports; his Profile parts are
+  listed under "The designer's profile page" below.
 - `styles/desktop.css`: his roles block, `:root[data-theme='dark']`, the theme-swap and
   view-transition rules at the top as in his file; his dark `.nd.nd` block after
   `:root[data-theme='light'] .nd`; his `.yl-look*` rules after `.yl-set__state-text`. Our own
@@ -788,6 +788,47 @@ N%)`). `.yl-view img` keeps its white ground (a picture's).
   was skipped"; nothing handled it, so every quick second switch left an uncaught error in the
   window's console. The look and its timing are unchanged.
 
+### The designer's profile page (yolren `551b32f`, 2026-12-17)
+
+His page as he built it, on this app's data: the name and picture kept by the desktop shell, the
+figures counted by the server over its own chats. What his page shows that the server cannot
+count is left out (see "Not imported"). Imported files:
+
+- `PictureCrop.tsx`: byte-identical to his.
+- `Profile.tsx` (edited): `AGENT_LOGO[agent.id]` is `logoFor(agent)`; `modelLook` finds the
+  model by id in the agents' own model lists (else shows the id, as his did); the Totals tiles
+  are Chats, Turns, Tokens and Since (his Time worked, At API prices, Files changed and Pull
+  requests are left out) and the note keeps its first sentence; no Share button and no Share
+  section; "Yolren" reads `PRODUCT_NAME` (three sentences); `hours`, `MONEY` and
+  `SHARE_WEEKS` went with the figures and the card that used them. Why: the server's store
+  holds no time worked, prices, changed files or pull requests, and his Share does nothing.
+- `me.ts` (edited): `readStats()` asks the engine (`host.engine`) and answers null where there
+  is no server or it failed, instead of his `profile-demo.ts` figures; `shownName` falls back
+  to `PRODUCT_NAME`. Why: no example figures outside his demo; the product's name.
+- `ProfileMenu.tsx`: his `me` row (picture and name, opens the page) and his Profile row,
+  `onProfile`; the name is `shownName(me)` (was `PRODUCT_NAME`).
+- `pages/NewDesign.tsx`: his lazy `Profile`, `openProfile`, the profile tab closing back to
+  the tab before it, the page's render, the sidebar's picture and name from `useMe()`; not his
+  palette item. `PageTabs.tsx`: unchanged; the tab is a page kind in `pageKinds.tsx` (ours:
+  `PROFILE`, his `yl-ptab__face` picture as the tab's icon, not kept mounted, like Settings).
+- `icons.tsx`: his `ProfileIcon`. `host.ts`: `profile.watch` is sent again after a host
+  restart (his `WATCHES`).
+- `styles/desktop.css`: his rules from `.yl-dd__me .yl-dd__name` to the end of his file
+  (`.yl-ptab__face`, `.yl-prof*`, `.yl-heat*`, `.yl-crop*`, their reduced-motion rules),
+  appended at the end, without the Share rules.
+- `packages/host-contracts/src/profile-extra.ts` (ours): his `Profile` and the
+  `profile.watch`, `profile.save`, `profile.state` and `profile.stats` messages; `ProfileStats`
+  has only the figures the server counts, and `profile.stats` may carry an `error`.
+- `apps/desktop/src/host/profile.ts` (his, rewritten): kept in the app's data folder
+  (`HARNESS_HOST_DATA_DIR`, set by `main.ts` to the shell's data folder; on Windows
+  `%APPDATA%TasteCodeprofile.json`), never `~/.yolren`; the picture must be a PNG, JPEG or
+  WebP data URL of at most 600 000 characters whose bytes start like that kind of picture;
+  every window the host serves hears a change. `host/index.ts`: the `profile.watch` and
+  `profile.save` cases.
+- `apps/ui/src/engine/profile/service.ts` (ours): `profile.stats` from the server's
+  `profile.stats` (days in the window's time zone; sources and accounts named as `Agent.id` and
+  `AgentAccount.id`).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
@@ -803,17 +844,18 @@ N%)`). `.yl-view img` keeps its white ground (a picture's).
 
 ## Not imported
 
-From yolren `551b32f`: the profile page (`Profile.tsx`, `PictureCrop.tsx`, `me.ts`,
-`profile-demo.ts`, his `ProfileIcon` and `ShareIcon`, the profile parts of `ProfileMenu.tsx`,
-`PageTabs.tsx`, `NewDesign.tsx` and `host.ts`, the `.yl-prof*`, `.yl-heat*`, `.yl-crop*`,
-`.yl-dd__me` and `.yl-ptab__face` rules, the `profile.*` messages and types in his contracts,
-and in his host `profile.ts`, `chat/stats.ts`, `readChatRecord` and the `profile.*` cases). Its
-name and picture are kept by his host in `~/.yolren/profile.json`, which nothing here may write,
-and its figures are added up from his host's chat files, which this app does not have (the
-server owns chats); its Share does nothing yet. Shipping it needs the name and picture kept by
-the server or the desktop shell and `profile.stats` answered by the engine from the server's
-chats. The desktop shell's icon files of the same commit (`apps/desktop/assets`, `Yolren.icon`,
-`scripts/icons.js`, the `electron-builder.yml` icon line, `dockIcon`) are brought in separately.
+From yolren `551b32f`: `profile-demo.ts` (his example figures), his `ShareIcon`, the Share
+button and Share section of `Profile.tsx` with their `.yl-prof__share` and `.yl-prof__card*`
+rules (his Share does nothing yet: "Coming soon"), the Totals tiles Time worked, At API prices,
+Files changed and Pull requests and the note's price sentence (the server's store does not hold
+those figures), his host's `chat/stats.ts`, `readChatRecord` and `profile.stats` case (his host
+read its own chat files; here the server answers), the `ProfileStats` fields `worked`, `cost`,
+`files`, `added`, `removed`, `prs`, `messages` per day and per-account `cost`, his family
+mapping of model ids to names in `modelLook` (`MODELS` is gone here), and his palette item
+`profile` in `NewDesign.tsx` (the page is reached from the profile menu only). The profile page
+itself is imported: see "The designer's profile page" above. The desktop shell's icon files of
+the same commit (`apps/desktop/assets`, `Yolren.icon`, `scripts/icons.js`, the
+`electron-builder.yml` icon line, `dockIcon`) are brought in separately.
 
 From yolren's history between `af9d962` and `1a6e64e`: his merged `unfinished/*` pull requests
 #3 to #13 (eleven commits, 170 files). Much of them came here earlier as his tastecode pull
