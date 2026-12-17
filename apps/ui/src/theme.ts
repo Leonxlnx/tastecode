@@ -40,7 +40,11 @@ function paint(smooth: boolean) {
   root.dataset['themeSwap'] = ''
   const done = () => delete root.dataset['themeSwap']
   if (smooth && !still.matches && document.startViewTransition) {
-    void document.startViewTransition(swap).finished.finally(done)
+    const transition = document.startViewTransition(swap)
+    // A transition the browser skips (a second switch while one runs, a window that isn't
+    // drawn) still swaps the look, but rejects `ready` with an AbortError: nothing to do then.
+    transition.ready.catch(() => {})
+    void transition.finished.then(done, done)
     return
   }
   swap()
