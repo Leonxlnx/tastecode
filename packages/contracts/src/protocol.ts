@@ -1937,6 +1937,23 @@ export const methods = {
     }),
   },
   /**
+   * Start a new local branch at the checkout's HEAD and switch to it, keeping
+   * every uncommitted change in place (`git switch -c`). Refused when the name
+   * is not a valid branch name or a branch of that name already exists.
+   */
+  'workspace.createBranch': {
+    params: z.object({
+      projectPath: z.string().min(1),
+      threadId: z.string().min(1).optional(),
+      branch: z
+        .string()
+        .min(1)
+        .max(200)
+        .refine((value) => !value.startsWith('-'), 'expected a branch name'),
+    }),
+    result: z.object({ branch: z.string().min(1) }),
+  },
+  /**
    * Push the checkout's branch to its remote, setting the upstream on the
    * first push. Refused on a detached HEAD. Never forces.
    */
