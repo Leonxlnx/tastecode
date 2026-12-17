@@ -1,0 +1,102 @@
+/**
+ * Once, on the first start of a profile: a card at the foot of the sidebar that says how many
+ * chats Claude Code, Codex and the other agents saved on this computer, with "Bring in", which
+ * opens Settings › Import chats (settings/ImportChats.tsx) to choose all or some folders, and
+ * "Not now", which puts it away for good on this computer. Nothing is imported from the card.
+ *
+ * "First start" is judged once, when the window first knows its chats: a profile that already
+ * has chats (an update, or a second window's storage) is not offered anything and finds the
+ * page in Settings. The decision is kept, so the card comes back after a restart until it is
+ * answered. It waits for the Welcome sheet (as NewLook does), never covers the chat box, and
+ * only asks the server to scan when it is due.
+ *
+ * Drawn as the agents card is drawn (AgentsCard.tsx: its fold, card, type and buttons).
+ * Styles: desktop.css (`.yl-agents*`), styles/features/upgrade.css (`.yl-newlook__acts`).
+ */
+import { useState } from 'react'
+import { connected, useAgents } from '../../agents'
+import { useChats, useChatsKnown } from '../../chat/store'
+import { host } from '../../host'
+import { askSettings } from '../../settingsAsk'
+import { useWelcomeDone, useWelcomeUp } from '../../Welcome'
+import { canSetUp } from '../agentset/store'
+import { countsOf, offerOf, useImports } from './imports'
+import '../../styles/features/upgrade.css'
+
+/** `due` once judged a first start, `skip` for a profile that had chats, `done` once
+    answered. A new version of the offer gets a new key. */
+export const OFFER_KEY = 'yolren.imports.offer.1'
+
+type Kept = 'due' | 'skip' | 'done' | null
+
+function kept(): Kept {
+  try {
+    const value = localStorage.getItem(OFFER_KEY)
+    return value === 'due' || value === 'skip' || value === 'done' ? value : null
+  } catch {
+    return 'skip'
+  }
+}
+
+function keep(value: Exclude<Kept, null>) {
+  try {
+    localStorage.setItem(OFFER_KEY, value)
+  } catch {
+    // Not kept: judged again next time.
+  }
+}
+
+export function ImportOffer() {
+  const [decided, setDecided] = useState<Kept>(() => (host.engine ? kept() : 'skip'))
+  const chatsKnown = useChatsKnown()
+  const chats = useChats()
+  if (decided === null && chatsKnown) {
+    const next = chats.length === 0 ? 'due' : 'skip'
+    keep(next)
+    setDecided(next)
+  }
+  if (decided !== 'due') return null
+  return <Card onAnswer={() => setDecided('done')} />
+}
+
+function Card({ onAnswer }: { onAnswer: () => void }) {
+  const imports = useImports()
+  const agents = useAgents()
+  const welcomeUp = useWelcomeUp()
+  const welcomeDone = useWelcomeDone()
+  const offer = offerOf(imports)
+  // The Welcome sheet comes up while no agent is signed in (Welcome.tsx): wait until it can't.
+  const welcomeMay = canSetUp() && !welcomeDone && !connected(agents.agents)
+  const open = imports.known && offer.total > 0 && agents.known && !welcomeUp && !welcomeMay
+
+  const answer = (bring: boolean) => {
+    keep('done')
+    onAnswer()
+    if (bring) askSettings('import')
+  }
+
+  const projects = offer.folders.length
+  return (
+    <div className="yl-acc yl-agents" data-open={open ? '' : undefined} inert={!open}>
+      <div className="yl-acc__inner">
+        {offer.total > 0 && (
+          <section className="yl-agents__card" aria-label="Chats on this computer">
+            <div className="yl-agents__title">Chats on this computer</div>
+            <div className="yl-agents__line">
+              Found {countsOf(offer.sources)} {offer.total === 1 ? 'session' : 'sessions'} in{' '}
+              {projects} {projects === 1 ? 'project' : 'projects'}.
+            </div>
+            <div className="yl-newlook__acts">
+              <button className="yl-agents__go" onClick={() => answer(true)}>
+                Bring in
+              </button>
+              <button className="yl-agents__go" data-quiet="" onClick={() => answer(false)}>
+                Not now
+              </button>
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  )
+}
