@@ -30,14 +30,18 @@ describe('the kinds of top tab', () => {
       expect(PAGE_KINDS.filter((kind) => kind.owns(page))).toHaveLength(1)
   })
 
-  it('say which pages stay mounted once visited: all but Settings', () => {
-    expect(PAGE_KINDS.filter((kind) => !kind.stays).map((kind) => kind.id)).toEqual(['settings'])
+  it('say which pages stay mounted once visited: all but Settings and Profile', () => {
+    expect(PAGE_KINDS.filter((kind) => !kind.stays).map((kind) => kind.id)).toEqual([
+      'settings',
+      'profile',
+    ])
   })
 
   it('name their tabs, a chat by its title', () => {
     expect(shownOf('new-chat', undefined, []).label).toBe('New chat')
     expect(shownOf('settings', undefined, []).label).toBe('Settings')
     expect(shownOf('pull-requests', undefined, []).label).toBe('Pull requests')
+    expect(shownOf('profile', undefined, []).label).toBe('Profile')
     expect(shownOf('chat:a', undefined, []).label).toBe('Chat')
     expect(shownOf('nowhere', undefined, []).label).toBe('New chat')
   })
