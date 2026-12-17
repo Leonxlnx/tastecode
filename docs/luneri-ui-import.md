@@ -807,6 +807,15 @@ went into `styles/desktop.css` before `.yl-dd__me`, where his file has it.
 - Not taken: his transcript's `FileChip` for a mention (it needs the `mention` field on the
   shown message); a sent mention shows as its path in the words.
 
+### `apps/ui/src`: a skipped theme transition (2026-12-17)
+
+- `theme.ts` (his, new in `551b32f`): `paint` keeps the view transition it starts, catches the
+  rejection of its `ready` and ends the swap with `finished.then(done, done)` instead of
+  `finished.finally(done)`. Why: switching the theme again within about a second and a half
+  makes Chromium skip the running transition, which rejects `ready` with "AbortError: Transition
+  was skipped"; nothing handled it, so every quick second switch left an uncaught error in the
+  window's console. The look and its timing are unchanged.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
