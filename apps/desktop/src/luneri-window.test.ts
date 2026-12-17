@@ -16,9 +16,9 @@ describe('luneriTitleBarOptions', () => {
   it('keeps the macOS traffic lights inside the page top row', () => {
     expect(luneriTitleBarOptions('darwin')).toEqual({
       titleBarStyle: 'hiddenInset',
-      trafficLightPosition: { x: 16, y: 13 },
+      trafficLightPosition: { x: 16, y: 17 },
     })
-    expect(luneriTitleBarOptions('darwin', 14).trafficLightPosition).toEqual({ x: 14, y: 13 })
+    expect(luneriTitleBarOptions('darwin', 14).trafficLightPosition).toEqual({ x: 14, y: 17 })
   })
 
   it('uses the same top row height as the page', () => {

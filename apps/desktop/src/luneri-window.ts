@@ -24,7 +24,7 @@ export const SIDE_CHAT_MIN_SIZE = { width: 320, height: 400 }
  * The page's top row (`--nd-head-h` in apps/ui desktop.css). The two must change together:
  * the traffic lights (14px tall) sit on the row's middle line.
  */
-export const LUNERI_HEAD_HEIGHT = 40
+export const LUNERI_HEAD_HEIGHT = 48
 const TRAFFIC_LIGHTS_Y = (LUNERI_HEAD_HEIGHT - 14) / 2
 
 export function luneriTitleBarOptions(
