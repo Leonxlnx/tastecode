@@ -342,6 +342,22 @@ describe('phone access', () => {
     expect(await accepts(on.port)).toBe(false)
   })
 
+  it('closes a half-open connection when turned off instead of waiting for it', async () => {
+    const { access } = harness()
+    const on = await access.setEnabled(true)
+    const idle = connect(on.port, '127.0.0.1')
+    // The server resets it, which is the point.
+    idle.on('error', () => undefined)
+    const ended = new Promise<void>((resolve) => idle.once('close', () => resolve()))
+    await new Promise<void>((resolve) => idle.once('connect', () => resolve()))
+    idle.write('GET /link HTTP/1.1\r\nHost: 127.0.0.1\r\n')
+    let off = false
+    const turnedOff = access.setEnabled(false).then(() => (off = true))
+    await ended
+    await turnedOff
+    expect(off).toBe(true)
+  }, 5_000)
+
   it('refuses a wrong code and an expired one, and pairs nobody with them', async () => {
     const { access, links } = harness()
     const { pairing, status } = await access.startPairing()

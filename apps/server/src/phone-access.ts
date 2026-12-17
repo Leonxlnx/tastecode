@@ -508,7 +508,12 @@ export class PhoneAccess {
     for (const socket of wss?.clients ?? []) socket.terminate()
     for (const links of this.#links.values()) for (const link of links) link.terminate()
     this.#links.clear()
-    if (server) await new Promise<void>((resolve) => server.close(() => resolve()))
+    if (server) {
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+      // A connection that never finished its request would hold close() until it times out.
+      server.closeAllConnections()
+      await closed
+    }
   }
 
   #ping(): void {
