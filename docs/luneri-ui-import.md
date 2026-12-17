@@ -879,7 +879,6 @@ went into `styles/desktop.css` before `.yl-dd__me`, where his file has it.
 - Not taken: his transcript's `FileChip` for a mention (it needs the `mention` field on the
   shown message); a sent mention shows as its path in the words.
 
-
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
