@@ -807,6 +807,20 @@ along its top and bottom.
   edge that reads as glass at 256 px and as a hard bright line along the top and bottom at the
   taskbar's size.
 
+### `apps/ui/src`: offering the sessions already on the computer (2026-12-18)
+
+Leon's item 6 of 17 December: offer the Claude Code and Codex sessions already on the machine
+on first start. Ours: `features/imports/` (the store and the sidebar card, with its test),
+`settings/ImportChats.tsx` (with its test), `engine/imports/` (answers `imports.*` from the
+server's `chatImport.*`), `packages/host-contracts/src/imports-extra.ts`.
+
+- `pages/NewDesign.tsx`: `<ImportOffer />` in the sidebar after `<NewLook />`, and its import.
+  It renders nothing except on a first start with sessions to offer. Why: the offer is drawn as
+  his agents card is, at the same place.
+- `Settings.tsx`: an Import chats section (`'import'` in `SettingsSection`, its `SECTIONS` entry
+  after Agents with `ImportNavIcon`, only with the engine; one render line; the import). Why:
+  the place the offer leads to, and the way back to it later.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
