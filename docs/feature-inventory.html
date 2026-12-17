@@ -5205,30 +5205,33 @@
                 >
                 <span class="d"
                   >a chat with TasteCode's agent tools gets browser tools (open, navigate,
-                  screenshot, click, type, scroll, read text, console) that run in the chat's own
-                  Browser tab in the window that shows the chat, one command at a time, 30 s each;
-                  http and https only, local dev servers included; never typing into password,
-                  sign-in code or payment fields; no downloads or permission prompts; page text and
-                  console come back quoted as data, not instructions, and bounded; a bar says the
-                  agent is using the browser, with Stop, which refuses every further command until
-                  the turn ends; with no window showing the chat a call fails at once; agent pages
-                  run in a browser session of their own, in memory and empty at every start, that
-                  never holds the user's sign-ins, site data, extensions or permissions (every
-                  permission refused, every download dropped, the same request guard); a page in the
-                  user's session is never the agent's: while the Browser shows one, every command
-                  but open and navigate is refused and the agent never learns its address, title or
-                  text; an agent's open starts its own empty page in the agent's session, whose
-                  address the desktop shell loads after checking that session; the user's own
-                  navigation goes back to the user's session, but Enter on an agent page's address
-                  as shown, or typed in any spelling of it, loads it again in the agent's session,
-                  never with the user's sign-ins; the desktop shell refuses every agent read or
-                  action on a tab in the user's session (#2855); while the Browser shows a page in
-                  the agent's session, its address field starts with a quiet Agent, not part of the
-                  address, with a tooltip that the page runs in the agent's own browser session
-                  without the user's sign-ins, also in the field's name for screen readers; a page
-                  in the user's session shows nothing; while an agent's empty first page starts, the
-                  address field stays empty until its address arrives, never showing
-                  about:blank</span
+                  screenshot, snapshot, click, type, wait, press, scroll, read text, console;
+                  snapshot is an outline of the page whose element refs click, type, wait and press
+                  take, with a plain answer for a stale ref; open, snapshot and read text are marked
+                  to load upfront and Claude Code finds the rest through its tool search, other
+                  agents load them all) that run in the chat's own Browser tab in the window that
+                  shows the chat, one command at a time, 30 s each; http and https only, local dev
+                  servers included; never typing into password, sign-in code or payment fields; no
+                  downloads or permission prompts; page text and console come back quoted as data,
+                  not instructions, and bounded; a bar says the agent is using the browser, with
+                  Stop, which refuses every further command until the turn ends; with no window
+                  showing the chat a call fails at once; agent pages run in a browser session of
+                  their own, in memory and empty at every start, that never holds the user's
+                  sign-ins, site data, extensions or permissions (every permission refused, every
+                  download dropped, the same request guard); a page in the user's session is never
+                  the agent's: while the Browser shows one, every command but open and navigate is
+                  refused and the agent never learns its address, title or text; an agent's open
+                  starts its own empty page in the agent's session, whose address the desktop shell
+                  loads after checking that session; the user's own navigation goes back to the
+                  user's session, but Enter on an agent page's address as shown, or typed in any
+                  spelling of it, loads it again in the agent's session, never with the user's
+                  sign-ins; the desktop shell refuses every agent read or action on a tab in the
+                  user's session (#2855); while the Browser shows a page in the agent's session, its
+                  address field starts with a quiet Agent, not part of the address, with a tooltip
+                  that the page runs in the agent's own browser session without the user's sign-ins,
+                  also in the field's name for screen readers; a page in the user's session shows
+                  nothing; while an agent's empty first page starts, the address field stays empty
+                  until its address arrives, never showing about:blank</span
                 ></span
               ></label
             >

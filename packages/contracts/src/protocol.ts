@@ -256,6 +256,11 @@ export const BROWSER_TEXT_MAX = 100_000
 /** A PNG of at most 1600 px width, as base64. */
 export const BROWSER_PNG_MAX = 4_000_000
 export const BROWSER_CONSOLE_MAX = 200
+/** The longest wait an agent may ask for, under the command's own 30 s. */
+export const BROWSER_WAIT_MAX_MS = 25_000
+
+/** A reference to an element from the agent's latest outline of the page (`snapshot`). */
+const BrowserRefSchema = z.string().regex(/^e\d{1,6}$/)
 
 /**
  * What an agent asks the chat's own in-app browser tab to do, through TasteCode's agent tools.
@@ -271,22 +276,58 @@ export const BrowserCommandSchema = z.discriminatedUnion('action', [
   BrowserCommandBaseSchema.extend({ action: z.literal('screenshot') }),
   BrowserCommandBaseSchema.extend({
     action: z.literal('click'),
-    /** A CSS selector, or a point in CSS pixels of the visible page. */
+    /** A reference from the latest snapshot, a CSS selector, or a point in CSS pixels of the
+        visible page. Exactly one of them. */
+    ref: BrowserRefSchema.optional(),
     selector: z.string().min(1).max(512).optional(),
     x: z.number().int().min(0).max(10_000).optional(),
     y: z.number().int().min(0).max(10_000).optional(),
   }).refine(
     (command) =>
-      command.selector !== undefined
-        ? command.x === undefined && command.y === undefined
-        : command.x !== undefined && command.y !== undefined,
-    'click needs a selector or both x and y',
+      command.ref !== undefined
+        ? command.selector === undefined && command.x === undefined && command.y === undefined
+        : command.selector !== undefined
+          ? command.x === undefined && command.y === undefined
+          : command.x !== undefined && command.y !== undefined,
+    'click needs a ref, a selector or both x and y',
   ),
   BrowserCommandBaseSchema.extend({
     action: z.literal('type'),
-    selector: z.string().min(1).max(512),
+    /** A reference from the latest snapshot or a CSS selector; one of them. */
+    ref: BrowserRefSchema.optional(),
+    selector: z.string().min(1).max(512).optional(),
     text: z.string().max(10_000),
-  }),
+  }).refine(
+    (command) => (command.ref === undefined) !== (command.selector === undefined),
+    'type needs a ref or a selector',
+  ),
+  /** An outline of the page: roles, names and values, each usable element with a ref. */
+  BrowserCommandBaseSchema.extend({ action: z.literal('snapshot') }),
+  BrowserCommandBaseSchema.extend({
+    action: z.literal('wait'),
+    /** What to wait for: text on the page, an element, or the page settling. One of them. */
+    text: z.string().min(1).max(500).optional(),
+    selector: z.string().min(1).max(512).optional(),
+    ref: BrowserRefSchema.optional(),
+    load: z.literal(true).optional(),
+    timeoutMs: z.number().int().min(100).max(BROWSER_WAIT_MAX_MS).optional(),
+  }).refine(
+    (command) =>
+      [command.text, command.selector, command.ref, command.load].filter((v) => v !== undefined)
+        .length === 1,
+    'wait needs one of text, selector, ref or load',
+  ),
+  BrowserCommandBaseSchema.extend({
+    action: z.literal('press'),
+    /** A key or a chord such as "Enter", "Tab", "ctrl+a", "shift+Tab". */
+    key: z.string().min(1).max(40),
+    /** On this element (focused first); without one, on the focused element. */
+    ref: BrowserRefSchema.optional(),
+    selector: z.string().min(1).max(512).optional(),
+  }).refine(
+    (command) => command.ref === undefined || command.selector === undefined,
+    'press takes a ref or a selector, not both',
+  ),
   BrowserCommandBaseSchema.extend({
     action: z.literal('scroll'),
     dx: z.number().int().min(-20_000).max(20_000),
