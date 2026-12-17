@@ -1286,7 +1286,14 @@ function showMainWindow(): void {
 
 function createBackgroundTray(): void {
   if (process.platform === 'darwin' || tray) return
-  const icon = nativeImage.createFromPath(productIconPath).resize({ width: 20, height: 20 })
+  // On Windows the tray gets the .ico itself: from an icon loaded from an .ico path the tray takes
+  // the frame of the system's small icon size (16 px, 20 px at 125 %), which is drawn for that
+  // size. The 256 px PNG scaled down to 20 px turns the light on the icon's edge into a bright
+  // line and the mark into a blur.
+  const icon =
+    process.platform === 'win32'
+      ? nativeImage.createFromPath(windowIconPath)
+      : nativeImage.createFromPath(productIconPath).resize({ width: 20, height: 20 })
   tray = new Tray(icon)
   tray.setToolTip(nativeAppName)
   tray.setContextMenu(
