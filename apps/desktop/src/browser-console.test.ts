@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   boundConsoleMessages,
   CONSOLE_END_AFTER_MS,
+  CONSOLE_END_SLOWED_AFTER_MS,
   CONSOLE_PER_SECOND,
   CONSOLE_SLOW_AT,
   CONSOLE_SLOW_RATE,
@@ -213,6 +214,53 @@ describe('Browser console bound', () => {
     }
     expect(endPage).not.toHaveBeenCalled()
     c.advance(1000)
+    log(page, CONSOLE_PER_SECOND + CONSOLE_SLOW_AT)
+    expect(endPage).toHaveBeenCalledOnce()
+  })
+
+  it('does not end a page that answered the slow-down for a burst of what main had still to read', async () => {
+    const { page } = fakePage()
+    const c = clock()
+    const endPage = vi.fn()
+    boundConsoleMessages(page, {
+      timers: c.timers,
+      slowDown: () => Promise.resolve(true),
+      endPage,
+    })
+    log(page, 50_000)
+    // The page took the slow-down: it yields, a page on a timer.
+    await Promise.resolve()
+    await Promise.resolve()
+    // main was busy: what the page sent before it was slowed arrives seconds later, in one burst
+    c.advance(4000)
+    log(page, 40_000)
+    c.advance(1000)
+    log(page, 2_000)
+    expect(endPage).not.toHaveBeenCalled()
+    // still flooding CONSOLE_END_SLOWED_AFTER_MS after the slow-down took hold: ended
+    c.advance(CONSOLE_END_SLOWED_AFTER_MS)
+    log(page, CONSOLE_PER_SECOND + CONSOLE_SLOW_AT)
+    expect(endPage).toHaveBeenCalledOnce()
+  })
+
+  it('ends a page that never answered the slow-down after CONSOLE_END_AFTER_MS, a late answer for an earlier document aside', async () => {
+    const { page } = fakePage()
+    const c = clock()
+    const endPage = vi.fn()
+    let answer: (took: boolean) => void = () => undefined
+    boundConsoleMessages(page, {
+      timers: c.timers,
+      slowDown: () => new Promise<boolean>((resolve) => (answer = resolve)),
+      endPage,
+    })
+    log(page, 50_000)
+    // another document: the old slow-down's answer comes now and says nothing of this one
+    page.emit('did-navigate')
+    answer(true)
+    await Promise.resolve()
+    c.advance(1000)
+    log(page, 50_000)
+    c.advance(CONSOLE_END_AFTER_MS)
     log(page, CONSOLE_PER_SECOND + CONSOLE_SLOW_AT)
     expect(endPage).toHaveBeenCalledOnce()
   })
