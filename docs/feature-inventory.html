@@ -2566,6 +2566,36 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Ship: commit, push and open the pull request in one go
+                <span
+                  class="ui ui-new"
+                  title="A Ship button beside Commit in the foot of Changes runs commit, push and pull request as one chain."
+                  >new in his UI</span
+                >
+                <span class="d"
+                  >Ship beside Commit opens a form like the pull request's: the commit message
+                  (drafted at once when the box was empty; its first line is the pull request's
+                  title, the rest its description) and a Draft switch. On the repository's default
+                  branch (origin's HEAD, else main, master, trunk or develop) it first starts a new
+                  branch named from the chat's title, editable, never the default one
+                  (workspace.createBranch: git switch --create, keeps the uncommitted changes, never
+                  resets an existing branch). Then workspace.commit, workspace.push (never forced,
+                  hooks run) and pullRequests.create into the default branch, one after the other;
+                  the steps show as they run. The first step that fails stops the chain and says
+                  which, with git's or gh's own words (a hook's output included); what was done
+                  stays done. No remote: committed, "nowhere to push". gh missing, signed out or a
+                  remote off GitHub: committed and pushed, and says what to do. A branch with an
+                  open pull request: the push goes to it. The result stays in the chat's Changes
+                  (the PR chip, its checks and Fix CI); Show opens it on the Pull requests page.
+                  Waits while the chat's turn runs; the server does all the git work, any provider
+                  (<code>features/commit/ship.ts</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Comment on lines in Changes and send them to the chat as one message
                 <span class="ui ui-new" title="#2827">new in his UI</span>
                 <span class="d"
