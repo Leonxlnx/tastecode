@@ -1018,6 +1018,14 @@ describe('protocol envelopes', () => {
         decision: 'accept',
       }).decision,
     ).toBe('accept')
+    // A reject answers what puts it back; an older server answers without it.
+    expect(methods['thread.reviewHunk'].result.parse({ diff, undo: 'u-1' }).undo).toBe('u-1')
+    expect(methods['thread.reviewFile'].result.parse({ diff }).undo).toBeUndefined()
+    expect(
+      methods['thread.undoReview'].params.parse({ threadId: 'thread-1', undo: 'u-1' }),
+    ).toEqual({ threadId: 'thread-1', undo: 'u-1' })
+    expect(() => methods['thread.undoReview'].params.parse({ threadId: 't', undo: '' })).toThrow()
+    expect(methods['thread.undoReview'].result.parse({ diff })).toEqual({ diff })
     expect(() =>
       DiffFileSchema.parse({
         path: 'asset.bin',

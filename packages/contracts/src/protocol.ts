@@ -2332,7 +2332,8 @@ export const methods = {
       hunkId: z.string().min(1),
       decision: DiffDecisionSchema,
     }),
-    result: z.object({ diff: SessionDiffSchema }),
+    /** `undo`: after a reject, what `thread.undoReview` takes to put the hunk back. */
+    result: z.object({ diff: SessionDiffSchema, undo: z.string().min(1).optional() }),
   },
   'thread.reviewFile': {
     params: z.object({
@@ -2341,6 +2342,16 @@ export const methods = {
       path: z.string().min(1),
       decision: DiffDecisionSchema,
     }),
+    /** `undo`: after a reject, what `thread.undoReview` takes to put the file back. */
+    result: z.object({ diff: SessionDiffSchema, undo: z.string().min(1).optional() }),
+  },
+  /**
+   * Puts back what one reject of a hunk or a file took out, with the `undo` it answered.
+   * Good until the chat's next turn starts; refused, with nothing written, when the files
+   * changed since so that it no longer applies.
+   */
+  'thread.undoReview': {
+    params: z.object({ threadId: z.string(), undo: z.string().min(1) }),
     result: z.object({ diff: SessionDiffSchema }),
   },
   /** Persistent token totals, with money only when the provider reports it. */
