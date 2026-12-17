@@ -293,16 +293,17 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-17 dev 0ab295c12; the designer's dark mode, his new app icon and the bundled
+          >2026-12-17 dev 05b8a72ca; the designer's dark mode, his new app icon and the bundled
           skills cinetic v3, taste-skill v2.6 and cook have landed (#3028, #3029, #3030, #3036),
-          waiting messages are held when a turn stops at a plan limit (#3040), and the product's
-          logo sits at the app's top left with an app icon free of the bright edge line (#3042); the
-          developer edition of dev 0ab295c12 is installed on Leon's machine since 17 December, 17:26
-          (seven new drafts wait for Leon: #3031, #3032, #3033, #3034, #3035, #3037, #3038; six from
-          the night before are brought up to dev; six more wait for a run with a real agent), on dev
-          since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · the launch is delayed
-          (Leon, 15 December, about 00:30) · parallel runs #2806, #2808, #2809 after the launch ·
-          nightly 8a60342f · main dd8f4264</span
+          waiting messages are held when a turn stops at a plan limit (#3040), the product's logo
+          sits at the app's top left with an app icon free of the bright edge line (#3042), and the
+          Windows tray icon comes from the .ico (#3044); the developer edition of dev 05b8a72ca is
+          installed on Leon's machine since 17 December, 21:40 (seven new drafts wait for Leon:
+          #3031, #3032, #3033, #3034, #3035, #3037, #3038; six from the night before are brought up
+          to dev; six more wait for a run with a real agent), on dev since 3317d2ad6 the luneri-ui
+          landing (PR #2712, base 26f261e61) · the launch is delayed (Leon, 15 December, about
+          00:30) · parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f · main
+          dd8f4264</span
         >
       </div>
     </div>
@@ -1103,7 +1104,7 @@
           mouse.
         </p>
         <p class="sub">
-          The install, 17 December, dev 0ab295c12. Leon had asked for the newest build after 14:00.
+          The installs, 17 December, dev 05b8a72ca. Leon had asked for the newest build after 14:00.
           The session that held the hourly wake-up restarted in the morning and the wake-up was
           lost; the install began at 16:44. First install, 16:45 to 16:50: the developer edition of
           dev 85730624c over his 0.5.1 by the rehearsed procedure (clean quit in 3.1 s, a backup of
@@ -1141,7 +1142,28 @@
           icon on the screen (the screen was locked when the second install ended). Mistakes: the
           lost wake-up; three scripted right-clicks meant to photograph that menu took the keyboard
           for about a second and a half each while Leon was typing, and the pictures did not contain
-          the menu. Nothing was released or published; main and nightly were not touched.
+          the menu. Leon then answered two questions: he pins the app himself, and the small icon
+          next to the clock should get the clean version too.
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3044">#3044</a> landed at 21:33 on the
+          head its hosted CI run was green for: on Windows the tray icon is the .ico itself instead
+          of the 256 px PNG scaled to 20 px, so the tray takes the .ico's own frame of the system's
+          small icon size (a new test, which fails on the code before; what Windows loads from the
+          .ico at 20 px equals the cleaned frame in every pixel); Linux keeps the scaled PNG. Third
+          install, 21:39 to 21:41: the developer edition of dev 05b8a72ca
+          (TasteCode-0.6.0-win-x64.exe, 147,448,241 bytes, SHA-256
+          C3D3BD001A9C2A05F002018F0BCC61696AE415DF5BAE3A7D93F11F105768F9B1, app.asar SHA-256
+          6F995EF3C06847F89E0104D482E6FB138E5F6D31532DA393C52496A0CCF6DF65, under
+          installer\install-05b8a72ca), this time run the way the app's updater runs it (<code
+            >--updated /S</code
+          >): the Start menu and Desktop shortcuts were left untouched where the two plain runs had
+          rewritten them, and the same 78 chats and 31 projects were there after. Not seen: the tray
+          icon on the screen (it sits in the overflow menu, and the picture Windows keeps of it in
+          its notification settings is a stale copy of the old mark), and the update mode with a
+          real taskbar pin in place. Found: a copy started on the hidden test desktop registers its
+          tray icon with the real shell; 484 of the 591 entries in the notification settings in the
+          registry were for test copies of the runs, and the 467 whose exe no longer exists were
+          removed after an export of the key. Nothing was released or published; main and nightly
+          were not touched.
         </p>
         <p class="sub">
           The night to December 15, dev d2dd694e9: Leon delayed the launch (15 December, about
