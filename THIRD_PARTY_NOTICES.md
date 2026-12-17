@@ -67,16 +67,20 @@ trademark. The files come from SVG Logos and Simple Icons (CC0-1.0), svgl (MIT),
 beside them record the source, licence and owner of every file. `cinetic-studio`, the second skill
 of cinetic v3, ships no picture, font, sound or film: its text, four HTML tools and Python scripts.
 
-`design-taste-frontend` (taste-skill v2.5.4) ships without its picture library. Its photographs,
+`design-taste-frontend` (taste-skill v2.6) ships without its picture library. Its photographs,
 the sample photographs of its demos and hero templates, its demo icon sets, its objects kit's sample
 posters and sample product specs, the sample film of its video part's demo, the sample pictures of
-its toolbox demo pages, and the credits files that list them are not in the installer, and
-Syntax never downloads them. Three of its files are
-replaced by Syntax's own copies, which point the skill at the user's own pictures:
-`SKILL.md`, `references/photos.md` and `scripts/photos.mjs`. The copies and the reasons for them are
-in `packages/default-skills/patches/design-taste-frontend`. The installer holds no photograph or
-sample picture from the skill; the only pictures it ships are the small SVG worked examples its
-sub-skills draw in code and check against (`subskills/*/example/`).
+its toolbox demo pages, the photographs, stills and fonts of its finished example pages, the sample
+photographs of its move demos, its Three.js pieces' sample posters and stills, and the credits files
+that list them are not in the installer, and Syntax never downloads them. Four of its files are
+replaced by Syntax's own copies, which point the skill at the user's own pictures: `SKILL.md`,
+`references/kit.md`, `references/photos.md` and `scripts/photos.mjs`. The copies and the reasons
+for them are in `packages/default-skills/patches/design-taste-frontend`. The installer holds no
+photograph or sample picture from the skill; the only pictures it ships are the small SVG worked
+examples its sub-skills draw in code and check against (`subskills/*/example/`). It ships five
+fonts under the SIL Open Font License 1.1, each with its `OFL.txt` beside it (`assets/fonts/`:
+Familjen Grotesk, Figtree, Instrument Sans, Public Sans; `assets/poster/anybody/`: Anybody), and
+three.js r170 (MIT, `assets/three/vendor/`, with its `LICENSE`).
 
 The release gate requires a complete top-level Apache-2.0 `LICENSE`, a clean production install,
 and a license or notice file for every package in the resolved production graph. It emits only

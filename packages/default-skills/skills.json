@@ -39,17 +39,17 @@
       "folder": "design-taste-frontend",
       "summary": "art direction for websites (tasteskill)",
       "repository": "Leonxlnx/taste-skill",
-      "ref": "v2.5.4",
-      "commit": "dcbd8ca316816cbc16057ae6be021c37b8d7eb60",
+      "ref": "v2.6",
+      "commit": "ad608c002e35c6c6d497cc2f6141b9ef30e5286f",
       "path": "skills/taste-skill",
       "license": "MIT",
       "licenseFile": "LICENSE",
-      "archiveSha256": "1372c08009c4cc07e0eed51816ed37003b551bff31151894bbf0e262d2dbcc72",
-      "treeSha256": "6bb7593496e34eb33d71b3d617e223d62492be85bf5ee6e947ae55ac7d272b83",
-      "files": 982,
-      "bytes": 12830599,
+      "archiveSha256": "29016a7df77452fd95d8b716274a118a7b8bde70a46ade2465e72964ed06fd3a",
+      "treeSha256": "08d71d3c05d751745a07dfbd93a3802a58e6cf698e12092021064216b4a46db7",
+      "files": 1728,
+      "bytes": 23687682,
       "omit": {
-        "about": "Never bundled and never fetched: the photo library, the sample photographs of the demos and hero templates, the demo icon sets, the objects kit's sample posters and sample product specs, the sample film and poster of the video part's demo, the sample pictures of the toolbox demo pages, and their credits files. Syntax gives no default images (Leon, 2026-11-05).",
+        "about": "Never bundled and never fetched: the photo library, the sample photographs of the demos and hero templates, the demo icon sets, the objects kit's sample posters and sample product specs, the sample film and poster of the video part's demo, the sample pictures of the toolbox demo pages, the photographs, stills, fonts and credits pages of the finished example pages (exemplars), the sample photographs of the move demos, the Three.js pieces' sample posters and stills, and their credits files. Syntax gives no default images (Leon, 2026-11-05).",
         "paths": [
           "assets/photos/",
           "assets/layout/img/",
@@ -65,15 +65,23 @@
           "assets/motion/parts/video-inview/proof.mp4",
           "assets/motion/parts/video-inview/poster.svg",
           "tools/*.png",
-          "tools/*.svg"
+          "tools/*.svg",
+          "assets/exemplars/*/img/*",
+          "assets/exemplars/*/stills/*.webp",
+          "assets/exemplars/*/fonts/*.woff2",
+          "assets/exemplars/*/credits.html",
+          "assets/moves/demo/img/",
+          "assets/three/*/poster.webp",
+          "assets/three/*/stills/*.webp"
         ]
       },
       "patch": {
         "about": "Syntax copies in patches/design-taste-frontend/ that point the skill at the user's own pictures; each value is the sha256 of the upstream file the copy was written against.",
         "files": {
-          "SKILL.md": "12063e4ae2768de8eb118704ff8433b5339e1fb679646f4fb607fe4eae6806d3",
-          "references/photos.md": "c24459132bf57a16d753e3479ecbff2e723d19e4364ec8a2609d34d0623887aa",
-          "scripts/photos.mjs": "af471782e2abb321f3ea6f0423b8a5dbaf9fe6dd06a88a793175bc6e95d77958"
+          "SKILL.md": "87a6540c72d1ed6a01167e846bf974f496e5cdcf6b8e9232f59a2e519aa5f554",
+          "references/kit.md": "194a6b290493d9582097b76620f6af4c3b343a7b1d21fc3d643b0cf447031a7e",
+          "references/photos.md": "ec9b2e5b1afab0ef08303fb97e13c3618e96301100574475a72d4602678616a7",
+          "scripts/photos.mjs": "7add1259482d7dce21dc5b051e9e4f27bc7f276ad80c5d6d253ad33f8ba669d9"
         }
       }
     },
