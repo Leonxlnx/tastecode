@@ -93,6 +93,11 @@ export type ClientMessage =
   | { type: 'agents.use'; agent: AgentId; account: string }
   | { type: 'agents.signIn'; agent: AgentId; account: string }
   | { type: 'agents.cancelSignIn'; agent: AgentId; account: string }
+  /** Keys typed into an account's sign-in terminal (`AgentAccount.signInTerminal`), as a
+      terminal sends them. */
+  | { type: 'agents.signInInput'; agent: AgentId; account: string; data: string }
+  /** The size the window shows an account's sign-in terminal at. */
+  | { type: 'agents.signInResize'; agent: AgentId; account: string; cols: number; rows: number }
   | { type: 'agents.signOut'; agent: AgentId; account: string }
   /** Spends one of an account's limit resets (`AgentAccount.resets`): only on the person's
       confirmed click, once per click. */

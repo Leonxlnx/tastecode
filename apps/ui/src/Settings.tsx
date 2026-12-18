@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { WAITING_KEYS } from './features/waiting/keys'
 import { WAITING_WORDS } from './features/waiting/items'
 import type { Agent, AgentAccount, GitHubStatus } from '@yolren/contracts'
@@ -76,9 +76,14 @@ import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { renameAccount } from './features/agentset/store'
+import { closeInnermost, useEscapeCloses } from './settings/escape'
+import { Looking } from './settings/Looking'
 import { limitsUnread } from './engine/agents/limits'
 
 const MAC = navigator.userAgent.includes('Mac')
+
+/** An agent's sign-in terminal: loaded only while one runs (it brings the terminal). */
+const SignInScreen = lazy(() => import('./settings/SignInScreen'))
 
 const HIGH = 80
 
@@ -106,6 +111,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState('')
   const editing = useRef(false)
+  useEscapeCloses(removing, () => setRemoving(false))
   const inUse = agent.active === account.id
   const state = standingText(account, now)
   const name = nameOf(agent, account)
@@ -196,6 +202,12 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
         )}
       </div>
 
+      {account.signingIn && account.signInTerminal && (
+        <Suspense fallback={null}>
+          <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
+        </Suspense>
+      )}
+
       <div className="yl-acc" data-open={open ? '' : undefined} inert={!open}>
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
@@ -247,7 +259,12 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
               </>
             ) : removing ? (
               <div className="yl-set__ask">
-                <span>Remove this account and its settings from {PRODUCT_NAME}?</span>
+                {/* TasteCode's: the server keeps the account's folder and its sign-in unless
+                    asked to delete them (`accounts.remove` deleteHome), which this never asks. */}
+                <span>
+                  Remove this account from {PRODUCT_NAME}? Its folder and sign-in stay on this
+                  computer.
+                </span>
                 <button className="yl-set__btn" onClick={() => setRemoving(false)}>
                   Cancel
                 </button>
@@ -623,7 +640,7 @@ function Agents() {
       {known ? (
         agents.map((agent) => <AgentSheet key={agent.id} agent={agent} now={now} />)
       ) : (
-        <p className="yl-set__hint">Looking for your agents…</p>
+        <Looking />
       )}
       <AgentGroups />
     </>
@@ -1016,6 +1033,8 @@ export function Settings({
         return
       }
       e.preventDefault()
+      // A confirmation or a form open in a page closes first.
+      if (closeInnermost()) return
       onClose()
     }
     document.addEventListener('keydown', onKey)

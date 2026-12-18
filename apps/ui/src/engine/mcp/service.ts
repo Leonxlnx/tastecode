@@ -125,11 +125,14 @@ export function serverOf(server: McpServer, caps: McpCapabilities): AgentMcpServ
   if (caps.remove && !server.enabled && (server.scope === 'project' || (inherited && hide)))
     can.turnOn = true
   const detail = detailOf(server.transport)
+  // One of the agent's own turned off here is kept as a project entry, but the server says
+  // where it comes from: it is the agent's, not one added here ("Added here" said so).
+  const agents = inherited || (!server.enabled && server.origin !== undefined)
   return {
     id: server.id,
     name: server.displayName ?? server.id,
-    from: inherited ? 'agent' : 'tastecode',
-    ...(inherited && server.origin ? { origin: server.origin } : {}),
+    from: agents ? 'agent' : 'tastecode',
+    ...(agents && server.origin ? { origin: server.origin } : {}),
     on: server.enabled,
     state: !server.enabled ? 'stopped' : (server.startup?.state ?? 'unknown'),
     ...(server.enabled && server.startup?.state === 'failed'

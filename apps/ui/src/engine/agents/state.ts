@@ -4,7 +4,7 @@
  * it can do. Pure: the service gathers the reads, this only maps them, so it is tested with
  * plain data.
  */
-import type { Agent, AgentAccount, AgentModel, ChatMode } from '@yolren/contracts'
+import type { Agent, AgentAccount, AgentModel, ChatMode, SignInTerminal } from '@yolren/contracts'
 import type { Capabilities, Model, ProviderId } from '../core/dev'
 import { DEFAULT_ACCOUNT, type ProviderAccount, type SourceDetail } from '../core/roster'
 import type { Source } from '../core/types'
@@ -25,6 +25,8 @@ export type AgentsInput = {
   /** By `accountKey(source, account)`. */
   auth: ReadonlyMap<string, AuthRead>
   signing: ReadonlyMap<string, SigningIn>
+  /** What each CLI sign-in under way shows, by `accountKey`. Absent: none. */
+  terminals?: ReadonlyMap<string, SignInTerminal>
   /** The accounts spending a limit reset now, by `accountKey`. Absent: none. */
   resetting?: ReadonlySet<string>
   /** A sign-in or sign-out that failed, by `accountKey`. */
@@ -78,6 +80,7 @@ function accountOf(
   const key = accountKey(source.id, id)
   const read = input.auth.get(key)
   const signing = input.signing.get(key)
+  const terminal = input.terminals?.get(key)
   const problem = input.problems.get(key) ?? (read && 'problem' in read ? read.problem : undefined)
   const metered = detail.kind === 'connection'
   // Until its own check answers, the default account goes by what the provider list said.
@@ -114,6 +117,7 @@ function accountOf(
     ...(held ? { readAt: held.readAt } : {}),
     standing: 'unknown',
     ...(signing ? { signingIn: signing.phase } : {}),
+    ...(signing && terminal ? { signInTerminal: terminal } : {}),
     ...(problem ? { problem } : {}),
     ...(resets ? { resets } : {}),
     ...(input.resetting?.has(key) ? { resetting: true } : {}),
