@@ -1065,6 +1065,12 @@ place is ours (`settings/place.ts`).
   fails). Why: the turn said "Please run /login" and offered only Try again (QA w15-qa2 F2).
 - `agents.ts`: `useAccountSignedOut` for that.
 
+### `apps/ui/src`: a picture as the New chat background (2026-12-18)
+
+- `host.ts`: `background.watch` is sent again after a host restart, as `profile.watch` is. The
+  picture itself (`features/backdrop/picture.ts`, `PictureBackdrop.tsx`), its Settings section and
+  `apps/desktop/src/host/background.ts` are ours.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

@@ -4,7 +4,7 @@ import { DitherField } from './DitherField'
 /**
  * The backdrop as set in Settings › Appearance (`config.ts`), for one surface. It maps the config
  * onto a `DitherField`; changes reach the running field as messages. Nothing is mounted (no
- * canvas, no worker) while it is off or its amount is 0.
+ * canvas, no worker) while it is off, a picture, or its amount is 0.
  *
  * - home: the New chat page, the whole card.
  * - preview: the field inside Settings' miniature (`config` overrides the stored one).
@@ -41,7 +41,7 @@ export function Backdrop({ surface, config }: Props) {
   const swatch = surface === 'swatch'
   // A swatch is tiny: it shows its preset a little louder so a spot or a low amount still reads.
   const amount = swatch ? Math.min(100, Math.max(cfg.amount * 1.5, cfg.amount + 12)) : cfg.amount
-  if (cfg.source === 'off' || amount <= 0) return null
+  if (cfg.source !== 'pattern' || amount <= 0) return null
   const custom = cfg.colour === 'custom'
   // The swatch is a miniature: cells shrink with it so it reads as the whole page.
   const cell = swatch
