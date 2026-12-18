@@ -68,7 +68,7 @@ import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import { commitCheckout, createCheckoutBranch, pushCheckout } from './workspace-git.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
-import { localTimeZone, ScheduleBook } from './schedules.js'
+import { localTimeZone, projectUnavailable, ScheduleBook, startScheduledRun } from './schedules.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
 import { InvalidHistoryCursorError } from './history-page.js'
@@ -589,17 +589,12 @@ export function startServer(
     read: () => store.schedulesSnapshot(),
     write: (value) => store.setSchedulesSnapshot(value),
     changed: (list) => push.broadcast('schedules.changed', { schedules: list }),
-    projectMissing: (projectPath) => {
-      const resolved = resolveWorkspacePath(projectPath)
-      if (!store.projects().some((project) => resolveWorkspacePath(project.path) === resolved))
-        return 'The project was removed from the list.'
-      try {
-        if (fs.statSync(resolved).isDirectory()) return undefined
-      } catch {
-        // Gone or unreadable: either way no agent can work there.
-      }
-      return "The project's folder is gone."
-    },
+    projectMissing: (projectPath) =>
+      projectUnavailable(projectPath, {
+        projects: store.projects(),
+        resolve: resolveWorkspacePath,
+        isDirectory: (resolved) => fs.statSync(resolved).isDirectory(),
+      }),
     atLimit: (setup) => {
       try {
         const accountId = setup.accountId ?? accounts.active(setup.provider)
@@ -619,38 +614,29 @@ export function startServer(
         return false
       }
     },
-    start: async (schedule, title) => {
-      const options = {
-        model: schedule.model,
-        serviceTier: schedule.serviceTier,
-        effort: schedule.effort,
-        approval: schedule.approval,
-        agent: schedule.agent,
-        accountId: schedule.accountId,
-      }
-      const thread = await orchestrator.startThread(
-        schedule.provider,
-        schedule.projectPath,
-        options,
-      )
-      store.markThreadThisRun(thread.id, 'started')
-      store.setThreadSettings(thread.id, options)
-      store.renameThread(thread.id, title)
-      announceListChange()
-      await orchestrator.trackSubmission(thread.id, async () => {
-        await loadProviderHistory(thread.id)
-        // Nobody sent it from this computer's window: computer use is not carried over.
-        return orchestrator.submitTurn(thread.id, schedule.prompt, [], {
-          model: schedule.model,
-          effort: schedule.effort,
-          serviceTier: schedule.serviceTier,
-        })
-      })
-      // The first prompt may have titled the chat; the schedule's name stays.
-      store.renameThread(thread.id, title)
-      announceListChange()
-      return thread.id
-    },
+    start: (schedule, title) =>
+      startScheduledRun(
+        {
+          startThread: (one, options) =>
+            orchestrator.startThread(one.provider, one.projectPath, options),
+          prepare: (threadId, options, name) => {
+            store.markThreadThisRun(threadId, 'started')
+            store.setThreadSettings(threadId, options)
+            store.renameThread(threadId, name)
+            announceListChange()
+          },
+          loadHistory: (threadId) => loadProviderHistory(threadId),
+          trackSubmission: (threadId, submit) => orchestrator.trackSubmission(threadId, submit),
+          // Nobody sent it from this computer's window: computer use is not carried over.
+          submitTurn: (...args) => orchestrator.submitTurn(...args),
+          retitle: (threadId, name) => {
+            store.renameThread(threadId, name)
+            announceListChange()
+          },
+        },
+        schedule,
+        title,
+      ),
     log: (line) => console.log(line),
   })
   schedules.start()

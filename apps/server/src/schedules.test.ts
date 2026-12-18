@@ -2,10 +2,14 @@ import type { Schedule, ScheduleSetup } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   nextDueAfter,
+  projectUnavailable,
   SCHEDULE_LATE_LIMIT_MS,
   ScheduleBook,
   scheduledChatTitle,
+  scheduledRunOptions,
+  startScheduledRun,
   wallTimeInstant,
+  type ScheduledRunServer,
   type ScheduleHost,
 } from './schedules.js'
 
@@ -377,6 +381,43 @@ describe('ScheduleBook', () => {
     ).toBe('full')
   })
 
+  it('never reaches full access by an edit without confirming it again', () => {
+    const host = new FakeHost()
+    const book = new ScheduleBook(host)
+    const { id } = book.save({ setup })
+    const written = host.saved
+    expect(() => book.save({ id, setup: { ...setup, approval: 'full' } })).toThrow(
+      'Confirm full access',
+    )
+    expect(only(book).approval).toBe('ask')
+    expect(host.saved).toBe(written)
+    // A full-access schedule changed in any other way is confirmed again, too.
+    book.save({ id, setup: { ...setup, approval: 'full' }, confirmFullAccess: true })
+    expect(() =>
+      book.save({ id, setup: { ...setup, approval: 'full', name: 'Evening review' } }),
+    ).toThrow('Confirm full access')
+    expect(only(book).name).toBe('Morning review')
+    // Lowering the access needs no confirmation.
+    expect(book.save({ id, setup }).approval).toBe('ask')
+  })
+
+  it('records nothing and writes nothing when the app quits while a run starts', async () => {
+    const host = new FakeHost()
+    const book = new ScheduleBook(host)
+    book.save({ setup })
+    let release = () => {}
+    host.gate = new Promise((resolve) => (release = resolve))
+    host.clock = berlin('2026-12-18', '09:00')
+    const checking = book.check()
+    await vi.waitFor(() => expect(host.starts).toHaveLength(1))
+    const written = host.saved
+    book.dispose()
+    release()
+    await checking
+    expect(host.saved).toBe(written)
+    expect(book.list()[0]?.lastRun).toBeUndefined()
+  })
+
   it('keeps the last run and the id when a schedule is changed', async () => {
     const host = new FakeHost()
     const book = new ScheduleBook(host)
@@ -415,5 +456,85 @@ describe('ScheduleBook', () => {
     expect(new ScheduleBook(host).list()).toHaveLength(1)
     host.saved = 'not json'
     expect(new ScheduleBook(host).list()).toEqual([])
+  })
+})
+
+describe('a project that can take a run', () => {
+  const deps = (folders: string[]) => ({
+    projects: [{ path: 'C:\\work\\app' }],
+    resolve: (path: string) => path.toLowerCase(),
+    isDirectory: (path: string) => {
+      if (!folders.includes(path)) throw new Error('ENOENT')
+      return true
+    },
+  })
+
+  it('is one still in the list whose folder is there', () => {
+    expect(projectUnavailable('C:\\WORK\\APP', deps(['c:\\work\\app']))).toBeUndefined()
+  })
+
+  it('is not one removed from the list, even with its folder still there', () => {
+    expect(projectUnavailable('C:\\work\\other', deps(['c:\\work\\other']))).toBe(
+      'The project was removed from the list.',
+    )
+  })
+
+  it('is not one whose folder is gone or is a file', () => {
+    expect(projectUnavailable('C:\\work\\app', deps([]))).toBe("The project's folder is gone.")
+    expect(projectUnavailable('C:\\work\\app', { ...deps([]), isDirectory: () => false })).toBe(
+      "The project's folder is gone.",
+    )
+  })
+})
+
+describe('starting a run', () => {
+  const schedule: Schedule = {
+    ...setup,
+    approval: 'review',
+    model: 'gpt-5.5',
+    effort: 'high',
+    accountId: 'work',
+    id: 's1',
+    paused: false,
+    createdAt: 0,
+  }
+
+  function server() {
+    const calls: string[] = []
+    const fake: ScheduledRunServer = {
+      startThread: async (one, options) => {
+        calls.push(`start ${one.provider} ${one.projectPath} ${JSON.stringify(options)}`)
+        return { id: 't1' }
+      },
+      prepare: (threadId, _options, title) => {
+        calls.push(`prepare ${threadId} ${title}`)
+      },
+      loadHistory: async (threadId) => {
+        calls.push(`history ${threadId}`)
+      },
+      trackSubmission: (_threadId, submit) => submit(),
+      submitTurn: async (threadId, text, attachments, options, clientId, origin) => {
+        calls.push(
+          `submit ${threadId} ${text} ${attachments.length} ${JSON.stringify(options)} ${String(clientId)} ${origin}`,
+        )
+        return {}
+      },
+      retitle: (threadId, title) => calls.push(`retitle ${threadId} ${title}`),
+    }
+    return { fake, calls }
+  }
+
+  it('starts the chat with exactly the schedule’s setup and sends its prompt as not the window', async () => {
+    const { fake, calls } = server()
+    await expect(startScheduledRun(fake, schedule, 'Morning review · Dec 18')).resolves.toBe('t1')
+    expect(calls).toEqual([
+      `start codex C:\\work\\app ${JSON.stringify({ model: 'gpt-5.5', effort: 'high', approval: 'review', accountId: 'work' })}`,
+      'prepare t1 Morning review · Dec 18',
+      'history t1',
+      // `unknown`: the orchestrator takes any computer-use permission back for such a prompt.
+      `submit t1 Review the open pull requests. 0 ${JSON.stringify({ model: 'gpt-5.5', effort: 'high' })} undefined unknown`,
+      'retitle t1 Morning review · Dec 18',
+    ])
+    expect(scheduledRunOptions(schedule)).not.toHaveProperty('computerUse')
   })
 })

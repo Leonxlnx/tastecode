@@ -179,6 +179,95 @@ export interface ScheduleHost {
 
 export class ScheduleRefusedError extends Error {}
 
+/**
+ * Why a project cannot take a run, or undefined when it can: it must still be in the
+ * project list (a project removed there takes its schedules' runs with it) and its folder
+ * must still be there.
+ */
+export function projectUnavailable(
+  projectPath: string,
+  deps: {
+    projects: readonly { path: string }[]
+    resolve(path: string): string
+    isDirectory(path: string): boolean
+  },
+): string | undefined {
+  const resolved = deps.resolve(projectPath)
+  if (!deps.projects.some((project) => deps.resolve(project.path) === resolved))
+    return 'The project was removed from the list.'
+  let present = false
+  try {
+    present = deps.isDirectory(resolved)
+  } catch {
+    // Gone or unreadable: either way no agent can work there.
+  }
+  return present ? undefined : "The project's folder is gone."
+}
+
+/** The settings a run's chat starts with: exactly the schedule's, nothing from a window. */
+export function scheduledRunOptions(schedule: Schedule) {
+  return {
+    model: schedule.model,
+    serviceTier: schedule.serviceTier,
+    effort: schedule.effort,
+    approval: schedule.approval,
+    agent: schedule.agent,
+    accountId: schedule.accountId,
+  }
+}
+export type ScheduledRunOptions = ReturnType<typeof scheduledRunOptions>
+
+/** What starting a run needs from the server; a test gives it fakes. */
+export interface ScheduledRunServer {
+  startThread(schedule: Schedule, options: ScheduledRunOptions): Promise<{ id: string }>
+  /** Store the chat's settings and title and tell the windows. */
+  prepare(threadId: string, options: ScheduledRunOptions, title: string): void
+  loadHistory(threadId: string): Promise<void>
+  trackSubmission<T>(threadId: string, submit: () => Promise<T>): Promise<T>
+  /**
+   * Send the prompt. `origin` is always `unknown`: the prompt was not sent from this
+   * computer's window, so any computer-use permission the chat could hold is taken back.
+   */
+  submitTurn(
+    threadId: string,
+    text: string,
+    attachments: string[],
+    options: {
+      model?: string | undefined
+      effort?: string | undefined
+      serviceTier?: string | undefined
+    },
+    clientSubmissionId: undefined,
+    origin: 'unknown',
+  ): Promise<unknown>
+  /** The first prompt may have titled the chat: the schedule's title goes back on. */
+  retitle(threadId: string, title: string): void
+}
+
+/** Start one run's chat and send its prompt, as `thread.start` and `thread.sendTurn` would. */
+export async function startScheduledRun(
+  server: ScheduledRunServer,
+  schedule: Schedule,
+  title: string,
+): Promise<string> {
+  const options = scheduledRunOptions(schedule)
+  const thread = await server.startThread(schedule, options)
+  server.prepare(thread.id, options, title)
+  await server.trackSubmission(thread.id, async () => {
+    await server.loadHistory(thread.id)
+    return server.submitTurn(
+      thread.id,
+      schedule.prompt,
+      [],
+      { model: schedule.model, effort: schedule.effort, serviceTier: schedule.serviceTier },
+      undefined,
+      'unknown',
+    )
+  })
+  server.retitle(thread.id, title)
+  return thread.id
+}
+
 const StoredEntrySchema = z.object({
   schedule: ScheduleSchema,
   /** The pending due time; absent while paused and after a one-time schedule's turn. */
