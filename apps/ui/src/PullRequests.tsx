@@ -979,19 +979,19 @@ export function PullRequests({
               <p>{problem.detail}</p>
               {'code' in problem && problem.code && <code>{problem.code}</code>}
               <div className="yl-prs__askact">
-              {state === 'signed-out' ? (
-                <GitHubSignIn look="button" />
-              ) : (
-                <button
-                  className="yl-np__btn"
-                  data-ink=""
-                  disabled={loading}
-                  onClick={() => void read()}
-                >
-                  {loading && <RunningIcon kind="chase" />}
-                  {state === 'no-gh' ? 'Check again' : 'Try again'}
-                </button>
-              )}
+                {state === 'signed-out' ? (
+                  <GitHubSignIn look="button" />
+                ) : (
+                  <button
+                    className="yl-np__btn"
+                    data-ink=""
+                    disabled={loading}
+                    onClick={() => void read()}
+                  >
+                    {loading && <RunningIcon kind="chase" />}
+                    {state === 'no-gh' ? 'Check again' : 'Try again'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
