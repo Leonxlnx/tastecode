@@ -15,7 +15,7 @@ import { NewLook } from '../features/upgrade/NewLook'
 import { ImportOffer } from '../features/imports/ImportOffer'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { Welcome } from '../Welcome'
-import { afterSettings, mayMoveFocus, shownAddress, shownChatBox } from './focusReturn'
+import { afterSettings, mayMoveFocus, shownAddress, shownChatBox, shownField } from './focusReturn'
 import { recentFirst, rests } from './rest'
 import { ChatView } from '../chat/ChatView'
 import {
@@ -515,6 +515,16 @@ export function NewDesign() {
     setPages(next)
   }
 
+  // Ctrl+W and the palette's Close tab: the tab that comes to the front takes the typing (its
+  // chat box, its address field; a Terminal's prompt takes it itself), as a new tab does.
+  // Without it the focus fell to <body> and what was typed next went nowhere. Settings puts
+  // the focus back on what opened it (closePage).
+  const closeShown = () => {
+    const settings = active === 'settings'
+    closePage(pages.on)
+    if (!settings) focusShown(shownField)
+  }
+
   const [settingsAt, setSettingsAt] = useState<{ section: SettingsSection; run: number }>({
     section: 'general',
     run: 0,
@@ -722,7 +732,7 @@ export function NewDesign() {
         label: 'Close tab',
         keys: MAC ? '⌘W' : 'Ctrl W',
         icon: <CloseIcon />,
-        run: () => closePage(pages.on),
+        run: closeShown,
       },
       here !== undefined && {
         id: 'message-index',
@@ -879,7 +889,7 @@ export function NewDesign() {
             closeTool(panel.pane)
           } else if (pages.tabs.length > 1 || active !== 'new-chat') {
             e.preventDefault()
-            closePage(pages.on)
+            closeShown()
           }
           return
         }
