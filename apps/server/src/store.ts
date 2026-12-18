@@ -89,6 +89,8 @@ const SIMULATOR_SETTINGS_SETTING = 'simulator-settings'
 const HIDDEN_MODELS_SETTING = 'hidden-models'
 const PROVIDER_ROSTER_SETTING = 'provider-roster'
 const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
+/** Scheduled chats, as `ScheduleBook` serialized them. */
+const SCHEDULES_SETTING = 'schedules'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
 const COMPUTER_USE_SETTING = 'computer-use'
@@ -3047,6 +3049,15 @@ export class Store {
 
   setComposerDefaults(defaults: ComposerDefaults): void {
     this.#writeAppSetting.run(COMPOSER_DEFAULTS_SETTING, JSON.stringify(defaults))
+  }
+
+  /** Scheduled chats, as `ScheduleBook` serialized them. */
+  schedulesSnapshot(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, SCHEDULES_SETTING)?.value
+  }
+
+  setSchedulesSnapshot(value: string): void {
+    this.#writeAppSetting.run(SCHEDULES_SETTING, value)
   }
 
   /** The last good model list per source, as `ModelListCache` serialized it. */
