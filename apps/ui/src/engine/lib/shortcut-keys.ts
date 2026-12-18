@@ -17,16 +17,3 @@ export function typesCharacter(
   const letter = /^Key([A-Z])$/.exec(e.code)?.[1]
   return letter === undefined || e.key.toLowerCase() !== letter.toLowerCase()
 }
-
-/**
- * The section Settings opens on: the one asked for, else General when it is opened anew;
- * `undefined` keeps the section it is showing (asked again while open, with no section).
- */
-export function settingsSectionFor<T extends string>(
-  asked: T | undefined,
-  open: boolean,
-  start: T,
-): T | undefined {
-  if (asked) return asked
-  return open ? undefined : start
-}

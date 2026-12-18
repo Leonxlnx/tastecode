@@ -3,14 +3,15 @@
  * passes through it), and where it is kept (localStorage, like the interface's other settings).
  *
  * Ported from Sable (`shared/backdrop.ts` and `BackdropConfig` in `shared/protocol.ts`, commit
- * e21dba1c1), without what TasteCode has no place for yet: an uploaded image, its effect, and the
- * band behind a chat's composer (`sessionAmount`). Sable's "Agent" colour (each agent's own light)
+ * e21dba1c1), without what TasteCode has no place for yet: an image's effect and the band behind
+ * a chat's composer (`sessionAmount`). The user's own picture is `source: 'picture'` (picture.ts). Sable's "Agent" colour (each agent's own light)
  * becomes the palettes by name: shared code here never picks a look by provider.
  */
 import { useSyncExternalStore } from 'react'
 import type { DitherPalette } from './field'
 
-export type BackdropSource = 'pattern' | 'off'
+/** The animation, the user's picture (picture.ts), or nothing. */
+export type BackdropSource = 'pattern' | 'picture' | 'off'
 export type BackdropPattern = 'streaks' | 'tubes' | 'tiles' | 'aurora'
 export type BackdropStyle = 'dither' | 'ascii' | 'halftone' | 'soft'
 export type BackdropColour = Extract<
@@ -59,7 +60,7 @@ const BASE: BackdropConfig = {
   react: true,
 }
 
-const SOURCES: readonly BackdropSource[] = ['pattern', 'off']
+const SOURCES: readonly BackdropSource[] = ['pattern', 'picture', 'off']
 export const BACKDROP_PATTERNS: readonly BackdropPattern[] = ['streaks', 'tubes', 'tiles', 'aurora']
 export const BACKDROP_STYLES: readonly BackdropStyle[] = ['dither', 'ascii', 'halftone', 'soft']
 export const BACKDROP_COLOURS: readonly BackdropColour[] = [

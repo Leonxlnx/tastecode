@@ -78,6 +78,8 @@ const terminals = new Set<string>()
 let watching: ClientMessage | null = null
 /** Whether the page watches the profile, to watch it again. */
 let watchingProfile = false
+/** Whether the page watches the background picture, to watch it again. */
+let watchingBackground = false
 const keyOf = (message: ClientMessage | HostMessage) =>
   'id' in message ? message.id : 'cwd' in message ? `${message.type}:${message.cwd}` : message.type
 
@@ -86,6 +88,7 @@ function post(to: MessagePort, message: ClientMessage) {
   else if (message.type === 'pty.close') terminals.delete(message.id)
   else if (message.type === 'sim.watch') watching = message.udid ? message : null
   else if (message.type === 'profile.watch') watchingProfile = true
+  else if (message.type === 'background.watch') watchingBackground = true
   else if (READS.has(message.type)) reading.set(keyOf(message), message)
   to.postMessage(message)
 }
@@ -111,6 +114,7 @@ if (window.yolren) {
       terminals.clear()
       if (watching) port.postMessage(watching)
       if (watchingProfile) port.postMessage({ type: 'profile.watch' })
+      if (watchingBackground) port.postMessage({ type: 'background.watch' })
       for (const message of reading.values()) port.postMessage(message)
     }
     for (const message of queue.splice(0)) post(port, message)
