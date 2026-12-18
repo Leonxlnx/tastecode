@@ -54,7 +54,7 @@ import {
   type ToolRow,
   type UserRow,
 } from './items'
-import { ALWAYS, EXTRA_ACCESS, risk, TOOL } from './words'
+import { ALLOWED_BY_MODE, ALWAYS, EXTRA_ACCESS, risk, TOOL } from './words'
 
 export type Entry = { seq?: number | undefined; event: DomainEvent }
 
@@ -354,7 +354,7 @@ export class ChatMirror {
         this.asked(event.request)
         break
       case 'approval.resolved':
-        this.askResolved(event.id)
+        this.askResolved(event.id, event.by)
         break
       case 'user_input.requested':
         this.questioned(event.request)
@@ -877,9 +877,12 @@ export class ChatMirror {
     this.put(step ? toolRow(item.id, step.item, this.cwd) : { ...rest, state: 'running' })
   }
 
-  private askResolved(id: string): void {
+  private askResolved(id: string, by?: 'mode'): void {
     const ask = this.asks.get(id)
     if (!ask) return
+    // Allowed by the mode the person chose, not by their own Allow: a quiet line says so, in
+    // a log too, where it stands after the step it allowed.
+    if (by === 'mode') this.note(`mode:${id}`, ALLOWED_BY_MODE, false)
     if (!ask.row) {
       this.asks.delete(id)
       return

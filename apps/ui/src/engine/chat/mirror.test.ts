@@ -4,7 +4,7 @@ import type { DomainEvent, Item } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
 import { chatMarkdown } from '../../chat/copy-markdown'
 import { ChatMirror, type Entry } from './mirror'
-import { ALWAYS } from './words'
+import { ALLOWED_BY_MODE, ALWAYS } from './words'
 
 const SETUP = { agent: 'codex', model: '', effort: '', mode: 'ask' as const }
 const mirror = (now = () => 5000) => new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now })
@@ -659,6 +659,21 @@ describe('asks', () => {
     expect(chat.history().items).toEqual([
       expect.objectContaining({ id: 'ask:a1', state: 'done', output: 'ok', name: 'shell' }),
     ])
+  })
+
+  it('says so quietly when the mode the person chose allowed a waiting ask', () => {
+    const chat = run([started(), { type: 'approval.requested', request }])
+    chat.apply({ type: 'approval.resolved', id: 'a1', by: 'mode' }, 10)
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'rm -rf dist' }), 11)
+    expect(chat.approvalOf('ask:a1')).toBeUndefined()
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({ id: 'ask:a1', state: 'running' }),
+      { id: 'mode:a1', kind: 'notice', text: ALLOWED_BY_MODE },
+    ])
+    // Answered elsewhere without a mode: no line.
+    const other = run([started(), { type: 'approval.requested', request }])
+    other.apply({ type: 'approval.resolved', id: 'a1' }, 10)
+    expect(other.history().items.some((item) => item.kind === 'notice')).toBe(false)
   })
 
   // F1 of the first real-agent run: Claude Code asks for a tool with its id on the first line,

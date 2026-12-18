@@ -37,6 +37,10 @@ export const EXTRA_ACCESS = 'Grant extra access'
 /** The "don't ask again" button on an ask. Classic client (ui/Approval.tsx). */
 export const ALWAYS = 'Always this session'
 
+/** A waiting ask the app allowed because the chat moved to a mode that doesn't ask (only
+    Full access does that today). New; the words are the owner's call (report w19-modes). */
+export const ALLOWED_BY_MODE = 'Allowed by Full access'
+
 /** A chat moved to another provider, agent or model. Classic client (ui/Thread.tsx,
     providerNoticeLabel). `where`: the names, joined with " · ". */
 export const switchedTo = (where: string) => `Switched to ${where}`
