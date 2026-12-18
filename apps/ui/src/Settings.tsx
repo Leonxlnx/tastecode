@@ -257,7 +257,12 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
               </>
             ) : removing ? (
               <div className="yl-set__ask">
-                <span>Remove this account and its settings from {PRODUCT_NAME}?</span>
+                {/* TasteCode's: the server keeps the account's folder and its sign-in unless
+                    asked to delete them (`accounts.remove` deleteHome), which this never asks. */}
+                <span>
+                  Remove this account from {PRODUCT_NAME}? Its folder and sign-in stay on this
+                  computer.
+                </span>
                 <button className="yl-set__btn" onClick={() => setRemoving(false)}>
                   Cancel
                 </button>

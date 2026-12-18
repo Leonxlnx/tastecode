@@ -93,3 +93,15 @@ describe('Settings: Escape closes what is open inside it first', () => {
     expect(closed).toBe(1)
   })
 })
+
+describe('Settings › Agents: Remove', () => {
+  // It said "this account and its settings", but the account's folder and its sign-in stay.
+  it('says what stays on the computer', () => {
+    const work = page.querySelectorAll('.yl-set__account')[1]!
+    act(() => work.querySelector<HTMLButtonElement>('button.yl-set__row')!.click())
+    act(() => button('Remove', work).click())
+    const asked = work.querySelector('.yl-set__ask span')?.textContent ?? ''
+    expect(asked).toContain('Its folder and sign-in stay on this computer.')
+    expect(asked).not.toContain('its settings')
+  })
+})
