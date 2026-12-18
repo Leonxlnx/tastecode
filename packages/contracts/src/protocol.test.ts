@@ -1572,6 +1572,21 @@ describe('protocol envelopes', () => {
         projectPath: 'D:\\project',
       }),
     ).toEqual({ provider: 'codex', projectPath: 'D:\\project' })
+    // No project named: the skills that come with the app only (a chat with no folder).
+    expect(methods['skills.list'].params.parse({ provider: 'codex' })).toEqual({
+      provider: 'codex',
+    })
+    expect(methods['skills.list'].params.safeParse({ provider: 'codex', projectPath: '' }).success).toBe(
+      false,
+    )
+    // The calls that change a project's skills still name one.
+    expect(
+      methods['skills.setEnabled'].params.safeParse({
+        provider: 'codex',
+        skillId: 'design',
+        enabled: true,
+      }).success,
+    ).toBe(false)
     expect(
       methods['skills.list'].result.parse({
         capabilities: { inventory: true, configure: true, install: true },
