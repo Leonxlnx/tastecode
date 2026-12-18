@@ -82,6 +82,14 @@ describe('Settings › Agents: what each account offers', () => {
     expect(lineButtons()).toEqual([[], [], ['Sign in'], ['Sign in']])
   })
 
+  it('says a failed check in a sentence, keeping the raw failure on hover and in the detail', () => {
+    const state = page.querySelectorAll('.yl-set__account')[2]!.querySelector('.yl-set__state')!
+    expect(state.textContent).toBe('Couldn’t check sign-in')
+    expect(state.getAttribute('title')).toBe('auth.status failed')
+    const notes = [...page.querySelectorAll('.yl-set__account')[2]!.querySelectorAll('.yl-set__note')]
+    expect(notes.map((note) => note.textContent)).toContain('auth.status failed')
+  })
+
   it('reads limits once as it opens when a signed-in account shows none yet', () => {
     expect(refreshed.count).toBe(1)
     act(() => root.render(<Settings section="agents" onClose={() => {}} />))

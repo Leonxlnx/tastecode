@@ -80,6 +80,7 @@ import { closeInnermost, useEscapeCloses } from './settings/escape'
 import { Looking } from './settings/Looking'
 import { limitsUnread } from './engine/agents/limits'
 import { keepSettingsScroll, settingsScrollFor } from './settings/place'
+import { isRawProblem, plainProblem } from './settings/problem'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -91,7 +92,7 @@ const HIGH = 80
 function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Starting' }
-  if (account.problem) return { text: account.problem, high: true }
+  if (account.problem) return { text: plainProblem(account.problem), high: true }
   if (account.signedIn === null) return { text: 'Checking' }
   if (!account.signedIn) return { text: 'Signed out' }
   if (account.metered) return { text: 'Billed by use' }
@@ -166,7 +167,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           <span
             className="yl-set__state"
             data-high={state.high ? '' : undefined}
-            title={state.text}
+            title={account.problem && isRawProblem(account.problem) ? account.problem : state.text}
           >
             {account.signingIn && <RunningIcon kind="chase" />}
             <span className="yl-set__state-text">{state.text}</span>
@@ -244,6 +245,9 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             )}
             {account.label && account.email && <p className="yl-set__note">{account.email}</p>}
             {account.org && <p className="yl-set__note">{account.org}</p>}
+            {account.problem && isRawProblem(account.problem) && (
+              <p className="yl-set__note">{account.problem}</p>
+            )}
             {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
             {account.builtIn ? (
               <>
