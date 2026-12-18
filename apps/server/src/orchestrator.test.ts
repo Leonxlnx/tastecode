@@ -2344,16 +2344,42 @@ describe('visual format', () => {
   it('shows the format with an example the chat can draw', () => {
     const example = /```visual\n(.+)\n```/.exec(VISUAL_FORMAT_INSTRUCTIONS)?.[1]
     expect(JSON.parse(example ?? '')).toEqual({
-      type: 'bars',
-      title: 'Fruit',
+      type: 'checks',
       items: [
-        ['apples', 3],
-        ['pears', 5],
-        ['plums', 2],
+        ['lint', 'pass'],
+        ['tests', 'fail', '3 failed'],
       ],
     })
-    // The renderer's core kinds (`KINDS` in apps/ui/src/chat/Visual.tsx).
+    // Every kind the renderer draws (`CORE` and `MORE_KINDS` in apps/ui/src/chat/visualSpec.ts).
     for (const kind of [
+      'delta',
+      'columns',
+      'lines',
+      'donut',
+      'gauge',
+      'progress',
+      'range',
+      'funnel',
+      'scores',
+      'facts',
+      'keys',
+      'commands',
+      'files',
+      'diff',
+      'callout',
+      'tags',
+      'flow',
+      'sequence',
+      'layers',
+      'matrix',
+      'board',
+      'calendar',
+      'tabs',
+      'faq',
+      'choices',
+      'checklist',
+      'table',
+      'palette',
       'bars',
       'stats',
       'steps',

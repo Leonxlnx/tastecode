@@ -163,4 +163,38 @@ describe('All chats with 2,000 chats', () => {
     expect(document.activeElement).toBe(main)
     expect(height()).toBe(MANY * ROW)
   })
+
+  it('moves between rows by the arrow keys, Home, End and the page keys, also to a row not made', async () => {
+    await show()
+    const focused = () =>
+      document.activeElement?.closest('.yl-crow')?.querySelector('.yl-crow__text')?.textContent
+    const press = async (key: string, extra: KeyboardEventInit = {}) =>
+      act(async () => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...extra }),
+        )
+      })
+    await act(async () => rows()[0]!.querySelector<HTMLButtonElement>('.yl-crow__main')!.focus())
+    await press('ArrowDown')
+    expect(focused()).toBe('Chat 1')
+    await press('ArrowUp')
+    expect(focused()).toBe('Chat 0')
+    await press('ArrowUp')
+    expect(focused()).toBe('Chat 0')
+    // A page: the sidebar's height in rows, less one.
+    await press('PageDown')
+    expect(focused()).toBe(`Chat ${VIEW / ROW - 1}`)
+    await press('PageUp')
+    expect(focused()).toBe('Chat 0')
+    expect(titles()).not.toContain(`Chat ${MANY - 1}`)
+    await press('End')
+    expect(focused()).toBe(`Chat ${MANY - 1}`)
+    expect(document.activeElement?.classList.contains('yl-crow__main')).toBe(true)
+    await press('Home')
+    expect(focused()).toBe('Chat 0')
+    // Not with a modifier: Alt+Arrow moves a pinned chat, Shift extends nothing here.
+    await press('ArrowDown', { shiftKey: true })
+    expect(focused()).toBe('Chat 0')
+    expect(height()).toBe(MANY * ROW)
+  })
 })

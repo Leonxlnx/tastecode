@@ -13,7 +13,7 @@ vi.mock('../host', () => ({
   host: { available: true, engine: true, send: () => undefined, on: () => () => undefined },
   listPorts: async () => [],
 }))
-vi.mock('../chat/store', () => ({ useCurrentChat: () => null, useChat: () => ({ info: null }) }))
+vi.mock('../chat/store', () => ({ useCurrentChat: () => null, useChatTakesImages: () => true }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./parts', () => ({
   Tool: ({

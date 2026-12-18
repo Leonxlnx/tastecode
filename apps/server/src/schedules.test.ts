@@ -591,7 +591,10 @@ describe('a clock that went back', () => {
     book.save({ setup })
     const once = { kind: 'once', date: '2026-12-20', time: '09:00' } as const
     book.save({ setup: { ...setup, name: 'Once', rule: once } })
-    expect(only(book).nextRunAt).toBe(berlin('2026-12-18', '09:00'))
+    // By name: the two were saved in the same millisecond, so the list's order is not fixed.
+    expect(book.list().find((one) => one.name === setup.name)?.nextRunAt).toBe(
+      berlin('2026-12-18', '09:00'),
+    )
     // The computer moves to Tokyo: 09:00 there is 01:00 in Berlin, eight hours sooner.
     host.timeZone = () => 'Asia/Tokyo'
     host.clock = berlin('2026-12-17', '23:30')

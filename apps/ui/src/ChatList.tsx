@@ -14,7 +14,7 @@ import {
   deleteChat,
   markChat,
   renameChat,
-  useChat,
+  useChatReady,
   useChats,
   useChatsKnown,
   wholeChat,
@@ -237,6 +237,9 @@ export function ChatList({
   const menuReturn = useRef<HTMLElement | null>(null)
   const flipFrom = useRef<Snapshot | null>(null)
   const windowPlaces = useRef<(() => Snapshot) | null>(null)
+  // All chats: the row the arrow keys last went to (kept made while not in view); `n` counts
+  // the moves, so going back to the same row moves the focus again.
+  const [aim, setAim] = useState<{ id: string; n: number } | null>(null)
   const suppressClick = useRef(false)
   const keepFocus = useRef(false)
   const editing = useRef<string | null>(null)
@@ -472,7 +475,7 @@ export function ChatList({
   // TasteCode's: a chat whose private checkout holds uncommitted work asks before it goes.
   const discard = useDiscard(menu === 'chat' && menuOf?.real ? menuOf.id : null)
   // TasteCode's: Copy as Markdown, for a chat whose messages are open here.
-  const menuData = useChat(menu === 'chat' && menuOf?.real ? menuOf.id : null)
+  const menuReady = useChatReady(menu === 'chat' && menuOf?.real ? menuOf.id : null)
   const { agents } = useAgents()
   const chatChoices: Choice[] = menuOf
     ? [
@@ -494,9 +497,7 @@ export function ChatList({
               },
             ]
           : []),
-        ...(menuData.loaded && !menuData.missing
-          ? [{ id: 'markdown', label: 'Copy as Markdown', icon: <CopyIcon /> }]
-          : []),
+        ...(menuReady ? [{ id: 'markdown', label: 'Copy as Markdown', icon: <CopyIcon /> }] : []),
         // Archive: where the server keeps it, and not a chat that's pinned, working or
         // waiting for you (the classic client's rule; the server turns those down).
         ...(menuOf.archived === undefined
@@ -1076,6 +1077,53 @@ export function ChatList({
     openChatMenu(chat, more ?? row, e.currentTarget, true)
   }
 
+  /**
+   * All chats, one long windowed list: Arrow Up and Down, Home, End, Page Up and Page Down move
+   * the focus between its rows (from any button of a row), also to a row not drawn yet; Enter
+   * opens it and Shift+F10 opens its menu, as on every row. Tab still walks each row's buttons.
+   */
+  const onListKey = (e: KeyboardEvent<HTMLDivElement>, chats: readonly Chat[]) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.nativeEvent.isComposing) return
+    const target = e.target as HTMLElement
+    if (target.matches('input, textarea, [contenteditable="true"]')) return
+    const from = target.closest<HTMLElement>('.yl-crow')?.dataset['flip']
+    const at = from ? chats.findIndex((chat) => `chat:${chat.id}` === from) : -1
+    if (at < 0) return
+    const view = scroller.current?.getBoundingClientRect().height ?? 0
+    const page = Math.max(1, Math.floor(view / STEP) - 1)
+    const to =
+      e.key === 'ArrowUp'
+        ? at - 1
+        : e.key === 'ArrowDown'
+          ? at + 1
+          : e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? chats.length - 1
+              : e.key === 'PageUp'
+                ? at - page
+                : e.key === 'PageDown'
+                  ? at + page
+                  : null
+    if (to === null) return
+    e.preventDefault()
+    const next = chats[Math.max(0, Math.min(chats.length - 1, to))]
+    if (!next || next.id === chats[at]!.id) return
+    setAim((was) => ({ id: next.id, n: (was?.n ?? 0) + 1 }))
+  }
+
+  // The row the keys went to is made by now (WindowedRows keeps it): focus it, then bring it
+  // into view.
+  useLayoutEffect(() => {
+    if (!aim) return
+    const main = scroller.current?.querySelector<HTMLElement>(
+      `[data-flip="chat:${CSS.escape(aim.id)}"] .yl-crow__main`,
+    )
+    if (!main) return
+    main.focus({ preventScroll: true })
+    main.scrollIntoView({ block: 'nearest' })
+  }, [aim])
+
   const row = (chat: Chat, pinAt?: number): ReactNode => {
     const isPinned = pinAt !== undefined
     const current = chat.id === selected
@@ -1412,7 +1460,11 @@ export function ChatList({
             }
             // One long list (All chats): only the rows near the visible part are made.
             return (
-              <div key={section.key} className="yl-chats__group">
+              <div
+                key={section.key}
+                className="yl-chats__group"
+                onKeyDown={(e) => onListKey(e, section.chats)}
+              >
                 <WindowedRows
                   items={section.chats}
                   flipOf={(chat) => `chat:${chat.id}`}
@@ -1422,6 +1474,7 @@ export function ChatList({
                     drag && `chat:${drag.id}`,
                     menu === 'chat' && menuChat ? `chat:${menuChat}` : null,
                     renaming && `chat:${renaming}`,
+                    aim && `chat:${aim.id}`,
                   ]}
                   places={windowPlaces}
                 >

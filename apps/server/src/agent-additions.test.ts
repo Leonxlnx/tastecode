@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 /** Characters, today's sizes. */
 const BUDGET = {
   replyStyle: 904,
-  visualFormat: 1_124,
+  visualFormat: 1_743,
   subagent: 388,
   catalogPerSkill: 160,
   /** The lines of the skills packages/default-skills ships (five since cinetic v3; the

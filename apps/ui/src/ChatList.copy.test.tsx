@@ -26,6 +26,8 @@ vi.mock('./chat/store', async (original) => {
     useChats: () => [CHAT],
     useChatsKnown: () => true,
     useChat: () => DATA,
+    // The menu offers Copy as Markdown once the chat's history is loaded.
+    useChatReady: () => true,
     wholeChat: async () => DATA,
   }
 })

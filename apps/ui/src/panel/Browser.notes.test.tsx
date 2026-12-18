@@ -15,7 +15,7 @@ vi.mock('../host', () => ({
 const chat = vi.hoisted(() => ({ images: true as boolean, shown: null as string | null }))
 vi.mock('../chat/store', () => ({
   useCurrentChat: () => chat.shown,
-  useChat: () => ({ info: chat.images ? null : { can: { images: false } } }),
+  useChatTakesImages: () => chat.images,
 }))
 const box = vi.hoisted(() => ({ handed: [] as { chat: string | null; parts: ChatPart[] }[] }))
 vi.mock('../features/answers/drafts', () => ({

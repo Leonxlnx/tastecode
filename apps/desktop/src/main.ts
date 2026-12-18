@@ -67,7 +67,11 @@ import { handleAgentBrowserIpc } from './agent-browser-access.js'
 import { createBrowserPopupWindows } from './browser-popup-windows.js'
 import { createBrowserProfile } from './browser-profile.js'
 import { forwardBrowserPageState } from './browser-page-state.js'
-import { forwardBrowserShortcuts } from './browser-shortcuts.js'
+import {
+  forwardBrowserShortcuts,
+  parseWindowChords,
+  type WindowChord,
+} from './browser-shortcuts.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
 import { createKeepAwake } from './keep-awake.js'
@@ -646,6 +650,8 @@ if (Number.isFinite(startupStartedAt) && startupStartedAt > 0) {
   })
 }
 let nativeMenuShortcuts: NativeMenuShortcuts = {}
+/** Each window's own keys by its webContents id, for its Browser pages (setWindowKeys). */
+const windowChords = new Map<number, readonly WindowChord[]>()
 const macOSHaptics = new MacOSHaptics()
 
 protocol.registerSchemesAsPrivileged([
@@ -863,7 +869,12 @@ function createWindow(): void {
   )
   window.webContents.on('did-attach-webview', (_event, guest) => {
     configureImageContextMenu(guest, window)
-    forwardBrowserShortcuts(guest, window.webContents)
+    forwardBrowserShortcuts(
+      guest,
+      window.webContents,
+      process.platform,
+      () => windowChords.get(window.webContents.id) ?? [],
+    )
     forwardBrowserPageState(guest, window.webContents)
   })
   restoreMainWindowPresence(process.platform, app, window)
@@ -1468,6 +1479,16 @@ ipcMain.on('harness:setMenuShortcuts', (event, value: unknown) => {
   if (!shortcuts) return
   nativeMenuShortcuts = shortcuts
   installApplicationMenu()
+})
+
+// The window's own keys (Settings › Keyboard shortcuts), taken out of its Browser pages.
+ipcMain.on('harness:setWindowKeys', (event, value: unknown) => {
+  if (!isOwnRenderer(event.sender)) return
+  const chords = parseWindowChords(value)
+  if (!chords) return
+  const id = event.sender.id
+  if (!windowChords.has(id)) event.sender.once('destroyed', () => windowChords.delete(id))
+  windowChords.set(id, chords)
 })
 
 ipcMain.on('harness:reportRendererError', (event, value: unknown) => {
