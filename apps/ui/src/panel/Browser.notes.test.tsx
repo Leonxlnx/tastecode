@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatPart } from '@yolren/contracts'
 import { BrowserPane } from './Browser'
+import { resetNoteNumbers } from '../features/browser/PageNotes'
 
 // Notes on the page, in the desktop app's Browser: the page is a fake <webview> that answers
 // the notes' page reads, and the chat box is the drafts module's handToBox.
@@ -88,6 +89,7 @@ beforeEach(() => {
   chat.images = true
   chat.shown = 'chat-1'
   box.handed = []
+  resetNoteNumbers()
   pageReads.length = 0
   host = document.createElement('div')
   document.body.append(host)
@@ -268,5 +270,21 @@ describe('notes on the page', () => {
     await note('Here')
     await act(async () => button('Stop taking notes')!.click())
     expect(box.handed[0]!.chat).toBeNull()
+  })
+})
+
+describe('note numbers', () => {
+  it('go on from one round to the next, so one box never holds two of a number', async () => {
+    await openPage()
+    await act(async () => button('Notes on the page')!.click())
+    await note('First round')
+    await act(async () => button('Stop taking notes')!.click())
+    await act(async () => button('Notes on the page')!.click())
+    await note('Second round')
+    await act(async () => button('Stop taking notes')!.click())
+    const words = box.handed.flatMap(({ parts }) =>
+      parts.filter((part) => 'text' in part).map((part) => (part as { text: string }).text),
+    )
+    expect(words).toEqual(['Note 1: First round ', 'Note 2: Second round '])
   })
 })
