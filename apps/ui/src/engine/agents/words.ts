@@ -13,6 +13,19 @@ import { DEFAULT_ACCOUNT } from '../core/roster'
     one. */
 export const accountLabel = (n: number) => `Account ${n}`
 
+/** When an account's plan limits were read, under its bars in Settings › Agents, so a figure
+    read hours ago doesn't pass for a live one. New (plan-limit freshness, gap 61); the classic
+    client said "Updated Xm ago". */
+export function limitsReadAt(readAt: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - readAt) / 60_000))
+  if (minutes < 1) return 'Read just now'
+  if (minutes < 60) return `Read ${minutes} min ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `Read ${hours} h ago`
+  const days = Math.floor(hours / 24)
+  return `Read ${days} ${days === 1 ? 'day' : 'days'} ago`
+}
+
 /** The label the server gives the default account (orchestrator.ts). */
 export const DEFAULT_LABEL = 'Default'
 

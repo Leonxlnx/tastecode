@@ -75,6 +75,7 @@ import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { renameAccount } from './features/agentset/store'
+import { limitsReadAt } from './engine/agents/words'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -216,6 +217,9 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                 <div className="yl-limit__resets">{resets(limit.resetsAt, now)}</div>
               </div>
             ))}
+            {account.limits.length > 0 && account.readAt !== undefined && (
+              <p className="yl-set__note">{limitsReadAt(account.readAt, now)}</p>
+            )}
             {account.signedIn && account.limits.length === 0 && agent.can?.limits !== false && (
               <p className="yl-set__note">
                 {account.metered
