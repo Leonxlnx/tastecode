@@ -214,7 +214,9 @@ describe('undoing one hunk in Changes, and putting it back', () => {
         expect(read('three.txt'), `order ${order.join(',')}`).toBe(expected)
       }
     }
-  }, 120_000)
+    // Six orders of three undos and three put backs, each with a full read: on a loaded
+    // Windows machine that took more than 120 s.
+  }, 300_000)
 
   it('still refuses the older undo when its own lines changed after a later undo', async () => {
     writeFileSync(
