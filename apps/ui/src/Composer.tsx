@@ -336,6 +336,9 @@ export function Composer({
   const goneFolders = useGoneFolders()
   const goneFolder = chat ? chat.cwd : here.opened ? here.id : ''
   const gone = goneFolder !== '' && goneFolders.has(goneFolder)
+  // No agent can take a chat (none that can run lists a model): said rather than leaving Enter
+  // doing nothing, and a named agent's note then points at Settings, not at another model.
+  const noAgent = roster.known && roster.complete && usable(agents, true).length === 0
   const note = composerNote({
     agent: !!agent,
     runner: !!runner,
@@ -343,9 +346,7 @@ export function Composer({
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
     // The agent can't ask first: say so rather than only showing another chip.
     cantAsk: !!runner && askLost(permission, mode.id, plan),
-    // No agent can take a chat (none that can run lists a model): say so rather than leave
-    // Enter doing nothing.
-    noAgent: roster.known && roster.complete && usable(agents, true).length === 0,
+    noAgent,
     notInBuild: !runner && !!withheld,
     gone,
   })
@@ -860,7 +861,7 @@ export function Composer({
         </p>
       ) : note === 'cant-run' && runner ? (
         <p className="yl-chat__note">
-          {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner)}
+          {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner, noAgent)}
         </p>
       ) : note === 'example' ? (
         <p className="yl-chat__note">

@@ -13,8 +13,10 @@ import { browserShell, type BrowserKey } from '../features/browser/shell'
 import { notesToParts, type PageNote } from '../features/browser/notes'
 import {
   NotesBar,
+  PAGE_ANSWER_MS,
   pagePicture,
   PageNotes,
+  withinTime,
   type NotesState,
   type NoteView,
 } from '../features/browser/PageNotes'
@@ -717,7 +719,11 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     endNotes()
     setCritiquing(true)
     try {
-      const width = pageWidth(await el.executeJavaScript('innerWidth').catch(() => undefined))
+      // A page can make innerWidth a promise that never settles: past the time a healthy page
+      // takes, the width is not known (as when the read fails) and Critique goes on without it.
+      const width = pageWidth(
+        await withinTime(el.executeJavaScript('innerWidth'), PAGE_ANSWER_MS).catch(() => undefined),
+      )
       const picture = await pagePicture(el, { width: width ?? 1, height: 1 })
       handToBox(boxChat, critiqueParts(picture, el.getURL(), width))
       setSaid('Critique added to the chat box')

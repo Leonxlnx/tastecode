@@ -156,7 +156,7 @@ export function Schedules() {
             setAdding(!formOpen)
           }}
         >
-          <span className="yl-set__icon">
+          <span className="yl-set__icon yl-set__plus" data-open={formOpen || undefined}>
             <PlusIcon />
           </span>
           New schedule
@@ -446,9 +446,9 @@ function ScheduleForm({
       )}
       <div className="yl-set__form-row">
         {kind === 'once' && (
-          <Field label="Date" value={date} placeholder="2026-12-18" mono onChange={setDate} />
+          <Field label="Date" value={date} placeholder="2026-12-18" onChange={setDate} />
         )}
-        <Field label="Time" value={time} placeholder="09:00" mono onChange={setTime} />
+        <Field label="Time" value={time} placeholder="09:00" onChange={setTime} />
       </div>
       <div className="yl-set__form-row f-sched-wrap">
         <button

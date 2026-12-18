@@ -13,5 +13,8 @@
 .f-sched-wrap > .yl-seg {
   max-width: 100%;
   overflow-x: auto;
-  scrollbar-width: none;
+}
+
+.f-sched-wrap > .yl-seg::-webkit-scrollbar {
+  display: none;
 }
