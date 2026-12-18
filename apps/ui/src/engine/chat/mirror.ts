@@ -93,6 +93,9 @@ type Turn = {
   planned?: boolean
   /** The row of the last words it wrote: the plan, when none came on its own. */
   said?: string
+  /** The steps that ended failed with nothing heard after them: on a Stop, an agent ends
+      what still runs as failed just before the turn's end, so these were stopped. */
+  lastFailed?: string[]
 }
 
 type Ask = {
@@ -459,6 +462,8 @@ export class ChatMirror {
     // A plan that ended with no words isn't drawn as one (the turn's last words stand in).
     const plan = item.type === 'plan' && (live || text.trim()) ? ('native' as const) : undefined
     const turn = this.turn?.id === item.turnId ? this.turn : undefined
+    // The agent went on after a failed step: that step was not cut off by a Stop.
+    if (turn && item.status !== 'failed') delete turn.lastFailed
     if (turn?.plan && plan && !live) turn.planned = true
     else if (turn?.plan && item.role === 'assistant') turn.said = row
     this.put({ id: row, kind: 'text', text, ...(live ? { live } : {}), ...(plan ? { plan } : {}) })
@@ -472,6 +477,7 @@ export class ChatMirror {
     const live = item.status === 'started'
     if (live) this.open.set(row, item.id)
     else this.open.delete(row)
+    if (this.turn?.id === item.turnId && item.status !== 'failed') delete this.turn.lastFailed
     // How long it thought: what the agent says, else what this window watched (not a log's).
     const ms = live ? 0 : (item.durationMs ?? (was?.watched ? this.now() - seen : 0))
     this.put({ id: row, kind: 'thinking', ...(live ? { live } : {}), ...(ms > 0 ? { ms } : {}) })
@@ -489,6 +495,11 @@ export class ChatMirror {
     this.dirty.delete(item.id)
     if (kept.status === 'started') this.open.set(row, item.id)
     else this.open.delete(row)
+    const turn = this.turn?.id === item.turnId ? this.turn : undefined
+    if (turn) {
+      if (kept.status !== 'failed') delete turn.lastFailed
+      else if (!turn.lastFailed?.includes(row)) (turn.lastFailed ??= []).push(row)
+    }
     if (kept.type === 'file_change' && kept.status === 'completed' && !dev.counted) {
       dev.counted = true
       const made = toolRow(row, kept, this.cwd)
@@ -548,11 +559,21 @@ export class ChatMirror {
         // A helper whose call was still open doesn't run on either.
         const how = state === 'stopped' ? 'stopped' : 'failed'
         const helper = item.helper ? { helper: endedWithTurn(item.helper, how) } : {}
-        this.put({ ...item, state: 'failed', ...helper })
+        this.put({ ...item, state: state === 'stopped' ? 'done' : 'failed', ...helper })
       }
     }
     this.open.clear()
-    this.closeAsks(state === 'done')
+    // A step a Stop cut off did not fail: it ends with no note, and the turn's line says it
+    // was stopped. A row has no stopped state of its own (host-contracts ChatItem).
+    if (state === 'stopped') {
+      for (const row of turn.lastFailed ?? []) {
+        const item = this.rowAt(row)
+        if (item?.kind !== 'tool' || item.state !== 'failed') continue
+        const helper = item.helper ? { helper: endedWithTurn(item.helper, 'stopped') } : {}
+        this.put({ ...item, state: 'done', ...helper })
+      }
+    }
+    this.closeAsks(state === 'done', state === 'stopped')
     // A plan turn that ended well with no plan of its own: its last words are the plan, a
     // plain one where the agent has no plan mode and was only told to plan.
     if (turn.plan && !turn.planned && state === 'done' && turn.said) {
@@ -601,14 +622,14 @@ export class ChatMirror {
    * marks it denied too); one that was allowed, and whose step never showed as an item of its
    * own, went the way the turn did.
    */
-  private closeAsks(well: boolean): void {
+  private closeAsks(well: boolean, stopped = false): void {
     for (const ask of this.asks.values()) {
       const item = ask.row ? this.rowAt(ask.row) : undefined
       if (item?.kind !== 'tool') continue
       const { always: _always, ...rest } = item
       if (item.state === 'asking') this.put({ ...rest, state: 'denied' })
       else if (ask.own && item.state === 'running')
-        this.put({ ...rest, state: well ? 'done' : 'failed' })
+        this.put({ ...rest, state: well || stopped ? 'done' : 'failed' })
     }
     this.asks.clear()
     this.askRows.clear()
