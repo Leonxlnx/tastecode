@@ -147,10 +147,11 @@ describe('Settings search field', () => {
       type('picture background')
       press('Enter')
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(300)
+        await vi.advanceTimersByTimeAsync(900)
       })
       const marked = page.querySelector<HTMLElement>('[data-found]')
       expect(marked).not.toBeNull()
+      expect(marked?.classList.contains('yl-set')).toBe(false)
       expect(marked?.textContent).toContain('Picture background')
     } finally {
       vi.useRealTimers()

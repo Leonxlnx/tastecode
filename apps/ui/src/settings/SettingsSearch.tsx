@@ -9,7 +9,7 @@
  * shows. Every page must have an entry (SettingsSearch.test.tsx fails when one has none); a
  * setting whose name is not found on its page still opens the page.
  */
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { SettingsSection } from '../Settings'
 
 export type SearchEntry = { label: string; words?: string }
@@ -157,13 +157,25 @@ export function searchSettings(
   return hits.slice(0, 24)
 }
 
-const FOCUSABLE = 'button, input, select, textarea, a[href], [tabindex]'
+const FOCUSABLE = 'button, input, select, textarea, a[href]'
 
-/** Brings the setting a hit names into view on its page, once the page has drawn it. */
+/**
+ * Brings the setting a hit names into view on its page. The page may still be drawing (a page
+ * loads its own parts, and an element can be replaced), so the element is looked for until it
+ * is the same one for a moment; then it is scrolled to, focused and ringed.
+ */
+let stopLooking = () => {}
+
 function bringUp(label: string) {
+  stopLooking()
+  let over = false
+  stopLooking = () => (over = true)
   let tries = 0
+  let steady = 0
+  let last: HTMLElement | undefined
   const look = () => {
-    const content = document.querySelector('.yl-set__content')
+    if (over) return
+    const content = document.querySelector<HTMLElement>('.yl-set__content')
     const all = content
       ? [
           ...content.querySelectorAll<HTMLElement>(
@@ -174,16 +186,21 @@ function bringUp(label: string) {
     const same = (one: HTMLElement) =>
       one.textContent?.trim() === label || one.getAttribute('aria-label') === label
     const found = all.find(same) ?? all.find((one) => one.textContent?.trim().startsWith(label))
-    if (!found) {
-      if (++tries < 20) setTimeout(look, 50)
+    if (found && found === last) steady += 1
+    else steady = 0
+    last = found
+    if (found && steady >= 2) {
+      const own = found.closest<HTMLElement>(FOCUSABLE)
+      const mark = own && content?.contains(own) ? own : found
+      if (mark === found && !found.matches(FOCUSABLE)) found.tabIndex = -1
+      mark.scrollIntoView({ block: 'center' })
+      mark.focus({ preventScroll: true })
+      // The page's own ring shows for keys only; a press gets the same ring for a moment.
+      mark.dataset.found = ''
+      setTimeout(() => delete mark.dataset.found, 2200)
       return
     }
-    const mark = found.closest<HTMLElement>(FOCUSABLE) ?? found
-    mark.scrollIntoView({ block: 'center' })
-    mark.focus({ preventScroll: true })
-    // The page's own ring shows for keys only; a press gets the same ring for a moment.
-    mark.dataset.found = ''
-    setTimeout(() => delete mark.dataset.found, 2200)
+    if (++tries < 40) setTimeout(look, 60)
   }
   requestAnimationFrame(look)
 }
@@ -199,6 +216,7 @@ export function SettingsSearch({
   const [at, setAt] = useState(0)
   const [open, setOpen] = useState(false)
   const list = useId()
+  useEffect(() => () => stopLooking(), [])
   const box = useRef<HTMLDivElement>(null)
   const hits = searchSettings(query, sections)
   const showing = open && query.trim() !== ''
@@ -208,7 +226,7 @@ export function SettingsSearch({
     setAt(0)
     setOpen(false)
     onGo(hit.section)
-    bringUp(hit.label)
+    if (hit.label !== hit.where) bringUp(hit.label)
   }
 
   return (
