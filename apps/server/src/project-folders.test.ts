@@ -70,4 +70,57 @@ describe('project folder watch', () => {
     await Promise.all([watch.check(), watch.check(), watch.check()])
     expect(calls).toBe(1)
   })
+
+  it('never stats two folders at once, and goes on past one that never answers', async () => {
+    let inFlight = 0
+    let most = 0
+    const asked: string[] = []
+    const watch = createProjectFolderWatch({
+      folders: () => [
+        { path: 'share', folder: 'S' },
+        { path: 'a', folder: 'A' },
+        { path: 'b', folder: 'B' },
+      ],
+      onChange: () => {},
+      waitMs: 20,
+      exists: (folder) => {
+        asked.push(folder)
+        // An unreachable network share: its stat never returns.
+        if (folder === 'S') return new Promise<boolean>(() => {})
+        inFlight += 1
+        most = Math.max(most, inFlight)
+        return new Promise((resolve) =>
+          setTimeout(() => {
+            inFlight -= 1
+            resolve(folder !== 'B')
+          }, 5),
+        )
+      },
+    })
+    await watch.check()
+    expect(most).toBe(1)
+    expect([...watch.missing()]).toEqual(['b'])
+    // The next look skips the share while its stat still hangs, and keeps its last answer.
+    await watch.check()
+    expect(asked.filter((one) => one === 'S')).toHaveLength(1)
+    expect(asked.filter((one) => one === 'A')).toHaveLength(2)
+    expect(watch.folderMissing('S')).toBe(false)
+    expect(watch.folderMissing('B')).toBe(true)
+  })
+
+  it('leaves at most two stats hanging, whatever the number of unreachable folders', async () => {
+    const asked: string[] = []
+    const watch = createProjectFolderWatch({
+      folders: () => ['1', '2', '3', '4', '5'].map((name) => ({ path: name, folder: name })),
+      onChange: () => {},
+      waitMs: 10,
+      exists: (folder) => {
+        asked.push(folder)
+        return new Promise<boolean>(() => {})
+      },
+    })
+    await watch.check()
+    await watch.check()
+    expect(asked).toEqual(['1', '2'])
+  })
 })

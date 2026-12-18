@@ -37,6 +37,12 @@ export const HUNK_WORDS = {
   putBackDone: (file: string) => `Put back in ${file}`,
 }
 
+/**
+ * How long after an action's answer the folder's list changing is taken for that action's own
+ * write (Changes reads the list again at once after an action; it polls every 4 s otherwise).
+ */
+const OWN_WRITE_MS = 3000
+
 /** One line over the list: an undo with its Put back, or why an action did nothing. */
 export type HunkNote = {
   id: number
@@ -94,6 +100,8 @@ export function useHunkReview(
   const [notes, setNotes] = useState<HunkNote[]>([])
   const noteId = useRef(0)
   const latest = useRef(0)
+  /** When an action that wrote files was answered (its answer carries the list), or 0. */
+  const ownWrite = useRef(0)
   const changedRef = useRef(onChanged)
   changedRef.current = onChanged
 
@@ -106,9 +114,14 @@ export function useHunkReview(
     setNotes([])
   }, [chat])
 
-  // Read with the folder's changes, while a file is open to draw them in.
+  // Read with the folder's changes, while a file is open to draw them in. An action's answer
+  // already is the read after its own write: the change of the folder's list that write
+  // causes (onChanged) is not read a second time.
   useEffect(() => {
     if (!on || !open || chat === null) return
+    const answered = ownWrite.current
+    ownWrite.current = 0
+    if (answered > 0 && performance.now() - answered < OWN_WRITE_MS) return
     const asked = ++latest.current
     void request((id) => ({ type: 'chat.diff', id, chat }), 'chat.review').then((answer) => {
       if (asked === latest.current) take(answer.files)
@@ -127,6 +140,7 @@ export function useHunkReview(
     key: string,
     make: (id: string) => ClientMessage,
     done: (answer: { undo?: string }) => void,
+    writes: boolean,
   ) => {
     if (busy || chat === null) return
     setBusy(key)
@@ -136,6 +150,7 @@ export function useHunkReview(
       take(answer.files)
       if (answer.ok) done(answer)
       else note(answer.error ?? 'Nothing was changed.', { tone: 'warn' })
+      ownWrite.current = answer.ok && writes && answer.files ? performance.now() : 0
       changedRef.current()
     } finally {
       setBusy(null)
@@ -167,6 +182,7 @@ export function useHunkReview(
               : HUNK_WORDS.undidFile(name)
             note(text, undo ? { undo } : {})
           },
+          decision === 'reject',
         )
       },
     }
@@ -179,6 +195,7 @@ export function useHunkReview(
       `undo:${undo}`,
       (id) => ({ type: 'chat.undoReview', id, chat, undo }),
       () => setNotes((all) => all.filter((one) => one.id !== target.id)),
+      true,
     )
   }
 

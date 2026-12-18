@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { captureCli, spawnCli } from '@harness/proc/cli'
 import { realpathSync } from 'node:fs'
-import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
@@ -50,7 +50,7 @@ export async function reviewDiffHunk(
   store: Store,
   onReject?: (rejected: RejectedFiles) => void,
 ): Promise<SessionDiff> {
-  const diff = await currentDiff(repoPath, threadId, version, store)
+  const diff = await currentDiff(repoPath, threadId, version, store, filePath)
   const file = diff.files.find((entry) => entry.value.path === filePath)
   const hunk = file?.hunks.find((entry) => entry.value.id === hunkId)
   if (!file || !hunk) throw new Error('diff hunk not found')
@@ -71,7 +71,7 @@ export async function reviewDiffFile(
   store: Store,
   onReject?: (rejected: RejectedFiles) => void,
 ): Promise<SessionDiff> {
-  const diff = await currentDiff(repoPath, threadId, version, store)
+  const diff = await currentDiff(repoPath, threadId, version, store, filePath)
   const file = diff.files.find((entry) => entry.value.path === filePath)
   if (!file) throw new Error('diff file not found')
 
@@ -116,9 +116,14 @@ async function reject(
   const root = canonicalCheckoutRoot(repoPath)
   const paths = [file.value.path, ...(file.value.previousPath ? [file.value.previousPath] : [])]
   const absolute = paths.map((one) => path.join(root, ...one.split('/')))
-  const before = onReject ? await Promise.all(absolute.map(readBytes)) : []
+  // A symbolic link is not kept to be put back: its bytes would be read and written through
+  // the link, in a file that may lie outside the checkout. Such an undo can't be put back.
+  const linked = async () =>
+    (await Promise.all(absolute.map((one) => throughLink(root, one)))).some(Boolean)
+  const keep = onReject !== undefined && !(await linked())
+  const before = keep ? await Promise.all(absolute.map(readBytes)) : []
   await applyUnifiedDiff(repoPath, patch, { reverse: true, keepEndings: true })
-  if (!onReject) return
+  if (!onReject || !keep || (await linked())) return
   const after = await Promise.all(absolute.map(readBytes))
   const files = absolute.map((one, i) => ({ path: one, before: before[i]!, after: after[i]! }))
   const size = files.reduce(
@@ -127,6 +132,42 @@ async function reject(
   )
   if (size <= UNDO_BYTES)
     onReject({ target, previous: store.diffDecision(threadId, target), files })
+}
+
+/** True when `file`, or a folder between `root` and it, is a symbolic link (or it is outside `root`). */
+async function throughLink(root: string, file: string): Promise<boolean> {
+  const relative = path.relative(root, file)
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return true
+  let at = root
+  for (const part of relative.split(path.sep)) {
+    at = path.join(at, part)
+    try {
+      if ((await lstat(at)).isSymbolicLink()) return true
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      // Nothing more of the path exists: nothing further can be a link.
+      if (code === 'ENOENT' || code === 'ENOTDIR') return false
+      throw error
+    }
+  }
+  return false
+}
+
+/** The nearest folder of `file` that exists resolves inside the checkout's own real folder. */
+async function staysInside(root: string, file: string): Promise<boolean> {
+  let folder = path.dirname(file)
+  for (;;) {
+    try {
+      const real = await realpath(folder)
+      const relative = path.relative(await realpath(root), real)
+      return !relative.startsWith('..') && !path.isAbsolute(relative)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      const up = path.dirname(folder)
+      if (up === folder) return false
+      folder = up
+    }
+  }
 }
 
 async function readBytes(file: string): Promise<Buffer | null> {
@@ -151,9 +192,16 @@ export async function restoreRejectedFiles(
   rejected: RejectedFiles,
   store: Store,
 ): Promise<SessionDiff> {
+  // Nothing is read or written through a symbolic link: a path (or a folder on its way) that
+  // became one since the undo, or one that would land outside the checkout, is not put back.
+  const root = canonicalCheckoutRoot(repoPath)
+  for (const one of rejected.files)
+    if (await throughLink(root, one.path)) throw new StaleRejectError()
   const now = await Promise.all(rejected.files.map((one) => readBytes(one.path)))
   const restored = rejected.files.map((one, i) => putBackBytes(one, now[i]!))
   if (restored.some((bytes) => bytes === undefined)) throw new StaleRejectError()
+  for (const one of rejected.files)
+    if (!(await staysInside(root, one.path))) throw new StaleRejectError()
   for (const [i, one] of rejected.files.entries()) {
     const bytes = restored[i]!
     if (bytes === null) await rm(one.path, { force: true })
@@ -228,8 +276,11 @@ async function currentDiff(
   threadId: string,
   version: string,
   store: Store,
+  onlyPath: string,
 ): Promise<ParsedDiff> {
-  const diff = await parseDiff(repoPath, threadId, store)
+  // The folder's changes as `version` saw them, for one action on `onlyPath`: only that file's
+  // patch is read (a reject needs no other); the whole list is read once, after the write.
+  const diff = await parseDiff(repoPath, threadId, store, onlyPath)
   if (diff.value.version !== version) throw new StaleDiffSnapshotError()
   return diff
 }
@@ -238,18 +289,27 @@ async function parseDiff(
   repoPath: string,
   threadId: string,
   store?: DecisionReader,
+  onlyPath?: string,
 ): Promise<ParsedDiff> {
   const root = canonicalCheckoutRoot(repoPath)
   // Git's top-level literal pathspecs use '/' even on Windows.
   const scope = path.relative(root, realpathSync(repoPath)).split(path.sep).join('/') || '.'
   // Before the first commit, changes are shown against the empty tree.
-  const snapshotFrom = await snapshotBase(root)
+  // Both only read HEAD; one after the other they cost a read a few git runs more.
+  const [snapshotFrom, snapshot] = await Promise.all([snapshotBase(root), takeSnapshot(repoPath)])
   const base = snapshotFrom.head ?? snapshotFrom.tree
-  const snapshot = await takeSnapshot(repoPath)
   repoPath = root
   const tree = (await git(repoPath, ['rev-parse', `${snapshot.commit}^{tree}`])).trim()
   const version = digest(`${base}\0${tree}`)
-  const parsed = await parseReviewFiles(repoPath, threadId, store, base, snapshot.commit, scope)
+  const parsed = await parseReviewFiles(
+    repoPath,
+    threadId,
+    store,
+    base,
+    snapshot.commit,
+    scope,
+    onlyPath,
+  )
   return {
     value: { threadId, version, files: parsed.map((file) => file.value) },
     files: parsed,
@@ -264,8 +324,10 @@ export async function parseReviewFiles(
   base: string,
   commit: string,
   scope = '.',
+  onlyPath?: string,
 ): Promise<ParsedFile[]> {
-  const files = await changedFiles(repoPath, base, commit, scope)
+  const all = await changedFiles(repoPath, base, commit, scope)
+  const files = onlyPath === undefined ? all : all.filter((file) => file.path === onlyPath)
   // Only a Review with decisions can reject a file and needs the payload that restores it.
   // The read-only workspace Review shows a binary change as a label, so Git summarizes it.
   const binary = store !== undefined

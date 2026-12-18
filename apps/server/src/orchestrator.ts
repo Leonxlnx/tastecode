@@ -565,6 +565,16 @@ const BACKGROUND_PROVIDERS = [
 const EMPTY_QUEUE_CACHE_LIMIT = 128
 
 /**
+ * At most this much of a chat's undone files (their bytes before and after) is kept for Put
+ * back until its next turn; past it the oldest undo goes first. Each undo is also capped
+ * (diff-review.ts), so a chat's newest undo is always kept.
+ */
+export const REVIEW_UNDO_LIMITS = { bytesPerChat: 64 * 1024 * 1024 }
+
+const undoBytes = (rejected: RejectedFiles) =>
+  rejected.files.reduce((sum, one) => sum + (one.before?.length ?? 0) + (one.after?.length ?? 0), 0)
+
+/**
  * Owns every live agent session.
  *
  * Sessions are independent: each has its own adapter and child process, and a
@@ -5042,6 +5052,15 @@ export class Orchestrator {
     let undos = this.#reviewUndos.get(threadId)
     if (!undos) this.#reviewUndos.set(threadId, (undos = new Map()))
     undos.set(token, rejected)
+    // Each undo holds its files' bytes in memory until the chat's next turn: past the chat's
+    // limit the oldest go first, and their rows say what an expired undo says.
+    let total = 0
+    for (const one of undos.values()) total += undoBytes(one)
+    for (const [oldest, one] of undos) {
+      if (total <= REVIEW_UNDO_LIMITS.bytesPerChat || undos.size <= 1) break
+      undos.delete(oldest)
+      total -= undoBytes(one)
+    }
     return token
   }
 
@@ -5141,6 +5160,7 @@ export class Orchestrator {
 
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
+    this.#reviewUndos.delete(threadId)
     this.#lostBackgroundTasks.delete(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#wrappedPrompts.delete(threadId)
@@ -5153,6 +5173,7 @@ export class Orchestrator {
     for (const [childId, parentId] of this.#subagentParents) {
       if (parentId === threadId || childId === threadId) {
         this.#forgetDeletedTurnPaths(childId)
+        this.#reviewUndos.delete(childId)
         this.#subagentParents.delete(childId)
         this.#lostBackgroundTasks.delete(childId)
       }
@@ -6595,6 +6616,7 @@ export class Orchestrator {
     // Recorded before waiting for the Side chat to stop, so a replacement Side
     // chat that starts meanwhile sees the closed parent and refuses to attach.
     this.#store.closeThread(threadId)
+    this.#reviewUndos.delete(threadId)
     this.#revokeAgentTools(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)
     this.#onLifecycleScheduleChanged()

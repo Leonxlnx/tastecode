@@ -1,5 +1,15 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
@@ -214,7 +224,9 @@ describe('undoing one hunk in Changes, and putting it back', () => {
         expect(read('three.txt'), `order ${order.join(',')}`).toBe(expected)
       }
     }
-  }, 120_000)
+    // Six orders of three undos and three put backs, each with a full read: on a loaded
+    // Windows machine that took more than 120 s.
+  }, 300_000)
 
   it('still refuses the older undo when its own lines changed after a later undo', async () => {
     writeFileSync(
@@ -412,4 +424,74 @@ describe('undoing one hunk in Changes, and putting it back', () => {
         `put back ${restoreMs.toFixed(0)} ms (read again included)`,
     )
   }, 60_000)
+})
+
+/** Whether this machine lets a test make symbolic links (Windows needs Developer Mode or the privilege). */
+const canLink = (() => {
+  const probe = path.join(tmpdir(), `harness-link-probe-${process.pid}`)
+  try {
+    rmSync(probe, { force: true })
+    symlinkSync('nowhere', probe)
+    rmSync(probe, { force: true })
+    return true
+  } catch {
+    return false
+  }
+})()
+
+describe('undo and put back never go through a symbolic link', () => {
+  let outside: string
+  beforeEach(() => {
+    outside = `${repo}-shared`
+    mkdirSync(outside, { recursive: true })
+    git('config', 'core.symlinks', 'true')
+  })
+  afterEach(() => removeTestFolder(outside))
+
+  // Skipped where links can't be made (Windows without the privilege); runs on macOS and Linux CI.
+  it.skipIf(!canLink)(
+    'gives no put back for a re-pointed link, and never writes the file it pointed to',
+    async () => {
+      writeFileSync(path.join(outside, 'a.json'), 'shared\n')
+      writeFileSync(path.join(repo, 'b.json'), 'agent\n')
+      symlinkSync(path.join(outside, 'a.json'), path.join(repo, 'cfg'))
+      git('add', '-A')
+      git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'link')
+      // The agent points the link elsewhere.
+      rmSync(path.join(repo, 'cfg'))
+      symlinkSync('b.json', path.join(repo, 'cfg'))
+
+      const rejected = await undoFile('cfg')
+      // Were it kept, putting it back would write b.json's bytes through the link into a.json.
+      if (rejected) await restoreRejectedFiles(repo, 'chat', rejected, store).catch(() => undefined)
+
+      expect(rejected).toBeUndefined()
+      expect(readlinkSync(path.join(repo, 'cfg'))).toBe(path.join(outside, 'a.json'))
+      expect(readFileSync(path.join(outside, 'a.json'), 'utf8')).toBe('shared\n')
+    },
+    30_000,
+  )
+
+  it.skipIf(!canLink)(
+    'refuses to put back into a folder that became a link since, and writes nothing',
+    async () => {
+      mkdirSync(path.join(repo, 'sub'))
+      writeFileSync(path.join(repo, 'sub', 'x.txt'), numbered(10))
+      git('add', '-A')
+      git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'sub')
+      writeFileSync(path.join(repo, 'sub', 'x.txt'), numbered(10, { 5: 'agent' }))
+      const rejected = await undoHunk('sub/x.txt', 0)
+      expect(rejected).toBeDefined()
+      // Since the undo, the folder became a link to one outside with the same lines.
+      writeFileSync(path.join(outside, 'x.txt'), numbered(10))
+      rmSync(path.join(repo, 'sub'), { recursive: true })
+      symlinkSync(outside, path.join(repo, 'sub'), 'junction')
+
+      await expect(restoreRejectedFiles(repo, 'chat', rejected, store)).rejects.toBeInstanceOf(
+        StaleRejectError,
+      )
+      expect(readFileSync(path.join(outside, 'x.txt'), 'utf8')).toBe(numbered(10))
+    },
+    30_000,
+  )
 })

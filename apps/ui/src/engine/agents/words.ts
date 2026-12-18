@@ -49,18 +49,22 @@ export const blankLabel = (id: string, position: number) =>
  *
  * `why`: `model` when the agent can run but doesn't list this model now; else the agent,
  * for what keeps it from running.
+ *
+ * `alone`: no agent can take a chat at all (a first start with nothing signed in). Then there
+ * is no other model to pick, so the note points at Settings › Agents instead.
  */
 export function cantRun(
   model: string,
   agent: string,
   why: 'model' | Pick<Agent, 'installed' | 'problem' | 'accounts'>,
+  alone = false,
 ): string {
   if (why === 'model') return `${agent} doesn’t list ${model} now. Pick another model to send.`
   if (why.installed === false)
-    return `${model} runs on ${agent}, which isn’t installed. Pick another model to send.`
+    return `${model} runs on ${agent}, which isn’t installed. ${alone ? 'Install it in Settings › Agents to send.' : 'Pick another model to send.'}`
   if (!why.problem && why.accounts.every((account) => account.signedIn === false))
-    return `${model} runs on ${agent}, which you’re not signed in to. Pick another model to send.`
-  return `${model} runs on ${agent}, which can’t run here yet. Pick another model to send.`
+    return `${model} runs on ${agent}, which you’re not signed in to. ${alone ? 'Sign in to it in Settings › Agents to send.' : 'Pick another model to send.'}`
+  return `${model} runs on ${agent}, which can’t run here yet. ${alone ? 'See Settings › Agents.' : 'Pick another model to send.'}`
 }
 
 /** Why the chat box shows another access level than the Ask first you chose: the model's
