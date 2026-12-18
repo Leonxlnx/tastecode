@@ -147,6 +147,13 @@
       "source": "https://github.com/electron-userland/electron-builder"
     },
     {
+      "name": "katex",
+      "use": "Formulas in replies",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/KaTeX/KaTeX"
+    },
+    {
       "name": "node-pty",
       "use": "Pseudoterminal integration",
       "license": "MIT",
