@@ -101,6 +101,10 @@ vi.mock('./store.js', () => ({
     providerExecutablePaths() {
       return {}
     }
+    schedulesSnapshot() {
+      return undefined
+    }
+    setSchedulesSnapshot() {}
     projects() {
       state.handled.push('projects.list')
       return state.projects
