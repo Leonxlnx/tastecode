@@ -66,7 +66,7 @@ import { imageFileName, materializeAttachment, readAttachmentImage } from './upl
 import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
-import { commitCheckout, pushCheckout } from './workspace-git.js'
+import { commitCheckout, createCheckoutBranch, pushCheckout } from './workspace-git.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
 import { localTimeZone, ScheduleBook } from './schedules.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
@@ -1686,6 +1686,19 @@ export function startServer(
         )
       }
 
+      case 'workspace.createBranch': {
+        const p = parseParams(method, params)
+        const checkout = workspaceForRequest(store, p)
+        try {
+          return await orchestrator.whileCheckoutIdle(checkout, () =>
+            createCheckoutBranch(checkout, p.branch),
+          )
+        } finally {
+          // The checkout's branch, and so its pull request, changed.
+          checkoutChanged(checkout)
+        }
+      }
+
       case 'workspace.push': {
         const p = parseParams(method, params)
         const checkout = workspaceForRequest(store, p)
@@ -2046,16 +2059,17 @@ export function startServer(
 
       case 'thread.reviewHunk': {
         const p = parseParams(method, params)
-        return {
-          diff: await orchestrator.reviewHunk(p.threadId, p.version, p.path, p.hunkId, p.decision),
-        }
+        return orchestrator.reviewHunk(p.threadId, p.version, p.path, p.hunkId, p.decision)
       }
 
       case 'thread.reviewFile': {
         const p = parseParams(method, params)
-        return {
-          diff: await orchestrator.reviewFile(p.threadId, p.version, p.path, p.decision),
-        }
+        return orchestrator.reviewFile(p.threadId, p.version, p.path, p.decision)
+      }
+
+      case 'thread.undoReview': {
+        const p = parseParams(method, params)
+        return { diff: await orchestrator.undoReview(p.threadId, p.undo) }
       }
 
       case 'usage.summary': {
