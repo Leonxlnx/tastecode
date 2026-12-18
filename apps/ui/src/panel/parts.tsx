@@ -3,7 +3,7 @@ import { FolderOpenIcon } from '../pages/NavIcons'
 import { Tip } from '../Tip'
 import { useCurrentChat, useSummary } from '../chat/store'
 import { chatFolder } from '../chat/folder'
-import { usePlaces } from '../features/sidebar/store'
+import { useGoneFolders } from '../features/sidebar/gone'
 import { shortPath } from '../paths'
 import { folderName, NO_FOLDER } from '../places'
 import { openFolder, projectOf, useWorkspace } from '../workspace'
@@ -101,9 +101,8 @@ export function useFolder(): {
   const workspace = useWorkspace()
   const current = useCurrentChat()
   const summary = useSummary(current)
-  const places = usePlaces()
-  const goneAt = (path: string | null) =>
-    path !== null && !!places?.some((one) => one.gone === true && one.path === path)
+  const goneFolders = useGoneFolders()
+  const goneAt = (path: string | null) => path !== null && goneFolders.has(path)
   if (summary) {
     // A chat in its own checkout works there: its files, changes and terminals are in it.
     const path = chatFolder(summary)

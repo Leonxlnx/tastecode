@@ -82,7 +82,7 @@ import {
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
 import { askLost, composerNote, goneFolderNote } from './chat/composerNote'
-import { usePlaces } from './features/sidebar/store'
+import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { useKeptDraft } from './features/drafts/kept'
@@ -333,9 +333,9 @@ export function Composer({
   const withheld = roster.complete ? notInBuild(inUse.provider.id, roster.offered) : undefined
   // Why this can't be sent as it is, or git's reason a branch pick failed (chat/composerNote).
   // The project's folder is gone as the server last looked: said now, not after a send.
-  const places = usePlaces()
+  const goneFolders = useGoneFolders()
   const goneFolder = chat ? chat.cwd : here.opened ? here.id : ''
-  const gone = goneFolder !== '' && !!places?.some((one) => one.gone && one.path === goneFolder)
+  const gone = goneFolder !== '' && goneFolders.has(goneFolder)
   const note = composerNote({
     agent: !!agent,
     runner: !!runner,
