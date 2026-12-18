@@ -179,6 +179,7 @@ const isSession = objectValidator<Project['sessions'][number]>({
   lifecycle: optional(isLifecycle),
   closedAt: optional(isFiniteNumber),
   worktreeBranch: optional(isString),
+  worktreePath: optional(isNonEmptyString),
   model: optional(isNonEmptyString),
   lastActiveAt: optional(isFiniteNumber),
 })
@@ -188,6 +189,7 @@ const isProject = objectValidator<Project>({
   pinned: isBoolean,
   createdAt: isFiniteNumber,
   chat: optional(isBoolean),
+  missing: optional(isBoolean),
   sessions: arrayOf(isSession),
 })
 const isProjectsList = objectValidator<ResultOf<'projects.list'>>({
