@@ -65,7 +65,7 @@ import { imageFileName, materializeAttachment, readAttachmentImage } from './upl
 import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
-import { commitCheckout, pushCheckout } from './workspace-git.js'
+import { commitCheckout, createCheckoutBranch, pushCheckout } from './workspace-git.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
@@ -1609,6 +1609,19 @@ export function startServer(
         return orchestrator.whileCheckoutIdle(checkout, () =>
           commitCheckout(checkout, { message: p.message, includeUntracked: p.includeUntracked }),
         )
+      }
+
+      case 'workspace.createBranch': {
+        const p = parseParams(method, params)
+        const checkout = workspaceForRequest(store, p)
+        try {
+          return await orchestrator.whileCheckoutIdle(checkout, () =>
+            createCheckoutBranch(checkout, p.branch),
+          )
+        } finally {
+          // The checkout's branch, and so its pull request, changed.
+          checkoutChanged(checkout)
+        }
       }
 
       case 'workspace.push': {
