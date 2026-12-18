@@ -2261,6 +2261,52 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__dlt .yl-vis__delta[data-bad] {
   color: var(--yl-warn-2);
+.yl-vis__body {
+  min-width: 0;
+}
+
+.yl-vis :is(.yl-vis__note, .yl-vis__key, .yl-vis__toggle) {
+  min-width: 0;
+}
+
+.yl-vis .yl-vis__note {
+  flex-shrink: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-vis__donut > .yl-vis__legend {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.yl-vis__ring {
+  max-width: 140px;
+}
+
+.yl-vis__ring .yl-vis__label,
+.yl-vis__gauge .yl-vis__label {
+  max-width: 100%;
+}
+
+.yl-vis__cmd code {
+  flex: 1 1 auto;
+}
+
+.yl-vis__tabrow {
+  overflow-x: auto;
+}
+
+.yl-vis__tabrow::-webkit-scrollbar {
+  display: none;
+}
+
+.yl-vis__tab {
+  flex: none;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @keyframes yl-vis-rise {
