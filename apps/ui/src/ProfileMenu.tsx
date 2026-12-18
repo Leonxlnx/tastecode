@@ -177,7 +177,9 @@ export function ProfileMenu({
       if (opens) toggle(active)
       else if (active === 'settings' || active === 'connect' || active === 'shortcuts') {
         onClose(false)
-        onSettings(active === 'shortcuts' ? 'shortcuts' : undefined)
+        onSettings(
+          active === 'shortcuts' ? 'shortcuts' : active === 'connect' ? 'agents' : undefined,
+        )
       } else if (active === 'me' || active === 'profile') {
         onClose(false)
         onProfile()
@@ -307,7 +309,8 @@ export function ProfileMenu({
             onPointerEnter={() => setActive('connect')}
             onClick={() => {
               onClose(false)
-              onSettings()
+              // TasteCode's: where the agents are connected, not the section last shown.
+              onSettings('agents')
             }}
           >
             <span className="yl-dd__icon">

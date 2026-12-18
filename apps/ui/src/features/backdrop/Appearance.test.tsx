@@ -45,6 +45,8 @@ vi.mock('../../Settings', () => ({
 vi.mock('../../pages/SwapText', () => ({ SwapText: ({ text }: { text: string }) => <>{text}</> }))
 // No field here: the canvas and its worker are DitherField's (DitherField.test.tsx).
 vi.mock('./Backdrop', () => ({ Backdrop: () => null }))
+// No picture drawn here either: its copy is picture.ts's (picture.test.ts).
+vi.mock('./PictureBackdrop', () => ({ PictureBackdrop: () => null }))
 // Each case imports a fresh copy of the section after vi.resetModules(), so it starts from its own
 // stored config. Cold, the first of those imports also pays the transform of the section and its
 // imports (2.3 s of the first case alone on a busy machine, 4-40 ms in the cases after it), and the
@@ -187,5 +189,59 @@ describe('Settings › Appearance', () => {
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
     expect(config.backdrop().source).toBe('pattern')
     expect(checkedPreset()).toBe('Quiet')
+  })
+})
+
+describe('Settings › Appearance › Picture', () => {
+  const choose = (file: File) =>
+    act(async () => {
+      const input = q<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(input, 'files', { value: [file], configurable: true })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+  it('is off by default, and turning it on turns the animation off', async () => {
+    const config = await open()
+    expect(named('switch', 'Picture background')?.getAttribute('aria-checked')).toBe('false')
+    expect(q('[aria-label="More blur"]')).toBeNull()
+    await press(named('switch', 'Picture background'))
+    expect(config.backdrop().source).toBe('picture')
+    expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('false')
+    expect(q('.yl-bg__presets')).toBeNull()
+    expect(page.textContent).toContain('No picture yet')
+    expect(q('[aria-label="More blur"]')).not.toBeNull()
+    // And the animation back turns the picture off.
+    await press(named('switch', 'Animated background'))
+    expect(config.backdrop().source).toBe('pattern')
+    expect(named('switch', 'Picture background')?.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('offers only PNG, JPEG and WebP, and says why another file is refused', async () => {
+    await open()
+    await press(named('switch', 'Picture background'))
+    expect(q<HTMLInputElement>('input[type="file"]')?.accept).toBe(
+      'image/png,image/jpeg,image/webp',
+    )
+    await choose(new File(['<svg/>'], 'sky.svg', { type: 'image/svg+xml' }))
+    expect(q('[role="alert"]')?.textContent).toBe('Choose a PNG, JPEG or WebP picture.')
+    await choose(new File(['nope'], 'sky.png', { type: 'image/png' }))
+    expect(q('[role="alert"]')?.textContent).toBe('That picture could not be opened.')
+  })
+
+  it('shows a kept picture with Change and Remove; Remove forgets it and turns it off', async () => {
+    const picture = await import('./picture')
+    picture.savePicture('data:image/png;base64,iVBORw0KGgo=')
+    picture.setPictureLook({ amount: 40 })
+    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'picture' }))
+    const config = await open()
+    expect(page.textContent).toContain('Your picture')
+    const button = (name: string) =>
+      [...page.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === name)
+    expect(button('Change…')).toBeDefined()
+    await press(q('[aria-label="More amount"]'))
+    expect(picture.pictureLook().amount).toBe(45)
+    await press(button('Remove')!)
+    expect(picture.keptPicture()).toEqual({ known: true })
+    expect(config.backdrop().source).toBe('off')
   })
 })
