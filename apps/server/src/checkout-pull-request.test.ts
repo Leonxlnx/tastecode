@@ -127,6 +127,78 @@ describe('reading a checkout with git', () => {
   // Every step spawns git, which takes a while on a busy Windows machine.
 }, 120_000)
 
+describe('the default branch of a repository that was never cloned', () => {
+  const noGh: GhRunner = async () => {
+    throw new Error('gh must not run')
+  }
+
+  /** `git init` + `git remote add` + `git push -u`: git writes no origin/HEAD then. */
+  async function pushedWithoutClone(): Promise<string> {
+    const remote = await folder()
+    git(remote, 'init', '-q', '--bare', '-b', 'dev')
+    const root = await repository()
+    git(root, 'switch', '-q', '-c', 'dev')
+    commit(root, 'first')
+    git(root, 'remote', 'add', 'origin', remote)
+    git(root, 'push', '-q', '-u', 'origin', 'dev')
+    return root
+  }
+
+  it('asks the remote once when origin/HEAD is missing', async () => {
+    const root = await pushedWithoutClone()
+    expect(await readCheckoutGit(root, runGit)).not.toHaveProperty('defaultBranch')
+    const calls: string[][] = []
+    const counted: GitRunner = (cwd, args) => {
+      calls.push(args)
+      return runGit(cwd, args)
+    }
+    const lookups = new CheckoutPullRequests({
+      run: noGh,
+      account: async () => signedIn,
+      git: counted,
+      now: () => 1_000,
+    })
+    expect(await lookups.forCheckout(root)).toMatchObject({ branch: 'dev', defaultBranch: 'dev' })
+    expect(await lookups.forCheckout(root)).toMatchObject({ defaultBranch: 'dev' })
+    expect(calls.filter((args) => args.includes('ls-remote'))).toHaveLength(1)
+  })
+
+  it('asks GitHub when the remote does not say', async () => {
+    const run = vi.fn<GhRunner>(async (args) =>
+      args[0] === 'repo' ? JSON.stringify({ defaultBranchRef: { name: 'stable' } }) : '[]',
+    )
+    const lookups = new CheckoutPullRequests({
+      run,
+      account: async () => signedIn,
+      git: fakeGit('stable', { defaultBranch: null }),
+      now: () => 1_000,
+    })
+    expect(await lookups.forCheckout('/p')).toMatchObject({ defaultBranch: 'stable' })
+    expect(run.mock.calls.map(([args]) => args.slice(0, 2))).toEqual([['repo', 'view']])
+    // A pull request from the default branch into itself is refused before gh is asked.
+    await expect(lookups.create('/p', { title: 't', body: '', draft: false })).rejects.toThrow(
+      'A pull request needs a branch other than stable.',
+    )
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks nobody when git knows it from the clone', async () => {
+    const calls: string[][] = []
+    const known = fakeGit()
+    const lookups = new CheckoutPullRequests({
+      run: async () => '[]',
+      account: async () => signedIn,
+      git: (cwd, args) => {
+        calls.push(args)
+        return known(cwd, args)
+      },
+      now: () => 1_000,
+    })
+    expect(await lookups.forCheckout('/p')).toMatchObject({ defaultBranch: 'main' })
+    expect(calls.some((args) => args.includes('ls-remote'))).toBe(false)
+  })
+}, 120_000)
+
 describe('folding status checks', () => {
   it('reads like the status icon on GitHub', () => {
     const run = (conclusion: string | null, status = 'COMPLETED') => ({

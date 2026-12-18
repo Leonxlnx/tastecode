@@ -63,6 +63,10 @@ export function createImportsService(deps: {
   let failed: string | undefined
   /** The failure is a scan's, so the next scan that works clears it. */
   let readFailed = false
+  /** The failure is a start's that was refused: the end of the import under way clears it. */
+  let startFailed = false
+  /** A start is on its way: another (a double click, a second caller) is not sent meanwhile. */
+  let starting = false
   let watching = false
   let queued = false
   let asking = false
@@ -114,6 +118,7 @@ export function createImportsService(deps: {
         asking = false
         failed = wordsOf(error)
         readFailed = true
+        startFailed = false
         say()
         if (again) settle()
       },
@@ -139,6 +144,11 @@ export function createImportsService(deps: {
   connection.on('chatImport.progress', (next) => {
     const was = job?.state
     job = jobOf(next)
+    // "An import is already running." no longer holds once it has ended.
+    if (startFailed && was === 'running' && next.state !== 'running') {
+      failed = undefined
+      startFailed = false
+    }
     say()
     if (next.state === 'finished' && was !== 'finished') read()
   })
@@ -157,18 +167,26 @@ export function createImportsService(deps: {
           return
         case 'imports.scan':
           failed = undefined
+          startFailed = false
           read()
           return
         case 'imports.start':
+          // The button is only disabled once the server's answer says the import runs.
+          if (starting || job?.state === 'running') return
+          starting = true
           failed = undefined
+          startFailed = false
           connection.request('chatImport.start', { chats: message.chats }).then(
             (started) => {
+              starting = false
               job = jobOf(started)
               say()
             },
             (error: unknown) => {
+              starting = false
               failed = wordsOf(error)
               readFailed = false
+              startFailed = true
               say()
               read()
             },

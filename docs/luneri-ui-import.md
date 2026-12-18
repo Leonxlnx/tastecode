@@ -248,6 +248,16 @@ Each entry names the step of the base work that made the edit:
   moves inside `.yl-prs__askcard`, under the text, as the other error cards have theirs; the tray
   under the card (`.yl-prs__asktray`) is gone.
 
+### `apps/ui/src`: polish of the new Settings surfaces (2026-12-18)
+
+- `styles/desktop.css`: Settings search's results (`.yl-set__found`, ours, in his file) wear
+  the menus' sheet: `--yl-menu-edge` border with `background-clip: padding-box`,
+  `--yl-menu-shadow` and the `yl-dd-in` entrance (they had a card's hairline and no float).
+- Ours, for the record: Schedules' New schedule gets his turning plus (`.yl-set__plus`), its
+  Time and Date fields lose `mono`, and its access strip hides its bar by
+  `::-webkit-scrollbar`; a next run's time uses a numeric hour; Appearance's picture preview
+  and its miniature box draw their edges as borders (`styles/features/backdrop.css`).
+
 ### `apps/ui/src`: example data, product name, desktop menu (7)
 
 - `ChatList.tsx` (panels): `EXAMPLES = host.demo` (was `!host.available`); the desktop menu's
@@ -552,6 +562,8 @@ engine's `engine/chat/review.ts`; the messages in `packages/host-contracts/src/r
   nothing is drawn.
 - `styles/features/hunks.css` (ours) sizes his quiet `.yl-set__btn` to sit in a header line and
   uses his text colours; his rules are not changed.
+- Polish (2026-12-18): a disabled Keep, Undo or Put back hides its hover card, as a disabled
+  `.yl-set__btn` in the chat does (`chat.css`); it stayed grey while the action ran.
 
 ### Plan mode (2026-12-11)
 
@@ -1141,6 +1153,13 @@ place is ours (`settings/place.ts`).
 - `ChatList.tsx`: a gone project's name says so on hover (`title`); no new look on the row.
 - `workspace.ts`: New chat and Ctrl+T move off a project whose folder is gone, as off a removed
   one.
+
+### `apps/ui/src`: the box with no agent signed in points at Settings (2026-12-18, firstrun)
+
+- `Composer.tsx`: `noAgent` is computed once before `composerNote(...)` and also handed to
+  `cantRun(...)` (`engine/agents/words.ts`, ours) as `alone`. Why: on a first start with every
+  agent signed out the note said "… which you're not signed in to. Pick another model to send."
+  while the model picker had no model to pick; with `alone` it says where to sign in instead.
 
 ### `apps/ui/src`: search across Settings (2026-12-18, search)
 

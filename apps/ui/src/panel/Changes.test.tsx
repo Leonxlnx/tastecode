@@ -14,7 +14,11 @@ const STARTED: Changes = {
 }
 
 /** What the host answers: the folder's changes, and how starting a repository goes. */
-const answers = { changes: NO_REPO as Changes, start: { ok: true } as Done }
+const answers = {
+  changes: NO_REPO as Changes,
+  start: { ok: true } as Done,
+  patch: '' as string,
+}
 const started: string[] = []
 /** The folders Changes read, and the chat's own checkout when it has one. */
 const read: string[] = []
@@ -26,7 +30,7 @@ vi.mock('../host', () => ({
     read.push(path)
     return answers.changes
   },
-  readPatch: async () => ({ patch: '' }),
+  readPatch: async () => ({ patch: answers.patch }),
   request: async () => ({}),
   startRepository: async (path: string) => {
     started.push(path)
@@ -67,6 +71,7 @@ beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   answers.changes = NO_REPO
   answers.start = { ok: true }
+  answers.patch = ''
   started.length = 0
   read.length = 0
   delete chat.checkout
@@ -125,5 +130,32 @@ describe('Changes of a chat with its own checkout', () => {
   it('lists the project folder for a chat that works there', async () => {
     await draw()
     expect(new Set(read)).toEqual(new Set([FOLDER]))
+  })
+})
+
+describe('A diff edited outside the app', () => {
+  const ONE: Changes = {
+    repo: true,
+    root: FOLDER,
+    branch: 'main',
+    files: [{ file: 'notes.md', status: 'modified', added: 1, removed: 1 }],
+  }
+  const diffText = () =>
+    [...place.querySelectorAll('.yl-diff__text')].map((line) => line.textContent).join('\n')
+
+  it('shows the lines on disk when an edit keeps the +/- counts', async () => {
+    answers.changes = ONE
+    answers.patch = '@@ -1 +1 @@\n-old line\n+the agnet wrote this\n'
+    await draw()
+    await act(async () => place.querySelector<HTMLButtonElement>('.yl-chg__row')!.click())
+    await settle()
+    expect(diffText()).toContain('the agnet wrote this')
+    // Fixed in an editor: still +1 −1, so the folder's list reads exactly as before.
+    answers.patch = '@@ -1 +1 @@\n-old line\n+the agent wrote this\n'
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    await settle()
+    await settle()
+    expect(diffText()).toContain('the agent wrote this')
+    expect(diffText()).not.toContain('the agnet wrote this')
   })
 })

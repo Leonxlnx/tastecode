@@ -15,15 +15,7 @@
  * (pressed, the folder shows in Finder and the branch opens the panel's Changes), or
  * No folder.
  */
-import {
-  memo,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type RefObject,
-} from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatHunk, ChatInfo, ChatItem, ChatTask } from '@yolren/contracts'
 import { Composer } from '../Composer'
 import { FilesRoot } from '../features/links/ChatLinks'
@@ -92,26 +84,32 @@ import { REVEAL } from '../system'
 
 /**
  * How far the chat box's notes (.yl-chat__note: why it can't send, a message taken back, a
- * dictation error) reach up over the column. They hang over the box out of its layout, so its
- * band keeps its place, which put them over the column's last line: the column keeps this
- * much more room at its end while one shows. 0 with none. Watched by observers on the dock,
- * which nothing on the streaming path changes. `key` starts it again (another chat, the dock
- * drawn).
+ * dictation error) reach up over the box. They hang over it out of its layout, and the rows
+ * the dock stacks over the box (what the agent is doing, the goal, the tasks, the offer to
+ * carry a failed chat on, the queue) were drawn in the same place: "Carry this chat on in
+ * another agent" and "… which you're not signed in to" on top of each other. The dock takes
+ * this as `--yl-note-room` (chat.css): the box keeps its place, and the rows and the column's
+ * end stand above the note while one shows. Set on the dock itself from the observers, which
+ * run before the frame is drawn, so no frame shows the two on top of each other. Watched by
+ * observers on the dock, which nothing on the streaming path changes. `key` starts it again
+ * (another chat, the dock drawn).
  */
-function useNoteRoom(dock: RefObject<HTMLDivElement | null>, key: string) {
-  const [room, setRoom] = useState(0)
-  useEffect(() => {
+export function useNoteRoom(dock: RefObject<HTMLDivElement | null>, key: string) {
+  useLayoutEffect(() => {
     const box = dock.current
     if (!box) return
     let notes: Element[] = []
     const measure = () => {
-      const top = box.getBoundingClientRect().top
+      const form = box.querySelector(':scope > .yl-chat')
+      const top = (form ?? box).getBoundingClientRect().top
       let reach = 0
       for (const note of notes) {
         const r = note.getBoundingClientRect()
         if (r.height > 0) reach = Math.max(reach, top - r.top)
       }
-      setRoom(Math.max(0, Math.ceil(reach)))
+      const room = Math.max(0, Math.ceil(reach))
+      if (room > 0) box.style.setProperty('--yl-note-room', `${room}px`)
+      else box.style.removeProperty('--yl-note-room')
     }
     const sizes = new ResizeObserver(measure)
     const find = () => {
@@ -130,10 +128,9 @@ function useNoteRoom(dock: RefObject<HTMLDivElement | null>, key: string) {
     return () => {
       changes.disconnect()
       sizes.disconnect()
-      setRoom(0)
+      box.style.removeProperty('--yl-note-room')
     }
   }, [dock, key])
-  return room
 }
 
 function Clock({ since }: { since: number }) {
@@ -472,13 +469,10 @@ export function ChatView({
   useLayoutEffect(() => {
     if (lastUser) follower.current?.toEnd(true)
   }, [lastUser])
-  // The box's notes reach up over the column's end: it keeps that much more room while one
-  // shows, and stays at its end if it was there.
+  // The box's notes reach up over it: the dock makes that much room above the box while one
+  // shows (the column, a smaller scroller then, stays at its end if it was there: follow.ts).
   const dock = useRef<HTMLDivElement>(null)
-  const noteRoom = useNoteRoom(dock, `${id}:${summary ? 'on' : 'off'}`)
-  useLayoutEffect(() => {
-    follower.current?.toEnd()
-  }, [noteRoom])
+  useNoteRoom(dock, `${id}:${summary ? 'on' : 'off'}`)
   // A tab out of sight gives its rows back once it has waited REST_MS: the column holds one
   // empty block as tall as they were, so the scroll place stays where it was and nothing that
   // watches the column's size sees a change. Not while the agent works or waits for you, with
@@ -925,7 +919,6 @@ export function ChatView({
             </FilesRoot>
           </Folds>
         </div>
-        {noteRoom > 0 && <div aria-hidden data-space="note" style={{ height: noteRoom }} />}
       </div>
       {!rested && (
         <ChatRail
@@ -942,8 +935,6 @@ export function ChatView({
           className="yl-thread__jump"
           data-shown={away || undefined}
           inert={!away}
-          // Stands above the box's note while one shows, as the column's end does.
-          style={{ '--yl-note-room': `${noteRoom}px` } as CSSProperties}
           onClick={toLatest}
         >
           <ChevronIcon size={14} />
