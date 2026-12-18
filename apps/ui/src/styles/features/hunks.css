@@ -30,6 +30,12 @@
   cursor: default;
 }
 
+.f-hunk-acts .yl-set__btn:disabled::before,
+.f-hunk-file .yl-set__btn:disabled::before,
+.f-hunk-note .yl-set__btn:disabled::before {
+  display: none;
+}
+
 .f-hunk-kept,
 .f-hunk-file__state {
   color: var(--nd-text-3);
