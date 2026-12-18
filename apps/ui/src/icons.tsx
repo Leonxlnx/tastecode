@@ -542,6 +542,25 @@ export function FailedIcon({ size: sizeIn }: { size?: number }) {
   )
 }
 
+export function LimitIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
+  const cut = useMaskId('limit')
+  return (
+    <svg className="yl-mark-limit" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <defs>
+        <Cut id={cut}>
+          <path d="M6 4.6h4c-.2 1.1-.95 1.85-2 2.65-1.05-.8-1.8-1.55-2-2.65Z" fill="#000" />
+        </Cut>
+      </defs>
+      <g mask={`url(#${cut})`} fill="currentColor">
+        <rect x="3" y="1.25" width="10" height="1.9" rx="0.95" />
+        <rect x="3" y="12.85" width="10" height="1.9" rx="0.95" />
+        <path d="M4.3 3h7.4v.75c0 1.95-1.5 3.2-2.75 4.25 1.25 1.05 2.75 2.3 2.75 4.25V13H4.3v-.75c0-1.95 1.5-3.2 2.75-4.25C5.8 6.95 4.3 5.7 4.3 3.75Z" />
+      </g>
+    </svg>
+  )
+}
+
 export function WarningIcon({ size: sizeIn }: { size?: number }) {
   const size = sizeIn ?? 14
   const cut = useMaskId('warning')
@@ -1236,6 +1255,16 @@ export function YouIcon({ size: sizeIn }: { size?: number }) {
   return (
     <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
       <path d="M4.5 2.5h7a3 3 0 0 1 3 3v3.25a3 3 0 0 1-2.25 2.9v1.6a.6.6 0 0 1-.98.47L9.06 11.75H4.5a3 3 0 0 1-3-3V5.5a3 3 0 0 1 3-3Z" />
+    </svg>
+  )
+}
+
+export function ProfileIcon({ size: sizeIn }: { size?: number }) {
+  const size = sizeIn ?? 16
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <circle cx="8" cy="5.2" r="2.95" />
+      <path d="M2.6 13.15c0-2.6 2.4-4.45 5.4-4.45s5.4 1.85 5.4 4.45c0 .68-.53 1.1-1.2 1.1H3.8c-.67 0-1.2-.42-1.2-1.1Z" />
     </svg>
   )
 }

@@ -47,6 +47,7 @@ import {
 import { runGit } from './git'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
+import { hostProfile } from './profile'
 import { claudeSeat } from './seat'
 import { openInBrowser } from './tools'
 import { killTree } from '@harness/proc/kill'
@@ -160,6 +161,7 @@ function serve(port: MessagePortMain): void {
   let unwatch: (() => void) | null = null
   const recording = new Set<string>()
   let stopSignIn: (() => void) | null = null
+  let unwatchProfile: (() => void) | null = null
 
   const send = (message: HostMessage) => port.postMessage(message)
   const inputs = simulatorInputs((udid, ok, error) =>
@@ -454,6 +456,14 @@ function serve(port: MessagePortMain): void {
         ).then((made) => send({ type: 'project.made', id, ...made }))
         break
       }
+      case 'profile.watch':
+        unwatchProfile ??= hostProfile().watch((profile) =>
+          send({ type: 'profile.state', profile }),
+        )
+        break
+      case 'profile.save':
+        hostProfile().save(message.profile)
+        break
       case 'sim.watch': {
         unwatch?.()
         unwatch = null
@@ -473,6 +483,7 @@ function serve(port: MessagePortMain): void {
     sessions.delete(close)
     if (timer) clearTimeout(timer)
     unwatch?.()
+    unwatchProfile?.()
     inputs.close()
     for (const udid of recording) stopRecording(udid)
     stopSignIn?.()

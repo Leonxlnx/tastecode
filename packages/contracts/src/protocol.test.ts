@@ -440,6 +440,40 @@ describe('protocol envelopes', () => {
     expect(methods['usage.consumeReset'].result.safeParse({ started: true }).success).toBe(false)
   })
 
+  it('reads profile totals with an optional time zone', () => {
+    expect(methods['profile.stats'].params.parse({})).toEqual({})
+    expect(methods['profile.stats'].params.parse({ timeZone: 'Europe/Berlin' })).toEqual({
+      timeZone: 'Europe/Berlin',
+    })
+    expect(methods['profile.stats'].params.safeParse({ timeZone: '' }).success).toBe(false)
+    const stats = {
+      chats: 2,
+      firstChatAt: 1_700_000_000_000,
+      turns: 3,
+      messages: 3,
+      tokens: { input: 120, output: 40 },
+      days: [{ date: '2026-12-16', turns: 3 }],
+      sources: [
+        { provider: 'codex' as const, chats: 1, turns: 2, tokens: 100 },
+        {
+          provider: 'acp' as const,
+          agent: 'gemini',
+          accountId: 'work',
+          chats: 1,
+          turns: 1,
+          tokens: 60,
+        },
+      ],
+      models: [{ provider: 'codex' as const, model: 'gpt-5.5', chats: 1, tokens: 100 }],
+    }
+    expect(methods['profile.stats'].result.parse(stats)).toEqual(stats)
+    expect(methods['profile.stats'].result.safeParse({ ...stats, turns: -1 }).success).toBe(false)
+    expect(
+      methods['profile.stats'].result.safeParse({ ...stats, days: [{ date: 'today', turns: 1 }] })
+        .success,
+    ).toBe(false)
+  })
+
   it('requires a sequence on every push so clients can detect gaps', () => {
     expect(() => PushSchema.parse({ channel: 'server.welcome', data: {} })).toThrow()
   })
@@ -1018,6 +1052,14 @@ describe('protocol envelopes', () => {
         decision: 'accept',
       }).decision,
     ).toBe('accept')
+    // A reject answers what puts it back; an older server answers without it.
+    expect(methods['thread.reviewHunk'].result.parse({ diff, undo: 'u-1' }).undo).toBe('u-1')
+    expect(methods['thread.reviewFile'].result.parse({ diff }).undo).toBeUndefined()
+    expect(
+      methods['thread.undoReview'].params.parse({ threadId: 'thread-1', undo: 'u-1' }),
+    ).toEqual({ threadId: 'thread-1', undo: 'u-1' })
+    expect(() => methods['thread.undoReview'].params.parse({ threadId: 't', undo: '' })).toThrow()
+    expect(methods['thread.undoReview'].result.parse({ diff })).toEqual({ diff })
     expect(() =>
       DiffFileSchema.parse({
         path: 'asset.bin',
