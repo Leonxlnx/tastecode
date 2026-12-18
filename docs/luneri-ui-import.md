@@ -68,6 +68,24 @@ Each entry names the step of the base work that made the edit:
 - **base**: fixes made while integrating the steps.
 - **perf**: speed with long chats; nothing drawn differently.
 
+### `apps/ui/src`: visuals that never break (2026-12-18)
+
+- `chat/Visual.tsx`: `parseVisual` moved to `chat/visualSpec.ts` (ours; re-exported here), which
+  refuses prototype names and takes fields agents get slightly wrong; each drawing sits behind an
+  error boundary; a fence that cannot be drawn is one quiet line with Show source (`Broken`); the
+  ghost and the drawing share one `figure`, drawn still (`data-still`) unless it mounted while
+  arriving; cut lists say how many rows were left out; chart kinds carry their values in a
+  `.yl-sr` list; Line hides its change when the first value is 0; Checks counts every row.
+- `chat/VisualKinds.tsx`: numbers through `toNumber`, Range takes reversed ends, Funnel stays in
+  its column, Palette takes only a plain colour (`backgroundColor`), Table sorts numbers given as
+  text and says `aria-sort`, Choices close once you answered (`VisualAnswer`), cut lists say how
+  many rows were left out.
+- `chat/visualKit.ts`: `words` writes objects and lists as words, `toNumber`, `beyond`,
+  `VisualAnswer`. `chat/Markdown.tsx`: every `visual` fence goes to `Visual`.
+  `chat/ChatView.tsx`: a text row with a visual gets `VisualAnswer` (your next message).
+- `styles/chat.css`: `.yl-vis[data-still]`, the ghost rows, `.yl-vis__more`, `.yl-vis-broken`,
+  a negative bar, two-line bar labels.
+
 ### `apps/ui/src`: the profile menu's width (2026-12-18)
 
 - `ProfileMenu.tsx`: `menuWidth(mac)` replaces the constant 216 px: 232 px off the Mac, where "Ctrl /" is
