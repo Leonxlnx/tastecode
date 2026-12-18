@@ -144,6 +144,9 @@ describe('the first-start offer', () => {
     fake.imports = { ...SCANNED, scanning: true }
     await draw()
     expect(open()).toBe(false)
+    // The stand-in store tells nobody of a change: draw again from the start.
+    act(() => root.unmount())
+    root = createRoot(el)
     fake.imports = SCANNED
     await draw()
     expect(open()).toBe(true)
