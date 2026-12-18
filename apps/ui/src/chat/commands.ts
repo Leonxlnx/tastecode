@@ -19,6 +19,8 @@ export const OWN: (ChatCommand & { chat?: boolean })[] = [
     hint: '<goal> | clear',
     own: true,
   },
+  // TasteCode's plan mode (chat/plan.ts), where the agent in use can plan.
+  { name: 'plan', description: 'Turn plan mode on or off', own: true },
 ]
 
 /** What the chat box knows about where it runs, for the commands it offers: whether its chat
@@ -26,6 +28,8 @@ export const OWN: (ChatCommand & { chat?: boolean })[] = [
     hints of /model and /effort). Absent: as before (fork offered, generic hints). */
 export type CommandContext = {
   fork?: boolean
+  /** The agent in use can plan first: /plan is offered. */
+  plan?: boolean
   models?: readonly string[]
   efforts?: readonly string[]
 }
@@ -41,6 +45,7 @@ function ownFor(inChat: boolean, context: CommandContext = {}) {
     (command) =>
       (inChat || !command.chat) &&
       !(command.name === 'fork' && context.fork === false) &&
+      !(command.name === 'plan' && context.plan !== true) &&
       !(command.name === 'effort' && efforts !== undefined && efforts.length < 2),
   ).map((command) => {
     if (command.name === 'model' && models?.length)
@@ -59,6 +64,7 @@ const ALIASES: Record<string, string> = { new: 'clear', reset: 'clear' }
 
 const HIDDEN = new Set([
   'clear',
+  'plan',
   'status',
   'goal',
   'rename',

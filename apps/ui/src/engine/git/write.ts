@@ -1,6 +1,7 @@
 /**
  * The `repo.*` messages: commit, push and open a pull request from the right panel's
- * Changes, answered by TasteCode's server (`workspace.commit`, `workspace.push`,
+ * Changes, answered by TasteCode's server (`workspace.commit`, `workspace.createBranch`,
+ * `workspace.push`,
  * `backgroundModel.generateCommitMessage`, `pullRequests.forCheckout`,
  * `pullRequests.create`), which owns the git and gh command lines. The desktop host only
  * reads git; it writes nothing.
@@ -27,10 +28,26 @@ export const REPO_WORDS = {
   unsupported: `${PRODUCT_NAME}’s server can’t do this yet.`,
   draft: 'The message couldn’t be drafted.',
   commit: 'It couldn’t be committed.',
+  branch: 'The branch couldn’t be started.',
   push: 'It couldn’t be pushed.',
   pr: 'The pull request couldn’t be opened.',
   read: 'The branch couldn’t be read.',
+  /** A commit git refused for want of a name and e-mail: what to do, then the two commands,
+      each on a line of its own (the commit box shows them so). QA round 10, bug 7. */
+  identity: [
+    'Git doesn’t know your name and e-mail yet. Set them once in a terminal, then commit again:',
+    'git config --global user.name "Your Name"',
+    'git config --global user.email "you@example.com"',
+  ].join('\n'),
 } as const
+
+/** Git's own answer when it has no user.name or user.email to sign a commit with (its ident.c:
+    "Author identity unknown", "*** Please tell me who you are.", "unable to auto-detect email
+    address", "empty ident name"). */
+export const noIdentity = (text: string): boolean =>
+  /Author identity unknown|Please tell me who you are|unable to auto-detect email address|empty ident name/i.test(
+    text,
+  )
 
 /** Where the server's lookup couldn't reach a branch at all: nothing to push or open. */
 const NO_BRANCH = new Set(['not_git', 'no_branch', 'detached'])
@@ -44,6 +61,16 @@ const GITHUB: Partial<Record<string, RepoState['github']>> = {
   failed: 'failed',
 }
 
+/** GitHub's review decision in the window's words. */
+const REVIEW: Record<
+  NonNullable<CheckoutPullRequest['reviewDecision']>,
+  NonNullable<RepoPullRequest['review']>
+> = {
+  APPROVED: 'approved',
+  CHANGES_REQUESTED: 'changes',
+  REVIEW_REQUIRED: 'required',
+}
+
 function pullRequestOf(pr: CheckoutPullRequest): RepoPullRequest {
   const state =
     pr.state === 'MERGED'
@@ -53,8 +80,10 @@ function pullRequestOf(pr: CheckoutPullRequest): RepoPullRequest {
         : pr.isDraft
           ? 'draft'
           : 'open'
-  // A merged or closed one's checks no longer decide anything.
-  const checks = state === 'open' || state === 'draft' ? pr.checks : undefined
+  // A merged or closed one's checks and review no longer decide anything.
+  const open = state === 'open' || state === 'draft'
+  const checks = open ? pr.checks : undefined
+  const review = open && pr.reviewDecision ? REVIEW[pr.reviewDecision] : undefined
   return {
     repo: pr.repository,
     number: pr.number,
@@ -62,6 +91,7 @@ function pullRequestOf(pr: CheckoutPullRequest): RepoPullRequest {
     url: pr.url,
     state,
     checks: checks && checks !== 'none' ? checks : '',
+    ...(review ? { review } : {}),
     branch: pr.headRefName,
     ...(pr.baseRefName ? { base: pr.baseRefName } : {}),
   }
@@ -99,6 +129,7 @@ export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoSt
     ...(canCreate ? { create: { branch, ...(defaultBranch ? { base: defaultBranch } : {}) } } : {}),
     ...(pr ? { pr: pullRequestOf(pr) } : {}),
     ...(github ? { github } : {}),
+    ...(defaultBranch ? { defaultBranch } : {}),
   }
 }
 
@@ -134,20 +165,29 @@ export function createRepoService(deps: {
 
   /**
    * The server's place for a folder: a project it knows (told about it now if it doesn't),
-   * and the chat only when the chat works in that folder itself. A chat in a checkout of its
-   * own would be committed there, and Changes lists the folder.
+   * and the chat when the chat works in that folder. A chat in a checkout of its own works in
+   * that checkout: the server commits, pushes and ships there, never in the project folder.
+   * A chat's checkout is never told to the server as a project of its own.
    */
   async function placeOf(
     path: string,
     chat: string | undefined,
   ): Promise<{ projectPath: string; threadId?: string }> {
     if (!projects.known) await projects.refresh()
+    const thread = chat ? threadOf(chat) : undefined
+    const entry = thread ? projects.session(thread) : undefined
+    if (entry?.session.worktreePath !== undefined && same(entry.session.worktreePath, path))
+      return { projectPath: entry.project.path, threadId: entry.session.id }
+    // A checkout named without its chat (or for another chat): its own chat's, so a write
+    // there stays in it and the checkout is not added as a project.
+    for (const project of projects.projects())
+      for (const session of project.sessions)
+        if (session.worktreePath !== undefined && same(session.worktreePath, path))
+          return { projectPath: project.path, threadId: session.id }
     const known = projects.projects().find((project) => same(project.path, path))
     const projectPath = known
       ? known.path
       : (await connection.request('projects.add', { path })).path
-    const thread = chat ? threadOf(chat) : undefined
-    const entry = thread ? projects.session(thread) : undefined
     const inFolder =
       entry !== undefined && same(entry.project.path, projectPath) && !entry.session.worktreeBranch
     return { projectPath, ...(inFolder && thread ? { threadId: thread } : {}) }
@@ -198,7 +238,25 @@ export function createRepoService(deps: {
         ...(done.branch ? { branch: done.branch } : {}),
       })
     } catch (error) {
-      answer({ type: 'repo.committed', id: message.id, error: said(error, REPO_WORDS.commit) })
+      const text = said(error, REPO_WORDS.commit)
+      answer({
+        type: 'repo.committed',
+        id: message.id,
+        error: noIdentity(text) ? REPO_WORDS.identity : text,
+      })
+    }
+  }
+
+  async function branch(message: Extract<RepoClientMessage, { type: 'repo.branch' }>) {
+    try {
+      const place = await placeOf(message.path, message.inChat)
+      const done = await connection.request('workspace.createBranch', {
+        ...place,
+        branch: message.branch,
+      })
+      answer({ type: 'repo.branched', id: message.id, branch: done.branch })
+    } catch (error) {
+      answer({ type: 'repo.branched', id: message.id, error: said(error, REPO_WORDS.branch) })
     }
   }
 
@@ -241,6 +299,8 @@ export function createRepoService(deps: {
           return void draft(message)
         case 'repo.commit':
           return void commit(message)
+        case 'repo.branch':
+          return void branch(message)
         case 'repo.push':
           return void push(message)
         case 'repo.pr':

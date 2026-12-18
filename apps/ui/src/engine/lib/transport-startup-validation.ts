@@ -126,6 +126,9 @@ const isCapabilities = objectValidator<Capabilities>({
   runtimes: optional(
     (value) => Array.isArray(value) && value.length > 0 && value.every(isRuntimeOption),
   ),
+  plan: optional(
+    enumValidator<NonNullable<Capabilities['plan']>>({ native: true, instructed: true }),
+  ),
 })
 const isSetup = objectValidator<ProviderSetup>({
   installUrl: isUrl,
@@ -172,9 +175,11 @@ const isSession = objectValidator<Project['sessions'][number]>({
   pinned: optional(isBoolean),
   status: optional(isInboxStatus),
   unread: optional(isBoolean),
+  stopped: optional(isBoolean),
   lifecycle: optional(isLifecycle),
   closedAt: optional(isFiniteNumber),
   worktreeBranch: optional(isString),
+  worktreePath: optional(isNonEmptyString),
   model: optional(isNonEmptyString),
   lastActiveAt: optional(isFiniteNumber),
 })
@@ -184,9 +189,13 @@ const isProject = objectValidator<Project>({
   pinned: isBoolean,
   createdAt: isFiniteNumber,
   chat: optional(isBoolean),
+  missing: optional(isBoolean),
   sessions: arrayOf(isSession),
 })
-const isProjectsList = objectValidator<ResultOf<'projects.list'>>({ projects: arrayOf(isProject) })
+const isProjectsList = objectValidator<ResultOf<'projects.list'>>({
+  projects: arrayOf(isProject),
+  revision: optional(isNonnegativeInteger),
+})
 const isProvidersList = objectValidator<ResultOf<'providers.list'>>({
   providers: arrayOf(isProvider),
 })

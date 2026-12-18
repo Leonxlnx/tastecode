@@ -30,6 +30,7 @@ import { JsonRpcValueSchema, killTree, spawnCli } from '@harness/proc'
 import { z } from 'zod'
 import { PRODUCT_NAME } from '@harness/contracts'
 import { CLAUDE_ACCOUNT_HOME, withClaudeAccount } from './account-home.js'
+import { readableApiError, signedOutError } from './api-error.js'
 import { withAttachedFilePaths } from './attached-files.js'
 import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
@@ -42,6 +43,7 @@ import {
   contextTokens,
   contextUsage,
   modelContextWindow,
+  PLAN_TOOL,
   toDomainEvents,
   toolUseItemFields,
   toUsage,
@@ -133,6 +135,11 @@ const WAKE_HOLD_MS = 60 * 60_000
 const WAKE_GRACE_MS = 2 * 60_000
 const DAY_MS = 24 * 60 * 60_000
 const WAKE_TOOLS = new Set(['ScheduleWakeup', 'CronCreate', 'CronDelete'])
+/**
+ * The model Claude Code names on a message it made up itself, such as an API error
+ * (claude 2.1.332). No model ran it, so it says nothing about the turn's model.
+ */
+const SYNTHETIC_MODEL = '<synthetic>'
 const ScheduleWakeupResultSchema = z.object({
   scheduledFor: z.number().optional(),
   stopped: z.boolean().optional(),
@@ -550,6 +557,8 @@ export type ClaudeAdapterEvents = {
   backgroundWorkChanged: []
   /** The process ended before its last reported tasks delivered their results. */
   backgroundTasksLost: [readonly string[]]
+  /** A run was refused because the account is signed out or its sign-in ran out. */
+  signedOut: []
 }
 
 const CLAUDE_MCP_CONTROL_UNSUPPORTED = `This Claude Code version cannot manage MCP servers from ${PRODUCT_NAME}. Update Claude Code.`
@@ -591,7 +600,17 @@ export function claudeContextEnvironment(context: ProviderContextSettings | unde
   }
 }
 
-export type ClaudeTurnOptions = Pick<ClaudeStartOptions, 'model' | 'effort'>
+export type ClaudeTurnOptions = Pick<ClaudeStartOptions, 'model' | 'effort'> & {
+  /** The turn only plans, in Claude Code's plan permission mode. Absent: plan mode ends. */
+  plan?: boolean | undefined
+}
+
+/**
+ * The answer to the plan's ExitPlanMode call in a plan turn. Plan mode stays on and the turn
+ * ends: the user reads the plan and builds it or asks for changes with their next prompt.
+ */
+export const PLAN_HANDED_OVER =
+  'The user reads this plan and answers in their next message, to build it or to ask for changes. Stay in plan mode and end your turn now in one short sentence, without repeating the plan.'
 
 function applyClaudeTurnOptions(
   current: ClaudeStartOptions,
@@ -772,7 +791,14 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #activeTurnId: string | undefined
   /** The latest turn, running or not: a question asked between turns belongs to it. */
   #lastTurnId: string | undefined
+  /** The live query runs in plan mode: set by a plan turn, until a turn without it. */
+  #planMode = false
   #interruptRequested = false
+  /**
+   * The events of an API error message (see #onMessage), held until the turn shows whether
+   * it ended on that error or went on from it.
+   */
+  #heldApiError: DomainEvent[] | undefined
   /**
    * Steers sent during the current turn, by uuid, and whether the CLI reported that their run
    * started, so a stop receipt or a result can tell which of them still run.
@@ -998,6 +1024,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
     this.#assertThread(threadId)
     this.#options = next
+    // Plan mode is a permission mode of its own: a plan turn enters it, the next turn without
+    // `plan` goes back to the chat's access level.
+    const plan = options.plan === true
+    if (plan !== this.#planMode) {
+      const query = this.#requireQuery()
+      await query.setPermissionMode(plan ? 'plan' : PERMISSION_MODE[next.approval ?? 'ask'])
+      if (query !== this.#query)
+        throw new Error('Claude session changed during plan mode selection')
+      this.#assertThread(threadId)
+      this.#planMode = plan
+    }
   }
 
   #startTurn(): string {
@@ -1135,6 +1172,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#log(
       `Claude did not end the stopped turn within ${describeDuration(this.#stopTimeoutMs)}; ending its process`,
     )
+    this.#settleHeldApiError(false)
     this.#completeStreamingItems('failed', 'interrupted')
     // Before the disconnect: the owner detaches this session then and drops its events.
     this.emit('event', { type: 'turn.completed', turnId, status: 'interrupted' })
@@ -1168,9 +1206,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     return this.#configure(async () => {
       this.#assertThread(this.#threadId)
       const query = this.#requireQuery()
-      await query.setPermissionMode(PERMISSION_MODE[approval])
-      if (query !== this.#query)
-        throw new Error('Claude session changed during permission selection')
+      // In plan mode the access level waits: it applies once a turn leaves plan mode.
+      if (!this.#planMode) {
+        await query.setPermissionMode(PERMISSION_MODE[approval])
+        if (query !== this.#query)
+          throw new Error('Claude session changed during permission selection')
+      }
       this.#assertThread(this.#threadId)
       this.#options = { ...this.#options, approval }
     })
@@ -1187,7 +1228,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         return operation()
       })
       .catch((error: unknown) => {
-        throw new Error(redactor.redact(error instanceof Error ? error.message : String(error)))
+        throw claudeStartError(
+          redactor.redact(error instanceof Error ? error.message : String(error)),
+          error,
+        )
       })
     // A rejected transition must not prevent a retry or a later control call.
     this.#configuration = result.then(
@@ -1542,6 +1586,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#queryAbort = undefined
     this.#promptQueue = undefined
     this.#query = undefined
+    this.#settleHeldApiError(false)
     this.#completeStreamingItems('failed', 'interrupted')
     this.#subagents.endSession()
     this.#endBackgroundWork()
@@ -1615,7 +1660,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           error instanceof Error ? error.message : String(error),
         )
         await this.dispose()
-        throw new Error(message)
+        throw claudeStartError(message, error)
       })
     this.#starting = starting
     try {
@@ -1641,6 +1686,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     let bootstrapReady: ReturnType<typeof createClaudeMcpBootstrap> | undefined
     // One budget covers the whole start; the message names the step that stalled.
     let phase: ClaudeStartupPhase = 'start'
+    // What the process writes to stderr (redacted), for a start it ends by exiting.
+    const stderr = new StderrTail()
     try {
       await withTimeout(
         (async () => {
@@ -1688,11 +1735,14 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
                 ...(resume ? { resume } : this.#sessionId ? { sessionId: this.#sessionId } : {}),
               },
               redactor,
+              stderr,
             ),
           })
           const generation = ++this.#queryGeneration
           this.#promptQueue = promptQueue
           this.#query = query
+          // A new process starts in the access level's mode; a plan turn enters plan mode again.
+          this.#planMode = false
           this.#queryCostUsd = resume ? lastClaudeSessionCosts.get(resume) : 0
           void this.#consume(query, generation)
           await query.initializationResult()
@@ -1711,7 +1761,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       )
     } catch (error) {
       abort.abort()
-      throw new Error(redactor.redact(error instanceof Error ? error.message : String(error)))
+      const message = redactor.redact(error instanceof Error ? error.message : String(error))
+      // The process may still be handing over what it wrote; a moment at most.
+      if (CLAUDE_PROCESS_EXIT.test(message)) await stderr.settled(STDERR_SETTLE_MS)
+      throw claudeStartError(message, error, true, stderr.lastLine())
     } finally {
       try {
         await bootstrapReady?.then(
@@ -1727,8 +1780,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #queryOptions(
     overrides: ClaudeQueryOptions,
     redactor = new ClaudeMcpRedactor(),
+    stderr?: StderrTail,
   ): ClaudeQueryOptions {
     const log = (chunk: string) => {
+      stderr?.add(chunk)
       const line = chunk.trimEnd()
       if (line) this.emit('log', line)
     }
@@ -1748,7 +1803,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
             )
           })
         },
-        () => log(redactor.finish()),
+        () => {
+          log(redactor.finish())
+          stderr?.end()
+        },
       ),
       ...overrides,
     }
@@ -1838,7 +1896,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.emit('disconnected')
       }
       await this.dispose()
-      throw new Error(message)
+      throw claudeStartError(message, error)
     }
   }
 
@@ -1910,7 +1968,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         if (block.type === 'tool_use' && block.id && block.name)
           this.#subagents.spawn(block.id, block.name, block.input ?? {})
       }
-      this.#reportedModel = event.message?.model
+      if (event.message?.model !== SYNTHETIC_MODEL) this.#reportedModel = event.message?.model
       const used = contextTokens(event.message?.usage)
       if (used > 0) this.#contextTokens = used
       const streamed = event.message?.id && this.#streamedMessageIds.has(event.message.id)
@@ -1926,7 +1984,19 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
               },
             }
           : event
-      this.#emitDomainEvents(toDomainEvents(filtered, turnId, this.#toolCalls))
+      const events = toDomainEvents(filtered, turnId, this.#toolCalls)
+      // Claude Code puts a request the API refused into a made-up assistant message that
+      // names the error (claude 2.1.332: `isApiErrorMessage`, `error`, model `<synthetic>`).
+      // Its run then ends on it, and the `success` result says is_error, which the CLI sets
+      // only when the run's last assistant message is such an error. Saved history shows
+      // that text as an error. Until the turn ends, it may still go on: a steer's run, or a
+      // result that says the run succeeded after all. Text that a Stop caused is not held.
+      if (message.error && !this.#interruptRequested) {
+        this.#heldApiError = [...(this.#heldApiError ?? []), ...events]
+      } else {
+        this.#settleHeldApiError(false)
+        this.#emitDomainEvents(events)
+      }
       noteClaudeTaskTools(this.#pendingTaskTools, event)
       for (const block of event.message?.content ?? []) {
         if (block.type === 'tool_use' && block.id && block.name && WAKE_TOOLS.has(block.name))
@@ -2013,12 +2083,15 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
               threadId: this.#threadId,
               message: 'Claude Code ended the turn without an answer.',
             })
-        } else
+        } else {
           this.emit('event', {
             type: 'thread.error',
             threadId: this.#threadId,
             message: this.#redactor.redact(shown.join('\n')),
           })
+          if (shown.some((error) => typeof error === 'string' && signedOutError(error)))
+            this.emit('signedOut')
+        }
       }
       const status =
         this.#interruptRequested || cutShort
@@ -2031,6 +2104,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // or not. Until every steer has started, a result ends only one run of the turn.
       const steerWaits =
         this.#messageLifecycle && [...this.#turnSteers.values()].some((started) => !started)
+      // A held API error is the turn's error once a run failed on it and nothing carries the
+      // turn on; a steer's run may still, and a run that did not fail went on from it.
+      const steered = steerWaits || this.#steersOutliveRun
+      if (!steered || status !== 'failed') this.#settleHeldApiError(status === 'failed')
       // Only the stopped run ended. The steers it left queued run next, and their answer
       // and result belong to the turn they steered, not to whichever prompt comes after.
       if (steerWaits || this.#steersOutliveRun) {
@@ -2155,6 +2232,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!status || [...this.#turnSteers.values()].some((started) => !started)) return
     this.#heldTurnStatus = undefined
     this.#clearStopDeadline()
+    this.#settleHeldApiError(status === 'failed')
     this.emit('event', { type: 'turn.completed', turnId, status })
     this.#activeTurnId = undefined
     this.#reannounceAgentRequests(status)
@@ -2170,6 +2248,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!turnId) return
     if (type === 'message_start') {
       this.#streamMessageId = event.message.id
+      // The turn goes on after an API error: it shows before the answer that follows it.
+      this.#settleHeldApiError(false)
       return
     }
 
@@ -2284,6 +2364,48 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     }
   }
 
+  /**
+   * Shows a held API error message: as the turn's error when the turn ended on it and
+   * failed, as saved history reads it, else as a message. Either way in a sentence
+   * (readableApiError); the API's own words go to the log.
+   */
+  #settleHeldApiError(endedOnIt: boolean): void {
+    const held = this.#heldApiError
+    if (!held) return
+    this.#heldApiError = undefined
+    let signedOut = false
+    this.#emitDomainEvents(
+      held.map((event) => {
+        if (event.type !== 'item.completed' || event.item.type !== 'message') return event
+        if (event.item.text) this.#log(`Claude API error: ${event.item.text}`)
+        if (event.item.text && signedOutError(event.item.text)) signedOut = true
+        return {
+          ...event,
+          item: {
+            ...event.item,
+            ...(endedOnIt ? { type: 'error' as const } : {}),
+            ...(event.item.text ? { text: readableApiError(event.item.text) } : {}),
+          },
+        }
+      }),
+    )
+    if (signedOut) this.emit('signedOut')
+  }
+
+  /** Takes the text of a held API error message, leaving anything else it held to settle. */
+  #takeHeldApiErrorText(): string | undefined {
+    const texts: string[] = []
+    const rest: DomainEvent[] = []
+    for (const event of this.#heldApiError ?? []) {
+      if (event.type === 'item.completed' && event.item.type === 'message' && event.item.text)
+        texts.push(event.item.text)
+      else rest.push(event)
+    }
+    if (texts.length === 0) return undefined
+    this.#heldApiError = rest.length > 0 ? rest : undefined
+    return texts.join('\n')
+  }
+
   #emitDomainEvents(events: DomainEvent[]): void {
     for (const event of events) {
       if (event.type === 'item.completed') this.#streamItems.delete(event.item.id)
@@ -2300,6 +2422,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #canUseTool: CanUseTool = async (toolName, input, options) => {
     const parsedInput = ToolInputSchema.parse(input)
     if (toolName === 'AskUserQuestion') return this.#requestUserInput(parsedInput, options)
+    // A plan turn hands its plan over here, and the call already shows it (a `plan` item).
+    // Allowing it would leave plan mode and build at once; the user decides that.
+    if (toolName === PLAN_TOOL && this.#planMode && options.agentID === undefined) {
+      this.#handPlanOver(options.toolUseID, parsedInput['plan'])
+      return { behavior: 'deny', message: PLAN_HANDED_OVER, toolUseID: options.toolUseID }
+    }
     if ((this.#options.approval ?? 'ask') === 'full') {
       return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
     }
@@ -2334,6 +2462,27 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       options.signal.addEventListener('abort', onAbort, { once: true })
       this.emit('event', { type: 'approval.requested', request })
     })
+  }
+
+  /**
+   * The plan as ExitPlanMode's permission request carries it. The call's own input in the
+   * stream can come without it (claude 2.1.332 through the SDK sent `{}` there, and the
+   * request `{ plan, planFilePath }`), so the plan item takes its words from here, and so
+   * does its result, which keeps what the call carried.
+   */
+  #handPlanOver(toolUseId: string, plan: unknown): void {
+    if (typeof plan !== 'string' || !plan.trim()) return
+    const call = this.#toolCalls.get(toolUseId)
+    const turnId = call?.turnId ?? this.#activeTurnId
+    if (!turnId) return
+    const item: Item = {
+      ...(call ?? { id: `${toolUseId}-call`, turnId, createdAt: Date.now() }),
+      type: 'plan',
+      status: 'started',
+      text: plan,
+    }
+    if (call) this.#toolCalls.set(toolUseId, item)
+    this.emit('event', { type: 'item.completed', item })
   }
 
   #requestUserInput(
@@ -2446,7 +2595,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.emit('log', message)
       return
     }
-    this.emit('event', { type: 'thread.error', threadId: this.#threadId, message })
+    // The run ended on a held API error and the process went before its result: that error
+    // is the turn's one error, as saved history shows it, not the session's end after it.
+    const apiError = this.#interruptRequested ? undefined : this.#takeHeldApiErrorText()
+    this.#settleHeldApiError(false)
+    if (apiError)
+      this.#log(`Claude Code session ended after an API error: ${message}; the error: ${apiError}`)
+    this.emit('event', {
+      type: 'thread.error',
+      threadId: this.#threadId,
+      message: apiError ? this.#redactor.redact(readableApiError(apiError)) : message,
+    })
     this.#completeStreamingItems('failed', this.#interruptRequested ? 'interrupted' : 'failed')
     this.emit('event', {
       type: 'turn.completed',
@@ -2457,6 +2616,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#interruptRequested = false
     this.#settlePending(message)
     this.#clearStreamingState()
+    if (apiError && signedOutError(apiError)) this.emit('signedOut')
   }
 
   #clearStreamingState(): void {
@@ -2742,6 +2902,96 @@ const CLAUDE_STARTUP_TIMEOUT_MS = 60_000
 const CLAUDE_STOP_TIMEOUT_MS = 15_000
 
 type ClaudeStartupPhase = 'start' | 'mcp'
+
+/**
+ * The SDK's and the CLI runtime's words for a process that ended with an exit code. The SDK
+ * adds the tail of what the process wrote to stderr (". stderr: …"), which the log already
+ * holds line by line.
+ */
+const CLAUDE_PROCESS_EXIT =
+  /^Claude Code process exited with code (-?\d+)(?:\. stderr: ([\s\S]*))?$/
+
+/** How long a start that ended by exiting waits for the rest of the process's stderr. */
+const STDERR_SETTLE_MS = 500
+/** How much of the end of stderr a start keeps. */
+const STDERR_TAIL_CHARS = 4096
+
+/**
+ * The end of what one process wrote to stderr, as the log got it (redacted). The SDK's own
+ * exit message carries no tail when the adapter's spawner reads stderr itself.
+ */
+class StderrTail {
+  #text = ''
+  #ended = false
+  #waiters: Array<() => void> = []
+
+  add(chunk: string): void {
+    this.#text = (this.#text + chunk).slice(-STDERR_TAIL_CHARS)
+  }
+
+  end(): void {
+    this.#ended = true
+    for (const wake of this.#waiters.splice(0)) wake()
+  }
+
+  /** Until stderr has ended, `ms` at most. */
+  settled(ms: number): Promise<void> {
+    if (this.#ended) return Promise.resolve()
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms)
+      timer.unref?.()
+      this.#waiters.push(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+  }
+
+  lastLine(): string | undefined {
+    return lastLine(this.#text)
+  }
+}
+
+/** The last line with something on it, if any. */
+const lastLine = (text: string | undefined) =>
+  text
+    ?.split(/\r?\n/)
+    .map((line) => line.trim())
+    .findLast(Boolean)
+
+/**
+ * `message` (already redacted) as a new error. A start whose process ended before it answered
+ * carries its exit code as `startExitCode` and the last line it wrote to stderr, if it wrote
+ * one, as `startExitDetail`: the server names the chat's agent, what it said and where to
+ * check it. Passed through every later rethrow, which keeps only the message.
+ */
+function claudeStartError(
+  message: string,
+  cause: unknown,
+  starting = false,
+  /** The last line the process wrote to stderr as the adapter read it, when the message has none. */
+  written?: string,
+): Error {
+  const error = new Error(message)
+  const exit = starting ? CLAUDE_PROCESS_EXIT.exec(message) : null
+  if (exit) {
+    const detail = lastLine(exit[2]) ?? written
+    return Object.assign(error, {
+      startExitCode: Number(exit[1]),
+      ...(detail ? { startExitDetail: detail } : {}),
+    })
+  }
+  if (typeof cause !== 'object' || cause === null || !('startExitCode' in cause)) return error
+  const { startExitCode, startExitDetail } = cause as {
+    startExitCode?: unknown
+    startExitDetail?: unknown
+  }
+  if (typeof startExitCode !== 'number') return error
+  return Object.assign(error, {
+    startExitCode,
+    ...(typeof startExitDetail === 'string' ? { startExitDetail } : {}),
+  })
+}
 
 function claudeStartupTimeoutMessage(phase: ClaudeStartupPhase, timeoutMs: number): string {
   const budget = describeDuration(timeoutMs)

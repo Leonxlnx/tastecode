@@ -48,6 +48,112 @@
   color: var(--nd-text);
 }
 
+/* ---------- Notes on the page (features/browser/PageNotes.tsx) ----------
+   A layer over the page while notes are taken: it takes the pointer, so the page under it
+   gets no clicks. The element under the pointer gets a thin outline in the window's
+   attention blue with its tag at its corner; a noted element keeps a solid outline and its
+   number. The note field is the menus' sheet (.yl-dd's tray, edge and shadow) hung under the
+   element. Nothing here is put into the page itself. */
+.f-browser-notes {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  outline: none;
+  cursor: crosshair;
+}
+
+.f-browser-notes[data-busy] {
+  cursor: progress;
+}
+
+.f-browser-notes__outline,
+.f-browser-notes__pinned {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--attention);
+  border-radius: var(--r-xs);
+  pointer-events: none;
+}
+
+.f-browser-notes__pinned {
+  border-width: 2px;
+  background: color-mix(in srgb, var(--attention) 8%, transparent);
+}
+
+.f-browser-notes__tag,
+.f-browser-notes__number {
+  position: absolute;
+  bottom: 100%;
+  left: -1.5px;
+  padding: 1px 5px;
+  border-radius: var(--r-xs);
+  background: var(--attention);
+  color: #fff;
+  font: 500 11px / 14px var(--font-mono);
+  white-space: nowrap;
+}
+
+.f-browser-notes__outline[data-inside] .f-browser-notes__tag {
+  top: 0;
+  bottom: auto;
+}
+
+.f-browser-notes__number {
+  top: -2px;
+  bottom: auto;
+  left: -2px;
+  min-width: 18px;
+  text-align: center;
+  font-family: var(--font-ui);
+}
+
+.f-browser-notes__field {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(296px, calc(100% - 20px));
+  padding: 8px;
+  border: 0.5px solid var(--yl-menu-edge);
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--yl-menu-tray);
+  background-clip: padding-box;
+  box-shadow: var(--yl-menu-shadow);
+  color: var(--nd-text);
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.f-browser-notes__about {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.f-browser-notes__about > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.f-browser-notes__field textarea {
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  outline: none;
+  resize: none;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text);
+  font: inherit;
+}
+
 /* ---------- Devices (panel/Devices.tsx) ----------
    The Simulator tool off macOS: the server's simulators and emulators as a list on the
    white card, built like Background tasks: two-line rows (the name, then its system and
@@ -119,7 +225,7 @@
   flex: none;
   padding: 1px 6px;
   border-radius: 5px;
-  background: rgb(0 0 0 / 5%);
+  background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text-2);
   font: 500 11px / 14px var(--font-ui);
 }
@@ -143,7 +249,7 @@
 
 .f-browser-devices__error {
   margin: 2px 10px 6px 36px;
-  color: #c4372b;
+  color: var(--yl-error);
   font: 400 12px / 16px var(--font-ui);
 }
 

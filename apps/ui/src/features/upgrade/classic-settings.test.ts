@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest'
+import main from '../../main.tsx?raw'
 import { MOVED_KEY, moveClassicSettings } from './classic-settings'
 
 describe('the classic settings', () => {
@@ -35,8 +36,9 @@ describe('the classic settings', () => {
     expect(localStorage.getItem('yolren.chat.codeWrap')).toBeNull()
   })
 
-  it('runs before the code blocks and the notifications read their settings', async () => {
-    const main = await import('../../main.tsx?raw').then((one: { default: string }) => one.default)
+  // main.tsx is read while the file is collected, not inside the test: a cold import waits
+  // for the transform queue the whole suite shares, which under load outlasted 5 s.
+  it('runs before the code blocks and the notifications read their settings', () => {
     const imports = [...main.matchAll(/^import .*'(.+)'$/gm)].map((one) => one[1])
     expect(imports.indexOf('./features/upgrade/classic-settings')).toBeGreaterThan(-1)
     expect(imports.indexOf('./features/upgrade/classic-settings')).toBeLessThan(

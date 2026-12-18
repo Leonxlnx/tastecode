@@ -1,6 +1,7 @@
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -9,9 +10,14 @@ import {
 } from 'react'
 import { flushSync } from 'react-dom'
 import '../styles/new-design.css'
+import '../styles/features/tab-pages.css'
 import { AgentsCard } from '../AgentsCard'
+import { NewLook } from '../features/upgrade/NewLook'
+import { ImportOffer } from '../features/imports/ImportOffer'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { Welcome } from '../Welcome'
+import { afterSettings, mayMoveFocus, shownAddress, shownChatBox, shownField } from './focusReturn'
+import { recentFirst, rests } from './rest'
 import { ChatView } from '../chat/ChatView'
 import {
   folderOf,
@@ -25,8 +31,12 @@ import {
 } from '../chat/store'
 import { Composer } from '../Composer'
 import { host } from '../host'
-import { onMenuCommand, steppedTab } from '../desktopMenu'
+import { creatifyBoxOf, onMenuCommand, shownProjectChip, steppedTab } from '../desktopMenu'
+import { toggleFast } from '../features/agentset/fast'
+import { isCreatify, setCreatify } from '../features/composer/creatify'
 import {
+  AppearanceIcon,
+  BrowserIcon,
   ChatIcon,
   HideChatIcon,
   NewTabIcon,
@@ -34,9 +44,18 @@ import {
   RightPanelIcon,
   SettingsIcon,
   StopIcon,
+  TerminalIcon,
+  WaitingIcon,
   YouIcon,
 } from '../icons'
+import { isWaitingKey, WAITING_KEYS } from '../features/waiting/keys'
+import { windowChords } from '../appKeys'
+import { windowKeysFromPages } from '../features/browser/shell'
+import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
+import { MessageIndexHost } from '../chat/MessageIndex'
+import { INDEX_KEYS, openIndex } from '../chat/navigator'
+import { shownLook, toggleLook } from '../theme'
 import { NO_FOLDER } from '../places'
 import {
   allProjects,
@@ -55,6 +74,7 @@ import {
   moveTab,
   goTo,
   loadPages,
+  NEW_CHAT_KEYS,
   NEW_TAB_KEYS,
   openTab,
   pageOn,
@@ -64,8 +84,11 @@ import {
   turnTo,
   withoutChats,
   withPanel,
+  withState,
 } from '../PageTabs'
 import { moved } from '../tabs'
+import { browserStateOf, kindOf } from '../pageKinds'
+import { linkTabOf, onTabAsk, type TabAsk } from '../tabAsk'
 import { ZoomPill } from '../ZoomPill'
 import { ImagePeek } from '../ImagePeek'
 import { ProfileMenu } from '../ProfileMenu'
@@ -101,10 +124,12 @@ import { openNewProject, useNewProject } from '../projectDialog'
 import { onSettingsAsk } from '../settingsAsk'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
+import { HomeBackdrop } from '../features/backdrop/home'
+import { HomeLine } from '../features/home/HomeLine'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
-import logo from '../assets/logo.png'
-import { PRODUCT_NAME } from '../product'
+import { typesCharacter } from '../engine/lib/shortcut-keys'
+import { faceOf, shownName, useMe } from '../me'
 
 const easeDrawer = bezier(0.35, 0, 0.65, 1)
 const DRAWER_MS = 360
@@ -139,8 +164,16 @@ const railFade = (open: number) => {
 
 const Settings = lazy(() => import('../Settings').then((m) => ({ default: m.Settings })))
 const NewProject = lazy(() => import('../NewProject').then((m) => ({ default: m.NewProject })))
+const Waiting = lazy(() =>
+  import('../features/waiting/Waiting').then((m) => ({ default: m.Waiting })),
+)
 const PullRequests = lazy(() =>
   import('../PullRequests').then((m) => ({ default: m.PullRequests })),
+)
+const Profile = lazy(() => import('../Profile').then((m) => ({ default: m.Profile })))
+const BrowserPane = lazy(() => import('../panel/Browser').then((m) => ({ default: m.BrowserPane })))
+const TerminalPane = lazy(() =>
+  import('../panel/Terminal').then((m) => ({ default: m.TerminalPane })),
 )
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -168,11 +201,24 @@ export function NewDesign() {
   const [visited, setVisited] = useState(() => [pages.on])
   if (!visited.includes(pages.on))
     setVisited([...visited.filter((id) => pages.tabs.some((tab) => tab.id === id)), pages.on])
+  // The tabs in the order they were last in front: a chat in a tab further back than the one
+  // just left gives its column back while it waits (ChatView's `resting`).
+  const [recent, setRecent] = useState(() => [pages.on])
+  if (recent[0] !== pages.on) setRecent(recentFirst(recent, pages.on, pages.tabs))
   const [before, setBefore] = useState<string | null>(null)
+  // What had the focus when Settings opened: it gets it back when Settings closes.
+  const settingsOpener = useRef<Element | null>(null)
   const mainCard = useRef<HTMLElement>(null)
   const chat = chatOf(active)
   useEffect(() => setCurrentChat(chat), [chat])
+  // The chat last in front in a card tab: a Browser tab's notes go to its box.
+  const lastChat =
+    recent
+      .map((id) => pages.tabs.find((one) => one.id === id))
+      .map((one) => (one ? chatOf(one.page) : null))
+      .find((id) => id !== null) ?? null
   const [profileOpen, setProfileOpen] = useState(false)
+  const me = useMe()
   const switcher = useRef<HTMLButtonElement>(null)
   const sliding = useRef<(() => void) | null>(null)
   const peekAt = useRef(0)
@@ -426,19 +472,45 @@ export function NewDesign() {
       was.tabs.some((tab) => tab.page === page) ? goTo(was, page) : openTab(was, page, last),
     )
 
+  // The shown page's chat box; none while the first-run sheet is up on it (it keeps the focus).
   const focusBox = () =>
-    requestAnimationFrame(() =>
-      shell.current
-        ?.querySelector<HTMLElement>('.yl-page[data-on] .yl-chat__field')
-        ?.focus({ preventScroll: true }),
-    )
+    requestAnimationFrame(() => shownChatBox(shell.current)?.focus({ preventScroll: true }))
+  // What a page opened from the palette or as a new tab types into (a Browser tab's address
+  // field, a chat's box) takes the focus once it is drawn, which can take a few frames; the
+  // palette may still hold the focus while it slides away, so the focus moves unless the
+  // person already typed elsewhere.
+  const focusShown = (
+    find: (root: ParentNode | null | undefined) => HTMLElement | null,
+    frames = 12,
+  ): void => {
+    requestAnimationFrame(() => {
+      const field = find(shell.current)
+      if (!field) {
+        if (frames > 0) focusShown(find, frames - 1)
+        return
+      }
+      if (mayMoveFocus(document, document.querySelector('.yl-pal')))
+        field.focus({ preventScroll: true })
+    })
+  }
+  const focusAddress = () => focusShown(shownAddress)
 
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
     if (!tab) return
     let next = closeTab(pages, id)
+    if (tab.page === 'settings' && id === pages.on) {
+      // Settings closing (Escape, Done, its tab, the key) leaves the focus on what opened it,
+      // or the shown page's chat box, not on the page's body.
+      const leaving = shell.current?.querySelector('.yl-page[data-on]')
+      requestAnimationFrame(() => {
+        if (!mayMoveFocus(document, leaving)) return
+        afterSettings(settingsOpener.current, shell.current)?.focus({ preventScroll: true })
+        settingsOpener.current = null
+      })
+    }
     if (
-      tab.page === 'settings' &&
+      (tab.page === 'settings' || tab.page === 'profile') &&
       id === pages.on &&
       before &&
       next.tabs.some((one) => one.id === before)
@@ -447,18 +519,44 @@ export function NewDesign() {
     setPages(next)
   }
 
+  // Ctrl+W and the palette's Close tab: the tab that comes to the front takes the typing (its
+  // chat box, its address field; a Terminal's prompt takes it itself), as a new tab does.
+  // Without it the focus fell to <body> and what was typed next went nowhere. Settings puts
+  // the focus back on what opened it (closePage).
+  const closeShown = () => {
+    const settings = active === 'settings'
+    closePage(pages.on)
+    if (!settings) focusShown(shownField)
+  }
+
+  // TasteCode's: the section Settings shows, kept while the app runs. Settings is drawn afresh
+  // each time it comes up (pageKinds.tsx), so the section the user picked lives here: back by
+  // its tab, the key or the profile menu, it is where they left it. A place that names a
+  // section (`run` goes up) goes there; a new start opens General.
   const [settingsAt, setSettingsAt] = useState<{ section: SettingsSection; run: number }>({
     section: 'general',
     run: 0,
   })
+  const keepSettingsSection = useCallback(
+    (section: SettingsSection) =>
+      setSettingsAt((was) => (was.section === section ? was : { ...was, section })),
+    [],
+  )
   const openSettings = (section?: SettingsSection) => {
     if (section) setSettingsAt((was) => ({ section, run: was.run + 1 }))
     if (active === 'settings') return
     if (panel.open && panel.wide) setWide(false)
+    settingsOpener.current = document.activeElement
     setBefore(pages.on)
     inTab('settings', true)
   }
   useEffect(() => onSettingsAsk((section) => openSettings(section)))
+  const openProfile = () => {
+    if (active === 'profile') return
+    if (panel.open && panel.wide) setWide(false)
+    setBefore(pages.on)
+    inTab('profile', true)
+  }
   useEffect(() => onPullRequestAsk(() => inTab('pull-requests')))
   const closeSettings = () => {
     const tab = pages.tabs.find((one) => one.page === 'settings')
@@ -503,11 +601,34 @@ export function NewDesign() {
 
   const toggleRightPanel = () => setPanelOpen(!panel.open)
 
-  const newTab = () => {
+  // A new tab: New chat (its key, the strip's +), or another kind the palette offers.
+  const newTab = (page = 'new-chat') => {
     if (panel.open && panel.wide) setWide(false)
-    setPages((was) => openTab(was, 'new-chat'))
-    focusBox()
+    setPages((was) => openTab(was, page))
+    if (page === 'new-chat') focusBox()
+    else if (page === 'browser') focusAddress()
   }
+
+  // A tab asked for elsewhere (the Browser pane's Open in a tab, a link's menu): it opens
+  // after the one up and comes up, as a new tab does.
+  const openAsked = useRef<(ask: TabAsk) => void>(() => {})
+  useEffect(() => {
+    openAsked.current = ({ page, state }) => {
+      if (!kindOf(page)) return
+      if (panel.open && panel.wide) setWide(false)
+      setPages((was) => openTab(was, page, false, state))
+    }
+  })
+  useEffect(() => onTabAsk((ask) => openAsked.current(ask)), [])
+  // A link's native menu, Open in Tab: the page in a Browser tab, in the user's session.
+  useEffect(() => {
+    const hear = (event: MessageEvent) => {
+      const url = linkTabOf(event)
+      if (url) openAsked.current({ page: 'browser', state: { url, session: 'user' } })
+    }
+    window.addEventListener('message', hear)
+    return () => window.removeEventListener('message', hear)
+  }, [])
 
   const showPane = (tab: TabId) => {
     if (tab !== panel.pane) keepPanel({ pane: tab })
@@ -597,13 +718,38 @@ export function NewDesign() {
     }
     const actions: (Omit<PaletteItem, 'group'> | false)[] = [
       { id: 'new-chat', label: 'New chat', icon: <NewChatIcon />, run: fresh },
-      { id: 'new-tab', label: 'New tab', keys: NEW_TAB_KEYS, icon: <NewTabIcon />, run: newTab },
+      {
+        id: 'new-tab',
+        label: 'New tab',
+        keys: `${NEW_TAB_KEYS}  or  ${NEW_CHAT_KEYS}`,
+        icon: <NewTabIcon />,
+        run: () => newTab(),
+      },
+      {
+        id: 'new-browser-tab',
+        label: 'New Browser tab',
+        icon: <BrowserIcon />,
+        run: () => newTab('browser'),
+      },
+      {
+        id: 'new-terminal-tab',
+        label: 'New Terminal tab',
+        icon: <TerminalIcon />,
+        run: () => newTab('terminal'),
+      },
       (pages.tabs.length > 1 || active !== 'new-chat') && {
         id: 'close-tab',
         label: 'Close tab',
         keys: MAC ? '⌘W' : 'Ctrl W',
         icon: <CloseIcon />,
-        run: () => closePage(pages.on),
+        run: closeShown,
+      },
+      here !== undefined && {
+        id: 'message-index',
+        label: 'Go to a message…',
+        keys: INDEX_KEYS,
+        icon: <YouIcon />,
+        run: () => openIndex(here.id),
       },
       working && {
         id: 'stop',
@@ -625,6 +771,13 @@ export function NewDesign() {
         run: () => go('pull-requests'),
       },
       {
+        id: 'waiting',
+        label: WAITING_WORDS.title,
+        keys: WAITING_KEYS,
+        icon: <WaitingIcon />,
+        run: () => inTab('waiting'),
+      },
+      {
         id: 'open-folder',
         label: 'Open folder…',
         icon: <FolderOpenIcon />,
@@ -638,6 +791,12 @@ export function NewDesign() {
         run: openSettings,
       },
       ...paletteActions(),
+      {
+        id: 'appearance',
+        label: shownLook() === 'dark' ? 'Light appearance' : 'Dark appearance',
+        icon: <AppearanceIcon />,
+        run: toggleLook,
+      },
       {
         id: 'sidebar',
         label: railOpen ? 'Close sidebar' : 'Open sidebar',
@@ -676,7 +835,10 @@ export function NewDesign() {
           label: one.title || 'New chat',
           detail: one.cwd ? folderOf(one.cwd) : 'No folder',
           icon: <ChatIcon />,
-          run: () => go(`chat:${one.id}`),
+          run: () => {
+            go(`chat:${one.id}`)
+            focusShown(shownChatBox)
+          },
         })),
       ...[NO_FOLDER, ...allProjects(workspace.opened)]
         .filter((project, at, all) => all.findIndex((one) => one.id === project.id) === at)
@@ -697,6 +859,9 @@ export function NewDesign() {
         .map((one) => ({ ...one, id: `action:${one.id}`, group: 'Actions' as const })),
     ]
   }
+
+  // The keys below also work while a Browser page has the focus.
+  useEffect(() => windowKeysFromPages(windowChords()), [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -719,19 +884,26 @@ export function NewDesign() {
       if ((MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey) && !e.shiftKey && !e.altKey) {
         const key = e.key.toLowerCase()
         const place = /^Digit[1-9]$/.test(e.code) ? Number(e.code.slice(5)) : 0
-        if (key === 't') {
+        // New tab's key, and New chat's: most chat and editor apps use it for a new chat.
+        if (key === 't' || key === 'n') {
           e.preventDefault()
           newTab()
           return
         }
         if (key === 'w') {
+          // One press closes one thing: the repeats of a held key (also of one that just closed
+          // a Browser pop-up window, whose focus then falls to this window) close nothing more.
+          if (e.repeat) {
+            e.preventDefault()
+            return
+          }
           const inPanel = panelColumn.current?.contains(document.activeElement)
           if (panel.open && panel.pane && (inPanel || chatHidden)) {
             e.preventDefault()
             closeTool(panel.pane)
           } else if (pages.tabs.length > 1 || active !== 'new-chat') {
             e.preventDefault()
-            closePage(pages.on)
+            closeShown()
           }
           return
         }
@@ -743,6 +915,14 @@ export function NewDesign() {
           return
         }
       }
+      if (isWaitingKey(e)) {
+        e.preventDefault()
+        // The overview of what waits: up, or closed when it's up.
+        const on = pages.tabs.find((tab) => tab.id === pages.on)
+        if (on?.page === 'waiting') closePage(on.id)
+        else inTab('waiting')
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === '/') {
         e.preventDefault()
         openSettings('shortcuts')
@@ -750,6 +930,8 @@ export function NewDesign() {
       }
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey) return
       if (e.altKey) {
+        // TasteCode's: AltGr arrives as Ctrl+Alt on Windows; AltGr+E types €, it hides nothing.
+        if (typesCharacter(e, MAC)) return
         if (e.code === 'KeyB') {
           e.preventDefault()
           toggleRightPanel()
@@ -782,17 +964,40 @@ export function NewDesign() {
     return () => document.removeEventListener('keydown', onKey)
   })
 
-  // The desktop menu's items that have no key here (desktopMenu.ts); Pin is ChatList's.
+  // The desktop menu's items that have no key here (desktopMenu.ts); Pin and Archive are
+  // ChatList's. Fast and Creatify flip what the model picker's and the chat box's switches do.
   useEffect(() =>
     onMenuCommand((command) => {
       if (command === 'focusComposer') focusBox()
       else if (command === 'openPullRequests') go('pull-requests')
-      else if (command === 'newProject')
+      else if (command === 'toggleFastMode') toggleFast()
+      else if (command === 'toggleDesignMode') {
+        const box = creatifyBoxOf(active, chat, panel.open && panel.wide)
+        if (box !== undefined) setCreatify(box, !isCreatify(box))
+      } else if (command === 'newProject')
         void openFolder().then(() => {
           go('new-chat')
           focusBox()
         })
-      else if (command === 'previousChat' || command === 'nextChat') {
+      else if (command === 'switchProject') {
+        // The project picker of New chat's box, where a chat's project is chosen; from any
+        // other page New chat comes up first. Not while the right panel covers the page.
+        if (panel.open && panel.wide) return
+        // A picker already open stays open. Timers, not frames: a window in the background
+        // draws no frames, and the menu works there too.
+        const open = (tries: number) => {
+          const chip = shownProjectChip(shell.current)
+          if (chip) {
+            if (chip.getAttribute('aria-expanded') !== 'true') chip.click()
+          } else if (tries > 0) window.setTimeout(() => open(tries - 1), 50)
+        }
+        if (active === 'new-chat') open(0)
+        else {
+          go('new-chat')
+          // Once New chat is drawn.
+          window.setTimeout(() => open(20), 0)
+        }
+      } else if (command === 'previousChat' || command === 'nextChat') {
         // As Ctrl+Tab: not while the chat is hidden behind the right panel.
         if (panel.open && panel.wide) return
         const next = steppedTab(pages, command === 'nextChat' ? 1 : -1)
@@ -851,10 +1056,10 @@ export function NewDesign() {
             >
               <span
                 className="nd-workspace__avatar"
-                style={{ backgroundImage: `url(${logo})` }}
+                style={{ backgroundImage: `url(${faceOf(me)})` }}
                 aria-hidden
               />
-              <span className="nd-workspace__name">{PRODUCT_NAME}</span>
+              <span className="nd-workspace__name">{shownName(me)}</span>
               <svg
                 className="nd-workspace__chevron"
                 width="10"
@@ -879,7 +1084,15 @@ export function NewDesign() {
               <span className="nd-top__slot" aria-hidden />
             </div>
           </div>
-          <ModuleNav active={active} onSelect={go} />
+          <ModuleNav
+            active={active}
+            onSelect={(page) => {
+              // The overview of what waits comes up beside the page that's up, not in its place.
+              if (page === 'waiting') inTab(page)
+              else go(page)
+              if (page === 'new-chat') focusBox()
+            }}
+          />
           <ChatList
             selected={chat}
             onSelect={(id, another) => (another ? inTab(`chat:${id}`) : go(`chat:${id}`))}
@@ -893,39 +1106,47 @@ export function NewDesign() {
           />
           {/* How the line to the server is doing (features/sidebar). */}
           <ConnectionLine />
+          {/* Once, after the classic interface: what changed (features/upgrade/NewLook.tsx). */}
+          <NewLook />
+          {/* Once, on a first start: the chats other agents saved here (features/imports). */}
+          <ImportOffer />
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
-          <AgentsCard onOpen={openSettings} />
+          {/* Its Accounts button: the agents' accounts (Settings › Agents). */}
+          <AgentsCard onOpen={() => openSettings('agents')} />
         </div>
       </aside>
       <main className="nd-main" ref={mainCard} inert={panel.open && panel.wide}>
         {pages.tabs.map((tab) => {
           const on = tab.id === pages.on
-          if (!on && (tab.page === 'settings' || !visited.includes(tab.id))) return null
+          const kind = kindOf(tab.page)
+          // A visited tab's page stays mounted while another is up, if its kind keeps it.
+          if (!on && (!kind?.stays || !visited.includes(tab.id))) return null
           const id = chatOf(tab.page)
           const turn = (page: string) => setPages((was) => turnTo(was, tab.id, page))
           return (
             <div
               key={tab.id}
               className="nd-body yl-page"
-              data-page={
-                tab.page === 'settings' || tab.page === 'pull-requests'
-                  ? tab.page
-                  : id
-                    ? 'chat'
-                    : undefined
-              }
+              data-page={kind?.dataPage}
               data-on={on || undefined}
+              data-panel-open={(tab.panel?.open && !tab.panel.wide) || undefined}
               inert={!on}
             >
-              {tab.page === 'new-chat' && <Welcome />}
+              {tab.page === 'new-chat' && <HomeBackdrop />}
+              {tab.page === 'new-chat' && <Welcome onDone={focusBox} />}
+              {tab.page === 'new-chat' && <HomeLine />}
               {tab.page === 'new-chat' && <Composer onSent={(sent) => turn(`chat:${sent}`)} />}
               {id && (
                 <ChatView
                   key={id}
                   id={id}
+                  resting={rests(recent, tab.id)}
                   onInfo={() => openTool('info')}
                   onChanges={() => openTool('changes')}
-                  onNew={() => turn('new-chat')}
+                  onNew={() => {
+                    turn('new-chat')
+                    focusBox()
+                  }}
                   onFork={(fork) => inTab(`chat:${fork}`)}
                 />
               )}
@@ -935,6 +1156,47 @@ export function NewDesign() {
                     onClose={closeSettings}
                     section={settingsAt.section}
                     run={settingsAt.run}
+                    onSection={keepSettingsSection}
+                  />
+                </Suspense>
+              )}
+              {kind?.id === 'browser' && (
+                <section className="yl-pane yl-tabpane" data-on="" aria-label="Browser">
+                  <Suspense fallback={null}>
+                    <BrowserPane
+                      active={on && !(panel.open && panel.wide)}
+                      close={() => closePage(tab.id)}
+                      tab={{
+                        start: browserStateOf(tab.state),
+                        chat: lastChat,
+                        onPage: (page) =>
+                          setPages((was) => withState(was, tab.id, page.url ? page : undefined)),
+                      }}
+                    />
+                  </Suspense>
+                </section>
+              )}
+              {kind?.id === 'terminal' && (
+                <section className="yl-pane yl-tabpane" data-on="" aria-label="Terminal">
+                  <Suspense fallback={null}>
+                    <TerminalPane active={on && !(panel.open && panel.wide)} />
+                  </Suspense>
+                </section>
+              )}
+              {tab.page === 'waiting' && (
+                <Suspense fallback={null}>
+                  <Waiting
+                    active={on && !(panel.open && panel.wide)}
+                    onOpen={(sent) => inTab(`chat:${sent}`)}
+                    onClose={() => closePage(tab.id)}
+                  />
+                </Suspense>
+              )}
+              {tab.page === 'profile' && (
+                <Suspense fallback={null}>
+                  <Profile
+                    onSettings={(section) => openSettings(section)}
+                    onPullRequests={() => go('pull-requests')}
                   />
                 </Suspense>
               )}
@@ -952,7 +1214,14 @@ export function NewDesign() {
       </main>
       {newProject.open && (
         <Suspense fallback={null}>
-          <NewProject key={newProject.run} start={newProject.kind} onDone={() => go('new-chat')} />
+          <NewProject
+            key={newProject.run}
+            start={newProject.kind}
+            onDone={() => {
+              go('new-chat')
+              focusBox()
+            }}
+          />
         </Suspense>
       )}
       <PageTabs
@@ -961,7 +1230,7 @@ export function NewDesign() {
         hidden={panel.open && panel.wide}
         onPick={(id) => setPages((was) => (was.on === id ? was : { ...was, on: id }))}
         onClose={closePage}
-        onNew={newTab}
+        onNew={() => newTab()}
         onMove={(id, to) => setPages((was) => moveTab(was, id, to))}
       />
       <ZoomPill />
@@ -973,7 +1242,10 @@ export function NewDesign() {
           setProfileOpen(false)
           if (returnFocus) switcher.current?.focus({ preventScroll: true })
         }}
-        onSettings={(section) => openSettings(section === 'shortcuts' ? 'shortcuts' : undefined)}
+        onSettings={(section) =>
+          openSettings(section === 'shortcuts' || section === 'agents' ? section : undefined)
+        }
+        onProfile={openProfile}
       />
       <RightPanel
         ref={panelColumn}
@@ -1076,6 +1348,7 @@ export function NewDesign() {
           onClose={closeSearch}
         />
       )}
+      <MessageIndexHost />
       <FeedbackSheet />
     </div>
   )

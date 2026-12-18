@@ -4,6 +4,7 @@
  * the names here must match). Items whose command has a key arrive as that key press instead,
  * and items for commands the interface doesn't have are left out of the menu.
  */
+import type { Chat } from './chats'
 import type { Pages } from './PageTabs'
 
 export const MENU_COMMANDS = [
@@ -13,6 +14,10 @@ export const MENU_COMMANDS = [
   'toggleSessionPin',
   'newProject',
   'openPullRequests',
+  'archiveSession',
+  'toggleFastMode',
+  'toggleDesignMode',
+  'switchProject',
 ] as const
 
 export type MenuCommand = (typeof MENU_COMMANDS)[number]
@@ -48,4 +53,35 @@ export function steppedTab(pages: Pages, step: -1 | 1): Pages | null {
   const at = pages.tabs.findIndex((tab) => tab.id === pages.on)
   const to = pages.tabs[(at + step + pages.tabs.length) % pages.tabs.length]
   return to ? { ...pages, on: to.id } : null
+}
+
+/** The chat box whose Creatify the menu's Toggle Creatify flips, for the page that's up: the
+    chat's (`chat`, its id), New chat's (null), or none (undefined) where no chat box can be
+    reached: another page, or the page hidden behind the wide right panel. */
+export function creatifyBoxOf(
+  page: string,
+  chat: string | null,
+  hidden: boolean,
+): string | null | undefined {
+  if (hidden) return undefined
+  if (page === 'new-chat') return null
+  return chat ?? undefined
+}
+
+/** The project picker the menu's Switch Project opens: the project chip of the shown page's
+    chat box (New chat's; an open chat's project is fixed, so its chip is off), unless the
+    first-run sheet is up on that page. */
+export function shownProjectChip(root: ParentNode | null | undefined): HTMLButtonElement | null {
+  const page = root?.querySelector('.yl-page[data-on]')
+  if (!page || page.querySelector('.f-agentset-welcome')) return null
+  const chip = page.querySelector<HTMLButtonElement>('.yl-chat__chip[aria-label^="Project:"]')
+  return chip && !chip.disabled ? chip : null
+}
+
+/** Whether the menu's Archive Chat archives this chat: when its row's menu offers Archive
+    (ChatList.tsx): the server keeps it, it isn't archived, pinned, working or waiting for you. */
+export function archivable(chat: Pick<Chat, 'archived' | 'status'> | undefined, pinned: boolean) {
+  return (
+    chat?.archived === false && !pinned && chat.status !== 'running' && chat.status !== 'waiting'
+  )
 }

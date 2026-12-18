@@ -6,7 +6,7 @@
  * holds the account until it resets, a full week spends it; a model's own window holds only
  * that model back.
  */
-import type { AgentLimit, AgentStanding } from '@yolren/contracts'
+import type { Agent, AgentLimit, AgentStanding } from '@yolren/contracts'
 import type { ResultOf } from '../core/dev'
 
 export type ProviderLimit = ResultOf<'usage.summary'>['limits'][number]
@@ -48,7 +48,7 @@ export function limitsOf(rows: readonly ProviderLimit[]): AgentLimit[] {
 }
 
 /** A limit as it stands now: a window whose reset has passed has started over. */
-function live(limit: AgentLimit, now: number): AgentLimit {
+export function live(limit: AgentLimit, now: number): AgentLimit {
   if (!limit.resetsAt || limit.resetsAt > now) return limit
   const { resetsAt: _passed, ...rest } = limit
   return { ...rest, percent: 0 }
@@ -76,7 +76,31 @@ export function standingOf(
   }
 }
 
+/** Whether a signed-in account on a plan shows no limits although its agent reports them:
+    not read yet (a provider that reads them only for a view that shows them), so a view that
+    shows them asks for them. */
+export function limitsUnread(agents: readonly Agent[]): boolean {
+  return agents.some(
+    (agent) =>
+      agent.can?.limits !== false &&
+      agent.accounts.some(
+        (account) => account.signedIn === true && !account.metered && account.limits.length === 0,
+      ),
+  )
+}
+
 /** The rows a limit source holds: none when it reports none or could not be read. */
 export function rowsOf(source: LimitSource | undefined): readonly ProviderLimit[] {
   return source?.status === 'ready' ? source.limits : []
+}
+
+/** How many limit resets an account can spend: the row that declares it can be spent as one
+    (`action: 'consume-reset'`), never a provider's name. Its count is the number its words
+    start with (the adapter writes "<n> available"), else the credits it lists. */
+export function resetsOf(rows: readonly ProviderLimit[]): number | undefined {
+  const row = rows.find((one) => one.action === 'consume-reset')
+  if (!row) return undefined
+  const said = Number.parseInt(row.valueLabel ?? '', 10)
+  const count = Number.isFinite(said) ? said : (row.resetCredits?.length ?? 0)
+  return count > 0 ? count : undefined
 }

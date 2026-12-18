@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ChatImportJobSchema, ChatImportScanSchema } from './chat-import.js'
+import { ComputerUseStatusSchema } from './computer.js'
 import {
   ModelConnectionListSchema,
   ModelConnectionModelsSchema,
@@ -31,6 +32,7 @@ import {
   UsageSchema,
 } from './domain.js'
 import { PhoneAccessStatusSchema, PhonePairingSchema, ProjectBrowseResultSchema } from './phone.js'
+import { ScheduleSchema, ScheduleSetupSchema } from './schedules.js'
 import {
   CheckoutPullRequestResultSchema,
   GitHubRepositoryNameSchema,
@@ -113,6 +115,8 @@ export const QueuedTurnSchema = z.object({
   text: z.string(),
   attachments: z.array(z.string()),
   createdAt: z.number(),
+  /** It goes as a plan turn (`thread.sendTurn` with `plan`). Absent: an ordinary one. */
+  plan: z.boolean().optional(),
 })
 export type QueuedTurn = z.infer<typeof QueuedTurnSchema>
 
@@ -361,6 +365,24 @@ export type McpTransport = z.infer<typeof McpTransportSchema>
 export const McpServerScopeSchema = z.enum(['project', 'global'])
 export type McpServerScope = z.infer<typeof McpServerScopeSchema>
 
+/**
+ * Where the provider loads an inherited (`global`) server from: its user
+ * settings, for every project (`user`); a file in the project that everyone
+ * who opens it shares, such as `.mcp.json` (`project`); the user's own
+ * settings for this project only (`local`); a plugin (`plugin`); a hosted
+ * connector of the user's account (`connector`); or settings an organization
+ * manages (`managed`).
+ */
+export const McpServerOriginSchema = z.enum([
+  'user',
+  'project',
+  'local',
+  'plugin',
+  'connector',
+  'managed',
+])
+export type McpServerOrigin = z.infer<typeof McpServerOriginSchema>
+
 export const McpAuthSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('unsupported') }),
   z.object({ status: z.literal('not_required') }),
@@ -423,6 +445,11 @@ export const McpServerSchema = z.object({
   description: z.string().optional(),
   version: z.string().min(1).optional(),
   scope: McpServerScopeSchema,
+  /**
+   * Where the provider loads an inherited server from. Absent: the provider
+   * does not say, or the server is TasteCode's own (`project` scope).
+   */
+  origin: McpServerOriginSchema.optional(),
   enabled: z.boolean(),
   /** Vendor-global inventory may not expose its underlying transport. */
   transport: McpTransportSchema.optional(),
@@ -793,6 +820,54 @@ export const UsageHistoryResultSchema = z.object({
 })
 export type UsageHistoryResult = z.infer<typeof UsageHistoryResultSchema>
 
+/**
+ * Totals over the chats this app's own store holds (not the providers' local
+ * histories, which `usage.history` reads): what the profile page shows. Side
+ * chats and other hidden threads count towards turns, messages and tokens but
+ * not towards `chats`.
+ */
+export const ProfileStatsSchema = z.object({
+  /** Chats a user sees in the sidebar. */
+  chats: z.number().int().nonnegative(),
+  /** When the oldest of them was started (Unix ms); absent with no chat. */
+  firstChatAt: z.number().int().nonnegative().optional(),
+  turns: z.number().int().nonnegative(),
+  /** Messages the user sent. */
+  messages: z.number().int().nonnegative(),
+  tokens: z.object({
+    /** Input tokens, cached input included. */
+    input: z.number().int().nonnegative(),
+    output: z.number().int().nonnegative(),
+  }),
+  /** Turns started per day in the asked time zone, oldest first, at most 400 days back. */
+  days: z.array(z.object({ date: z.string().date(), turns: z.number().int().positive() })),
+  /** Per source of chats (provider, ACP agent or API connection) and account. */
+  sources: z.array(
+    z.object({
+      provider: ProviderIdSchema,
+      /** The ACP agent, for chats run through one. */
+      agent: z.string().min(1).optional(),
+      /** The API connection, for chats run through one. */
+      connectionId: z.string().min(1).optional(),
+      /** Absent means the default account. */
+      accountId: AccountIdSchema.optional(),
+      chats: z.number().int().nonnegative(),
+      turns: z.number().int().nonnegative(),
+      tokens: z.number().int().nonnegative(),
+    }),
+  ),
+  /** Tokens per model, where the agent named the model with its usage. */
+  models: z.array(
+    z.object({
+      provider: ProviderIdSchema,
+      model: z.string().min(1),
+      chats: z.number().int().nonnegative(),
+      tokens: z.number().int().nonnegative(),
+    }),
+  ),
+})
+export type ProfileStats = z.infer<typeof ProfileStatsSchema>
+
 export const ProviderLimitSchema = z.object({
   /**
    * Stable identity of this window within its provider, such as "five_hour"
@@ -1119,6 +1194,84 @@ export const ComposerDefaultsSchema = z.object({
 })
 export type ComposerDefaults = z.infer<typeof ComposerDefaultsSchema>
 
+/** One chat in `projects.list`, as listed inside its project. */
+export const ProjectSessionSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  provider: ProviderIdSchema,
+  agent: z.string().optional(),
+  /** Server-owned API connection used when restoring this chat. */
+  connectionId: z.string().min(1).optional(),
+  /** The provider account this chat is pinned to. Absent means default. */
+  accountId: z.string().min(1).optional(),
+  /**
+   * The earlier chat this one carries on (`thread.start`'s
+   * `continueFrom`), so the earlier chat can link to it.
+   */
+  continuedFrom: z.string().min(1).optional(),
+  createdAt: z.number(),
+  /** True while the agent is actively working on a turn. */
+  running: z.boolean(),
+  /**
+   * A turn of this chat is running outside TasteCode, in the provider's
+   * CLI or its own app. TasteCode shows it but cannot stop or steer it.
+   */
+  runningElsewhere: z.boolean().optional(),
+  /** Pinned chats appear in the rail's shared Pinned section. */
+  pinned: z.boolean().optional(),
+  /** Richer server-derived state for the inbox sidebar. */
+  status: ThreadInboxStatusSchema.optional(),
+  unread: z.boolean().optional(),
+  /**
+   * Its last turn was cut when the app closed (the server ended it as
+   * interrupted as it started again): the chat reads as stopped until
+   * another turn ends. Absent from servers that predate it.
+   */
+  stopped: z.boolean().optional(),
+  /** Absent until the server supports the inbox lifecycle. */
+  lifecycle: ThreadLifecycleSchema.optional(),
+  closedAt: z.number().optional(),
+  /** The private checkout branch, when this session is isolated. */
+  worktreeBranch: z.string().optional(),
+  /**
+   * The folder the session works in when it is isolated: the project's
+   * folder inside its private checkout. Its files, changes, branch and
+   * terminals are there, not in the project folder. Absent for a session that
+   * works in the project folder, and from servers that predate it.
+   */
+  worktreePath: z.string().min(1).optional(),
+  /**
+   * The model of the chat's shared setup (`thread.settings`), so a
+   * list can show or filter by it. Absent until a client chose one.
+   */
+  model: z.string().min(1).optional(),
+  /**
+   * When the chat last had activity: a prompt, a turn starting or
+   * ending, a request for the user. Lets a list order chats by
+   * recency. Absent from servers that predate it.
+   */
+  lastActiveAt: z.number().optional(),
+})
+export type ProjectSession = z.infer<typeof ProjectSessionSchema>
+
+/**
+ * The chats of one project that changed since the list a client holds, in
+ * `projects.changed`. Applied in this order: `remove` drops chats by id,
+ * `update` replaces chats in place by id, `insert` adds chats at their index
+ * in the project's new list (in the order given), and `order`, when present,
+ * is every chat id of the project in its new order.
+ */
+export const ProjectSessionsChangeSchema = z.object({
+  path: z.string(),
+  remove: z.array(z.string()).optional(),
+  update: z.array(ProjectSessionSchema).optional(),
+  insert: z
+    .array(z.object({ index: z.number().int().nonnegative(), session: ProjectSessionSchema }))
+    .optional(),
+  order: z.array(z.string()).optional(),
+})
+export type ProjectSessionsChange = z.infer<typeof ProjectSessionsChangeSchema>
+
 export const methods = {
   'client.capabilities': {
     params: z.object({
@@ -1355,8 +1508,23 @@ export const methods = {
     params: z.object({ connectionId: z.string().min(1) }),
     result: ModelConnectionModelsSchema,
   },
+  /**
+   * `accountId` on `mcp.list`, `mcp.startOAuth`, `mcp.signOut`, `mcp.reconnect`
+   * and `mcp.removeInherited` names one of the provider's accounts; absent
+   * means the default account. The servers the provider inherits, their
+   * sign-ins and its own configuration are that account's, read and changed in
+   * its config folder, and only the project's chats on that account answer or
+   * reconnect. TasteCode's own project servers (`mcp.add`, `mcp.update`,
+   * `mcp.remove`) belong to the project and reach chats on every account, so
+   * those calls name none. Older servers ignore the field and answer for the
+   * default account.
+   */
   'mcp.list': {
-    params: z.object({ provider: ProviderIdSchema, projectPath: z.string().min(1) }),
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
+    }),
     result: z.object({
       capabilities: McpCapabilitiesSchema,
       servers: z.array(McpServerSchema),
@@ -1417,6 +1585,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ loginId: z.string().min(1), authUrl: HttpUrlSchema }),
   },
@@ -1435,6 +1604,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({}),
   },
@@ -1444,6 +1614,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({}),
   },
@@ -1456,11 +1627,27 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       serverId: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({}),
   },
+  /**
+   * `accountId` on the `skills.*` calls names one of the provider's accounts;
+   * absent means the default account. The provider's own skills and their
+   * on/off settings are that account's, read and written in its config folder.
+   * `skills.installFromFolder` copies into the project, for every account, and
+   * finds the new skill in that account's list. Older servers ignore the field
+   * and answer for the default account.
+   *
+   * `projectPath` absent asks for the skills that come with the app and no
+   * project's own: a chat with no folder has no project to name.
+   */
   'skills.list': {
-    params: z.object({ provider: ProviderIdSchema, projectPath: z.string().min(1) }),
+    params: z.object({
+      provider: ProviderIdSchema,
+      projectPath: z.string().min(1).optional(),
+      accountId: AccountIdSchema.optional(),
+    }),
     result: z.object({
       capabilities: SkillCapabilitiesSchema,
       skills: z.array(SkillSchema),
@@ -1473,6 +1660,7 @@ export const methods = {
       projectPath: z.string().min(1),
       skillId: z.string().min(1),
       enabled: z.boolean(),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ enabled: z.boolean() }),
   },
@@ -1481,6 +1669,7 @@ export const methods = {
       provider: ProviderIdSchema,
       projectPath: z.string().min(1),
       folderPath: z.string().min(1),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ skill: SkillSchema }),
   },
@@ -1765,6 +1954,23 @@ export const methods = {
     }),
   },
   /**
+   * Start a new local branch at the checkout's HEAD and switch to it, keeping
+   * every uncommitted change in place (`git switch -c`). Refused when the name
+   * is not a valid branch name or a branch of that name already exists.
+   */
+  'workspace.createBranch': {
+    params: z.object({
+      projectPath: z.string().min(1),
+      threadId: z.string().min(1).optional(),
+      branch: z
+        .string()
+        .min(1)
+        .max(200)
+        .refine((value) => !value.startsWith('-'), 'expected a branch name'),
+    }),
+    result: z.object({ branch: z.string().min(1) }),
+  },
+  /**
    * Push the checkout's branch to its remote, setting the upstream on the
    * first push. Refused on a detached HEAD. Never forces.
    */
@@ -1950,54 +2156,23 @@ export const methods = {
            * rather than as a project of their own.
            */
           chat: z.boolean().optional(),
-          sessions: z.array(
-            z.object({
-              id: z.string(),
-              title: z.string(),
-              provider: ProviderIdSchema,
-              agent: z.string().optional(),
-              /** Server-owned API connection used when restoring this chat. */
-              connectionId: z.string().min(1).optional(),
-              /** The provider account this chat is pinned to. Absent means default. */
-              accountId: z.string().min(1).optional(),
-              /**
-               * The earlier chat this one carries on (`thread.start`'s
-               * `continueFrom`), so the earlier chat can link to it.
-               */
-              continuedFrom: z.string().min(1).optional(),
-              createdAt: z.number(),
-              /** True while the agent is actively working on a turn. */
-              running: z.boolean(),
-              /**
-               * A turn of this chat is running outside TasteCode, in the provider's
-               * CLI or its own app. TasteCode shows it but cannot stop or steer it.
-               */
-              runningElsewhere: z.boolean().optional(),
-              /** Pinned chats appear in the rail's shared Pinned section. */
-              pinned: z.boolean().optional(),
-              /** Richer server-derived state for the inbox sidebar. */
-              status: ThreadInboxStatusSchema.optional(),
-              unread: z.boolean().optional(),
-              /** Absent until the server supports the inbox lifecycle. */
-              lifecycle: ThreadLifecycleSchema.optional(),
-              closedAt: z.number().optional(),
-              /** The private checkout branch, when this session is isolated. */
-              worktreeBranch: z.string().optional(),
-              /**
-               * The model of the chat's shared setup (`thread.settings`), so a
-               * list can show or filter by it. Absent until a client chose one.
-               */
-              model: z.string().min(1).optional(),
-              /**
-               * When the chat last had activity: a prompt, a turn starting or
-               * ending, a request for the user. Lets a list order chats by
-               * recency. Absent from servers that predate it.
-               */
-              lastActiveAt: z.number().optional(),
-            }),
-          ),
+          /**
+           * The project's folder is not there (moved, renamed or deleted) as
+           * the server last looked: its chats cannot start or resume until it
+           * comes back. The server looks again from time to time and announces
+           * `projects.changed` when this flips. Absent while the folder is
+           * there, and from servers that predate it.
+           */
+          missing: z.boolean().optional(),
+          sessions: z.array(ProjectSessionSchema),
         }),
       ),
+      /**
+       * The list's revision: `projects.changed` with the next revision and
+       * `sessions` carries what changed since. Absent when the server cannot
+       * name one (older servers, or a list newer than its last change).
+       */
+      revision: z.number().int().nonnegative().optional(),
     }),
   },
   /**
@@ -2087,12 +2262,17 @@ export const methods = {
       exitCode: z.number().int().nullable(),
     }),
   },
-  /** Renew short provider notification leases while a settings view is visible. */
+  /**
+   * Renew short provider notification leases while a settings view is visible.
+   * `accountId` watches that account's own skills and servers, as `skills.list`
+   * and `mcp.list` read them; absent means the default account.
+   */
   'providers.watch': {
     params: z.object({
       provider: ProviderIdSchema,
       projectPath: z.string(),
       targets: z.array(z.enum(['skills', 'mcp', 'commands'])).max(3),
+      accountId: AccountIdSchema.optional(),
     }),
     result: z.object({ expiresInMs: z.number().int().positive() }),
   },
@@ -2242,7 +2422,8 @@ export const methods = {
       hunkId: z.string().min(1),
       decision: DiffDecisionSchema,
     }),
-    result: z.object({ diff: SessionDiffSchema }),
+    /** `undo`: after a reject, what `thread.undoReview` takes to put the hunk back. */
+    result: z.object({ diff: SessionDiffSchema, undo: z.string().min(1).optional() }),
   },
   'thread.reviewFile': {
     params: z.object({
@@ -2251,6 +2432,16 @@ export const methods = {
       path: z.string().min(1),
       decision: DiffDecisionSchema,
     }),
+    /** `undo`: after a reject, what `thread.undoReview` takes to put the file back. */
+    result: z.object({ diff: SessionDiffSchema, undo: z.string().min(1).optional() }),
+  },
+  /**
+   * Puts back what one reject of a hunk or a file took out, with the `undo` it answered.
+   * Good until the chat's next turn starts; refused, with nothing written, when the files
+   * changed since so that it no longer applies.
+   */
+  'thread.undoReview': {
+    params: z.object({ threadId: z.string(), undo: z.string().min(1) }),
     result: z.object({ diff: SessionDiffSchema }),
   },
   /** Persistent token totals, with money only when the provider reports it. */
@@ -2280,6 +2471,14 @@ export const methods = {
       account: z.object({ provider: ProviderIdSchema, accountId: AccountIdSchema }).optional(),
     }),
     result: UsageHistoryResultSchema,
+  },
+  /** Read-only totals over this app's own chats, for the profile page. */
+  'profile.stats': {
+    params: z.object({
+      /** IANA time zone the days are counted in; absent means the server's own. */
+      timeZone: z.string().min(1).max(80).optional(),
+    }),
+    result: ProfileStatsSchema,
   },
   /** Clears the generated local usage index and starts a cold background scan. */
   'usage.resetHistory': {
@@ -2513,6 +2712,12 @@ export const methods = {
       model: z.string().optional(),
       effort: z.string().optional(),
       serviceTier: z.string().optional(),
+      /**
+       * Plan first: the agent explores and writes a plan but changes no files. Only for an
+       * engine whose capabilities declare `plan`; the server refuses it for any other. The
+       * turn that runs it carries `plan` on its `turn.started`.
+       */
+      plan: z.boolean().optional(),
     }),
     result: z.discriminatedUnion('queued', [
       z.object({ queued: z.literal(false), turnId: z.string() }),
@@ -2525,6 +2730,11 @@ export const methods = {
     result: z.object({
       items: z.array(QueuedTurnSchema),
       canSteer: z.boolean(),
+      /**
+       * A Stop holds these prompts: none goes until the user sends again (or sends one of
+       * them). False while they go one per turn. Absent: an older server that does not say.
+       */
+      held: z.boolean().optional(),
     }),
   },
   'thread.deleteQueuedTurn': {
@@ -2629,6 +2839,25 @@ export const methods = {
   'phone.removeDevice': {
     params: z.object({ deviceId: z.string().min(1) }),
     result: PhoneAccessStatusSchema,
+  },
+  /** Whether computer use is available here, turned on, and which chats control the computer. */
+  'computerUse.status': {
+    params: z.object({}),
+    result: ComputerUseStatusSchema,
+  },
+  /** Turning computer use off also ends every chat's control at once. */
+  'computerUse.setEnabled': {
+    params: z.object({ enabled: z.boolean() }),
+    result: ComputerUseStatusSchema,
+  },
+  /**
+   * End a chat's control of the computer: the action under way is cancelled,
+   * the chat's turn stops, and its next action asks the user again. Without
+   * `threadId`, every chat's.
+   */
+  'computerUse.stop': {
+    params: z.object({ threadId: z.string().min(1).optional() }),
+    result: ComputerUseStatusSchema,
   },
   'sidebar.updateSettings': {
     params: SidebarSettingsSchema.partial(),
@@ -2758,6 +2987,42 @@ export const methods = {
     }),
     result: SimulatorStateSchema,
   },
+  /** Every scheduled chat, of every project, with its next and last run. */
+  'schedules.list': {
+    params: z.object({}),
+    result: z.object({ schedules: z.array(ScheduleSchema) }),
+  },
+  /**
+   * Make a schedule, or replace the setup of the one `id` names (its last run
+   * stays). Refused for the `full` access level unless `confirmFullAccess`:
+   * a run starts an agent with nobody there to watch it.
+   */
+  'schedules.save': {
+    params: z.object({
+      id: z.string().min(1).max(64).optional(),
+      setup: ScheduleSetupSchema,
+      confirmFullAccess: z.boolean().optional(),
+    }),
+    result: ScheduleSchema,
+  },
+  /** A paused schedule keeps its setup and starts nothing until resumed. */
+  'schedules.setPaused': {
+    params: z.object({ id: z.string().min(1).max(64), paused: z.boolean() }),
+    result: ScheduleSchema,
+  },
+  /** Chats the schedule already started stay. */
+  'schedules.remove': {
+    params: z.object({ id: z.string().min(1).max(64) }),
+    result: z.object({}),
+  },
+  /**
+   * Start a run now, as if it were due, paused or not. Refused while the
+   * previous run's chat still has a turn going.
+   */
+  'schedules.runNow': {
+    params: z.object({ id: z.string().min(1).max(64) }),
+    result: z.object({ threadId: z.string().min(1) }),
+  },
 } as const
 
 export type MethodName = keyof typeof methods
@@ -2799,6 +3064,7 @@ export const channels = {
     success: z.boolean(),
     error: z.string().nullable(),
   }),
+  /** `accountId`: the account the sign-in ran as; absent means the default account. */
   'mcp.oauth': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
@@ -2806,14 +3072,23 @@ export const channels = {
     loginId: z.string().min(1),
     success: z.boolean(),
     error: z.string().nullable(),
+    accountId: AccountIdSchema.optional(),
   }),
+  /**
+   * `accountId` on `mcp.changed` and `skills.changed` names the one account
+   * whose list changed. Absent: the change may concern every account's list
+   * for the project (TasteCode's own project servers changed, or an older
+   * server sent it), so clients read each of the provider's lists again.
+   */
   'mcp.changed': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
+    accountId: AccountIdSchema.optional(),
   }),
   'skills.changed': z.object({
     provider: ProviderIdSchema,
     projectPath: z.string().min(1),
+    accountId: AccountIdSchema.optional(),
   }),
   'commands.changed': z.object({
     provider: ProviderIdSchema,
@@ -2886,6 +3161,11 @@ export const channels = {
     threadId: z.string(),
     items: z.array(QueuedTurnSchema),
     canSteer: z.boolean(),
+    /**
+     * A Stop holds these prompts: none goes until the user sends again (or sends one of
+     * them). False while they go one per turn. Absent: an older server that does not say.
+     */
+    held: z.boolean().optional(),
   }),
   /** The desktop hid or showed models in its picker. */
   'models.hidden': z.object({ keys: z.array(z.string()) }),
@@ -2905,10 +3185,21 @@ export const channels = {
    * was started, renamed, pinned, moved or deleted, or a project was added,
    * renamed, pinned or removed, possibly by another client. Clients call
    * `projects.list` again; older clients ignore it.
+   *
+   * `revision` is the list's revision after the change. With `sessions`, the
+   * change touched chats only: a client whose list has revision `revision - 1`
+   * may apply `sessions` (each project's changed chats; projects not named are
+   * unchanged) instead of reading the list. Any other client, and every client
+   * when `sessions` is absent, reads `projects.list` again.
    */
-  'projects.changed': z.object({}),
+  'projects.changed': z.object({
+    revision: z.number().int().nonnegative().optional(),
+    sessions: z.array(ProjectSessionsChangeSchema).optional(),
+  }),
   /** Phone access changed: turned on or off, a phone paired, connected or left. */
   'phone.changed': PhoneAccessStatusSchema,
+  /** Computer use was turned on or off, or a chat began or ended controlling the computer. */
+  'computerUse.changed': ComputerUseStatusSchema,
   'terminal.output': z.object({
     terminalId: TerminalIdSchema,
     data: z.string(),
@@ -2923,6 +3214,8 @@ export const channels = {
   'simulator.changed': SimulatorStateSchema,
   /** A simulator was opened for a thread (for example by an agent calling `device_open`). */
   'simulator.opened': SimulatorOpenedEventSchema,
+  /** A schedule was made, changed, removed, or ran or was skipped: the whole list again. */
+  'schedules.changed': z.object({ schedules: z.array(ScheduleSchema) }),
 } as const
 
 export type ChannelName = keyof typeof channels

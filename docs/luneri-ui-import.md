@@ -5,7 +5,8 @@ commit `14aa60ec5` ("Yolren: a fast desktop app for coding agents"). It runs on 
 backend through a bridge under `apps/ui/src/engine/`. His files are kept as close to his
 originals as possible so his later pushes apply as a diff.
 
-Last imported commit: `14aa60ec5`.
+Last imported commit: `14aa60ec5`, then the designer's `itsluneri/yolren` push `551b32f` (head
+`9898674`, his dark mode; see "The designer's dark mode" below).
 
 ## Path mapping
 
@@ -67,6 +68,35 @@ Each entry names the step of the base work that made the edit:
 - **base**: fixes made while integrating the steps.
 - **perf**: speed with long chats; nothing drawn differently.
 
+### `apps/ui/src`: visuals that never break (2026-12-18)
+
+- `chat/Visual.tsx`: `parseVisual` moved to `chat/visualSpec.ts` (ours; re-exported here), which
+  refuses prototype names and takes fields agents get slightly wrong; each drawing sits behind an
+  error boundary; a fence that cannot be drawn is one quiet line with Show source (`Broken`); the
+  ghost and the drawing share one `figure`, drawn still (`data-still`) unless it mounted while
+  arriving; cut lists say how many rows were left out; chart kinds carry their values in a
+  `.yl-sr` list; Line hides its change when the first value is 0; Checks counts every row.
+- `chat/VisualKinds.tsx`: numbers through `toNumber`, Range takes reversed ends, Funnel stays in
+  its column, Palette takes only a plain colour (`backgroundColor`), Table sorts numbers given as
+  text and says `aria-sort`, Choices close once you answered (`VisualAnswer`), cut lists say how
+  many rows were left out.
+- `chat/visualKit.ts`: `words` writes objects and lists as words, `toNumber`, `beyond`,
+  `VisualAnswer`. `chat/Markdown.tsx`: every `visual` fence goes to `Visual`.
+  `chat/ChatView.tsx`: a text row with a visual gets `VisualAnswer` (your next message).
+- `styles/chat.css`: `.yl-vis[data-still]`, the ghost rows, `.yl-vis__more`, `.yl-vis-broken`,
+  a negative bar, two-line bar labels.
+
+### `apps/ui/src`: three more visual shapes (2026-12-18)
+
+- `chat/VisualKinds.tsx`: `Delta` (kind `delta`, before and after with the change).
+  `chat/Visual.tsx`: Steps take an optional state per item (`data-state`, `data-states`), Stats an
+  optional trend (`.yl-vis__spark`). `styles/chat.css`: their rules.
+
+### `apps/ui/src`: the profile menu's width (2026-12-18)
+
+- `ProfileMenu.tsx`: `menuWidth(mac)` replaces the constant 216 px: 232 px off the Mac, where "Ctrl /" is
+  wider than "⌘/" and cut "Keyboard shortcuts". The Mac's menu is as it was.
+
 ### Workspace and config (6)
 
 - `apps/ui/package.json` (scaffold, engine, clean): name `@harness/ui` (was `@yolren/web`),
@@ -112,6 +142,13 @@ Each entry names the step of the base work that made the edit:
   - answers: `ChatQuestion` is `{…} & ChatQuestionExtras` (`other`, `secret`);
     `| ChatDraftMessage` (`chat.draft`) in `HostMessage`. Why: typed answers; a refused message
     goes back into its box.
+
+### `apps/ui/src`: a failed sign-in check on Settings > Agents (2026-12-18)
+
+- `Settings.tsx`: `standingText` headlines an account whose sign-in check failed with one sentence
+  (`settings/problem.ts`, ours) when the server passed a raw command failure on ("… exited with
+  code 1"); the raw text stays as the status's hover text and as a note in the account's opened
+  detail.
 
 ### Desktop host (4)
 
@@ -229,14 +266,35 @@ Each entry names the step of the base work that made the edit:
   one-question card once its own words are chosen. Why: questions that take typed words (and
   secrets) can be answered in the card.
 
+### `apps/ui/src`: the Pull requests error card (2026-12-18)
+
+- `PullRequests.tsx`, `styles/desktop.css`: the error card's "Try again" (or the sign-in button)
+  moves inside `.yl-prs__askcard`, under the text, as the other error cards have theirs; the tray
+  under the card (`.yl-prs__asktray`) is gone.
+
+### `apps/ui/src`: polish of the new Settings surfaces (2026-12-18)
+
+- `styles/desktop.css`: Settings search's results (`.yl-set__found`, ours, in his file) wear
+  the menus' sheet: `--yl-menu-edge` border with `background-clip: padding-box`,
+  `--yl-menu-shadow` and the `yl-dd-in` entrance (they had a card's hairline and no float).
+- Ours, for the record: Schedules' New schedule gets his turning plus (`.yl-set__plus`), its
+  Time and Date fields lose `mono`, and its access strip hides its bar by
+  `::-webkit-scrollbar`; a next run's time uses a numeric hour; Appearance's picture preview
+  and its miniature box draw their edges as borders (`styles/features/backdrop.css`).
+
 ### `apps/ui/src`: example data, product name, desktop menu (7)
 
 - `ChatList.tsx` (panels): `EXAMPLES = host.demo` (was `!host.available`); the desktop menu's
   Pin or Unpin Chat through `onMenuCommand` (`desktopMenu.ts`); the delete confirmation reads
   `PRODUCT_NAME`. Why: example chats were listed next to the server's in a browser with the
-  engine; the menu item did nothing; the product's name.
+  engine; the menu item did nothing; the product's name. Also the menu's Archive Chat for the
+  chat that's up, where `archivable` (`desktopMenu.ts`, the row menu's rule) allows it. Why:
+  the menu item was left out because nothing in the page answered it.
 - `pages/NewDesign.tsx` (panels, shell): the menu's keyless commands through `onMenuCommand`
-  (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`);
+  (Focus Composer, Open Pull Requests, Add Project…, Previous / Next Chat with `steppedTab`;
+  Toggle Fast Mode with `toggleFast`, Toggle Creatify with `setCreatify` for the box
+  `creatifyBoxOf` names; Switch Project… brings New chat up and clicks the project chip
+  `shownProjectChip` finds, qa10c bug 6);
   the sidebar name reads `PRODUCT_NAME`; `<UpdateButton />` in `.nd-top__actions` and a
   `useEffect(() => watchChats(...))` (shell). Why: those menu items did nothing; the product's
   name; updates in the sidebar's top bar, and the shell hears which chats work or need you.
@@ -248,6 +306,12 @@ Each entry names the step of the base work that made the edit:
   `host.demo`. Why: the server reports no background tasks; examples only in the demo.
 - `workspace.ts` (panels): the example projects (start project and project list) only when
   `host.demo`. Why: examples only in the demo.
+
+### `apps/ui/src`: Ctrl+N for a new chat (2026-12-18)
+
+- `pages/NewDesign.tsx`, `PageTabs.tsx`, `Settings.tsx`: Ctrl+N (Cmd+N) opens the same new chat tab
+  as Ctrl+T (`NEW_CHAT_KEYS`), listed beside New tab in the palette and in Settings > Keyboard
+  shortcuts.
 
 ### `apps/ui/src`: fixes (4)
 
@@ -321,11 +385,39 @@ said so (it is one more edited file).
   the module assumed changed nothing visible, and a kept level the shell had overridden
   jumped two steps.
 
+- `Settings.tsx` (QA round 6, bug 43): in Keyboard shortcuts, Next tab, Previous tab and Go
+  to line read `MAC ? '⌃Tab' : 'Ctrl Tab'`, `MAC ? '⌃⇧Tab' : 'Ctrl Shift Tab'` and
+  `MAC ? '⌃G' : 'Ctrl G'`, as the row Go to a tab already does. Why: the three were Mac glyphs
+  on every system, while their neighbours read Ctrl on Windows and Linux (the keys are Ctrl on
+  every system).
+
+- `ProfileMenu.tsx`, `panel/CodeEditor.tsx` and `panel/Files.tsx` (shortcut label style;
+  `panel/Files.tsx` not counted above): off macOS, Keyboard shortcuts in the profile menu
+  reads `'Ctrl /'`, the editor's Go to line hint `'Ctrl G'`, and the Files panel's `MOD` is
+  `'Ctrl '` (Duplicate, Go to file and Ask an agent to edit read `Ctrl D`, `Ctrl P`,
+  `Ctrl K`). macOS keeps its glyphs. Why: these three wrote the keys joined by a plus
+  (`Ctrl+G`) while Settings > Keyboard shortcuts and the other hints write them apart
+  (`Ctrl G`). `shortcutLabels.test.ts` (ours) fails on a `Ctrl+` in any non-comment source
+  line.
+
 - `panel/Files.tsx` and `styles/panel.css` (QA round 4, Go to file hint; neither counted
   above): the Go to file button gets the class `f-files-goto`, and panel.css hides its hint
   while the button is pressed (`.f-files-goto.yl-tool[aria-pressed='true'] > .nd-tip`), as
   `.yl-sim__tool[data-lit] > .nd-tip` already does for the simulator's tools. Why: with the
   pointer still on the button, its hint "Go to file Ctrl+P" was drawn over the open sheet.
+
+- `workspace.ts` and `places.ts` (QA rounds 5 and 6, bugs 42 and 44; neither counted above):
+  the store starts on the project you picked last (`switchProject` keeps the picks, the last
+  first, in `yolren.projects.picked` through `places.ts`' new `loadPicked`/`savePicked`) and
+  only without one on the folder opened here last, as before. Once the server has listed its
+  projects, `allProjects` leaves out a folder opened here that the server no longer lists,
+  except one opened here and not listed yet (`waiting`, which before `foldersMoved()` in
+  `features/sidebar/store.ts`, ours, holds every opened folder); `watchPlaces` moves the store
+  off a project that is no longer there, to your earlier pick that still is, else the folder
+  opened here last that still is, else No folder, and reads a listed server project's branch
+  on the first list. Why: Remove from sidebar only told the server, so a new chat and
+  Settings (Connections, Skills) stayed on the removed folder over a relaunch, the folder menu
+  still offered it, and a turn sent from there put it back.
 
 ### `apps/ui/src`: gaps closed after the upgrade check of 2026-12-09
 
@@ -336,6 +428,11 @@ null, parts, setParts)`, after the block that puts a fork's message in the box
   (`features/drafts/kept.ts`, ours). Why: 0.5.1 kept what you typed and didn't send per chat,
   across opening another chat and a restart; the box lost it when its tab turned to another
   chat. No visual change.
+
+### `apps/ui/src`: one note for a cut turn (2026-12-18)
+
+- `chat/items.tsx`: `Turn` leaves out the line "Cut off after 7s when Syntax closed" when the cut card
+  with Continue is shown (`cutCard`); the line stays on earlier turns, which have no card.
 
 ### Accounts: carrying a chat on as another account (2026-12-09)
 
@@ -369,6 +466,9 @@ the comments in his files are mostly gone; the code was checked to be the same.
 - `chat/ChatView.tsx` (#2788, #2800): queued messages leave the thread for his card over the
   chat box; our queue (`useQueue`, `chat/Queued.tsx`: Edit, Move, Remove) stays wired but has no
   queued rows to draw. The `Turn` drawn by our `ChatRow` gets his `agent` and `account` props.
+  Each row of his card ends with our `QueueRowActs` (`chat/Queued.tsx`: Edit and Remove, with
+  his `Act` buttons and icons), and `styles/chat.css` has `.yl-queue__acts` after his
+  `.yl-queue__one` rules (G-10). Why: a waiting message could not be taken back or edited.
 - `Settings.tsx` (#2779, #2794, #2788): `Segments` and `Field` stay, exported, after his new
   `Note`; `ArchiveSetting` stays first after the notifications in General, then his Chat and
   While an agent works sections. Why: `settings/McpServers.tsx`, `SkillList.tsx`,
@@ -386,6 +486,725 @@ Not merged, because each needs a choice between his version and ours: #2786 (his
 against ours in `features/sidebar/ProjectMenu.tsx`) and #2793 (his agent browser against
 #2725's), with #2796 and #2798, which contain #2793.
 
+### `apps/ui/src`: possessives of agent names (2026-12-18)
+
+- `Settings.tsx`: `{possessive(agent.name)} own sign-in` (`possessive.ts`, ours) where it had
+  `{agent.name}’s`, so a name that ends in s ("ACP agents") reads right.
+
+### `apps/ui/src`: the turn window (perf, 2026-12-10)
+
+A long chat keeps only the turns near the screen and its newest two in the page; the rest is an
+empty space as tall as those turns were when last drawn (`chat/window.ts`, ours, says how).
+
+- `chat/ChatView.tsx`: `finding` and the find request moved up, before the scroller refs
+  (the window needs them). After the follower's effects, `useTurnWindow` says which turns are
+  drawn; the column draws those turns (each turn's rows, unchanged, in a `display: contents`
+  box with `data-turn`) and a space above and between them (`data-space`). The body of the old
+  `rows.map` is `drawRow`, unchanged. Earlier turns are asked of the server only once the
+  column starts at the chat's first turn (`atTop`). Why: a 1,500-turn chat drawn whole had about
+  209,000 nodes, took ~9 s to open and ~16 s to switch to, and a stream blocked the window.
+- `chat/items.tsx`: the edit morph finds what's below a message with `rowsAfter` (window.ts)
+  and the column by its class, and the space under a message from the next row with
+  `rowsAfter`. Why: a turn's rows are no longer all siblings in the column.
+- `chat/rows.ts` (ours): `rowsOf` also says where each turn's rows start (`starts`).
+
+### `apps/ui/src`: why a held-back Browser tab waits (2026-12-18)
+
+- `panel/Browser.tsx`: `StartPage` takes `waiting` and, for a tab held back because its page froze
+  the window, says why under "Open a page" (`WAITING_DETAIL`). Nothing else changes.
+
+### Pull request status and Fix CI (2026-12-11)
+
+Files already counted above. The status line and Fix CI live in the foot of Changes
+(`panel/Commit.tsx`, ours) and `features/commit/status.ts` (ours).
+
+- `packages/host-contracts/src/index.ts`: imports and re-exports `checks-extra.ts` (ours);
+  `| ChecksClientMessage` in `ClientMessage`, `| ChecksHostMessage` in `HostMessage`. Why: Fix CI
+  asks the desktop host for the end of a failed GitHub Actions job's log (`prs.log`).
+- `apps/desktop/src/host/index.ts`: a `prs.log` case that answers with `checkLog` from
+  `./checks` (ours). Why: the same.
+
+### `apps/ui/src`: a streamed answer revealed at an even pace (speed, 2026-12-11)
+
+The classic interface's reveal clock, brought over (`chat/reveal-clock.ts`, ours, with its test and
+fixture; `chat/smooth.tsx` and `styles/features/stream.css`, ours, say how it is used here).
+
+- `chat/ChatView.tsx`: the text row is drawn by `SayRow` (`chat/smooth.tsx`), which draws the same
+  `div.yl-say` with his `Markdown` and, while the answer is live, veils the text not shown yet;
+  his `Markdown` import moved there. Why: agents' text arrives in bursts and was drawn as it
+  came, a line ahead and then nothing; the classic interface (v0.5.1) revealed it 100-180 ms
+  behind the agent at an even pace.
+
+### `apps/ui/src`: a line above the chat box on New chat (2026-12-14)
+
+The line is ours (`features/home/HomeLine.tsx`, `styles/features/home.css`).
+
+- `pages/NewDesign.tsx`: `<HomeLine />` in the New chat page's body after `<Welcome />`, and its
+  import. Why: the user asked for a sentence above the chat box as Sable has it. Its CSS gives
+  the page's grid three rows only while the line is there and the first-run sheet is not; the
+  chat box keeps its exact place and his rules are not changed.
+
+### `apps/ui/src`: the animated background (2026-12-11)
+
+Ported from Sable into `features/backdrop/` (ours) and `styles/features/backdrop.css` (ours).
+
+- `pages/NewDesign.tsx`: `<HomeBackdrop />` first in the New chat page's body, and its import.
+  It renders nothing while the background is off (the default). Why: the field sits behind the
+  page's content.
+- `Settings.tsx`: an Appearance section (`'appearance'` in `SettingsSection`, its `SECTIONS`
+  entry after General with `AppearanceNavIcon`, one render line, the import). Why: the
+  background's settings.
+
+### `apps/ui/src`: line comments in Changes (2026-12-10)
+
+Comments on a diff's lines, gathered as the chat's pending review and sent to it as one message
+(`features/review/`, ours; styles in `styles/features/review.css`, ours).
+
+- `panel/Changes.tsx`: `Diff` takes the file's name and calls `useLineComments(file)`; each line
+  is drawn in a `Fragment` with what goes under it, its number is our button when the line takes
+  a comment (else his `span`, unchanged), and a picked line gets `data-picked`; comments whose
+  lines are no longer drawn go after the last line. `ChangesPane` draws `ReviewBar` between the
+  list and `CommitBox`; its count opens the files the comments are on. Why: the user asked for
+  line comments in the diff, as other apps have them. Without a chat on the card nothing
+  changes.
+- `styles/features/review.css` (ours) styles `.yl-diff__line[data-picked]` (a shade over the
+  line) and `.f-review-n` beside his `.yl-diff__n`; his rules are not changed.
+
+### `apps/ui/src`: keep or undo a hunk in Changes (2026-12-18)
+
+Leon's item 7 of 17 December, "Accept or reject single hunks in Changes", answered by the
+server's review (`features/review/hunks.tsx`, ours; `styles/features/hunks.css`, ours; the
+engine's `engine/chat/review.ts`; the messages in `packages/host-contracts/src/review-extra.ts`).
+
+- `panel/Changes.tsx`: `ChangesPane` reads the chat on the card (`useCurrentChat`, `useSummary`)
+  and calls `useHunkReview`, draws `HunkNotes` (what was undone, with Put back, or why nothing
+  was) at the top of the pane's body, and hands each `ChangeRow` its file's review. `Diff` draws
+  `FileActions` over the diff (also over a binary file's line), keeps each hunk header's own
+  `@@` line (`raw` on his `Line`) to find the server's hunk by its numbers, draws `HunkActions`
+  at the end of that header line, and folds the lines under a kept hunk until Show. His
+  markup, classes and words are unchanged; without a chat on the card, or without the server,
+  nothing is drawn.
+- `styles/features/hunks.css` (ours) sizes his quiet `.yl-set__btn` to sit in a header line and
+  uses his text colours; his rules are not changed.
+- Polish (2026-12-18): a disabled Keep, Undo or Put back hides its hover card, as a disabled
+  `.yl-set__btn` in the chat does (`chat.css`); it stayed grey while the action ran.
+
+### Plan mode (2026-12-11)
+
+A chat can plan first: its agent explores and writes a plan but changes no files, and the plan
+comes back as a card with Build it and Revise. His mode menu's reference has a Plan row
+(`DESIGN.md`); it is wired here. Ours: `chat/plan.ts` (the row and every word), `chat/PlanCard.tsx`
+(his wrap-up box holding a plan), `styles/features/plan.css`, the engine's part.
+
+- `packages/host-contracts/src/index.ts`: `ChatSetup` is `{…} & ChatSetupExtras` (`plan?`) and
+  the text `ChatItem` is `({…} & ChatTextExtras)` (`plan?: 'native' | 'plain'`), both from
+  `chat-extra.ts`; the import names them. Why: a chat's plan mode and its plans.
+- `Composer.tsx`: `planning` state, kept from the chat's `setup.plan` (one more field in the
+  setup stamp); where the agent can plan (`AgentCan.plan`), the Mode menu lists `PLAN_MODE`
+  after the access levels and the chip shows it while plan mode is on (`chip` in place of
+  `mode` in the chip and the menu's `value`); picking an access level ends plan mode; `choose`
+  takes `plan`; a message goes with `plan: true` in plan mode; `/plan` toggles it. Why: the
+  toggle on the chat box.
+- `chat/ChatView.tsx`: a text row with `plan` is a `PlanCard`; `readyPlan`, the newest plan with
+  nothing said since, looked for only while the chat is at rest, and `early` says for a plan
+  whether it is not that one. Why: the card offers Build it and Revise on the plan to build.
+- `chat/commands.ts`: `/plan` in `OWN`, offered only with `CommandContext.plan`, and an agent's
+  own `/plan` hidden. Why: plan mode from the keyboard.
+
+### A message sent while the agents load (QA round 8, 2026-12-12)
+
+- `Composer.tsx` (bug 3): one import and one call, `useHeldSend` (`features/composer/held.ts`,
+  ours), and `send` calls its `hold()` where it used to return when the box can't send yet. In
+  a chat the held message waits for the chat's info too, so it goes with the chat's own model.
+  Why: for the first seconds after start (until the first full roster is in) Enter did nothing
+  and said nothing; now the message goes as soon as its agent is known.
+
+### Computer use (2026-12-11)
+
+An agent can use this computer's screen, mouse and keyboard through TasteCode's own tools
+(`computerUse.*` on the server); ours: `packages/host-contracts/src/computer-extra.ts`,
+`engine/computer/service.ts`, `features/computer/`, `settings/ComputerUse.tsx` (shown from
+`settings/AgentGroups.tsx`, ours).
+
+- `packages/host-contracts/src/index.ts`: imports and re-exports `computer-extra.ts`;
+  `| ComputerClientMessage` in `ClientMessage`, `| ComputerHostMessage` in `HostMessage`. Why:
+  the window turns computer use on and off and stops it.
+- `chat/ChatView.tsx`: `<ComputerRow chat={id} />` (`features/computer/ComputerRow.tsx`, ours)
+  between the working row and the goal. Why: while the chat's agent uses the computer, the chat
+  says so over its box, with Stop.
+
+### `apps/ui/src`: fixes after QA round 8 (2026-12-12)
+
+- `panel/Browser.tsx` (bug 1, a page that closes itself): the view's `close` and `destroyed`
+  events run `closePage()` while that view is still the tab's, so the tab goes back to its start
+  page as Close page leaves it, and the next address, chat link or agent page mounts a new view.
+  Why: Electron destroys a page that calls `window.close()` but keeps its `<webview>` with the
+  last picture, so every later address or Reload went to a page that no longer existed ("Invalid
+  guestInstanceId") and the tab was dead until it was closed; Leon chose the start page over the
+  last picture (2026-12-13, A2).
+
+### A word for people updating from the classic interface (2026-12-14)
+
+A one-time card for installs that ran 0.5.1 (`features/upgrade/NewLook.tsx`, ours, with its test;
+`styles/features/upgrade.css`, ours; it reuses his agents card's classes from `desktop.css`).
+
+- `pages/NewDesign.tsx`: `<NewLook />` in the sidebar above `<AgentsCard />`, and its import.
+  It renders nothing on a fresh install. Why: after the update the app looks different and
+  nothing said so (w10 gap G-11).
+
+### Account names (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `AgentAccount` is `{…} & AgentAccountExtras`
+  (`agents-extra.ts`, ours: an optional `label`), and its import. Why: the name a user gave an
+  account (0.5.1's "Work", "Ultra2") reaches the window; the engine fills it from
+  `accounts.list`, leaving out the server's own "Default" and "Account <n>".
+- `agents.ts`: `nameOf` returns the label first. Why: an account is called by its name
+  wherever one is named (Settings > Agents rows, the account chip, the limit notes).
+- `Settings.tsx` (`AccountRow`): Rename in the row's detail (with the default account's note
+  too, for an agent that has further accounts), an inline field over the row as the sidebar's
+  rename has (`.f-agentset-rename`, `styles/features/agentset.css`, ours) calling
+  `renameAccount`; a named account's e-mail as a note in its detail. Why: there was no way to
+  name an account, and the e-mail would otherwise leave the row once a name stands there.
+
+### Changes when git is missing, and starting a repository (2026-12-14)
+
+Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
+`apps/desktop/src/host/panel.ts` (answers `git.init` with `fs.done`).
+
+- `packages/host-contracts/src/index.ts`: imports and re-exports `changes-extra.ts`;
+  `git.changes` is `({…} & ChangesExtras)` (`git?: 'missing'`); `| ChangesClientMessage`
+  (`git.init`) in `ClientMessage`. Why: without git every folder read as "Not a git repository".
+- `apps/desktop/src/host/panel.ts`: `readChanges` adds `git: 'missing'` when git isn't found;
+  `apps/desktop/src/host/index.ts`: one `case 'git.init'`.
+- `apps/ui/src/host.ts`: `Changes` carries `git?`; new `startRepository(path)`.
+- `panel/Changes.tsx`: "Git isn't installed." with the install line (as Settings shows the one
+  for gh) when `git` is `'missing'`; the "Not a git repository" empty state gets the action
+  "Start a repository here" and shows its error in place of the detail. Why: a folder without git
+  had no way to start one from the app (G-03).
+
+### `apps/ui/src`: Settings without Claude Code's own lists (2026-12-14)
+
+- `Settings.tsx` (S07-03): `Connections` and `Skills` render only `McpServers` and `SkillList`
+  (ours); his host-backed "MCP servers" and "Skills and commands" groups above them (with
+  `ServerRow`, `SkillRow`, `MenuChip`, `NewCard`, `Note`, `SCOPE_NAME`, `serverState`) are
+  removed. Why: the host answered them by starting the `claude` on PATH on its default
+  configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
+  read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
+  the chats may not load. The per-agent lists cover each agent and account.
+- `Settings.tsx` and `workspace.ts` (2026-12-18): `useFolder` reads `settingsProjectOf`, the
+  picked project or, with No folder picked, the first project listed. Why: Skills and
+  Connections asked to "Pick a project in the sidebar first", but clicking a sidebar project
+  only folds it, and every window that never opened a folder itself starts on No folder.
+
+### `apps/ui/src`: the agents card and the chat box agree (2026-12-14)
+
+- `AgentsCard.tsx` (S01-03): "Connect your agents" shows only while no agent passes
+  `canRun` (`models.ts`, the chat box's rule), not while none reads signed in for sure.
+  Why: Leon decided the card hides when any chat source can run.
+
+### `apps/ui/src`: a 100 % zoom is kept (2026-12-14)
+
+- `zoom.ts` (S07-10): `zoomTo` keeps every level in `yolren.zoom`, 1 included (it removed
+  the key for 1), and `startZoom` opens at `DEFAULT_ZOOM` (110 %) while nothing is kept (was
+  1, which the desktop shell then turned into 110 %). The shell no longer sets a zoom on load.
+  Why: Leon decided 100 % chosen with Ctrl+0 is kept like any level.
+
+### `apps/ui/src`: opening a chat reads it (2026-12-14)
+
+- `chat/store.ts` (S01-11): `seen()` sends `chat.read` for a chat just opened
+  (`setCurrentChat`, or the chat put back at start once the list brings it) without asking
+  `document.hasFocus()`; list changes still need the focus. Why: Leon decided opening a chat
+  counts as read, as in 0.5.1; a chat opened in an unfocused window stayed new.
+
+### `apps/ui/src`: the Latest pill above the box's note (2026-12-14)
+
+- `chat/ChatView.tsx` and `styles/chat.css`: the Latest pill (`.yl-thread__jump`) gets
+  `--yl-note-room` (the reach `useNoteRoom` already measures) and adds it to its `bottom`.
+  Why: scrolled up while the box showed a note, the pill sat on the note at 905 and 1003 px.
+
+### `apps/ui/src`: a chat cut by quitting reads Stopped (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `ChatSummary.stopped?: boolean`.
+- `chats.ts` (S01-09): `ChatStatus` has `stopped`; `listed` gives it to a resting chat
+  with `stopped` ahead of the unread mark; Activity lists it under Earlier.
+- `ChatList.tsx`: `SAID.stopped = 'Stopped'`; no mark of its own.
+  Why: Leon decided a chat whose turn was cut by quitting reads as stopped, the chat page's
+  word, and does not come back as new.
+
+### `apps/ui/src`: the Browser's address field (2026-12-14)
+
+- `panel/Browser.tsx` (`submit`): the field is left before the address opens, not after. Why:
+  leaving it put back the address of the render before, so after Enter on a typed address that
+  opened a new view, the field showed the previous page's address (an agent's, over a page in
+  the user's session) until the new view navigated, and for good when its load failed.
+- `panel/Browser.tsx` (`shownIn`, S05-16): the address field shows nothing for the empty page an
+  agent's new view starts on (`AGENT_BLANK`, in the agent's session) until the shell has loaded
+  the agent's address, also on focus, leaving the field and Escape. Why: it flashed
+  "about:blank" while the agent's page started. The user's own about:blank still shows.
+- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__box`, `.yl-address__rest`, S05-06): at
+  rest, the page's own address is drawn over the (then transparent) field as its host and its
+  path; the path is cut at its end, the host never (when even the host doesn't fit, its start goes
+  and its end stays). Focused, the field shows the whole address as before. Why: the input cut a
+  long host at its end, so "accounts.google.com.example…" could hide the real site; pop-up titles
+  already keep the end of the host (apps/desktop browser-popups.ts).
+- `panel/Browser.tsx`, `styles/panel.css` (`.yl-address__session`, S05-03): while the page on
+  screen runs in the agent's session, the address field starts with the word Agent in
+  `--nd-text-2`, outside the input (not editable or selectable with the address), with a tooltip
+  and the same words in the field's name and description. Why: since #2878 the user can stay and
+  sign in on an agent's page, which the agent can then use, and nothing said whose session it was.
+
+### `apps/ui/src`: Ask first on an agent that can't ask (2026-12-14)
+
+- `Composer.tsx` (S03-09): `composerNote(...)` gets `cantAsk` (from `askLost` in
+  `chat/composerNote.ts`, ours), and the note line has one more branch that says
+  `cantAsk(runner.name)` (`engine/agents/words.ts`, ours). Why: a chat set to Ask first that
+  moved to an agent whose declared modes leave Ask first out showed Auto-approve with no word.
+
+### The server could not start (2026-12-14)
+
+- `Composer.tsx`: `useHeldSend` returns `{ hold, unsent }` and gets `failed` from
+  `features/sidebar/server-start.ts` (ours); a note "This message wasn’t sent: … server isn’t
+  running." above the box while `unsent`. Why: a message typed while the app's server could not
+  start (its port taken) was held silently for good (QA round 10, qa10c bug 5).
+
+### pps/ui/src: focus after New chat opens and Settings closes (2026-12-14)
+
+- pages/NewDesign.tsx (qa10c bug 3): ocusBox skips the box while the first-run sheet is up
+  (shownChatBox, pages/focusReturn.ts, ours); the sidebar's New chat, a chat's New chat and
+  New project's Done call it too; Settings keeps what opened it and, when it closes, gives the
+  focus back to that or to the shown page's chat box (fterSettings, mayMoveFocus).
+- Welcome.tsx: onDone, called after Done (New chat puts the focus in its chat box).
+  Why: the focus fell to the page body, so the next Tab started at the sidebar's first button.
+
+### `apps/ui/src`: the box's note in a darker grey (2026-12-14)
+
+- `styles/desktop.css`: `.yl-chat__note` is `--nd-text-2` (was `--nd-text-3`). Why: its 13 px
+  text had 3.43:1 on white, below WCAG AA's 4.5:1; `--nd-text-2` has about 5.3:1. The git
+  error note keeps its red (`.nd .f-git-error`).
+
+### `apps/ui/src`: a chat on an agent this build leaves out (2026-12-14)
+
+- `packages/host-contracts/src/agents-extra.ts`: `AgentsStateExtras.offered?: string[]`.
+- `agents.ts` (QA round 10, bug 4): the store keeps `offered` from `agents.state`.
+- `Composer.tsx`: `composerNote(...)` gets `notInBuild` (from `notInBuild` in
+  `chat/ownModel.ts`, ours, which also keeps such a chat's own agent and model in the chips),
+  and the note line has one more branch that says `notInBuildNote(name)`
+  (`engine/agents/words.ts`, ours). Why: an OpenCode chat in the release edition said "Claude
+  Code doesn't list Opus 5.5 now" under an Opus 5.5 chip.
+
+### `apps/ui/src`: the box says when no agent is set up (2026-12-14)
+
+- `Composer.tsx` (QA round 10, bug 2): `composerNote(...)` gets `noAgent` (the full roster is
+  in and no agent that can run lists a model, `usable`), and the note line has one more branch that says `NO_AGENT`
+  (`engine/agents/words.ts`, ours). Why: with no agent installed, Enter on New chat did nothing
+  and said nothing.
+
+### `apps/ui/src`: the chat box's foot at a narrow width (2026-12-14)
+
+- `styles/desktop.css` (QA round 10, qa10a bug 2): the tray's groups and chips shrink (the
+  folder chip first, by a large weight), each chip down to its icon (`min-width: 33px`), their
+  words cut with an ellipsis and laid out as a block at rest; `.yl-chat__model` gets a
+  `max-width` that keeps it out of send's column, and the model's name gives way inside it.
+  Why: at a 900-905 px window the folder name ran into Local and the effort chip into Send.
+- `Composer.tsx` (same): the project chip's `title` is the chat's folder or the project's name
+  (was the chat's folder only); the branch and place chips get a `title` with their word.
+- `styles/desktop.css` (QA round 10, recheck 2): a tray chip wraps, so a word with less room
+  than about four letters drops to a cut-off second line (icon alone); the model and effort
+  buttons do the same with their chevron first in the flow and drawn last (`row-reverse`), the
+  effort giving way first; below a 300 px box the model's line takes the whole row
+  (`margin-right: 0`, `max-width: 100%`) and the row gets 3 px more at its foot so the line
+  ends above Send. Why: at a 900 px window with the right panel the model read "Op…".
+- `styles/chat.css` (same): the head's title keeps about four letters
+  (`min-width: calc-size(...)`); its folder and branch chips give way first and wrap their
+  name out the same way, leaving the icon. Why: the head read "Live tu…" and "al…".
+
+### `apps/ui/src`: two unnamed accounts on one plan (2026-12-14)
+
+- `agents.ts` (QA round 10, qa10b bug 2): `nameOf` numbers the second and later accounts of
+  one agent that would read alike without a label or an address ("Max", "Max 2"), in the
+  order of the agent's accounts. Why: two such accounts both read "Max".
+- `Settings.tsx` (same): the rename field's placeholder asks `nameOf` (label left out) instead
+  of its own `email ?? plan ?? agent name`, so one place decides the name.
+
+### `apps/ui/src`: a new project made without git says so (2026-12-14)
+
+- `packages/host-contracts/src/index.ts`: `project.made` gets `note?: string`.
+- `connect.ts`: `createProject` passes the host's `note` on (`Made.note`).
+- `NewProject.tsx`: a `note` state; a project made with a note stays in the sheet with the note
+  in the error row (`data-note`), the button reads Done and closes it, the kind chip is off.
+- `styles/desktop.css`: `.yl-np__error[data-note]` in `--nd-text-2`. Why: with Set up git on a
+  computer without git the folder was made as a plain one and nothing said so (gaps G-03); the
+  host (`apps/desktop/src/host/projects.ts`, ours) now returns "Git isn’t installed, so
+  <folder> was made without a repository."
+
+### The designer's dark mode (yolren `551b32f`, 2026-12-17)
+
+His repository `itsluneri/yolren` carries his history under other SHAs: `14aa60ec5` here has the
+same tree as yolren's `af9d962` (and `1df529d`). His push imported here is `551b32f` "Dark mode,
+the profile page and the Liquid Glass icon" (head `9898674`, his PR #14), applied as the change
+`1a6e64e..9898674`. The interface's files were merged three ways (`git merge-file`, his
+`1a6e64e` as the base); the three style sheets were ported rule by rule, keyed by selector,
+because many of our rules sit elsewhere in the file than in his `1a6e64e` (his change to a rule
+was applied where the rule is here; 25 changed rules belong to his unfinished pushes below and
+have no counterpart here). Taken: `theme.ts` (new), the Appearance choice in General, the
+palette's Dark or Light appearance, his colour roles and their dark values, every literal he
+turned into a role, the terminal's dark set, the editor's `light-dark()` colours, the
+`DesktopBridge.theme` contract line and, in the desktop shell, what `app:theme` does.
+
+- `index.html`: his inline start script is `public/theme-start.js` (ours), loaded by a plain
+  `<script src>` after the policy. Why: the page's Content-Security-Policy has
+  `script-src 'self'` and would block an inline script.
+- `Settings.tsx`: our backdrop page is imported as `Backdrop` (`Appearance as Backdrop`), so his
+  new `Appearance` (the theme choice, first in General) keeps its name; `import { WINDOWS }`
+  from `./system` (his line also names `SHOW_IN` and `TRASH`, which this file does not use).
+- `pages/NewDesign.tsx`: his palette item `appearance` and its imports; his Profile parts are
+  listed under "The designer's profile page" below.
+- `styles/desktop.css`: his roles block, `:root[data-theme='dark']`, the theme-swap and
+  view-transition rules at the top as in his file; his dark `.nd.nd` block after
+  `:root[data-theme='light'] .nd`; his `.yl-look*` rules after `.yl-set__state-text`. Our own
+  rules in his files (`.yl-seg__pill`, `.yl-set__form …`, `.yl-md__copy`) use his roles for the
+  literals he gave roles (`#fff` → `--yl-paper`, `rgb(0 0 0 / N%)` rings → `rgb(var(--yl-fg) /
+N%)`). `.yl-view img` keeps its white ground (a picture's).
+- `apps/desktop` (ours, his `main/index.ts` and `preload/index.ts` carried over by step 6):
+  `luneri-channels.ts` `theme`, `luneri-bridge.ts` `theme(source)`, `luneri-ipc.ts`
+  `parseLuneriTheme` and the handler, `luneri-window.ts` `luneriBackground(dark)` (his
+  `groundColour`: `#090909` or `#f3f4f6`), `main.ts` `applyLuneriTheme` (his `themeSource`
+  switch, also kept in `interface-theme.json` so a window opens in the chosen colour; his shell
+  starts on `system` every launch) and a `nativeTheme` `updated` listener that recolours the
+  interface's windows. The interface's windows no longer force `themeSource = 'light'`.
+- Our own style sheets (`styles/features/*.css`) and `features/backdrop/DitherField.tsx`: the
+  same literals on his roles, and the background field's ground follows the shown theme.
+
+### The designer's @ mentions of files (yolren `9898674`, 2026-12-17, draft)
+
+His @ mentions came from the same push (`MentionMenu.tsx`, the `mention` attachment in
+`message.ts`, `useFiles`/`filesFor` in `panel/QuickOpen.tsx`, the box's part in `Composer.tsx`).
+`MentionMenu.tsx` is his file unchanged under a header comment; his `.yl-mention__list` rule
+went into `styles/desktop.css` before `.yl-dd__me`, where his file has it.
+
+- `message.ts`: his `mention` attachment, `mentionFor` and the chip's `mention` branch, plus
+  `mentionWords` and `mentionTyped` (ours): the words a mention goes as and his `@` trigger as
+  functions, so the box, the draft and the tests share them. The chip also carries
+  `data-words`. Why: his engine sends a mention as a `file` part with `mention: true` (a field
+  in his contracts that ours do not have) and his host writes it into the agent's words as the
+  path in the project; here the window writes the same words itself, so nothing in
+  `packages/contracts` changes and every agent reads it the same way.
+- `chat/outgoing.ts`: a mention goes as those words, run on with the text around it (his
+  `outgoing` pushed a `file` part).
+- 2026-12-18 (`fix/mention-sends-path`): `mentionWords` writes `@` before the path, and
+  `@"path"` instead of backticks when the path holds a space. Why: a real Claude Code agent
+  got a file at the top of the folder as the bare word `numbers.txt` and did not take it for
+  a file; `@path` is the reference Claude Code's own box writes. The chip is unchanged.
+- `panel/QuickOpen.tsx`: his `readFiles`, `useFiles`, `filesFor`, `Found` and `Marked` exports;
+  `readFiles` also forgets a read that failed, so the next @ asks again.
+- `Composer.tsx`: his mention state, keys, `putMention` and sheet. The folder is our `cwd`
+  (his `root`), `found` is memoised on the list and what is typed, and his chip placing
+  (`setIn`) is ours split out of `attach`. A typed `@` that the + menu's MCP servers row put in
+  lists servers, not files (`extras.serving()`).
+- `ResourceMenu.tsx` (ours): a typed `@` no longer lists MCP servers; only the + menu's MCP
+  servers row does. Why: his `@` is the file sheet.
+- `features/drafts/kept.ts` (ours): a kept draft writes a mention as its words (`wordsOfBox`).
+- Not taken: his transcript's `FileChip` for a mention (it needs the `mention` field on the
+  shown message); a sent mention shows as its path in the words.
+
+### `apps/ui/src`: a skipped theme transition (2026-12-17)
+
+- `theme.ts` (his, new in `551b32f`): `paint` keeps the view transition it starts, catches the
+  rejection of its `ready` and ends the swap with `finished.then(done, done)` instead of
+  `finished.finally(done)`. Why: switching the theme again within about a second and a half
+  makes Chromium skip the running transition, which rejects `ready` with "AbortError: Transition
+  was skipped"; nothing handled it, so every quick second switch left an uncaught error in the
+  window's console. The look and its timing are unchanged.
+
+### The product's logo at the top left, and the app icon's small sizes (2026-12-17)
+
+Leon, after the first install of the build with the designer's icon: the app's top left showed
+the designer's own picture instead of the product's logo, and the taskbar icon was not clean
+along its top and bottom.
+
+- `assets/logo.png` (his profile picture, 1000 px): replaced by the product's logo, a 256 px
+  square made of his icon's background (`Yolren.icon/Assets/background.png`) with his icon
+  (`apps/desktop/assets/icon.png`) on it, without the light on the icon's outer edge. It is the
+  picture beside the product's name in the sidebar's top left (`.nd-workspace__avatar`) and in
+  the profile menu (`.yl-dd__avatar`); no code changed. A later push of his that touches this
+  file must not bring the portrait back.
+- `apps/desktop/assets/tastecode-app-icon.ico` (his `apps/desktop/assets/icon.ico`): the frames
+  of 16 to 64 px are his frames with one change, the outermost ring of pixels takes the colour of
+  the pixel next to it on the inside (alpha untouched). The frames of 96, 128 and 256 px and
+  `tastecode-app-icon.png` are byte for byte his. Why: his icon carries a light on its outer
+  edge that reads as glass at 256 px and as a hard bright line along the top and bottom at the
+  taskbar's size.
+
+### `apps/ui/src`: offering the sessions already on the computer (2026-12-18)
+
+Leon's item 6 of 17 December: offer the Claude Code and Codex sessions already on the machine
+on first start. Ours: `features/imports/` (the store and the sidebar card, with its test),
+`settings/ImportChats.tsx` (with its test), `engine/imports/` (answers `imports.*` from the
+server's `chatImport.*`), `packages/host-contracts/src/imports-extra.ts`.
+
+- `pages/NewDesign.tsx`: `<ImportOffer />` in the sidebar after `<NewLook />`, and its import.
+  It renders nothing except on a first start with sessions to offer. Why: the offer is drawn as
+  his agents card is, at the same place.
+- `Settings.tsx`: an Import chats section (`'import'` in `SettingsSection`, its `SECTIONS` entry
+  after Agents with `ImportNavIcon`, only with the engine; one render line; the import). Why:
+  the place the offer leads to, and the way back to it later.
+
+### `apps/ui/src`: Settings fixes (2026-12-18, settings/1218)
+
+- `Settings.tsx` (`AccountRow`): no Sign in or Use while the account's sign-in is still being
+  checked (`signedIn === null` without a problem). Why: both acted on a state not known yet.
+- `Settings.tsx` (`Agents`): reads the limits once as the page opens when a signed-in account on
+  a plan shows none (`limitsUnread`, engine). Why: Claude Code's limits are read only for a view
+  that shows them, so the page said "Its limits haven't been read yet" until refreshed.
+- `Settings.tsx` (`General`): Send a test names the bottom right on Windows. Why: Windows shows
+  its notifications there.
+- `pages/NewDesign.tsx` (`openSettings`): opened anew without a section, Settings starts on
+  General (`settingsSectionFor`, engine). Why: it reopened on the section another place last
+  asked for. And the Ctrl+Alt keys skip a press that types a character (`typesCharacter`). Why:
+  AltGr+E (€) hid the chat on Windows.
+- `GitHubSignIn.tsx` and `connect.ts`: the sign-in under way lives in `connect.ts`
+  (`startGitHubSignIn`, `cancelGitHubSignIn`, `useGitHubSignIn`), not in the button. Why:
+  unmounting the button (leaving Settings, its section or its tab) cancelled the sign-in.
+
+### The designer's profile page (yolren `551b32f`, 2026-12-17)
+
+His page as he built it, on this app's data: the name and picture kept by the desktop shell, the
+figures counted by the server over its own chats. What his page shows that the server cannot
+count is left out (see "Not imported"). Imported files:
+
+- `PictureCrop.tsx`: byte-identical to his.
+- `Profile.tsx` (edited): `AGENT_LOGO[agent.id]` is `logoFor(agent)`; `modelLook` finds the
+  model by id in the agents' own model lists (else shows the id, as his did); the Totals tiles
+  are Chats, Turns, Tokens and Since (his Time worked, At API prices, Files changed and Pull
+  requests are left out) and the note keeps its first sentence; no Share button and no Share
+  section; "Yolren" reads `PRODUCT_NAME` (three sentences); `hours`, `MONEY` and
+  `SHARE_WEEKS` went with the figures and the card that used them. Why: the server's store
+  holds no time worked, prices, changed files or pull requests, and his Share does nothing.
+- `me.ts` (edited): `readStats()` asks the engine (`host.engine`) and answers null where there
+  is no server or it failed, instead of his `profile-demo.ts` figures; `shownName` falls back
+  to `PRODUCT_NAME`. Why: no example figures outside his demo; the product's name.
+- `ProfileMenu.tsx`: his `me` row (picture and name, opens the page) and his Profile row,
+  `onProfile`; the name is `shownName(me)` (was `PRODUCT_NAME`).
+- `pages/NewDesign.tsx`: his lazy `Profile`, `openProfile`, the profile tab closing back to
+  the tab before it, the page's render, the sidebar's picture and name from `useMe()`; not his
+  palette item. `PageTabs.tsx`: unchanged; the tab is a page kind in `pageKinds.tsx` (ours:
+  `PROFILE`, his `yl-ptab__face` picture as the tab's icon, not kept mounted, like Settings).
+- `icons.tsx`: his `ProfileIcon`. `host.ts`: `profile.watch` is sent again after a host
+  restart (his `WATCHES`).
+- `styles/desktop.css`: his rules from `.yl-dd__me .yl-dd__name` to the end of his file
+  (`.yl-ptab__face`, `.yl-prof*`, `.yl-heat*`, `.yl-crop*`, their reduced-motion rules),
+  appended at the end, without the Share rules.
+- `packages/host-contracts/src/profile-extra.ts` (ours): his `Profile` and the
+  `profile.watch`, `profile.save`, `profile.state` and `profile.stats` messages; `ProfileStats`
+  has only the figures the server counts, and `profile.stats` may carry an `error`.
+- `apps/desktop/src/host/profile.ts` (his, rewritten): kept in the app's data folder
+  (`HARNESS_HOST_DATA_DIR`, set by `main.ts` to the shell's data folder; on Windows
+  `%APPDATA%TasteCodeprofile.json`), never `~/.yolren`; the picture must be a PNG, JPEG or
+  WebP data URL of at most 600 000 characters whose bytes start like that kind of picture;
+  every window the host serves hears a change. `host/index.ts`: the `profile.watch` and
+  `profile.save` cases.
+- `apps/ui/src/engine/profile/service.ts` (ours): `profile.stats` from the server's
+  `profile.stats` (days in the window's time zone; sources and accounts named as `Agent.id` and
+  `AgentAccount.id`).
+
+### The limit card's ways forward (yolren `9898674`, 2026-12-17)
+
+From his `chat/Cards.tsx` (`LimitCard`), `chat/resume.ts`, `ResetButton.tsx`, `icons.tsx`
+(`LimitIcon`), `agents.ts` (`spendReset`, `isOut`, `resetsLeft`), the `.yl-reset` rules of
+`styles/desktop.css`, and in his contracts `agents.reset` with `AgentAccount.resets` and
+`resetting` (added to `packages/host-contracts` as optional fields and one message). His host's
+`spendReset` is the engine's `agents.reset` (`engine/agents/service.ts`), which asks the
+server's `usage.consumeReset`; the count comes from the limit row that declares it can be spent
+(`action: 'consume-reset'`). His words and layout are kept. Ours, for Leon's rule that no
+account is ever switched by itself:
+
+- `chat/resume.ts`: an armed turn also remembers its agent, account and setup; `decide` (pure,
+  clock as input) sends it once on that account or drops it; it goes out from the main window
+  (`chat/resumeWatch.ts`), not from the card, so it does not need the chat on screen; a Web Lock
+  and a fresh read of the storage make it go once across windows. An arming whose time passed
+  while the app was closed is dropped and the card asks (his card sends it late).
+- `ResetButton.tsx`: a confirming click before a reset is spent (his spends on the first click),
+  and one spend per account a minute across windows.
+- `chat/items.tsx`: the server marks no turn as stopped at a limit, so the newest failed turn
+  whose account is full by the readings gets the card.
+- `chat/store.ts`: sending, stopping, deleting or moving the chat drops its armed turn.
+
+### `apps/ui/src`: the top row's height (2026-12-18)
+
+Leon, 17 Dec: the top of the window has no spacing. His row is 40 px (`--nd-head-h` in
+`desktop.css`, the same in yolren `9898674`), which puts the sidebar's buttons, the tabs and
+the window buttons 6 px under the window's upper edge.
+
+- `styles/panel.css`: `.yl-on`, `.yl-ptab` and the strip's `+` / more button take their top
+  offset from `--nd-tab-top` (half the row less half a 28 px pill; 6 px in a 40 px row) instead
+  of a literal 6 px, and the side chat window's header (`.yl-sidewin > .yl-pane__head`) is
+  `--nd-head-h` high instead of 40 px. Same pixels at 40 px.
+- `styles/desktop.css`: `--nd-head-h` is 44 px (was 40), `--nd-tab-top` added beside it. Every
+  part of the row stays on its middle line; the tabs still rise into the card. Two other
+  heights were built for Leon to choose from: 40 px (his, unchanged) and 48 px (the lab's own
+  value in `new-design.css`). `apps/desktop/src/luneri-window.ts` moves the macOS traffic
+  lights with the row (`LUNERI_HEAD_HEIGHT`).
+
+### Scheduled chats (2026-12-18)
+
+Leon's item 8 of the last-day plan: a chat that starts by itself at a set time.
+
+- `Settings.tsx`: a `schedules` section between Skills and Browser (`SettingsSection`,
+  `SECTIONS` with `HistoryIcon`, and the section's line in the content). The section itself is
+  ours (`settings/Schedules.tsx`, `features/schedules/schedules.ts`), built from his sheets,
+  rows, forms, `Segments`, `Field` and the chat box's `ModelPicker`.
+- `packages/host-contracts`: `schedules-extra.ts` (ours) and its two lines in `index.ts`.
+- `engine/chat/service.ts` (ours): `serverSetup`, so a schedule's setup reaches the server as a
+  new chat's does; `engine/schedules/service.ts` (ours) answers `schedules.*`.
+- A project's menu (`features/sidebar/ProjectMenu.tsx`, ours) has Schedules…, which opens that
+  section with the project's schedules alone. The narrow-form rules are ours too
+  (`styles/features/schedules.css`, `f-sched-*`); none of his rules changed.
+
+### Ship in the foot of Changes (2026-12-18)
+
+None of his files changed. Ship (commit, push and open the pull request in one go) lives in
+the foot of Changes, which is ours: `panel/Commit.tsx` (a Ship button beside Commit), the form
+`panel/Ship.tsx`, the chain `features/commit/ship.ts` and its rules in
+`styles/features/commit.css` (`f-ship-*`), all ours. The window message `repo.branch` and
+`RepoState.defaultBranch` are in `packages/host-contracts/src/git-extra.ts` (ours).
+
+### `apps/ui/src`: notes on the page in the Browser (2026-12-18)
+
+Leon's item 4 of 17 December ("click an element in the preview, write a note, and the agent gets
+it with a picture"). The mode itself is ours (`features/browser/PageNotes.tsx`, `notes.ts`).
+
+- `panel/Browser.tsx`: one more tool in the toolbar, Notes on the page (`PencilIcon`, in the same
+  folding slot as Open in a tab and Close page, shown while a page is up and answering); the
+  notes' bar (`NotesBar`) under the agent's bar; the notes' layer over the page; `endNotes`
+  called when an address is opened, the page is closed, navigates to another document, fails
+  or crashes; `BrowserTab` gains `chat`, the chat a tab's notes go to. Why: the notes are about
+  one page and go into one chat's box.
+- `pages/NewDesign.tsx`: a Browser tab is given `chat: lastChat`, the chat of the card tab last
+  in front. Why: a top Browser tab belongs to no chat of its own.
+- `panel/Browser.tsx` (Leon's item 5, Critique): one more tool after Notes on the page, Critique
+  (`ReviewIcon`, same folding slot), which puts the visible page's picture and a request naming
+  the bundled taste skill into the same chat box (`features/browser/critique.ts`, ours); for a
+  chat whose agent takes no pictures its label and the notes' bar say so instead.
+
+### `apps/ui/src`: no 0 tokens beside a cost in Chat info (2026-12-18)
+
+- `panel/Info.tsx` (D3 of the first real-agent run): Tokens in and Tokens out read through
+  `usedTokens`, which gives a dash, as Worked does, while no turn has reported a count. Why: a
+  stopped or steered Claude Code turn reports its cost and no counts, and Used read "0" beside
+  the cost. (The approvals' and the Browser rows' words of the same pull request are in the
+  engine, `engine/chat/items.ts`, `mirror.ts`, `waiting.ts`, `words.ts`, all ours.)
+
+### `apps/ui/src`: Settings that did not work (2026-12-18, settings2)
+
+Leon, 17 Dec: "think through every thing in the settings make it work". The new parts are ours
+(`settings/SignInScreen.tsx`, `settings/Looking.tsx`, `settings/escape.ts`).
+
+- `Settings.tsx`: an account whose agent signs in through its own CLI shows that terminal under
+  its row while it runs (`SignInScreen`, loaded only then); Escape closes an open Remove
+  confirmation or form before Settings (`closeInnermost`); Remove's sentence says the folder and
+  sign-in stay on the computer (it said "and its settings"); Agents says why the agents never
+  come when the server isn't reached (`Looking`) instead of "Looking for your agents…" for good.
+  Why: each said or did something untrue.
+- `Terminal.tsx`: `THEMES` and the font are exported for the sign-in terminal. Same look.
+- `agents.ts`: `typeSignIn` and `sizeSignIn` send keys and size to that terminal.
+
+### `apps/ui/src`: the app leaves you where you were (2026-12-18, stay)
+
+Leon, 18 Dec: "if you leave settings for a moment it doesnt switch to another tab". The scroll
+place is ours (`settings/place.ts`).
+
+- `Settings.tsx`: `onSection` tells the shell the section the user picks; drawn afresh, it is put
+  back where it was scrolled (`putBack`, until the rows are there or the user scrolls). Why: its
+  tab's page is not kept while another is up, so coming back showed another section at its top.
+- `pages/NewDesign.tsx`: `settingsAt` keeps the section Settings shows (it held only the last one
+  asked for); Ctrl+, and the profile menu no longer start on General; the limit card's Accounts
+  opens Agents. Why: the same.
+- `ProfileMenu.tsx`: Connect your agents opens Agents. Why: it opened whatever was last shown.
+
+### `apps/ui/src`: All chats makes only the rows near the view (2026-12-18)
+
+- `ChatList.tsx` (qa2 F10): Organize › All chats draws its one flat list through `WindowedRows`
+  (ours): only the rows near the sidebar's visible part are made, a spacer keeps the place of the
+  others, and the focused, dragged, renamed and menu rows are always made. `moving()` adds the
+  places of the rows not made to the FLIP snapshot. Why: with 2,000 chats the list made 2,001
+  rows, took about 2 s to appear and froze the window for about 5 s on the way back to Projects.
+  Same rows, order, keys and look.
+
+### `apps/ui/src`: the focus after Ctrl+W (2026-12-18)
+
+- `pages/NewDesign.tsx` (qa2 F6): Ctrl+W and the palette's Close tab go through `closeShown`,
+  which gives the tab that comes to the front the focus (`shownField`, `pages/focusReturn.ts`,
+  ours: its chat box, else its Browser's address field; a Terminal takes it itself). Why: the
+  focus fell to `<body>` and what was typed next went nowhere.
+
+### `apps/ui/src`: a Terminal kept the tab keys (2026-12-18, fix4)
+
+- `Terminal.tsx`: `leftToApp` and xterm's `attachCustomKeyEventHandler` leave Ctrl+Tab,
+  Ctrl+Shift+Tab and Ctrl+1-9 to the window, so they switch tabs from a Terminal tab or pane.
+  Why: xterm took every key it knows for the shell, and a keyboard user could not leave a
+  Terminal tab (QA w15-qa2 F1).
+- `Settings.tsx` (Keyboard shortcuts): Search, the sidebar, the right panel, Hide the chat, New
+  tab and Close tab say "(not in a Terminal)" on Windows and Linux. Why: the list said
+  "Everywhere", and a Terminal's shell takes those Ctrl keys.
+
+### `apps/ui/src`: a signed-out agent's failed turn (2026-12-18, fix4)
+
+- `chat/items.tsx` (`Turn`): a failed last turn whose account reads signed out
+  (`useAccountSignedOut`) shows Accounts beside Try again, opening Settings › Agents as the limit
+  card's Accounts does (the engine, ours, reads that account's sign-in again when a turn of it
+  fails). Why: the turn said "Please run /login" and offered only Try again (QA w15-qa2 F2).
+- `agents.ts`: `useAccountSignedOut` for that.
+
+### `apps/ui/src`: a picture as the New chat background (2026-12-18)
+
+- `host.ts`: `background.watch` is sent again after a host restart, as `profile.watch` is. The
+  picture itself (`features/backdrop/picture.ts`, `PictureBackdrop.tsx`), its Settings section and
+  `apps/desktop/src/host/background.ts` are ours.
+
+### `apps/ui/src`: a chat's own checkout, and a project folder that is gone (2026-12-18, folders)
+
+- `panel/parts.tsx` (`useFolder`): a chat's folder is `chatFolder(summary)` (`chat/folder.ts`,
+  ours): its own checkout (`ChatSummary.checkout`) before its project folder; `display` names the
+  checkout; `gone` says the folder is a project folder the server lists as gone. Why: a chat in a
+  private worktree showed the project folder in Changes, Files and the terminal.
+- `chat/ChatView.tsx`: `FilesRoot` is `chatFolder(summary)`, so links to files resolve in the
+  checkout. `panel/Commit.tsx` (ours) matches its chat by the same folder.
+- `Composer.tsx`: @ mentions, commands and skills read the chat's checkout; the project chip's
+  tooltip names it; a project whose folder is gone gets the note `folder-gone`
+  (`chat/composerNote.ts`, `goneFolderNote`: the server's own sentence) before a send.
+- `panel/Changes.tsx`: a gone project folder says "This folder is gone" instead of "Not a git
+  repository".
+- `ChatList.tsx`: a gone project's name says so on hover (`title`); no new look on the row.
+- `workspace.ts`: New chat and Ctrl+T move off a project whose folder is gone, as off a removed
+  one.
+
+### `apps/ui/src`: the box with no agent signed in points at Settings (2026-12-18, firstrun)
+
+- `Composer.tsx`: `noAgent` is computed once before `composerNote(...)` and also handed to
+  `cantRun(...)` (`engine/agents/words.ts`, ours) as `alone`. Why: on a first start with every
+  agent signed out the note said "… which you're not signed in to. Pick another model to send."
+  while the model picker had no model to pick; with `alone` it says where to sign in instead.
+
+### `apps/ui/src`: search across Settings (2026-12-18, search)
+
+- `Settings.tsx` (`Settings`): `SettingsSearch` (`settings/SettingsSearch.tsx`, ours) sits in the
+  title row between the title and Done; the list of section ids is now `SETTINGS_SECTION_IDS`
+  (the type is derived from it, so a test can see every page). Why: search across every
+  section (gap 74).
+- `styles/desktop.css`: `.yl-set__find`, `.yl-set__search`, `.yl-set__found`, `.yl-set__group`
+  and `[data-found]`, built from the existing tokens (`--yl-card-line`, `--yl-menu-tray`,
+  `--yl-menu-hover`, the nav row's focus ring).
+
+### `apps/ui/src`: the window's keys from inside a Browser page (2026-12-18, keys2)
+
+- `Settings.tsx` (Keyboard shortcuts): the "Everywhere", "Tabs" and "Right panel" rows come from
+  `appKeys.ts` (ours), which holds each row with its key presses and whether a Browser page gives
+  it up (`fromPages`: only the tab keys and Settings). Same rows, same words.
+- `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`).
+- `pages/NewDesign.tsx`: one effect hands those presses to the desktop shell
+  (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
+  key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
@@ -401,6 +1220,25 @@ against ours in `features/sidebar/ProjectMenu.tsx`) and #2793 (his agent browser
 
 ## Not imported
 
+From yolren `551b32f`: `profile-demo.ts` (his example figures), his `ShareIcon`, the Share
+button and Share section of `Profile.tsx` with their `.yl-prof__share` and `.yl-prof__card*`
+rules (his Share does nothing yet: "Coming soon"), the Totals tiles Time worked, At API prices,
+Files changed and Pull requests and the note's price sentence (the server's store does not hold
+those figures), his host's `chat/stats.ts`, `readChatRecord` and `profile.stats` case (his host
+read its own chat files; here the server answers), the `ProfileStats` fields `worked`, `cost`,
+`files`, `added`, `removed`, `prs`, `messages` per day and per-account `cost`, his family
+mapping of model ids to names in `modelLook` (`MODELS` is gone here), and his palette item
+`profile` in `NewDesign.tsx` (the page is reached from the profile menu only). The profile page
+itself is imported: see "The designer's profile page" above. The desktop shell's icon files of
+the same commit (`apps/desktop/assets`, `Yolren.icon`, `scripts/icons.js`, the
+`electron-builder.yml` icon line, `dockIcon`) are brought in separately.
+
+From yolren's history between `af9d962` and `1a6e64e`: his merged `unfinished/*` pull requests
+#3 to #13 (eleven commits, 170 files). Much of them came here earlier as his tastecode pull
+requests #2773 to #2800; the rest is not here (among others `FilePeek`, `Integrations`,
+`LinkMenu`, `MentionMenu`, `PullRequestActions`, `Sessions`, `chat/FileChip`,
+`chat/SitePreview`, `chat/worktree`, `drafts`, `links`, `repo`).
+
 `packages/mac-glass` (his macOS Liquid Glass addon, 6 files) is not in this repository: the
 scaffold imported it and the desktop step removed it. His own switches leave it off, and on
 Windows `@electron/rebuild` failed compiling it against AppKit.
@@ -415,7 +1253,9 @@ imported paths instead of rewriting his code.
 
 ## Applying a later push
 
-No later push has been imported yet, so this procedure has not been run. `<old>` is the last
+It was run once, for yolren `551b32f` (2026-12-17). His repository is not a remote here: the
+three-way merges took his blobs with `git -C <his clone> show` and `git merge-file` instead of
+`git apply -3`, and his style sheets needed a port keyed by selector (above). `<old>` is the last
 imported commit (top of this file), `<new>` the commit of his to import: use its SHA, not the
 moving branch name.
 

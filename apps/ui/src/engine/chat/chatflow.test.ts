@@ -219,6 +219,83 @@ describe('waiting messages', () => {
     })
   })
 
+  it('tells whether a Stop holds them, as the server says, and nothing where it does not say', async () => {
+    const { service, transport, of } = engine({
+      'thread.queue': () => ({ items: [queued('q1', 'one')], canSteer: true, held: true }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: true })
+    // The user sent again: the server sends them one per turn now.
+    transport.emit('thread.queue', {
+      threadId: 'th-1',
+      items: [queued('q1', 'one')],
+      canSteer: true,
+      held: false,
+    })
+    await wait(FLUSH_MS)
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: false })
+    // An older server does not say.
+    transport.emit('thread.queue', { threadId: 'th-1', items: [], canSteer: false })
+    await wait(FLUSH_MS)
+    expect(of('chat.queue').at(-1)).not.toHaveProperty('held')
+  })
+
+  it('says they wait for you from the window’s own Stop, before the server’s hold arrives', async () => {
+    let stopped: () => void = () => {}
+    const { service, of } = engine({
+      ...running,
+      'thread.queue': () => ({ items: [queued('q1', 'one')], canSteer: true, held: false }),
+      'thread.interrupt': () => new Promise<object>((resolve) => (stopped = () => resolve({}))),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: false })
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    // The server holds a queue on every Stop; the window says so at once.
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: true })
+    stopped()
+    await wait()
+  })
+
+  it('takes the Stop’s hold back where the server refused the Stop', async () => {
+    const { service, of } = engine({
+      ...running,
+      'thread.queue': () => ({ items: [queued('q1', 'one')], canSteer: true, held: false }),
+      'thread.interrupt': () => {
+        throw new Error('refused')
+      },
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait(FLUSH_MS)
+    expect(of('chat.queue').at(-1)).toMatchObject({ items: ['q1'], held: false })
+  })
+
+  it('leaves the note to the old rule on a Stop where the server does not say', async () => {
+    const { service, of } = engine({
+      ...running,
+      'thread.queue': () => ({ items: [queued('q1', 'one')], canSteer: true }),
+      'thread.interrupt': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const told = of('chat.queue').length
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(
+      of('chat.queue')
+        .slice(told)
+        .some((message) => 'held' in message),
+    ).toBe(false)
+  })
+
   it('takes one back: the server forgets it, its row goes, and the window hears it went', async () => {
     const { service, asked, of, items } = engine({
       ...running,
@@ -339,6 +416,60 @@ describe('waiting messages', () => {
     await wait()
     expect(asked('thread.sendTurn')).toHaveLength(2)
     expect(asked('thread.steerQueuedTurn')).toHaveLength(1)
+  })
+
+  it('a picture’s saved path listed while the chat is read again still reaches its row', async () => {
+    // The order qa10a saw: the read asks for the list before the message is queued, the
+    // server lists it (with its picture's path) while the read runs, then the read ends.
+    let gate: (() => void) | undefined
+    let reads = 0
+    const { service, transport, items, asked } = engine({
+      'thread.history': async () => {
+        reads++
+        if (reads > 1) await new Promise<void>((resolve) => (gate = resolve))
+        return {
+          events: reads > 1 ? [] : [{ seq: 1, event: started('t1') }],
+          running: true,
+          page: { olderCursor: null, snapshotSeq: 1 },
+        }
+      },
+      'attachments.saveImage': () => ({ path: 'E:/data/att/paste.png' }),
+      'thread.sendTurn': (params: { clientSubmissionId: string; text: string }) => ({
+        queued: true,
+        queuedTurn: {
+          ...queued(params.clientSubmissionId, params.text),
+          attachments: ['E:/data/att/paste.png'],
+        },
+      }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    // The agent's own app wrote to the chat: it's read again, and its list asked now.
+    transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'look' }, { image: { name: 'paste.png', mime: 'image/png', data: 'AAAA' } }],
+      setup,
+    })
+    await wait()
+    const [sent] = asked('thread.sendTurn') as { clientSubmissionId: string }[]
+    const id = sent!.clientSubmissionId
+    transport.emit('thread.queue', {
+      threadId: 'th-1',
+      items: [{ ...queued(id, 'look'), attachments: ['E:/data/att/paste.png'] }],
+      canSteer: false,
+    })
+    await wait()
+    gate?.()
+    await wait(FLUSH_MS)
+    const row = items().find((item) => item.id === id)
+    expect(row).toMatchObject({ kind: 'user', queued: true })
+    expect(row?.kind === 'user' && row.parts).toContainEqual(
+      expect.objectContaining({ image: 'paste.png', path: 'E:/data/att/paste.png' }),
+    )
   })
 
   it('one that waited is drawn where the server says it, after what the agent did meanwhile', () => {
@@ -539,6 +670,48 @@ describe('going back', () => {
     expect(asked('thread.undoRestore')).toEqual([{ threadId: 'th-1', undo: 'undo-token' }])
     expect(items()).toHaveLength(3)
     expect(of('chat.restored').at(-1)).toEqual({ type: 'chat.restored', id: 'r2', ok: true })
+  })
+
+  it('answers a restore once the chat as it now stands is shown, though every window was told to read it again first', async () => {
+    let log = LOG
+    let transport: TestTransport | undefined
+    const { service, out, of, ...rest } = engine({
+      // Reading the log takes the server longer than listing its checkpoints: the answers
+      // don't come back in the order they were asked for.
+      'thread.history': async (params: { afterSeq?: number }) => {
+        const now = log
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        return params.afterSeq === undefined
+          ? history(now)()
+          : { events: [], running: false, ...(now === LOG ? {} : { reset: true }) }
+      },
+      'thread.checkpoints': () => ({ checkpoints: [point(7, 'Fix the header', 150)] }),
+      'thread.restore': () => {
+        log = []
+        // As the server does: every window hears that the chat changed before the answer.
+        transport?.emit('providerHistory.changed', { threadIds: ['th-1'] })
+        return { undo: 'undo-token' }
+      },
+    })
+    transport = rest.transport
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait(50)
+    service.handle({ type: 'chat.restore', id: 'r1', chat: 'th-1', checkpoint: 7 })
+    await wait(200)
+    expect(of('chat.restored')).toEqual([
+      { type: 'chat.restored', id: 'r1', ok: true, undo: 'undo-token' },
+    ])
+    // The window's Undo line takes your newest message when the answer comes: the chat it
+    // has by then is the restored one, not the one from before.
+    const answered = out.findIndex((message) => message.type === 'chat.restored')
+    const shown = out
+      .slice(0, answered)
+      .findLast(
+        (message): message is Extract<HostMessage, { type: 'chat.history' }> =>
+          message.type === 'chat.history',
+      )
+    expect(shown?.items).toEqual([])
   })
 
   it('says why a restore didn’t happen', async () => {

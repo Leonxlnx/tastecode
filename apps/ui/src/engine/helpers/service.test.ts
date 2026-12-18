@@ -47,17 +47,27 @@ const source = (provider: 'codex' | 'claude-code', saved: boolean): Source => ({
 })
 const SOURCES = [source('codex', false), source('claude-code', true)]
 
-/** Claude Code's accounts as the server lists them: the default one and a further one. */
-const ACCOUNTS = [
-  { id: 'default', provider: 'claude-code' as const, label: 'Default', managed: false },
+/** Claude Code's and Codex's accounts as the server lists them: each the default one and a
+    further one. */
+const ACCOUNTS: Array<{
+  id: string
+  provider: 'claude-code' | 'codex'
+  label: string
+  managed: boolean
+  home?: string
+  email?: string
+}> = [
+  { id: 'default', provider: 'claude-code', label: 'Default', managed: false },
   {
     id: 'work',
-    provider: 'claude-code' as const,
+    provider: 'claude-code',
     label: 'Work',
     home: 'E:/data/accounts/work',
     managed: true,
     email: 'work@example.com',
   },
+  { id: 'default', provider: 'codex', label: 'Default', managed: false, email: 'me@example.com' },
+  { id: 'spare', provider: 'codex', label: 'Spare', home: 'E:/data/accounts/spare', managed: true },
 ]
 
 const roster: RosterStore & { accounts(provider: string): typeof ACCOUNTS } = {
@@ -285,13 +295,14 @@ describe('chat.helpers', () => {
         state: 'done',
         at: 50,
         report: 'Looks fine',
-        on: 'Claude Code · sonnet',
+        // On another agent with several accounts, the one it runs as.
+        on: 'Claude Code · sonnet · Default',
         transcript: 'live',
       },
     ])
   })
 
-  it('names the account a helper runs on when it isn’t its chat’s own', async () => {
+  it('names the account a helper runs on when it isn’t its chat’s own, or on another agent with several', async () => {
     const helper = (id: string, over: Partial<Subagent>) => ({
       itemId: id,
       createdAt: 50,
@@ -310,6 +321,8 @@ describe('chat.helpers', () => {
           helper('home', { provider: 'claude-code' }),
           helper('home-named', { provider: 'claude-code', accountId: 'default' }),
           helper('other-agent', { provider: 'codex', accountId: 'spare' }),
+          helper('other-agent-default', { provider: 'codex' }),
+          helper('acp-agent', { provider: 'acp', agent: 'kimi', accountId: 'default' }),
         ],
       }),
     })
@@ -324,7 +337,11 @@ describe('chat.helpers', () => {
       elsewhere: 'Claude Code · sonnet · work@example.com',
       home: 'Claude Code · sonnet',
       'home-named': 'Claude Code · sonnet',
-      'other-agent': 'Codex · sonnet',
+      // Another agent with several accounts: which one, whichever it is.
+      'other-agent': 'Codex · sonnet · Spare',
+      'other-agent-default': 'Codex · sonnet · me@example.com',
+      // An ACP agent signs in by itself.
+      'acp-agent': 'kimi · sonnet',
     })
   })
 

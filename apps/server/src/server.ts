@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,6 +10,7 @@ import {
   ErrorCode,
   methods,
   PROTOCOL_VERSION,
+  type DataOf,
   type MethodName,
   type ProviderHistorySource,
   type ProviderId,
@@ -34,6 +36,10 @@ import { PushBus } from './push-bus.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
+import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
+import { chatChangedBy } from './computer-use/chat-changes.js'
+import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
+import { DesktopIndicator, type IndicatorNotice } from './computer-use/indicator.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
 import type { CheckoutPullRequests } from './checkout-pull-request.js'
 import type { PullRequestService } from './pull-requests.js'
@@ -42,6 +48,7 @@ import { ProviderAccounts } from './provider-accounts.js'
 import { providerOffered } from './provider-edition.js'
 import { DEFAULT_PORT } from './server-config.js'
 import { Store } from './store.js'
+import { createProjectFolderWatch } from './project-folders.js'
 import { createProjectListProjector, type ProjectListState } from './project-list.js'
 import { browseFolders } from './project-browser.js'
 import { createChatFolder, isChatFolder, repositoryCandidates } from './chat-folder.js'
@@ -60,12 +67,25 @@ import { imageFileName, materializeAttachment, readAttachmentImage } from './upl
 import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
-import { commitCheckout, pushCheckout } from './workspace-git.js'
+import { commitCheckout, createCheckoutBranch, pushCheckout } from './workspace-git.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
+import {
+  localTimeZone,
+  projectUnavailable,
+  SCHEDULE_WRITES,
+  ScheduleBook,
+  ScheduleWindowOnlyError,
+  startScheduledRun,
+} from './schedules.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
 import { InvalidHistoryCursorError } from './history-page.js'
-import { createSerializedResultCache, serializeSuccessResponse } from './response-serializer.js'
+import {
+  createSerializedResultCache,
+  SerializedResult,
+  serializeSuccessResponse,
+} from './response-serializer.js'
+import { createProjectListRevisions } from './project-list-changes.js'
 import { ChatImportService } from './chat-import.js'
 import { createT3CodeReader } from './chat-import-t3.js'
 import { SimulatorService } from './simulator/service.js'
@@ -172,6 +192,11 @@ export function startServer(
     rendererOrigin?: string
     /** Resolved by the entry point, which also removes it from the environment. */
     feedback?: FeedbackConfig
+    /**
+     * Sends to the desktop process over its private channel (the utility process's parent
+     * port, or Node IPC); only a server the desktop app started has one.
+     */
+    toDesktop?: (notice: IndicatorNotice) => void
   } = {},
 ) {
   applyDesktopPath()
@@ -191,6 +216,8 @@ export function startServer(
   }
   restoreProviderExecutablePaths(store)
   const ownWindow = options.instanceToken ? instanceProtocol(options.instanceToken) : undefined
+  const toDesktop = options.toDesktop
+  const computerIndicator = toDesktop ? new DesktopIndicator(toDesktop) : undefined
   let httpServer: ReturnType<typeof createServer>
   let wss: WebSocketServer
   let handleHttpRequest: (req: IncomingMessage, res: ServerResponse) => Promise<void> = async (
@@ -420,6 +447,27 @@ export function startServer(
     browserTools: {
       run: (caller, request, signal) => browserCommands.run(caller.threadId, request, signal),
     },
+    // Computer use drives this machine's screen: Windows for now (macOS needs its own driver).
+    // Only the desktop app's own server has it: without the window token (`pnpm dev`,
+    // headless or CLI mode) no client can prove it is the person at the computer, so nobody
+    // could allow it. It also needs the desktop process's own channel: the desktop shows the
+    // pill and the stop key from there, and confirms them before any action runs.
+    ...(process.platform === 'win32' && ownWindow && computerIndicator
+      ? {
+          computerDriver: new WindowsComputerDriver({
+            helperDir: path.join(simulatorDataRoot, 'computer-use'),
+            // The app's own windows belong to the desktop process that started this server.
+            protectedPids: appProcessIds(process),
+          }),
+          computerIndicator,
+        }
+      : {
+          computerUseUnavailable:
+            ownWindow && computerIndicator
+              ? `Computer use is not available on this computer's system yet. Continue without it.`
+              : `Computer use works only in the ${PRODUCT_NAME} desktop app. Continue without it.`,
+        }),
+    onComputerUseChanged: (status) => push.broadcast('computerUse.changed', status),
     simulatorAgent: {
       serverId: SIMULATOR_MCP_SERVER_ID,
       instructions: SIMULATOR_AGENT_INSTRUCTIONS,
@@ -442,12 +490,21 @@ export function startServer(
           .catch(() => undefined)
       }
     },
-    onMcpOAuth: (provider, projectPath, result) =>
-      push.broadcast('mcp.oauth', { provider, projectPath, ...result }),
-    onMcpChanged: (provider, projectPath) =>
-      push.broadcast('mcp.changed', { provider, projectPath }),
-    onSkillsChanged: (provider, projectPath) =>
-      push.broadcast('skills.changed', { provider, projectPath }),
+    onMcpOAuth: (provider, projectPath, result, accountId) =>
+      push.broadcast('mcp.oauth', {
+        provider,
+        projectPath,
+        ...result,
+        ...(accountId ? { accountId } : {}),
+      }),
+    onMcpChanged: (provider, projectPath, accountId) =>
+      push.broadcast('mcp.changed', { provider, projectPath, ...(accountId ? { accountId } : {}) }),
+    onSkillsChanged: (provider, projectPath, accountId) =>
+      push.broadcast('skills.changed', {
+        provider,
+        projectPath,
+        ...(accountId ? { accountId } : {}),
+      }),
     onCommandsChanged: (provider, projectPath) =>
       push.broadcast('commands.changed', { provider, projectPath }),
     onUsageChanged: (provider, accountId) =>
@@ -508,9 +565,31 @@ export function startServer(
     isTurnRunning: (threadId) => orchestrator.isTurnRunning(threadId),
     inboxStatus: (threadId, queued, unread) => orchestrator.inboxStatus(threadId, queued, unread),
     isRunningElsewhere: (threadId) => providerHistoryReady?.runningElsewhere(threadId) ?? false,
+    isStopped: (threadId) => orchestrator.isStopped(threadId),
     revision: () => orchestrator.sidebarStatusRevision(),
     changesSince: (revision) => orchestrator.sidebarStatusChangesSince(revision),
+    missingFolders: () => projectFolders.missing(),
   }
+  /** Which project folders are gone, so the list says so before a chat is sent there. */
+  const projectFolders = createProjectFolderWatch({
+    folders: () =>
+      store
+        .projects()
+        // A chat's own folder is made again when its chat needs it (as a send does).
+        .filter((project) => !isChatFolder(chatFolders, project.path))
+        .map((project) => ({ path: project.path, folder: resolveWorkspacePath(project.path) })),
+    onChange: () => announceListChange(),
+  })
+  /** Lets a client that holds the list apply what changed instead of reading it again. */
+  const listRevisions = createProjectListRevisions({
+    read: () =>
+      projectList(
+        store.projects(),
+        store.sidebarThreads(),
+        store.queuedThreadIds(),
+        projectListState,
+      ),
+  })
   const lifecycleScheduler = new LifecycleScheduler(
     () => orchestrator.refreshLifecycle(),
     () => store.nextLifecycleRefreshAt(),
@@ -521,6 +600,69 @@ export function startServer(
     else lifecycleScheduler.changed()
   }
   lifecycleScheduler.refreshNow()
+  // Scheduled chats: each run is a new chat started here, as `thread.start` and
+  // `thread.sendTurn` would, with nobody at the window.
+  let schedulesClosed = false
+  const schedules = new ScheduleBook({
+    now: () => Date.now(),
+    timeZone: localTimeZone,
+    read: () => store.schedulesSnapshot(),
+    write: (value) => store.setSchedulesSnapshot(value),
+    changed: (list) => push.broadcast('schedules.changed', { schedules: list }),
+    projectMissing: (projectPath) =>
+      projectUnavailable(projectPath, {
+        projects: store.projects(),
+        resolve: resolveWorkspacePath,
+        // The folder watch's last answer, never a stat here: a folder on an unreachable network
+        // share would hold the whole server inside this timer until the share timed out.
+        isDirectory: (resolved) => !projectFolders.folderMissing(resolved),
+      }),
+    atLimit: (setup) => {
+      try {
+        const accountId = setup.accountId ?? accounts.active(setup.provider)
+        return orchestrator
+          .accountPool(setup.provider)
+          .accounts.some((entry) => entry.accountId === accountId && entry.atLimit)
+      } catch {
+        // No held reading says the account is at a limit.
+        return false
+      }
+    },
+    busy: (threadId) => {
+      if (orchestrator.isTurnRunning(threadId)) return true
+      try {
+        return orchestrator.queue(threadId).items.length > 0
+      } catch {
+        return false
+      }
+    },
+    start: (schedule, title) =>
+      startScheduledRun(
+        {
+          closing: () => schedulesClosed,
+          startThread: (one, options) =>
+            orchestrator.startThread(one.provider, one.projectPath, options),
+          prepare: (threadId, options, name) => {
+            store.markThreadThisRun(threadId, 'started')
+            store.setThreadSettings(threadId, options)
+            store.renameThread(threadId, name)
+            announceListChange()
+          },
+          loadHistory: (threadId) => loadProviderHistory(threadId),
+          trackSubmission: (threadId, submit) => orchestrator.trackSubmission(threadId, submit),
+          // Nobody sent it from this computer's window: computer use is not carried over.
+          submitTurn: (...args) => orchestrator.submitTurn(...args),
+          retitle: (threadId, name) => {
+            store.renameThread(threadId, name)
+            announceListChange()
+          },
+        },
+        schedule,
+        title,
+      ),
+    log: (line) => console.log(line),
+  })
+  schedules.start()
   let historyClosing = false
   let historySessionStarts = 0
   // Each provider's saved chats load on their own: an adapter that cannot be
@@ -617,6 +759,9 @@ export function startServer(
               if (!historyClosing) {
                 lifecycleScheduler.changed()
                 push.broadcast('providerHistory.changed', { threadIds })
+                // A refresh adds the chats it found to the list (or changes their rows):
+                // without this the clients' lists miss them until another change.
+                announceListChange()
               }
             },
             // An open chat reads what its running session saved since; the others wait.
@@ -853,6 +998,8 @@ export function startServer(
       socket.close(1008, `Another ${PRODUCT_NAME} window`)
       return
     }
+    // Only a connection that presented this launch's window token is the app's own window.
+    if (ownWindow && socket.protocol === ownWindow) provenWindows.add(socket)
     acceptConnection(socket, (message, closed) => {
       socket.on('message', (raw) => message(raw.toString()))
       socket.on('close', closed)
@@ -862,6 +1009,19 @@ export function startServer(
 
   /** Phone links may call only `PHONE_METHODS`. */
   const phoneLinks = new WeakSet<ClientSocket>()
+  /** Connections that proved they are this launch's own app window (the instance token). */
+  const provenWindows = new WeakSet<ClientSocket>()
+  let provenWindowCount = 0
+  /**
+   * Where a request came from, for computer use: only a proven window is the desktop. A
+   * phone link is a phone; anything else (no window token: `pnpm dev`, headless or CLI
+   * mode, a remote browser with an access token) is unknown and counts as not the desktop.
+   */
+  function clientKind(socket: ClientSocket): ApprovalClient {
+    if (provenWindows.has(socket)) return 'desktop'
+    if (phoneLinks.has(socket)) return 'phone'
+    return 'unknown'
+  }
   // One identity per data folder: a second profile pairs its own phones.
   const phoneKeyCredential = `phone-link.server-key.${createHash('sha256').update(databasePath).digest('hex').slice(0, 12)}`
   const phoneAccess = new PhoneAccess({
@@ -910,8 +1070,20 @@ export function startServer(
   function announceListChange(): void {
     listChange ??= setTimeout(() => {
       listChange = undefined
-      push.broadcast('projects.changed', {})
+      push.broadcast('projects.changed', listChangeData())
     }, 50)
+  }
+
+  projectFolders.start()
+
+  /** What changed in the list; a plain "read it again" when the list cannot be projected. */
+  function listChangeData(): DataOf<'projects.changed'> {
+    try {
+      return listRevisions.changed()
+    } catch (error) {
+      console.warn(`[server] project list change sent without its chats: ${messageOf(error)}`)
+      return {}
+    }
   }
 
   /** Tells every client a chat's setup, after any change to it. */
@@ -950,8 +1122,17 @@ export function startServer(
 
     push.add(socket)
     push.send(socket, 'server.welcome', welcome)
+    const proven = provenWindows.has(socket)
+    if (proven) provenWindowCount += 1
 
+    let counted = proven
     const removeSocket = () => {
+      // With the app's last window gone, nobody at the computer can see or stop an agent
+      // that uses it: computer use stops.
+      if (counted) {
+        counted = false
+        if (--provenWindowCount === 0) orchestrator.stopComputerUse()
+      }
       previewCapture.remove(socket)
       browserCommands.remove(socket)
       orchestrator.disconnectSideChatViews(socket)
@@ -993,6 +1174,19 @@ export function startServer(
       respondError(socket, id, ErrorCode.FORBIDDEN, `${method} is not available from a phone`)
       return
     }
+    // A schedule starts an agent with nobody there: only the person at the computer, in the
+    // app's own window, makes or changes one. See SCHEDULE_WRITES.
+    if (SCHEDULE_WRITES.has(method) && clientKind(socket) !== 'desktop') {
+      respondError(socket, id, ErrorCode.FORBIDDEN, new ScheduleWindowOnlyError().message)
+      return
+    }
+    // Whatever anything but the proven window does to a chat (a prompt, an answer to any
+    // approval or question, its provider, settings or access mode) is not covered by computer
+    // use allowed at the computer: that permission goes first. See CHAT_READS.
+    const changedChat = chatChangedBy(method, params)
+    if (changedChat !== undefined && clientKind(socket) !== 'desktop') {
+      orchestrator.withdrawComputerUse(changedChat)
+    }
     // Store reads that arrived in the same batch answer first; see PROVIDER_READS.
     if (PROVIDER_READS.has(method)) await new Promise<void>((resolve) => setImmediate(resolve))
     const createsSession = method === 'thread.start' || method === 'sideChat.start'
@@ -1015,6 +1209,10 @@ export function startServer(
       }
       if (error instanceof InvalidHistoryCursorError) {
         respondError(socket, id, ErrorCode.BAD_REQUEST, error.message)
+        return
+      }
+      if (error instanceof ComputerUseAllowRefusedError) {
+        respondError(socket, id, ErrorCode.FORBIDDEN, error.message)
         return
       }
       respondError(
@@ -1302,7 +1500,7 @@ export function startServer(
 
       case 'mcp.list': {
         const p = parseParams(method, params)
-        return orchestrator.listMcpServers(p.provider, p.projectPath)
+        return orchestrator.listMcpServers(p.provider, p.projectPath, p.accountId)
       }
 
       case 'commands.list': {
@@ -1336,7 +1534,7 @@ export function startServer(
 
       case 'mcp.startOAuth': {
         const p = parseParams(method, params)
-        return orchestrator.startMcpOAuth(p.provider, p.projectPath, p.serverId)
+        return orchestrator.startMcpOAuth(p.provider, p.projectPath, p.serverId, p.accountId)
       }
 
       case 'mcp.cancelOAuth': {
@@ -1346,25 +1544,30 @@ export function startServer(
 
       case 'mcp.signOut': {
         const p = parseParams(method, params)
-        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.signOutMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
         return {}
       }
 
       case 'mcp.reconnect': {
         const p = parseParams(method, params)
-        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.reconnectMcpServer(p.provider, p.projectPath, p.serverId, p.accountId)
         return {}
       }
 
       case 'mcp.removeInherited': {
         const p = parseParams(method, params)
-        await orchestrator.removeInheritedMcpServer(p.provider, p.projectPath, p.serverId)
+        await orchestrator.removeInheritedMcpServer(
+          p.provider,
+          p.projectPath,
+          p.serverId,
+          p.accountId,
+        )
         return {}
       }
 
       case 'skills.list': {
         const p = parseParams(method, params)
-        return orchestrator.listSkills(p.provider, p.projectPath)
+        return orchestrator.listSkills(p.provider, p.projectPath, p.accountId)
       }
 
       case 'skills.setEnabled': {
@@ -1375,6 +1578,7 @@ export function startServer(
             p.projectPath,
             p.skillId,
             p.enabled,
+            p.accountId,
           ),
         }
       }
@@ -1382,7 +1586,12 @@ export function startServer(
       case 'skills.installFromFolder': {
         const p = parseParams(method, params)
         return {
-          skill: await orchestrator.installSkillFromFolder(p.provider, p.projectPath, p.folderPath),
+          skill: await orchestrator.installSkillFromFolder(
+            p.provider,
+            p.projectPath,
+            p.folderPath,
+            p.accountId,
+          ),
         }
       }
 
@@ -1494,6 +1703,19 @@ export function startServer(
         )
       }
 
+      case 'workspace.createBranch': {
+        const p = parseParams(method, params)
+        const checkout = workspaceForRequest(store, p)
+        try {
+          return await orchestrator.whileCheckoutIdle(checkout, () =>
+            createCheckoutBranch(checkout, p.branch),
+          )
+        } finally {
+          // The checkout's branch, and so its pull request, changed.
+          checkoutChanged(checkout)
+        }
+      }
+
       case 'workspace.push': {
         const p = parseParams(method, params)
         const checkout = workspaceForRequest(store, p)
@@ -1573,9 +1795,12 @@ export function startServer(
         reportStartupMilestone('server-projects-store-ready')
         const projected = projectList(projects, threads, queuedThreadIds, projectListState)
         reportStartupMilestone('server-projects-projected')
+        const revision = listRevisions.revisionOf(projected)
         const serialized = serializeProjectList(projected)
         reportStartupMilestone('server-projects-serialized')
-        return serialized
+        if (revision === undefined) return serialized
+        // The cached list without the revision, which changes while the list stays the same.
+        return new SerializedResult(`${serialized.json.slice(0, -1)},"revision":${revision}}`)
       }
 
       case 'projects.browse': {
@@ -1665,7 +1890,7 @@ export function startServer(
 
       case 'providers.watch': {
         const p = parseParams(method, params)
-        return orchestrator.watchProvider(p.provider, p.projectPath, p.targets)
+        return orchestrator.watchProvider(p.provider, p.projectPath, p.targets, p.accountId)
       }
 
       case 'terminal.resize': {
@@ -1705,7 +1930,12 @@ export function startServer(
             showsImage(item.text ?? '', p.path)
           )
         })
-        if (!named) throw new Error('This chat has no such image.')
+        // A message of this chat's still waiting in its queue is not in its log yet; Edit
+        // reads its pictures back from there.
+        const waiting =
+          !named &&
+          orchestrator.queue(p.threadId).items.some((item) => item.attachments.includes(p.path))
+        if (!named && !waiting) throw new Error('This chat has no such image.')
         return readAttachmentImage(p.path)
       }
 
@@ -1846,16 +2076,17 @@ export function startServer(
 
       case 'thread.reviewHunk': {
         const p = parseParams(method, params)
-        return {
-          diff: await orchestrator.reviewHunk(p.threadId, p.version, p.path, p.hunkId, p.decision),
-        }
+        return orchestrator.reviewHunk(p.threadId, p.version, p.path, p.hunkId, p.decision)
       }
 
       case 'thread.reviewFile': {
         const p = parseParams(method, params)
-        return {
-          diff: await orchestrator.reviewFile(p.threadId, p.version, p.path, p.decision),
-        }
+        return orchestrator.reviewFile(p.threadId, p.version, p.path, p.decision)
+      }
+
+      case 'thread.undoReview': {
+        const p = parseParams(method, params)
+        return { diff: await orchestrator.undoReview(p.threadId, p.undo) }
       }
 
       case 'usage.summary': {
@@ -1901,6 +2132,11 @@ export function startServer(
       case 'usage.resetHistory':
         await (await usageHistoryService()).resetAndRefresh()
         return { started: true as const }
+
+      case 'profile.stats': {
+        const p = parseParams(method, params)
+        return store.profileStats(p.timeZone)
+      }
 
       case 'usage.consumeReset': {
         const p = parseParams(method, params)
@@ -2030,6 +2266,9 @@ export function startServer(
 
       case 'thread.sendTurn': {
         const p = parseParams(method, params)
+        // Where it came from goes with the prompt; from anywhere but the proven window it has
+        // already taken back the chat's computer use (handleMessage).
+        const origin = clientKind(socket)
         if (providerHistoryReady?.runningElsewhere(p.threadId))
           throw new Error(
             `This chat is running in ${elsewhereName(p.threadId)} right now. Send your message when that turn ends.`,
@@ -2045,8 +2284,10 @@ export function startServer(
               model: p.model,
               effort: p.effort,
               serviceTier: p.serviceTier,
+              ...(p.plan ? { plan: true } : {}),
             },
             p.clientSubmissionId,
+            origin,
           )
         })
         // A client that names its model sent with that setup; the others follow it.
@@ -2073,19 +2314,20 @@ export function startServer(
 
       case 'thread.steerQueuedTurn': {
         const p = parseParams(method, params)
-        await orchestrator.steerQueuedTurn(p.threadId, p.queuedTurnId)
+        await orchestrator.steerQueuedTurn(p.threadId, p.queuedTurnId, clientKind(socket))
         return {}
       }
 
       case 'thread.respondToApproval': {
         const p = parseParams(method, params)
-        orchestrator.respondToApproval(p.threadId, p.approvalId, p.decision)
+        // Computer use may be allowed only from a proven window; see clientKind.
+        orchestrator.respondToApproval(p.threadId, p.approvalId, p.decision, clientKind(socket))
         return {}
       }
 
       case 'thread.respondToUserInput': {
         const p = parseParams(method, params)
-        orchestrator.respondToUserInput(p.threadId, p.requestId, p.answers)
+        orchestrator.respondToUserInput(p.threadId, p.requestId, p.answers, clientKind(socket))
         return {}
       }
 
@@ -2189,6 +2431,19 @@ export function startServer(
       case 'phone.removeDevice':
         return phoneAccess.removeDevice(parseParams(method, params).deviceId)
 
+      case 'computerUse.status':
+        return orchestrator.computerUseStatus()
+
+      case 'computerUse.setEnabled': {
+        const p = parseParams(method, params)
+        // The setting is the computer's to change, as allowing it is.
+        if (clientKind(socket) !== 'desktop') throw new ComputerUseAllowRefusedError()
+        return orchestrator.setComputerUseEnabled(p.enabled)
+      }
+
+      case 'computerUse.stop':
+        return orchestrator.stopComputerUse(parseParams(method, params).threadId)
+
       case 'sidebar.updateSettings': {
         const update = parseParams(method, params)
         const settings = store.updateSidebarSettings({
@@ -2199,6 +2454,24 @@ export function startServer(
         lifecycleScheduler.refreshNow()
         return settings
       }
+
+      case 'schedules.list':
+        return { schedules: schedules.list() }
+
+      case 'schedules.save':
+        return schedules.save(parseParams(method, params))
+
+      case 'schedules.setPaused': {
+        const p = parseParams(method, params)
+        return schedules.setPaused(p.id, p.paused)
+      }
+
+      case 'schedules.remove':
+        schedules.remove(parseParams(method, params).id)
+        return {}
+
+      case 'schedules.runNow':
+        return { threadId: await schedules.runNow(parseParams(method, params).id) }
 
       case 'simulator.state':
         return simulator.state()
@@ -2276,7 +2549,21 @@ export function startServer(
 
   return {
     port,
+    /**
+     * The desktop's stop key, or its main window closing: every chat's computer use stops.
+     * The desktop process asks for it directly, so it works when the window's page does not.
+     */
+    stopComputerUse: () => {
+      orchestrator.stopComputerUse()
+    },
+    /** The desktop process's answer: it shows (or cannot show) the pill for notice `seq`. */
+    computerUseShown: (seq: number, shown: boolean) => {
+      computerIndicator?.confirm(seq, shown)
+    },
     close: async () => {
+      // First: no scheduled run may start or prompt an agent while the app quits.
+      schedulesClosed = true
+      schedules.dispose()
       historyClosing = true
       clearTimeout(backgroundTimer)
       historySchedule.stop()
@@ -2288,6 +2575,7 @@ export function startServer(
       chatImport.close()
       await providerHistory?.then((history) => history.close()).catch(() => undefined)
       lifecycleScheduler.dispose()
+      projectFolders.stop()
       usageHistoryClosing = true
       await usageHistory?.then((service) => service.dispose()).catch(() => undefined)
       const orchestratorClosed = orchestrator.disposeAll()

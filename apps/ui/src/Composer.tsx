@@ -50,8 +50,13 @@ import {
 import type { ChatCommand, ChatInfo, ChatSummary } from '@yolren/contracts'
 import { AttachMenu } from './AttachMenu'
 import { useComposerExtras } from './features/composer'
+import { useHeldSend } from './features/composer/held'
+import { useServerStartFailure } from './features/sidebar/server-start'
+import { PRODUCT_NAME } from './product'
 import { keepGoal, StatusBand } from './OverCards'
 import { matching, SlashMenu } from './SlashMenu'
+import { MentionMenu } from './MentionMenu'
+import { filesFor, readFiles, useFiles } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { logoFor, nameOf, tightest, useAgents } from './agents'
 import {
@@ -76,11 +81,13 @@ import {
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
-import { composerNote } from './chat/composerNote'
+import { askLost, composerNote, goneFolderNote } from './chat/composerNote'
+import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { useKeptDraft } from './features/drafts/kept'
 import { host } from './host'
+import { joinPath } from './paths'
 import {
   BranchIcon,
   LaptopIcon,
@@ -92,6 +99,8 @@ import {
 } from './icons'
 import {
   attachmentOf,
+  mentionFor,
+  mentionTyped,
   caretAt,
   chipBeside,
   chipFor,
@@ -111,7 +120,7 @@ import {
 import { ModelPicker } from './ModelPicker'
 import { tierFor } from './features/agentset/fast'
 import { onChoicesSeeded } from './features/defaults/choices'
-import { ownModel, ownModelKey, ownRuns } from './chat/ownModel'
+import { notInBuild, ownModel, ownModelKey, ownRuns } from './chat/ownModel'
 import {
   canRun,
   carryEffort,
@@ -120,9 +129,10 @@ import {
   modelById,
   rememberModel,
   startModel,
+  usable,
   versionOf,
 } from './models'
-import { cantRun } from './engine/agents/words'
+import { cantAsk, cantRun, NO_AGENT, notInBuildNote } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
@@ -147,6 +157,7 @@ import {
   useWorkspace,
 } from './workspace'
 import { openFeedback } from './features/feedback/feedback'
+import { PLAN_MODE } from './chat/plan'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -154,6 +165,9 @@ type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
 const QUESTIONS = 'questions'
 
 const carriesFiles = (types: readonly string[]) => types.includes('Files')
+
+/** Ends a goal with one full stop, unless the person already ended it themselves. */
+const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
 
 let sentFrom: { rect: DOMRect; at: number } | null = null
 
@@ -233,6 +247,8 @@ export function Composer({
   const [permissionMoved, setPermissionMoved] = useState(false)
   const permissionButton = useRef<HTMLButtonElement>(null)
   const [questions, setQuestions] = useState(() => loadChoices().questions)
+  // TasteCode's plan mode (chat/plan.ts): the chat's, or off in a new box.
+  const [planning, setPlanning] = useState(false)
   // The model: one picked in its picker (ModelPicker) or the chat's own; until then the one
   // a new box starts on (models.ts, startModel: none before the first full roster), read
   // again as the agents are heard from.
@@ -265,13 +281,17 @@ export function Composer({
   // of effort as the model names it (its own default for one it doesn't have).
   const modes = PERMISSIONS.filter((one) => !runner?.modes || runner.modes.includes(one.id))
   const mode = modes.find((one) => one.id === permission) ?? modes[0] ?? PERMISSIONS[0]!
+  // Plan mode where the agent can plan; the chip shows it in place of the access level.
+  const canPlan = runner?.can?.plan === true
+  const plan = planning && canPlan
+  const chip = plan ? PLAN_MODE : mode
   const level = inUse.efforts.includes(effort) ? effort : carryEffort(effort, undefined, inUse)
   const setup = info?.setup
   // The picker's key for the chat's model, once its agent has listed it.
   const theirs = setup ? pickerModel(setup.agent, setup.model) : null
   const stamp =
     chat && setup
-      ? `${chat.id}:${setup.agent}:${theirs ?? setup.model}:${setup.effort}:${setup.mode}:${setup.questions !== false}`
+      ? `${chat.id}:${setup.agent}:${theirs ?? setup.model}:${setup.effort}:${setup.mode}:${setup.questions !== false}:${setup.plan === true}`
       : ''
   const [taken, setTaken] = useState('')
   if (setup && stamp !== taken) {
@@ -285,6 +305,7 @@ export function Composer({
       setPermissionMoved(true)
     }
     setQuestions(setup.questions !== false)
+    setPlanning(setup.plan === true)
   }
   // A new chat's box takes up the server's composer defaults when the window had chosen
   // nothing yet (features/defaults/choices.ts: an upgrade from 0.5.1).
@@ -308,22 +329,40 @@ export function Composer({
   // at all (in a plain browser the stand-in agent needs neither).
   const agent = chat ? ownRuns(model) : runs(model)
   const folder = chat ? chat.cwd : here.opened || none || !host.available ? here.id : null
+  // The model's agent isn't offered by this build (a chat from an older profile): its name.
+  const withheld = roster.complete ? notInBuild(inUse.provider.id, roster.offered) : undefined
   // Why this can't be sent as it is, or git's reason a branch pick failed (chat/composerNote).
+  // The project's folder is gone as the server last looked: said now, not after a send.
+  const goneFolders = useGoneFolders()
+  const goneFolder = chat ? chat.cwd : here.opened ? here.id : ''
+  const gone = goneFolder !== '' && goneFolders.has(goneFolder)
+  // No agent can take a chat (none that can run lists a model): said rather than leaving Enter
+  // doing nothing, and a named agent's note then points at Settings, not at another model.
+  const noAgent = roster.known && roster.complete && usable(agents, true).length === 0
   const note = composerNote({
     agent: !!agent,
     runner: !!runner,
     example: folder === null,
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
+    // The agent can't ask first: say so rather than only showing another chip.
+    cantAsk: !!runner && askLost(permission, mode.id, plan),
+    noAgent,
+    notInBuild: !runner && !!withheld,
+    gone,
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
-  const cwd = chat ? chat.cwd : folder
+  // A chat in its own checkout reads its files, commands and skills there.
+  const cwd = chat ? chat.checkout || chat.cwd : folder
   const listed = useCommands(cwd)
   const [slash, setSlash] = useState<{ typed: string; active: number; mid?: boolean } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
+  // The last prompt Arrow Up put back, so Escape can take it out again while it is unchanged.
+  const recalled = useRef<string | null>(null)
   // Yolren's own commands as the chat and the agent in use allow (commands.ts).
   const context: CommandContext = {
     ...(info?.can?.fork === false ? { fork: false } : {}),
+    ...(canPlan ? { plan: true } : {}),
     ...(runner ? { models: (runner.models ?? []).map((one) => one.name) } : {}),
     ...(runner ? { efforts: inUse.efforts } : {}),
   }
@@ -334,6 +373,18 @@ export function Composer({
       )
     : []
   const slashOpen = slash !== null && slashShut !== slash.typed && commands.length > 0
+  // Yolren's @ mentions: the project's files, from the host's list (as Go to file reads it).
+  const root = cwd ?? ''
+  const files = useFiles(root)
+  const [mention, setMention] = useState<{ typed: string; active: number } | null>(null)
+  const [mentionShut, setMentionShut] = useState<string | null>(null)
+  const typedAt = mention?.typed
+  const found = useMemo(
+    () => (typedAt !== undefined && files ? filesFor(files, root, typedAt) : []),
+    [files, root, typedAt],
+  )
+  const mentionAt = Math.min(mention?.active ?? 0, Math.max(0, found.length - 1))
+  const mentionOpen = mention !== null && mentionShut !== mention.typed && found.length > 0
   const form = useRef<HTMLFormElement>(null)
   // TasteCode's: Ctrl Enter (⌘Enter on a Mac) while the agent works hands the message to it
   // now instead of after its turn (chat/Queued.tsx).
@@ -347,6 +398,17 @@ export function Composer({
   const empty = parts.length === 0
   const written = parts.some((part) => 'attachment' in part || part.text.trim() !== '')
   const ready = written && agent !== null && folder !== null
+  // TasteCode's: sent before the agents have all answered, it goes once they have and, in a
+  // chat, once the chat (its own model) is read (features/composer/held.ts).
+  const chatRead = !chat || info !== null
+  const serverFailed = useServerStartFailure() !== null
+  const { hold, unsent } = useHeldSend({
+    parts,
+    ready: ready && chatRead,
+    settled: roster.complete && chatRead,
+    form,
+    failed: serverFailed,
+  })
   // Skills and MCP servers from $ and @, Creatify, dictation (features/composer).
   const extras = useComposerExtras({
     field,
@@ -354,6 +416,7 @@ export function Composer({
     chat: chat?.id ?? null,
     cwd,
     agent: info?.setup?.agent ?? agent?.agent ?? null,
+    account,
     busy: working,
     place: () => placeFor(),
   })
@@ -434,6 +497,13 @@ export function Composer({
     for (const chip of chips) if (!shown.current.has(Number(chip.dataset['id']))) growIn(chip)
     shown.current = new Set(chips.map((chip) => Number(chip.dataset['id'])))
     setParts(partsOf(box))
+    const named = root ? mentionTyped(lineBefore(box) ?? '') : null
+    if (named !== null && !extras.serving()) {
+      if (!mention) readFiles(root)
+      setSlash(null)
+      return setMention((was) => (was?.typed === named ? was : { typed: named, active: 0 }))
+    }
+    setMention(null)
     const typing = /^\/([\w:.-]*)$/.exec(box.textContent ?? '')
     if (typing && !chips.length) {
       if (cwd !== null) askCommands(cwd)
@@ -474,8 +544,15 @@ export function Composer({
     else if (name === 'rename' && chat && rest) renameChat(chat.id, rest.slice(0, 120))
     else if (name === 'feedback') openFeedback('slash_command', { message: rest, chat: chat?.id })
     else if (name === 'status') setStatusOpen(true)
-    else if (name === 'goal') {
+    else if (name === 'plan') {
+      setPlanning(!plan)
+      setPermissionMoved(true)
+      choose({ plan: !plan })
+    } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
+    } else if (name === 'model' && !rest.trim()) {
+      // No model named: the picker, as the slash menu promises ("/model opens the model picker").
+      setPicker({ fromKeys: true })
     } else if (name === 'model') {
       // One of the agent in use's models, by its id, its name or a part of its name.
       const named = runner ? findModel(runner, rest) : undefined
@@ -503,10 +580,10 @@ export function Composer({
     return inside ? inside.cloneRange() : endOf(box)
   }
 
-  const attach = (files: Iterable<File>, at?: Range | null) => {
+  /** Sets chips in where you were typing (or at `at`), a space on either side. */
+  const setIn = (added: Attachment[], at?: Range | null) => {
     const box = field.current
     if (!box) return
-    const added = [...files].map(attachmentOf)
     if (added.length === 0) return
     const range = placeFor(at)
     range.deleteContents()
@@ -535,6 +612,19 @@ export function Composer({
     onward.collapse(true)
     caretAt(onward)
     sync()
+  }
+
+  const attach = (files: Iterable<File>, at?: Range | null) =>
+    setIn([...files].map(attachmentOf), at)
+
+  /** A file picked from the @ sheet: a chip in place of the @ and what was typed after it. */
+  const putMention = (relative: string) => {
+    const box = field.current
+    if (!box || !mention || !root) return
+    box.focus({ preventScroll: true })
+    replaceBefore(mention.typed.length + 1, '')
+    setMention(null)
+    setIn([mentionFor(joinPath(root, relative), relative)], selectionIn(box))
   }
 
   const takeOut = async (chip: HTMLElement) => {
@@ -593,13 +683,16 @@ export function Composer({
       setSlash(null)
       return
     }
-    if (!ready || !agent || folder === null) return
+    if (!ready || !agent || folder === null) {
+      if (written) hold()
+      return
+    }
     setStatusOpen(false)
     // The box clears at once; the message goes when its attachments have been read.
     const sending: Part[] = goalText
       ? [
           {
-            text: `My goal for this chat: ${goalText}. Work toward it, and tell me when it's reached.`,
+            text: `My goal for this chat: ${sentence(goalText)} Work toward it, and tell me when it's reached.`,
           },
         ]
       : parts
@@ -610,6 +703,7 @@ export function Composer({
     field.current?.replaceChildren()
     caret.current = null
     setParts([])
+    setMention(null)
     field.current?.focus()
     void outgoing(sending, files).then((message) => {
       for (const item of files.values()) if (item.preview) URL.revokeObjectURL(item.preview)
@@ -620,6 +714,7 @@ export function Composer({
           ...agent,
           effort: level,
           mode: mode.id,
+          ...(plan ? { plan: true } : {}),
           ...(questions ? {} : { questions: false }),
           ...tierFor(inUse.id),
           ...(account ? { account } : {}),
@@ -663,6 +758,8 @@ export function Composer({
     mode?: PermissionId
     model?: string
     questions?: boolean
+    /** Plan mode, for this chat only: never kept for the next one. */
+    plan?: boolean
   }) => {
     // Another model keeps the effort's intent on its own scale (models.ts: carryEffort).
     const next = change.model ? modelById(change.model) : undefined
@@ -693,6 +790,7 @@ export function Composer({
           }
         : {}),
       ...(change.questions !== undefined ? { questions: change.questions } : {}),
+      ...(change.plan !== undefined ? { plan: change.plan } : {}),
     })
   }
 
@@ -753,9 +851,17 @@ export function Composer({
         />
       )}
       {/* Why this can't be sent as it is, when it can't. */}
-      {note === 'cant-run' && runner ? (
+      {unsent ? (
+        <p className="yl-chat__note" role="alert">
+          This message wasn’t sent: {PRODUCT_NAME}’s server isn’t running.
+        </p>
+      ) : note === 'folder-gone' ? (
+        <p className="yl-chat__note" role="alert">
+          {goneFolderNote(goneFolder)}
+        </p>
+      ) : note === 'cant-run' && runner ? (
         <p className="yl-chat__note">
-          {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner)}
+          {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner, noAgent)}
         </p>
       ) : note === 'example' ? (
         <p className="yl-chat__note">
@@ -764,6 +870,12 @@ export function Composer({
             Open folder…
           </button>
         </p>
+      ) : note === 'not-in-build' && withheld ? (
+        <p className="yl-chat__note">{notInBuildNote(withheld)}</p>
+      ) : note === 'no-agent' ? (
+        <p className="yl-chat__note">{NO_AGENT}</p>
+      ) : note === 'cant-ask' && runner ? (
+        <p className="yl-chat__note">{cantAsk(runner.name)}</p>
       ) : note === 'switch-failed' && switchError ? (
         <p className="yl-chat__note f-git-error" role="alert">
           {switchError.text}
@@ -802,9 +914,32 @@ export function Composer({
             onFocus={() => {
               if (cwd !== null) askCommands(cwd)
             }}
-            onBlur={() => setSlash(null)}
+            onBlur={() => {
+              setSlash(null)
+              setMention(null)
+            }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return
+              if (mentionOpen && mention) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  const by = e.key === 'ArrowDown' ? 1 : -1
+                  setMention({ ...mention, active: (mentionAt + by + found.length) % found.length })
+                  return
+                }
+                const picked = found[mentionAt]
+                if (((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') && picked) {
+                  e.preventDefault()
+                  putMention(picked.path)
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setMentionShut(mention.typed)
+                  return
+                }
+              }
               if (slashOpen && slash) {
                 const count = commands.length
                 const move = (by: number) =>
@@ -847,6 +982,19 @@ export function Composer({
                   return
                 }
               }
+              if (e.key === 'Escape' && recalled.current !== null) {
+                const box = e.currentTarget
+                const same =
+                  box.textContent === recalled.current && !box.querySelector('.yl-inline')
+                recalled.current = null
+                if (same) {
+                  // Taken out again: the Escape is spent here, so it stops no turn.
+                  e.preventDefault()
+                  box.replaceChildren()
+                  sync()
+                  return
+                }
+              }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 steering.current = /Mac/.test(navigator.userAgent) ? e.metaKey : e.ctrlKey
@@ -867,6 +1015,7 @@ export function Composer({
                 if (last) {
                   e.preventDefault()
                   document.execCommand('insertText', false, last)
+                  recalled.current = box.textContent
                   return
                 }
               }
@@ -918,20 +1067,20 @@ export function Composer({
             <button
               ref={permissionButton}
               type="button"
-              className="yl-chat__btn"
-              aria-label={`Permissions: ${mode.label}`}
+              className="yl-chat__btn yl-chat__btn--mode"
+              aria-label={`Permissions: ${chip.label}`}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'permission' || undefined}
               onClick={openTray('permission')}
             >
               <span
-                key={mode.id}
+                key={chip.id}
                 className="yl-chat__chip-icon"
                 data-fresh={permissionMoved || undefined}
               >
-                <mode.icon />
+                <chip.icon />
               </span>
-              <SwapText text={mode.label} />
+              <SwapText text={chip.label} />
             </button>
             {extras.creatify}
           </div>
@@ -1000,7 +1149,7 @@ export function Composer({
             aria-haspopup="dialog"
             aria-expanded={tray?.which === 'project' || undefined}
             disabled={!!chat}
-            title={chat?.cwd || undefined}
+            title={chat?.checkout || chat?.cwd || place}
             onClick={openTray('project')}
           >
             <span
@@ -1018,6 +1167,7 @@ export function Composer({
               type="button"
               className="yl-chat__chip"
               aria-label={`Branch: ${chat?.branch ?? branch}`}
+              title={chat?.branch ?? held?.branch ?? branch}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'branch' || undefined}
               disabled={!!chat}
@@ -1039,6 +1189,7 @@ export function Composer({
               type="button"
               className="yl-chat__chip yl-chat__chip--account"
               aria-label={`Account: ${onAccount ? accountName(onAccount.id) : 'in use'}`}
+              title={account ? accountName(account) : 'Account in use'}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'account' || undefined}
               onClick={openTray('account')}
@@ -1058,6 +1209,7 @@ export function Composer({
             type="button"
             className="yl-chat__chip"
             aria-label={`Runs: ${space.label}`}
+            title={space.label}
             aria-haspopup="dialog"
             aria-expanded={tray?.which === 'workspace' || undefined}
             disabled={!!chat}
@@ -1217,7 +1369,7 @@ export function Composer({
         numbered
         width={300}
         twoLine
-        choices={modes.map((one) => ({
+        choices={[...modes, ...(canPlan ? [PLAN_MODE] : [])].map((one) => ({
           id: one.id,
           label: one.label,
           detail: one.detail,
@@ -1241,12 +1393,18 @@ export function Composer({
                 },
               ]
         }
-        value={mode.id}
+        value={chip.id}
         onPick={(id) => {
-          if (id === mode.id) return
-          setPermission(id as PermissionId)
+          if (id === chip.id) return
           setPermissionMoved(true)
-          choose({ mode: id as PermissionId })
+          // Plan mode keeps the access level under it; another mode ends plan mode.
+          if (id === PLAN_MODE.id) {
+            setPlanning(true)
+            return choose({ plan: true })
+          }
+          setPermission(id as PermissionId)
+          setPlanning(false)
+          choose({ mode: id as PermissionId, ...(plan ? { plan: false } : {}) })
         }}
         onClose={(returnFocus) => closeTray(permissionButton, returnFocus)}
       />
@@ -1272,6 +1430,14 @@ export function Composer({
         onPick={(command) => putCommand(command, !command.hint)}
       />
       {extras.menu}
+      <MentionMenu
+        open={mentionOpen}
+        anchor={form}
+        found={found}
+        active={mentionAt}
+        onActive={(at) => mention && setMention({ ...mention, active: at })}
+        onPick={putMention}
+      />
       <ModelPicker
         open={picker !== null}
         fromKeys={picker?.fromKeys ?? false}

@@ -22,7 +22,7 @@ import type {
   SimDevice,
   SimSettings,
 } from '@yolren/contracts'
-import { runGit } from './git'
+import { gitFile, runGit } from './git'
 
 const run = promisify(execFile)
 
@@ -277,9 +277,25 @@ async function baseOf(root: string) {
   return head ? 'HEAD' : EMPTY_TREE
 }
 
-export async function readChanges(path: string) {
+export async function readChanges(path: string): Promise<{
+  repo: boolean
+  root: string
+  branch: string | null
+  files: Change[]
+  git?: 'missing'
+}> {
   const root = (await gitOutput(['rev-parse', '--show-toplevel'], path)).trim()
-  if (!root) return { repo: false, root: path, branch: null, files: [] as Change[] }
+  if (!root) {
+    // Without git every folder reads as no repository; say which it is.
+    const missing = (await gitFile()) === undefined
+    return {
+      repo: false,
+      root: path,
+      branch: null,
+      files: [],
+      ...(missing ? { git: 'missing' } : {}),
+    }
+  }
   const [base, branch, status] = await Promise.all([
     baseOf(root),
     gitOutput(['symbolic-ref', '--short', '-q', 'HEAD'], root),
@@ -337,6 +353,33 @@ export async function readChanges(path: string) {
   return { repo: true, root, branch: branch.trim() || null, files }
 }
 
+/**
+ * Starts a repository on branch main in a folder that is in none, for Changes' "Start a
+ * repository here". A git older than 2.28 has no `-b`: it starts on its own default branch.
+ */
+export async function startRepository(path: string): Promise<Done> {
+  try {
+    if (!(await stat(path)).isDirectory()) return { ok: false, error: 'That isn’t a folder.' }
+  } catch {
+    return { ok: false, error: 'That folder isn’t there any more.' }
+  }
+  if (!(await gitFile())) return { ok: false, error: 'Git isn’t installed.' }
+  if ((await gitOutput(['rev-parse', '--show-toplevel'], path)).trim())
+    return { ok: false, error: 'This folder is already in a repository.' }
+  try {
+    await runGit(['init', '-b', 'main'], { cwd: path, timeout: GIT_TIMEOUT_MS })
+    return { ok: true }
+  } catch {
+    try {
+      await runGit(['init'], { cwd: path, timeout: GIT_TIMEOUT_MS })
+      return { ok: true }
+    } catch (error) {
+      const said = (error as { stderr?: string }).stderr?.trim()
+      return { ok: false, error: said || 'git couldn’t start a repository here.' }
+    }
+  }
+}
+
 function capped(patch: string) {
   if (patch.length <= PATCH_CAP) return { patch }
   return { patch: patch.slice(0, patch.lastIndexOf('\n', PATCH_CAP)), truncated: true }
@@ -366,7 +409,7 @@ const DEV_SERVER =
   /^(node|bun|deno|python[\d.]*|ruby|php|java|go|dotnet|rails|uvicorn|gunicorn|hugo|caddy|nginx|httpd|vite|next-server.*|com\.docker.*|docker.*|wslrelay)$/i
 const LOCAL = new Set(['*', '127.0.0.1', 'localhost', '[::1]', '[::]', '0.0.0.0'])
 
-type Listening = { address: string; command: string }
+export type Listening = { address: string; command: string }
 
 async function listeningLsof(): Promise<Listening[]> {
   const out = await output('lsof', ['+c', '0', '-nP', '-iTCP', '-sTCP:LISTEN', '-Fcn'])
@@ -379,27 +422,54 @@ async function listeningLsof(): Promise<Listening[]> {
   return found
 }
 
-async function listeningNetstat(): Promise<Listening[]> {
-  const [v4, v6, tasks] = await Promise.all([
-    output('netstat', ['-a', '-n', '-o', '-p', 'TCP']),
-    output('netstat', ['-a', '-n', '-o', '-p', 'TCPv6']),
-    output('tasklist', ['/fo', 'csv', '/nh']),
-  ])
-  const sockets = `${v4}\n${v6}`
-  const names = new Map<string, string>()
-  for (const line of tasks.split(/\r?\n/)) {
-    const [image, pid] = line.split('","').map((cell) => cell.replaceAll('"', ''))
-    if (image && pid) names.set(pid, image.replace(/\.exe$/i, ''))
+/** How long process names from one tasklist are trusted for PIDs that still listen. */
+const PROCESS_NAMES_MAX_AGE_MS = 60_000
+
+/**
+ * Listening TCP sockets with their process names, from netstat. tasklist takes seconds on a
+ * machine with many processes (2.5 s for ~1,000 here, against ~50 ms for netstat) and the
+ * Browser's start page asks every few seconds, so its names are kept and tasklist runs again
+ * only for a listening PID it has not named yet, or once they are a minute old.
+ */
+export function createListeningNetstat(
+  read: (file: string, args: string[]) => Promise<string> = output,
+  now: () => number = Date.now,
+): () => Promise<Listening[]> {
+  let names = new Map<string, string>()
+  let namedAt = -Infinity
+  /** PIDs the last tasklist could not name (gone meanwhile): not a reason to run it again. */
+  let unnamed = new Set<string>()
+  return async () => {
+    const [v4, v6] = await Promise.all([
+      read('netstat', ['-a', '-n', '-o', '-p', 'TCP']),
+      read('netstat', ['-a', '-n', '-o', '-p', 'TCPv6']),
+    ])
+    const sockets: { address: string; pid: string }[] = []
+    for (const line of `${v4}\n${v6}`.split(/\r?\n/)) {
+      const [proto, address, foreign, , pid] = line.trim().split(/\s+/)
+      if (!proto?.startsWith('TCP') || !address || !pid) continue
+      if (foreign !== '0.0.0.0:0' && foreign !== '[::]:0') continue
+      sockets.push({ address, pid })
+    }
+    const stale =
+      now() - namedAt > PROCESS_NAMES_MAX_AGE_MS ||
+      sockets.some(({ pid }) => !names.has(pid) && !unnamed.has(pid))
+    if (stale) {
+      const tasks = await read('tasklist', ['/fo', 'csv', '/nh'])
+      const next = new Map<string, string>()
+      for (const line of tasks.split(/\r?\n/)) {
+        const [image, pid] = line.split('","').map((cell) => cell.replaceAll('"', ''))
+        if (image && pid) next.set(pid, image.replace(/\.exe$/i, ''))
+      }
+      names = next
+      namedAt = now()
+      unnamed = new Set(sockets.map(({ pid }) => pid).filter((pid) => !names.has(pid)))
+    }
+    return sockets.map(({ address, pid }) => ({ address, command: names.get(pid) ?? '' }))
   }
-  const found: Listening[] = []
-  for (const line of sockets.split(/\r?\n/)) {
-    const [proto, address, foreign, , pid] = line.trim().split(/\s+/)
-    if (!proto?.startsWith('TCP') || !address || !pid) continue
-    if (foreign !== '0.0.0.0:0' && foreign !== '[::]:0') continue
-    found.push({ address, command: names.get(pid) ?? '' })
-  }
-  return found
 }
+
+const listeningNetstat = createListeningNetstat()
 
 export async function listPorts() {
   const listening = process.platform === 'win32' ? await listeningNetstat() : await listeningLsof()

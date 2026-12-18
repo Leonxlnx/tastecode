@@ -3,7 +3,7 @@ import path from 'node:path'
 
 const BUNDLED = [
   ['cinetic', 'cinematic videos and motion design made in code'],
-  ['design-taste-frontend', 'art direction for websites and app screens (tasteskill)'],
+  ['design-taste-frontend', 'art direction for websites (tasteskill)'],
   ['cook', 'long reference-matching loops for ambitious visual builds'],
 ] as const
 

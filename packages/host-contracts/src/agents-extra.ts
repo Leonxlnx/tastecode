@@ -41,6 +41,9 @@ export type AgentCan = {
   stop?: boolean
   /** Its plan limits can be read (false: it reports none, so none are shown or waited for). */
   limits?: boolean
+  /** It can plan first (`ChatSetup.plan`). Unlike the flags above, only `true` offers it: the
+      two-agent host never ran a plan turn. */
+  plan?: boolean
 }
 
 export type AgentExtras = {
@@ -61,6 +64,32 @@ export type AgentExtras = {
   problem?: string
 }
 
+/** What an account carries beyond the two-agent host's fields. */
+export type AgentAccountExtras = {
+  /** The name the user gave the account ("Work"), shown in place of its address or plan.
+      Absent: it has none (the server's own "Default" and "Account <n>" don't count), and the
+      account goes by its address or plan as before. */
+  label?: string
+  /** A sign-in that runs in the agent's own command-line tool, while it runs: what that tool
+      shows, so the person can read and answer it (`agents.signInInput`). Absent: none runs, or
+      the agent signs in on a page. */
+  signInTerminal?: SignInTerminal
+}
+
+/** What an agent's command-line tool shows while it signs in. */
+export type SignInTerminal = {
+  /** Its latest output as it printed it, control sequences kept: the end of everything it
+      printed, cut to a bounded length. */
+  output: string
+  /** Where `output` starts in everything it printed, so a window that showed part of it
+      writes only what is new. */
+  offset: number
+  /** The code it asks the person to confirm on its page, when it shows one. */
+  code?: string
+  /** The page it opened for the sign-in. */
+  url?: string
+}
+
 /** What `agents.state` carries beyond the agents. */
 export type AgentsStateExtras = {
   /** The first full roster is in: every agent looked for, every installed agent's sign-in
@@ -68,4 +97,9 @@ export type AgentsStateExtras = {
       reads ran out of time. Until then the chat box neither sends nor picks a model. Absent:
       the host answers whole (the two-agent host, the demo), so it is complete. */
   complete?: boolean
+  /** The providers this build offers, by provider id (the first part of an agent's id:
+      `opencode`, `acp` for `acp:kimi`), whether or not the user lists them. A chat whose
+      agent's provider isn't here stays readable but can't run in this build. Absent: the host
+      can't say, so every provider counts as offered. */
+  offered?: string[]
 }

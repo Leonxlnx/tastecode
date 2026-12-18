@@ -43,6 +43,8 @@ import { createWorkspaceService } from './git/branches'
 import { createPrService } from './prs/service'
 import { createRosterStore } from './core/roster'
 import { createPhoneService, type PhoneClientMessage } from './phone/service'
+import { createComputerService, type ComputerClientMessage } from './computer/service'
+import { createSchedulesService, type SchedulesClientMessage } from './schedules/service'
 import { createRepoService } from './git/write'
 import { pickSkillFolder } from './core/dev-mcp'
 import { createMcpService, type McpClientMessage } from './mcp/service'
@@ -51,6 +53,7 @@ import { createShellService } from './shell/service'
 import { createSkillsService, type SkillsClientMessage } from './skills/service'
 import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
 import { createUsageService, type UsageClientMessage } from './usage/service'
+import { createProfileService, isProfileStats } from './profile/service'
 import { createResourcesService, type ResourcesClientMessage } from './resources/service'
 import { createVoiceService, type VoiceClientMessage } from './voice/service'
 import type {
@@ -63,12 +66,14 @@ import type {
   RosterStore,
 } from './core/types'
 import { createHelpersService } from './helpers/service'
+import { createImportsService, type ImportsClientMessage } from './imports/service'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
       `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
-      `engine.`, `browser.` or `devices.`. */
+      `engine.`, `browser.`, `devices.`, `computer.`, `imports.` or `schedules.`, or it is
+      `profile.stats`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -128,6 +133,12 @@ const isBrowser = (message: ClientMessage): message is BrowserClientMessage =>
   message.type.startsWith('browser.')
 const isDevices = (message: ClientMessage): message is DevicesClientMessage =>
   message.type.startsWith('devices.')
+const isComputer = (message: ClientMessage): message is ComputerClientMessage =>
+  message.type.startsWith('computer.')
+const isSchedules = (message: ClientMessage): message is SchedulesClientMessage =>
+  message.type.startsWith('schedules.')
+const isImports = (message: ClientMessage): message is ImportsClientMessage =>
+  message.type.startsWith('imports.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -208,6 +219,7 @@ export function startEngine(
     emit,
     kept,
     places,
+    onTurnFailed: (source, account) => agents.check(source, account),
   })
   const setup = createSetupService({ connection, roster, emit })
   const agents = createAgentsService({ connection, roster, emit: setup.decorate(emit) })
@@ -229,6 +241,7 @@ export function startEngine(
   const helpers = createHelpersService({ connection, projects, roster, emit, kept })
   on(helpers.heard)
   const usage = createUsageService({ connection, roster, emit })
+  const profile = createProfileService({ connection, emit })
   const feedback = createFeedbackService({ connection, projects, emit })
   const resources = createResourcesService({ connection, projects, roster, emit })
   const voice = createVoiceService({ connection, emit })
@@ -249,6 +262,14 @@ export function startEngine(
     },
   })
   const devices = createDevicesService({ connection, emit, shown: browser.shown })
+  const computer = createComputerService({
+    connection,
+    emit,
+    threadOf: chat.threadOf,
+    onThread: chat.onThread,
+  })
+  const schedules = createSchedulesService({ connection, emit, serverSetup: chat.serverSetup })
+  const imports = createImportsService({ connection, emit })
   if (isStartupBenchmark) reportWhenKnown(projects, roster)
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
@@ -274,6 +295,7 @@ export function startEngine(
       isMcp(message) ||
       isSkills(message) ||
       isUsage(message) ||
+      isProfileStats(message) ||
       isFeedback(message) ||
       isResources(message) ||
       isVoice(message) ||
@@ -281,18 +303,24 @@ export function startEngine(
       isPr(message) ||
       isPlaces(message) ||
       isBrowser(message) ||
-      isDevices(message),
+      isDevices(message) ||
+      isComputer(message) ||
+      isSchedules(message) ||
+      isImports(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
       else if (isSetupMessage(message)) setup.handle(message)
-      else if (isAgents(message)) agents.handle(message)
-      else if (isShell(message)) shell.handle(message)
+      else if (isAgents(message)) {
+        if (message.type === 'agents.refresh' && message.now) setup.refresh()
+        agents.handle(message)
+      } else if (isShell(message)) shell.handle(message)
       else if (isPhone(message)) phone.handle(message)
       else if (isRepo(message)) repo.handle(message)
       else if (isMcp(message)) mcp.handle(message)
       else if (isSkills(message)) skills.handle(message)
       else if (isUsage(message)) usage.handle(message)
+      else if (isProfileStats(message)) profile.handle(message)
       else if (isFeedback(message)) feedback.handle(message)
       else if (isResources(message)) resources.handle(message)
       else if (isVoice(message)) voice.handle(message)
@@ -301,6 +329,9 @@ export function startEngine(
       else if (isPlaces(message)) places.handle(message)
       else if (isBrowser(message)) browser.handle(message)
       else if (isDevices(message)) devices.handle(message)
+      else if (isComputer(message)) computer.handle(message)
+      else if (isSchedules(message)) schedules.handle(message)
+      else if (isImports(message)) imports.handle(message)
     },
     on,
   }

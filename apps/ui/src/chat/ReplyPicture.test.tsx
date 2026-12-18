@@ -5,7 +5,12 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localPath, picturesOf, PictureChat, ReplyPictures } from './ReplyPicture'
 
-const server = vi.hoisted(() => ({ engine: true, asked: [] as ClientMessage[] }))
+const server = vi.hoisted(() => ({
+  engine: true,
+  asked: [] as ClientMessage[],
+  /** Reads the server refuses before it hands the picture out. */
+  refusals: 0,
+}))
 vi.mock('../host', () => ({
   host: {
     get engine() {
@@ -14,6 +19,10 @@ vi.mock('../host', () => ({
   },
   request: async (make: (id: string) => ClientMessage) => {
     server.asked.push(make('ask-1'))
+    if (server.refusals > 0) {
+      server.refusals -= 1
+      return { type: 'chat.image', id: 'ask-1' }
+    }
     return { type: 'chat.image', id: 'ask-1', url: 'data:image/png;base64,SHOT' }
   },
 }))
@@ -75,6 +84,47 @@ describe('ReplyPictures', () => {
     expect(page.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,SHOT')
     await act(async () => page.querySelector('button')!.click())
     expect(document.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('The header')
+  })
+
+  it('draws a picture it read before at once when drawn again', async () => {
+    const draw = () =>
+      root.render(
+        <PictureChat value="chat-4">
+          <ReplyPictures text="![Again](C:\shots\again.png)">
+            <p>words</p>
+          </ReplyPictures>
+        </PictureChat>,
+      )
+    await act(async () => draw())
+    expect(page.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,SHOT')
+    act(() => root.unmount())
+    root = createRoot(page)
+    server.asked = []
+    // The first frame already has the picture, not its name.
+    act(() => draw())
+    expect(page.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,SHOT')
+  })
+
+  it('asks again while the server still refuses, as it does for a reply that is streaming', async () => {
+    vi.useFakeTimers()
+    server.refusals = 2
+    await act(async () =>
+      root.render(
+        <PictureChat value="chat-5">
+          <ReplyPictures text="![Live](C:\shots\live.png)">
+            <p>words</p>
+          </ReplyPictures>
+        </PictureChat>,
+      ),
+    )
+    // Refused: it waits rather than showing the picture as failed.
+    expect(page.querySelector('button')!.getAttribute('data-state')).toBe('wait')
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    expect(page.querySelector('img')).toBeNull()
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    expect(server.asked).toHaveLength(3)
+    expect(page.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,SHOT')
+    vi.useRealTimers()
   })
 
   it('stays words outside a chat, or with no server', async () => {

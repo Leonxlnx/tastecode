@@ -70,6 +70,18 @@ describe('painting a block', () => {
     expect(await paint('ts', 'x'.repeat(200_001))).toBeNull()
   })
 
+  // QA round 6, bug 50: once CodeMirror's list was loaded, ```text read as LaTeX, whose
+  // extensions include "text".
+  it('says a text fence is plain text, downloads it as .txt and leaves it plain', async () => {
+    expect(await paint('py', 'x = 1')).not.toBeNull()
+    for (const word of ['text', 'TEXT', 'txt', 'plaintext']) {
+      expect(labelOf(word)).toBe('Plain text')
+      expect(fileOf(word)).toBe('code.txt')
+      expect(await paint(word, '\\section{x} plain words')).toBeNull()
+    }
+    expect(labelOf('tex')).toBe('LaTeX')
+  })
+
   it('keeps a finished block, so drawing it again paints nothing', async () => {
     const text = 'let kept = true'
     await paint('js', text)

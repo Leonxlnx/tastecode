@@ -49,6 +49,7 @@ import type { Roster } from '../core/roster'
 import { parseSourceId, sourceId } from '../core/sources'
 import type { Connection, Emit, RosterStore } from '../core/types'
 import { connectionOf, upsertOf } from './connections'
+import { blankLabel } from './words'
 
 type ProviderStatus = ResultOf<'providers.list'>['providers'][number]
 type AcpAgent = ResultOf<'acp.agents'>['agents'][number]
@@ -141,6 +142,8 @@ export type SetupService = {
   /** The agents service's emit, with each `agents.state`'s models marked as hidden or not
       and given the service tiers they declare. */
   decorate(emit: Emit): Emit
+  /** Reads the agents' install states again, as Read limits again asks. */
+  refresh(): void
 }
 
 export const isSetupMessage = (message: { type: string }): message is AgentsSetupClientMessage =>
@@ -536,11 +539,17 @@ export function createSetupService(deps: {
       case 'agents.rename': {
         const ref = parseSourceId(incoming.agent)
         if (!ref || ref.agent || ref.connectionId) return
+        // Nothing typed takes the account back to the label it would have had (the server
+        // needs one), which goes unshown, so it goes by its address again.
+        const position = (roster.accounts?.(ref.provider) ?? []).findIndex(
+          (account) => account.id === incoming.account,
+        )
+        const label = incoming.name.trim() || blankLabel(incoming.account, position)
         void done(incoming.id, async () => {
           await connection.request('accounts.rename', {
             provider: ref.provider,
             accountId: incoming.account,
-            label: incoming.name,
+            label,
           })
           await roster.refreshAccounts?.()
         })
@@ -618,5 +627,13 @@ export function createSetupService(deps: {
   subscribeInstalls(follow)
   void readHidden()
 
-  return { handle, decorate }
+  /** Read limits again (\gents.refresh\ with \
+ow\): the agents' install states are read
+      again too, so one installed by hand since stops reading as not installed in Add agents
+      and the welcome sheet while its sheet shows its version. */
+  const refresh = () => {
+    if (watching) void readStatuses().catch(() => undefined)
+  }
+
+  return { handle, decorate, refresh }
 }

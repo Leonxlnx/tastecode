@@ -17,6 +17,9 @@ export type RepoPullRequest = {
   state: 'open' | 'draft' | 'merged' | 'closed'
   /** Its checks folded into one word while it's open; '' when there are none. */
   checks: 'passing' | 'failing' | 'pending' | ''
+  /** GitHub's review decision while it's open (`changes`: changes were asked for, `required`:
+      a review is required and none approves it yet); absent when GitHub reports none. */
+  review?: 'approved' | 'changes' | 'required'
   branch: string
   base?: string
 }
@@ -37,6 +40,8 @@ export type RepoState = {
   /** Why GitHub couldn't be asked about it: gh isn't installed or isn't signed in, the
       remote isn't on GitHub, or the lookup failed. */
   github?: 'no-gh' | 'signed-out' | 'no-github' | 'failed'
+  /** The branch origin's HEAD names (the repository's default branch), when git knows it. */
+  defaultBranch?: string
 }
 
 /** Window → engine. */
@@ -50,6 +55,9 @@ export type RepoClientMessage =
   /** Commits every change Changes shows, new files included. Answered by
       `repo.committed`. */
   | { type: 'repo.commit'; id: string; path: string; inChat?: string; message: string }
+  /** Starts a new branch where the folder is and switches to it, its uncommitted changes
+      kept. Answered by `repo.branched`. */
+  | { type: 'repo.branch'; id: string; path: string; inChat?: string; branch: string }
   /** Pushes the branch (publishes it on its first push). Never forces. Answered by
       `repo.pushed`. */
   | { type: 'repo.push'; id: string; path: string; inChat?: string }
@@ -70,6 +78,7 @@ export type RepoHostMessage =
   | { type: 'repo.state'; id: string; state: RepoState; error?: string }
   | { type: 'repo.drafted'; id: string; message?: string; error?: string }
   | { type: 'repo.committed'; id: string; commit?: string; branch?: string; error?: string }
+  | { type: 'repo.branched'; id: string; branch?: string; error?: string }
   | { type: 'repo.pushed'; id: string; branch?: string; remote?: string; error?: string }
   | {
       type: 'repo.opened'

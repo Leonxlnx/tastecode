@@ -184,6 +184,19 @@ describe('agents setup', () => {
     expect(roster.find((one) => one.id === 'codex')?.canInstall).toBeUndefined()
   })
 
+  it('reads the agents’ install states again when asked to read again', async () => {
+    const { setup, asked, last } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    const before = asked('providers.list').length
+    const heardBefore = last()
+    setup.refresh()
+    await settle()
+    expect(asked('providers.list')).toHaveLength(before + 1)
+    // And the window hears the states as read again.
+    expect(last()).not.toBe(heardBefore)
+  })
+
   it('saves what shows, with the change, the first time the roster changes', async () => {
     const { setup, last, asked, extra } = start()
     setup.handle({ type: 'agents.setup.watch' })
@@ -456,5 +469,22 @@ describe('agents setup', () => {
       { provider: 'codex', accountId: 'acc-2', label: 'Work' },
     ])
     expect(heard).toContainEqual({ type: 'agents.done', id: 'ask-1', ok: true })
+  })
+
+  it('takes a name away by giving the account the label it was made with', async () => {
+    const { setup, asked } = start()
+    setup.handle({
+      type: 'agents.rename',
+      id: 'ask-1',
+      agent: 'codex',
+      account: 'default',
+      name: ' ',
+    })
+    setup.handle({ type: 'agents.rename', id: 'ask-2', agent: 'codex', account: 'acc-2', name: '' })
+    await settle()
+    expect(asked('accounts.rename')).toEqual([
+      { provider: 'codex', accountId: 'default', label: 'Default' },
+      { provider: 'codex', accountId: 'acc-2', label: expect.stringMatching(/^Account \d+$/) },
+    ])
   })
 })

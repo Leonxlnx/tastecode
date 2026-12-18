@@ -7,22 +7,32 @@ import {
 
 /**
  * Window geometry and title bar of the designer's interface (luneri-dev
- * apps/desktop/src/main/index.ts). No title bar or menu bar anywhere: the page's 40px top
- * row takes their place. macOS keeps its traffic lights inside that row; Windows and Linux
- * get no native buttons at all, the page draws its own and asks main for each action.
+ * apps/desktop/src/main/index.ts). No title bar or menu bar anywhere: the page's top row
+ * (LUNERI_HEAD_HEIGHT) takes their place. macOS keeps its traffic lights inside that row;
+ * Windows and Linux get no native buttons at all, the page draws its own and asks main for
+ * each action.
  */
 export const LUNERI_MIN_SIZE = { width: 900, height: 560 }
-/** The sidebar's colour (--nd-rail-bg), shown before the first frame paints. */
-export const LUNERI_BACKGROUND = '#f3f4f6'
+/**
+ * The sidebar's colour (--yl-ground, the designer's `groundColour`), shown before the first
+ * frame paints: light or dark as the window is.
+ */
+export const luneriBackground = (dark: boolean) => (dark ? '#090909' : '#f3f4f6')
 export const SIDE_CHAT_SIZE = { width: 400, height: 620 }
 export const SIDE_CHAT_MIN_SIZE = { width: 320, height: 400 }
+/**
+ * The page's top row (`--nd-head-h` in apps/ui desktop.css). The two must change together:
+ * the traffic lights (14px tall) sit on the row's middle line.
+ */
+export const LUNERI_HEAD_HEIGHT = 44
+const TRAFFIC_LIGHTS_Y = (LUNERI_HEAD_HEIGHT - 14) / 2
 
 export function luneriTitleBarOptions(
   platform: NodeJS.Platform,
   buttonsX = 16,
 ): BrowserWindowConstructorOptions {
   return platform === 'darwin'
-    ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: buttonsX, y: 13 } }
+    ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: buttonsX, y: TRAFFIC_LIGHTS_Y } }
     : { titleBarStyle: 'hidden' }
 }
 

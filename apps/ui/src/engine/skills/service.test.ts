@@ -44,26 +44,30 @@ function source(id: string, name: string): Source {
   }
 }
 
-function roster(): RosterStore {
+function roster(active: Record<string, string> = {}): RosterStore {
   const all = [source('codex', 'Codex'), source('claude-code', 'Claude Code')]
   return {
     known: true,
     sources: () => all,
     source: (id) => all.find((one) => one.id === id),
     defaults: () => undefined,
-    activeAccount: () => undefined,
+    activeAccount: (provider) => active[provider],
     subscribe: () => () => {},
   }
 }
 
-function setup(resolver: TestRequestResolver, pickFolder?: () => Promise<string | undefined>) {
+function setup(
+  resolver: TestRequestResolver,
+  pickFolder?: () => Promise<string | undefined>,
+  active: Record<string, string> = {},
+) {
   const transport = new TestTransport(resolver)
   const connection = createConnection(transport)
   const said: AgentSkillsState[] = []
   const done: Extract<HostMessage, { type: 'agentSkills.done' }>[] = []
   const skills = createSkillsService({
     connection,
-    roster: roster(),
+    roster: roster(active),
     emit: (message: HostMessage) => {
       if (message.type === 'agentSkills.state') said.push(message.skills)
       if (message.type === 'agentSkills.done') done.push(message)
@@ -180,6 +184,60 @@ describe('the skills half of the engine', () => {
     expect(t.done).toEqual([{ type: 'agentSkills.done', id: 's', ok: true }])
     expect(t.last().skills[0]!.on).toBe(false)
     expect(t.last().loading).toBe(false)
+  })
+
+  it('lists and switches the skills of the account new chats start on, or of the one asked for', async () => {
+    const t = setup(
+      (method) => {
+        if (method === 'skills.list') return list([RELEASE])
+        if (method === 'skills.setEnabled') return { enabled: false }
+        return {}
+      },
+      undefined,
+      { codex: 'work' },
+    )
+    t.skills.handle({ type: 'agentSkills.watch', cwd: 'D:\\app' })
+    await settle()
+    expect(t.params('skills.list')).toEqual([
+      { provider: 'codex', projectPath: 'D:\\app', accountId: 'work' },
+    ])
+    expect(t.last().account).toBe('work')
+    t.skills.handle({
+      type: 'agentSkills.setEnabled',
+      id: 's',
+      agent: 'codex',
+      cwd: 'D:\\app',
+      skill: 'release',
+      on: false,
+    })
+    await settle()
+    expect(t.params('skills.setEnabled')).toEqual([
+      {
+        provider: 'codex',
+        projectPath: 'D:\\app',
+        skillId: 'release',
+        enabled: false,
+        accountId: 'work',
+      },
+    ])
+    expect(t.last().skills[0]!.on).toBe(false)
+
+    // Another account's change leaves this list; one that names none may be this one's too.
+    t.transport.emit('skills.changed', {
+      provider: 'codex',
+      projectPath: 'D:\\app',
+      accountId: 'other',
+    })
+    await settle()
+    expect(t.params('skills.list')).toHaveLength(1)
+    t.transport.emit('skills.changed', { provider: 'codex', projectPath: 'D:\\app' })
+    await settle()
+    expect(t.params('skills.list')).toHaveLength(2)
+
+    t.skills.handle({ type: 'agentSkills.watch', cwd: 'D:\\app', account: 'default' })
+    await settle()
+    expect(t.params('skills.list').at(-1)).toEqual({ provider: 'codex', projectPath: 'D:\\app' })
+    expect(t.last()).not.toHaveProperty('account')
   })
 
   it('says why a switch didn’t turn', async () => {

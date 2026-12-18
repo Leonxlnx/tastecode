@@ -62,6 +62,8 @@ type ClaudeUsage = z.infer<typeof ClaudeUsageSchema>
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell'])
 /** Tools that write to disk. */
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
+/** The call that ends plan mode, carrying the plan. */
+export const PLAN_TOOL = 'ExitPlanMode'
 
 /**
  * Translate one envelope into domain events.
@@ -104,8 +106,12 @@ export function toDomainEvents(
       const call = block.tool_use_id ? tools?.get(block.tool_use_id) : undefined
       if (call && block.tool_use_id) {
         tools?.delete(block.tool_use_id)
+        const done = completedCall(call, text, block.is_error)
         return [
-          { type: 'item.completed' as const, item: completedCall(call, text, block.is_error) },
+          {
+            type: 'item.completed' as const,
+            item: block.is_error ? done : writtenOver(done, text, event.tool_use_result),
+          },
         ]
       }
       if (!text) return []
@@ -182,7 +188,13 @@ export function toolUseItemFields(
 ):
   | { type: 'command'; command: string }
   | { type: 'file_change'; path: string; text?: string; linesAdded?: number; linesRemoved?: number }
+  | { type: 'plan'; text: string }
   | { type: 'tool_call'; text: string } {
+  // Plan mode hands its plan over as this call's input (claude 2.1.332); streamed, the call
+  // starts with no input yet, and the full message carries the plan.
+  if (name === PLAN_TOOL) {
+    return { type: 'plan', text: typeof input['plan'] === 'string' ? input['plan'] : '' }
+  }
   if (SHELL_TOOLS.has(name)) {
     return { type: 'command', command: String(input['command'] ?? name) }
   }
@@ -207,6 +219,9 @@ export function toolUseItemFields(
 
 /** A tool call whose result arrived: same item, finished, output attached. */
 function completedCall(call: Item, output: string, failed: boolean | undefined): Item {
+  // The plan is what the call carried. Its result only says whether plan mode ended, which a
+  // plan turn refuses on purpose so the user decides: the plan stays as it was handed over.
+  if (call.type === 'plan') return { ...call, status: 'completed' }
   const status = failed ? 'failed' : 'completed'
   if (call.type === 'command') return { ...call, status, ...(output ? { text: output } : {}) }
   if (call.type === 'file_change') {
@@ -219,6 +234,28 @@ function completedCall(call: Item, output: string, failed: boolean | undefined):
     }
   }
   return { ...call, status, ...(output ? { text: `${call.text ?? ''}\n${output}` } : {}) }
+}
+
+/** A Write's call cannot tell a new file from one it replaced, so its diff starts as new. */
+const NEW_FILE_HEADER = '\n--- /dev/null\n'
+
+/**
+ * A finished Write whose result says it replaced a file that was there: its diff then names
+ * the old side as the file, not /dev/null, so the chat does not call it new. The result
+ * says so as `tool_use_result.type` "update" ("create" for a new file) or in its words ("The
+ * file ... has been updated successfully"; a new file's are "File created successfully at",
+ * fixtures/plan-mode-claude-2.1.332.jsonl). Anything else leaves the item as it was.
+ */
+export function writtenOver(item: Item, output: string, result: unknown): Item {
+  if (item.type !== 'file_change' || !item.path || !item.text?.includes(NEW_FILE_HEADER))
+    return item
+  const kind =
+    result && typeof result === 'object' ? (result as Record<string, unknown>)['type'] : undefined
+  const updated =
+    kind === 'update' ||
+    (kind === undefined && /^The file .+ has been updated successfully/.test(output))
+  if (!updated) return item
+  return { ...item, text: item.text.replace(NEW_FILE_HEADER, `\n--- a/${item.path}\n`) }
 }
 
 /** The edit tools describe a change as strings; the transcript wants a diff. */

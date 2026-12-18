@@ -31,6 +31,8 @@ export type ResourceList = {
   cwd: string
   /** The agent asked about, as the window named it. */
   agent: string
+  /** The account asked about, as the window named it; absent: it named none. */
+  account?: string
   kind: ResourceKind
   items: ResourceItem[]
   loading?: boolean
@@ -48,8 +50,10 @@ export type VoiceStatus = {
 export type ComposerClientMessage =
   /** Read an agent's skills or MCP servers for a folder: answered by `resources.list`, and
       again unasked when the agent says they changed. `agent` absent: the agent the folder's
-      newest chat runs on, else a new chat's. */
-  | { type: 'resources.read'; cwd: string; kind: ResourceKind; agent?: string }
+      newest chat runs on, else a new chat's. `account`: the account of the agent the message
+      goes to (a chat's own, or the one New chat starts on; an id in `agents.state`), whose
+      skills and servers are that account's; absent: the one its new chats start on. */
+  | { type: 'resources.read'; cwd: string; kind: ResourceKind; agent?: string; account?: string }
   /** Whether dictation can be used with an agent: answered by `voice.status`. */
   | { type: 'voice.check'; agent: string }
   /** A recording to turn into text: a mono 16-bit WAV at 24 kHz, base64, at most two

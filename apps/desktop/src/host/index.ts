@@ -29,6 +29,7 @@ import {
   simulatorDo,
   simulatorSettings,
   simulatorTouched,
+  startRepository,
   stopRecording,
   watchSimulator,
   writeText,
@@ -44,7 +45,10 @@ import {
   switchGitHub,
 } from './github'
 import { runGit } from './git'
+import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
+import { hostProfile } from './profile'
+import { hostBackground } from './background'
 import { claudeSeat } from './seat'
 import { openInBrowser } from './tools'
 import { killTree } from '@harness/proc/kill'
@@ -158,6 +162,8 @@ function serve(port: MessagePortMain): void {
   let unwatch: (() => void) | null = null
   const recording = new Set<string>()
   let stopSignIn: (() => void) | null = null
+  let unwatchProfile: (() => void) | null = null
+  let unwatchBackground: (() => void) | null = null
 
   const send = (message: HostMessage) => port.postMessage(message)
   const inputs = simulatorInputs((udid, ok, error) =>
@@ -261,6 +267,11 @@ function serve(port: MessagePortMain): void {
       case 'git.status': {
         const { id, path } = message
         void readChanges(path).then((changes) => send({ type: 'git.changes', id, ...changes }))
+        break
+      }
+      case 'git.init': {
+        const { id, path } = message
+        void startRepository(path).then((done) => send({ type: 'fs.done', id, ...done }))
         break
       }
       case 'git.diff': {
@@ -405,6 +416,11 @@ function serve(port: MessagePortMain): void {
         )
         break
       }
+      case 'prs.log': {
+        const { id, url } = message
+        void checkLog(String(url)).then((answer) => send({ type: 'prs.log', id, ...answer }))
+        break
+      }
       case 'github.status':
         void githubStatus().then((status) => send({ type: 'github.status', ...status }))
         break
@@ -442,6 +458,22 @@ function serve(port: MessagePortMain): void {
         ).then((made) => send({ type: 'project.made', id, ...made }))
         break
       }
+      case 'profile.watch':
+        unwatchProfile ??= hostProfile().watch((profile) =>
+          send({ type: 'profile.state', profile }),
+        )
+        break
+      case 'profile.save':
+        hostProfile().save(message.profile)
+        break
+      case 'background.watch':
+        unwatchBackground ??= hostBackground().watch((picture) =>
+          send({ type: 'background.state', ...(picture ? { picture } : {}) }),
+        )
+        break
+      case 'background.save':
+        hostBackground().save(message.picture)
+        break
       case 'sim.watch': {
         unwatch?.()
         unwatch = null
@@ -461,6 +493,8 @@ function serve(port: MessagePortMain): void {
     sessions.delete(close)
     if (timer) clearTimeout(timer)
     unwatch?.()
+    unwatchProfile?.()
+    unwatchBackground?.()
     inputs.close()
     for (const udid of recording) stopRecording(udid)
     stopSignIn?.()

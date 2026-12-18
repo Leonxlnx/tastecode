@@ -9,6 +9,7 @@
  *   model fits a task better (`subagents.updateSettings`); off, they run on the chat's own
  *   agent unless your message names another (the classic client's Settings › Models).
  * - API connections (ApiConnection.tsx), where the server keeps them.
+ * - Computer use (ComputerUse.tsx), where the server can do it.
  */
 import { useState } from 'react'
 import type { FoundAccount } from '@yolren/contracts'
@@ -24,6 +25,7 @@ import {
   useSetup,
 } from '../features/agentset/store'
 import { ApiConnections } from './ApiConnection'
+import { ComputerUse } from './ComputerUse'
 import '../styles/features/agentset.css'
 
 /** When a folder was last used, as "used 3 days ago" (in the interface's own words, not the
@@ -133,7 +135,7 @@ function Helpers({ on, accounts }: { on: boolean; accounts: boolean | undefined 
 export function AgentGroups() {
   const setup = useSetup()
   const { agents } = useAgents()
-  if (!canSetUp() || !setup.known) return null
+  if (!canSetUp() || !setup.known) return <ComputerUse />
   // Which account a sub-agent runs as matters only where an agent has more than one.
   const several = agents.some((agent) => agent.accounts.length > 1)
   return (
@@ -143,6 +145,7 @@ export function AgentGroups() {
         <Helpers on={setup.helpers} accounts={several ? setup.helperAccounts : undefined} />
       )}
       {setup.connections !== null && <ApiConnections connections={setup.connections} />}
+      <ComputerUse />
     </>
   )
 }

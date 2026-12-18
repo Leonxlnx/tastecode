@@ -11,7 +11,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { host } from '../host'
 import { whenSeen } from './highlight'
-import { Lightbox, pictureOf } from './Lightbox'
+import { Lightbox, pictureNow, pictureOf } from './Lightbox'
 import '../styles/features/code.css'
 
 /** The chat what's drawn is in, for reading its pictures. */
@@ -57,24 +57,37 @@ export function picturesOf(text: string): { alt: string; path: string }[] | null
   return found.length ? found : null
 }
 
+/** A refused read is asked again this often, waiting twice as long each time (1 s to 16 s): a
+    reply that is still streaming already shows its picture, but the server hands it out only
+    once the reply is complete, and the finished reply keeps this same picture. */
+const RETRIES = 5
+const RETRY_MS = 1000
+
 const fileOf = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || 'Picture'
 const nameOf = (alt: string, path: string) => alt.trim() || fileOf(path)
 
 function ReplyPicture({ chat, alt, path }: { chat: string; alt: string; path: string }) {
   const box = useRef<HTMLButtonElement>(null)
-  const [url, setUrl] = useState<string | null | undefined>(undefined)
+  const [url, setUrl] = useState<string | null | undefined>(() => pictureNow(chat, path))
   const [open, setOpen] = useState(false)
   useEffect(() => {
     const el = box.current
     if (!el) return
     let alive = true
-    const stop = whenSeen(el, () => {
+    let tries = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const read = () => {
       void pictureOf(chat, path).then((got) => {
-        if (alive) setUrl(got)
+        if (!alive) return
+        if (got || tries >= RETRIES) return setUrl(got)
+        timer = setTimeout(read, RETRY_MS * 2 ** tries)
+        tries += 1
       })
-    })
+    }
+    const stop = whenSeen(el, read)
     return () => {
       alive = false
+      clearTimeout(timer)
       stop()
     }
   }, [chat, path])

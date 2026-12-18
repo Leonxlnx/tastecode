@@ -46,6 +46,50 @@ describe('projects.list projector', () => {
     ])
   })
 
+  it('names the folder an isolated chat works in, and only for that chat', () => {
+    const project = createProjectListProjector()
+    const isolated: StoredSidebarThread[] = [
+      { ...threads[0]!, worktreeBranch: 'harness/a', worktreePath: '/checkouts/a/one' },
+      threads[1]!,
+    ]
+    const result = project(projects, isolated, new Set(), {
+      isTurnRunning: () => false,
+      inboxStatus: () => 'idle',
+      revision: () => 0,
+    })
+    expect(result.projects[0]?.sessions[0]).toMatchObject({
+      worktreeBranch: 'harness/a',
+      worktreePath: '/checkouts/a/one',
+    })
+    expect(result.projects[1]?.sessions[0]).not.toHaveProperty('worktreePath')
+  })
+
+  it('marks a project whose folder is gone, and clears it when the folder is back', () => {
+    const project = createProjectListProjector()
+    let missing: ReadonlySet<string> = new Set()
+    const state: ProjectListState = {
+      isTurnRunning: () => false,
+      inboxStatus: () => 'idle',
+      revision: () => 0,
+      missingFolders: () => missing,
+    }
+    const before = project(projects, threads, new Set(), state)
+    expect(before.projects.map((one) => one.missing)).toEqual([undefined, undefined])
+    // The same set keeps the same list.
+    expect(project(projects, threads, new Set(), state)).toBe(before)
+
+    missing = new Set(['/two'])
+    const gone = project(projects, threads, new Set(), state)
+    expect(gone.projects.map((one) => one.missing)).toEqual([undefined, true])
+    // Only the changed project is a new row.
+    expect(gone.projects[0]).toBe(before.projects[0])
+    expect(gone.projects[1]).not.toBe(before.projects[1])
+
+    missing = new Set()
+    const back = project(projects, threads, new Set(), state)
+    expect(back.projects[1]).not.toHaveProperty('missing')
+  })
+
   it('keeps distinct API connections in the project session response', () => {
     const project = createProjectListProjector()
     const apiThreads: StoredSidebarThread[] = ['first', 'second'].map((connectionId) => ({
@@ -104,6 +148,34 @@ describe('projects.list projector', () => {
       unread: false,
       lifecycle: { state: 'active', keepActive: false },
     })
+  })
+
+  it('lists a chat at rest whose last turn was cut by the app closing as stopped, and keeps it current', () => {
+    let stopped = new Set(['a', 'b'])
+    let revision = 0
+    let running = new Set<string>()
+    const state: ProjectListState = {
+      isTurnRunning: (threadId) => running.has(threadId),
+      inboxStatus: (threadId) =>
+        running.has(threadId) ? 'working' : threadId === 'b' ? 'ready' : 'idle',
+      isStopped: (threadId) => stopped.has(threadId),
+      revision: () => revision,
+      changesSince: () => ['a', 'b'],
+    }
+    const project = createProjectListProjector()
+    const first = project(projects, threads, new Set(), state)
+    expect(first.projects[0]?.sessions[0]?.stopped).toBe(true)
+    // Unread too (the restart marks it so): still stopped, the server's status unchanged.
+    expect(first.projects[1]?.sessions[0]).toMatchObject({ status: 'ready', stopped: true })
+
+    // A new turn runs in A: working, not stopped. One ends in B: no longer stopped.
+    running = new Set(['a'])
+    stopped = new Set(['a'])
+    revision = 1
+    const next = project(projects, threads, new Set(), state)
+    expect(next.projects[0]?.sessions[0]).toMatchObject({ status: 'working', running: true })
+    expect(next.projects[0]?.sessions[0]?.stopped).toBeUndefined()
+    expect(next.projects[1]?.sessions[0]?.stopped).toBeUndefined()
   })
 
   it('leaves out closed chats unless they still own a checkout', () => {

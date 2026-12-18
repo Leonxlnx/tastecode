@@ -38,6 +38,7 @@ import type {
   DomainEvent,
   Item,
   JsonValue,
+  ProfileStats,
   ProviderContextSettingsMap,
   ProviderId,
   ProviderHistorySession,
@@ -54,6 +55,8 @@ import { z } from 'zod'
 import type { TurnOptions } from './adapters.js'
 import { canonicalDataPath } from './data-lease.js'
 import type { HistoryCarry } from './history-page.js'
+import { profileStats, type ProfileThread } from './profile-stats.js'
+import type { WriteEvent } from './restore-scope.js'
 import {
   historyIndexKeys,
   HISTORY_STATE_EVENT_TYPES,
@@ -86,8 +89,11 @@ const SIMULATOR_SETTINGS_SETTING = 'simulator-settings'
 const HIDDEN_MODELS_SETTING = 'hidden-models'
 const PROVIDER_ROSTER_SETTING = 'provider-roster'
 const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
+/** Scheduled chats, as `ScheduleBook` serialized them. */
+const SCHEDULES_SETTING = 'schedules'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
+const COMPUTER_USE_SETTING = 'computer-use'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 const INSTALL_SIGN_INS_SETTING = 'install-sign-ins'
@@ -196,6 +202,8 @@ export type StoredSidebarThread = {
   pinned: boolean
   createdAt: number
   closedAt?: number | undefined
+  /** The private checkout folder this chat works in, when it is isolated. */
+  worktreePath?: string | undefined
   worktreeBranch?: string | undefined
   lifecycle: ThreadLifecycle
   unread: boolean
@@ -324,6 +332,8 @@ const TURN_DIFF_INDEX_VERSION = 'turn_diff_events_v1'
 const RECOVERY_STATE_VERSION = 'recovery_lifecycles_v3'
 const BOUNDED_REPLAY_SNAPSHOTS_VERSION = 'bounded_replay_snapshots_v1'
 const CHRONOLOGICAL_REPLAY_SNAPSHOTS_VERSION = 'chronological_replay_snapshots_v1'
+/** Replays saved before compaction kept each turn's own token counts lacked them. */
+const TOKEN_COUNT_REPLAY_SNAPSHOTS_VERSION = 'token_count_replay_snapshots_v1'
 // Every row this build writes lands in the history index in the same step. A
 // row above this sequence was written by another build, or by this one just
 // before a crash, and may be missing from the index.
@@ -337,6 +347,8 @@ const SEARCH_SNAPSHOT_TTL_MS = 5 * 60 * 1_000
 // result arrays for the full five-minute cursor lifetime.
 const MAX_SEARCH_SNAPSHOTS = 8
 const MAX_SEARCH_PAGE_SIZE = 100
+/** The most ranked rows one read takes while it skips rows search no longer shows. */
+const MAX_SEARCH_SKIP_PAGE_SIZE = 2_000
 const SEARCH_TOKEN = /[\p{L}\p{N}][\p{L}\p{N}\p{M}_]*/gu
 const ASCII_SEARCH_TOKEN = /^\p{ASCII}+$/u
 const ASCII_SEARCH_TEXT = /^\p{ASCII}*$/u
@@ -747,6 +759,9 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'threads', column: 'continued_changes', definition: 'TEXT' },
   { table: 'threads', column: 'handover_pending', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'provisional_title', definition: 'TEXT' },
+  // The files a restore put back, which its Undo puts back in turn. Rows written
+  // before it name none: their Undo puts back the whole folder, as they did.
+  { table: 'restore_undos', column: 'files_json', definition: 'TEXT' },
 ]
 
 type SqliteInteger = number | bigint
@@ -813,6 +828,7 @@ type SidebarThreadRow = Pick<
   | 'pinned'
   | 'created_at'
   | 'closed_at'
+  | 'worktree_path'
   | 'worktree_branch'
   | 'lifecycle_state'
   | 'lifecycle_at'
@@ -841,6 +857,7 @@ const StoredTurnOptionsSchema = z.object({
   model: z.string().optional(),
   serviceTier: z.string().optional(),
   effort: z.string().optional(),
+  plan: z.boolean().optional(),
 })
 const StoredQueuedTurnPayloadSchema = z.object({
   text: z.string(),
@@ -908,7 +925,7 @@ type RestoreUndoRow = {
   events_json: string
   checkpoints_json: string
 }
-type SnapshotCommitRow = { snapshot_commit: string }
+type SnapshotCommitRow = { snapshot_commit: string; files_json: string | null }
 type MaxSequenceRow = { seq: SqliteInteger | null }
 type MinTimestampRow = { at: SqliteInteger | null }
 type ReplaySnapshotRow = { seq: SqliteInteger; payload: string }
@@ -918,6 +935,8 @@ type CachedReplaySnapshot = {
   entries: ReplayEntry[]
   characters: number
   tail: boolean
+  /** Set on a replay over the character budget: when it was last read. */
+  usedAt?: number
 }
 
 /** Keep hot thread metadata without retaining every thread in a large workspace. */
@@ -938,6 +957,11 @@ const REPLAY_SNAPSHOT_WRITE_DELAY_MS = 250
 // of them fits; past either bound a replay is written at once, as before.
 const UNSAVED_REPLAY_SNAPSHOT_LIMIT = 16
 const UNSAVED_REPLAY_SNAPSHOT_CHARACTER_LIMIT = 2 * REPLAY_SNAPSHOT_CACHE_CHARACTER_LIMIT
+// A replay over the character budget is kept alone, and only while it is being read: each
+// older page of such a chat read its whole saved row again and parsed it (0.1-1 s a page for
+// a 21 M character replay). It goes when another replay is kept or after this long unread.
+const OVERSIZED_REPLAY_SNAPSHOT_CHARACTER_LIMIT = UNSAVED_REPLAY_SNAPSHOT_CHARACTER_LIMIT
+const OVERSIZED_REPLAY_SNAPSHOT_IDLE_MS = 60_000
 // Streams that interleave (reasoning and answer, parallel tools) name a few items at a time.
 // Forgetting one only writes its keys again.
 const HISTORY_DELTA_RUNS_PER_THREAD = 8
@@ -1085,6 +1109,7 @@ export class Store {
    */
   #replaySnapshotCache = new Map<string, CachedReplaySnapshot>()
   #replaySnapshotCacheCharacters = 0
+  #oversizedReplaySnapshotTimer: ReturnType<typeof setTimeout> | undefined
   /** Replays still to be written, oldest first; a read of the saved row writes its own first. */
   #unsavedReplaySnapshots = new Map<string, { seq: number; payload: string }>()
   #unsavedReplaySnapshotCharacters = 0
@@ -1406,7 +1431,7 @@ export class Store {
     this.#listSidebarThreads = this.#db.prepare(
       `SELECT t.id, t.project_path, t.provider, t.agent, t.connection_id, t.account_id, t.title,
               t.pinned, t.created_at, t.closed_at,
-              t.worktree_branch, t.lifecycle_state, t.lifecycle_at, t.lifecycle_reason, t.wake_at,
+              t.worktree_path, t.worktree_branch, t.lifecycle_state, t.lifecycle_at, t.lifecycle_reason, t.wake_at,
               t.keep_active, t.woke_at, t.unread, t.continued_from, t.last_active_at,
               s.model AS settings_model
        FROM threads t LEFT JOIN thread_settings s ON s.thread_id = t.id
@@ -1457,6 +1482,15 @@ export class Store {
        JOIN session_search ON session_search.rowid = CAST(page.value AS INTEGER)
        JOIN threads ON threads.id = session_search.thread_id
        JOIN projects ON projects.path = threads.project_path
+       LEFT JOIN events ON events.seq = session_search.event_seq
+       -- Stores written before tool and error text left the index still hold it.
+       WHERE COALESCE(
+               json_extract(
+                 CASE WHEN json_valid(events.payload) THEN events.payload END,
+                 '$.item.type'
+               ),
+               ''
+             ) NOT IN ('tool_call', 'error')
        ORDER BY CAST(page.key AS INTEGER)
        `,
     )
@@ -1602,6 +1636,14 @@ export class Store {
           .run(CHRONOLOGICAL_REPLAY_SNAPSHOTS_VERSION)
       })
     }
+    if (!completedMigrations.has(TOKEN_COUNT_REPLAY_SNAPSHOTS_VERSION)) {
+      this.#transaction(() => {
+        this.#db.exec('DELETE FROM thread_replay_snapshots')
+        this.#db
+          .prepare('INSERT OR REPLACE INTO schema_migrations (name) VALUES (?)')
+          .run(TOKEN_COUNT_REPLAY_SNAPSHOTS_VERSION)
+      })
+    }
     if (!completedMigrations.has(BOUNDED_REPLAY_SNAPSHOTS_VERSION)) {
       this.#transaction(() => {
         this.#db.exec(
@@ -1713,6 +1755,8 @@ export class Store {
     this.#searchSnapshots.clear()
     clearTimeout(this.#replaySnapshotWrite)
     this.#replaySnapshotWrite = undefined
+    clearTimeout(this.#oversizedReplaySnapshotTimer)
+    this.#oversizedReplaySnapshotTimer = undefined
     for (const threadId of this.#unsavedReplaySnapshots.keys())
       this.#writeUnsavedReplaySnapshot(threadId)
     try {
@@ -1966,8 +2010,8 @@ export class Store {
       return updated
     })
     this.#updateSidebarThread(threadId, (thread) => {
-      if (thread.worktreeBranch === undefined) return thread
-      const { worktreeBranch: _worktreeBranch, ...updated } = thread
+      if (thread.worktreePath === undefined && thread.worktreeBranch === undefined) return thread
+      const { worktreePath: _worktreePath, worktreeBranch: _worktreeBranch, ...updated } = thread
       return updated
     })
   }
@@ -2968,6 +3012,15 @@ export class Store {
     return this.subagentSettings()
   }
 
+  /** Whether agents may use the computer (screen, mouse, keyboard); off until the user turns it on. */
+  computerUseEnabled(): boolean {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, COMPUTER_USE_SETTING)?.value === 'true'
+  }
+
+  setComputerUseEnabled(enabled: boolean): void {
+    this.#writeAppSetting.run(COMPUTER_USE_SETTING, String(enabled))
+  }
+
   /** The desktop's provider roster; null until a desktop saved one. */
   providerRoster(): string[] | null {
     const value = sqliteRow<StringValueRow>(this.#readAppSetting, PROVIDER_ROSTER_SETTING)?.value
@@ -2996,6 +3049,15 @@ export class Store {
 
   setComposerDefaults(defaults: ComposerDefaults): void {
     this.#writeAppSetting.run(COMPOSER_DEFAULTS_SETTING, JSON.stringify(defaults))
+  }
+
+  /** Scheduled chats, as `ScheduleBook` serialized them. */
+  schedulesSnapshot(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, SCHEDULES_SETTING)?.value
+  }
+
+  setSchedulesSnapshot(value: string): void {
+    this.#writeAppSetting.run(SCHEDULES_SETTING, value)
   }
 
   /** The last good model list per source, as `ModelListCache` serialized it. */
@@ -3894,6 +3956,13 @@ export class Store {
       .run(threadId, targetId, decision)
   }
 
+  /** Forgets one decision, as when the reject it recorded was undone. */
+  clearDiffDecision(threadId: string, targetId: string): void {
+    this.#db
+      .prepare(`DELETE FROM diff_decisions WHERE thread_id = ? AND target_id = ?`)
+      .run(threadId, targetId)
+  }
+
   diffDecision(threadId: string, targetId: string): DiffDecision | undefined {
     if (this.#deleting(threadId)) return undefined
     const row = sqliteRow<DiffDecisionRow>(
@@ -4468,6 +4537,7 @@ export class Store {
   #promoteCachedReplaySnapshot(threadId: string, cached: CachedReplaySnapshot): void {
     this.#replaySnapshotCache.delete(threadId)
     this.#replaySnapshotCache.set(threadId, cached)
+    if (cached.usedAt !== undefined) cached.usedAt = Date.now()
   }
 
   #rememberReplaySnapshot(
@@ -4478,7 +4548,21 @@ export class Store {
     tail: boolean,
   ): void {
     this.#deleteCachedReplaySnapshot(threadId)
-    if (characters > REPLAY_SNAPSHOT_CACHE_CHARACTER_LIMIT) return
+    if (characters > REPLAY_SNAPSHOT_CACHE_CHARACTER_LIMIT) {
+      if (characters > OVERSIZED_REPLAY_SNAPSHOT_CHARACTER_LIMIT) return
+      // Alone: every other replay goes, and the next one kept evicts this one first.
+      for (const other of this.#replaySnapshotCache.keys()) this.#deleteCachedReplaySnapshot(other)
+      this.#replaySnapshotCache.set(threadId, {
+        seq,
+        entries,
+        characters,
+        tail,
+        usedAt: Date.now(),
+      })
+      this.#replaySnapshotCacheCharacters += characters
+      this.#scheduleOversizedReplaySnapshotRelease()
+      return
+    }
     while (
       this.#replaySnapshotCache.size >= REPLAY_SNAPSHOT_CACHE_LIMIT ||
       this.#replaySnapshotCacheCharacters + characters > REPLAY_SNAPSHOT_CACHE_CHARACTER_LIMIT
@@ -4489,6 +4573,23 @@ export class Store {
     }
     this.#replaySnapshotCache.set(threadId, { seq, entries, characters, tail })
     this.#replaySnapshotCacheCharacters += characters
+  }
+
+  /** Drops a replay kept over the character budget once it has gone unread for a while. */
+  #scheduleOversizedReplaySnapshotRelease(): void {
+    if (this.#oversizedReplaySnapshotTimer) return
+    this.#oversizedReplaySnapshotTimer = setTimeout(() => {
+      this.#oversizedReplaySnapshotTimer = undefined
+      let kept = false
+      for (const [threadId, cached] of this.#replaySnapshotCache) {
+        if (cached.usedAt === undefined) continue
+        if (Date.now() - cached.usedAt >= OVERSIZED_REPLAY_SNAPSHOT_IDLE_MS)
+          this.#deleteCachedReplaySnapshot(threadId)
+        else kept = true
+      }
+      if (kept) this.#scheduleOversizedReplaySnapshotRelease()
+    }, OVERSIZED_REPLAY_SNAPSHOT_IDLE_MS)
+    this.#oversizedReplaySnapshotTimer.unref?.()
   }
 
   /** For a replay that no longer holds: neither kept in memory nor written later. */
@@ -4687,18 +4788,23 @@ export class Store {
 
     let position = cursor?.position ?? 0
     const rows: SearchResultRow[] = []
+    let pageSize = limit + 1
     // A retained ranking may outlive a project, thread, or indexed event.
     // Advance through its positions until there is a full visible page plus lookahead.
     while (rows.length <= limit && position < snapshot.rowIds.length) {
-      const pageRowIds = searchRowIdPage(snapshot.rowIds, position, position + limit + 1)
-      rows.push(
-        ...sqliteRows<SearchResultRow>(
-          this.#readSearchResults,
-          position,
-          JSON.stringify(pageRowIds),
-        ).filter((row) => toProviderId(row.provider) !== undefined),
-      )
+      const pageRowIds = searchRowIdPage(snapshot.rowIds, position, position + pageSize)
+      const visible = sqliteRows<SearchResultRow>(
+        this.#readSearchResults,
+        position,
+        JSON.stringify(pageRowIds),
+      ).filter((row) => toProviderId(row.provider) !== undefined)
+      rows.push(...visible)
       position += pageRowIds.length
+      // An older store's tool output can fill long runs of the ranking; reading
+      // those page by page took hundreds of queries before the first message.
+      if (visible.length < pageRowIds.length) {
+        pageSize = Math.min(pageSize * 4, MAX_SEARCH_SKIP_PAGE_SIZE)
+      }
     }
 
     const page = rows.slice(0, limit)
@@ -5117,6 +5223,61 @@ export class Store {
   }
 
   /**
+   * What the profile page counts, read from the indexes the store keeps anyway (threads, the
+   * turn lifecycles of the recovery index, user submissions and usage rows), never by scanning
+   * the event log. A turn whose rows were rewritten away (undo, restore) is not counted.
+   */
+  profileStats(timeZone?: string, now = Date.now()): ProfileStats {
+    const threads: ProfileThread[] = []
+    for (const row of sqliteRows<{
+      id: string
+      provider: string
+      agent: string | null
+      connection_id: string | null
+      account_id: string | null
+      created_at: SqliteInteger
+      ephemeral: SqliteInteger
+    }>(
+      this.#db.prepare(
+        `SELECT id, provider, agent, connection_id, account_id, created_at, ephemeral FROM threads`,
+      ),
+    )) {
+      const provider = toProviderId(row.provider)
+      if (!provider || this.#deleting(row.id)) continue
+      threads.push({
+        id: row.id,
+        provider,
+        agent: row.agent ?? undefined,
+        connectionId: row.connection_id ?? undefined,
+        accountId: row.account_id ?? undefined,
+        createdAt: Number(row.created_at),
+        hidden: Number(row.ephemeral) !== 0,
+      })
+    }
+    const turns = sqliteRows<{ thread_id: string; at: SqliteInteger }>(
+      this.#db.prepare(
+        `SELECT r.thread_id, COALESCE(done.at, began.at) AS at
+         FROM recovery_lifecycles r
+         LEFT JOIN events done ON done.seq = r.terminal_seq
+         LEFT JOIN events began ON began.seq = r.started_seq
+         WHERE r.lifecycle_key LIKE 'turn:%' AND COALESCE(done.at, began.at) IS NOT NULL`,
+      ),
+    ).map((row) => ({ threadId: row.thread_id, at: Number(row.at) }))
+    const messages = new Map<string, number>()
+    for (const row of sqliteRows<{ thread_id: string; sent: SqliteInteger }>(
+      this.#db.prepare(
+        `SELECT thread_id, COUNT(*) AS sent FROM user_submission_items GROUP BY thread_id`,
+      ),
+    ))
+      messages.set(row.thread_id, Number(row.sent))
+    const usage = this.usageEvents().map((event) => ({
+      threadId: event.threadId,
+      usage: event.usage,
+    }))
+    return profileStats({ threads, turns, messages, usage, now, timeZone })
+  }
+
+  /**
    * The thread's own total, and the day's total across the providers `counted`
    * accepts: every one unless the build leaves some out.
    */
@@ -5516,8 +5677,16 @@ export class Store {
     ).map((row) => row.session_id)
   }
 
-  /** Save and remove the conversation tail so a restore remains reversible. */
-  saveRestoreUndo(threadId: string, seq: number, commit: string): string {
+  /**
+   * Save and remove the conversation tail so a restore remains reversible.
+   * `files`: the ones the restore put back, the only ones its Undo touches.
+   */
+  saveRestoreUndo(
+    threadId: string,
+    seq: number,
+    commit: string,
+    files?: readonly string[],
+  ): string {
     const token = randomUUID()
     const events = sqliteRows<
       EventRow & { event_key: string | null; active: SqliteInteger | null }
@@ -5542,10 +5711,19 @@ export class Store {
       this.#db
         .prepare(
           `INSERT INTO restore_undos
-             (token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+             (token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json,
+              files_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(token, threadId, seq, commit, JSON.stringify(events), JSON.stringify(checkpoints))
+        .run(
+          token,
+          threadId,
+          seq,
+          commit,
+          JSON.stringify(events),
+          JSON.stringify(checkpoints),
+          files === undefined ? null : JSON.stringify(files),
+        )
       this.#truncateAfter(threadId, seq)
       this.#db
         .prepare(
@@ -5561,16 +5739,52 @@ export class Store {
     }
   }
 
-  restoreUndo(threadId: string, token: string): { commit: string } | undefined {
+  /** What a restore replaced; `files` when it put back only those (an older row: the folder). */
+  restoreUndo(threadId: string, token: string): { commit: string; files?: string[] } | undefined {
     const row = sqliteRow<SnapshotCommitRow>(
       this.#db.prepare(
-        `SELECT snapshot_commit FROM restore_undos WHERE thread_id = ? AND token = ?`,
+        `SELECT snapshot_commit, files_json FROM restore_undos WHERE thread_id = ? AND token = ?`,
       ),
       threadId,
       token,
     )
     if (!row) return undefined
-    return { commit: row.snapshot_commit }
+    const files =
+      row.files_json === null ? undefined : z.array(z.string()).parse(JSON.parse(row.files_json))
+    return { commit: row.snapshot_commit, ...(files ? { files } : {}) }
+  }
+
+  /**
+   * What a chat's agent said it wrote after `afterSeq`: its file changes and
+   * its turn diffs, oldest first. Read for a restore, not as a chat streams.
+   */
+  writesAfter(threadId: string, afterSeq: number): WriteEvent[] {
+    if (this.#deleting(threadId)) return []
+    const rows = sqliteRows<{ payload: string }>(
+      this.#db.prepare(
+        `SELECT e.payload FROM events e
+         LEFT JOIN provider_history_events p ON p.event_seq = e.seq
+         WHERE e.thread_id = ? AND e.seq > ? AND (p.active IS NULL OR p.active = 1)
+           AND json_valid(e.payload)
+           AND (json_extract(e.payload, '$.type') = 'diff.updated'
+             OR (json_extract(e.payload, '$.type') IN ('item.started', 'item.completed')
+               AND json_extract(e.payload, '$.item.type') = 'file_change'))
+         ORDER BY e.seq`,
+      ),
+      threadId,
+      afterSeq,
+    )
+    const out: WriteEvent[] = []
+    for (const row of rows) {
+      const event = parseDomainEvent(row.payload, `file changes of thread ${threadId}`)
+      if (
+        event?.type === 'diff.updated' ||
+        event?.type === 'item.started' ||
+        event?.type === 'item.completed'
+      )
+        out.push(event)
+    }
+    return out
   }
 
   /** Put back the exact event/checkpoint rows removed by the latest restore. */
@@ -5663,6 +5877,11 @@ export class Store {
   }
 }
 
+/**
+ * What search finds of an event: messages and commands. Tool calls and errors
+ * stay out: their text is raw JSON or an engine's error, listed as if it were a
+ * message, and opening such a hit found nothing the chat draws.
+ */
 function searchableEntry(event: DomainEvent): SearchableEntry | undefined {
   if (event.type !== 'item.completed') return undefined
   const { item } = event
@@ -5671,9 +5890,7 @@ function searchableEntry(event: DomainEvent): SearchableEntry | undefined {
       ? item.text
       : item.type === 'command'
         ? [item.command, item.text].filter(Boolean).join('\n')
-        : item.type === 'tool_call' || item.type === 'error'
-          ? item.text
-          : undefined
+        : undefined
   if (!text?.trim()) return undefined
   return {
     turnId: item.turnId,
@@ -6380,6 +6597,7 @@ function toSidebarThread(row: SidebarThreadRow): StoredSidebarThread | undefined
     pinned: row.pinned === 1,
     createdAt: Number(row.created_at),
     ...(row.closed_at === null ? {} : { closedAt: Number(row.closed_at) }),
+    ...(row.worktree_path === null ? {} : { worktreePath: row.worktree_path }),
     ...(row.worktree_branch === null ? {} : { worktreeBranch: row.worktree_branch }),
     lifecycle: toThreadLifecycle(row),
     unread: row.unread === 1,

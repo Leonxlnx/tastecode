@@ -167,13 +167,36 @@ const PROCESS_EXIT = /^Codex exited \(code /
 /** How much of what Codex wrote to stderr before answering initialize is kept for that. */
 const STARTUP_STDERR_CHARS = 8192
 
-/** A start that ended with the process gone says why Codex refused, keeping the exit as the cause. */
+/** The exit alone, with nothing after the code. */
+const BARE_PROCESS_EXIT = /^Codex exited \(code (-?\d+)\)$/
+
+/**
+ * A start that ended with the process gone says why Codex refused, keeping the exit as the
+ * cause. Without a known refusal it carries the exit code as `startExitCode` and the last line
+ * Codex wrote to stderr, if any, as `startExitDetail`, from which the server says the chat's
+ * agent couldn't start, what it said and where to check it.
+ */
 function startError<Cause>(error: Cause, stderr: string): Cause | Error {
   if (!(error instanceof Error) || !PROCESS_EXIT.test(error.message)) return error
   let reason: string | undefined
-  for (const line of stderr.split(/\r?\n/)) reason = START_REFUSAL.exec(line.trim())?.[1] ?? reason
-  return reason ? new Error(`${error.message}: ${reason}`, { cause: error }) : error
+  let last: string | undefined
+  for (const raw of stderr.split(/\r?\n/)) {
+    const line = raw.replace(ANSI, '').trim()
+    if (line) last = line
+    reason = START_REFUSAL.exec(line)?.[1] ?? reason
+  }
+  if (reason) return new Error(`${error.message}: ${reason}`, { cause: error })
+  const code = BARE_PROCESS_EXIT.exec(error.message)?.[1]
+  if (code === undefined) return error
+  return Object.assign(error, {
+    startExitCode: Number(code),
+    ...(last ? { startExitDetail: last } : {}),
+  })
 }
+
+/** Terminal colour and cursor codes, which a line shown in the window must not carry. */
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g
 
 /**
  * How long a new thread may wait without a single frame from Codex.
@@ -371,8 +394,30 @@ export function codexContextConfig(context: ProviderContextSettings | undefined)
   }
 }
 
-export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'>
+export type TurnOptions = Pick<StartOptions, 'model' | 'serviceTier' | 'effort'> & {
+  /** The turn only plans, in Codex's Plan collaboration mode and a read-only sandbox. */
+  plan?: boolean | undefined
+}
 type Spawn = typeof spawnCli
+
+/** Codex's workspace-write sandbox as TasteCode asks for it. */
+const WORKSPACE_WRITE = {
+  type: 'workspaceWrite',
+  writableRoots: [],
+  networkAccess: false,
+  excludeTmpdirEnvVar: false,
+  excludeSlashTmp: false,
+}
+const READ_ONLY = { type: 'readOnly', networkAccess: false }
+
+/**
+ * The sandbox a turn runs in. A plan turn reads only: Codex's Plan mode tells the model not
+ * to change anything but leaves the sandbox as it was (0.166), so the adapter closes it.
+ */
+function turnSandbox(mode: ApprovalMode, plan: boolean) {
+  if (plan || mode === 'ask') return READ_ONLY
+  return mode === 'full' ? { type: 'dangerFullAccess' } : WORKSPACE_WRITE
+}
 
 export interface CodexRpc {
   onStderr(handler: (text: string) => void): void
@@ -721,6 +766,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   /** Configured server names, read once per status load. */
   #mcpConfigured = new Map<string, Promise<ConfiguredMcpServer[]>>()
   #threadModels = new Map<string, string>()
+  /** Threads whose last turn ran in Plan mode: their next turn sets the default mode back. */
+  #planThreads = new Set<string>()
   /**
    * Threads this adapter started or resumed. Codex 0.163 streams the threads
    * its subagents run in over the same connection; their turns, items and
@@ -1517,6 +1564,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#ownThreads.add(response.thread.id)
     this.#threadModels.set(response.thread.id, response.model)
     if (options.approval) this.#threadApprovals.set(response.thread.id, options.approval)
+    // A chat whose last turn planned is still in Plan mode: its next turn leaves it.
+    if (response.collaborationMode?.mode === 'plan') this.#planThreads.add(response.thread.id)
     const thread = {
       id: response.thread.id,
       provider: 'codex' as const,
@@ -1554,20 +1603,28 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     // /init is a prompt in Codex's TUI, so it goes out as a normal turn.
     if (attachments.length === 0) text = codexPromptCommand(text) ?? text
     const rpc = this.#rpc
-    const mode = this.#threadApprovals.get(threadId)
+    const planning = options.plan === true
+    // Codex keeps a turn's collaboration mode and sandbox for the turns after it, so the turn
+    // after a plan turn sets both back. A chat started without an access level goes back to
+    // Ask first's, the strictest, rather than keep reading only by accident.
+    const leavingPlan = !planning && this.#planThreads.has(threadId)
+    const mode =
+      this.#threadApprovals.get(threadId) ?? (planning || leavingPlan ? 'ask' : undefined)
     const approval = mode ? CODEX_APPROVAL[mode] : undefined
-    const sandboxPolicy =
-      mode === 'full'
-        ? { type: 'dangerFullAccess' }
-        : mode === 'ask'
-          ? { type: 'readOnly', networkAccess: false }
-          : {
-              type: 'workspaceWrite',
-              writableRoots: [],
-              networkAccess: false,
-              excludeTmpdirEnvVar: false,
-              excludeSlashTmp: false,
-            }
+    const sandboxPolicy = mode ? turnSandbox(mode, planning) : undefined
+    const collaborationMode =
+      planning || leavingPlan
+        ? {
+            mode: planning ? 'plan' : 'default',
+            // Codex's own instructions for the mode (null), on the model and effort the turn
+            // runs with: a collaboration mode replaces both.
+            settings: {
+              model: options.model ?? this.#threadModels.get(threadId) ?? '',
+              reasoning_effort: options.effort ?? null,
+              developer_instructions: null,
+            },
+          }
+        : undefined
     const completed = new Set<string>()
     this.#pendingTurnCompletions.add(completed)
     let response: z.infer<typeof TurnStartResponseSchema>
@@ -1590,6 +1647,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
               }
             : {}),
           ...(options.effort ? { effort: options.effort } : {}),
+          ...(collaborationMode ? { collaborationMode } : {}),
           input: [
             { type: 'text', text, text_elements: [] },
             // Images go in as images so the model can actually see them; anything
@@ -1615,6 +1673,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       this.#activeTurns.set(threadId, response.turn.id)
     }
     if (options.model) this.#threadModels.set(threadId, options.model)
+    if (planning) this.#planThreads.add(threadId)
+    else if (leavingPlan) this.#planThreads.delete(threadId)
     return response.turn.id
   }
 

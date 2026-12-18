@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { createReadStream, readFileSync } from 'node:fs'
-import { mkdir, readdir, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
@@ -11,6 +11,7 @@ import {
   BrowserWindow,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   MessageChannelMain,
@@ -32,6 +33,12 @@ import {
 } from 'electron'
 import type { PreviewCaptureRequest } from '@harness/contracts'
 import { PRODUCT_NAME, PRODUCT_OS_NAME } from '@harness/contracts/product'
+import {
+  closeMainWindow,
+  COMPUTER_USE_STOP_LABEL,
+  ComputerUseOverlay,
+  OVERLAY_BACKGROUND,
+} from './computer-use-overlay.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
 import {
@@ -49,18 +56,23 @@ import {
   type AppUpdateState,
 } from './app-updater.js'
 import type { UpdateProgressWindowController, UpdateWindowState } from './update-window.js'
+import { UtilityPipes } from './utility-pipes.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
+import { noticesFile, openNotices } from './licence-notices.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
 import { ChatNotifier, type ShownNotification } from './chat-notifier.js'
 import { clipboardText } from './clipboard-text.js'
 import { droppedFolderPaths, MAX_DROPPED_PROJECT_PATHS } from './dropped-folder-paths.js'
-import { forwardBrowserShortcuts } from './browser-shortcuts.js'
+import { handleAgentBrowserIpc } from './agent-browser-access.js'
+import { createBrowserPopupWindows } from './browser-popup-windows.js'
+import { createBrowserProfile } from './browser-profile.js'
+import { forwardBrowserPageState } from './browser-page-state.js'
 import {
-  browserGuestUrl,
-  configureEmbeddedBrowser,
-  isAgentDrivenGuest,
-  setAgentDrivenGuest,
-} from './embedded-browser.js'
+  forwardBrowserShortcuts,
+  parseWindowChords,
+  type WindowChord,
+} from './browser-shortcuts.js'
+import { configureEmbeddedBrowser } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
 import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
@@ -96,9 +108,15 @@ import {
 } from './owned-server-env.js'
 import { revealablePath } from './reveal-path.js'
 import { projectFilePath } from './project-file-path.js'
+import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
 import { configureRendererLifecycle } from './renderer-lifecycle.js'
-import { ServerSupervisor, type SupervisedServerProcess } from './server-supervisor.js'
+import {
+  COMPUTER_USE_STOP_MESSAGE,
+  ServerSupervisor,
+  type ServerStartFailure,
+  type SupervisedServerProcess,
+} from './server-supervisor.js'
 import { startupSettleDelay, summarizeAppMetrics } from './startup-metrics.js'
 import { StartupIdleGate } from './startup-idle.js'
 import { restoreMainWindowPresence } from './window-presence.js'
@@ -118,25 +136,22 @@ import {
   windowThemeSource,
 } from './window-theme.js'
 import { windowBackgroundColor, windowMaterialSupport } from './window-material.js'
-import {
-  isZoomAction,
-  nextZoomFactor,
-  startupZoomFactor,
-  type ZoomAction,
-} from './zoom-shortcuts.js'
+import { isZoomAction, nextZoomFactor, type ZoomAction } from './zoom-shortcuts.js'
 import { nativeAttachment, PickedImagePaths, viewedImagePath } from './viewed-image-path.js'
 import { LUNERI_ARGUMENT } from './interface-mode.js'
 import { LUNERI_CHANNELS } from './luneri-channels.js'
 import { LuneriHost } from './luneri-host-supervisor.js'
 import {
   isAllowedLuneriSender,
+  parseLuneriTheme,
   registerLuneriIpc,
   reportLuneriFrame,
   type LuneriNote,
+  type LuneriTheme,
 } from './luneri-ipc.js'
 import { luneriRouteFor, LUNERI_ZOOM_KEYS, unroutedLuneriActions } from './luneri-menu.js'
 import {
-  LUNERI_BACKGROUND,
+  luneriBackground,
   LUNERI_MIN_SIZE,
   luneriInitialState,
   luneriTitleBarOptions,
@@ -151,6 +166,8 @@ applyDesktopPath()
  * can run the real app on a machine someone is using.
  */
 const offscreen = process.env['HARNESS_DESKTOP_OFFSCREEN'] === '1'
+/** How long the main window waits for its first paint before it is shown anyway. */
+const MAIN_WINDOW_READY_FALLBACK_MS = 10_000
 if (process.platform !== 'darwin') {
   // The designer's look assumes greyscale text: ClearType's coloured fringes appear only
   // on layers that sit still, so every motion ended with its text snapping to colour.
@@ -168,6 +185,12 @@ if (process.platform !== 'darwin') {
 const here = path.dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
 const productIconPath = path.join(here, '../assets/tastecode-app-icon.png')
+// Windows picks the title bar's and the taskbar's size from the .ico, whose small sizes are
+// drawn with a larger glyph; scaled down from the PNG the mark is a blur at 16 pixels.
+const windowIconPath =
+  process.platform === 'win32'
+    ? path.join(here, '../assets/tastecode-app-icon.ico')
+    : productIconPath
 const nativeAppName = PRODUCT_OS_NAME
 // Performance runs must never read or rewrite the user's real window and
 // Chromium state. Keep the override opt-in so normal installs stay on the
@@ -176,7 +199,49 @@ const productDataPath = process.env['HARNESS_DESKTOP_DATA_DIR']
   ? path.resolve(process.env['HARNESS_DESKTOP_DATA_DIR'])
   : path.join(app.getPath('appData'), 'TasteCode')
 const mainWindowStatePath = path.join(productDataPath, 'window-state.json')
+// The in-app Browser's profile lives with the rest of this data folder. Test runs may point its
+// downloads elsewhere, so they never write into the user's own Downloads folder.
+const browserProfile = createBrowserProfile({
+  dataDirectory: productDataPath,
+  downloadsDirectory: () =>
+    process.env['HARNESS_DESKTOP_DOWNLOADS_DIR']
+      ? path.resolve(process.env['HARNESS_DESKTOP_DOWNLOADS_DIR'])
+      : app.getPath('downloads'),
+  appName: PRODUCT_NAME,
+})
+// A page's pop-up (a sign-in window) opens as a small child window, guarded like a tab.
+const browserPopups = createBrowserPopupWindows({ inactive: offscreen })
+browserProfile.services.popups = browserPopups
 const windowChromePath = path.join(productDataPath, 'window-chrome.json')
+/** The interface's last light or dark choice, so a window opens in its colour, not light first. */
+const luneriThemePath = path.join(productDataPath, 'interface-theme.json')
+let luneriTheme: LuneriTheme | undefined
+
+/**
+ * What `prefers-color-scheme` follows in the interface (the designer's `app:theme`): its
+ * System, Light or Dark choice, kept here too so the next window opens in that colour before
+ * its page says so. Answers whether the windows are dark now. Undefined only asks.
+ */
+function applyLuneriTheme(theme: LuneriTheme | undefined): boolean {
+  if (luneriTheme === undefined) {
+    let saved: LuneriTheme | undefined
+    try {
+      saved = parseLuneriTheme(JSON.parse(readFileSync(luneriThemePath, 'utf8')))
+    } catch {
+      saved = undefined
+    }
+    luneriTheme = saved ?? 'system'
+    nativeTheme.themeSource = luneriTheme
+  }
+  if (theme && theme !== luneriTheme) {
+    luneriTheme = theme
+    nativeTheme.themeSource = theme
+    writeFile(luneriThemePath, JSON.stringify(theme), { mode: 0o600 }).catch((error: unknown) =>
+      console.warn('[desktop] failed to save the interface theme', error),
+    )
+  }
+  return nativeTheme.shouldUseDarkColors
+}
 /** What window-chrome.json holds, so an unchanged report does not rewrite it. */
 let savedWindowChrome: string | undefined
 /** The colour each window was last given, so an unchanged report repaints nothing. */
@@ -304,11 +369,24 @@ let ownServerToken: string | undefined
 /** The line the server writes once its port is bound. */
 const SERVER_READY_LINE = '[server] listening on '
 let serverFailureNoticeOpen = false
+/** Why the server last failed to start, until it listens or Retry starts it again. */
+let serverStartFailure: ServerStartFailure | null = null
+
+function setServerStartFailure(failure: ServerStartFailure | null): void {
+  if (failure === null && serverStartFailure === null) return
+  serverStartFailure = failure
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed() && isOwnRenderer(window.webContents))
+      window.webContents.send('harness:ownServerFailure', failure)
+  }
+}
 
 function showServerFailureNotice(): void {
   const window = mainWindow
   if (!serverSupervisor?.gaveUp || serverFailureNoticeOpen || !window || window.isDestroyed())
     return
+  // A taken port is no crash: the window says so, with Retry.
+  if (serverStartFailure?.kind === 'port-taken') return
   serverFailureNoticeOpen = true
   void dialog
     .showMessageBox(window, {
@@ -374,8 +452,74 @@ function hideUpdateWindow(): void {
 let runningAgents = 0
 /** Holds off system sleep while the page reports chats whose agent works. */
 const keepAwake = createKeepAwake(powerSaveBlocker)
+/** Over every app while an agent uses the computer, with the key that stops it. */
+const computerUseOverlay = new ComputerUseOverlay({
+  words: `${PRODUCT_NAME} is using your computer · ${COMPUTER_USE_STOP_LABEL} stops it`,
+  log: (line) => console.warn(`[computer-use] ${line}`),
+  workArea: () => screen.getPrimaryDisplay().workArea,
+  createWindow: (bounds, page) => {
+    const window = new BrowserWindow({
+      ...bounds,
+      show: false,
+      frame: false,
+      backgroundColor: OVERLAY_BACKGROUND,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      focusable: false,
+      hasShadow: false,
+      alwaysOnTop: true,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        javascript: false,
+        spellcheck: false,
+        devTools: false,
+      },
+    })
+    window.setAlwaysOnTop(true, 'screen-saver')
+    // The agent's clicks go to the app under it, and its screenshots do not show it.
+    window.setIgnoreMouseEvents(true)
+    window.setContentProtection(true)
+    if (process.platform === 'darwin')
+      window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    window.webContents.on('will-navigate', (event) => event.preventDefault())
+    void window.loadURL(page)
+    return window
+  },
+  registerKey: (accelerator, onPress) => {
+    try {
+      return globalShortcut.register(accelerator, onPress)
+    } catch {
+      return false
+    }
+  },
+  unregisterKey: (accelerator) => globalShortcut.unregister(accelerator),
+  onStop: () => {
+    // Straight to the server this process owns, so the key works when the page does not;
+    // and to the page, which is the only way under `pnpm dev`.
+    serverSupervisor?.stopComputerUse()
+    const window = mainWindow
+    if (window && !window.isDestroyed()) window.webContents.send('harness:stopComputerUse')
+  },
+})
+// Its own listener, so the quit handlers stay as they were.
+app.once('will-quit', () => computerUseOverlay.dispose())
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
+/** The server's and host's output pipes, closed before the app ends. */
+const utilityPipes = new UtilityPipes()
+/**
+ * How long the quit waits for those pipes to close once the server and host have stopped.
+ * They close in milliseconds; a pipe whose 'close' never comes must not keep the app (and
+ * its single-instance lock) alive in the background, so the quit goes on after this.
+ */
+const UTILITY_PIPES_CLOSE_LIMIT_MS = 1_500
 let mainWindowStatePersistence: MainWindowStatePersistence | undefined
 let waitingForHostShutdown = false
 /** The interface's side chat, popped out of its right panel. One at a time. */
@@ -506,6 +650,8 @@ if (Number.isFinite(startupStartedAt) && startupStartedAt > 0) {
   })
 }
 let nativeMenuShortcuts: NativeMenuShortcuts = {}
+/** Each window's own keys by its webContents id, for its Browser pages (setWindowKeys). */
+const windowChords = new Map<number, readonly WindowChord[]>()
 const macOSHaptics = new MacOSHaptics()
 
 protocol.registerSchemesAsPrivileged([
@@ -583,6 +729,7 @@ function startOwnedServer(): boolean {
   const supervisorCallbacks = {
     onLog: (line: string) => {
       console.log('[server]', line)
+      if (line.startsWith(SERVER_READY_LINE)) setServerStartFailure(null)
       if (!startupServerReady && line.startsWith(SERVER_READY_LINE)) {
         startupServerReady = true
         logStartupMilestone('server-ready')
@@ -590,7 +737,11 @@ function startOwnedServer(): boolean {
       }
     },
     onGaveUp: showServerFailureNotice,
+    // The window says why instead of "Connecting to the server…".
+    onStartFailed: setServerStartFailure,
     isReadyLine: (line: string) => line.startsWith(SERVER_READY_LINE),
+    // The server says when an agent uses the computer, and acts only once the pill is up.
+    onComputerUse: (using: boolean) => computerUseOverlay.update(using),
   }
   serverSupervisor =
     process.env['HARNESS_LEGACY_SERVER_PROCESS'] === '1'
@@ -627,6 +778,8 @@ function launchUtilityServer(
     serviceName: `${PRODUCT_OS_NAME} Core Server`,
     stdio: 'pipe',
   })
+  utilityPipes.track(child.stdout)
+  utilityPipes.track(child.stderr)
   // What killTree needs to know about the server: its pid, whether it is gone.
   const server = {
     // Known once the process has started.
@@ -650,6 +803,9 @@ function launchUtilityServer(
     kill: () => child.kill(),
     killTree: () => killTree(server),
     requestShutdown: () => child.postMessage({ type: 'harness:shutdown' }),
+    requestStopComputerUse: () => child.postMessage({ type: COMPUTER_USE_STOP_MESSAGE }),
+    onMessage: (listener) => child.on('message', (message: unknown) => listener(message)),
+    post: (message) => child.postMessage(message),
     onError: (listener) => {
       child.on('error', (type, location) => listener(new Error(`${type} at ${location}`)))
     },
@@ -689,33 +845,37 @@ function createWindow(): void {
     savedWorkArea,
   )
   const window = new BrowserWindow({
-    icon: productIconPath,
+    icon: windowIconPath,
     title: nativeAppName,
     ...restoredWindowState.bounds,
     ...(offscreen ? { x: -32_000, y: -32_000 } : {}),
     ...(restoredWindowState.fullScreen && !offscreen ? { fullscreen: true } : {}),
     minWidth: LUNERI_MIN_SIZE.width,
     minHeight: LUNERI_MIN_SIZE.height,
-    backgroundColor: LUNERI_BACKGROUND,
+    backgroundColor: luneriBackground(applyLuneriTheme(undefined)),
     ...luneriTitleBarOptions(process.platform),
     show: false,
     webPreferences: luneriWebPreferences(),
   })
   mainWindow = window
   windowBackgrounds.set(window, initialBackground)
-  window.webContents.once('did-finish-load', () => {
-    const factor = startupZoomFactor(window.webContents.getZoomFactor())
-    if (factor !== undefined) window.webContents.setZoomFactor(factor)
-  })
   window.webContents.on('render-process-gone', () => nativeMenuDispatch.reset(window.webContents))
   // A page that is gone cannot report its chats ending, so it stops holding off sleep.
   window.webContents.on('render-process-gone', () => keepAwake.pageGone())
   window.on('closed', () => keepAwake.pageGone())
-  configureEmbeddedBrowser(window.webContents)
-  configureImageContextMenu(window.webContents, window)
+  configureEmbeddedBrowser(window.webContents, browserProfile.services)
+  configureImageContextMenu(window.webContents, window, (url) =>
+    window.webContents.send(LUNERI_CHANNELS.openTab, url),
+  )
   window.webContents.on('did-attach-webview', (_event, guest) => {
     configureImageContextMenu(guest, window)
-    forwardBrowserShortcuts(guest, window.webContents)
+    forwardBrowserShortcuts(
+      guest,
+      window.webContents,
+      process.platform,
+      () => windowChords.get(window.webContents.id) ?? [],
+    )
+    forwardBrowserPageState(guest, window.webContents)
   })
   restoreMainWindowPresence(process.platform, app, window)
   const windowStatePersistence = persistMainWindowState(
@@ -746,12 +906,19 @@ function createWindow(): void {
   window.on('closed', closeSideChat)
 
   window.on('close', (event) => {
-    if (!shouldHideWindowOnClose(process.platform, appIsQuitting)) return
-    event.preventDefault()
-    window.hide()
+    // Its tabs' pop-ups go with it, also when it only hides to the tray.
+    browserPopups.closeAll(window)
+    closeMainWindow(shouldHideWindowOnClose(process.platform, appIsQuitting), event, window, () =>
+      serverSupervisor?.stopComputerUse(),
+    )
   })
   window.on('closed', () => {
-    if (mainWindow === window) mainWindow = undefined
+    if (mainWindow === window) {
+      mainWindow = undefined
+      // Nothing can stop it from here any more, and nothing will say when it ends: it stops.
+      computerUseOverlay.update(false)
+      serverSupervisor?.stopComputerUse()
+    }
   })
   window.on('focus', () => {
     restoreMainWindowPresence(process.platform, app, window)
@@ -805,8 +972,24 @@ function createWindow(): void {
     },
   })
 
+  // If the page never reports ready (a stuck first paint), the window would
+  // stay hidden and the app look dead: show it anyway after a while. Without
+  // focus, so it never takes the keyboard from what the user went on to do.
+  let shownBeforeReady = false
+  const readyFallback = setTimeout(() => {
+    if (process.env['HARNESS_STARTUP_EXIT_AFTER_READY'] === '1') return
+    if (appIsQuitting || window.isDestroyed() || window.isVisible()) return
+    console.warn(
+      `[desktop] main window not ready after ${MAIN_WINDOW_READY_FALLBACK_MS}ms; showing it`,
+    )
+    shownBeforeReady = true
+    window.showInactive()
+  }, MAIN_WINDOW_READY_FALLBACK_MS)
+  window.once('closed', () => clearTimeout(readyFallback))
+
   // Avoid the white flash before React paints.
   window.once('ready-to-show', () => {
+    clearTimeout(readyFallback)
     logStartupMilestone('ready-to-show')
     startupWindowReady = true
     if (process.env['HARNESS_STARTUP_EXIT_AFTER_READY'] === '1') {
@@ -814,8 +997,11 @@ function createWindow(): void {
       finishStartupBenchmarkIfReady()
       return
     }
-    if (offscreen) window.showInactive()
-    else showMainWindow()
+    // Already up from the fallback: not again, and the user may have hidden it since.
+    if (!shownBeforeReady) {
+      if (offscreen) window.showInactive()
+      else showMainWindow()
+    }
     // The server may have given up while no window existed (macOS keeps running).
     showServerFailureNotice()
   })
@@ -890,7 +1076,6 @@ function configureLuneriWindow(window: BrowserWindow): void {
   contents.on('will-redirect', restrict)
   window.on('page-title-updated', (event) => event.preventDefault())
   reportLuneriFrame(window)
-  nativeTheme.themeSource = 'light'
 }
 
 function isHttpsUrl(value: string): boolean {
@@ -920,16 +1105,16 @@ function openSideChatWindow(from: BrowserWindow | null): void {
     minWidth: SIDE_CHAT_MIN_SIZE.width,
     minHeight: SIDE_CHAT_MIN_SIZE.height,
     title: 'Side chat',
-    icon: productIconPath,
+    icon: windowIconPath,
     show: false,
     fullscreenable: false,
-    backgroundColor: LUNERI_BACKGROUND,
+    backgroundColor: luneriBackground(applyLuneriTheme(undefined)),
     ...luneriTitleBarOptions(process.platform, 14),
     webPreferences: luneriWebPreferences(),
   })
   sideChatWindow = side
   configureLuneriWindow(side)
-  configureEmbeddedBrowser(side.webContents)
+  configureEmbeddedBrowser(side.webContents, browserProfile.services)
   side.once('ready-to-show', () => side.show())
   side.on('closed', () => {
     if (sideChatWindow === side) sideChatWindow = undefined
@@ -964,10 +1149,13 @@ const hostProcesses = new Map<number, Parameters<typeof killTree>[0]>()
 function launchLuneriHost() {
   const child = utilityProcess.fork(path.join(here, 'host.cjs'), [], {
     cwd: productDataPath,
-    env: { ...process.env, PWD: productDataPath },
+    // The host keeps the profile page's name and picture in this data folder.
+    env: { ...process.env, PWD: productDataPath, HARNESS_HOST_DATA_DIR: productDataPath },
     serviceName: `${PRODUCT_OS_NAME} Host`,
     stdio: 'pipe',
   })
+  utilityPipes.track(child.stdout)
+  utilityPipes.track(child.stderr)
   const killable = {
     get pid() {
       return child.pid
@@ -1088,6 +1276,15 @@ registerLuneriIpc({
   popOut: openSideChatWindow,
   isSideChatWindow: (window) => window === sideChatWindow,
   notify: showLuneriNotification,
+  setTheme: applyLuneriTheme,
+})
+
+// A theme change (the interface's choice, or the system's while it follows it) repaints the
+// colour the interface's windows show before and around the page.
+nativeTheme.on('updated', () => {
+  const ground = luneriBackground(nativeTheme.shouldUseDarkColors)
+  for (const window of [mainWindow, sideChatWindow])
+    if (window && !window.isDestroyed()) window.setBackgroundColor(ground)
 })
 
 function appWindows(): BrowserWindow[] {
@@ -1114,7 +1311,14 @@ function showMainWindow(): void {
 
 function createBackgroundTray(): void {
   if (process.platform === 'darwin' || tray) return
-  const icon = nativeImage.createFromPath(productIconPath).resize({ width: 20, height: 20 })
+  // On Windows the tray gets the .ico itself: from an icon loaded from an .ico path the tray takes
+  // the frame of the system's small icon size (16 px, 20 px at 125 %), which is drawn for that
+  // size. The 256 px PNG scaled down to 20 px turns the light on the icon's edge into a bright
+  // line and the mark into a blur.
+  const icon =
+    process.platform === 'win32'
+      ? nativeImage.createFromPath(windowIconPath)
+      : nativeImage.createFromPath(productIconPath).resize({ width: 20, height: 20 })
   tray = new Tray(icon)
   tray.setToolTip(nativeAppName)
   tray.setContextMenu(
@@ -1177,6 +1381,18 @@ ipcMain.handle('harness:ownServerListening', async (event) => {
   if (isOwnRenderer(event.sender)) await serverSupervisor?.whenReady()
 })
 
+ipcMain.handle('harness:ownServerFailure', (event) =>
+  isOwnRenderer(event.sender) ? serverStartFailure : null,
+)
+
+// Retry from the window: start the server now, the failure gone until it fails again.
+ipcMain.handle('harness:retryOwnServer', (event) => {
+  if (!isOwnRenderer(event.sender) || appIsQuitting || !serverSupervisor) return false
+  const started = serverSupervisor.retryNow()
+  if (started) setServerStartFailure(null)
+  return started
+})
+
 ipcMain.on('harness:menuReady', (event) => {
   if (!isOwnRenderer(event.sender)) return
   nativeMenuDispatch.markReady(event.sender)
@@ -1225,6 +1441,13 @@ ipcMain.handle('harness:openDiagnostics', async (event) => {
   return openDiagnosticsDirectory()
 })
 
+ipcMain.handle('harness:openLicences', async (event) => {
+  requireOwnRenderer(event.sender)
+  return openNotices(noticesFile(app.isPackaged, process.resourcesPath, app.getAppPath()), (file) =>
+    shell.showItemInFolder(file),
+  )
+})
+
 ipcMain.handle('harness:crashAgents', async (event) => {
   requireOwnRenderer(event.sender)
   return (await import('./crash-agent.js')).crashAgentAvailability()
@@ -1256,6 +1479,16 @@ ipcMain.on('harness:setMenuShortcuts', (event, value: unknown) => {
   if (!shortcuts) return
   nativeMenuShortcuts = shortcuts
   installApplicationMenu()
+})
+
+// The window's own keys (Settings › Keyboard shortcuts), taken out of its Browser pages.
+ipcMain.on('harness:setWindowKeys', (event, value: unknown) => {
+  if (!isOwnRenderer(event.sender)) return
+  const chords = parseWindowChords(value)
+  if (!chords) return
+  const id = event.sender.id
+  if (!windowChords.has(id)) event.sender.once('destroyed', () => windowChords.delete(id))
+  windowChords.set(id, chords)
 })
 
 ipcMain.on('harness:reportRendererError', (event, value: unknown) => {
@@ -1415,7 +1648,7 @@ ipcMain.handle('harness:cancelPreviewCapture', (event, value: unknown) => {
 
 ipcMain.handle('harness:openExternal', async (event, url: unknown) => {
   requireOwnRenderer(event.sender)
-  await shell.openExternal(browserGuestUrl(url))
+  await shell.openExternal(externalLinkUrl(url))
 })
 
 function applyZoom(window: BrowserWindow, action: ZoomAction): void {
@@ -1564,29 +1797,12 @@ ipcMain.handle('harness:previewViewedImage', async (event, reference: unknown) =
   return attachment.mediaType ? attachment : undefined
 })
 
-// The in-app browser tab an agent drives: its downloads are dropped while it does.
-ipcMain.handle('harness:agentBrowserGuest', (event, webContentsId: unknown, driven: unknown) => {
-  requireOwnRenderer(event.sender)
-  if (!Number.isSafeInteger(webContentsId) || typeof driven !== 'boolean')
-    throw new Error('Invalid agent browser guest')
-  setAgentDrivenGuest(webContentsId as number, driven)
-})
+// The in-app Browser's downloads, extensions and site permissions.
+browserProfile.handleIpc(requireOwnRenderer)
 
-// The agent's field check and typing run in their own JavaScript world: a page can replace its
-// own querySelector or property descriptors, but not the ones this world sees.
-const AGENT_BROWSER_WORLD = 1_917
-ipcMain.handle(
-  'harness:agentBrowserIsolated',
-  async (event, webContentsId: unknown, code: unknown) => {
-    requireOwnRenderer(event.sender)
-    if (!Number.isSafeInteger(webContentsId) || typeof code !== 'string' || code.length > 40_000)
-      throw new Error('Invalid agent browser script')
-    if (!isAgentDrivenGuest(webContentsId as number)) throw new Error('Not an agent browser tab')
-    const guest = webContents.fromId(webContentsId as number)
-    if (!guest || guest.getType() !== 'webview') throw new Error('Not an agent browser tab')
-    return guest.executeJavaScriptInIsolatedWorld(AGENT_BROWSER_WORLD, [{ code }])
-  },
-)
+// The in-app browser tab an agent drives: only a tab in the agent's own session
+// (agent-browser-access.ts), so an agent never acts with the user's sign-ins.
+handleAgentBrowserIpc(ipcMain, requireOwnRenderer, (id) => webContents.fromId(id) ?? undefined)
 
 ipcMain.handle('harness:revealPath', (event, value: unknown) => {
   requireOwnRenderer(event.sender)
@@ -1614,6 +1830,8 @@ ipcMain.handle('harness:savePastedFile', async (event, payload: unknown) => {
 if (ownsSingleInstance) {
   app.on('second-instance', showMainWindow)
   app.on('before-quit', (event) => {
+    // Pop-ups go first, so that no page in one can hold up the quit.
+    browserPopups.closeAll()
     if (waitingForUpdateCleanup || waitingForServerShutdown || waitingForHostShutdown) {
       event.preventDefault()
       return
@@ -1648,10 +1866,16 @@ if (ownsSingleInstance) {
       const supervisor = serverSupervisor
       serverSupervisor = undefined
       const host = luneriHost
-      const finishQuit = () => {
+      const quitNow = () => {
         waitingForServerShutdown = false
         app.quit()
       }
+      // The server's and host's output pipes close before the app ends (see
+      // utility-pipes.ts), within UTILITY_PIPES_CLOSE_LIMIT_MS; a failure still quits.
+      const finishQuit = () =>
+        void Promise.resolve()
+          .then(() => utilityPipes.closeAll(UTILITY_PIPES_CLOSE_LIMIT_MS))
+          .then(quitNow, quitNow)
       // The host's terminals end while the server stops.
       void Promise.all([
         Promise.resolve().then(() => supervisor.stop()),
@@ -1682,11 +1906,15 @@ if (ownsSingleInstance) {
       waitingForHostShutdown = true
       appIsQuitting = true
       previewCaptures.cancelAll()
-      const finishQuit = () => {
+      const quitNow = () => {
         waitingForHostShutdown = false
         luneriHost = undefined
         app.quit()
       }
+      const finishQuit = () =>
+        void Promise.resolve()
+          .then(() => utilityPipes.closeAll(UTILITY_PIPES_CLOSE_LIMIT_MS))
+          .then(quitNow, quitNow)
       void Promise.resolve()
         .then(() => host.stop())
         .then(finishQuit, finishQuit)
@@ -1777,6 +2005,7 @@ if (ownsSingleInstance) {
     setInterval(() => void sweepStaleCaptures(), CAPTURE_SWEEP_INTERVAL_MS).unref()
     createWindow()
     logStartupMilestone('window-created')
+    browserProfile.start()
     installApplicationMenu()
     createBackgroundTray()
     app.on('activate', showMainWindow)

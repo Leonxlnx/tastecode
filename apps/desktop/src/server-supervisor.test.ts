@@ -8,6 +8,8 @@ import {
   SERVER_TREE_STOP_BUDGET_MS,
   restartDelayMs,
   ServerSupervisor,
+  takenPortIn,
+  type ServerStartFailure,
   type SupervisedServerProcess,
 } from './server-supervisor.js'
 
@@ -301,6 +303,89 @@ describe('ServerSupervisor', () => {
     expect(children[1]!.wasKilled).toBe(true)
   })
 
+  it('asks the running server to stop computer use over its own channel, page or not', () => {
+    const child = new FakeChild()
+    const requestStopComputerUse = vi.fn()
+    const sup = new ServerSupervisor({
+      launch: () => ({ ...supervised(child), requestStopComputerUse }),
+      onLog: vi.fn(),
+    })
+    expect(sup.stopComputerUse()).toBe(false)
+    sup.start()
+    expect(sup.stopComputerUse()).toBe(true)
+    expect(requestStopComputerUse).toHaveBeenCalledOnce()
+    sup.stop()
+  })
+
+  describe("the server's computer-use notice (no page involved)", () => {
+    function launch(onComputerUse: (using: boolean) => boolean) {
+      const child = new FakeChild()
+      const posted: unknown[] = []
+      const listeners: Array<(value: unknown) => void> = []
+      const sup = new ServerSupervisor({
+        launch: () => ({
+          ...supervised(child),
+          onMessage: (listener) => listeners.push(listener),
+          post: (message) => posted.push(message),
+        }),
+        onLog: vi.fn(),
+        onComputerUse,
+      })
+      sup.start()
+      const fromServer = (value: unknown) => {
+        for (const listener of listeners) listener(value)
+      }
+      return { sup, child, posted, fromServer }
+    }
+
+    it('shows the pill and key from the server alone, and answers that it is up', () => {
+      const onComputerUse = vi.fn(() => true)
+      const { sup, posted, fromServer } = launch(onComputerUse)
+      fromServer({ type: 'harness:computerUseIndicator', seq: 1, using: true })
+      expect(onComputerUse).toHaveBeenCalledExactlyOnceWith(true)
+      expect(posted).toEqual([{ type: 'harness:computerUseShown', seq: 1, shown: true }])
+      fromServer({ type: 'harness:computerUseIndicator', seq: 2, using: false })
+      expect(onComputerUse).toHaveBeenLastCalledWith(false)
+      sup.stop()
+    })
+
+    it('answers no when the pill could not be shown or failed', () => {
+      const { sup, posted, fromServer } = launch(() => {
+        throw new Error('no display')
+      })
+      fromServer({ type: 'harness:computerUseIndicator', seq: 4, using: true })
+      expect(posted).toEqual([{ type: 'harness:computerUseShown', seq: 4, shown: false }])
+      sup.stop()
+    })
+
+    it('ignores anything that is not exactly the notice', () => {
+      const onComputerUse = vi.fn(() => true)
+      const { sup, posted, fromServer } = launch(onComputerUse)
+      for (const wrong of [
+        { type: 'harness:computerUseIndicator', seq: 1 },
+        { type: 'harness:computerUseIndicator', seq: 1, using: 'yes' },
+        { type: 'harness:computerUseIndicator', seq: 1, using: true, extra: 1 },
+        { type: 'other', seq: 1, using: true },
+        'harness:computerUseIndicator',
+        null,
+      ])
+        fromServer(wrong)
+      expect(onComputerUse).not.toHaveBeenCalled()
+      expect(posted).toEqual([])
+      sup.stop()
+    })
+
+    it('takes the pill down when the server ends while it is up', () => {
+      const onComputerUse = vi.fn(() => true)
+      const { sup, child, fromServer } = launch(onComputerUse)
+      fromServer({ type: 'harness:computerUseIndicator', seq: 1, using: true })
+      child.emit('exit', 1, null)
+      expect(onComputerUse).toHaveBeenLastCalledWith(false)
+      expect(onComputerUse).toHaveBeenCalledTimes(2)
+      sup.stop()
+    })
+  })
+
   it('waits for a graceful utility-process exit without killing or restarting it', async () => {
     const child = new FakeChild()
     const requestShutdown = vi.fn()
@@ -413,5 +498,128 @@ describe('ServerSupervisor', () => {
     child.emit('exit', 0, null)
     await stopped
     expect(child.wasKilled).toBe(false)
+  })
+})
+
+describe('ServerSupervisor start failures', () => {
+  const TAKEN =
+    '[server] port 4311 is already in use — another Syntax server is probably still running. Stop it, or set HARNESS_PORT to a free port.'
+  const READY = '[server] listening on ws://127.0.0.1:4311'
+
+  function failingSupervisor() {
+    const children: FakeChild[] = []
+    const failures: ServerStartFailure[] = []
+    const onGaveUp = vi.fn()
+    const sup = new ServerSupervisor({
+      command: 'node',
+      args: ['server.js'],
+      env: {},
+      onLog: vi.fn(),
+      onGaveUp,
+      onStartFailed: (failure) => failures.push(failure),
+      isReadyLine: (line) => line.startsWith('[server] listening on '),
+      spawnFn: () => {
+        const child = new FakeChild()
+        children.push(child)
+        return child
+      },
+    })
+    return { sup, children, failures, onGaveUp }
+  }
+
+  /** The child writes a line on stderr and exits as the server does. */
+  async function failWith(child: FakeChild, line: string) {
+    child.stderr.write(`${line}\n`)
+    await vi.advanceTimersByTimeAsync(0)
+    child.emit('exit', 1, null)
+  }
+
+  it('reads the port from the server’s own line, and nothing else', () => {
+    expect(takenPortIn(TAKEN)).toBe(4311)
+    expect(takenPortIn(READY)).toBeUndefined()
+    expect(
+      takenPortIn('[server] Phone port 4312 is already in use, so phones cannot connect'),
+    ).toBeUndefined()
+  })
+
+  it('stops after the first start that found its port taken, until Retry', async () => {
+    const { sup, children, failures, onGaveUp } = failingSupervisor()
+    sup.start()
+    await failWith(children[0]!, TAKEN)
+    expect(failures).toEqual([{ kind: 'port-taken', port: 4311 }])
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(children).toHaveLength(1)
+    expect(sup.gaveUp).toBe(true)
+    // Not the "keeps crashing" dialog: the window says why.
+    expect(onGaveUp).not.toHaveBeenCalled()
+
+    expect(sup.retryNow()).toBe(true)
+    expect(children).toHaveLength(2)
+    children[1]!.stdout.write(`${READY}\n`)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sup.gaveUp).toBe(false)
+    expect(failures).toHaveLength(1)
+    void sup.stop()
+    children[1]!.emit('exit', 0, null)
+  })
+
+  it('passes on the server’s last error line for any other failed start, and keeps restarting', async () => {
+    const { sup, children, failures } = failingSupervisor()
+    sup.start()
+    await failWith(children[0]!, '[server] Error: Cannot open the database: EPERM')
+    expect(failures).toEqual([{ kind: 'failed', reason: 'Error: Cannot open the database: EPERM' }])
+    await vi.advanceTimersByTimeAsync(restartDelayMs(1))
+    expect(children).toHaveLength(2)
+    children[1]!.emit('exit', 3, null)
+    expect(failures[1]).toEqual({ kind: 'failed', reason: 'it exited with code 3' })
+    // Retry does not wait for the next restart.
+    expect(sup.retryNow()).toBe(true)
+    expect(children).toHaveLength(3)
+    void sup.stop()
+    children[2]!.emit('exit', 0, null)
+  })
+
+  it('takes the message of an uncaught error, not its stack', async () => {
+    const { sup, children, failures } = failingSupervisor()
+    sup.start()
+    const child = children[0]!
+    child.stderr.write(
+      [
+        'file:///E:/app/resources/app.asar/node_modules/@harness/server/dist/data-lease.js:27',
+        '        throw new Error(',
+        '        ^',
+        '',
+        'Error: Close Syntax and its core server before running history maintenance or opening this data folder again.',
+        '    at acquireDataLease (file:///E:/app/data-lease.js:27:15)',
+        '    at startServer (file:///E:/app/server.js:193:28)',
+        '',
+        'Node.js v22.20.0',
+        '',
+      ].join('\n'),
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    child.emit('exit', 1, null)
+    expect(failures).toEqual([
+      {
+        kind: 'failed',
+        reason:
+          'Error: Close Syntax and its core server before running history maintenance or opening this data folder again.',
+      },
+    ])
+    void sup.stop()
+    await vi.advanceTimersByTimeAsync(restartDelayMs(1))
+  })
+
+  it('reports nothing for a server that listened and stopped later', async () => {
+    const { sup, children, failures } = failingSupervisor()
+    sup.start()
+    children[0]!.stdout.write(`${READY}\n`)
+    await vi.advanceTimersByTimeAsync(0)
+    await failWith(children[0]!, '[server] something went wrong later')
+    expect(failures).toEqual([])
+    await vi.advanceTimersByTimeAsync(restartDelayMs(1))
+    expect(children).toHaveLength(2)
+    void sup.stop()
+    children[1]!.emit('exit', 0, null)
   })
 })

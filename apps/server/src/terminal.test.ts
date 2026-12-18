@@ -19,6 +19,7 @@ import {
   TerminalOutputBuffer,
   TerminalOutputScheduler,
 } from './terminal.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 describe('TerminalManager', () => {
   it.each(['owner', 'project:/workspace'])(
@@ -168,7 +169,7 @@ describe('TerminalManager', () => {
     expect(environment.CUSTOM).toBe('kept')
     expect(environment.TERM).toBe('xterm-256color')
     expect(environment.COLORTERM).toBe('truecolor')
-    expect(environment.TERM_PROGRAM).toBe('TasteCode')
+    expect(environment.TERM_PROGRAM).toBe(PRODUCT_NAME)
     expect(environment.PATH?.split(path.delimiter)[0]).toBe('/system/bin')
     expect(environment.PATH?.split(path.delimiter)).toContain(
       path.join(os.homedir(), '.local', 'bin'),

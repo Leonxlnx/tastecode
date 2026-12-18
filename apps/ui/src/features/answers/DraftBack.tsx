@@ -67,6 +67,10 @@ export function DraftBack({
       if (draft.gone) setWhy(draft.why)
     }
     take()
+    // The field comes after this in the box, so on the box's first draw it isn't there yet: a
+    // message handed back before the box was drawn (the tab you sent from turning back to New
+    // chat) is taken as soon as the field is in.
+    if (!field.current) queueMicrotask(take)
     return onHandedBack(take)
   }, [chat, field])
   // Sent again: what it said goes.

@@ -1,11 +1,11 @@
 # Credits
 
-TasteCode is built by [Leonxlnx](https://github.com/Leonxlnx) and
+Syntax is built by [Leonxlnx](https://github.com/Leonxlnx) and
 [Blueemi](https://github.com/Blueemi).
 
 ## Product and interaction references
 
-These projects informed product research or specific interaction decisions. TasteCode is
+These projects informed product research or specific interaction decisions. Syntax is
 not a fork of them.
 
 - [OpenAI Codex](https://github.com/openai/codex) — the `Thread -> Turn -> Item` domain

@@ -8,6 +8,7 @@ const project = {
   name: 'Project',
   pinned: false,
   createdAt: 1,
+  missing: true,
   sessions: [
     {
       id: 'thread',
@@ -21,8 +22,10 @@ const project = {
       pinned: true,
       status: 'ready',
       unread: false,
+      stopped: true,
       closedAt: 5,
       worktreeBranch: 'work',
+      worktreePath: '/checkouts/thread/project',
       lifecycle: { state: 'active', keepActive: true, wokeAt: 3 },
     },
   ],
@@ -100,6 +103,7 @@ function* mutations(value: unknown): Generator<unknown> {
 describe('fast validation canonical parity', () => {
   it.each([
     ['projects.list', { projects: [project] }],
+    ['projects.list', { projects: [project], revision: 1_734_000_000_000 }],
     ['providers.list', { providers: [provider] }],
   ] as const)('matches acceptance for every nested field of %s', (method, fixture) => {
     for (const value of mutations(fixture)) {

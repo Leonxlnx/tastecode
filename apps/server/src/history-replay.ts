@@ -26,18 +26,18 @@ export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryE
   // A report without a context window leaves the meter on the last one that had it, as the
   // renderer's reducer does, so that one stays too.
   let lastContextUsage = -1
-  let lastDiff = -1
+  /** Each turn's last change: the card of an ended turn reads its own (the window's mirror). */
+  const lastDiffs = new Map<string, number>()
   let lastPlan = -1
 
   for (let index = 0; index < entries.length; index += 1) {
     const event = entries[index]!.event
     if (event.type === 'turn.started') {
-      lastDiff = -1
       lastPlan = -1
     } else if (event.type === 'usage.updated') {
       lastUsage = index
       if (carriesContextWindow(event)) lastContextUsage = index
-    } else if (event.type === 'diff.updated') lastDiff = index
+    } else if (event.type === 'diff.updated') lastDiffs.set(event.turnId, index)
     else if (event.type === 'plan.updated') lastPlan = index
 
     const itemId = historyItemId(event)
@@ -46,11 +46,16 @@ export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryE
     }
   }
 
-  const retainedState = new Set([lastUsage, lastContextUsage, lastDiff, lastPlan])
+  const retainedState = new Set([lastUsage, lastContextUsage, ...lastDiffs.values(), lastPlan])
   const compacted: HistoryEntry[] = []
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]!
-    if (replayStateEvents.has(entry.event.type) && !retainedState.has(index)) continue
+    if (
+      replayStateEvents.has(entry.event.type) &&
+      !retainedState.has(index) &&
+      !countsTokens(entry.event)
+    )
+      continue
 
     const itemId = historyItemId(entry.event)
     if (itemId === undefined) {
@@ -82,6 +87,23 @@ export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryE
   return compacted
 }
 
+/**
+ * A usage report with its own turn's token counts rather than running totals. A later
+ * report never replaces it: a client adds them up for what a chat has used (Chat info's
+ * tokens and API price), so the replay keeps each one.
+ */
+export function countsTokens(event: DomainEvent): boolean {
+  if (event.type !== 'usage.updated' || event.usage.cumulative) return false
+  const { inputTokens, cachedInputTokens, outputTokens, reasoningTokens, costUsd } = event.usage
+  return (
+    inputTokens !== 0 ||
+    cachedInputTokens !== 0 ||
+    outputTokens !== 0 ||
+    reasoningTokens !== 0 ||
+    (costUsd ?? 0) !== 0
+  )
+}
+
 /** A usage report that sets the context meter, not only the token counts. */
 export function carriesContextWindow(event: DomainEvent): boolean {
   return event.type === 'usage.updated' && event.usage.contextWindow !== undefined
@@ -99,8 +121,11 @@ export function needsHistoryCompaction(entries: readonly HistoryEntry[]): boolea
       hasDiff = false
       hasPlan = false
     } else if (event.type === 'usage.updated') {
-      if (hasUsage) return true
-      hasUsage = true
+      // Each turn's own counts stay; only reports a later one replaces are folded.
+      if (!countsTokens(event)) {
+        if (hasUsage) return true
+        hasUsage = true
+      }
     } else if (event.type === 'diff.updated') {
       if (hasDiff) return true
       hasDiff = true

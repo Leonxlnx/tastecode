@@ -20,12 +20,14 @@
  * Composer.tsx, with `steer` on the message. Styles: styles/features/chatflow.css.
  */
 import { useRef, useState, useSyncExternalStore } from 'react'
-import type { ChatItem } from '@yolren/contracts'
+import type { ChatItem, ChatPart } from '@yolren/contracts'
+import { handedBack } from '../features/answers/drafts'
 import { host, request } from '../host'
 import { PencilIcon, SendIcon } from '../icons'
 import { ChevronIcon, CloseIcon } from '../pages/NavIcons'
 import { reducedMotion } from '../pages/motion'
 import { Act } from './items'
+import { pictureOf } from './Lightbox'
 import type { Row } from './rows'
 import '../styles/features/chatflow.css'
 
@@ -36,7 +38,7 @@ type Said = Extract<ChatItem, { kind: 'user' }>
 
 /** A chat's waiting messages by their items' ids, in the order they go; `steer`: one can go
     to the agent now. */
-export type Queue = { items: readonly string[]; steer: boolean }
+export type Queue = { items: readonly string[]; steer: boolean; held?: boolean }
 
 const NONE: Queue = { items: [], steer: false }
 const queues = new Map<string, Queue>()
@@ -50,7 +52,11 @@ host.on((message) => {
     was.some((id, at) => message.items[at] !== id) &&
     was.every((id) => message.items.includes(id))
   const from = moved ? places(was) : null
-  queues.set(message.chat, { items: message.items, steer: message.steer })
+  queues.set(message.chat, {
+    items: message.items,
+    steer: message.steer,
+    ...(message.held === undefined ? {} : { held: message.held }),
+  })
   for (const listener of listeners) listener()
   if (from) requestAnimationFrame(() => glide(from))
 })
@@ -114,6 +120,12 @@ export function queuedLast(rows: Row[], queue: Queue): Row[] {
   return rest.concat(waits.sort((a, b) => place(a) - place(b)))
 }
 
+/** Whether the chat's waiting messages wait for you to send again, rather than going when
+    the agent finishes. The server says whether a Stop holds them (`held`): between two turns
+    of a queue it sends, no turn runs, yet nothing waits for you. Where it does not say: none
+    goes while no turn runs. */
+export const waitsForYou = (working: boolean, queue: Queue) => queue.held ?? !working
+
 /** What a waiting message's note says: the designer's while the turn runs; after a Stop,
     that it waits for you. */
 export const waitNote = (working: boolean) =>
@@ -133,6 +145,81 @@ function putInBox(box: HTMLElement, words: string) {
   selection?.removeAllRanges()
   selection?.addRange(start)
   document.execCommand('insertText', false, typed ? `${words}\n\n` : words)
+}
+
+/** Takes a waiting message back from the server's queue; whether it was. Not taken back (it
+    went to the agent meanwhile): the chat says so. */
+export async function unqueue(chat: string, item: string): Promise<boolean> {
+  const { ok } = await request((id) => ({ type: 'chat.unqueue', id, chat, item }), 'chat.unqueued')
+  return ok
+}
+
+/** Whether Edit can put all of a waiting message back in the box: its words, and its
+    pictures by where they were saved. A file attached by its name only can't go back. */
+export const editable = (item: Said) =>
+  item.parts.every((part) => 'text' in part || ('image' in part && Boolean(part.path)))
+
+/** A waiting message's parts as the box takes a message handed back (DraftBack.tsx): each
+    picture read from where it was saved, or, where it can't be read, by that path. */
+async function draftOf(chat: string, item: Said): Promise<ChatPart[]> {
+  return Promise.all(
+    item.parts.map(async (part): Promise<ChatPart> => {
+      if ('text' in part) return { text: part.text }
+      if (!('image' in part)) return { file: { name: part.file } }
+      const url = part.path ? await pictureOf(chat, part.path) : null
+      const data = url ? /^data:([^;,]+);base64,(.*)$/.exec(url) : null
+      if (data) return { image: { name: part.image, mime: data[1]!, data: data[2]! } }
+      return { file: { name: part.image, ...(part.path ? { path: part.path } : {}) } }
+    }),
+  )
+}
+
+/**
+ * Edit: takes a waiting message back and puts it in its chat's box (`box`). Words alone go
+ * before what's typed there, as typing would; with pictures the whole message goes back as a
+ * refused one does (DraftBack.tsx), after what's typed. Whether it was taken back.
+ */
+export async function editQueued(chat: string, item: Said, box: HTMLElement | null) {
+  const plain = item.parts.every((part) => 'text' in part)
+  // Read before it's taken back: nothing of it is lost if the pictures can't be.
+  const parts = plain ? null : await draftOf(chat, item)
+  if (!(await unqueue(chat, item.id))) return false
+  if (parts) handedBack({ type: 'chat.draft', chat, parts, why: '' })
+  else if (box?.isConnected) putInBox(box, wordsOf(item))
+  return true
+}
+
+/**
+ * Edit and Remove on a row of the waiting-messages card over the chat box (ChatView.tsx), as
+ * QueuedActs has them in the thread: shown with the row's Send now, under the pointer or the
+ * keys. A row after a Stop or a restart has them too.
+ */
+export function QueueRowActs({ chat, item }: { chat: string; item: Said }) {
+  const [busy, setBusy] = useState(false)
+  const root = useRef<HTMLSpanElement>(null)
+  const run = async (take: () => Promise<boolean>) => {
+    if (busy) return
+    setBusy(true)
+    await take()
+    setBusy(false)
+  }
+  const edit = () => {
+    // The box is this chat's: found now, while the card still holds the row.
+    const box = root.current?.closest('.yl-thread')?.querySelector<HTMLElement>('.yl-chat__field')
+    void run(() => editQueued(chat, item, box ?? null))
+  }
+  return (
+    <span ref={root} className="yl-queue__acts" inert={busy}>
+      {editable(item) && (
+        <Act label="Edit" hints onClick={edit}>
+          <PencilIcon size={14} />
+        </Act>
+      )}
+      <Act label="Remove" hints onClick={() => void run(() => unqueue(chat, item.id))}>
+        <CloseIcon size={14} />
+      </Act>
+    </span>
+  )
 }
 
 /**
@@ -159,10 +246,7 @@ export function QueuedActs({
   const takeBack = async (then?: () => void) => {
     if (busy) return
     setBusy(true)
-    const { ok } = await request(
-      (id) => ({ type: 'chat.unqueue', id, chat, item: item.id }),
-      'chat.unqueued',
-    )
+    const ok = await unqueue(chat, item.id)
     setBusy(false)
     // Not taken back (it went to the agent meanwhile): the chat says so, and no copy is made.
     if (ok) then?.()

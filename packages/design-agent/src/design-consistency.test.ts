@@ -14,6 +14,7 @@ import {
   type DesignConsistencyAudit,
 } from './design-consistency.js'
 import { enforceDomAuditFindings, type VisualReview } from './review-phase.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const roots: string[] = []
 
@@ -406,7 +407,7 @@ describe('design consistency review findings', () => {
     const enforced = enforceDesignConsistencyFindings(passing, audit)
     expect(enforced).toMatchObject({
       verdict: 'repair',
-      summary: 'Matches the references. TasteCode source audit found 1 design-language finding.',
+      summary: `Matches the references. ${PRODUCT_NAME} source audit found 1 design-language finding.`,
       findings: [{ id: 'font_family_drift', evidence: expect.stringContaining('Lobster') }],
     })
     const stale = {

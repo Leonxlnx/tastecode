@@ -2130,6 +2130,55 @@ describe('events', () => {
     }
   })
 
+  it('keeps a replay over the cache budget alone while its older pages are read', () => {
+    vi.useFakeTimers()
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-oversized-'))
+    const file = path.join(dir, 'replay.db')
+    const seeded = new Store(file)
+    try {
+      seeded.addProject('/repo', 'Repo')
+      seeded.addThread({ id: 'big', projectPath: '/repo', provider: 'codex', title: 'Big' })
+      seeded.addThread({ id: 'small', projectPath: '/repo', provider: 'codex', title: 'Small' })
+      const smallSeq = seeded.append('small', message('small'))
+      const small = [{ seq: smallSeq, event: message('small') }]
+      seeded.saveReplaySnapshot('small', smallSeq, small)
+      const seq = seeded.append('big', message('one'))
+      // Over the 16 M character budget, under twice it.
+      const long = message('long')
+      if (long.type !== 'item.completed') throw new Error('unexpected event')
+      const big = [
+        { seq, event: { ...long, item: { ...long.item, text: 'x'.repeat(17 * 1024 * 1024) } } },
+      ]
+      seeded.saveReplaySnapshot('big', seq, big)
+
+      // The same parsed replay for every page: no reread of its saved row.
+      expect(seeded.replaySnapshotAt('big', seq)).toBe(big)
+      seeded.append('big', message('two'))
+      expect(seeded.replaySnapshotAt('big', seq)).toBe(big)
+      expect(seeded.replaySnapshotAt('big', seq + 1)).toBeUndefined()
+      // It is kept alone: the small replay now comes from its saved row.
+      const smallAgain = seeded.replaySnapshotAt('small', smallSeq)
+      expect(smallAgain).toEqual(small)
+      expect(smallAgain).not.toBe(small)
+      // Keeping another replay evicted it; the saved row still serves it, equal.
+      const reread = seeded.replaySnapshotAt('big', seq)
+      expect(reread).toEqual(big)
+      expect(reread).not.toBe(big)
+
+      // Unread for the idle time, it goes; read before that, it stays.
+      vi.advanceTimersByTime(30_000)
+      expect(seeded.replaySnapshotAt('big', seq)).toBe(reread)
+      vi.advanceTimersByTime(130_000)
+      const afterIdle = seeded.replaySnapshotAt('big', seq)
+      expect(afterIdle).toEqual(big)
+      expect(afterIdle).not.toBe(reread)
+    } finally {
+      seeded.close()
+      vi.useRealTimers()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
   it('leaves a saved replay of another sequence unread when asked for an older page', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-at-other-'))
     const file = path.join(dir, 'replay.db')
@@ -2306,6 +2355,35 @@ describe('events', () => {
       raw
         .prepare('DELETE FROM schema_migrations WHERE name = ?')
         .run('chronological_replay_snapshots_v1')
+      raw.close()
+
+      const migrated = new Store(file)
+      expect(migrated.replaySnapshotBase('t1')).toBeUndefined()
+      expect(migrated.history('t1')).toHaveLength(1)
+      migrated.saveReplaySnapshot('t1', seq, [{ seq, event: message('kept') }])
+      migrated.close()
+      const reopened = new Store(file)
+      expect(reopened.replaySnapshotBase('t1')?.seq).toBe(seq)
+      reopened.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it("drops replay snapshots saved before replays kept each turn's token counts, once", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-replay-tokens-'))
+    const file = path.join(dir, 'replay.db')
+    try {
+      const seeded = new Store(file)
+      seeded.addProject('/repo', 'Repo')
+      seeded.addThread({ id: 't1', projectPath: '/repo', provider: 'claude-code', title: 'T' })
+      const seq = seeded.append('t1', message('kept'))
+      seeded.saveReplaySnapshot('t1', seq, [{ seq, event: message('without counts') }])
+      seeded.close()
+      const raw = new DatabaseSync(file)
+      raw
+        .prepare('DELETE FROM schema_migrations WHERE name = ?')
+        .run('token_count_replay_snapshots_v1')
       raw.close()
 
       const migrated = new Store(file)

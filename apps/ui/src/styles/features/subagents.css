@@ -26,7 +26,7 @@
 
 .f-subagents-needs,
 .f-subagents-when[data-high] {
-  color: #b77f00;
+  color: var(--yl-warn);
 }
 
 .f-subagents-clock {
@@ -145,6 +145,15 @@
   flex: none;
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+}
+
+/* A failed one's reason follows how it ended: whole while it fits in 70 % of the line (the
+   task gives way first), cut with an ellipsis past that. */
+.f-subagents-when[data-reason] {
+  max-width: 70%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* ---------- One helper ---------- */

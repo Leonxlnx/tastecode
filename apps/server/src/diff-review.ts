@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { captureCli, spawnCli } from '@harness/proc/cli'
 import { realpathSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
@@ -11,6 +11,7 @@ import { snapshotBase, takeSnapshot } from './checkpoint.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 import { readFilePatch, readReviewPatches } from './review-patches.js'
 import type { Store } from './store.js'
+import { gitEnvironment } from './git-environment.js'
 
 const run = promisify(execFile)
 
@@ -47,14 +48,17 @@ export async function reviewDiffHunk(
   hunkId: string,
   decision: DiffDecision,
   store: Store,
+  onReject?: (rejected: RejectedFiles) => void,
 ): Promise<SessionDiff> {
-  const diff = await currentDiff(repoPath, threadId, version, store)
+  const diff = await currentDiff(repoPath, threadId, version, store, filePath)
   const file = diff.files.find((entry) => entry.value.path === filePath)
   const hunk = file?.hunks.find((entry) => entry.value.id === hunkId)
   if (!file || !hunk) throw new Error('diff hunk not found')
 
-  if (decision === 'reject') await reverseUnifiedDiff(repoPath, hunk.patch)
-  store.setDiffDecision(threadId, hunkTarget(hunkId), decision)
+  const target = hunkTarget(hunkId)
+  if (decision === 'reject')
+    await reject(repoPath, threadId, file, hunk.patch, target, store, onReject)
+  store.setDiffDecision(threadId, target, decision)
   return readSessionDiff(repoPath, threadId, store)
 }
 
@@ -65,14 +69,206 @@ export async function reviewDiffFile(
   filePath: string,
   decision: DiffDecision,
   store: Store,
+  onReject?: (rejected: RejectedFiles) => void,
 ): Promise<SessionDiff> {
-  const diff = await currentDiff(repoPath, threadId, version, store)
+  const diff = await currentDiff(repoPath, threadId, version, store, filePath)
   const file = diff.files.find((entry) => entry.value.path === filePath)
   if (!file) throw new Error('diff file not found')
 
-  if (decision === 'reject') await reverseUnifiedDiff(repoPath, file.patch)
-  store.setDiffDecision(threadId, fileTarget(file.targetId), decision)
+  const target = fileTarget(file.targetId)
+  if (decision === 'reject')
+    await reject(repoPath, threadId, file, file.patch, target, store, onReject)
+  store.setDiffDecision(threadId, target, decision)
   return readSessionDiff(repoPath, threadId, store)
+}
+
+/** One file a reject wrote: its bytes before and after (null: there was no file). */
+type FileBytes = { path: string; before: Buffer | null; after: Buffer | null }
+
+/** What one reject took out: the files it wrote, as they were, and the decision it replaced. */
+export type RejectedFiles = {
+  target: string
+  previous: DiffDecision | undefined
+  files: FileBytes[]
+}
+
+/** Above this, a reject is not kept to be put back: it would sit in memory until the next turn. */
+const UNDO_BYTES = 32 * 1024 * 1024
+
+/** The files changed since a reject, so it can't be put back: nothing was written. */
+export class StaleRejectError extends Error {
+  constructor() {
+    super('These lines changed since the undo, so it can’t be put back.')
+    this.name = 'StaleRejectError'
+  }
+}
+
+async function reject(
+  repoPath: string,
+  threadId: string,
+  file: ParsedFile,
+  patch: string,
+  target: string,
+  store: Store,
+  onReject: ((rejected: RejectedFiles) => void) | undefined,
+): Promise<void> {
+  // A rename writes both names. Paths are from the repository's top, inside the chat's folder.
+  const root = canonicalCheckoutRoot(repoPath)
+  const paths = [file.value.path, ...(file.value.previousPath ? [file.value.previousPath] : [])]
+  const absolute = paths.map((one) => path.join(root, ...one.split('/')))
+  // A symbolic link is not kept to be put back: its bytes would be read and written through
+  // the link, in a file that may lie outside the checkout. Such an undo can't be put back.
+  const linked = async () =>
+    (await Promise.all(absolute.map((one) => throughLink(root, one)))).some(Boolean)
+  const keep = onReject !== undefined && !(await linked())
+  const before = keep ? await Promise.all(absolute.map(readBytes)) : []
+  await applyUnifiedDiff(repoPath, patch, { reverse: true, keepEndings: true })
+  if (!onReject || !keep || (await linked())) return
+  const after = await Promise.all(absolute.map(readBytes))
+  const files = absolute.map((one, i) => ({ path: one, before: before[i]!, after: after[i]! }))
+  const size = files.reduce(
+    (sum, one) => sum + (one.before?.length ?? 0) + (one.after?.length ?? 0),
+    0,
+  )
+  if (size <= UNDO_BYTES)
+    onReject({ target, previous: store.diffDecision(threadId, target), files })
+}
+
+/** True when `file`, or a folder between `root` and it, is a symbolic link (or it is outside `root`). */
+async function throughLink(root: string, file: string): Promise<boolean> {
+  const relative = path.relative(root, file)
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return true
+  let at = root
+  for (const part of relative.split(path.sep)) {
+    at = path.join(at, part)
+    try {
+      if ((await lstat(at)).isSymbolicLink()) return true
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      // Nothing more of the path exists: nothing further can be a link.
+      if (code === 'ENOENT' || code === 'ENOTDIR') return false
+      throw error
+    }
+  }
+  return false
+}
+
+/** The nearest folder of `file` that exists resolves inside the checkout's own real folder. */
+async function staysInside(root: string, file: string): Promise<boolean> {
+  let folder = path.dirname(file)
+  for (;;) {
+    try {
+      const real = await realpath(folder)
+      const relative = path.relative(await realpath(root), real)
+      return !relative.startsWith('..') && !path.isAbsolute(relative)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      const up = path.dirname(folder)
+      if (up === folder) return false
+      folder = up
+    }
+  }
+}
+
+async function readBytes(file: string): Promise<Buffer | null> {
+  try {
+    return await readFile(file)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/**
+ * Puts back what one reject took out, byte for byte, as long as the lines it wrote (and
+ * the lines around them) still stand exactly as the reject left it; otherwise writes
+ * nothing. Other lines of the same file may have changed since, as another undo or its
+ * putting back does, so undos can be put back in any order. Forgets that reject's decision
+ * (the one before it comes back).
+ */
+export async function restoreRejectedFiles(
+  repoPath: string,
+  threadId: string,
+  rejected: RejectedFiles,
+  store: Store,
+): Promise<SessionDiff> {
+  // Nothing is read or written through a symbolic link: a path (or a folder on its way) that
+  // became one since the undo, or one that would land outside the checkout, is not put back.
+  const root = canonicalCheckoutRoot(repoPath)
+  for (const one of rejected.files)
+    if (await throughLink(root, one.path)) throw new StaleRejectError()
+  const now = await Promise.all(rejected.files.map((one) => readBytes(one.path)))
+  const restored = rejected.files.map((one, i) => putBackBytes(one, now[i]!))
+  if (restored.some((bytes) => bytes === undefined)) throw new StaleRejectError()
+  for (const one of rejected.files)
+    if (!(await staysInside(root, one.path))) throw new StaleRejectError()
+  for (const [i, one] of rejected.files.entries()) {
+    const bytes = restored[i]!
+    if (bytes === null) await rm(one.path, { force: true })
+    else {
+      await mkdir(path.dirname(one.path), { recursive: true })
+      await writeFile(one.path, bytes)
+    }
+  }
+  if (rejected.previous) store.setDiffDecision(threadId, rejected.target, rejected.previous)
+  else store.clearDiffDecision(threadId, rejected.target)
+  return readSessionDiff(repoPath, threadId, store)
+}
+
+/** Unchanged lines on each side of a put-back region that must still match, as in Git's patches. */
+const PUT_BACK_CONTEXT = 3
+
+/**
+ * The bytes that put one file's reject back into `now`: null deletes the file, undefined
+ * means the lines the reject wrote (or the lines around them) changed since, so it can't.
+ */
+export function putBackBytes(file: FileBytes, now: Buffer | null): Buffer | null | undefined {
+  const same = (a: Buffer | null, b: Buffer | null) =>
+    a === null || b === null ? a === b : a.equals(b)
+  if (same(file.after, now)) return file.before
+  // A file the reject made or removed is put back only exactly as it left it.
+  if (file.before === null || file.after === null || now === null) return undefined
+  // Byte-exact text: latin1 maps every byte to one character and back.
+  const lines = (bytes: Buffer) => bytes.toString('latin1').match(/[^\n]*\n|[^\n]+$/g) ?? []
+  const before = lines(file.before)
+  const after = lines(file.after)
+  const current = lines(now)
+
+  // What the reject changed: `after` lines [prefix, after.length - suffix) replaced the
+  // `before` lines [prefix, before.length - suffix).
+  let prefix = 0
+  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix])
+    prefix += 1
+  let suffix = 0
+  while (
+    suffix < before.length - prefix &&
+    suffix < after.length - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+  )
+    suffix += 1
+  const leading = after.slice(Math.max(0, prefix - PUT_BACK_CONTEXT), prefix)
+  const trailing = after.slice(after.length - suffix, after.length - suffix + PUT_BACK_CONTEXT)
+  const needle = [...leading, ...after.slice(prefix, after.length - suffix), ...trailing]
+  // Less context than asked for means the region touches the file's start or end.
+  const atStart = prefix < PUT_BACK_CONTEXT
+  const atEnd = suffix < PUT_BACK_CONTEXT
+  const expected = prefix - leading.length
+
+  // Where those lines stand now; the nearest to where they stood, as `git apply` picks.
+  let found = -1
+  for (let start = 0; start + needle.length <= current.length; start++) {
+    if (atStart && start !== 0) break
+    if (atEnd && start + needle.length !== current.length) continue
+    if (!needle.every((line, i) => current[start + i] === line)) continue
+    if (found < 0 || Math.abs(start - expected) < Math.abs(found - expected)) found = start
+  }
+  if (found < 0) return undefined
+  const replaced = [
+    ...current.slice(0, found + leading.length),
+    ...before.slice(prefix, before.length - suffix),
+    ...current.slice(found + needle.length - trailing.length),
+  ]
+  return Buffer.from(replaced.join(''), 'latin1')
 }
 
 async function currentDiff(
@@ -80,8 +276,11 @@ async function currentDiff(
   threadId: string,
   version: string,
   store: Store,
+  onlyPath: string,
 ): Promise<ParsedDiff> {
-  const diff = await parseDiff(repoPath, threadId, store)
+  // The folder's changes as `version` saw them, for one action on `onlyPath`: only that file's
+  // patch is read (a reject needs no other); the whole list is read once, after the write.
+  const diff = await parseDiff(repoPath, threadId, store, onlyPath)
   if (diff.value.version !== version) throw new StaleDiffSnapshotError()
   return diff
 }
@@ -90,18 +289,27 @@ async function parseDiff(
   repoPath: string,
   threadId: string,
   store?: DecisionReader,
+  onlyPath?: string,
 ): Promise<ParsedDiff> {
   const root = canonicalCheckoutRoot(repoPath)
   // Git's top-level literal pathspecs use '/' even on Windows.
   const scope = path.relative(root, realpathSync(repoPath)).split(path.sep).join('/') || '.'
   // Before the first commit, changes are shown against the empty tree.
-  const snapshotFrom = await snapshotBase(root)
+  // Both only read HEAD; one after the other they cost a read a few git runs more.
+  const [snapshotFrom, snapshot] = await Promise.all([snapshotBase(root), takeSnapshot(repoPath)])
   const base = snapshotFrom.head ?? snapshotFrom.tree
-  const snapshot = await takeSnapshot(repoPath)
   repoPath = root
   const tree = (await git(repoPath, ['rev-parse', `${snapshot.commit}^{tree}`])).trim()
   const version = digest(`${base}\0${tree}`)
-  const parsed = await parseReviewFiles(repoPath, threadId, store, base, snapshot.commit, scope)
+  const parsed = await parseReviewFiles(
+    repoPath,
+    threadId,
+    store,
+    base,
+    snapshot.commit,
+    scope,
+    onlyPath,
+  )
   return {
     value: { threadId, version, files: parsed.map((file) => file.value) },
     files: parsed,
@@ -116,8 +324,10 @@ export async function parseReviewFiles(
   base: string,
   commit: string,
   scope = '.',
+  onlyPath?: string,
 ): Promise<ParsedFile[]> {
-  const files = await changedFiles(repoPath, base, commit, scope)
+  const all = await changedFiles(repoPath, base, commit, scope)
+  const files = onlyPath === undefined ? all : all.filter((file) => file.path === onlyPath)
   // Only a Review with decisions can reject a file and needs the payload that restores it.
   // The read-only workspace Review shows a binary change as a label, so Git summarizes it.
   const binary = store !== undefined
@@ -283,6 +493,15 @@ function parseHunks(filePath: string, patch: string, renamed: boolean): ParsedHu
 
 /** Reverse one provider or Git-generated patch without touching unrelated work. */
 export async function reverseUnifiedDiff(repoPath: string, patch: string): Promise<void> {
+  return applyUnifiedDiff(repoPath, patch, { reverse: true })
+}
+
+/** Apply one provider or Git-generated patch, or reverse it, without touching unrelated work. */
+async function applyUnifiedDiff(
+  repoPath: string,
+  patch: string,
+  { reverse, keepEndings = false }: { reverse: boolean; keepEndings?: boolean },
+): Promise<void> {
   const roots = new Set([gitPath(path.resolve(repoPath)), gitPath(await realpath(repoPath))])
   let insideContent = false
   let binary = false
@@ -352,12 +571,27 @@ export async function reverseUnifiedDiff(repoPath: string, patch: string): Promi
     })
     .join('\n')
 
+  // Git's own line-ending settings first turn the file into the repository's form and then write
+  // it out in the checkout's: with Git for Windows' default (core.autocrlf true) every line of
+  // a file an agent wrote with LF came back as CRLF. Tried first without that conversion, so
+  // what was not undone stays byte for byte; a checkout that needs it (CRLF on disk, LF in the
+  // repository) does not apply that way and is tried again as Git would by default.
+  let config: string[] = []
   const apply = (extra: readonly string[]) => {
     const child = spawnCli(
       'git',
-      ['apply', '--reverse', '--binary', '--recount', '--whitespace=nowarn', ...extra, '-'],
+      [
+        ...config,
+        'apply',
+        ...(reverse ? ['--reverse'] : []),
+        '--binary',
+        '--recount',
+        '--whitespace=nowarn',
+        ...extra,
+        '-',
+      ],
       // Untranslated, so the checks below can read Git's verbose lines.
-      { cwd: repoPath, env: { LC_ALL: 'C' } },
+      { cwd: repoPath, env: gitEnvironment({ LC_ALL: 'C' }) },
     )
     const captured = captureCli(child, 30_000)
     child.stdin.on('error', () => undefined)
@@ -393,6 +627,12 @@ export async function reverseUnifiedDiff(repoPath: string, patch: string): Promi
       else if (fromRoot.code !== 0 || !/^Checking patch /m.test(fromRoot.stderr))
         throw failure(fromRoot)
     }
+  }
+  if (keepEndings) {
+    config = ['-c', 'core.autocrlf=false']
+    const kept = await apply(extra)
+    config = []
+    if (kept.code === 0) return
   }
   const result = await apply(extra)
   if (result.code !== 0) throw failure(result)
@@ -463,6 +703,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
     // default, and ENOBUFS would break review for exactly those sessions.
     const { stdout } = await run('git', args, {
       cwd,
+      env: gitEnvironment(),
       windowsHide: true,
       timeout: 20_000,
       maxBuffer: 64 * 1024 * 1024,

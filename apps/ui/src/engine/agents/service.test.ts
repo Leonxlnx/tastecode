@@ -1,6 +1,7 @@
 import type { Agent, HostMessage } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import { createConnection } from '../core/connection'
+import { resetInstalls } from '../core/dev-agentset'
 import { createRosterStore } from '../core/roster'
 import { createAgentsService } from './service'
 import { testServer } from './test-server'
@@ -58,6 +59,26 @@ describe('agents service', () => {
       'pi',
       'codex:wrap',
       'api:c1',
+    ])
+  })
+
+  // QA round 10, bug 4: the window learns which providers the build offers, so a chat on one
+  // it leaves out can say so.
+  it('names the providers the server lists, whether or not the roster shows them', async () => {
+    // The user's roster shows Codex only; the server lists six providers.
+    const { heard, service } = start((state) => {
+      state.roster = ['codex']
+    })
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const last = heard.filter((one) => one.type === 'agents.state').at(-1)
+    expect(last?.type === 'agents.state' ? last.offered : undefined).toEqual([
+      'claude-code',
+      'codex',
+      'cursor',
+      'pi',
+      'acp',
+      'api',
     ])
   })
 
@@ -145,6 +166,16 @@ describe('agents service', () => {
     expect(agent('codex')?.can?.limits).toBeUndefined()
   })
 
+  it('names an account by the label the user gave it, not by the server’s own', async () => {
+    const { service, agent } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const [own, work] = agent('codex')!.accounts
+    // "Default" is the server's name for the account every provider has: it goes unnamed.
+    expect(own?.label).toBeUndefined()
+    expect(work).toMatchObject({ id: 'acc-2', label: 'Work', email: 'work@example.com' })
+  })
+
   it('chooses, adds and removes accounts on the server', async () => {
     const { service, transport, agent } = start()
     service.handle({ type: 'agents.watch' })
@@ -221,6 +252,58 @@ describe('agents service', () => {
     expect(agent('claude-code')?.accounts[0]?.problem).toBe('The browser window was closed')
   })
 
+  // A CLI that signs in in its own terminal (Grok's device code, OpenCode's menu, Pi's and
+  // agy's screens) sat at "Starting" with nothing shown: its terminal reached nobody.
+  it('shows what a CLI sign-in prints, with its code and page, and takes keys for it', async () => {
+    resetInstalls()
+    const { service, transport, agent } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.signIn', agent: 'pi', account: 'default' })
+    await settle()
+    expect(asked(transport, 'providers.launch')).toEqual([
+      { provider: 'pi', columns: 320, rows: 30 },
+    ])
+
+    // A device flow that prints only its complete link: the code comes from it.
+    transport.emit('terminal.output', {
+      terminalId: 'login-term',
+      data: 'Open https://example.test/device?user_code=WDJB-MJHT to sign in\r\n',
+    })
+    await settle()
+    const shown = agent('pi')?.accounts[0]
+    expect(shown?.signingIn).toBe('browser')
+    expect(shown?.signInTerminal).toEqual({
+      output: 'Open https://example.test/device?user_code=WDJB-MJHT to sign in\r\n',
+      offset: 0,
+      code: 'WDJB-MJHT',
+      url: 'https://example.test/device?user_code=WDJB-MJHT',
+    })
+
+    // Keys typed and the size it's shown at reach that terminal; none for an account not
+    // signing in.
+    service.handle({ type: 'agents.signInInput', agent: 'pi', account: 'default', data: '\r' })
+    service.handle({
+      type: 'agents.signInResize',
+      agent: 'pi',
+      account: 'default',
+      cols: 72,
+      rows: 12,
+    })
+    service.handle({ type: 'agents.signInInput', agent: 'codex', account: 'default', data: 'x' })
+    await settle()
+    expect(asked(transport, 'terminal.input')).toEqual([{ terminalId: 'login-term', data: '\r' }])
+    expect(asked(transport, 'terminal.resize')).toEqual([
+      { terminalId: 'login-term', columns: 72, rows: 12 },
+    ])
+
+    // Once it ends, nothing of it is shown.
+    transport.emit('terminal.exit', { terminalId: 'login-term', exitCode: 0 })
+    await settle()
+    expect(agent('pi')?.accounts[0]?.signInTerminal).toBeUndefined()
+    resetInstalls()
+  })
+
   it('reads limits again when asked, and takes pushed ones as they come', async () => {
     const { service, transport, agent } = start()
     service.handle({ type: 'agents.watch' })
@@ -255,6 +338,34 @@ describe('agents service', () => {
     })
   })
 
+  it('says an account is back once its window resets, with nothing new from the server', async () => {
+    const { service, transport, agent } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    transport.emit('usage.limits', {
+      source: {
+        provider: 'codex',
+        status: 'ready',
+        limits: [
+          {
+            id: 'five_hour',
+            label: '5-hour limit',
+            usedPercent: 100,
+            windowMinutes: 300,
+            resetsAt: Date.now() + 300,
+          },
+        ],
+      },
+    })
+    await settle()
+    expect(agent('codex')?.accounts[0]).toMatchObject({ standing: 'held' })
+    await new Promise((done) => setTimeout(done, 700))
+    await settle()
+    const account = agent('codex')?.accounts[0]
+    expect(account).toMatchObject({ standing: 'ready', limits: [{ percent: 0, kind: 'session' }] })
+    expect(account?.limits[0]?.resetsAt).toBeUndefined()
+  })
+
   it('asks a source again on focus only after a quiet minute', async () => {
     const { service, transport } = start()
     service.handle({ type: 'agents.watch' })
@@ -263,6 +374,23 @@ describe('agents service', () => {
     service.handle({ type: 'agents.refresh' })
     await settle()
     expect(asked(transport, 'auth.status').length).toBe(before)
+  })
+
+  it('reads one account’s sign-in again at once when a turn of it failed', async () => {
+    // A signed-out agent's turn fails; the chat offers the way to sign in only when the
+    // reading says signed out, and the last reading may be from before the sign-out.
+    const { service, transport } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const before = asked(transport, 'auth.status')
+    service.check('codex', undefined)
+    await settle()
+    const after = asked(transport, 'auth.status')
+    expect(after.length).toBe(before.length + 1)
+    expect(after.at(-1)).toMatchObject({ provider: 'codex' })
+    service.check('no-such-agent', undefined)
+    await settle()
+    expect(asked(transport, 'auth.status').length).toBe(after.length)
   })
 
   it('says the roster is complete only once every installed agent’s sign-in is in', async () => {

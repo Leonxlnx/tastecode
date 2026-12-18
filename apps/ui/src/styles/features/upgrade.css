@@ -1,0 +1,6 @@
+/* The new-look card (features/upgrade/NewLook.tsx): the agents card's look (desktop.css,
+   .yl-agents*), with its two buttons side by side. */
+.yl-newlook__acts {
+  display: flex;
+  gap: 6px;
+}

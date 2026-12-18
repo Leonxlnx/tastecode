@@ -9,7 +9,7 @@ import type { MethodName, ResultOf } from '../core/dev'
 import type { CheckoutPullRequestResult } from '../core/dev-git'
 import { createProjectsStore } from '../core/projects'
 import type { Kept } from '../core/types'
-import { createRepoService, REPO_WORDS, said, stateOf } from './write'
+import { createRepoService, noIdentity, REPO_WORDS, said, stateOf } from './write'
 
 type Projects = ResultOf<'projects.list'>['projects']
 
@@ -28,6 +28,7 @@ const PROJECTS: Projects = [
         createdAt: 2,
         running: false,
         worktreeBranch: 'tastecode/th-own',
+        worktreePath: 'E:/checkouts/th-own/app',
       },
     ],
   },
@@ -106,6 +107,7 @@ describe('stateOf: what the branch can do next', () => {
     expect(stateOf(checkout({ ahead: 2 }))).toEqual({
       branch: 'feature',
       push: { ahead: 2, upstream: 'origin/feature' },
+      defaultBranch: 'main',
     })
   })
 
@@ -114,7 +116,11 @@ describe('stateOf: what the branch can do next', () => {
     expect(stateOf(unpushed).push).toEqual({ ahead: 0 })
     const elsewhere = { ...unpushed, available: false, reason: 'no_remote' as const }
     delete (elsewhere as { repository?: string }).repository
-    expect(stateOf(elsewhere)).toEqual({ branch: 'feature', github: 'no-github' })
+    expect(stateOf(elsewhere)).toEqual({
+      branch: 'feature',
+      github: 'no-github',
+      defaultBranch: 'main',
+    })
   })
 
   it('still pushes to a remote that isn’t GitHub, but opens no pull request there', () => {
@@ -146,6 +152,7 @@ describe('stateOf: what the branch can do next', () => {
       branch: 'feature',
       push: { ahead: 1, upstream: 'origin/feature' },
       github: 'no-gh',
+      defaultBranch: 'main',
     })
     const out = stateOf(checkout({ available: false, reason: 'signed_out' }))
     expect(out.create).toBeUndefined()
@@ -170,6 +177,20 @@ describe('stateOf: what the branch can do next', () => {
     const merged = stateOf(checkout({ pullRequest: { ...openPr, state: 'MERGED' } }))
     expect(merged.pr).toMatchObject({ state: 'merged', checks: '' })
     expect(merged.create).toEqual({ branch: 'feature', base: 'main' })
+  })
+
+  it('carries GitHub’s review decision while the pull request is open', () => {
+    const decided = (reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED') =>
+      stateOf(checkout({ pullRequest: { ...openPr, reviewDecision } })).pr?.review
+    expect(decided('APPROVED')).toBe('approved')
+    expect(decided('CHANGES_REQUESTED')).toBe('changes')
+    expect(decided('REVIEW_REQUIRED')).toBe('required')
+    expect(stateOf(checkout({ pullRequest: openPr })).pr).not.toHaveProperty('review')
+    // A merged one's review no longer decides anything either.
+    const merged = stateOf(
+      checkout({ pullRequest: { ...openPr, state: 'MERGED', reviewDecision: 'APPROVED' } }),
+    )
+    expect(merged.pr).not.toHaveProperty('review')
   })
 })
 
@@ -199,6 +220,32 @@ describe('the repo.* messages against the server', () => {
     await ask({ type: 'repo.push', id: 'p1', path: 'E:/work/app', inChat: 'th-own' })
     expect(calls('workspace.commit')[0]).toMatchObject({ threadId: 'th-1' })
     expect(calls('workspace.push')).toEqual([{ projectPath: 'E:/work/app' }])
+  })
+
+  it('commits, branches and pushes a chat with its own checkout there, never in the project folder', async () => {
+    const { ask, calls } = engine({
+      'workspace.commit': () => ({ commit: HASH }),
+      'workspace.createBranch': () => ({ branch: 'next' }),
+      'workspace.push': () => ({ branch: 'tastecode/th-own', remote: 'origin' }),
+      'backgroundModel.generateCommitMessage': () => ({ message: 'Drafted' }),
+      'pullRequests.forCheckout': () => checkout(),
+    })
+    const own = 'E:\\checkouts\\th-own\\app'
+    await ask({ type: 'repo.read', id: 'r1', path: own, inChat: 'th-own' })
+    await ask({ type: 'repo.draft', id: 'd1', path: own, inChat: 'th-own' })
+    await ask({ type: 'repo.commit', id: 'c1', path: own, inChat: 'th-own', message: 'A' })
+    await ask({ type: 'repo.branch', id: 'b1', path: own, inChat: 'th-own', branch: 'next' })
+    await ask({ type: 'repo.push', id: 'p1', path: own, inChat: 'th-own' })
+    // Named without its chat, the checkout is still its chat's.
+    await ask({ type: 'repo.push', id: 'p2', path: own })
+    const place = { projectPath: 'E:/work/app', threadId: 'th-own' }
+    expect(calls('pullRequests.forCheckout')).toEqual([place])
+    expect(calls('backgroundModel.generateCommitMessage')).toEqual([place])
+    expect(calls('workspace.commit')).toEqual([{ ...place, message: 'A', includeUntracked: true }])
+    expect(calls('workspace.createBranch')).toEqual([{ ...place, branch: 'next' }])
+    expect(calls('workspace.push')).toEqual([place, place])
+    // The checkout never becomes a project of its own.
+    expect(calls('projects.add')).toEqual([])
   })
 
   it('finds the server’s id for a chat the window named itself', async () => {
@@ -233,6 +280,40 @@ describe('the repo.* messages against the server', () => {
     )
   })
 
+  // QA round 10, bug 7: git's own answer, as the server passes it on (its first four lines).
+  const NO_IDENTITY = [
+    'Author identity unknown',
+    '*** Please tell me who you are.',
+    'Run',
+    'git config --global user.email "you@example.com"',
+  ].join('\n')
+
+  it('says how to set a name and e-mail when git has none', async () => {
+    const { ask } = engine({
+      'workspace.commit': () => {
+        throw new Error(NO_IDENTITY)
+      },
+    })
+    expect(await ask({ type: 'repo.commit', id: 'c1', path: 'E:/work/app', message: 'A' })).toEqual(
+      { type: 'repo.committed', id: 'c1', error: REPO_WORDS.identity },
+    )
+    expect(REPO_WORDS.identity.split('\n')).toEqual([
+      'Git doesn’t know your name and e-mail yet. Set them once in a terminal, then commit again:',
+      'git config --global user.name "Your Name"',
+      'git config --global user.email "you@example.com"',
+    ])
+  })
+
+  it('knows git’s answers for a missing identity, and only those', () => {
+    expect(noIdentity(NO_IDENTITY)).toBe(true)
+    expect(noIdentity("fatal: unable to auto-detect email address (got 'leon@PC.(none)')")).toBe(
+      true,
+    )
+    expect(noIdentity('fatal: empty ident name (for <>) not allowed')).toBe(true)
+    expect(noIdentity('There is nothing to commit.')).toBe(false)
+    expect(noIdentity('error: pathspec did not match')).toBe(false)
+  })
+
   it('says why a push was refused, and when there’s no remote', async () => {
     const rejected =
       'origin has commits this branch does not have. Pull them first, then push again.'
@@ -264,7 +345,11 @@ describe('the repo.* messages against the server', () => {
     expect(answer).toEqual({
       type: 'repo.state',
       id: 'r1',
-      state: { branch: 'feature', push: { ahead: 3, upstream: 'origin/feature' } },
+      state: {
+        branch: 'feature',
+        push: { ahead: 3, upstream: 'origin/feature' },
+        defaultBranch: 'main',
+      },
     })
     expect(calls('pullRequests.forCheckout')).toEqual([
       { projectPath: 'E:/work/app', refresh: true },
@@ -326,6 +411,31 @@ describe('the repo.* messages against the server', () => {
       type: 'repo.drafted',
       id: 'd1',
       message: 'fix: keep the thing',
+    })
+  })
+
+  it('starts a new branch in the folder, or says why it couldn’t', async () => {
+    let taken = false
+    const { ask, calls } = engine({
+      'workspace.createBranch': (params: { branch: string }) => {
+        if (taken) throw new Error(`A branch named ${params.branch} already exists.`)
+        taken = true
+        return { branch: params.branch }
+      },
+    })
+    const message = { path: 'E:/work/app', inChat: 'th-1', branch: 'fix-login' }
+    expect(await ask({ type: 'repo.branch', id: 'b1', ...message })).toEqual({
+      type: 'repo.branched',
+      id: 'b1',
+      branch: 'fix-login',
+    })
+    expect(calls('workspace.createBranch')).toEqual([
+      { projectPath: 'E:/work/app', threadId: 'th-1', branch: 'fix-login' },
+    ])
+    expect(await ask({ type: 'repo.branch', id: 'b2', ...message })).toEqual({
+      type: 'repo.branched',
+      id: 'b2',
+      error: 'A branch named fix-login already exists.',
     })
   })
 

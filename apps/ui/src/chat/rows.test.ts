@@ -23,6 +23,23 @@ describe('rowsOf', () => {
     expect(turns).toBe(1)
   })
 
+  it('says where each turn starts, a run of steps included', () => {
+    const notice = { id: 'n1', kind: 'notice', text: 'x' } as unknown as ChatItem
+    const { rows, starts } = rowsOf([
+      ...chat,
+      notice,
+      user('u2'),
+      tool('t3'),
+      turn('turn2'),
+      tool('t4'),
+      text('x3', 'still going'),
+    ])
+    expect(starts).toEqual([0, 4, 8])
+    expect(starts.map((at) => rows[at]!.turn)).toEqual([0, 1, 2])
+    expect(rows.slice(4, 8).every((row) => row.turn === 1)).toBe(true)
+    expect(rowsOf([]).starts).toEqual([])
+  })
+
   it('hands back the same rows and changes when only streamed text below them changed', () => {
     const before = rowsOf([...chat, user('u2'), text('x2', 'wri')])
     const after = rowsOf([...chat, user('u2'), text('x2', 'writing')])

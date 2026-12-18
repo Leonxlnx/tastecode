@@ -261,6 +261,45 @@ export function deviceCode(log: string): string | undefined {
   return dashed?.[1]
 }
 
+/**
+ * The code a sign-in asks the person to confirm: the one the CLI printed, else the
+ * `user_code` of the page it opened (a device flow's complete verification link carries it
+ * there, RFC 8628 3.3.1), so a CLI that prints only the link still has its code shown.
+ */
+export function signInCode(log: string, url: string | undefined): string | undefined {
+  const printed = deviceCode(log)
+  if (printed) return printed
+  if (!url) return undefined
+  try {
+    return new URL(url).searchParams.get('user_code') || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Keys typed into a running session's terminal. Nothing when none runs. */
+export async function typeInto(transport: Transport, key: string, data: string): Promise<void> {
+  const state = installs.get(key)
+  if (state?.phase !== 'running' || !data) return
+  await transport.request('terminal.input', { terminalId: state.terminalId, data })
+}
+
+/** A running session's terminal, shown at another size. Nothing when none runs. */
+export async function resizeSession(
+  transport: Transport,
+  key: string,
+  columns: number,
+  rows: number,
+): Promise<void> {
+  const state = installs.get(key)
+  if (state?.phase !== 'running') return
+  await transport.request('terminal.resize', {
+    terminalId: state.terminalId,
+    columns: Math.min(1_000, Math.max(20, Math.round(columns))),
+    rows: Math.min(1_000, Math.max(4, Math.round(rows))),
+  })
+}
+
 /** Wide enough that no OAuth URL soft-wraps; an attached terminal resizes. */
 const LOGIN_COLUMNS = 320
 

@@ -17,6 +17,7 @@ function fixture(
   mainWindow?: { isDestroyed: () => boolean; hide: () => void; isFullScreen?: () => boolean },
   platform: NodeJS.Platform = 'win32',
   luneriHost?: { running: boolean; stop: () => Promise<void> },
+  closePipes: () => Promise<void> = () => Promise.resolve(),
 ) {
   const events: Array<{ preventDefault: ReturnType<typeof vi.fn> }> = []
   const app = Object.assign(new EventEmitter(), {
@@ -41,8 +42,11 @@ function fixture(
     luneriHost,
     appIsQuitting: false,
     previewCaptures: { cancelAll: vi.fn() },
+    browserPopups: { closeAll: vi.fn() },
     mainWindowStatePersistence: { saveAndStop: vi.fn() },
     mainWindow,
+    utilityPipes: { closeAll: vi.fn((_limitMs: number) => closePipes()) },
+    UTILITY_PIPES_CLOSE_LIMIT_MS: 1_500,
     console: { warn: vi.fn() },
     process: { platform },
     Promise,
@@ -104,6 +108,28 @@ describe('quit during an app update', () => {
       expect(context.appIsQuitting).toBe(true)
     },
   )
+
+  it('destroys every pop-up window first, on every quit request, before the server stops', async () => {
+    let finish!: () => void
+    const order: string[] = []
+    const stop = vi.fn(() => {
+      order.push('server stop')
+      return new Promise<void>((resolve) => (finish = resolve))
+    })
+    const mainWindow = { isDestroyed: () => false, hide: vi.fn(() => order.push('hide')) }
+    const { app, browserPopups } = fixture(() => {}, 'idle', { stop }, 0, mainWindow)
+    browserPopups.closeAll.mockImplementation(() => order.push('pop-ups'))
+    app.quit()
+    await flush()
+    // A page in a pop-up can't hold up the quit after the window is hidden and the server stops.
+    expect(order).toEqual(['pop-ups', 'hide', 'server stop'])
+    // All of them: no app window is named.
+    expect(browserPopups.closeAll).toHaveBeenCalledWith()
+    finish()
+    await flush()
+    expect(app.quit).toHaveBeenCalledTimes(2)
+    expect(browserPopups.closeAll).toHaveBeenCalledTimes(2)
+  })
 
   it('allows an ordinary quit without starting update cleanup', () => {
     const { app, appUpdater, events } = fixture(() => {}, 'idle')
@@ -350,6 +376,81 @@ describe('quit with the interface host running', () => {
     expect(host.stop).toHaveBeenCalledOnce()
     await flush()
     expect(events.at(-1)!.preventDefault).not.toHaveBeenCalled()
+  })
+})
+
+describe("the utility processes' output pipes", () => {
+  it.each([
+    ['the owned server', true],
+    ['only the host', false],
+  ])('closes them after %s stopped and quits only once they are closed', async (_, owned) => {
+    let closed!: () => void
+    const pipesClosed = new Promise<void>((resolve) => (closed = resolve))
+    const order: string[] = []
+    const host = {
+      running: true,
+      stop: vi.fn(async () => {
+        order.push('host stop')
+        host.running = false
+      }),
+    }
+    const server = owned
+      ? {
+          stop: vi.fn(async () => {
+            order.push('server stop')
+          }),
+        }
+      : undefined
+    const { app, utilityPipes } = fixture(
+      () => {},
+      'idle',
+      server,
+      0,
+      undefined,
+      'win32',
+      host,
+      () => {
+        order.push('pipes')
+        return pipesClosed
+      },
+    )
+    app.quit()
+    await flush()
+    await flush()
+    expect(utilityPipes.closeAll).toHaveBeenCalledOnce()
+    expect(order.at(-1)).toBe('pipes')
+    expect(app.quit).toHaveBeenCalledTimes(1)
+    closed()
+    await flush()
+    expect(app.quit).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['the owned server', true],
+    ['only the host', false],
+  ])('passes the limit and still quits after %s when closing them fails', async (_, owned) => {
+    const host = {
+      running: true,
+      stop: vi.fn(async () => {
+        host.running = false
+      }),
+    }
+    const server = owned ? { stop: vi.fn(async () => {}) } : undefined
+    const { app, utilityPipes } = fixture(
+      () => {},
+      'idle',
+      server,
+      0,
+      undefined,
+      'win32',
+      host,
+      () => Promise.reject(new Error('pipes failed')),
+    )
+    app.quit()
+    await flush()
+    await flush()
+    expect(utilityPipes.closeAll).toHaveBeenCalledWith(1_500)
+    expect(app.quit).toHaveBeenCalledTimes(2)
   })
 })
 

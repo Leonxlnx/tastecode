@@ -49,6 +49,16 @@ describe('the trigger at the caret', () => {
     expect(triggerAt(document.createElement('div'), 0)).toBeNull()
   })
 
+  it('is nothing for a price or an amount, so Enter sends it', () => {
+    const price = textNode('costs $5 and $10')
+    expect(triggerAt(price, price.length)).toBeNull()
+    expect(triggerAt(price, 8)).toBeNull()
+    const scale = textNode('use the @2x picture')
+    expect(triggerAt(scale, 11)).toBeNull()
+    const alone = textNode('$')
+    expect(triggerAt(alone, 1)).toMatchObject({ marker: '$', query: '' })
+  })
+
   it('at its text’s start, follows a word only after a space', () => {
     const glued = textNode('$sk', 'word')
     expect(triggerAt(glued, 3)).toBeNull()
@@ -123,7 +133,9 @@ describe('what the sheet says with nothing to list', () => {
     ...over,
   })
   it('says why, in order', () => {
-    expect(noneText('$', '', null, null)).toBe('Pick a project to see its skills')
+    expect(noneText('@', '', null, null)).toBe('Pick a project to see its MCP servers')
+    // The skills that come with the app need no folder.
+    expect(noneText('$', '', null, null)).toBe('Looking for skills…')
     expect(noneText('$', '', 'E:/p', null)).toBe('Looking for skills…')
     expect(noneText('@', '', 'E:/p', list({ loading: true }))).toBe('Looking for MCP servers…')
     expect(noneText('$', '', 'E:/p', list({ failed: true }))).toBe('Couldn’t read the skills')

@@ -14,10 +14,12 @@ import { isBackgroundWorkspace } from './background-workspace.js'
 import { withoutCreatifyNote } from './creatify.js'
 import { Store, type ProviderHistoryListing, type StoredThread } from './store.js'
 import { projectHistoryItems, withoutContinuationContext } from './side-chat.js'
+import { inEveryProductName, startingText } from './earlier-product-names.js'
 import {
-  DESIGN_FOLLOW_UP_NOTICE,
+  DESIGN_FOLLOW_UP_NOTICES,
+  DESIGN_FOLLOW_UP_STARTS,
   DESIGN_PHASE_MARKER,
-  RESTORE_CONTEXT_NOTICE,
+  RESTORE_CONTEXT_NOTICES,
   withoutLostTasksNotice,
 } from './provider-session.js'
 import { withoutUnreadSubagentResults } from './subagent-broker.js'
@@ -1239,7 +1241,8 @@ export function importedEvents(
 }
 
 function withoutRestoreNotice(text: string | undefined): string | undefined {
-  return text?.startsWith(RESTORE_CONTEXT_NOTICE) ? text.slice(RESTORE_CONTEXT_NOTICE.length) : text
+  const notice = text === undefined ? undefined : startingText(text, RESTORE_CONTEXT_NOTICES)
+  return notice === undefined ? text : text?.slice(notice.length)
 }
 
 /**
@@ -1250,16 +1253,19 @@ function isDesignPhasePrompt(text: string | undefined): boolean {
   return (
     text !== undefined &&
     (text.startsWith(DESIGN_PHASE_MARKER) ||
-      text.startsWith(BRIEFING_START) ||
-      text.startsWith(BRIEFING_CONTINUATION_START))
+      startingText(text, BRIEFING_STARTS) !== undefined ||
+      startingText(text, BRIEFING_CONTINUATION_STARTS) !== undefined)
   )
 }
 
-/** The first line of designBriefingPrompt since the 2026-08-14 rename. */
-const BRIEFING_START = 'You are running TasteCode Design Briefing mode.\n'
-/** The first line of designBriefingContinuation since the 2026-08-14 rename. */
-const BRIEFING_CONTINUATION_START =
-  'Continue the TasteCode Design Briefing using the answers below.\n'
+/** The first line of designBriefingPrompt since the 2026-08-14 rename, in every product name. */
+const BRIEFING_STARTS = inEveryProductName(
+  (name) => `You are running ${name} Design Briefing mode.\n`,
+)
+/** The first line of designBriefingContinuation since the 2026-08-14 rename, in every product name. */
+const BRIEFING_CONTINUATION_STARTS = inEveryProductName(
+  (name) => `Continue the ${name} Design Briefing using the answers below.\n`,
+)
 
 /**
  * What an imported chat shows of a prompt TasteCode wrapped before sending it: the
@@ -1274,7 +1280,8 @@ function shownWords(text: string): string {
   // Sub-agent results the agent had not read go in front of the user's words.
   words = withoutUnreadSubagentResults(words)
   // The Design follow-up envelope, matched by its whole text.
-  if (words.startsWith(DESIGN_FOLLOW_UP_NOTICE)) words = words.slice(DESIGN_FOLLOW_UP_NOTICE.length)
+  const followUp = startingText(words, DESIGN_FOLLOW_UP_NOTICES)
+  if (followUp !== undefined) words = words.slice(followUp.length)
   // The creative skills note of a prompt sent with Creatify on.
   words = withoutCreatifyNote(words)
   return designContinuationRequest(words) ?? words
@@ -1305,7 +1312,7 @@ function sameUserMessage(left: Item, right: Item): boolean {
   if (text !== undefined) text = withoutUnreadSubagentResults(text)
   // Native logs contain our Design follow-up envelope; local history keeps only
   // the user's submission. Unwrap solely for echo matching, never arbitrary prose.
-  if (text?.startsWith('This is an ordinary user turn, not an active TasteCode Design phase. ')) {
+  if (text !== undefined && startingText(text, DESIGN_FOLLOW_UP_STARTS) !== undefined) {
     const marker = '\n\nUser request:\n'
     const start = text.indexOf(marker)
     if (start !== -1) text = text.slice(start + marker.length)

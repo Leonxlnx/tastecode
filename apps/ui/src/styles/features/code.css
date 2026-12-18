@@ -29,6 +29,28 @@
   opacity: 1;
 }
 
+/* A block's lines in groups (CodeBlock.tsx `Group`), each laid out and painted on its own: a
+   line streaming in touches only its group, not the whole block. Nothing of it shows: each
+   group is as wide as its longest line (at least the block's width), so long lines still
+   scroll together in the block's one scroller; wrapped, as wide as the block. */
+.f-code-g {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  contain: layout paint style;
+  /* Its lines as tall as they were in one run: the block's own font gives each line its
+     strut (as `pre` did), the text keeps `code`'s font (`.f-code-l`). */
+  font-family: var(--font-mono);
+}
+
+.f-code-l {
+  font-family: monospace;
+}
+
+.yl-md__code[data-wrap] .f-code-g {
+  width: auto;
+}
+
 .f-code-lang {
   height: 22px;
   padding: 0 6px;
@@ -43,7 +65,7 @@
   height: 22px;
   padding: 0 8px;
   border-radius: 7px;
-  background: #fff;
+  background: var(--yl-paper);
   color: var(--nd-text-2);
   font: 500 11.5px / 1 var(--font-ui);
   white-space: nowrap;
@@ -109,7 +131,7 @@
 }
 
 .f-code-chip:hover {
-  background: rgb(0 0 0 / 10%);
+  background: rgb(var(--yl-fg) / 10%);
 }
 
 .f-code-chip:focus-visible {
@@ -168,7 +190,8 @@
   overflow: auto;
   border-radius: calc(var(--yl-r-panel) - 4px);
   corner-shape: squircle;
-  background: repeating-conic-gradient(var(--yl-menu-hover) 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+  background: repeating-conic-gradient(var(--yl-menu-hover) 0 25%, var(--yl-paper) 0 50%) 0 0 / 16px
+    16px;
   scrollbar-width: thin;
 }
 
@@ -242,7 +265,7 @@
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   background: var(--yl-code-bg);
-  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 10%);
+  box-shadow: 0 0 0 0.5px rgb(var(--yl-fg) / 10%);
   cursor: default;
 }
 

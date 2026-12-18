@@ -825,6 +825,39 @@ describe('one-shot provider turn options', () => {
     ).toEqual(['agent', '--model', 'grok-4.6', '--reasoning-effort', 'xhigh', 'stdio'])
   })
 
+  it.each(['ask', 'auto'] as const)(
+    'starts Grok through ACP under %s without MCP servers, so it can ask',
+    async (approval) => {
+      // A sub-agent gets no agent tools; in print mode its first command under
+      // Auto-approve was refused headless and the run ended cancelled (bug 53).
+      const runtime = providerRuntime('grok', () => {})
+
+      const { thread } = await runtime.start('/repo', { model: 'grok-4.6', approval })
+
+      expect(thread.provider).toBe('grok')
+      expect(turnAdapters).toHaveLength(1)
+      expect(turnAdapters[0]).toBeInstanceOf(FakeAcpAdapter)
+      expect(turnAdapters[0]?.startOptions).toMatchObject({ model: 'grok-4.6', approval })
+    },
+  )
+
+  it('keeps Grok in print mode under full access without MCP servers', async () => {
+    const runtime = providerRuntime('grok', () => {})
+
+    await runtime.start('/repo', { approval: 'full' })
+
+    expect(turnAdapters[0]).toBeInstanceOf(FakeGrokAdapter)
+    expect(turnAdapters[0]?.startOptions).toMatchObject({ approval: 'full' })
+  })
+
+  it('keeps ephemeral Grok background sessions in print mode whatever the access', async () => {
+    const runtime = providerRuntime('grok', () => {})
+
+    await runtime.start('/repo', { ephemeral: true, approval: 'auto' })
+
+    expect(turnAdapters[0]).toBeInstanceOf(FakeGrokAdapter)
+  })
+
   it('resumes Grok with separate TasteCode and provider session identities', async () => {
     const runtime = providerRuntime(
       'grok',

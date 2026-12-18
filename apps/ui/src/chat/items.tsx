@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import type { ChatFile, ChatHunk, ChatItem, ChatToolKind } from '@yolren/contracts'
+import type { ChatFile, ChatHunk, ChatItem, ChatSetup, ChatToolKind } from '@yolren/contracts'
 import {
   ChangesIcon,
   DuplicateIcon,
@@ -35,6 +35,10 @@ import { PictureChip } from './Lightbox'
 import { refill } from './refill'
 import { HelperMeta } from '../features/subagents/parts'
 import { CutCard, LimitCard } from './Cards'
+import { useAccountOut, useAccountSignedOut } from '../agents'
+import { askSettings } from '../settingsAsk'
+import { useArmedTurn } from './resume'
+import { rowsAfter } from './window'
 import {
   answerAsk,
   arrivesQuietly,
@@ -57,6 +61,7 @@ import {
   type Own,
 } from '../features/answers/answers'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
+import { copyText } from '../clipboard'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 export type Tool = Of<'tool'>
@@ -426,7 +431,7 @@ function CopyAct({ text, hints }: { text: () => string; hints: boolean }) {
       label={done ? 'Copied' : 'Copy'}
       hints={hints}
       onClick={() => {
-        void navigator.clipboard.writeText(text()).then(
+        void copyText(text()).then(
           () => setDone(true),
           () => {},
         )
@@ -459,12 +464,7 @@ const EDIT_EASE = 'cubic-bezier(0.3, 0, 0, 1)'
 
 let landing: { top: number; at: number } | null = null
 
-const below = (el: Element) => {
-  const all: HTMLElement[] = []
-  for (let at = el.nextElementSibling; at; at = at.nextElementSibling)
-    if (at instanceof HTMLElement) all.push(at)
-  return all
-}
+const below = (el: Element) => rowsAfter(el)
 
 const shiftOf = (el: Element) =>
   Number.parseFloat(getComputedStyle(el).translate.split(' ')[1] ?? '') || 0
@@ -501,7 +501,7 @@ function EditMessage({
       return null
     const rest = below(holder)
     const scroller = holder.closest<HTMLElement>('.yl-thread__scroll')
-    const column = holder.parentElement
+    const column = holder.closest<HTMLElement>('.yl-thread__col')
     const opening = el.getAnimations().some((animation) => animation.playState === 'running')
     const drawn = el.getBoundingClientRect()
     const shift = rest[0] ? shiftOf(rest[0]) : 0
@@ -538,7 +538,7 @@ function EditMessage({
       ),
       timing,
     )
-    paper.animate(ends({ backgroundColor: '#f3f4f6', boxShadow: 'none' }, {}), timing)
+    paper.animate(ends({ backgroundColor: 'var(--yl-soft)', boxShadow: 'none' }, {}), timing)
     field.animate(
       ends({ translate: `${Math.max(0, to.width - bubble.width)}px 0` }, { translate: '0 0' }),
       timing,
@@ -755,7 +755,8 @@ export function UserMessage({
   const edit = () => {
     const box = bubble.current?.getBoundingClientRect()
     const msg = bubble.current?.closest('.yl-msg')?.getBoundingClientRect()
-    const next = bubble.current?.closest('.yl-msg')?.nextElementSibling?.getBoundingClientRect()
+    const row = bubble.current?.closest('.yl-msg')
+    const next = row ? rowsAfter(row)[0]?.getBoundingClientRect() : undefined
     setFrom(
       box && msg
         ? {
@@ -978,6 +979,8 @@ function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatH
 }
 
 export function Turn({
+  chat,
+  setup,
   agent,
   account,
   item,
@@ -1008,9 +1011,33 @@ export function Turn({
   /** The chat's agent and the account it runs on, for a turn stopped at a limit. */
   agent?: string | undefined
   account?: string | undefined
+  /** The chat and its setup, for a limit card that arms the turn to carry on (resume.ts). */
+  chat?: string | undefined
+  setup?: ChatSetup | undefined
 }) {
   const { near, on } = useNear()
-  const card = last && !busy && (!!item.cut || !!item.limit)
+  // The server marks no turn as stopped at a limit: the newest turn that failed while its
+  // account is full by the readings counts as one (as the failed-turn menu reads it,
+  // accountRoom.ts), and gets the limit card.
+  const atLimit = useAccountOut(
+    agent,
+    account,
+    last && !busy && item.state === 'failed' && !item.cut,
+  )
+  // A turn that failed while its account is signed out (by the agents' readings) also offers
+  // the way to Settings › Agents, as the limit card does: the agent's own hint (/login) has no
+  // place here. The engine reads that account's sign-in again when a turn of it fails.
+  const signedOut = useAccountSignedOut(
+    agent,
+    account,
+    last && !busy && item.state === 'failed' && !item.cut,
+  )
+  // A turn armed to carry on at the reset keeps its card, also before the limits are read again.
+  const armedHere = useArmedTurn(chat, item.id)
+  const limit = !!item.limit || atLimit || armedHere
+  const card = last && !busy && (!!item.cut || limit)
+  // The cut card says it all (and has Continue): the line under it would say the same again.
+  const cutCard = card && !!item.cut
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
   return (
@@ -1062,49 +1089,64 @@ export function Turn({
         </section>
       )}
       {card && item.cut && <CutCard ms={item.ms} busy={busy} onSay={onSay} />}
-      {card && item.limit && (
-        <LimitCard agent={agent} account={account} busy={busy} onSay={onSay} />
+      {card && limit && !item.cut && (
+        <LimitCard
+          chat={chat ?? ''}
+          turn={item.id}
+          agent={agent}
+          account={account}
+          setup={setup}
+          busy={busy}
+          onSay={onSay}
+        />
       )}
-      <p className="yl-turn" data-state={item.state} hidden={card || undefined} {...on}>
-        {item.cut ? (
-          item.ms >= 1000 ? (
-            `Cut off after ${took(item.ms)} when ${PRODUCT_NAME} closed`
+      {(!cutCard || said || onFork || more) && (
+        <p className="yl-turn" data-state={item.state} hidden={card || undefined} {...on}>
+          {cutCard ? null : item.cut ? (
+            item.ms >= 1000 ? (
+              `Cut off after ${took(item.ms)} when ${PRODUCT_NAME} closed`
+            ) : (
+              `Cut off when ${PRODUCT_NAME} closed`
+            )
+          ) : limit ? (
+            `Stopped at the limit after ${took(item.ms)}`
+          ) : item.state === 'failed' ? (
+            <>
+              <FailedIcon />
+              <span className="yl-turn__error">{item.error ?? 'The turn ended on an error.'}</span>
+              {signedOut && (
+                <button className="yl-set__btn" onClick={() => askSettings('agents')}>
+                  Accounts
+                </button>
+              )}
+              {last && (
+                <button
+                  className="yl-set__btn"
+                  disabled={busy}
+                  onClick={() => onSay('Try that again.')}
+                >
+                  Try again
+                </button>
+              )}
+            </>
+          ) : item.state === 'stopped' ? (
+            `Stopped after ${took(item.ms)}`
           ) : (
-            `Cut off when ${PRODUCT_NAME} closed`
-          )
-        ) : item.limit ? (
-          `Stopped at the limit after ${took(item.ms)}`
-        ) : item.state === 'failed' ? (
-          <>
-            <FailedIcon />
-            <span className="yl-turn__error">{item.error ?? 'The turn ended on an error.'}</span>
-            {last && (
-              <button
-                className="yl-set__btn"
-                disabled={busy}
-                onClick={() => onSay('Try that again.')}
-              >
-                Try again
-              </button>
-            )}
-          </>
-        ) : item.state === 'stopped' ? (
-          `Stopped after ${took(item.ms)}`
-        ) : (
-          `Worked for ${took(item.ms)}${item.tokens ? ` · ${count(item.tokens)} tokens` : ''}`
-        )}
-        {(said || onFork || more) && (
-          <span className="yl-turn__acts">
-            {said && <CopyAct text={() => said} hints={near} />}
-            {onFork && (
-              <Act label="Fork from here" hints={near} onClick={onFork}>
-                <ForkIcon size={14} />
-              </Act>
-            )}
-            {more?.(near)}
-          </span>
-        )}
-      </p>
+            `Worked for ${took(item.ms)}${item.tokens ? ` · ${count(item.tokens)} tokens` : ''}`
+          )}
+          {(said || onFork || more) && (
+            <span className="yl-turn__acts">
+              {said && <CopyAct text={() => said} hints={near} />}
+              {onFork && (
+                <Act label="Fork from here" hints={near} onClick={onFork}>
+                  <ForkIcon size={14} />
+                </Act>
+              )}
+              {more?.(near)}
+            </span>
+          )}
+        </p>
+      )}
     </>
   )
 }

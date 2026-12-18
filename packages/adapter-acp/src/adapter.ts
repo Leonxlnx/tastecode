@@ -27,7 +27,7 @@ import { createHttpMcpBridgeLaunch } from '@harness/proc/mcp-stdio-bridge'
 import { discoverAgentModels, findAgentSpec, type AcpAgentSpec } from './agents.js'
 import { optionFor, type PermissionOption } from './approvals.js'
 import { ACP_CAPABILITIES } from './capabilities.js'
-import { mapAcpCommands, startsWithAcpCommand } from './commands.js'
+import { mapAcpCommands, skillMentionAsCommand, startsWithAcpCommand } from './commands.js'
 import { Streamer } from './events.js'
 import type { AcpMcpServer } from './mcp.js'
 import {
@@ -38,6 +38,7 @@ import {
   sessionModels,
 } from './session-models.js'
 import { acpSessionUsage, acpTurnUsage } from './usage.js'
+import { touchesOnlyWorkspace } from './workspace-paths.js'
 import {
   PROTOCOL_VERSION,
   InitializeResultSchema,
@@ -49,6 +50,7 @@ import {
   type PermissionOptionKind,
   type PromptResult,
   type ContentBlock,
+  type ToolCallFields,
 } from './protocol.js'
 
 /**
@@ -82,6 +84,8 @@ export type AcpStartOptions = {
 export type AcpTurnSettings = {
   model?: string | undefined
   effort?: string | undefined
+  /** The turn only plans: it runs read-only (see `AcpLaunchOptions.plan`). */
+  plan?: boolean | undefined
 }
 
 export type AcpLaunchOptions = {
@@ -108,6 +112,13 @@ export type AcpLaunchOptions = {
   modeForApproval?: (approval: ApprovalMode, available: readonly string[]) => string | undefined
   /** Added to the inherited environment, for engines tuned through it. */
   env?: Record<string, string> | undefined
+  /**
+   * The agent can run a plan turn the instructed way: it has no plan mode of its own, but it
+   * asks before every write, so the adapter can keep the turn read-only (edits refused,
+   * commands left to the user whatever the access level). Only for an agent known to ask for
+   * each one: an agent whose own mode accepts edits silently would write anyway.
+   */
+  plan?: 'instructed'
 }
 
 /**
@@ -258,6 +269,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   readonly #modeForApproval:
     ((approval: ApprovalMode, available: readonly string[]) => string | undefined) | undefined
   readonly #env: Record<string, string> | undefined
+  readonly #plan: 'instructed' | undefined
   readonly #argsFor: ((settings: AcpTurnSettings) => string[]) | undefined
   #settings: AcpTurnSettings
   #relaunching = false
@@ -279,6 +291,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #instructions: string | undefined
   #instructionsPending = false
   #approval: ApprovalMode = 'ask'
+  /** The turn under way, or the last one, only plans: every write is held (#autoDecision). */
+  #planTurn = false
   #images = false
   #loadSession = false
   /**
@@ -304,6 +318,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#assumeHttpMcp = launch?.assumeHttpMcp ?? false
     this.#modeForApproval = launch?.modeForApproval
     this.#env = launch?.env
+    this.#plan = launch?.plan
     this.#argsFor = launch?.argsFor
     this.#settings = { ...launch?.settings }
     if (launch) {
@@ -326,7 +341,12 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   }
 
   get capabilities(): Capabilities {
-    return { ...ACP_CAPABILITIES, images: this.#images, imageFiles: true }
+    return {
+      ...ACP_CAPABILITIES,
+      images: this.#images,
+      imageFiles: true,
+      ...(this.#plan ? { plan: this.#plan } : {}),
+    }
   }
 
   async startThread(workspacePath: string, options: AcpStartOptions = {}): Promise<Thread> {
@@ -431,17 +451,26 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     reservation: AbortController,
   ): Promise<string> {
     await this.#applySettings(settings)
+    const plan = settings.plan === true
+    if (plan && !this.#plan) throw new Error(`${this.#spec.name} has no plan mode here`)
+    if (plan !== this.#planTurn) {
+      // An agent whose mode answers writes itself asks again for the plan turn.
+      await this.#selectSessionMode(plan ? 'ask' : this.#approval)
+      this.#planTurn = plan
+    }
     const rpc = this.#rpc
     if (!rpc || !this.#sessionId) throw new Error('session not started')
 
+    // A skill picked as `$name` runs as the agent's own `/name` command.
+    const message = skillMentionAsCommand(text, this.#commands)
     // An agent runs a slash command only when the prompt starts with it, so a
     // command goes alone and the instructions wait for the next prompt.
     const withInstructions = Boolean(
-      this.#instructionsPending && this.#instructions && !startsWithAcpCommand(text),
+      this.#instructionsPending && this.#instructions && !startsWithAcpCommand(message),
     )
     const prompt = withInstructions
-      ? `<system-instructions>\n${this.#instructions}\n</system-instructions>\n\n${text}`
-      : text
+      ? `<system-instructions>\n${this.#instructions}\n</system-instructions>\n\n${message}`
+      : message
     // Read and validate attachments before opening the turn. A preparation
     // error must reject sendTurn without leaving a started turn orphaned.
     const sessionId = this.#sessionId
@@ -549,7 +578,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   /** Live access-level change; read again for every permission request. */
   setApproval(approval: ApprovalMode | undefined): void | Promise<void> {
     this.#setApproval(approval)
-    if (this.#modeConfigId && this.#rpc && this.#sessionId) {
+    // A plan turn keeps the mode that asks; the new level applies once a turn leaves plan mode.
+    if (this.#modeConfigId && this.#rpc && this.#sessionId && !this.#planTurn) {
       return this.#selectSessionMode(this.#approval)
     }
   }
@@ -940,7 +970,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       })
     }
 
-    const auto = this.#autoDecision(call.kind)
+    const auto = this.#autoDecision(call)
     if (auto) {
       const optionId = options.find((option) => option.kind === auto)?.optionId
       if (optionId) {
@@ -976,17 +1006,27 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
   /**
    * ACP always asks. Our approval modes decide which of those questions the
-   * user actually sees — `full` answers all of them, `auto` answers only the
-   * ones that do not run a command, and `ask` answers none.
+   * user actually sees — `full` answers all of them, `auto` answers the ones
+   * that do not run a command or leave the project, and `ask` answers none.
    */
-  #autoDecision(kind: string | undefined): PermissionOptionKind | undefined {
-    if (this.#approval === 'full') return 'allow_once'
-    // `auto` has no sandbox under ACP, so it may only wave through actions
-    // that cannot mutate anything. Deletes, moves, edits and fetches stay
-    // questions for the user.
-    if (this.#approval === 'auto' && (kind === 'read' || kind === 'search' || kind === 'think')) {
-      return 'allow_once'
+  #autoDecision(call: ToolCallFields): PermissionOptionKind | undefined {
+    // A plan turn runs read-only whatever the access level: looking goes through, a change to
+    // a file is refused, and a command (which may change anything) is the user's to allow.
+    if (this.#planTurn) {
+      const kind = call.kind
+      if (kind === 'read' || kind === 'search' || kind === 'think') return 'allow_once'
+      if (kind === 'edit' || kind === 'delete' || kind === 'move') return 'reject_once'
+      return undefined
     }
+    if (this.#approval === 'full') return 'allow_once'
+    if (this.#approval !== 'auto') return undefined
+    const kind = call.kind
+    if (kind === 'read' || kind === 'search' || kind === 'think') return 'allow_once'
+    // Auto-approve promises edits of project files without a question. ACP has
+    // no sandbox to hold an edit to the project, so the request itself must
+    // name its files and every one of them must lie inside the workspace.
+    // Deletes, moves, fetches and edits that name no file stay questions.
+    if (kind === 'edit' && touchesOnlyWorkspace(call, this.#workspacePath)) return 'allow_once'
     return undefined
   }
 

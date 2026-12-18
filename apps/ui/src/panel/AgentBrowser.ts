@@ -10,10 +10,17 @@
  * As the classic client did it (apps/web `agent-browser-executor.ts`, `WorkspaceBrowser.tsx`,
  * `WorkspacePanel.tsx`): a click or typing runs in a JavaScript world of TasteCode's own on
  * the page, which the page can't tamper with; an agent never types into a password or
- * payment field; a screenshot is drawn at the page's CSS width on white; downloads from the
- * page are dropped while the agent uses it (the desktop shell's `setAgentBrowserGuest`). The
- * page itself stays in the shell's locked-down browser session (no preload, sandboxed, no
- * node, every permission refused: apps/desktop `embedded-browser.ts`).
+ * payment field; a screenshot is drawn at the page's CSS width on white.
+ *
+ * The agent's pages run in a session of their own (apps/desktop `embedded-browser.ts`,
+ * AGENT_BROWSER_PARTITION): never the user's sign-ins, site data, extensions or permissions;
+ * every permission refused, every download dropped. Every read and action of a command goes
+ * through the desktop shell, which refuses it for any tab that isn't in that session
+ * (apps/desktop `agent-browser-access.ts`). A page in the user's session is never the agent's:
+ * a command other than open or navigate is refused while the Browser shows one, and an agent
+ * never learns its address, title or text. An agent's open starts a new empty page in its own
+ * session and the shell loads the address there. Nothing an agent asks ever runs in the user's
+ * session.
  *
  * Only the desktop app drives it: a plain browser's iframe can't be scripted across sites.
  */
@@ -30,11 +37,31 @@ import { PRODUCT_NAME } from '../product'
 // Holds the window's state: a hot update would start it over and lose the agent's command.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
-/* ---------- The desktop shell's two calls ---------- */
+/* ---------- The desktop shell's calls ---------- */
+
+/** What the shell runs on an agent's page, after checking it is in the agent's session. */
+export type AgentAct =
+  | { kind: 'page' }
+  | { kind: 'script'; code: string }
+  | { kind: 'capture' }
+  | { kind: 'load'; url: string }
 
 type AgentShell = {
   setAgentBrowserGuest?: (webContentsId: number, driven: boolean) => Promise<void>
   agentBrowserIsolated?: (webContentsId: number, code: string) => Promise<unknown>
+  agentBrowserAct?: (webContentsId: number, act: AgentAct) => Promise<unknown>
+}
+
+/** Which of the Browser's two sessions a tab's page runs in. */
+export type BrowserSessionKind = 'user' | 'agent'
+
+/**
+ * The <webview> partition attribute for each kind. The shell decides: only the agent's value
+ * gives the agent's session, anything else the user's (apps/desktop `guestPartition`).
+ */
+export const SESSION_PARTITION: Record<BrowserSessionKind, string> = {
+  user: 'persist:yolren-browser',
+  agent: 'agent',
 }
 
 /** The shell's bridge (`window.harness`, apps/desktop `preload.ts`), read through a local
@@ -42,6 +69,13 @@ type AgentShell = {
 function shell(): AgentShell | undefined {
   const bridge: unknown = (globalThis as { harness?: unknown }).harness
   return typeof bridge === 'object' && bridge !== null ? (bridge as AgentShell) : undefined
+}
+
+/** A shell call's error as the agent reads it: without Electron's "Error invoking remote
+    method '…': Error: " wrapping, so a failed load reads as Chromium's words. */
+export function shellError(error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error)
+  return new Error(message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, ''))
 }
 
 /** An agent can drive this window's Browser: the desktop app's <webview> and the shell's
@@ -52,7 +86,8 @@ export function agentCanDrive(): boolean {
     host.available &&
     host.engine &&
     typeof calls?.setAgentBrowserGuest === 'function' &&
-    typeof calls.agentBrowserIsolated === 'function'
+    typeof calls.agentBrowserIsolated === 'function' &&
+    typeof calls.agentBrowserAct === 'function'
   )
 }
 
@@ -61,8 +96,8 @@ export function agentCanDrive(): boolean {
 /** The parts of a page the agent's commands use. */
 export type AgentGuest = {
   loadURL(url: string): Promise<void>
-  getURL(): string
-  getTitle(): string
+  /** Where the page is now and its title. */
+  page(): Promise<{ url: string; title: string }>
   /** Runs in the page's own world: what it returns is the page's word, which may lie. */
   executeJavaScript(code: string): Promise<unknown>
   /** Runs in TasteCode's own world on the same page, where the page can't replace
@@ -107,7 +142,7 @@ const REFUSED_FIELD = {
 } as const
 
 /** What the agent reads when there's no page to act on. */
-export const NO_PAGE = 'No page is open in the browser. Open one first.'
+export const NO_PAGE = 'No page of yours is open in the browser. Open one first.'
 
 /**
  * Runs one command on a page and answers it. Every refusal is an `ok: false` answer with a
@@ -120,19 +155,14 @@ export async function runAgentCommand(
   scale: ScaleScreenshot,
 ): Promise<AgentBrowserAnswer> {
   const refuse = (error: string): AgentBrowserAnswer => ({ id: command.id, ok: false, error })
-  const page = () => ({
-    id: command.id,
-    ok: true as const,
-    url: guest.getURL(),
-    title: guest.getTitle(),
-  })
+  const page = async () => ({ id: command.id, ok: true as const, ...(await guest.page()) })
   try {
     switch (command.action) {
       case 'open':
       case 'navigate': {
         if (!/^https?:\/\//i.test(command.url)) return refuse('That is not an http or https page.')
         await guest.loadURL(command.url)
-        return page()
+        return await page()
       }
       case 'screenshot': {
         // A capture is in device pixels (twice the CSS pixels on a Retina screen) and a click
@@ -144,7 +174,7 @@ export async function runAgentCommand(
           ? Math.min(AGENT_SCREENSHOT_WIDTH, Math.round(cssWidth))
           : AGENT_SCREENSHOT_WIDTH
         const png = await scale(await guest.capturePng(), width, measured)
-        return { ...page(), png }
+        return { ...(await page()), png }
       }
       case 'click': {
         // A DOM click from TasteCode's own world: native input events don't reach a page
@@ -168,7 +198,7 @@ export async function runAgentCommand(
           })()`,
         )
         if (outcome !== 'ok') return refuse(REFUSED_FIELD.missing)
-        return page()
+        return await page()
       }
       case 'type': {
         const outcome = await guest.executeIsolated(
@@ -192,11 +222,11 @@ export async function runAgentCommand(
           return refuse(
             REFUSED_FIELD[outcome as keyof typeof REFUSED_FIELD] ?? REFUSED_FIELD.missing,
           )
-        return page()
+        return await page()
       }
       case 'scroll':
         await guest.executeJavaScript(`window.scrollBy(${command.dx}, ${command.dy})`)
-        return page()
+        return await page()
       case 'read_text': {
         const text = await guest.executeJavaScript(
           command.selector === undefined
@@ -204,11 +234,14 @@ export async function runAgentCommand(
             : `(document.querySelector(${JSON.stringify(command.selector)}) || {}).innerText ?? null`,
         )
         if (typeof text !== 'string') return refuse(REFUSED_FIELD.missing)
-        return { ...page(), text }
+        return { ...(await page()), text }
       }
       case 'console': {
         const since = command.since ?? 0
-        return { ...page(), console: consoleEntries().filter((entry) => entry.at >= since) }
+        return {
+          ...(await page()),
+          console: consoleEntries().filter((entry) => entry.at >= since),
+        }
       }
     }
   } catch (error) {
@@ -347,12 +380,7 @@ export function useAgentBrowserPanel(open: (tool: 'browser') => void) {
 
 /** The part of Electron's <webview> the agent's commands use. */
 export type AgentWebview = HTMLElement & {
-  loadURL(url: string): Promise<void>
-  getURL(): string
-  getTitle(): string
   getWebContentsId(): number
-  executeJavaScript(code: string): Promise<unknown>
-  capturePage(): Promise<{ toDataURL(): string }>
 }
 
 type FailEvent = Event & {
@@ -430,21 +458,28 @@ function loaded(view: HTMLElement) {
   })
 }
 
+/** The page an agent's new view starts on: the agent's address is loaded by the shell. */
+export const AGENT_BLANK = 'about:blank'
+
 /**
  * The Browser's part: while it's the tab up, it runs the agent's commands in its page, and
- * gives the bar what to show and Stop. `first`: the page it first opened (its view mounts
- * with it), null with none; `ready`: its view has said dom-ready; `open`: opens a page as
- * its address field would, for the agent's first page.
+ * gives the bar what to show and Stop. `hasPage`: a view (page) is mounted; `session`: which
+ * session its page runs in; `mount`: changes whenever a new view (page) is mounted; `ready`:
+ * its view has said dom-ready; `open`: opens a page as its address field would, in the
+ * session named (a new view when the session changes). It is never told where a page is: an
+ * agent learns the address of its own pages from the shell, which answers only for them.
  */
 export function useAgentBrowser(pane: {
   active: boolean
   view: RefObject<HTMLElement | null>
   ready: RefObject<boolean>
-  first: string | null
-  open: (url: string) => void
+  hasPage: boolean
+  session: BrowserSessionKind
+  mount: number
+  open: (url: string, session: BrowserSessionKind) => void
 }): { use: AgentUse | null; stop: () => void } {
   const current = useAgentUse()
-  const { active, ready, first } = pane
+  const { active, ready, hasPage, session, mount } = pane
   // Electron's <webview>, typed where the agent's commands use it.
   const view = pane.view as RefObject<AgentWebview | null>
   const command = current?.command ?? null
@@ -456,7 +491,7 @@ export function useAgentBrowser(pane: {
   /** The page's webContents the shell treats as the agent's now, and its console. */
   const driven = useRef<number | undefined>(undefined)
   const logged = useRef<AgentBrowserConsoleEntry[]>([])
-  /** Called once the view a first page mounted is there. */
+  /** Called once a view in the agent's session is mounted. */
   const mounted = useRef<((view: AgentWebview) => void) | null>(null)
 
   const release = () => {
@@ -468,24 +503,25 @@ export function useAgentBrowser(pane: {
         ?.setAgentBrowserGuest?.(id, false)
         .catch(() => undefined)
   }
+  // The shell refuses this for a page that isn't in the agent's session.
   const drive = async (target: AgentWebview) => {
     const id = target.getWebContentsId()
     if (driven.current === id) return id
     release()
-    driven.current = id
     await shell()?.setAgentBrowserGuest?.(id, true)
+    driven.current = id
     return id
   }
 
-  // The view a first page mounts, handed to the command waiting for it.
+  // A view mounted in the agent's session, handed to the command waiting for it.
   useEffect(() => {
-    if (first && view.current) mounted.current?.(view.current)
-  }, [first, view])
+    if (hasPage && session === 'agent' && view.current) mounted.current?.(view.current)
+  }, [hasPage, session, mount, view])
 
-  // The page's console, kept while the agent uses this page.
+  // The page's console, kept while the agent uses this page; never a page in the user's session.
   useEffect(() => {
     const target = view.current
-    if (!first || !target) return
+    if (!hasPage || session !== 'agent' || !target) return
     const onConsole = (e: Event) => {
       if (driven.current === undefined) return
       const { level, message } = e as ConsoleEvent
@@ -498,9 +534,9 @@ export function useAgentBrowser(pane: {
       target.removeEventListener('console-message', onConsole)
       release()
     }
-  }, [first, view])
+  }, [hasPage, session, mount, view])
 
-  // The agent done with it (the bar gone): its page is the user's alone again.
+  // The agent done with it (the bar gone): the shell no longer counts it as driven.
   useEffect(() => {
     if (!current) release()
   }, [current])
@@ -510,47 +546,49 @@ export function useAgentBrowser(pane: {
   useEffect(() => {
     if (!active || !command || !takeCommand(command.id)) return
     const run = async (): Promise<AgentBrowserAnswer> => {
+      const refuse = (error: string): AgentBrowserAnswer => ({ id: command.id, ok: false, error })
       const calls = shell()
-      const isolated = calls?.agentBrowserIsolated
-      if (!isolated)
-        return { id: command.id, ok: false, error: 'This window has no browser an agent can use.' }
-      let target = latest.current.first ? view.current : null
+      const isolatedCall = calls?.agentBrowserIsolated
+      const actCall = calls?.agentBrowserAct
+      if (!isolatedCall || !actCall) return refuse('This window has no browser an agent can use.')
+      const isolated = (id: number, code: string) =>
+        isolatedCall(id, code).catch((error: unknown) => {
+          throw shellError(error)
+        })
+      const act = (id: number, request: AgentAct) =>
+        actCall(id, request).catch((error: unknown) => {
+          throw shellError(error)
+        })
+      const now = latest.current
+      let target = now.hasPage && now.session === 'agent' ? view.current : null
       if (!target) {
-        if (command.action !== 'open' && command.action !== 'navigate')
-          return { id: command.id, ok: false, error: NO_PAGE }
-        // No page yet: the agent's opens as if typed in the address field.
+        // No page of the agent's (none, or the user's own in the user's session, which an agent
+        // never reads, reloads or learns the address of): only open and navigate get a page,
+        // a new empty one in the agent's session. Its address is loaded by the shell below,
+        // which refuses a page that isn't in the agent's session.
+        if (command.action !== 'open' && command.action !== 'navigate') return refuse(NO_PAGE)
+        if (!/^https?:\/\//i.test(command.url)) return refuse('That is not an http or https page.')
         const arrived = new Promise<AgentWebview>((resolve) => {
           mounted.current = resolve
         })
-        latest.current.open(command.url)
+        now.open(AGENT_BLANK, 'agent')
         target = await arrived
         mounted.current = null
         const load = loaded(target)
         await attached(target)
-        await drive(target)
-        try {
-          await load
-        } catch (error) {
-          return {
-            id: command.id,
-            ok: false,
-            error: error instanceof Error ? error.message : String(error),
-          }
-        }
-        return { id: command.id, ok: true, url: target.getURL(), title: target.getTitle() }
+        await load
+      } else {
+        await once(target, 'dom-ready', ready.current === true)
       }
-      await once(target, 'dom-ready', ready.current === true)
-      const page = target
-      const id = await drive(page)
+      const id = await drive(target)
       return runAgentCommand(
         command,
         {
-          loadURL: (url) => page.loadURL(url),
-          getURL: () => page.getURL(),
-          getTitle: () => page.getTitle(),
-          executeJavaScript: (code) => page.executeJavaScript(code),
+          loadURL: async (url) => void (await act(id, { kind: 'load', url })),
+          page: async () => (await act(id, { kind: 'page' })) as { url: string; title: string },
+          executeJavaScript: (code) => act(id, { kind: 'script', code }),
           executeIsolated: (code) => isolated(id, code),
-          capturePng: async () => (await page.capturePage()).toDataURL(),
+          capturePng: async () => (await act(id, { kind: 'capture' })) as string,
         },
         () => logged.current,
         scalePng,

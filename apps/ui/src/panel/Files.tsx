@@ -48,10 +48,12 @@ import { ChevronIcon, FolderIcon, FolderOpenIcon, NewProjectIcon } from '../page
 import type { PaneProps } from '../RightPanel'
 import { Skeleton } from './Changes'
 import type { EditorAgent, EditorHandle } from './CodeEditor'
+import { takeAsk, usePanelAsk } from '../features/links/open'
 import { bytes, Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 import { noteOpened, preloadFiles, QuickOpen } from './QuickOpen'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
 import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
+import { copyText } from '../clipboard'
 
 const CodeEditor = lazy(() => import('./CodeEditor'))
 
@@ -119,7 +121,7 @@ function fieldCopy(field: HTMLElement) {
 }
 
 const MAC = /Mac|iP/.test(navigator.platform)
-const MOD = MAC ? '⌘' : 'Ctrl+'
+const MOD = MAC ? '⌘' : 'Ctrl '
 
 type Listing = { entries: FileEntry[]; error?: string }
 type Editing =
@@ -141,6 +143,8 @@ export function FilesPane({ active }: PaneProps) {
     key: number
     view: FileView | null
     focus?: boolean
+    /** The line it was opened at (a link in a chat). */
+    place?: { line: number; col?: number }
   } | null>(null)
   const [viewing, setViewing] = useState(false)
   const pushes = useRef(0)
@@ -306,11 +310,11 @@ export function FilesPane({ active }: PaneProps) {
     await openDir(dir)
   }
 
-  const show = async (path: string, focus = false) => {
+  const show = async (path: string, focus = false, place?: { line: number; col?: number }) => {
     if (root && inside(path, root)) noteOpened(root, relativeTo(path, root))
     pushes.current++
     const key = pushes.current
-    setFile({ path, key, view: null, focus })
+    setFile({ path, key, view: null, focus, ...(place ? { place } : {}) })
     setViewing(true)
     const view = await readFile(path)
     setFile((now) => (now?.key === key ? { ...now, view } : now))
@@ -347,14 +351,17 @@ export function FilesPane({ active }: PaneProps) {
     return () => window.removeEventListener('keydown', onKey)
   }, [active, root])
 
-  const goTo = (relative: string) => {
+  const goTo = (relative: string, place?: { line: number; col?: number }) => {
     if (!root) return
     const path = join(root, relative)
     closeQuick(false)
-    if (viewing && file?.path === path) return viewer.current?.focus()
+    if (viewing && file?.path === path) {
+      if (place) setFile((now) => now && { ...now, place })
+      return viewer.current?.focus()
+    }
     const go = async () => {
       setSelected(path)
-      void show(path, true)
+      void show(path, true, place)
       let dir = root
       for (const part of relative.split('/').slice(0, -1)) {
         dir = join(dir, part)
@@ -364,6 +371,15 @@ export function FilesPane({ active }: PaneProps) {
     if (viewing && viewer.current) viewer.current.leave(() => void go())
     else void go()
   }
+
+  // A file named in a chat (features/links), taken by the Files that's up: one in this
+  // chat's folder, at its line.
+  const asked = usePanelAsk('files')
+  useEffect(() => {
+    if (!active || !asked || !takeAsk(asked.id) || asked.root !== root) return
+    const { line, col } = asked
+    goTo(asked.path, line ? { line, ...(col ? { col } : {}) } : undefined)
+  }, [active, asked, root])
 
   const shows = (path: string) => {
     for (let dir = parentOf(path); root && dir !== root && inside(dir, root); dir = parentOf(dir))
@@ -515,8 +531,8 @@ export function FilesPane({ active }: PaneProps) {
     else if (id === 'new-folder') void startNew(true, path)
     else if (id === 'rename') startRename(path)
     else if (id === 'duplicate') void duplicate(path, dir)
-    else if (id === 'copy-path') void navigator.clipboard.writeText(path)
-    else if (id === 'copy-relative') void navigator.clipboard.writeText(path.slice(root.length + 1))
+    else if (id === 'copy-path') void copyText(path).catch(() => {})
+    else if (id === 'copy-relative') void copyText(path.slice(root.length + 1)).catch(() => {})
     else if (id === 'reveal') revealEntry(path)
   }
 
@@ -843,6 +859,7 @@ export function FilesPane({ active }: PaneProps) {
               root={root ?? ''}
               path={file.path}
               view={file.view}
+              place={file.place}
               autoFocus={!!file.focus}
               active={active && viewing}
               onBack={back}
@@ -999,6 +1016,7 @@ function Viewer({
   root,
   path,
   view,
+  place,
   autoFocus,
   active,
   onBack,
@@ -1007,6 +1025,7 @@ function Viewer({
   root: string
   path: string
   view: FileView | null
+  place?: { line: number; col?: number } | undefined
   autoFocus: boolean
   active: boolean
   onBack: () => void
@@ -1208,6 +1227,7 @@ function Viewer({
                 path={path}
                 text={view.text ?? ''}
                 readOnly={!editable}
+                place={place}
                 autoFocus={autoFocus}
                 onDirty={setDirty}
                 onSave={() => void save()}

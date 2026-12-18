@@ -15,8 +15,10 @@
  * - test, docs, comment: reported, and failures only with --strict after a rename.
  * - listed: any other line covered by an entry of product-name-allowlist.json. An `identity`
  *   entry is a value installed copies, stored chats or the release feed rely on: it stays after
- *   a rename. A `pending` entry is visible text not yet read from product.json: allowed while
- *   the name is still the earlier one, a failure once product.json names something else.
+ *   a rename. A `kept` entry is text people may read that keeps the earlier name on purpose
+ *   for now, until someone decides its wording; its reason names that decision. A `pending`
+ *   entry is visible text not yet read from product.json: allowed while the name is still the
+ *   earlier one, a failure once product.json names something else.
  * - code: anything else. Always a failure: a name written into code instead of read from
  *   PRODUCT_NAME / PRODUCT_OS_NAME, or a new identity that needs an entry and a reason.
  *
@@ -150,8 +152,8 @@ export function readAllowlist(root = repositoryRoot) {
     readFileSync(path.join(root, 'tools/scripts/product-name-allowlist.json'), 'utf8'),
   )
   return list.entries.map((entry, index) => {
-    if (!['identity', 'pending'].includes(entry.kind))
-      throw new Error(`allowlist entry ${index + 1}: kind must be identity or pending`)
+    if (!['identity', 'kept', 'pending'].includes(entry.kind))
+      throw new Error(`allowlist entry ${index + 1}: kind must be identity, kept or pending`)
     if (typeof entry.reason !== 'string' || entry.reason.trim().length < 10)
       throw new Error(`allowlist entry ${index + 1}: say why in "reason"`)
     return {
@@ -227,10 +229,11 @@ function main(args) {
   const strict = args.includes('--strict')
   const { classified, problems, renamed } = checkProductName(repositoryRoot, { strict })
   const count = (kind) => classified.filter((match) => match.kind === kind).length
-  const pending = classified.filter((m) => m.kind === 'listed' && m.entry.kind === 'pending')
+  const listed = (kind) =>
+    classified.filter((m) => m.kind === 'listed' && m.entry.kind === kind).length
   console.log(
     `Earlier name "${LEGACY_NAME}" / "${LEGACY_OS_NAME}": ${classified.length} lines. ` +
-      `identity ${count('listed') - pending.length}, pending ${pending.length}, ` +
+      `identity ${listed('identity')}, kept ${listed('kept')}, pending ${listed('pending')}, ` +
       `mirror ${count('mirror')}, code ${count('code')}, comment ${count('comment')}, ` +
       `test ${count('test')}, docs ${count('docs')}.` +
       (renamed ? '' : ' product.json still holds that name, so pending text is allowed.'),

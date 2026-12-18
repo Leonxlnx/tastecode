@@ -27,18 +27,23 @@ describe('LUNERI_MENU_KEYS', () => {
 
   it('lists what stays without a command in the interface', () => {
     expect(unroutedLuneriActions(NATIVE_MENU_ACTIONS)).toEqual([
-      'archiveSession',
       'rollback',
-      'toggleFastMode',
-      'toggleDesignMode',
       'toggleIsolatedSession',
     ])
+  })
+
+  it('sends Archive, Fast and Creatify as page commands', () => {
+    expect(luneriRouteFor('archiveSession')).toEqual({ command: 'archiveSession' })
+    expect(luneriRouteFor('toggleFastMode')).toEqual({ command: 'toggleFastMode' })
+    expect(luneriRouteFor('toggleDesignMode')).toEqual({ command: 'toggleDesignMode' })
+    expect(luneriRouteFor('toggleIsolatedSession')).toBeUndefined()
   })
 
   it('sends the commands the interface has with no key as page commands', () => {
     expect(luneriRouteFor('focusComposer')).toEqual({ command: 'focusComposer' })
     expect(luneriRouteFor('openPullRequests')).toEqual({ command: 'openPullRequests' })
-    expect(luneriRouteFor('switchProject')).toEqual({ key: luneriKeyFor('commandPalette') })
+    // QA round 10 (qa10c bug 6): it opened Search, chats first; it opens the project picker.
+    expect(luneriRouteFor('switchProject')).toEqual({ command: 'switchProject' })
     expect(luneriRouteFor('newChat')).toEqual({ key: luneriKeyFor('newChat') })
     expect(luneriRouteFor('rollback')).toBeUndefined()
     for (const command of LUNERI_PAGE_COMMANDS) {

@@ -1,9 +1,8 @@
 /**
- * Settings › Skills, under the host's own "Skills and commands" group (Claude Code's, read
- * from its folders): every agent's skills for the project as TasteCode's server finds them,
- * and the skills that come with TasteCode, which every agent's chats can use. Built from the
- * page's own parts (a sheet, rows that open downwards to what they are, a form that unfolds
- * in the tray), so the groups read as one page.
+ * Settings › Skills: every agent's skills for the project as TasteCode's server finds them,
+ * and the skills that come with TasteCode, which every agent's chats can use; the page's only
+ * lists. Built from the page's own parts (a sheet, rows that open downwards to what they are,
+ * a form that unfolds in the tray).
  *
  * One agent at a time, picked from the chip in the heading (Connections shows the same one).
  * A skill turns on or off with the switch beside its row where the agent lets TasteCode
@@ -30,7 +29,9 @@ import { FolderPlusIcon, RefreshIcon, RunningIcon, ToolIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading } from '../Settings'
 import { Tip } from '../Tip'
+import { Looking } from './Looking'
 import '../styles/features/mcp.css'
+import { possessive } from '../possessive'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -144,7 +145,7 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
     if (!done.name) return
     setTyping(false)
     setFolder('')
-    onDone(`Installed ${done.name}. ${agentName}’s chats in this project can use it.`)
+    onDone(`Installed ${done.name}. ${possessive(agentName)} chats in this project can use it.`)
   }
   return (
     <>
@@ -243,16 +244,13 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
       </Heading>
       <p className="yl-set__hint">
         {agentName
-          ? `The skills ${agentName} finds${project ? ` in ${project}` : ''}. One that’s off stays in its folder, but ${agentName}’s chats don’t use it.`
+          ? `The skills ${agentName} finds${project ? ` in ${project}` : ''}. One that’s off stays in its folder, but ${possessive(agentName)} chats don’t use it.`
           : `Each agent’s skills, as ${PRODUCT_NAME} finds them.`}
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           {!state.agentsKnown ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Looking for your agents…
-            </p>
+            <Looking className="yl-set__loading" running />
           ) : !state.agent ? (
             <p className="yl-set__loading">No agent is installed yet.</p>
           ) : !cwd ? (
@@ -268,7 +266,7 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
             )
           ) : !current.listed ? (
             <p className="yl-set__loading">
-              {agentName}’s own skills load in its chats, but can’t be shown here.
+              {possessive(agentName)} own skills load in its chats, but can’t be shown here.
             </p>
           ) : current.skills.length === 0 ? (
             <p className="yl-set__loading">{current.error || 'No skills in this project yet.'}</p>

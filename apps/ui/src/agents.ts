@@ -20,6 +20,9 @@ export type Agents = {
       Once in, it stays in. */
   complete: boolean
   agents: Agent[]
+  /** The providers this build offers (`agents.state`'s `offered`); absent: the host can't
+      say, so every provider counts as offered. */
+  offered?: readonly string[]
 }
 
 let state: Agents = {
@@ -55,9 +58,14 @@ function tellLimits(was: Agent[], now: Agent[]) {
     }
 }
 
-function set(agents: Agent[], complete = true) {
+function set(agents: Agent[], complete = true, offered?: readonly string[]) {
   if (state.known) tellLimits(state.agents, agents)
-  state = { known: true, complete: state.complete || complete, agents }
+  state = {
+    known: true,
+    complete: state.complete || complete,
+    agents,
+    ...(offered ? { offered } : {}),
+  }
   for (const listener of listeners) listener()
 }
 
@@ -82,7 +90,7 @@ if (!host.demo) {
       .catch(() => {
         // Not drawn: those agents go without a mark.
       })
-      .then(() => set(message.agents, message.complete !== false))
+      .then(() => set(message.agents, message.complete !== false, message.offered))
   })
   host.send({ type: 'agents.watch' })
   window.addEventListener('focus', () => host.send({ type: 'agents.refresh' }))
@@ -96,6 +104,41 @@ if (!host.demo) {
 }
 
 export const useAgents = () => useSyncExternalStore(subscribe, () => state)
+
+/**
+ * Whether the agent's account (none: the one in use) is full by its readings (`held` or
+ * `spent`), asked only where `ask` holds. A yes/no, so a turn that asks re-renders only when
+ * the answer changes, not on every roster the engine sends.
+ */
+export function useAccountOut(
+  agent: AgentId | undefined,
+  account: string | undefined,
+  ask: boolean,
+) {
+  return useSyncExternalStore(subscribe, () => {
+    if (!ask || !agent) return false
+    const found = state.agents.find((one) => one.id === agent)
+    const own = found?.accounts.find((one) => one.id === (account ?? found.active))
+    return own?.signedIn === true && (own.standing === 'held' || own.standing === 'spent')
+  })
+}
+
+/**
+ * Whether the agent's account (none: the one in use) says it is signed out, asked only where
+ * `ask` holds. A yes/no, as `useAccountOut`.
+ */
+export function useAccountSignedOut(
+  agent: AgentId | undefined,
+  account: string | undefined,
+  ask: boolean,
+) {
+  return useSyncExternalStore(subscribe, () => {
+    if (!ask || !agent) return false
+    const found = state.agents.find((one) => one.id === agent)
+    const own = found?.accounts.find((one) => one.id === (account ?? found.active))
+    return own?.signedIn === false
+  })
+}
 
 /** The agents as last heard, outside React (models.ts reads its models from them). */
 export const agentsNow = () => state
@@ -119,8 +162,20 @@ export const signIn = (agent: AgentId, account: string) =>
   send({ type: 'agents.signIn', agent, account })
 export const cancelSignIn = (agent: AgentId, account: string) =>
   send({ type: 'agents.cancelSignIn', agent, account })
+export const typeSignIn = (agent: AgentId, account: string, data: string) =>
+  send({ type: 'agents.signInInput', agent, account, data })
+export const sizeSignIn = (agent: AgentId, account: string, cols: number, rows: number) =>
+  send({ type: 'agents.signInResize', agent, account, cols, rows })
 export const signOut = (agent: AgentId, account: string) =>
   send({ type: 'agents.signOut', agent, account })
+/** Spends one of the account's limit resets: only from ResetButton's confirmed click. */
+export const spendReset = (agent: AgentId, account: string) =>
+  send({ type: 'agents.reset', agent, account })
+
+export const isOut = (account: AgentAccount) =>
+  account.standing === 'held' || account.standing === 'spent'
+
+export const resetsLeft = (count: number) => (count === 1 ? '1 reset' : `${count} resets`)
 
 /** Each agent's logo: only its shape is used, painted in the text's colour. Keyed by the
     agent's `logo`; one without a picture here gets TasteCode's mark for it (or its generic
@@ -157,10 +212,29 @@ export const settled = ({ known, agents }: Agents) =>
 export const accountOf = (agent: Agent, id = agent.active) =>
   agent.accounts.find((account) => account.id === id)
 
-export function nameOf(agent: Agent, account: AgentAccount) {
-  if (account.email) return account.email
+/** What an account is called without a name or an address: its plan, its agent, or new. */
+function plainName(agent: Agent, account: AgentAccount) {
   if (account.signedIn) return account.plan ?? agent.name
   return account.builtIn ? agent.name : 'New account'
+}
+
+/**
+ * An account's name: the one the user gave it, else its address, its plan or its agent. Two
+ * accounts of one agent that would read alike that way ("Max" twice) are told apart by a
+ * number after it, in the order of the agent's accounts: "Max", "Max 2", "Max 3". A name or
+ * an address the account has always wins, so the number stays put while the accounts do.
+ */
+export function nameOf(agent: Agent, account: AgentAccount) {
+  if (account.label) return account.label
+  if (account.email) return account.email
+  const plain = plainName(agent, account)
+  const at = agent.accounts.findIndex((one) => one.id === account.id)
+  const place =
+    1 +
+    agent.accounts
+      .slice(0, Math.max(at, 0))
+      .filter((one) => !one.label && !one.email && plainName(agent, one) === plain).length
+  return place > 1 ? `${plain} ${place}` : plain
 }
 
 export function tightest(account: AgentAccount): AgentLimit | undefined {

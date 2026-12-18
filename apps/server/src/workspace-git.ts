@@ -1,5 +1,6 @@
 import { captureCli, spawnCli } from '@harness/proc/cli'
 import { ownershipRefusal } from './git-ownership.js'
+import { gitEnvironment } from './git-environment.js'
 
 const HEADS = 'refs/heads/'
 const READ_TIMEOUT_MS = 10_000
@@ -22,7 +23,7 @@ export type GitCommand = (
 export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
   try {
     // A credential prompt has no terminal to answer it; fail instead of waiting.
-    const child = spawnCli('git', args, { cwd, env: { GIT_TERMINAL_PROMPT: '0' } })
+    const child = spawnCli('git', args, { cwd, env: gitEnvironment({ GIT_TERMINAL_PROMPT: '0' }) })
     const captured = captureCli(child, options.timeoutMs ?? READ_TIMEOUT_MS, OUTPUT_LIMIT)
     child.stdin.on('error', () => undefined)
     child.stdin.end(options.stdin)
@@ -158,6 +159,44 @@ export async function pushCheckout(
     throw gitError(pushed, 'Git could not push the branch.')
   }
   return { branch, remote }
+}
+
+/**
+ * Start a new branch at HEAD and switch to it, keeping every uncommitted
+ * change where it is (`git switch -c`), so the next commit lands there and
+ * not on the branch the checkout was on. The name must be one git accepts
+ * for a branch and must not exist yet: an existing branch is never reset.
+ */
+export async function createCheckoutBranch(
+  cwd: string,
+  branch: string,
+  git: GitCommand = runGitCommand,
+): Promise<{ branch: string }> {
+  const head = await git(cwd, ['rev-parse', '--show-toplevel'])
+  if (head.code !== 0) throw notACheckout(cwd, head)
+
+  const name = branch.trim()
+  // check-ref-format takes "@" (git reads it as HEAD elsewhere), so it is refused here.
+  const valid =
+    name.startsWith('-') || name === '@' || name === 'HEAD'
+      ? undefined
+      : await git(cwd, ['check-ref-format', '--branch', name])
+  if (!valid || valid.code !== 0 || valid.stdout.trim() !== name) {
+    throw new Error(`“${name}” can’t be a branch name.`)
+  }
+
+  const existing = await git(cwd, [
+    'show-ref',
+    '--verify',
+    '--quiet',
+    '--end-of-options',
+    `${HEADS}${name}`,
+  ])
+  if (existing.code === 0) throw new Error(`A branch named ${name} already exists.`)
+
+  const switched = await git(cwd, ['switch', '--quiet', '--create', name])
+  if (switched.code !== 0) throw gitError(switched, `Git could not start the branch ${name}.`)
+  return { branch: name }
 }
 
 /** Git refuses another user's repository with the same exit as a folder that is none. */

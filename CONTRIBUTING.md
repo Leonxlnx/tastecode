@@ -1,6 +1,6 @@
-# Contributing to TasteCode
+# Contributing to Syntax
 
-Thanks for helping improve TasteCode. Please discuss substantial changes in an issue before
+Thanks for helping improve Syntax. Please discuss substantial changes in an issue before
 starting implementation so provider behavior, UI ownership, and cross-platform impact are
 clear.
 
@@ -24,12 +24,12 @@ pnpm dev
 To work on the interface without the desktop app, the local server or a provider sign-in, set
 `VITE_ENGINE_TRANSPORT=demo`, run `pnpm --filter @harness/ui dev` and open
 http://127.0.0.1:5184. The interface's engine then talks to an in-memory demo server
-(`apps/ui/src/engine/lib/demo`) instead of TasteCode's server, with hot reload.
+(`apps/ui/src/engine/lib/demo`) instead of Syntax's server, with hot reload.
 
 The interface in `apps/ui` (and `packages/host-contracts`, `apps/desktop/src/host`) is the
 designer's, and he keeps working on it. Prefer new files over rewriting his, keep any edit to
 his files small, and list it in [docs/luneri-ui-import.md](./docs/luneri-ui-import.md) so his
-later pushes can be imported again. His design rules are in `apps/ui/DESIGN.md`. TasteCode's own
+later pushes can be imported again. His design rules are in `apps/ui/DESIGN.md`. Syntax's own
 code for the interface lives in `apps/ui/src/engine`.
 
 Before requesting review, run:

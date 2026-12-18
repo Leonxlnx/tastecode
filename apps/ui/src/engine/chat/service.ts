@@ -23,7 +23,13 @@ import type {
   ChatWhere,
 } from '@yolren/contracts'
 import { CREATIFY_PATH } from '@yolren/contracts'
-import { isIndeterminate, type ApprovalMode, type ResultOf, type ThreadSettings } from '../core/dev'
+import {
+  isIndeterminate,
+  type ApprovalMode,
+  type ProviderId,
+  type ResultOf,
+  type ThreadSettings,
+} from '../core/dev'
 import { isLegacySource, parseSourceId, sourceId } from '../core/sources'
 import type {
   ChatClientMessage,
@@ -43,8 +49,10 @@ import type { ShownPart } from './items'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
+import { createReview } from './review'
 import type { PlacesService } from './places'
-import { atRest, summaryOf, track, type Live } from './summary'
+import { atRest, sending, stopping, summaryOf, track, type Live } from './summary'
+import { createWaiting } from './waiting'
 import {
   ACCOUNT_LATER,
   FILE_NOT_ATTACHED,
@@ -90,6 +98,10 @@ const ARCHIVED_BY_YOU: Pick<PlacesService, 'archived' | 'subscribe'> = {
 
 /** A waiting message that left the server's list becomes an item about now, or was taken back. */
 const LEFT_QUEUE_MS = 1500
+
+/** A message the server took without queueing it has its turn by now: the chat counts as
+    working until that turn's start comes, and no longer than this if it never does. */
+export const STARTED_MS = 10_000
 /** The most of a pasted file sent as text (the host's limit). */
 const PASTED_MAX = 200_000
 
@@ -116,6 +128,10 @@ const why = (error: unknown) =>
 
 const DEFAULT_SETUP: ChatSetup = { agent: '', model: '', effort: '', mode: 'ask' }
 
+/** A list of a chat's waiting messages as the server gave it, numbered in the order the
+    window heard such lists (`heard`): the higher one is the newer. */
+type Heard = ResultOf<'thread.queue'> & { heard: number }
+
 /** A chat the window has opened (or is starting). */
 type Open = {
   /** The id the window knows it by. */
@@ -127,7 +143,12 @@ type Open = {
   cwd: string
   /** Its log is being read: live events wait in `buffer`. */
   loading: boolean
+  /** That read, while it's under way: a read that has to come after it waits for it. */
+  reading?: Promise<void>
   buffer: Entry[]
+  /** The server's newest list of its waiting messages heard while its log was read, and when
+      (`heardQueue`): the read's own answer may be older. */
+  queueWhileRead?: Heard
   /** The window has it (`chat.history` went out): events may follow. */
   sent: boolean
   /** The window asked for it (`chat.open`). */
@@ -147,8 +168,12 @@ type Open = {
   account: string | undefined
   /** What it's sent goes in order, one at a time. */
   chain: Promise<void>
-  /** Stop was pressed before the server had the chat. */
+  /** Stop was pressed before the server had the chat, or while a message to it was on its
+      way with no turn running: it's sent once the server has the message. */
   stop: boolean
+  /** How many messages to it are on their way: sent from the window, not yet answered by the
+      server. */
+  onTheWay: number
   /** Setup changed before the server had the chat. */
   later: Partial<ChatSetup> | undefined
   /** Messages whose sending may or may not have reached the server. */
@@ -165,12 +190,18 @@ export function createChatService(deps: {
   kept: Kept
   /** Which chats are put away (places.ts). */
   places?: Pick<PlacesService, 'archived' | 'subscribe'>
+  /** A turn of an open chat failed: its source and account, for the agents to read the sign-in
+      again (a signed-out agent's turn fails, and the chat then offers the way to sign in). */
+  onTurnFailed?: (source: SourceId, account: string | undefined) => void
 }): {
   handle(message: ChatClientMessage): void
   /** The server's id for a chat the window names, once the server has it. */
   threadOf(ui: string): string | undefined
   /** Told when a chat the window started gets the server's id. */
   onThread(listener: (ui: string, thread: string) => void): () => void
+  /** What the server starts a chat with for a window's setup, as `thread.start` gets it
+      here; undefined when no agent is set up to run it. */
+  serverSetup(setup: ChatSetup): ServerChatSetup | undefined
 } {
   const { connection, projects, roster, emit } = deps
   const places = deps.places ?? ARCHIVED_BY_YOU
@@ -201,21 +232,90 @@ export function createChatService(deps: {
   let watching = false
   let listOwed = false
 
+  /** What waits for you in each chat (waiting.ts), for the overview of all of them. */
+  const waiting = createWaiting({
+    kept: deps.kept,
+    cwdOf: (threadId) => {
+      const entry = projects.session(threadId)
+      return entry && !entry.project.chat ? entry.project.path : ''
+    },
+  })
+  /** Chats whose newest page is being read for what waits in them. `ended`: asks and
+      questions that ended meanwhile; `stale`: a turn began or ended meanwhile (read again). */
+  const reading = new Map<string, { ended: Set<string>; stale: boolean }>()
+  /** Chats read for the ask or question the server lists them waiting on, while it does. */
+  const readForStatus = new Set<string>()
+
+  function readWaiting(threadId: string) {
+    if (reading.has(threadId)) return
+    const run = { ended: new Set<string>(), stale: false }
+    reading.set(threadId, run)
+    request('thread.history', { threadId, peek: true, page: { turnLimit: 1 } })
+      .then((history) => {
+        reading.delete(threadId)
+        if (run.stale) return readWaiting(threadId)
+        if (
+          waiting.read(
+            threadId,
+            history.events.map((entry) => entry.event),
+            run.ended,
+          )
+        )
+          tellList()
+      })
+      .catch(() => {
+        // Not read (the line went, or the chat did): the next list or reconnect asks again.
+        reading.delete(threadId)
+        readForStatus.delete(threadId)
+      })
+  }
+
+  /** Reads what waits in the chats the list says wait on you and nothing here explains, and
+      in those last seen with a plan waiting; forgets what waited in chats that are gone. */
+  function readWaitingAll() {
+    if (!projects.known) return
+    const listed = new Set<string>()
+    for (const project of projects.projects())
+      for (const session of project.sessions) {
+        listed.add(session.id)
+        const asks = session.status === 'approval' || session.status === 'input'
+        if (!asks) {
+          readForStatus.delete(session.id)
+          continue
+        }
+        if (readForStatus.has(session.id)) continue
+        if (waiting.of(session.id)?.some((one) => one.kind !== 'plan')) continue
+        readForStatus.add(session.id)
+        readWaiting(session.id)
+      }
+    for (const id of waiting.keptPlans())
+      if (listed.has(id)) readWaiting(id)
+      else waiting.forget(id)
+    let gone = false
+    for (const id of waiting.ids()) if (!listed.has(id) && waiting.forget(id)) gone = true
+    if (gone) tellList()
+  }
+
   /* ---------- The list ---------- */
 
   function summaries(): ChatSummary[] {
     const list: ChatSummary[] = []
     for (const project of projects.projects())
-      for (const session of project.sessions)
+      for (const session of project.sessions) {
+        const kind = local.kind(session.id)
+        // A side chat's or the editor's asks are answered where they were asked.
+        const waits = kind ? undefined : waiting.of(session.id)
         list.push(
           summaryOf(project, session, {
             id: local.uiId(session.id),
             live: lives.get(session.id),
             unread: local.unread(session.id),
-            kind: local.kind(session.id),
+            kind,
             archived: places.archived(session),
+            ...(waits ? { waiting: waits } : {}),
           }),
         )
+      }
     for (const [ui, row] of fresh) {
       if (row.thread && projects.session(row.thread)) fresh.delete(ui)
       else list.push(row.summary)
@@ -233,18 +333,33 @@ export function createChatService(deps: {
     })
   }
 
+  /** A message of yours on its way to a chat's thread, or no longer: the list says so. */
+  function working(threadId: string, on: boolean) {
+    if (sending(lives, threadId, on)) tellList()
+  }
+
   // Settled chats by themselves count as put away, or not (the sidebar's mode changed).
   places.subscribe(tellList)
 
   projects.subscribe(() => {
-    // The server's list is newer than what was noted from events for chats at rest.
-    for (const [id, live] of lives) if (atRest(live)) lives.delete(id)
+    // The server's list is newer than what was noted from events for chats at rest, unless
+    // it came before their last event: a list announced while a turn ran still says it runs,
+    // and nothing is announced when it ends.
+    // Per chat: a change about another chat says nothing new about this one.
+    const shown = projects.shownHeard()
+    for (const [id, live] of lives)
+      if (
+        atRest(live) &&
+        (live.heard === undefined || live.heard < (projects.arrived(id) ?? shown))
+      )
+        lives.delete(id)
     for (const [threadId, chat] of accountOwed) {
       const entry = projects.session(threadId)
       if (!entry) continue
       accountOwed.delete(threadId)
       chat.mirror.patchInfo({ account: entry.session.accountId ?? 'default' })
     }
+    readWaitingAll()
     tellList()
     if (projects.known && wanted.size > 0) {
       const asked = [...wanted]
@@ -259,6 +374,14 @@ export function createChatService(deps: {
 
   function canOf(source: Source | undefined, elsewhere: boolean): ChatCan {
     const can = source?.capabilities
+    // Whether it takes images: left out while that isn't known (the agents' list comes after
+    // the chats after a start), since "not known yet" is not "no"; the chat is told again
+    // when the list comes. An agent the list doesn't have takes none.
+    const images = can
+      ? can.imageFiles === true || can.images === true
+      : roster.known && !source
+        ? false
+        : undefined
     return {
       // Going back to an earlier message, and forking, have nothing behind them on the
       // server yet.
@@ -267,10 +390,13 @@ export function createChatService(deps: {
       stop: !elsewhere && can?.interrupt !== false,
       // No agent's questions can be turned off per chat on the server.
       questions: false,
-      // Unknown until the source has said: images are offered only once it says it takes them.
-      images: can ? can.imageFiles === true || can.images === true : false,
+      ...(images === undefined ? {} : { images }),
     }
   }
+
+  const sameCan = (a: ChatCan, b: ChatCan) =>
+    Object.keys(a).length === Object.keys(b).length &&
+    (Object.keys(b) as (keyof ChatCan)[]).every((key) => a[key] === b[key])
 
   function setupOf(chat: Open, entry: SessionEntry | undefined): ChatSetup {
     const before = chat.mirror.info.setup
@@ -279,6 +405,8 @@ export function createChatService(deps: {
       model: chat.settings.model ?? entry?.session.model ?? before.model ?? '',
       effort: chat.settings.effort ?? before.effort ?? '',
       mode: chat.settings.approval ? modeOf(chat.settings.approval) : before.mode,
+      // Plan mode is the window's and the chat's turns' (ChatMirror), not a server setting.
+      ...(before.plan ? { plan: true } : {}),
     }
   }
 
@@ -311,6 +439,7 @@ export function createChatService(deps: {
       account: undefined,
       chain: Promise.resolve(),
       stop: false,
+      onTheWay: 0,
       later: undefined,
       unsure: new Set(),
       elsewhere: false,
@@ -357,6 +486,19 @@ export function createChatService(deps: {
     schedule(chat)
   }
 
+  // The agents' list came or changed: what each open chat's agent can do is read again. A
+  // chat opened before the list came was told only what was known then.
+  roster.subscribe(() => {
+    for (const chat of chats.values()) {
+      const before = chat.mirror.info.can
+      if (!before) continue
+      const can = canOf(sourceOf(chat.source), chat.elsewhere)
+      if (sameCan(before, can)) continue
+      chat.mirror.patchInfo({ can })
+      schedule(chat)
+    }
+  })
+
   /* ---------- Waiting messages, and going back (queue.ts, checkpoints.ts) ---------- */
 
   const chatOf = (ui: string) => chats.get(ui)
@@ -367,9 +509,10 @@ export function createChatService(deps: {
     on: connection.on,
     chatOf,
     byThread: (thread) => threads.get(thread),
-    reload: load,
+    reload: reread,
     why,
   })
+  const review = createReview({ request, emit, threadOf, why })
 
   /* ---------- Events ---------- */
 
@@ -386,13 +529,30 @@ export function createChatService(deps: {
       }
       return
     }
+    const read = reading.get(threadId)
+    if (read) {
+      if (event.type === 'approval.resolved' || event.type === 'user_input.resolved')
+        read.ended.add(event.id)
+      else if (
+        event.type === 'turn.started' ||
+        event.type === 'turn.completed' ||
+        event.type === 'thread.error'
+      )
+        read.stale = true
+    }
+    const waited = waiting.heard(threadId, event)
     const changed = track(lives, threadId, event)
+    if (waited && !changed) tellList()
     if (changed) {
+      lives.get(threadId)!.heard = projects.heard()
       // Finished while nobody may have been looking: unread, until the window says it's seen.
       if (changed.ended && !local.kind(threadId)) local.setUnread(threadId, true)
       tellList()
     }
     if (!chat) return
+    // Also while its history is still read: a new chat's first turn can fail that soon.
+    if (event.type === 'turn.completed' && event.status === 'failed')
+      deps.onTurnFailed?.(chat.source, projects.session(threadId)?.session.accountId)
     if (chat.loading) chat.buffer.push({ seq, event })
     else {
       chat.mirror.apply(event, seq)
@@ -401,10 +561,28 @@ export function createChatService(deps: {
     }
   })
 
-  connection.on('thread.queue', ({ threadId, items, canSteer }) => {
+  /** How many lists of waiting messages the window has heard (`Heard`). */
+  let heardQueues = 0
+  const heardQueue = (queue: ResultOf<'thread.queue'>): Heard => ({
+    ...queue,
+    heard: ++heardQueues,
+  })
+  /** The newer of the list a read of the chat asked for and one heard while it ran. A message
+      sent as the read began may be on the second only: with the first, its row would miss the
+      paths of its pictures (and so its Edit) until the next list, which may never come. */
+  function newestQueue(chat: Open, read: Heard | undefined): Heard | undefined {
+    const heard = chat.queueWhileRead
+    chat.queueWhileRead = undefined
+    return heard && (!read || heard.heard > read.heard) ? heard : read
+  }
+
+  connection.on('thread.queue', ({ threadId, items, canSteer, held }) => {
     const chat = threads.get(threadId)
     if (chat && !chat.loading) queued(chat, items)
-    if (chat) waitList.tell(chat, items, canSteer)
+    // Being read: the read applies it when it ends, if it's newer than what the read asked.
+    else if (chat)
+      chat.queueWhileRead = heardQueue({ items, canSteer, ...(held === undefined ? {} : { held }) })
+    if (chat) waitList.tell(chat, items, canSteer, held)
   })
 
   connection.on('thread.settings', ({ threadId, settings }) => {
@@ -426,6 +604,12 @@ export function createChatService(deps: {
   connection.onResync(() => {
     // What was noted from events may have missed some: the list (read again) says.
     lives.clear()
+    // So may what waits: it is read again with the list.
+    waiting.clear()
+    readForStatus.clear()
+    for (const run of reading.values()) run.stale = true
+    readWaitingAll()
+    tellList()
     for (const chat of chats.values()) if (chat.thread) void recover(chat)
   })
 
@@ -501,17 +685,50 @@ export function createChatService(deps: {
     chat.mirror.patchInfo(info)
   }
 
+  /**
+   * Runs a read of a chat's log (`load`, `recover`) and, when it starts one, keeps it as the
+   * read under way, so a read that has to come after it can wait for it (`reread`).
+   */
+  function tracked(chat: Open, read: (chat: Open) => Promise<void>): Promise<void> {
+    const idle = !chat.loading
+    const done = read(chat)
+    if (idle && chat.loading) chat.reading = done
+    return done
+  }
+
+  /**
+   * Reads a chat again after something changed it on the server (a restore and its undo).
+   * A read already under way may have asked before the change, and `load` does nothing while
+   * one is: this one waits for it to end and then reads, so what the window has afterwards is
+   * the chat as it now stands. (The server tells every window to read the chat again before it
+   * answers a restore, so that read is usually under way here.)
+   */
+  async function reread(chat: Open): Promise<void> {
+    while (chat.loading && chat.reading) {
+      const reading = chat.reading
+      await reading.catch(() => undefined)
+      if (chat.reading === reading) break
+    }
+    await load(chat)
+  }
+
   /** Reads a chat's newest turns and what waits in it, then shows it. */
-  async function load(chat: Open): Promise<void> {
+  function load(chat: Open): Promise<void> {
+    return tracked(chat, loadNow)
+  }
+
+  async function loadNow(chat: Open): Promise<void> {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     chat.loading = true
+    chat.queueWhileRead = undefined
     try {
-      const [history, settings, queue] = await Promise.all([
+      const [history, settings, asked] = await Promise.all([
         request('thread.history', { threadId, page: { turnLimit: NEWEST_TURNS } }),
         request('thread.settings', { threadId }).catch((): ThreadSettings => ({})),
-        request('thread.queue', { threadId }).catch(() => undefined),
+        request('thread.queue', { threadId }).then(heardQueue, () => undefined),
       ])
+      const queue = newestQueue(chat, asked)
       // Read anew: what was here (a reload after a reconnect) is replaced.
       const mirror = new ChatMirror({
         cwd: chat.cwd,
@@ -534,7 +751,7 @@ export function createChatService(deps: {
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       chat.loading = false
       sendHistory(chat)
-      if (queue) waitList.tell(chat, queue.items, queue.canSteer)
+      if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
     } catch (error) {
       chat.loading = false
       chat.buffer = []
@@ -559,17 +776,23 @@ export function createChatService(deps: {
   }
 
   /** After a reconnect: what the chat missed, or the chat read again. */
-  async function recover(chat: Open): Promise<void> {
+  function recover(chat: Open): Promise<void> {
+    return tracked(chat, recoverNow)
+  }
+
+  async function recoverNow(chat: Open): Promise<void> {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     const { cursor, lost } = chat.mirror
     if (cursor === undefined || lost) return load(chat)
     chat.loading = true
+    chat.queueWhileRead = undefined
     try {
-      const [tail, queue] = await Promise.all([
+      const [tail, asked] = await Promise.all([
         request('thread.history', { threadId, afterSeq: cursor }),
-        request('thread.queue', { threadId }).catch(() => undefined),
+        request('thread.queue', { threadId }).then(heardQueue, () => undefined),
       ])
+      const queue = newestQueue(chat, asked)
       chat.loading = false
       // The server found the conversation changed under it: what's here is no longer it.
       if (tail.reset) return load(chat)
@@ -579,7 +802,7 @@ export function createChatService(deps: {
       if (queue) queued(chat, queue.items)
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       flush(chat)
-      if (queue) waitList.tell(chat, queue.items, queue.canSteer)
+      if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
     } catch {
       // Still no connection: the next one tries again.
       chat.loading = false
@@ -833,8 +1056,17 @@ export function createChatService(deps: {
     setup: ChatSetup,
     steer = false,
   ) {
+    let started: string | undefined = chat.thread
+    let owed = true
     try {
       const threadId = chat.thread ?? (await start(chat, setup, parts))
+      // A new chat counted as working from its own row; from here its thread does.
+      if (!started) {
+        working(threadId, true)
+        // Stopped while it was being made: at rest, and its turn stopped as it starts.
+        if (chat.stop && stopping(lives, threadId, true)) tellList()
+      }
+      started = threadId
       // The interface's own two agents (before its pickers knew the server's): its setup
       // says nothing about a chat that runs on something else.
       const says =
@@ -847,18 +1079,45 @@ export function createChatService(deps: {
         clientSubmissionId: id,
         ...(attachments.length > 0 ? { attachments } : {}),
         ...(says ? choice(setup, chat.source) : {}),
+        // Plan mode goes as asked: the server refuses it for a source that can't plan, rather
+        // than the message running as one that may change files.
+        ...(setup.plan ? { plan: true } : {}),
       })
+      owed = false
+      chat.onTheWay--
       chat.mirror.setQueued(id, result.queued)
+      // Waiting in the queue: the turn under way says whether the chat works. Started: its
+      // `turn.started` ends the wait (and, should it never come, `STARTED_MS` does).
+      if (result.queued) working(threadId, false)
+      else
+        setTimeout(() => {
+          if (lives.get(threadId)?.running !== true) working(threadId, false)
+        }, STARTED_MS)
       // Sent to steer: it waits only until the agent is handed it (where it can be; else it
       // waits its turn, as the classic client's).
       if (steer && result.queued && waitList.canSteer(chat))
         await waitList.steer(chat, result.queuedTurn.id)
       if (chat.stop) {
         chat.stop = false
-        await request('thread.interrupt', { threadId }).catch(() => undefined)
+        // The server ends the stopped turn before it answers (Stopped by you); refused, the
+        // chat shows its turn running again and says why.
+        await request('thread.interrupt', { threadId }).catch((error: unknown) =>
+          note(chat, notStopped(why(error))),
+        )
+        if (stopping(lives, threadId, false)) tellList()
       }
       schedule(chat)
     } catch (error) {
+      if (owed) {
+        chat.onTheWay--
+        // Not sent (or not known to be): nothing starts for it, and a Stop pressed for it has
+        // nothing to stop.
+        if (chat.onTheWay === 0) chat.stop = false
+        if (started) {
+          working(started, false)
+          if (chat.onTheWay === 0 && stopping(lives, started, false)) tellList()
+        }
+      }
       // It may have got there: the reconnect says.
       if (isIndeterminate(error) && chat.thread) {
         chat.unsure.add(id)
@@ -959,6 +1218,9 @@ export function createChatService(deps: {
     const waits = target.mirror.running || lives.get(target.thread ?? '')?.running === true
     target.mirror.addUser(id, shownParts(parts), Date.now(), waits)
     schedule(target)
+    target.onTheWay++
+    // Working from now: the agent may take seconds to start (a new chat's own row says so).
+    if (target.thread) working(target.thread, true)
     const steer = message.steer === true
     target.chain = target.chain.then(() => deliver(target, id, parts, setup, steer))
   }
@@ -967,15 +1229,28 @@ export function createChatService(deps: {
 
   function stop(ui: string) {
     const chat = chats.get(ui)
-    // Not made on the server yet: stopped as soon as it has the message.
-    if (chat && !chat.thread) {
+    // Not made on the server yet, or a message on its way with no turn running: stopped as
+    // soon as the server has the message. A Stop sent before it could find nothing to stop
+    // (the agent still starting) and be lost, and the turn would run.
+    const busy = chat?.thread
+      ? lives.get(chat.thread)?.running === true || chat.mirror.running
+      : false
+    if (chat && (!chat.thread || (chat.onTheWay > 0 && !busy))) {
       chat.stop = true
+      // At rest from the click, as a Stop of a running turn is (its line and Stop go now).
+      if (chat.thread && stopping(lives, chat.thread, true)) tellList()
       return
     }
     const threadId = chat?.thread ?? threadOf(ui)
     if (!threadId) return
+    if (chat) {
+      waitList.stopping(chat)
+      chat.mirror.stopAsked()
+    }
     request('thread.interrupt', { threadId }).catch((error: unknown) => {
-      if (chat) note(chat, notStopped(why(error)))
+      if (!chat) return
+      waitList.stopRefused(chat)
+      note(chat, notStopped(why(error)))
     })
   }
 
@@ -1129,6 +1404,9 @@ export function createChatService(deps: {
   function read(ui: string, unread: boolean) {
     const threadId = threadOf(ui)
     if (!threadId) return
+    // A turn that ended since the list was read left the chat unread on the server too (it
+    // counts every turn's end), though the list here does not say so yet.
+    const ended = local.unread(threadId)
     local.setUnread(threadId, unread)
     if (unread) return tellList()
     const session = projects.session(threadId)?.session
@@ -1139,7 +1417,7 @@ export function createChatService(deps: {
       })
     else tellList()
     // Reading a chat's log is how the server counts it read; nothing past its end is asked.
-    if (session?.unread || session?.status === 'ready')
+    if (ended || session?.unread || session?.status === 'ready')
       request('thread.history', { threadId, afterSeq: Number.MAX_SAFE_INTEGER }).catch(() => {})
   }
 
@@ -1270,7 +1548,12 @@ export function createChatService(deps: {
     if (cwd && source && ref && !ref.agent && !ref.connectionId) {
       commandsOf.set(cwd, source)
       try {
-        const answer = await request('commands.list', { provider: ref.provider, projectPath: cwd })
+        // The newest chat's id lets the server answer for that chat's own account.
+        const answer = await request('commands.list', {
+          provider: ref.provider,
+          projectPath: cwd,
+          ...(newest ? { threadId: newest.id } : {}),
+        })
         list = answer.commands.map((one) => ({
           name: one.name,
           description: one.description,
@@ -1348,6 +1631,11 @@ export function createChatService(deps: {
       case 'chat.undoRestore':
       case 'chat.undoTurn':
         return points.handle(message)
+      case 'chat.diff':
+      case 'chat.reviewHunk':
+      case 'chat.reviewFile':
+      case 'chat.undoReview':
+        return review.handle(message)
     }
   }
 
@@ -1358,8 +1646,36 @@ export function createChatService(deps: {
       started.add(listener)
       return () => void started.delete(listener)
     },
+    serverSetup(setup) {
+      const source = sourceFor(setup)
+      const ref = source ? parseSourceId(source) : undefined
+      if (!source || !ref) return undefined
+      return {
+        provider: ref.provider,
+        ...(ref.agent ? { agent: ref.agent } : {}),
+        ...(ref.connectionId ? { connectionId: ref.connectionId } : {}),
+        ...(setup.account ? { accountId: setup.account } : {}),
+        approval: MODES[setup.mode] ?? 'ask',
+        ...choice(setup, source),
+      }
+    },
   }
 }
+
+/** A chat's setup as the server takes it (`thread.start`, `schedules.save`). */
+export type ServerChatSetup = {
+  provider: ProviderId
+  agent?: string
+  connectionId?: string
+  accountId?: string
+  approval: ApprovalMode
+  model?: string
+  effort?: string
+  serviceTier?: string
+}
+
+/** The window's access level for the server's. */
+export const chatModeOf = (approval: ApprovalMode): ChatMode => modeOf(approval)
 
 /**
  * What was picked for a question, as the server takes it: one string per pick. The window

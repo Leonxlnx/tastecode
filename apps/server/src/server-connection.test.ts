@@ -1,16 +1,17 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
 import { startServer } from './server.js'
 import type { Store } from './store.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 type ThreadRunFlag = Parameters<Store['markThreadThisRun']>[1]
 
@@ -23,6 +24,7 @@ const state = vi.hoisted(() => ({
   >(),
   historyPage: vi.fn(),
   historyEvents: [] as unknown[],
+  queuedTurns: [] as Array<{ id: string; text: string; attachments: string[]; createdAt: number }>,
   read: [] as string[],
   shutdown: [] as string[],
   historyClosed: Promise.resolve(),
@@ -36,6 +38,8 @@ const state = vi.hoisted(() => ({
   historyReads: [] as number[],
   historyRefresh: Promise.resolve() as Promise<void>,
   historyChanged: new Set<string>(),
+  /** The hooks the server gave the history service. */
+  historyHooks: undefined as { changed: (threadIds: string[]) => void } | undefined,
   prewarmed: 0,
   recovered: 0,
   historyScans: new Map<string, Promise<void>>(),
@@ -48,6 +52,7 @@ const state = vi.hoisted(() => ({
   /** What had been handled each time the store was asked to finish deletes. */
   deletesFinished: [] as string[][],
   finishDeletesError: undefined as Error | undefined,
+  closeError: undefined as Error | undefined,
   accountCalls: [] as unknown[][],
   accountList: [] as unknown[],
   usageHistory: undefined as { accountHomes?: () => unknown } | undefined,
@@ -66,6 +71,12 @@ const state = vi.hoisted(() => ({
   simulatorSettings: undefined as string | undefined,
   /** Threads with a prompt on its way, as the orchestrator was told. */
   submitting: [] as string[],
+  /** Who sent each prompt, as the server told the orchestrator. */
+  origins: [] as string[],
+  /** The real computer-use broker's answer rule, which the server feeds with who answered. */
+  computerUse: undefined as
+    | undefined
+    | { answer(threadId: string, approvalId: string, decision: never, client: never): boolean },
 }))
 const temporary: string[] = []
 
@@ -91,6 +102,10 @@ vi.mock('./store.js', () => ({
     providerExecutablePaths() {
       return {}
     }
+    schedulesSnapshot() {
+      return undefined
+    }
+    setSchedulesSnapshot() {}
     projects() {
       state.handled.push('projects.list')
       return state.projects
@@ -196,6 +211,33 @@ vi.mock('./store.js', () => ({
 vi.mock('./orchestrator.js', () => ({
   resolveWorkspacePath: (workspace: string) => workspace,
   Orchestrator: class {
+    respondToApproval(threadId: string, approvalId: string, decision: string, client: string) {
+      state.handled.push(`respondToApproval(${threadId}, ${approvalId}, ${decision}, ${client})`)
+      state.computerUse?.answer(threadId, approvalId, decision as never, client as never)
+    }
+    withdrawComputerUse(threadId: string) {
+      state.handled.push(`withdrawComputerUse(${threadId})`)
+    }
+    async changeProvider(threadId: string) {
+      state.handled.push(`changeProvider(${threadId})`)
+    }
+    async steerQueuedTurn(threadId: string, queuedTurnId: string, origin: string) {
+      state.handled.push(`steerQueuedTurn(${threadId}, ${queuedTurnId}, ${origin})`)
+    }
+    respondToUserInput(threadId: string, requestId: string, _answers: unknown, origin: string) {
+      state.handled.push(`respondToUserInput(${threadId}, ${requestId}, ${origin})`)
+    }
+    setComputerUseEnabled(enabled: boolean) {
+      state.handled.push(`setComputerUseEnabled(${enabled})`)
+      return { available: true, enabled, controlling: [] }
+    }
+    computerUseStatus() {
+      return { available: true, enabled: false, controlling: [] }
+    }
+    stopComputerUse(threadId?: string) {
+      state.handled.push(`stopComputerUse(${threadId ?? ''})`)
+      return { available: true, enabled: false, controlling: [] }
+    }
     async protectStoredCheckpoints() {}
     refreshLifecycle() {}
     async recoverWorktrees() {
@@ -213,6 +255,9 @@ vi.mock('./orchestrator.js', () => ({
     async history() {
       return state.historyEvents
     }
+    queue() {
+      return { items: state.queuedTurns, canSteer: false }
+    }
     async historyForResponse(_threadId: string, afterSeq: number) {
       state.historyReads.push(afterSeq)
       return { events: [] }
@@ -227,6 +272,7 @@ vi.mock('./orchestrator.js', () => ({
     async undoRestore() {}
     async close(threadId: string) {
       state.handled.push(`orchestrator.close(${threadId})`)
+      if (state.closeError) throw state.closeError
     }
     forgetDeletedThread(threadId: string) {
       state.handled.push(`orchestrator.forgetDeletedThread(${threadId})`)
@@ -240,7 +286,9 @@ vi.mock('./orchestrator.js', () => ({
     invalidateImportedHistory(threadId: string) {
       state.invalidated.push(threadId)
     }
-    async submitTurn() {
+    async submitTurn(...args: unknown[]) {
+      // The sixth argument says who sent it, for computer use.
+      state.origins.push(`submitTurn(${String(args[0])}, ${String(args[5])})`)
       return { queued: false, turnId: 'turn' }
     }
     trackSubmission<T>(threadId: string, submit: () => Promise<T>) {
@@ -399,8 +447,13 @@ vi.mock('./provider-history.js', () => ({
     turnId: string | undefined,
   ) => events.filter(({ event }) => !(event.type === 'turn.completed' && event.turnId === turnId)),
   ProviderHistory: class {
-    constructor(_store: unknown, sources: Array<{ provider: string }>) {
+    constructor(
+      _store: unknown,
+      sources: Array<{ provider: string }>,
+      hooks: { changed: (threadIds: string[]) => void },
+    ) {
       if (state.failHistoryService) throw new Error('history service failed')
+      state.historyHooks = hooks
       state.historySources.push(sources.map(({ provider }) => provider))
     }
     refresh() {
@@ -481,6 +534,7 @@ afterEach(async () => {
   state.threads.clear()
   state.historyPage.mockReset()
   state.historyEvents.length = 0
+  state.queuedTurns.length = 0
   state.read.length = 0
   state.shutdown.length = 0
   state.historyClosed = Promise.resolve()
@@ -494,6 +548,7 @@ afterEach(async () => {
   state.historyReads.length = 0
   state.historyRefresh = Promise.resolve()
   state.historyChanged.clear()
+  state.historyHooks = undefined
   state.historyElsewhere.clear()
   state.turnRunning = true
   state.prewarmed = 0
@@ -502,8 +557,10 @@ afterEach(async () => {
   state.historyCopies.clear()
   state.idleCheckouts.length = 0
   state.handled.length = 0
+  state.origins.length = 0
   state.deletesFinished.length = 0
   state.finishDeletesError = undefined
+  state.closeError = undefined
   state.accountCalls.length = 0
   state.accountList = []
   state.usageHistory = undefined
@@ -606,7 +663,7 @@ describe('rejected websocket connections', () => {
       try {
         const [code, reason] = await once(other, 'close')
         expect(code).toBe(1008)
-        expect(String(reason)).toBe('Another TasteCode window')
+        expect(String(reason)).toBe(`Another ${PRODUCT_NAME} window`)
         expect(messages).toEqual([])
       } finally {
         other.terminate()
@@ -1151,6 +1208,72 @@ describe('git writes in a chat checkout', () => {
     ).toMatchObject({
       error: { code: 'internal', message: 'This checkout has no GitHub remote named origin.' },
     })
+
+    // A new branch starts in the chat's own checkout, also while no turn runs there.
+    await writeFile(path.join(worktreePath, 'next.txt'), 'next\n')
+    expect(await call(port, 'workspace.createBranch', { ...checkout, branch: 'chat/two' })).toEqual(
+      { id: 'git', result: { branch: 'chat/two' } },
+    )
+    expect(git(worktreePath, 'symbolic-ref', '--short', 'HEAD')).toBe('chat/two')
+    expect(git(worktreePath, 'status', '--porcelain')).toBe('?? next.txt')
+    expect(state.idleCheckouts).toEqual([worktreePath, worktreePath])
+  })
+
+  it('commits, branches and pushes a worktree chat in its checkout, never in the project folder', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'harness-workspace-git-own-'))
+    temporary.push(root)
+    vi.stubEnv('GIT_CEILING_DIRECTORIES', root)
+    const projectPath = path.join(root, 'project')
+    const worktreePath = path.join(root, 'trees', 'chat-one')
+    const remote = path.join(root, 'remote.git')
+    await mkdir(projectPath)
+    git(root, 'init', '-q', '--bare', remote)
+    git(projectPath, 'init', '-q', '-b', 'main')
+    git(projectPath, 'config', 'user.email', 'test@example.com')
+    git(projectPath, 'config', 'user.name', 'Test')
+    git(projectPath, 'config', 'commit.gpgsign', 'false')
+    git(projectPath, 'remote', 'add', 'origin', remote)
+    await writeFile(path.join(projectPath, 'file.txt'), 'first\n')
+    git(projectPath, 'add', '.')
+    git(projectPath, 'commit', '-q', '-m', 'first')
+    // A real private checkout of the project, as an isolated chat gets.
+    git(projectPath, 'worktree', 'add', '-q', '-b', 'chat/one', worktreePath)
+    // The project folder has uncommitted work of its own.
+    await writeFile(path.join(projectPath, 'file.txt'), 'the project folder’s own work\n')
+    await writeFile(path.join(projectPath, 'mine.txt'), 'untracked here\n')
+    const before = await folderHash(projectPath)
+    await writeFile(path.join(worktreePath, 'file.txt'), 'agent work\n')
+    await writeFile(path.join(worktreePath, 'new.txt'), 'agent file\n')
+    state.projects.push({ path: projectPath })
+    state.threads.set('own-thread', { projectPath, worktreePath })
+    const { port } = await listen()
+    const checkout = { projectPath, threadId: 'own-thread' }
+
+    const committed = await call(port, 'workspace.commit', {
+      ...checkout,
+      message: 'feat: in the checkout',
+      includeUntracked: true,
+    })
+    expect(committed).toEqual({
+      id: 'git',
+      result: { commit: git(worktreePath, 'rev-parse', 'HEAD'), branch: 'chat/one' },
+    })
+    expect(git(worktreePath, 'status', '--porcelain')).toBe('')
+    expect(await call(port, 'workspace.push', checkout)).toEqual({
+      id: 'git',
+      result: { branch: 'chat/one', remote: 'origin' },
+    })
+    expect(git(remote, 'rev-parse', 'refs/heads/chat/one')).toBe(
+      git(worktreePath, 'rev-parse', 'HEAD'),
+    )
+    expect(await call(port, 'workspace.createBranch', { ...checkout, branch: 'chat/two' })).toEqual(
+      { id: 'git', result: { branch: 'chat/two' } },
+    )
+    expect(git(worktreePath, 'symbolic-ref', '--short', 'HEAD')).toBe('chat/two')
+
+    // The project folder: the same files, the same branch and commit, the same status.
+    expect(await folderHash(projectPath)).toBe(before)
+    expect(git(projectPath, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
   })
   // Every step spawns git, which takes a while on a busy Windows machine.
 }, 60_000)
@@ -1235,6 +1358,26 @@ describe('attached images', () => {
       })
       const { port } = await listen()
       expect(await read(port, { threadId: 't', path: attached })).toMatchObject({
+        result: { mimeType: 'image/png', data: Buffer.from('png bytes').toString('base64') },
+      })
+      expect((await read(port, { threadId: 't', path: other })).error?.message).toContain(
+        'no such image',
+      )
+    } finally {
+      await rm(directory, { recursive: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('reads a picture a message still waiting in the chat’s queue attached', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'queued-'))
+    try {
+      const waiting = path.join(directory, 'paste.png')
+      const other = path.join(directory, 'other.png')
+      await writeFile(waiting, Buffer.from('png bytes'))
+      await writeFile(other, Buffer.from('secret'))
+      state.queuedTurns.push({ id: 'local:1', text: 'look', attachments: [waiting], createdAt: 1 })
+      const { port } = await listen()
+      expect(await read(port, { threadId: 't', path: waiting })).toMatchObject({
         result: { mimeType: 'image/png', data: Buffer.from('png bytes').toString('base64') },
       })
       expect((await read(port, { threadId: 't', path: other })).error?.message).toContain(
@@ -1462,6 +1605,36 @@ describe('unavailable provider history', () => {
       client.terminate()
     }
   })
+  it('tells every client the list changed when a history refresh finds chats', async () => {
+    const { port } = await listen()
+    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+    const messages: Array<{ id?: string; channel?: string; data?: unknown }> = []
+    client.on('message', (message) => messages.push(JSON.parse(String(message))))
+    await once(client, 'message')
+    try {
+      // The first list read starts the background work, the history service with it.
+      client.send(JSON.stringify({ id: 'list', method: 'projects.list', params: {} }))
+      await vi.waitFor(() => expect(state.historyHooks).toBeDefined())
+      const before = messages.filter((message) => message.channel === 'projects.changed').length
+
+      state.historyHooks!.changed(['external:codex:found'])
+
+      await vi.waitFor(() =>
+        expect(messages.filter((message) => message.channel === 'projects.changed')).toHaveLength(
+          before + 1,
+        ),
+      )
+      expect(messages).toContainEqual(
+        expect.objectContaining({
+          channel: 'providerHistory.changed',
+          data: { threadIds: ['external:codex:found'] },
+        }),
+      )
+    } finally {
+      client.terminate()
+    }
+  })
+
   it('fails only imported chats when the history service cannot start', async () => {
     state.threads.set('local', { projectPath: '/work', provider: 'codex' })
     state.failHistoryService = true
@@ -1949,6 +2122,19 @@ describe('chat deletes', () => {
     ).toBe(true)
   })
 
+  it('deletes nothing when the running chat’s agent could not be stopped', async () => {
+    // A chat the user can no longer see must not keep working: the delete stops it first,
+    // and when that fails the chat stays (the window brings its row back and says so).
+    state.threads.set('t', { projectPath: '/project', provider: 'claude-code' })
+    state.closeError = new Error('agent did not exit')
+    const { port } = await listen()
+    expect(await request(port, 'thread.delete', { threadId: 't' })).toMatchObject({
+      id: 'delete',
+      error: { message: expect.stringContaining('agent did not exit') },
+    })
+    const calls = state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))
+    expect(calls).toEqual(['orchestrator.close(t)'])
+  })
   it('answers a delete as done once the chat is hidden, even when removing its rows fails', async () => {
     // The chat is gone for every reader after the hide; the rows are under a durable
     // mark and go at the next delete or start. Reporting a failure would ask for a
@@ -2043,8 +2229,28 @@ describe('feedback routes', () => {
 })
 
 describe('phone links', () => {
-  async function desktopClient(port: number) {
-    const client = new WebSocket(`ws://127.0.0.1:${port}`)
+  beforeAll(async () => {
+    const { ComputerUseBroker } = await import('./computer-use/broker.js')
+    state.computerUse = new ComputerUseBroker(
+      {
+        turnOf: () => 'turn',
+        record: () => {},
+        interrupt: async () => {},
+        enabled: () => true,
+        setEnabled: () => {},
+        changed: () => {},
+      },
+      undefined,
+    )
+  })
+
+  /** A local client; with `windowToken`, the app's own window, which presents it. */
+  async function desktopClient(port: number, windowToken?: string) {
+    const client = windowToken
+      ? new WebSocket(`ws://127.0.0.1:${port}`, ['tastecode', `tastecode.${windowToken}`], {
+          origin: 'file://',
+        })
+      : new WebSocket(`ws://127.0.0.1:${port}`)
     const messages: Array<Record<string, unknown>> = []
     client.on('message', (message) => messages.push(JSON.parse(String(message))))
     await once(client, 'message')
@@ -2212,6 +2418,341 @@ describe('phone links', () => {
     } finally {
       desktop.client.terminate()
     }
+  })
+
+  it('lets only the desktop allow computer use; a phone may say no, and its messages take back an allow', async () => {
+    vi.stubEnv('HARNESS_PHONE_PORT', '0')
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
+    const { port } = await listen(undefined, 'window-a')
+    const desktop = await desktopClient(port, 'window-a')
+    try {
+      desktop.client.send(JSON.stringify({ id: 'pair', method: 'phone.startPairing', params: {} }))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'pair')).toBeDefined(),
+      )
+      const reply = desktop.messages.find((message) => message['id'] === 'pair') as {
+        result: { status: { port: number }; pairing: { uri: string } }
+      }
+      const encoded = new URL(reply.result.pairing.uri).searchParams.get('p') ?? ''
+      const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString()) as {
+        key: string
+        secret: string
+      }
+      const phone = await phoneLink(reply.result.status.port, payload.key, {
+        v: 1,
+        name: 'iPhone',
+        pair: payload.secret,
+      })
+      await vi.waitFor(() => expect(phone.frames[0]).toMatchObject({ channel: 'server.welcome' }))
+
+      const answer = (id: string, approvalId: string, decision: string) => ({
+        id,
+        method: 'thread.respondToApproval',
+        params: { threadId: 't', approvalId, decision },
+      })
+      send(phone, answer('allow', 'computer-use-1', 'approve'))
+      send(phone, answer('always', 'computer-use-1', 'approve-session'))
+      send(phone, answer('deny', 'computer-use-1', 'deny'))
+      send(phone, answer('stop', 'computer-use-1', 'abort'))
+      send(phone, answer('agent', 'codex-approval-1', 'approve'))
+      send(phone, {
+        id: 'send',
+        method: 'thread.sendTurn',
+        params: { threadId: 't', text: 'go on' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(6))
+      const answers = Object.fromEntries(
+        phone.frames.filter((frame) => 'id' in frame).map((frame) => [frame['id'], frame]),
+      )
+      expect(answers['allow']).toMatchObject({
+        error: { code: 'forbidden', message: 'Computer use can only be allowed on the computer.' },
+      })
+      expect(answers['always']).toMatchObject({ error: { code: 'forbidden' } })
+      expect(answers['deny']).toMatchObject({ result: {} })
+      expect(answers['stop']).toMatchObject({ result: {} })
+      // The agent's own approvals stay the phone's to answer.
+      expect(answers['agent']).toMatchObject({ result: {} })
+      expect(answers['send']).toMatchObject({ result: {} })
+      expect(state.handled).toEqual(
+        expect.arrayContaining([
+          'respondToApproval(t, computer-use-1, approve, phone)',
+          'respondToApproval(t, computer-use-1, approve-session, phone)',
+          'withdrawComputerUse(t)',
+        ]),
+      )
+
+      desktop.client.send(JSON.stringify(answer('desk', 'computer-use-1', 'approve')))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'desk')).toMatchObject({
+          result: {},
+        }),
+      )
+      expect(state.handled).toContain('respondToApproval(t, computer-use-1, approve, desktop)')
+      // A phone's yes to the agent's own approval is the phone's doing: the chat's computer-use
+      // permission goes before the answer reaches the agent.
+      const before = (line: string) => state.handled[state.handled.indexOf(line) - 1]
+      expect(before('respondToApproval(t, codex-approval-1, approve, phone)')).toBe(
+        'withdrawComputerUse(t)',
+      )
+      // Its no or stop to the computer-use ask itself is that ask's answer and withdraws nothing.
+      expect(before('respondToApproval(t, computer-use-1, deny, phone)')).not.toBe(
+        'withdrawComputerUse(t)',
+      )
+      // Only what a phone sends takes an allow back: its answer to the agent, and its prompt.
+      expect(state.handled.filter((line) => line.startsWith('withdraw'))).toHaveLength(2)
+      expect(state.origins).toEqual(['submitTurn(t, phone)'])
+
+      // A phone's steer and answer reach the orchestrator as the phone's, which takes back
+      // computer use there; computer use's own methods are not the phone's at all.
+      send(phone, {
+        id: 'steer',
+        method: 'thread.steerQueuedTurn',
+        params: { threadId: 't', queuedTurnId: 'q1' },
+      })
+      send(phone, {
+        id: 'input',
+        method: 'thread.respondToUserInput',
+        params: { threadId: 't', requestId: 'r1', answers: { a: ['b'] } },
+      })
+      send(phone, { id: 'cu-status', method: 'computerUse.status', params: {} })
+      send(phone, { id: 'cu-on', method: 'computerUse.setEnabled', params: { enabled: true } })
+      send(phone, { id: 'cu-stop', method: 'computerUse.stop', params: {} })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(11))
+      const more = Object.fromEntries(
+        phone.frames.filter((frame) => 'id' in frame).map((frame) => [frame['id'], frame]),
+      )
+      expect(state.handled).toEqual(
+        expect.arrayContaining([
+          'steerQueuedTurn(t, q1, phone)',
+          'respondToUserInput(t, r1, phone)',
+        ]),
+      )
+      for (const id of ['cu-status', 'cu-on', 'cu-stop']) {
+        expect(more[id]).toMatchObject({ error: { code: 'forbidden' } })
+      }
+      expect(state.handled).not.toContain('setComputerUseEnabled(true)')
+      expect(before('steerQueuedTurn(t, q1, phone)')).toBe('withdrawComputerUse(t)')
+      expect(before('respondToUserInput(t, r1, phone)')).toBe('withdrawComputerUse(t)')
+
+      // A phone that changes the chat's provider, settings or access mode takes its "Always"
+      // back first; reading the chat takes nothing.
+      state.threads.set('t', { projectPath: '/p', provider: 'codex' })
+      const withdrawn = () => state.handled.filter((line) => line.startsWith('withdraw')).length
+      const earlier = withdrawn()
+      send(phone, { id: 'read', method: 'thread.settings', params: { threadId: 't' } })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(12))
+      expect(withdrawn()).toBe(earlier)
+      send(phone, {
+        id: 'provider',
+        method: 'thread.changeProvider',
+        params: { threadId: 't', provider: 'claude-code' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(13))
+      expect(before('changeProvider(t)')).toBe('withdrawComputerUse(t)')
+      send(phone, { id: 'settings', method: 'thread.setSettings', params: { threadId: 't' } })
+      send(phone, {
+        id: 'mode',
+        method: 'thread.setApproval',
+        params: { threadId: 't', approval: 'full' },
+      })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(15))
+      expect(withdrawn()).toBe(earlier + 3)
+
+      // The proven window may turn it on.
+      desktop.client.send(
+        JSON.stringify({
+          id: 'desk-on',
+          method: 'computerUse.setEnabled',
+          params: { enabled: true },
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'desk-on')).toMatchObject({
+          result: { enabled: true },
+        }),
+      )
+      phone.socket.terminate()
+    } finally {
+      desktop.client.terminate()
+    }
+  })
+
+  it('counts a local client without the window token as not the desktop: no allow, no setting', async () => {
+    // As under `pnpm dev`, or a headless server: no window token exists.
+    const { port } = await listen()
+    const local = await desktopClient(port)
+    try {
+      const call = (id: string, method: string, params: Record<string, unknown>) =>
+        local.client.send(JSON.stringify({ id, method, params }))
+      call('allow', 'thread.respondToApproval', {
+        threadId: 't',
+        approvalId: 'computer-use-1',
+        decision: 'approve',
+      })
+      call('always', 'thread.respondToApproval', {
+        threadId: 't',
+        approvalId: 'computer-use-1',
+        decision: 'approve-session',
+      })
+      call('on', 'computerUse.setEnabled', { enabled: true })
+      call('send', 'thread.sendTurn', { threadId: 't', text: 'hi' })
+      await vi.waitFor(() =>
+        expect(local.messages.filter((message) => 'id' in message)).toHaveLength(4),
+      )
+      const replies = Object.fromEntries(
+        local.messages.filter((message) => 'id' in message).map((m) => [m['id'], m]),
+      )
+      for (const id of ['allow', 'always', 'on']) {
+        expect(replies[id]).toMatchObject({
+          error: {
+            code: 'forbidden',
+            message: 'Computer use can only be allowed on the computer.',
+          },
+        })
+      }
+      expect(state.handled).toEqual(
+        expect.arrayContaining([
+          'respondToApproval(t, computer-use-1, approve, unknown)',
+          'respondToApproval(t, computer-use-1, approve-session, unknown)',
+          'withdrawComputerUse(t)',
+        ]),
+      )
+      expect(state.handled).not.toContain('setComputerUseEnabled(true)')
+      expect(state.origins).toEqual(['submitTurn(t, unknown)'])
+    } finally {
+      local.client.terminate()
+    }
+    // Its socket closing stops nothing: it was never the window.
+    await vi.waitFor(() => expect(local.client.readyState).toBe(WebSocket.CLOSED))
+    expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([])
+  })
+
+  it("lets only the app's own window make, change, run or remove a schedule", async () => {
+    vi.stubEnv('HARNESS_PHONE_PORT', '0')
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
+    const { port } = await listen(undefined, 'window-s')
+    const desktop = await desktopClient(port, 'window-s')
+    try {
+      desktop.client.send(JSON.stringify({ id: 'pair', method: 'phone.startPairing', params: {} }))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'pair')).toBeDefined(),
+      )
+      const reply = desktop.messages.find((message) => message['id'] === 'pair') as {
+        result: { status: { port: number }; pairing: { uri: string } }
+      }
+      const encoded = new URL(reply.result.pairing.uri).searchParams.get('p') ?? ''
+      const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString()) as {
+        key: string
+        secret: string
+      }
+      const phone = await phoneLink(reply.result.status.port, payload.key, {
+        v: 1,
+        name: 'iPhone',
+        pair: payload.secret,
+      })
+      await vi.waitFor(() => expect(phone.frames[0]).toMatchObject({ channel: 'server.welcome' }))
+
+      const setup = {
+        projectPath: '/p',
+        name: 'Nightly',
+        prompt: 'Run the tests.',
+        provider: 'codex',
+        approval: 'full',
+        rule: { kind: 'daily', time: '09:00' },
+      }
+      const writes = [
+        ['save', 'schedules.save', { setup, confirmFullAccess: true }],
+        ['pause', 'schedules.setPaused', { id: 's', paused: false }],
+        ['run', 'schedules.runNow', { id: 's' }],
+        ['remove', 'schedules.remove', { id: 's' }],
+        ['list', 'schedules.list', {}],
+      ] as const
+      for (const [id, method, params] of writes) send(phone, { id, method, params })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(5))
+      for (const frame of phone.frames.filter((one) => 'id' in one)) {
+        expect(frame).toMatchObject({ error: { code: 'forbidden' } })
+      }
+
+      // The window itself may.
+      desktop.client.send(
+        JSON.stringify({
+          id: 'desk-save',
+          method: 'schedules.save',
+          params: { setup, confirmFullAccess: true },
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'desk-save')).toMatchObject({
+          result: { name: 'Nightly', approval: 'full' },
+        }),
+      )
+      phone.socket.terminate()
+    } finally {
+      desktop.client.terminate()
+    }
+  })
+
+  it('refuses schedule changes from a local client without the window token', async () => {
+    // As under `pnpm dev`, a headless server, or a process on this computer (an agent's shell).
+    const { port } = await listen()
+    const local = await desktopClient(port)
+    try {
+      const setup = {
+        projectPath: '/p',
+        name: 'Nightly',
+        prompt: 'Run the tests.',
+        provider: 'codex',
+        approval: 'ask',
+        rule: { kind: 'daily', time: '09:00' },
+      }
+      const calls = [
+        ['save', 'schedules.save', { setup }],
+        ['pause', 'schedules.setPaused', { id: 's', paused: true }],
+        ['run', 'schedules.runNow', { id: 's' }],
+        ['remove', 'schedules.remove', { id: 's' }],
+        ['list', 'schedules.list', {}],
+      ] as const
+      for (const [id, method, params] of calls) {
+        local.client.send(JSON.stringify({ id, method, params }))
+      }
+      await vi.waitFor(() =>
+        expect(local.messages.filter((message) => 'id' in message)).toHaveLength(5),
+      )
+      const replies = Object.fromEntries(
+        local.messages.filter((message) => 'id' in message).map((m) => [m['id'], m]),
+      )
+      for (const id of ['save', 'pause', 'run', 'remove']) {
+        expect(replies[id]).toMatchObject({
+          error: {
+            code: 'forbidden',
+            message: 'Schedules can be made and changed only in the app’s own window.',
+          },
+        })
+      }
+      // Reading them is not a change.
+      expect(replies['list']).toMatchObject({ result: { schedules: [] } })
+    } finally {
+      local.client.terminate()
+    }
+  })
+
+  it('stops computer use when the last proven window disconnects', async () => {
+    const { port } = await listen(undefined, 'window-b')
+    const first = await desktopClient(port, 'window-b')
+    const second = await desktopClient(port, 'window-b')
+    first.client.close()
+    await once(first.client, 'close')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([])
+    second.client.terminate()
+    await vi.waitFor(() =>
+      expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([
+        'stopComputerUse()',
+      ]),
+    )
+    // The desktop process's own stop (its key, its main window closing) needs no window.
+    running!.stopComputerUse()
+    expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toHaveLength(2)
   })
 
   it('keeps one setup per chat that the phone and the desktop both follow', async () => {
@@ -2391,3 +2932,26 @@ describe('phone links', () => {
     }
   })
 })
+
+/** A folder's files (not .git) with their contents, and git's view of it: what changes when
+    anything is written there, a commit, a branch switch or a reset included. */
+async function folderHash(folder: string): Promise<string> {
+  const files: string[] = []
+  const walk = async (at: string) => {
+    for (const entry of await readdir(at, { withFileTypes: true })) {
+      if (entry.name === '.git') continue
+      const full = path.join(at, entry.name)
+      if (entry.isDirectory()) await walk(full)
+      else files.push(`${path.relative(folder, full)}:${await readFile(full, 'utf8')}`)
+    }
+  }
+  await walk(folder)
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: folder, windowsHide: true, encoding: 'utf8' })
+  return JSON.stringify([
+    files.sort(),
+    git('rev-parse', 'HEAD'),
+    git('symbolic-ref', '-q', 'HEAD'),
+    git('status', '--porcelain', '--untracked-files=all'),
+  ])
+}

@@ -557,6 +557,63 @@ describe('takeSnapshot of a checkout that matches HEAD', () => {
 })
 
 describe('restoreSnapshot', () => {
+  it('puts back only the files it is given, and the others stay', async () => {
+    write('deleted.txt', 'committed\n')
+    git('add', '.')
+    git('commit', '-m', 'second')
+    const before = await takeSnapshot(repo)
+    write('tracked.txt', 'chat edit\n')
+    write('made.txt', 'chat file\n')
+    rmSync(path.join(repo, 'deleted.txt'))
+    write('foreign.txt', 'someone else\n')
+    write('.gitignore', 'ignored-by-someone\n')
+
+    const replaced = await restoreSnapshot(repo, before.commit, undefined, [
+      'tracked.txt',
+      'made.txt',
+      'deleted.txt',
+      'unchanged.txt',
+    ])
+    expect(replaced.files?.sort()).toEqual(['deleted.txt', 'made.txt', 'tracked.txt'])
+    expect(read('tracked.txt')).toBe('original\n')
+    expect(existsSync(path.join(repo, 'made.txt'))).toBe(false)
+    expect(read('deleted.txt')).toBe('committed\n')
+    expect(read('foreign.txt')).toBe('someone else\n')
+    expect(read('.gitignore')).toBe('ignored-by-someone\n')
+
+    write('foreign.txt', 'someone else again\n')
+    const undone = await restoreSnapshot(repo, replaced.commit, undefined, replaced.files)
+    expect(undone.files?.sort()).toEqual(['deleted.txt', 'made.txt', 'tracked.txt'])
+    expect(read('tracked.txt')).toBe('chat edit\n')
+    expect(read('made.txt')).toBe('chat file\n')
+    expect(existsSync(path.join(repo, 'deleted.txt'))).toBe(false)
+    expect(read('foreign.txt')).toBe('someone else again\n')
+  })
+
+  it('leaves a commit made since alone and puts back only the given files of it', async () => {
+    const before = await takeSnapshot(repo)
+    write('tracked.txt', 'chat edit\n')
+    write('foreign.txt', 'someone else\n')
+    git('add', '.')
+    git('commit', '-m', 'after the checkpoint')
+    const head = git('rev-parse', 'HEAD')
+
+    await restoreSnapshot(repo, before.commit, undefined, ['tracked.txt'])
+    expect(git('rev-parse', 'HEAD')).toBe(head)
+    expect(read('tracked.txt')).toBe('original\n')
+    expect(read('foreign.txt')).toBe('someone else\n')
+    expect(git('status', '--porcelain')).toBe(' M tracked.txt\n')
+  })
+
+  it('touches no file when none of the given ones changed', async () => {
+    const before = await takeSnapshot(repo)
+    write('foreign.txt', 'someone else\n')
+    const replaced = await restoreSnapshot(repo, before.commit, undefined, ['tracked.txt'])
+    expect(replaced.files).toEqual([])
+    expect(read('foreign.txt')).toBe('someone else\n')
+    expect(read('tracked.txt')).toBe('original\n')
+  })
+
   it('preserves leading whitespace in Git paths and leaves ignored lookalikes alone', async () => {
     write('.gitignore', 'victim.txt\n')
     git('add', '.gitignore')

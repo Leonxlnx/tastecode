@@ -30,16 +30,20 @@ import type {
   ApprovalReview,
   DomainEvent,
   Item,
+  PlanMode,
   QueuedTurn,
   Usage,
   UserInputRequest,
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
-import { filesOf, mergeFiles } from './diff'
+import { dropFiles, filesOf, mergeFiles } from './diff'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
+import { parseToolCall } from '../core/dev'
 import {
+  askedTool,
   clip,
+  describe,
   oneLine,
   samePath,
   shown,
@@ -53,6 +57,22 @@ import {
 import { ALWAYS, EXTRA_ACCESS, risk, TOOL } from './words'
 
 export type Entry = { seq?: number | undefined; event: DomainEvent }
+
+/** The tool call a request for access is about, when its words name one (items.ts). */
+const askedCall = (request: ApprovalRequest) =>
+  request.kind === 'permissions' ? askedTool(request.reason) : undefined
+
+/** Whether a tool call is the one an ask names: the same tool, and the same input when both
+    carry it (a streamed call starts with none). */
+function sameCall(item: Item, call: NonNullable<ReturnType<typeof askedTool>>): boolean {
+  if (item.type !== 'tool_call' || item.subagent) return false
+  const own = parseToolCall(item.text)
+  if (own.name !== call.name) return false
+  return !own.args || !call.args || JSON.stringify(own.args) === JSON.stringify(call.args)
+}
+
+/** A file path still absolute once shown: outside the chat's folder (items.ts, `shown`). */
+const OUTSIDE = /^(?:[a-zA-Z]:[\\/]|[\\/])/
 export type ProviderNotice = NonNullable<Item['notice']>
 
 /** One of the server's items, and the row it's drawn as. */
@@ -81,6 +101,20 @@ type Turn = {
   files: ChatFile[]
   diff?: string
   error?: string
+  /** The note its last error was shown as, until the turn ends. */
+  errorRow?: string
+  /** It only planned (the server says so on its start), and how. */
+  plan?: PlanMode
+  /** Its plan came as an item of its own. */
+  planned?: boolean
+  /** The row of the last words it wrote: the plan, when none came on its own. */
+  said?: string
+  /** The steps that ended failed with nothing heard after them: on a Stop, an agent ends
+      what still runs as failed just before the turn's end, so these were stopped. */
+  lastFailed?: string[]
+  /** The steps that had already failed when the user pressed Stop in this window: real
+      failures (a command that exited 1 before a silent model call), not cut off by it. */
+  failedBeforeStop?: string[]
 }
 
 type Ask = {
@@ -110,10 +144,15 @@ const copy = <T extends object>(value: T): T => ({ ...value })
 
 /**
  * What the server says, as it starts again, of a turn its last run left open (its
- * `RESTART_INTERRUPTION_MESSAGE`, right after it ends that turn as stopped). Nothing else
+ * `RESTART_INTERRUPTION_MESSAGE`, right after it ends that turn as stopped), in the wording of
+ * the current product name and of the earlier one a stored chat may still hold. Nothing else
  * marks such a turn; should the words change, the turn just reads as stopped again.
  */
-const RESTART_NOTICE = `Turn interrupted: ${PRODUCT_NAME} restarted. Send a new message to continue.`
+const RESTART_NOTICES = new Set(
+  [PRODUCT_NAME, 'TasteCode'].map(
+    (name) => `Turn interrupted: ${name} restarted. Send a new message to continue.`,
+  ),
+)
 
 export class ChatMirror {
   /** The chat's rows, in order. Private to the mirror: take `history()` for a copy. */
@@ -158,6 +197,8 @@ export class ChatMirror {
   /** The row of a turn that ended on a stop just now: the server's restart notice, if it
       comes next, marks it cut off. */
   private endedOnStop: string | undefined
+  /** Whether the newest turn heard of only planned; none heard yet: undefined. */
+  private lastTurnPlan: boolean | undefined
 
   constructor(options: {
     cwd: string
@@ -181,10 +222,19 @@ export class ChatMirror {
     // server puts a provider's turns found later among the earlier ones by when they ran.
     // Everything after the place read before counts, whatever its order.
     this.replayFrom = this.cursor
+    const planBefore = this.lastTurnPlan
+    this.lastTurnPlan = undefined
     try {
       for (const { seq, event } of entries) this.fold(event, seq)
       this.rebuildDirty()
       this.showOpenAsks()
+      // A chat whose newest turn planned is still in plan mode when it's opened again. A read
+      // with no turn in it leaves plan mode as the window has it.
+      if (this.lastTurnPlan === undefined) this.lastTurnPlan = planBefore
+      else if (this.lastTurnPlan !== (this.info.setup.plan === true)) {
+        const { plan: _plan, ...setup } = this.info.setup
+        this.info.setup = this.lastTurnPlan ? { ...setup, plan: true } : setup
+      }
     } finally {
       this.quiet = false
       this.replayFrom = null
@@ -260,7 +310,15 @@ export class ChatMirror {
     switch (event.type) {
       case 'turn.started': {
         const startedAt = event.turn.createdAt
-        this.turn = { id: event.turn.id, startedAt, out: this.info.tokens.out, files: [] }
+        const plan = event.turn.plan
+        this.turn = {
+          id: event.turn.id,
+          startedAt,
+          out: this.info.tokens.out,
+          files: [],
+          ...(plan ? { plan } : {}),
+        }
+        this.lastTurnPlan = plan !== undefined
         // A new turn starts with no plan: the last one's described work that's done.
         this.tell({ since: startedAt, doing: '', tasks: [] })
         break
@@ -276,7 +334,7 @@ export class ChatMirror {
         this.heard(event.item, true)
         break
       case 'thread.error':
-        if (ended && event.message === RESTART_NOTICE) this.cutOff(ended)
+        if (ended && RESTART_NOTICES.has(event.message)) this.cutOff(ended)
         else this.failed(event.message)
         break
       case 'plan.updated':
@@ -290,6 +348,7 @@ export class ChatMirror {
         // A turn that has ended (its changes undone since) isn't under way again.
         if (this.turn?.id === event.turnId || !this.at.has(`turn:${event.turnId}`))
           this.turnFor(event.turnId).diff = event.diff
+        else this.diffAfterEnd(event.turnId, event.diff)
         break
       case 'approval.requested':
         this.asked(event.request)
@@ -370,7 +429,10 @@ export class ChatMirror {
     if (item.type === 'message' || item.type === 'plan') return this.wrote(item, was)
     if (item.type === 'reasoning') return this.thought(item, was)
     if (item.type === 'error') {
-      if (this.turn) this.turn.error = item.text ?? ''
+      if (this.turn) {
+        this.turn.error = item.text ?? ''
+        this.turn.errorRow = item.id
+      }
       this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
       return this.put({ id: item.id, kind: 'notice', text: item.text ?? '', tone: 'warn' })
     }
@@ -415,7 +477,16 @@ export class ChatMirror {
     const live = item.status === 'started'
     if (live) this.open.set(row, item.id)
     else this.open.delete(row)
-    this.put({ id: row, kind: 'text', text, ...(live ? { live } : {}) })
+    // A plan the agent's own plan mode handed back. A plan turn's last words become its plan
+    // only when the turn ends with none (endTurn).
+    // A plan that ended with no words isn't drawn as one (the turn's last words stand in).
+    const plan = item.type === 'plan' && (live || text.trim()) ? ('native' as const) : undefined
+    const turn = this.turn?.id === item.turnId ? this.turn : undefined
+    // The agent went on after a failed step: that step was not cut off by a Stop.
+    if (turn && item.status !== 'failed') delete turn.lastFailed
+    if (turn?.plan && plan && !live) turn.planned = true
+    else if (turn?.plan && item.role === 'assistant') turn.said = row
+    this.put({ id: row, kind: 'text', text, ...(live ? { live } : {}), ...(plan ? { plan } : {}) })
   }
 
   private thought(item: Item, was: Dev | undefined): void {
@@ -426,6 +497,7 @@ export class ChatMirror {
     const live = item.status === 'started'
     if (live) this.open.set(row, item.id)
     else this.open.delete(row)
+    if (this.turn?.id === item.turnId && item.status !== 'failed') delete this.turn.lastFailed
     // How long it thought: what the agent says, else what this window watched (not a log's).
     const ms = live ? 0 : (item.durationMs ?? (was?.watched ? this.now() - seen : 0))
     this.put({ id: row, kind: 'thinking', ...(live ? { live } : {}), ...(ms > 0 ? { ms } : {}) })
@@ -443,6 +515,11 @@ export class ChatMirror {
     this.dirty.delete(item.id)
     if (kept.status === 'started') this.open.set(row, item.id)
     else this.open.delete(row)
+    const turn = this.turn?.id === item.turnId ? this.turn : undefined
+    if (turn) {
+      if (kept.status !== 'failed') delete turn.lastFailed
+      else if (!turn.lastFailed?.includes(row)) (turn.lastFailed ??= []).push(row)
+    }
     if (kept.type === 'file_change' && kept.status === 'completed' && !dev.counted) {
       dev.counted = true
       const made = toolRow(row, kept, this.cwd)
@@ -502,18 +579,46 @@ export class ChatMirror {
         // A helper whose call was still open doesn't run on either.
         const how = state === 'stopped' ? 'stopped' : 'failed'
         const helper = item.helper ? { helper: endedWithTurn(item.helper, how) } : {}
-        this.put({ ...item, state: 'failed', ...helper })
+        this.put({ ...item, state: state === 'stopped' ? 'done' : 'failed', ...helper })
       }
     }
     this.open.clear()
-    this.closeAsks(state === 'done')
+    // A step a Stop cut off did not fail: it ends with no note, and the turn's line says it
+    // was stopped. A row has no stopped state of its own (host-contracts ChatItem).
+    if (state === 'stopped') {
+      for (const row of turn.lastFailed ?? []) {
+        if (turn.failedBeforeStop?.includes(row)) continue
+        const item = this.rowAt(row)
+        if (item?.kind !== 'tool' || item.state !== 'failed') continue
+        const helper = item.helper ? { helper: endedWithTurn(item.helper, 'stopped') } : {}
+        this.put({ ...item, state: 'done', ...helper })
+      }
+    }
+    this.closeAsks(state === 'done', state === 'stopped')
+    // A plan turn that ended well with no plan of its own: its last words are the plan, a
+    // plain one where the agent has no plan mode and was only told to plan.
+    if (turn.plan && !turn.planned && state === 'done' && turn.said) {
+      const said = this.rowAt(turn.said)
+      if (said?.kind === 'text')
+        this.put({ ...said, plan: turn.plan === 'instructed' ? 'plain' : 'native' })
+    }
 
     const from = turn.startedAt ?? turn.firstAt
     const to = completedAt ?? (this.quiet ? turn.lastAt : this.now())
     const ms = from !== undefined && to !== undefined ? Math.max(0, to - from) : 0
-    const files = turn.diff ? this.shownFiles(filesOf(turn.diff)) : turn.files
+    // A plan turn writes only the agent's own plan file, outside the chat's folder (Claude
+    // Code's plans folder, Grok's session): no change of the project to review or commit.
+    const written = turn.plan ? turn.files.filter((file) => !OUTSIDE.test(file.path)) : turn.files
+    const files = turn.diff ? this.shownFiles(filesOf(turn.diff)) : written
     const tokens = this.info.tokens.out - turn.out
     const why = error ?? turn.error
+    // The error a turn ends on is said once, on the turn's line with its Try again, not also
+    // as the note it first came as. A log being replayed reaches the window whole anyway.
+    if (state === 'failed' && why && turn.errorRow) {
+      const note = this.rowAt(turn.errorRow)
+      if (note?.kind === 'notice' && note.text === why && this.drop(turn.errorRow) && !this.quiet)
+        this.resetOwed = true
+    }
     this.put({
       id: rowId,
       kind: 'turn',
@@ -538,17 +643,66 @@ export class ChatMirror {
    * marks it denied too); one that was allowed, and whose step never showed as an item of its
    * own, went the way the turn did.
    */
-  private closeAsks(well: boolean): void {
+  private closeAsks(well: boolean, stopped = false): void {
     for (const ask of this.asks.values()) {
       const item = ask.row ? this.rowAt(ask.row) : undefined
       if (item?.kind !== 'tool') continue
       const { always: _always, ...rest } = item
       if (item.state === 'asking') this.put({ ...rest, state: 'denied' })
       else if (ask.own && item.state === 'running')
-        this.put({ ...rest, state: well ? 'done' : 'failed' })
+        this.put({ ...rest, state: well || stopped ? 'done' : 'failed' })
     }
     this.asks.clear()
     this.askRows.clear()
+  }
+
+  /**
+   * A turn's change that came after its end: the server works it out from the turn's
+   * checkpoint then, for an agent that reports none of its own. It knows which files were
+   * there before, which the agent's own items may not (a whole-file Write reads as a new
+   * file), so the turn's card and the chat's count go by it. An empty one (the change was
+   * undone since) leaves the card as it was.
+   */
+  private diffAfterEnd(turnId: string, diff: string): void {
+    const rowId = `turn:${turnId}`
+    const row = this.rowAt(rowId)
+    if (row?.kind !== 'turn' || !diff) return
+    const files = this.shownFiles(filesOf(diff))
+    if (files.length === 0) return
+    this.put({ ...row, files })
+    this.tell({ files: mergeFiles(dropFiles(this.info.files, row.files), files) })
+    this.countRows(turnId, files)
+  }
+
+  /**
+   * The turn's file rows say the same as its card once the checkpoint's change is known.
+   * Only a file with one row in the turn: with several, the checkpoint's counts belong to
+   * all of them together and no one row can take them.
+   */
+  private countRows(turnId: string, files: ChatFile[]): void {
+    const rows = new Map<string, string[]>()
+    for (const dev of this.devs.values()) {
+      if (dev.item.turnId !== turnId || dev.item.type !== 'file_change') continue
+      const row = this.rowAt(dev.row)
+      if (row?.kind !== 'tool' || !row.file) continue
+      const at = files.find((file) => samePath(file.path, row.file!.path))
+      if (at) rows.set(at.path, [...(rows.get(at.path) ?? []), dev.row])
+    }
+    for (const [path, ids] of rows) {
+      const file = files.find((one) => one.path === path)
+      const row = ids.length === 1 ? this.rowAt(ids[0]!) : undefined
+      if (!file || row?.kind !== 'tool' || !row.file) continue
+      const { created: _created, ...was } = row.file
+      this.put({
+        ...row,
+        file: {
+          ...was,
+          added: file.added,
+          removed: file.removed,
+          ...(file.created ? { created: true } : {}),
+        },
+      })
+    }
   }
 
   private shownFiles(files: ChatFile[]): ChatFile[] {
@@ -562,9 +716,12 @@ export class ChatMirror {
     if (row?.kind === 'turn') this.put({ ...row, cut: true })
   }
 
-  /** The chat failed: it says so, what was open is closed, and the turn ends on it. */
+  /** The chat failed: it says so, what was open is closed, and the turn ends on it. A turn
+      under way says it on its own line (endTurn); with none, a note does. */
   private failed(message: string): void {
-    this.put({ id: `error:${++this.errors}`, kind: 'notice', text: message, tone: 'warn' })
+    const underWay = this.turn !== undefined && !this.at.has(`turn:${this.turn.id}`)
+    if (!underWay)
+      this.put({ id: `error:${++this.errors}`, kind: 'notice', text: message, tone: 'warn' })
     for (const [id, question] of this.questions) {
       const item = question.row ? this.rowAt(question.row) : undefined
       if (item?.kind === 'question' && item.state === 'open')
@@ -609,6 +766,7 @@ export class ChatMirror {
 
   /** The running step an ask is about, if it shows as an item already. */
   private stepOf(request: ApprovalRequest): string | undefined {
+    const call = askedCall(request)
     for (const [row, id] of this.open) {
       const item = id === undefined ? undefined : this.devs.get(id)?.item
       if (!item || this.askRows.has(row)) continue
@@ -616,26 +774,30 @@ export class ChatMirror {
         if (request.command && item.command?.trim() === request.command.trim()) return row
       } else if (request.kind === 'file_change' && item.type === 'file_change') {
         if (request.path && item.path && samePath(item.path, request.path)) return row
-      }
+      } else if (call && sameCall(item, call)) return row
     }
     return undefined
   }
 
   /** An ask's own row that a step now starting is about: the step takes the row over. */
   private rowOfAsk(item: Item): string | undefined {
-    if (item.type !== 'command' && item.type !== 'file_change') return undefined
+    if (item.type !== 'command' && item.type !== 'file_change' && item.type !== 'tool_call')
+      return undefined
     for (const ask of this.asks.values()) {
       if (!ask.own || !ask.row || ask.state === 'denied') continue
       const { request } = ask
+      const call = item.type === 'tool_call' ? askedCall(request) : undefined
       const same =
         item.type === 'command'
           ? request.kind === 'command' &&
             !!request.command &&
             item.command?.trim() === request.command.trim()
-          : request.kind === 'file_change' &&
-            !!request.path &&
-            !!item.path &&
-            samePath(item.path, request.path)
+          : item.type === 'file_change'
+            ? request.kind === 'file_change' &&
+              !!request.path &&
+              !!item.path &&
+              samePath(item.path, request.path)
+            : !!call && sameCall(item, call)
       if (!same) continue
       ask.own = false
       return ask.row
@@ -644,6 +806,12 @@ export class ChatMirror {
   }
 
   private ownRow(id: string, request: ApprovalRequest): ToolRow {
+    // An ask about one tool call reads as that call's row will: what it does, to what.
+    const call = askedCall(request)
+    if (call) {
+      const said = describe(call.name, call.args, this.cwd)
+      return { id, kind: 'tool', name: call.name, ...said, state: 'asking', always: ALWAYS }
+    }
     const detail =
       request.kind === 'command'
         ? oneLine(request.command ?? '')
@@ -851,8 +1019,15 @@ export class ChatMirror {
           parts: userParts(turn),
           queued: true,
         })
-      } else if (item.kind === 'user' && !item.queued && !this.devs.has(turn.id)) {
-        this.setQueued(turn.id, true)
+      } else if (item.kind === 'user' && !this.devs.has(turn.id)) {
+        if (!item.queued) this.setQueued(turn.id, true)
+        // Shown as it was sent, its pictures have no path yet: the server's copy names where
+        // each was saved, so Edit can put them back in the box (chat/Queued.tsx).
+        const row = this.rowAt(turn.id)
+        if (row?.kind === 'user') {
+          const parts = withPaths(row.parts, turn)
+          if (parts.some((part, at) => part !== row.parts[at])) this.put({ ...row, parts })
+        }
       }
     }
     const left = [...this.listed].filter((id) => !listed.has(id) && this.waiting.has(id))
@@ -862,14 +1037,19 @@ export class ChatMirror {
 
   /** Takes a row out. Events can't say that: the window gets the chat whole next. */
   removeItem(id: string): void {
+    if (this.drop(id)) this.resetOwed = true
+  }
+
+  /** Takes a row out of the mirror's own rows; whether it was there. */
+  private drop(id: string): boolean {
     const index = this.at.get(id)
-    if (index === undefined) return
+    if (index === undefined) return false
     this.items.splice(index, 1)
     this.given.delete(id)
     this.waiting.delete(id)
     this.open.delete(id)
     this.reindex()
-    this.resetOwed = true
+    return true
   }
 
   /** Moves a row to the chat's end. Events can't say that: the window gets the chat whole. */
@@ -954,6 +1134,17 @@ export class ChatMirror {
   /** Whether a turn is under way, as far as the events say. */
   get running(): boolean {
     return this.turn !== undefined
+  }
+
+  /**
+   * The user pressed Stop in this window. What had failed by then failed on its own and keeps
+   * saying so when the turn ends stopped; only what fails from now on was cut off by the Stop.
+   * A turn stopped elsewhere, or read back from its log, has no such mark and is judged by
+   * what came after each failure alone.
+   */
+  stopAsked(): void {
+    if (this.turn && !this.turn.failedBeforeStop)
+      this.turn.failedBeforeStop = [...(this.turn.lastFailed ?? [])]
   }
 
   /** Nothing is under way after all (the server says so), though the log ends mid-turn. */

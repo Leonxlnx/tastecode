@@ -1,0 +1,20 @@
+/* Settings › Schedules (ours: settings/Schedules.tsx). Settings' own form rows and buttons;
+   these rules only keep them inside the form when it is narrow (the window at its smallest,
+   903 px, or Settings in the right panel). */
+
+/* The model and the access level, the days and a row's actions go onto a second line
+   rather than past the form's edge. */
+.f-sched-wrap {
+  flex-wrap: wrap;
+}
+
+/* Narrower than its four levels, the access control scrolls sideways instead of overflowing:
+   its pill only moves along one line, so it must not wrap. */
+.f-sched-wrap > .yl-seg {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.f-sched-wrap > .yl-seg::-webkit-scrollbar {
+  display: none;
+}

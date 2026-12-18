@@ -8,6 +8,7 @@ import type {
 } from '@harness/proc'
 import { describe, expect, it, vi } from 'vitest'
 import { AcpAdapter, type AcpRpc } from './adapter.js'
+import { mapAcpCommands, skillMentionAsCommand } from './commands.js'
 
 vi.mock('@harness/proc', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@harness/proc')>()),
@@ -180,5 +181,60 @@ describe('ACP available commands', () => {
       ],
     ])
     await adapter.dispose()
+  })
+
+  it('sends a skill picked as $name as the skill command Grok runs', async () => {
+    // QA round 6, bug 52: "$user:help ..." reached Grok as plain words and no skill ran.
+    const { adapter, remote } = grokOverAcp()
+    remote.beforeSession.push(['session/update', captured])
+    await adapter.startThread('C:\\repo', { instructions: 'Answer plainly.' })
+    const threadId = `acp-grok-${String(captured.sessionId)}`
+    await adapter.sendTurn(threadId, '$user:help Reply with the first heading line')
+    remote.resolvePrompt({ stopReason: 'end_turn' })
+    await new Promise((resolve) => setImmediate(resolve))
+    await adapter.sendTurn(threadId, 'Now explain it')
+    expect(remote.prompts).toEqual([
+      [{ type: 'text', text: '/user:help Reply with the first heading line' }],
+      [
+        {
+          type: 'text',
+          text: '<system-instructions>\nAnswer plainly.\n</system-instructions>\n\nNow explain it',
+        },
+      ],
+    ])
+    await adapter.dispose()
+  })
+})
+
+describe('skillMentionAsCommand', () => {
+  const commands = mapAcpCommands(
+    (captured.update as { availableCommands: JsonRpcValue[] }).availableCommands,
+  )
+
+  it.each([
+    ['$user:help', '/user:help'],
+    ['$user:help ', '/user:help'],
+    ['$release-notes for 1.2', '/release-notes for 1.2'],
+    ['Please use $user:help to explain MCP', '/user:help Please use to explain MCP'],
+    ['First line\n$code-review\nthe diff', '/code-review First line\nthe diff'],
+    ['$nope $user:help and $release-notes', '/user:help $nope and $release-notes'],
+  ])('sends %j as %j', (text, sent) => {
+    expect(skillMentionAsCommand(text, commands)).toBe(sent)
+  })
+
+  it.each([
+    'Costs $5 and $HOME stays',
+    '$compact is a command, not a skill',
+    '/goal ship $user:help',
+    'price$user:help',
+    '$user:help.',
+  ])('leaves %j as it is', (text) => {
+    expect(skillMentionAsCommand(text, commands)).toBe(text)
+  })
+
+  it('leaves every message alone for an agent without skill commands', () => {
+    expect(skillMentionAsCommand('$user:help hi', [{ name: 'user:help', description: '' }])).toBe(
+      '$user:help hi',
+    )
   })
 })

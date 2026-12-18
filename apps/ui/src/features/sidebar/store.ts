@@ -10,6 +10,7 @@
  * them comes a moment later. A wish is dropped once the list says the same, when the server
  * turns something down (`engine.notice`), or after a few seconds whatever happens.
  */
+import { setGoneFolders } from './gone'
 import { useSyncExternalStore } from 'react'
 import type { ChatSummary, EngineState, HostMessage, Place } from '@yolren/contracts'
 import { host } from '../../host'
@@ -47,6 +48,7 @@ let notices = 0
 
 function set(change: Partial<State>) {
   state = { ...state, ...change }
+  if ('places' in change) setGoneFolders(state.places)
   for (const listener of listeners) listener()
 }
 
@@ -100,6 +102,8 @@ function moved(key: string) {
 }
 
 const pinsMoved = () => moved(PINS_MOVED_KEY)
+/** Whether the folders opened here before have gone to the server (moveFolders). */
+export const foldersMoved = () => moved(FOLDERS_MOVED_KEY)
 
 /**
  * Once, on the first list of projects: the folders opened here before the server kept them

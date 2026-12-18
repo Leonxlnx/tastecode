@@ -29,8 +29,6 @@ const MENU_KEYS = {
   // The right panel (his ⌘⌥B).
   toggleWorkspace: { key: 'b', code: 'KeyB', primary: true, alt: true },
   interrupt: { key: '.', code: 'Period', primary: true },
-  // Search lists the projects (as the classic Switch Project opens the palette on them).
-  switchProject: { key: 'k', code: 'KeyK', primary: true },
 } satisfies Partial<Record<NativeMenuAction, LuneriKeyChord>>
 
 /** The key press a menu action arrives as in the interface; undefined when it has none. */
@@ -48,7 +46,12 @@ export const LUNERI_ZOOM_KEYS = {
  * Commands the interface has with no key: the page does them when the bridge passes them on.
  * focusComposer: the chat box of the tab that's up; previousChat / nextChat: the tab before or
  * after (as its Ctrl+Shift+Tab / Ctrl+Tab); toggleSessionPin: pins or unpins the chat that's
- * up; newProject: Open folder, its way of adding a folder; openPullRequests: Pull requests.
+ * up; newProject: Open folder, its way of adding a folder; openPullRequests: Pull requests;
+ * archiveSession: the chat row's Archive, for the chat that's up; toggleFastMode: the model
+ * picker's Fast switch; toggleDesignMode: Creatify in the chat box that's up; switchProject:
+ * the project picker of New chat's box, where the project of a chat is chosen (an open chat's
+ * is fixed; Search, which the item used to open, lists chats first).
+ * rollback and toggleIsolatedSession have no command there and stay out of the menu.
  */
 export const LUNERI_PAGE_COMMANDS = [
   'focusComposer',
@@ -57,6 +60,10 @@ export const LUNERI_PAGE_COMMANDS = [
   'toggleSessionPin',
   'newProject',
   'openPullRequests',
+  'archiveSession',
+  'toggleFastMode',
+  'toggleDesignMode',
+  'switchProject',
 ] as const satisfies readonly NativeMenuAction[]
 
 export type LuneriPageCommand = (typeof LUNERI_PAGE_COMMANDS)[number]

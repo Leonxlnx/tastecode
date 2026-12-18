@@ -19,6 +19,7 @@ import {
   parseProjectsListResult,
 } from './transport-validation.js'
 import { parseProvidersListResult } from './transport-startup-validation.js'
+import { PRODUCT_NAME } from '@harness/contracts/product'
 
 const RequestFrameSchema = z.object({ id: z.string() })
 
@@ -444,7 +445,7 @@ describe('Transport', () => {
         expect(parse).toHaveBeenCalledTimes(attempt)
         await expect(invalid).rejects.toBeInstanceOf(IndeterminateRequestError)
         await expect(invalid).rejects.toThrow(
-          'The server sent an invalid reply to thread.sendTurn. Restart TasteCode if this keeps happening.',
+          `The server sent an invalid reply to thread.sendTurn. Restart ${PRODUCT_NAME} if this keeps happening.`,
         )
         expect(parse).toHaveBeenCalledOnce()
       }

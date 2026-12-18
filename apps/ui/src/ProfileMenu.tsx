@@ -31,22 +31,23 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { chooseAccount, logoFor, nameOf, resets, tightest, useAgents, useNow } from './agents'
-import avatar from './assets/logo.png'
 import { openLink } from './chat/store'
 import { HELP_LINKS, helpLinkOf } from './help'
-import { HelpIcon, KeyboardIcon, PlusIcon, SettingsIcon } from './icons'
+import { faceOf, shownName, useMe } from './me'
+import { HelpIcon, KeyboardIcon, PlusIcon, ProfileIcon, SettingsIcon } from './icons'
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
 import { light } from './menu'
 import { profilePick, profileRows } from './features/entries'
-import { PRODUCT_NAME } from './product'
 
 const HELP = HELP_LINKS.map((link) => link.label)
 
 const MAC = navigator.userAgent.includes('Mac')
 const EXIT_MS = 100
 const HIGH = 80
-const WIDTH = 216
+/** "Ctrl /" is wider than "⌘/", so the Windows and Linux menu is a little wider to fit the row. */
+export const menuWidth = (mac: boolean) => (mac ? 216 : 232)
+const WIDTH = menuWidth(MAC)
 const ICON_MID = 4 + 10 + 8
 
 function Logo({ src }: { src: string }) {
@@ -59,13 +60,16 @@ export function ProfileMenu({
   anchor,
   onClose,
   onSettings,
+  onProfile,
 }: {
   open: boolean
   anchor: RefObject<HTMLElement | null>
   onClose: (returnFocus: boolean) => void
   onSettings: (section?: string) => void
+  onProfile: () => void
 }) {
   const id = useId()
+  const me = useMe()
   const { agents } = useAgents()
   const now = useNow()
   const usage = agents.flatMap((agent) => {
@@ -175,7 +179,12 @@ export function ProfileMenu({
       if (opens) toggle(active)
       else if (active === 'settings' || active === 'connect' || active === 'shortcuts') {
         onClose(false)
-        onSettings(active === 'shortcuts' ? 'shortcuts' : undefined)
+        onSettings(
+          active === 'shortcuts' ? 'shortcuts' : active === 'connect' ? 'agents' : undefined,
+        )
+      } else if (active === 'me' || active === 'profile') {
+        onClose(false)
+        onProfile()
       } else if (profilePick(active)) onClose(false)
       else {
         onClose(true)
@@ -212,6 +221,7 @@ export function ProfileMenu({
         onClose(false)
         const link = helpLinkOf(key)
         if (key === 'shortcuts') onSettings('shortcuts')
+        else if (key === 'profile') onProfile()
         else if (profilePick(key)) return
         else if (link) openLink(link)
       }}
@@ -249,12 +259,26 @@ export function ProfileMenu({
         <span ref={cardLight} className="yl-dd__hl" aria-hidden />
 
         <div className="yl-dd__profile">
-          <span
-            className="yl-dd__avatar"
-            style={{ backgroundImage: `url(${avatar})` }}
-            aria-hidden
-          />
-          <span className="yl-dd__name">{PRODUCT_NAME}</span>
+          <div
+            id={`${id}-me`}
+            data-row="me"
+            data-active={active === 'me' ? '' : undefined}
+            className="yl-dd__me yl-hov"
+            role="menuitem"
+            aria-label={`${shownName(me)}, open your profile`}
+            onPointerEnter={() => setActive('me')}
+            onClick={() => {
+              onClose(false)
+              onProfile()
+            }}
+          >
+            <span
+              className="yl-dd__avatar"
+              style={{ backgroundImage: `url(${faceOf(me)})` }}
+              aria-hidden
+            />
+            <span className="yl-dd__name">{shownName(me)}</span>
+          </div>
           <div
             id={`${id}-settings`}
             data-row="settings"
@@ -287,7 +311,8 @@ export function ProfileMenu({
             onPointerEnter={() => setActive('connect')}
             onClick={() => {
               onClose(false)
-              onSettings()
+              // TasteCode's: where the agents are connected, not the section last shown.
+              onSettings('agents')
             }}
           >
             <span className="yl-dd__icon">
@@ -379,13 +404,22 @@ export function ProfileMenu({
       <div className="yl-dd__tray">
         <span ref={trayLight} className="yl-dd__hl" aria-hidden />
         {row(
+          'profile',
+          <>
+            <span className="yl-dd__icon">
+              <ProfileIcon />
+            </span>
+            <span className="yl-dd__label">Profile</span>
+          </>,
+        )}
+        {row(
           'shortcuts',
           <>
             <span className="yl-dd__icon">
               <KeyboardIcon />
             </span>
             <span className="yl-dd__label">Keyboard shortcuts</span>
-            <span className="yl-dd__end">{MAC ? '⌘/' : 'Ctrl+/'}</span>
+            <span className="yl-dd__end">{MAC ? '⌘/' : 'Ctrl /'}</span>
           </>,
         )}
         {row(

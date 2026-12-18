@@ -98,10 +98,13 @@ export const PHONE_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
   'thread.diff',
 ])
 
-/** Pushes a phone never receives: its own pairing state and desktop-only previews/simulators. */
-const PHONE_HIDDEN_PUSH = /^\{"channel":"(?:phone|preview|simulator)\./
+/**
+ * Pushes a phone never receives: its own pairing state and desktop-only previews, simulators
+ * and computer use.
+ */
+const PHONE_HIDDEN_PUSH = /^\{"channel":"(?:phone|preview|simulator|computerUse)\./
 /** The same rule by channel name, asked by the push bus before it numbers a push. */
-const PHONE_HIDDEN_CHANNEL = /^(?:phone|preview|simulator)\./
+const PHONE_HIDDEN_CHANNEL = /^(?:phone|preview|simulator|computerUse)\./
 
 const StoredDeviceSchema = z.object({
   id: z.string().min(1),

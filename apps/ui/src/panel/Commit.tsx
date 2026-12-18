@@ -9,15 +9,42 @@
  * tool's: a push only with commits to push or a branch to publish, a pull request only from
  * a branch pushed to origin and up to date. Nothing runs while the chat's turn does.
  */
-import type { ClientMessage, HostMessage, RepoState } from '@yolren/contracts'
+import type {
+  ClientMessage,
+  HostMessage,
+  PullRequestCheck,
+  RepoPullRequest,
+  RepoState,
+} from '@yolren/contracts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { useCurrentChat, useSummary } from '../chat/store'
+import { sendMessage, useChatInfo, useCurrentChat, useSummary } from '../chat/store'
+import { chatFolder } from '../chat/folder'
 import { askPullRequest, type AskedPullRequest } from '../features/commit/ask'
+import {
+  failingChecks,
+  fixMessage,
+  OPEN_MS,
+  readAgainIn,
+  readCheckLog,
+  readFailing,
+  statusOf,
+  STATUS_WORDS,
+  useReadAgain,
+} from '../features/commit/status'
 import { host, request, type Changes } from '../host'
-import { BranchIcon, MergedIcon, PrClosedIcon, RunningIcon } from '../icons'
+import {
+  BranchIcon,
+  CheckDiscIcon,
+  FailedIcon,
+  MergedIcon,
+  PrClosedIcon,
+  RunningIcon,
+} from '../icons'
 import { PullRequestIcon } from '../pages/NavIcons'
+import { shipSummary, SHIP_WORDS, type ShipResult } from '../features/commit/ship'
 import '../styles/features/commit.css'
 import { Tip } from '../Tip'
+import { ShipForm } from './Ship'
 
 const MAC = window.yolren
   ? window.yolren.platform === 'darwin'
@@ -72,6 +99,24 @@ export function pullRequestFrom(message: string | null) {
 const versionOf = (changes: Changes) =>
   changes.files.map((one) => `${one.file}:${one.status}:${one.added}:${one.removed}`).join('|')
 
+/** An error as git or the server said it, a line for each of its lines (git's run on over
+    several, and a command to type is one of them): a line that is a git command is shown as
+    one, to select and copy. */
+export function ErrorLines({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/).filter((line) => line.trim())
+  return lines.map((line, at) =>
+    /^git\s/.test(line.trim()) ? (
+      <code key={at} className="f-commit-cmd">
+        {line.trim()}
+      </code>
+    ) : (
+      <span key={at} className="f-commit-line">
+        {line}
+      </span>
+    ),
+  )
+}
+
 export function CommitBox({
   path,
   changes,
@@ -89,18 +134,22 @@ export function CommitBox({
   const current = useCurrentChat()
   const summary = useSummary(current)
   // The chat on the card, when Changes shows its folder.
-  const chat = summary && (summary.cwd || summary.work) === path ? summary.id : undefined
+  const chat = summary && chatFolder(summary) === path ? summary.id : undefined
   const running = chat !== undefined && summary?.state === 'running'
   const files = changes.files.length
   const version = versionOf(changes)
 
   const [state, setState] = useState<RepoState | null>(null)
   const [reads, setReads] = useState(0)
+  /** Answers to those reads: the wait for the next one counts from the latest. */
+  const [answers, setAnswers] = useState(0)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<{ text: string; pr?: AskedPullRequest } | null>(null)
   const [form, setForm] = useState(false)
+  /** Ship's form is up, or its chain runs. */
+  const [shipping, setShipping] = useState(false)
   // The last commit's message: a pull request opened after it starts from it.
   const [last, setLast] = useState<string | null>(null)
   const alive = useRef(true)
@@ -118,7 +167,8 @@ export function CommitBox({
   }, [])
 
   // What the branch can do next: read as it comes up, when the branch or the changes move,
-  // after each write, and when the window comes back to the front.
+  // after each write, when the chat's turn starts or ends (its agent may have pushed or
+  // opened a pull request), and when the window comes back to the front.
   useEffect(() => {
     if (!active || !host.engine) return
     let live = true
@@ -128,12 +178,14 @@ export function CommitBox({
       (id) => ({ type: 'repo.read', id, ...place, ...(again ? { fresh: true } : {}) }),
       'repo.state',
     ).then((answer) => {
-      if (live) setState(answer.state)
+      if (!live) return
+      setState(answer.state)
+      setAnswers((n) => n + 1)
     })
     return () => {
       live = false
     }
-  }, [active, path, chat, changes.branch, files, reads])
+  }, [active, path, chat, changes.branch, files, reads, running])
 
   useEffect(() => {
     if (!active) return
@@ -141,6 +193,41 @@ export function CommitBox({
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [active])
+
+  // Its pull request's checks and review move on GitHub on their own: read again while
+  // Changes is up and the window can be seen (features/commit/status.ts). The wait starts
+  // over when a read is asked and again when its answer comes: the server keeps GitHub's
+  // answer for a minute from when gh finished, so a wait counted from the ask alone would
+  // land inside that minute and get the same answer back.
+  useReadAgain(active && host.engine ? readAgainIn(state?.pr) : null, reads + answers, () =>
+    setReads((n) => n + 1),
+  )
+
+  // Which checks failed, while they fail: asked of the host again at most every five minutes,
+  // and at once when a new failure follows checks that ran again.
+  const failingPr = state?.pr && failingChecks(state.pr) ? state.pr : undefined
+  const failKey = failingPr ? `${failingPr.repo}#${failingPr.number}` : null
+  const [failing, setFailing] = useState<{ key: string; checks: PullRequestCheck[] } | null>(null)
+  const asked = useRef<{ key: string; at: number } | null>(null)
+  const currentFail = useRef(failKey)
+  useEffect(() => {
+    currentFail.current = failKey
+  })
+  useEffect(() => {
+    if (!failKey || !failingPr) {
+      asked.current = null
+      setFailing(null)
+      return
+    }
+    if (!active) return
+    const last = asked.current
+    if (last?.key === failKey && Date.now() - last.at < OPEN_MS) return
+    asked.current = { key: failKey, at: Date.now() }
+    void readFailing(failingPr.repo, failingPr.number).then((answer) => {
+      if (alive.current && currentFail.current === failKey)
+        setFailing({ key: failKey, checks: answer.checks })
+    })
+  }, [active, failKey, state])
 
   // Other changes than the ones it was drafted for: the drafted message goes.
   useEffect(() => {
@@ -155,7 +242,7 @@ export function CommitBox({
   const push = state?.push
   const create = state?.create
   const pr = state?.pr
-  const anything = files > 0 || push || create || pr || error || done || form
+  const anything = files > 0 || push || create || pr || error || done || form || shipping
   if (!anything) return null
 
   const ready = message.trim().length > 0 && !busy && !running
@@ -243,6 +330,38 @@ export function CommitBox({
     askPullRequest(made)
   }
 
+  // What Ship did: a commit counts as the commit box's would, the branch is read again (with
+  // GitHub, so its pull request's chip and checks come), and the end says what happened.
+  const shipped = (result: ShipResult, text: string) => {
+    setShipping(false)
+    if (result.done.includes('commit')) {
+      drafted.current = null
+      setMessage((now) => (now === text ? '' : now))
+      setLast(text)
+      onChanged()
+    }
+    fresh.current = true
+    setReads((n) => n + 1)
+    const said = shipSummary(result)
+    if (result.failed) return setError(`${said}\n${result.failed.error}`)
+    const made = result.pr
+    setDone({
+      text: said,
+      ...(made && result.branch
+        ? {
+            pr: {
+              ...made,
+              title: text.trim().split('\n')[0]?.trim() ?? '',
+              branch: result.branch,
+              ...(result.base ? { base: result.base } : {}),
+              draft: false,
+              folder: path,
+            },
+          }
+        : {}),
+    })
+  }
+
   const showPr = () => {
     if (!pr) return
     askPullRequest({
@@ -328,8 +447,32 @@ export function CommitBox({
           )}
         </div>
       )}
+      {head && pr && (
+        <PrStatus
+          pr={pr}
+          failing={failing && failing.key === failKey ? failing.checks : NO_CHECKS}
+          chat={chat}
+          running={running}
+        />
+      )}
 
-      {form && create ? (
+      {shipping ? (
+        <ShipForm
+          key="ship"
+          path={path}
+          chat={chat}
+          title={summary?.title}
+          branch={branch}
+          state={state}
+          message={message}
+          blocked={running}
+          onDone={shipped}
+          onCancel={() => {
+            setError(null)
+            setShipping(false)
+          }}
+        />
+      ) : form && create ? (
         <PullRequestForm
           key="pr"
           branch={create.branch}
@@ -393,6 +536,22 @@ export function CommitBox({
                 <Tip label={COMMIT_WORDS.draftHint} above />
               </button>
               <span className="yl-side__gap" />
+              {head && (
+                <button
+                  type="button"
+                  className="f-commit-btn yl-hov yl-tipped"
+                  aria-label={SHIP_WORDS.shipHint}
+                  disabled={busy !== null || running}
+                  onClick={() => {
+                    setError(null)
+                    setDone(null)
+                    setShipping(true)
+                  }}
+                >
+                  {SHIP_WORDS.ship}
+                  <Tip label={SHIP_WORDS.shipHint} above end />
+                </button>
+              )}
               <button
                 className="f-commit-btn yl-tipped"
                 data-ink=""
@@ -408,12 +567,12 @@ export function CommitBox({
         )
       )}
 
-      {running && (files > 0 || push || form) && (
+      {running && (files > 0 || push || form || shipping) && (
         <p className="yl-set__note f-commit-note">{COMMIT_WORDS.wait}</p>
       )}
       {error && (
         <p className="yl-set__note yl-set__note--error f-commit-note" role="alert">
-          {error}
+          <ErrorLines text={error} />
         </p>
       )}
       {done && !error && (
@@ -430,6 +589,115 @@ export function CommitBox({
         </p>
       )}
     </section>
+  )
+}
+
+const NO_CHECKS: PullRequestCheck[] = []
+/** How long Fix CI stays busy after sending, while the chat's turn gets going. */
+const SENT_HOLD_MS = 3000
+
+/**
+ * Where the branch's open pull request stands, under its row: its checks (which one failed),
+ * with the Pull requests list's own marks and words, its review (asked-for changes in the
+ * list's amber), and Fix CI once a failed check is known and the chat works in this folder.
+ */
+function PrStatus({
+  pr,
+  failing,
+  chat,
+  running,
+}: {
+  pr: RepoPullRequest
+  failing: PullRequestCheck[]
+  chat: string | undefined
+  running: boolean
+}) {
+  const { checks, review } = statusOf(pr, failing)
+  if (!checks && !review) return null
+  const fix = checks?.state === 'failing' && failing.length > 0 && chat !== undefined
+  return (
+    <div className="f-commit-status" aria-label="Pull request status">
+      {checks && (
+        <>
+          <span className="yl-pr__check" data-high={checks.state === 'failing' || undefined}>
+            {checks.state === 'failing' ? (
+              <FailedIcon />
+            ) : checks.state === 'pending' ? (
+              <RunningIcon kind="chase" />
+            ) : (
+              <CheckDiscIcon />
+            )}
+          </span>
+          <span className="f-commit-checks">{checks.words}</span>
+        </>
+      )}
+      {checks && review && (
+        <span className="f-commit-sep" aria-hidden>
+          ·
+        </span>
+      )}
+      {review && (
+        <span className="yl-pr__word" data-high={review.state === 'changes' || undefined}>
+          {review.words}
+        </span>
+      )}
+      <span className="f-commit-gap" />
+      {fix &&
+        (running ? (
+          // While the turn runs nothing is read from the chat: its stream stays out of here.
+          <button className="f-commit-btn yl-hov" disabled>
+            {STATUS_WORDS.fix}
+          </button>
+        ) : (
+          <FixCi pr={pr} failing={failing} chat={chat} />
+        ))}
+    </div>
+  )
+}
+
+/** Hands the chat's agent the failed check and the end of its log, as one plain message, on
+    the chat's own agent, model and mode. */
+function FixCi({
+  pr,
+  failing,
+  chat,
+}: {
+  pr: RepoPullRequest
+  failing: PullRequestCheck[]
+  chat: string
+}) {
+  const setup = useChatInfo(chat)?.setup
+  const [busy, setBusy] = useState(false)
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  const fix = async () => {
+    if (busy || !setup) return
+    setBusy(true)
+    const first = failing[0]
+    const log = first?.url ? await readCheckLog(first.url) : {}
+    sendMessage(chat, [{ text: fixMessage(pr, failing, log) }], setup)
+    // Held a moment longer, until the chat says its turn runs: a second press isn't a
+    // second message.
+    setTimeout(() => {
+      if (alive.current) setBusy(false)
+    }, SENT_HOLD_MS)
+  }
+  return (
+    <button
+      className="f-commit-btn yl-hov yl-tipped"
+      disabled={busy || !setup}
+      aria-busy={busy || undefined}
+      aria-label={STATUS_WORDS.fixHint}
+      onClick={() => void fix()}
+    >
+      <Busyable busy={busy}>{STATUS_WORDS.fix}</Busyable>
+      <Tip label={STATUS_WORDS.fixHint} above end />
+    </button>
   )
 }
 

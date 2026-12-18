@@ -1,7 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
+import { ChatMirror } from '../../ui/src/engine/chat/mirror.js'
 import { emptyThread, reduceEventLog, threadItems } from '../../ui/src/engine/lib/thread-store.js'
 import { compactHistoryReplay } from './history-replay.js'
+import { Store } from './store.js'
 
 const item = (id: string, text: string, status: Item['status'] = 'started'): Item => ({
   id,
@@ -16,6 +21,81 @@ const item = (id: string, text: string, status: Item['status'] = 'started'): Ite
 function entries(events: DomainEvent[]): Array<{ seq: number; event: DomainEvent }> {
   return events.map((event, index) => ({ seq: index + 1, event }))
 }
+
+describe('a turn’s change after a restart', () => {
+  it('keeps each ended turn’s own change, so its card reads the same from a reloaded store', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'history-replay-diff-'))
+    const file = path.join(dir, 'events.db')
+    const edit = ['--- a/src/app.js', '+++ b/src/app.js', '@@ -2 +2 @@', '-b', '+B'].join('\n')
+    // What the turn really changed, as the server works it out from its checkpoint after the
+    // turn ended: more than the one call the agent reported.
+    const checkpoint = [
+      'diff --git a/src/app.js b/src/app.js',
+      '--- a/src/app.js',
+      '+++ b/src/app.js',
+      '@@ -1,3 +1,3 @@',
+      '-a',
+      '-b',
+      '-c',
+      '+A',
+      '+B',
+      '+C',
+    ].join('\n')
+    const turn = (id: string, createdAt: number): DomainEvent => ({
+      type: 'turn.started',
+      turn: { id, threadId: 'thread-1', status: 'running', createdAt },
+    })
+    try {
+      const store = new Store(file)
+      store.addProject('/repo')
+      store.addThread({ id: 'thread-1', projectPath: '/repo', provider: 'codex', title: 'T' })
+      for (const event of [
+        turn('t1', 1),
+        {
+          type: 'item.completed',
+          item: {
+            id: 'f1',
+            turnId: 't1',
+            type: 'file_change',
+            status: 'completed',
+            path: 'src/app.js',
+            text: edit,
+            createdAt: 2,
+          },
+        },
+        { type: 'turn.completed', turnId: 't1', status: 'completed', completedAt: 3 },
+        { type: 'diff.updated', turnId: 't1', diff: checkpoint },
+        turn('t2', 4),
+        // A streamed answer: its start and end are one item, which the replay folds.
+        { type: 'item.started', item: { ...item('m2', ''), turnId: 't2' } },
+        { type: 'item.delta', turnId: 't2', itemId: 'm2', textDelta: 'Done' },
+        {
+          type: 'item.completed',
+          item: { ...item('m2', 'Done', 'completed'), turnId: 't2' },
+        },
+        { type: 'turn.completed', turnId: 't2', status: 'completed', completedAt: 5 },
+      ] satisfies DomainEvent[])
+        store.append('thread-1', event)
+      store.close()
+
+      const reloaded = new Store(file)
+      const replay = compactHistoryReplay(reloaded.history('thread-1'))
+      reloaded.close()
+      const chat = new ChatMirror({
+        cwd: '/repo',
+        setup: { agent: 'codex', model: '', effort: '', mode: 'ask' },
+        now: () => 10,
+      })
+      chat.replay(replay)
+      const card = chat.history().items.find((one) => one.kind === 'turn' && one.id === 'turn:t1')
+      expect(card).toMatchObject({ files: [{ path: 'src/app.js', added: 3, removed: 3 }] })
+      const row = chat.history().items.find((one) => one.kind === 'tool')
+      expect(row).toMatchObject({ file: { path: 'src/app.js', added: 3, removed: 3 } })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('history replay compaction', () => {
   it('orders late-imported old turns before retaining the latest plan and diff', () => {
@@ -67,6 +147,8 @@ describe('history replay compaction', () => {
           outputTokens: 1,
           reasoningTokens: 0,
           totalTokens: 2,
+          // Running totals: the later report replaces this one.
+          cumulative: true,
         },
       },
       {
@@ -77,6 +159,7 @@ describe('history replay compaction', () => {
           outputTokens: 2,
           reasoningTokens: 0,
           totalTokens: 4,
+          cumulative: true,
         },
       },
       { type: 'item.completed', item: item('reply', '', 'completed') },
@@ -137,6 +220,64 @@ describe('history replay compaction', () => {
     const live = reduceEventLog(emptyThread, history)
     expect(live.usage?.contextWindow).toBe(200_000)
     expect(reduceEventLog(emptyThread, compactHistoryReplay(history)).usage).toEqual(live.usage)
+  })
+
+  it("keeps every turn's token counts, which a client adds up", () => {
+    // As Claude Code reports a turn: the turn's own counts, then a context reading of
+    // its own with no counts (adapter-claude-code toUsage and contextUsage).
+    const counts = (inputTokens: number, outputTokens: number, costUsd: number): DomainEvent => ({
+      type: 'usage.updated',
+      usage: {
+        inputTokens,
+        cachedInputTokens: 50_000,
+        outputTokens,
+        reasoningTokens: 0,
+        totalTokens: inputTokens + 50_000 + outputTokens,
+        costUsd,
+      },
+    })
+    const reading = (totalTokens: number): DomainEvent => ({
+      type: 'usage.updated',
+      usage: {
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens,
+        contextWindow: 1_000_000,
+      },
+    })
+    const turn = (id: string, reports: DomainEvent[]): DomainEvent[] => [
+      { type: 'turn.started', turn: { id, threadId: 'thread-1', status: 'running', createdAt: 1 } },
+      ...reports,
+      { type: 'turn.completed', turnId: id, status: 'completed', completedAt: 2 },
+    ]
+    const history = entries([
+      ...turn('turn-1', [counts(4, 141, 0.11), reading(34_026)]),
+      ...turn('turn-2', [counts(6, 197, 0.02), reading(34_176)]),
+      ...turn('turn-3', [counts(1, 5, 0.01), reading(34_300)]),
+    ])
+    const spent = (list: Array<{ event: DomainEvent }>) =>
+      list.reduce(
+        (sum, { event }) =>
+          event.type === 'usage.updated'
+            ? {
+                in: sum.in + event.usage.inputTokens,
+                out: sum.out + event.usage.outputTokens,
+                cost: sum.cost + (event.usage.costUsd ?? 0),
+              }
+            : sum,
+        { in: 0, out: 0, cost: 0 },
+      )
+
+    const compacted = compactHistoryReplay(history)
+
+    expect(spent(compacted)).toEqual(spent(history))
+    // The context readings are snapshots: only the last one stays.
+    expect(
+      compacted.filter(({ event }) => event.type === 'usage.updated' && event.usage.contextWindow),
+    ).toHaveLength(1)
+    expect(reduceEventLog(emptyThread, compacted)).toEqual(reduceEventLog(emptyThread, history))
   })
 
   it('leaves an already-final replay exact', () => {

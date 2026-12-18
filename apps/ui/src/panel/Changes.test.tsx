@@ -1,0 +1,161 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Changes, Done } from '../host'
+
+const FOLDER = 'E:/work/notes'
+const NO_REPO: Changes = { repo: false, root: FOLDER, branch: null, files: [] }
+const STARTED: Changes = {
+  repo: true,
+  root: FOLDER,
+  branch: 'main',
+  files: [{ file: 'todo.md', status: 'untracked', added: 3, removed: 0 }],
+}
+
+/** What the host answers: the folder's changes, and how starting a repository goes. */
+const answers = {
+  changes: NO_REPO as Changes,
+  start: { ok: true } as Done,
+  patch: '' as string,
+}
+const started: string[] = []
+/** The folders Changes read, and the chat's own checkout when it has one. */
+const read: string[] = []
+const chat: { checkout?: string } = {}
+
+vi.mock('../host', () => ({
+  host: { engine: false, available: true },
+  readChanges: async (path: string) => {
+    read.push(path)
+    return answers.changes
+  },
+  readPatch: async () => ({ patch: answers.patch }),
+  request: async () => ({}),
+  startRepository: async (path: string) => {
+    started.push(path)
+    if (answers.start.ok) answers.changes = STARTED
+    return answers.start
+  },
+}))
+vi.mock('../chat/store', () => ({
+  useCurrentChat: () => 'c1',
+  useSummary: (id: string | null) =>
+    id ? { id, cwd: FOLDER, title: 'A chat', state: 'idle', ...chat } : null,
+  useChatInfo: () => null,
+  sendMessage: () => 'c1',
+}))
+vi.mock('../workspace', () => ({
+  useWorkspace: () => ({}),
+  projectOf: () => ({ id: '', name: '', path: '', opened: false }),
+  openFolder: async () => {},
+}))
+vi.mock('../flip', () => ({ snapshot: () => null, play: () => {} }))
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+
+const { ChangesPane } = await import('./Changes')
+
+let root: Root
+let place: HTMLDivElement
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
+const text = () => place.textContent ?? ''
+const button = (words: string) =>
+  [...place.querySelectorAll('button')].find((one) => one.textContent === words)
+const draw = async () => {
+  await act(async () => root.render(<ChangesPane active close={() => {}} open={() => {}} />))
+  await settle()
+}
+
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  answers.changes = NO_REPO
+  answers.start = { ok: true }
+  answers.patch = ''
+  started.length = 0
+  read.length = 0
+  delete chat.checkout
+  place = document.createElement('div')
+  document.body.append(place)
+  root = createRoot(place)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  place.remove()
+})
+
+describe('Changes in a folder git cannot read', () => {
+  it('says git is not installed, with the line that installs it, and offers no repository', async () => {
+    answers.changes = { ...NO_REPO, git: 'missing' }
+    await draw()
+    expect(text()).toContain("Git isn't installed.")
+    const line = place.querySelector('code')?.textContent
+    expect(line).toBe(
+      navigator.userAgent.includes('Mac') ? 'xcode-select --install' : 'winget install Git.Git',
+    )
+    expect(text()).not.toContain('Not a git repository')
+    expect(button('Start a repository here')).toBeUndefined()
+  })
+
+  it('starts a repository in a folder that has none, then lists its files', async () => {
+    await draw()
+    expect(text()).toContain('Not a git repository')
+    await act(async () => button('Start a repository here')!.click())
+    await settle()
+    expect(started).toEqual([FOLDER])
+    expect(text()).not.toContain('Not a git repository')
+    expect(place.querySelector('.yl-chg__name')?.textContent).toBe('todo.md')
+    expect(place.querySelector('.yl-chg__letter')?.textContent).toBe('U')
+  })
+
+  it('shows why a repository could not be started, and stays as it was', async () => {
+    answers.start = { ok: false, error: 'Permission denied' }
+    await draw()
+    await act(async () => button('Start a repository here')!.click())
+    await settle()
+    expect(started).toEqual([FOLDER])
+    expect(text()).toContain('Not a git repository')
+    expect(text()).toContain('Permission denied')
+  })
+})
+
+describe('Changes of a chat with its own checkout', () => {
+  it('lists the checkout, never the project folder', async () => {
+    chat.checkout = 'E:/checkouts/c1/notes'
+    await draw()
+    expect(read.length).toBeGreaterThan(0)
+    expect(new Set(read)).toEqual(new Set(['E:/checkouts/c1/notes']))
+  })
+
+  it('lists the project folder for a chat that works there', async () => {
+    await draw()
+    expect(new Set(read)).toEqual(new Set([FOLDER]))
+  })
+})
+
+describe('A diff edited outside the app', () => {
+  const ONE: Changes = {
+    repo: true,
+    root: FOLDER,
+    branch: 'main',
+    files: [{ file: 'notes.md', status: 'modified', added: 1, removed: 1 }],
+  }
+  const diffText = () =>
+    [...place.querySelectorAll('.yl-diff__text')].map((line) => line.textContent).join('\n')
+
+  it('shows the lines on disk when an edit keeps the +/- counts', async () => {
+    answers.changes = ONE
+    answers.patch = '@@ -1 +1 @@\n-old line\n+the agnet wrote this\n'
+    await draw()
+    await act(async () => place.querySelector<HTMLButtonElement>('.yl-chg__row')!.click())
+    await settle()
+    expect(diffText()).toContain('the agnet wrote this')
+    // Fixed in an editor: still +1 −1, so the folder's list reads exactly as before.
+    answers.patch = '@@ -1 +1 @@\n-old line\n+the agent wrote this\n'
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    await settle()
+    await settle()
+    expect(diffText()).toContain('the agent wrote this')
+    expect(diffText()).not.toContain('the agnet wrote this')
+  })
+})

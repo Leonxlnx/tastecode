@@ -26,14 +26,14 @@ const NONE: Record<ResourceKind, ResourceList> = {
   servers: { cwd: '', agent: '', kind: 'servers', items: [] },
 }
 
-const keyOf = (kind: ResourceKind, agent: string, cwd: string) =>
-  `${kind}\u0000${agent}\u0000${cwd}`
+const keyOf = (kind: ResourceKind, agent: string, cwd: string, account: string) =>
+  `${kind}\u0000${agent}\u0000${cwd}\u0000${account}`
 
 if (host.engine) {
   host.on((message) => {
     if (message.type !== 'resources.list') return
     const { type: _type, ...list } = message
-    lists.set(keyOf(list.kind, list.agent, list.cwd), list)
+    lists.set(keyOf(list.kind, list.agent, list.cwd, list.account ?? ''), list)
     for (const listener of listeners) listener()
   })
 }
@@ -43,17 +43,24 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener)
 }
 
-/** Asks the engine for a list, unless it was asked for a moment ago. */
-export function askResources(kind: ResourceKind, cwd: string, agent: string) {
+/** Asks the engine for a list, unless it was asked for a moment ago. `account`: the account of
+    the agent the message goes to ('': the one its new chats start on). */
+export function askResources(kind: ResourceKind, cwd: string, agent: string, account = '') {
   if (!host.engine) return
-  const key = keyOf(kind, agent, cwd)
+  const key = keyOf(kind, agent, cwd, account)
   if (Date.now() - (askedAt.get(key) ?? -Infinity) < FRESH_MS) return
   askedAt.set(key, Date.now())
-  host.send({ type: 'resources.read', cwd, kind, ...(agent ? { agent } : {}) })
+  host.send({
+    type: 'resources.read',
+    cwd,
+    kind,
+    ...(agent ? { agent } : {}),
+    ...(account ? { account } : {}),
+  })
 }
 
 /** A list as last read; null while it's never been, and always with no engine to ask. */
-export const useResources = (kind: ResourceKind, cwd: string, agent: string) =>
+export const useResources = (kind: ResourceKind, cwd: string, agent: string, account = '') =>
   useSyncExternalStore(subscribe, () =>
-    host.engine ? (lists.get(keyOf(kind, agent, cwd)) ?? null) : NONE[kind],
+    host.engine ? (lists.get(keyOf(kind, agent, cwd, account)) ?? null) : NONE[kind],
   )

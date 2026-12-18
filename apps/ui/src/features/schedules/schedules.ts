@@ -1,0 +1,121 @@
+/**
+ * Scheduled chats as the window knows them (Settings › Schedules): a small store outside React,
+ * read with useSchedules(), fed by the engine's `schedules.state` (engine/schedules/service.ts),
+ * which answers from TasteCode's server. Asked for the first time when something reads it.
+ *
+ * Without a server to ask (a plain browser with no engine) there are no schedules: the state
+ * says so at once.
+ */
+import { useSyncExternalStore } from 'react'
+import type { ScheduleDraft, ScheduledChat, SchedulesState, ScheduleWhen } from '@yolren/contracts'
+import { host } from '../../host'
+import { askSettings } from '../../settingsAsk'
+
+// Holds the window's state: a hot update would start it over empty and never ask again.
+if (import.meta.hot) import.meta.hot.accept(() => location.reload())
+
+const NOTHING: SchedulesState = { known: false, available: true, list: [] }
+
+let state: SchedulesState = host.engine ? NOTHING : { known: true, available: false, list: [] }
+let watching = false
+const listeners = new Set<() => void>()
+
+if (host.engine) {
+  host.on((message) => {
+    if (message.type !== 'schedules.state') return
+    state = message.schedules
+    for (const listener of listeners) listener()
+  })
+}
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener)
+  if (!watching && host.engine) {
+    watching = true
+    host.send({ type: 'schedules.watch' })
+  }
+  return () => void listeners.delete(listener)
+}
+
+export const useSchedules = () => useSyncExternalStore(subscribe, () => state)
+
+/** The project Settings › Schedules shows alone: the one whose menu opened it ("Schedules…"),
+    until "Show all" is pressed. Undefined: every project's. */
+let onlyProject: string | undefined
+const onlyListeners = new Set<() => void>()
+const subscribeOnly = (listener: () => void) => {
+  onlyListeners.add(listener)
+  return () => void onlyListeners.delete(listener)
+}
+function setOnlyProject(project: string | undefined) {
+  onlyProject = project
+  for (const listener of onlyListeners) listener()
+}
+export const useSchedulesProject = () => useSyncExternalStore(subscribeOnly, () => onlyProject)
+
+/** A project's menu: Settings › Schedules with that project's schedules alone. */
+export function showSchedulesOf(project: string) {
+  setOnlyProject(project)
+  askSettings('schedules')
+}
+export const showAllSchedules = () => setOnlyProject(undefined)
+
+export const saveSchedule = (draft: ScheduleDraft) => host.send({ type: 'schedules.save', draft })
+export const pauseSchedule = (id: string, paused: boolean) =>
+  host.send({ type: 'schedules.pause', id, paused })
+export const removeSchedule = (id: string) => host.send({ type: 'schedules.remove', id })
+export const runSchedule = (id: string) => host.send({ type: 'schedules.run', id })
+
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+/** Monday first, as a week is usually read. */
+export const WEEK = [1, 2, 3, 4, 5, 6, 0] as const
+export const dayName = (day: number) => DAY_NAMES[day] ?? ''
+
+/** "Every day at 09:00", "Mon, Wed, Fri at 09:00", "Once, 2026-12-18 at 09:00". */
+export function whenText(when: ScheduleWhen): string {
+  if (when.kind === 'daily') return `Every day at ${when.time}`
+  if (when.kind === 'once') return `Once, ${when.date} at ${when.time}`
+  const days = WEEK.filter((day) => when.days.includes(day))
+  if (days.length === 7) return `Every day at ${when.time}`
+  if (days.length === 5 && !days.includes(0) && !days.includes(6)) return `Weekdays at ${when.time}`
+  return `${days.map(dayName).join(', ')} at ${when.time}`
+}
+
+/** "Fri 18 Dec, 09:00": a run's time, in the system's own way of writing dates. */
+export function runTime(at: number): string {
+  const date = new Date(at)
+  const day = date.toLocaleDateString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  })
+  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return `${day}, ${time}`
+}
+
+const SKIPPED: Record<
+  NonNullable<Extract<ScheduledChat['last'], { outcome: 'skipped' }>>['reason'],
+  string
+> = {
+  late: 'Skipped: the app was closed when it was due',
+  limit: 'Skipped: the account was at its limit',
+  folderMissing: 'Skipped: the project’s folder is gone',
+  running: 'Skipped: the run before was still working',
+  error: 'Didn’t start',
+}
+
+/** What the last run did, in a line. */
+export function lastText(last: NonNullable<ScheduledChat['last']>): string {
+  if (last.outcome === 'started') return `Ran ${runTime(last.at)}${last.manual ? ' (by hand)' : ''}`
+  const base = `${SKIPPED[last.reason]} (${runTime(last.due)})`
+  return last.detail && last.reason === 'error' ? `${base}: ${last.detail}` : base
+}
+
+/** Today's date as the form's date field takes it, in this computer's time zone. */
+export function today(now = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+
+export const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
+export const DATE_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/

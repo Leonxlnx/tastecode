@@ -49,6 +49,7 @@ const loadGrok = retryableLazy(() => import('@harness/adapter-grok'))
 const loadAcp = retryableLazy(() => import('@harness/adapter-acp'))
 const loadAntigravity = retryableLazy(() => import('@harness/adapter-antigravity'))
 const loadOpenCode = retryableLazy(() => import('@harness/adapter-opencode'))
+const loadPi = retryableLazy(() => import('@harness/adapter-pi'))
 
 export type ProviderLoginResult = {
   loginId: string | null
@@ -246,7 +247,8 @@ export type ProviderControlsOptions = {
    * of waiting seconds for a vendor process.
    */
   limitSnapshot?: { read: () => string | undefined; write: (value: string) => void }
-  createCodex?: () => CodexControlAdapter | Promise<CodexControlAdapter>
+  /** Makes the Codex control process; `accountHome` is the folder it runs in (absent: the default). */
+  createCodex?: (accountHome?: string) => CodexControlAdapter | Promise<CodexControlAdapter>
   services?: Partial<Record<ProviderId, ProviderServices>>
   /**
    * The config folder of the provider account these controls run as; absent,
@@ -509,7 +511,10 @@ const defaultServices = {
       throw new Error('To remove an OpenCode sign-in, run "opencode auth logout" in a terminal.')
     },
   },
-  pi: {},
+  pi: {
+    // Pi has no status command; it signs in per model provider (see the adapter).
+    account: async () => (await loadPi()).piAccount(),
+  },
   'claude-code': {
     validateMcpServer: validateClaudeMcpServer,
     // Claude reports its commands and servers only from a running agent. A
@@ -1662,6 +1667,22 @@ export class ProviderControls {
     )
   }
 
+  /**
+   * The agent refused a run because the account is signed out. The held sign-in is read once
+   * more, past the cache (a read already on its way answers instead); when it now says signed
+   * out where it said signed in, clients hear that as a sign-in change and read the account.
+   */
+  async recheckAccount(provider: ProviderId, agent?: string): Promise<void> {
+    if (this.#closed) return
+    const entry = this.#accounts.get(accountKey(provider, agent))
+    if (entry?.reading) return
+    const before = entry?.value?.signedIn
+    if (entry) entry.at = Number.NEGATIVE_INFINITY
+    const account = await this.forProvider(provider).account(agent)
+    if (before === true && !account.signedIn && !this.#closed)
+      this.#options.onLogin?.(provider, { loginId: null, success: false, error: null })
+  }
+
   #forgetAccounts(provider: ProviderId): void {
     const prefix = accountKey(provider, undefined)
     this.#accountsAsked.add(prefix)
@@ -1785,7 +1806,7 @@ export class ProviderControls {
       this.#assertOpen(generation)
       const home = this.#options.accountHome
       return this.#options.createCodex
-        ? this.#options.createCodex()
+        ? this.#options.createCodex(home)
         : new (await loadCodex()).CodexAdapter(home === undefined ? {} : { accountHome: home })
     })
     const entry: ProcessEntry = {

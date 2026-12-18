@@ -1,6 +1,8 @@
 import type { ChatEvent, ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '../core/dev'
+import { PRODUCT_NAME } from '../../product'
+import { chatMarkdown } from '../../chat/copy-markdown'
 import { ChatMirror, type Entry } from './mirror'
 import { ALWAYS } from './words'
 
@@ -319,6 +321,86 @@ describe('tools', () => {
     })
   })
 
+  it('counts a whole-file Write over a file that was there by the turn’s own diff', () => {
+    // The agent's Write carries the whole file and cannot say it was there; the server works
+    // the turn's change out from its checkpoint once the turn has ended, and that says.
+    const written = ['--- /dev/null', '+++ b/src/app.js', '@@ -0,0 +1,3 @@', '+a', '+B', '+c'].join(
+      '\n',
+    )
+    const checkpoint = [
+      'diff --git a/src/app.js b/src/app.js',
+      '--- a/src/app.js',
+      '+++ b/src/app.js',
+      '@@ -1,3 +1,3 @@',
+      ' a',
+      '-b',
+      '+B',
+      ' c',
+    ].join('\n')
+    const events: DomainEvent[] = [
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/app.js', text: written }),
+      completed(),
+      { type: 'diff.updated', turnId: 't1', diff: checkpoint },
+    ]
+    const live = run(events)
+    const turn = live.history().items.find((one) => one.kind === 'turn')
+    expect(turn).toMatchObject({ files: [{ path: 'src/app.js', added: 1, removed: 1 }] })
+    expect(live.info.files).toEqual([{ path: 'src/app.js', added: 1, removed: 1 }])
+    // Read again from the chat's log, the same.
+    const replayed = mirror()
+    replayed.replay(log(events))
+    expect(replayed.history().items.find((one) => one.kind === 'turn')).toMatchObject({
+      files: [{ path: 'src/app.js', added: 1, removed: 1 }],
+    })
+    expect(replayed.info.files).toEqual([{ path: 'src/app.js', added: 1, removed: 1 }])
+  })
+
+  it('shows the turn’s real change on the Write row and in the Markdown copy', () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `+line ${i}`)
+    const written = ['--- /dev/null', '+++ b/src/app.js', '@@ -0,0 +1,40 @@', ...lines].join('\n')
+    const checkpoint = [
+      'diff --git a/src/app.js b/src/app.js',
+      '--- a/src/app.js',
+      '+++ b/src/app.js',
+      '@@ -1,3 +1,3 @@',
+      ' a',
+      '-b',
+      '-c',
+      '+B',
+      '+C',
+    ].join('\n')
+    const events: DomainEvent[] = [
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/app.js', text: written }),
+      completed(),
+    ]
+    const live = run(events)
+    const tool = () => live.history().items.find((one) => one.kind === 'tool')
+    // Until the change is known: what the agent's own item says.
+    expect(tool()).toMatchObject({ file: { path: 'src/app.js', added: 40, removed: 0 } })
+    const after = run([...events, { type: 'diff.updated', turnId: 't1', diff: checkpoint }])
+    const row = after.history().items.find((one) => one.kind === 'tool')
+    expect(row).toMatchObject({ file: { path: 'src/app.js', added: 2, removed: 2 } })
+    expect((row as { file: { created?: boolean } }).file.created).toBeUndefined()
+    const markdown = chatMarkdown({ title: 'T', cwd: '' }, after.history().items)
+    expect(markdown).toContain('+2 −2')
+    expect(markdown).not.toContain('+40')
+  })
+
+  it('keeps the card of an ended turn when its change is undone later', () => {
+    const diff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-old', '+new'].join('\n')
+    const chat = run([
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/a.ts', text: diff }),
+      completed(),
+      { type: 'diff.updated', turnId: 't1', diff: '' },
+    ])
+    expect(chat.history().items.find((one) => one.kind === 'turn')).toMatchObject({
+      files: [{ path: 'src/a.ts', added: 1, removed: 1 }],
+    })
+  })
+
   it('reads a tool call by its name and arguments', () => {
     const chat = run([
       started(),
@@ -340,6 +422,96 @@ describe('tools', () => {
     })
   })
 
+  // The app's own server keeps its id `tastecode` (agents keep permissions under its tools'
+  // names); a row names the product instead, in each form engines name its tools.
+  it.each([
+    'mcp__tastecode__browser_read_text',
+    'tastecode.browser_read_text',
+    'tastecode_browser_read_text',
+  ])('says what the app’s own Browser tool does, in each form engines name it: %s', (name) => {
+    const chat = run([
+      started(),
+      end({ id: 'x1', type: 'tool_call', text: `${name}\n{"selector":"#count"}\nok` }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({
+      name,
+      tool: 'other',
+      title: 'Browser read text',
+      detail: '#count',
+    })
+  })
+
+  // D7 of the first real-agent run: every Browser row said "Syntax", and a page on 127.0.0.1
+  // counted as going online.
+  it('shows the page a Browser row opens, and calls only a page elsewhere going online', () => {
+    const chat = run([
+      started(),
+      end({
+        id: 'x1',
+        type: 'tool_call',
+        text: 'mcp__tastecode__browser_open\n{"url":"http://127.0.0.1:5102/"}\nok',
+      }),
+      end({
+        id: 'x2',
+        type: 'tool_call',
+        text: 'mcp__tastecode__browser_navigate\n{"url":"https://example.com/docs"}\nok',
+      }),
+      end({ id: 'x3', type: 'tool_call', text: 'mcp__tastecode__browser_click\n{"x":4,"y":9}' }),
+    ])
+    expect(chat.history().items.slice(0, 3)).toEqual([
+      expect.objectContaining({
+        tool: 'other',
+        title: 'Browser open',
+        detail: '127.0.0.1:5102',
+      }),
+      expect.objectContaining({
+        tool: 'web',
+        title: 'Browser navigate',
+        detail: 'example.com/docs',
+      }),
+      expect.objectContaining({ tool: 'other', title: 'Browser click', detail: '4, 9' }),
+    ])
+    for (const row of chat.history().items.slice(0, 3))
+      expect(row).not.toMatchObject({ detail: PRODUCT_NAME })
+  })
+
+  // The simulator's server is the app's too (id `tastecode-simulator`, kept for the same reason).
+  it.each(['mcp__tastecode-simulator__tap', 'tastecode-simulator.tap', 'tastecode-simulator_tap'])(
+    'names the app’s simulator server by the product: %s',
+    (name) => {
+      const chat = run([
+        started(),
+        end({ id: 'x1', type: 'tool_call', text: `${name}\n{"x":1,"y":2}\nok` }),
+      ])
+      expect(chat.history().items[0]).toMatchObject({ name, title: 'Tap', detail: PRODUCT_NAME })
+    },
+  )
+
+  // A bundled skill's id carries the app's Claude Code plugin name; the row shows the skill.
+  it('shows a bundled skill by its own name', () => {
+    const chat = run([
+      started(),
+      end({ id: 'x1', type: 'tool_call', text: 'Skill\n{"skill":"tastecode:cinetic"}\nok' }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ title: 'Skill', detail: 'cinetic' })
+  })
+
+  it('keeps another plugin’s skill name as it is', () => {
+    const chat = run([
+      started(),
+      end({ id: 'x1', type: 'tool_call', text: 'Skill\n{"skill":"acme:docs"}\nok' }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ title: 'Skill', detail: 'acme:docs' })
+  })
+
+  it('names another MCP server by its id', () => {
+    const chat = run([
+      started(),
+      end({ id: 'x1', type: 'tool_call', text: 'mcp__github__list_issues\n{}\nnone' }),
+    ])
+    expect(chat.history().items[0]).toMatchObject({ title: 'List issues', detail: 'github' })
+  })
+
   it('still shows what it has no row for', () => {
     const chat = run([started(), end({ id: 'z1', type: 'unknown', text: 'raw frame' })])
     expect(chat.history().items[0]).toMatchObject({
@@ -357,9 +529,94 @@ describe('tools', () => {
       completed('t1', 'interrupted'),
     ])
     const [command, text, turn] = chat.history().items
-    expect(command).toMatchObject({ state: 'failed' })
+    // Stopped, not failed: the step ends with no note, the turn's line says it was stopped.
+    expect(command).toMatchObject({ state: 'done' })
     expect(text).toEqual({ id: 'm1', kind: 'text', text: '' })
     expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('does not call the steps an agent ended as failed on a Stop failed', () => {
+    // As Claude Code's adapter ends what still runs when it is stopped: failed, then the
+    // turn's end, with nothing between.
+    const chat = run([
+      started(),
+      begin({ id: 'q1', type: 'tool_call', text: 'AskUserQuestion\n{}' }),
+      begin({ id: 'c1', type: 'command', command: 'sleep 99' }),
+      end({ id: 'q1', type: 'tool_call', text: 'AskUserQuestion\n{}', status: 'failed' }),
+      end({ id: 'c1', type: 'command', command: 'sleep 99', status: 'failed' }),
+      completed('t1', 'interrupted'),
+    ])
+    const [question, command, turn] = chat.history().items
+    expect(question).toMatchObject({ id: 'q1', state: 'done' })
+    expect(command).toMatchObject({ id: 'c1', state: 'done' })
+    expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('keeps Failed for a step that failed before the agent went on, and when not stopped', () => {
+    const stopped = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'false', status: 'failed', text: 'exit 1' }),
+      end({ id: 'm1', type: 'message', role: 'assistant', text: 'That failed, trying again.' }),
+      begin({ id: 'c2', type: 'command', command: 'sleep 99' }),
+      end({ id: 'c2', type: 'command', command: 'sleep 99', status: 'failed' }),
+      completed('t1', 'interrupted'),
+    ])
+    const rows = stopped.history().items
+    expect(rows.find((row) => row.id === 'c1')).toMatchObject({ state: 'failed' })
+    expect(rows.find((row) => row.id === 'c2')).toMatchObject({ state: 'done' })
+
+    const failed = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'false', status: 'failed' }),
+      completed('t1', 'failed'),
+    ])
+    expect(failed.history().items[0]).toMatchObject({ id: 'c1', state: 'failed' })
+    const finished = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'false', status: 'failed' }),
+      completed('t1', 'completed'),
+    ])
+    expect(finished.history().items[0]).toMatchObject({ id: 'c1', state: 'failed' })
+  })
+
+  it('keeps Failed for a step that failed before Stop was pressed, with nothing heard between', () => {
+    // A test command exits 1, the agent's next model call says nothing yet, the user stops.
+    const chat = mirror()
+    const before: DomainEvent[] = [
+      started(),
+      end({ id: 'c1', type: 'command', command: 'pnpm test', status: 'failed', text: 'exit 1' }),
+    ]
+    for (const [index, event] of before.entries()) chat.apply(event, index + 1)
+    chat.stopAsked()
+    chat.apply(completed('t1', 'interrupted'), 3)
+    const [command, turn] = chat.history().items
+    expect(command).toMatchObject({ id: 'c1', state: 'failed' })
+    expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('still calls a step the agent ended as failed after Stop was pressed stopped', () => {
+    const chat = mirror()
+    chat.apply(started(), 1)
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'sleep 99' }), 2)
+    chat.stopAsked()
+    chat.apply(end({ id: 'c1', type: 'command', command: 'sleep 99', status: 'failed' }), 3)
+    chat.apply(completed('t1', 'interrupted'), 4)
+    const [command, turn] = chat.history().items
+    expect(command).toMatchObject({ id: 'c1', state: 'done' })
+    expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('tells the two apart in one turn: failed before the Stop, cut off after it', () => {
+    const chat = mirror()
+    chat.apply(started(), 1)
+    chat.apply(end({ id: 'c1', type: 'command', command: 'false', status: 'failed' }), 2)
+    chat.apply(begin({ id: 'c2', type: 'command', command: 'sleep 99' }), 3)
+    chat.stopAsked()
+    chat.apply(end({ id: 'c2', type: 'command', command: 'sleep 99', status: 'failed' }), 4)
+    chat.apply(completed('t1', 'interrupted'), 5)
+    const rows = chat.history().items
+    expect(rows.find((row) => row.id === 'c1')).toMatchObject({ state: 'failed' })
+    expect(rows.find((row) => row.id === 'c2')).toMatchObject({ state: 'done' })
   })
 })
 
@@ -402,6 +659,96 @@ describe('asks', () => {
     expect(chat.history().items).toEqual([
       expect.objectContaining({ id: 'ask:a1', state: 'done', output: 'ok', name: 'shell' }),
     ])
+  })
+
+  // F1 of the first real-agent run: Claude Code asks for a tool with its id on the first line,
+  // its own explanation, then the input; every such card read "Grant extra access
+  // mcp__tastecode__browser_open …".
+  const toolAsk = (id: string, name: string, input: object) => ({
+    id,
+    kind: 'permissions' as const,
+    reason: `${name}\nClaude wants to use ${name}\n${JSON.stringify(input)}`,
+    createdAt: 1,
+  })
+
+  it('names the app’s tool an ask is about in words, as the call’s row does', () => {
+    const chat = run([
+      started(),
+      {
+        type: 'approval.requested',
+        request: toolAsk('a2', 'mcp__tastecode__browser_open', { url: 'http://127.0.0.1:5102/' }),
+      },
+    ])
+    expect(chat.history().items).toEqual([
+      {
+        id: 'ask:a2',
+        kind: 'tool',
+        tool: 'other',
+        name: 'mcp__tastecode__browser_open',
+        title: 'Browser open',
+        detail: '127.0.0.1:5102',
+        state: 'asking',
+        always: ALWAYS,
+      },
+    ])
+    // The call that then starts takes the row over: one row, not two.
+    chat.settleApproval('ask:a2', true)
+    chat.apply({ type: 'approval.resolved', id: 'a2' }, 10)
+    chat.apply(
+      begin({
+        id: 'x1',
+        type: 'tool_call',
+        text: 'mcp__tastecode__browser_open\n{"url":"http://127.0.0.1:5102/"}',
+      }),
+      11,
+    )
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({
+        id: 'ask:a2',
+        state: 'running',
+        title: 'Browser open',
+      }),
+    ])
+  })
+
+  it('puts an ask about a tool on the row of the call it is about', () => {
+    const chat = run([
+      started(),
+      begin({ id: 'x1', type: 'tool_call', text: 'Skill\n{"skill":"design-taste-frontend"}' }),
+      {
+        type: 'approval.requested',
+        request: toolAsk('a3', 'Skill', { skill: 'design-taste-frontend' }),
+      },
+    ])
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({
+        id: 'x1',
+        title: 'Skill',
+        detail: 'design-taste-frontend',
+        state: 'asking',
+        always: ALWAYS,
+      }),
+    ])
+    expect(chat.approvalOf('x1')).toBe('a3')
+  })
+
+  it('keeps the old words for an ask that names no tool', () => {
+    const chat = run([
+      started(),
+      {
+        type: 'approval.requested',
+        request: {
+          id: 'a4',
+          kind: 'permissions',
+          reason: 'Requested access to the network',
+          createdAt: 1,
+        },
+      },
+    ])
+    expect(chat.history().items[0]).toMatchObject({
+      title: 'Grant extra access',
+      detail: 'Requested access to the network',
+    })
   })
 
   it('marks a refused ask denied', () => {
@@ -528,7 +875,7 @@ describe('questions', () => {
 })
 
 describe('a failure', () => {
-  it('says so and ends the turn on it', () => {
+  it('ends the turn on it, said once on the turn’s line', () => {
     const chat = run([
       started(),
       begin({ id: 'c1', type: 'command', command: 'x' }),
@@ -537,7 +884,6 @@ describe('a failure', () => {
     ])
     expect(chat.history().items).toEqual([
       expect.objectContaining({ id: 'c1', state: 'failed' }),
-      { id: 'error:1', kind: 'notice', text: 'The agent stopped answering', tone: 'warn' },
       expect.objectContaining({
         id: 'turn:t1',
         state: 'failed',
@@ -546,35 +892,115 @@ describe('a failure', () => {
     ])
     expect(chat.info.turns).toBe(1)
   })
+
+  it('is a note when no turn is under way', () => {
+    const chat = run([
+      started(),
+      completed(),
+      { type: 'thread.error', threadId: 'th', message: 'The agent stopped answering' },
+    ])
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({ id: 'turn:t1', state: 'done' }),
+      { id: 'error:1', kind: 'notice', text: 'The agent stopped answering', tone: 'warn' },
+    ])
+  })
+
+  // An engine's error item that ends the turn (Claude Code's API errors, #2644) came out
+  // twice: as a note and again on the failed turn's line.
+  const limited = "Claude's rate limit was reached. Try again in a few minutes."
+  const ended = [
+    started(),
+    end({ id: 'u1', type: 'message', role: 'user', text: 'hello' }),
+    end({ id: 'e1', type: 'error', role: 'assistant', text: limited }),
+    completed('t1', 'failed'),
+  ]
+
+  it('that an error item ended the turn on is said once, on the turn’s line', () => {
+    expect(run(ended).history().items).toEqual([
+      expect.objectContaining({ id: 'u1', kind: 'user' }),
+      expect.objectContaining({ id: 'turn:t1', state: 'failed', error: limited }),
+    ])
+  })
+
+  it('reads the same from its log, and live the window ends with the same chat', () => {
+    const replayed = mirror()
+    replayed.replay(log(ended))
+    expect(replayed.history().items).toEqual(run(ended).history().items)
+    expect(replayed.drain().reset).toBe(false)
+
+    const chat = mirror()
+    let shown: ChatItem[] = []
+    for (const [index, event] of ended.entries()) {
+      chat.apply(event, index + 1)
+      const { events: out, reset } = chat.drain()
+      shown = reset ? chat.history().items : applied(shown, out)
+    }
+    expect(shown).toEqual(chat.history().items)
+  })
+
+  it('stays a note when the turn went on and ended well', () => {
+    const chat = run([
+      started(),
+      end({ id: 'e1', type: 'error', text: 'One tool failed' }),
+      end({ id: 'm1', type: 'message', role: 'assistant', text: 'Done anyway' }),
+      completed(),
+    ])
+    expect(chat.history().items).toEqual([
+      { id: 'e1', kind: 'notice', text: 'One tool failed', tone: 'warn' },
+      { id: 'm1', kind: 'text', text: 'Done anyway' },
+      expect.objectContaining({ id: 'turn:t1', state: 'done' }),
+    ])
+  })
+
+  it('keeps a note that says something else than what the turn ended on', () => {
+    const chat = run([
+      started(),
+      end({ id: 'e1', type: 'error', text: 'One tool failed' }),
+      { type: 'thread.error', threadId: 'th', message: 'The agent stopped answering' },
+      completed('t1', 'failed'),
+    ])
+    expect(chat.history().items).toEqual([
+      { id: 'e1', kind: 'notice', text: 'One tool failed', tone: 'warn' },
+      expect.objectContaining({
+        id: 'turn:t1',
+        state: 'failed',
+        error: 'The agent stopped answering',
+      }),
+    ])
+  })
 })
 
 describe('a turn the app closed on', () => {
-  const restart = {
+  const restartIn = (name: string) => ({
     type: 'thread.error' as const,
     threadId: 'th',
-    message: 'Turn interrupted: TasteCode restarted. Send a new message to continue.',
-  }
-
-  it('is marked cut off, in place of the restart notice', () => {
-    const chat = run([
-      started(),
-      begin({ id: 'c1', type: 'command', command: 'x' }),
-      end({ id: 'c1', type: 'command', command: 'x', status: 'failed' }),
-      completed('t1', 'interrupted', 9000),
-      restart,
-    ])
-    expect(chat.history().items).toEqual([
-      expect.objectContaining({ id: 'c1' }),
-      expect.objectContaining({ id: 'turn:t1', state: 'stopped', ms: 8000, cut: true }),
-    ])
+    message: `Turn interrupted: ${name} restarted. Send a new message to continue.`,
   })
+  const restart = restartIn(PRODUCT_NAME)
+
+  // A chat stored before the rename holds the notice in the earlier name's wording.
+  it.each([PRODUCT_NAME, 'TasteCode'])(
+    'is marked cut off, in place of the restart notice in %s’s words',
+    (name) => {
+      const chat = run([
+        started(),
+        begin({ id: 'c1', type: 'command', command: 'x' }),
+        end({ id: 'c1', type: 'command', command: 'x', status: 'failed' }),
+        completed('t1', 'interrupted', 9000),
+        restartIn(name),
+      ])
+      expect(chat.history().items).toEqual([
+        expect.objectContaining({ id: 'c1' }),
+        expect.objectContaining({ id: 'turn:t1', state: 'stopped', ms: 8000, cut: true }),
+      ])
+    },
+  )
 
   it('is only the turn that ended just before the notice', () => {
     const chat = run([started(), completed('t1', 'interrupted'), started('t2', 5000), restart])
     expect(chat.history().items).toEqual([
       expect.not.objectContaining({ cut: true }),
-      { id: 'error:1', kind: 'notice', text: restart.message, tone: 'warn' },
-      expect.objectContaining({ id: 'turn:t2', state: 'failed' }),
+      expect.objectContaining({ id: 'turn:t2', state: 'failed', error: restart.message }),
     ])
   })
 })
@@ -706,6 +1132,27 @@ describe('your own messages', () => {
       queued: true,
     })
     expect(chat.setQueue([])).toEqual(['local:1', 'other'])
+  })
+
+  it("gives a waiting message's pictures the paths the server's queue names", () => {
+    const chat = run([started()])
+    chat.addUser(
+      'local:1',
+      [{ image: 'shot.png', thumb: 'data:image/png;base64,T' }, { text: 'look' }],
+      10,
+      true,
+    )
+    chat.setQueue([{ id: 'local:1', text: 'look', attachments: ['C:/t/shot.png'], createdAt: 10 }])
+    expect(chat.history().items.at(-1)).toEqual({
+      id: 'local:1',
+      kind: 'user',
+      at: 10,
+      parts: [
+        { image: 'shot.png', thumb: 'data:image/png;base64,T', path: 'C:/t/shot.png' },
+        { text: 'look' },
+      ],
+      queued: true,
+    })
   })
 
   it('takes a row out by sending the chat whole', () => {

@@ -63,12 +63,19 @@ export async function createProject(parent: string, name: string, git: boolean) 
   if (git) {
     try {
       await runGit(['init', '-b', 'main'], { cwd: path, timeout: 10_000 })
-    } catch {
+    } catch (error) {
+      // The project is made either way; without git it says so (Changes says how to get git).
+      if (gitMissing(error))
+        return { path, note: `Git isn’t installed, so ${trimmed} was made without a repository.` }
       await runGit(['init'], { cwd: path, timeout: 10_000 }).catch(() => undefined)
     }
   }
   return { path }
 }
+
+/** runGit's failure when there is no git to run (git.ts `missing`, or execFile's own). */
+const gitMissing = (error: unknown) =>
+  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT'
 
 function nameOf(url: string) {
   return (
@@ -99,11 +106,13 @@ export async function cloneProject(parent: string, url: string, name?: string) {
     })
     return { path }
   } catch (error) {
-    const said = String((error as { stderr?: string }).stderr ?? '')
-      .trim()
+    const lines = String((error as { stderr?: string }).stderr ?? '')
       .split('\n')
-      .filter((line) => !line.startsWith('Cloning into'))
-      .pop()
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('Cloning into'))
+    // git's own reason is its first fatal line; the last line can be the tail of a hint
+    // ("and the repository exists.") that says nothing on its own.
+    const said = lines.find((line) => line.startsWith('fatal:')) ?? lines.pop()
     return { error: said?.replace(/^fatal:\s*/, '').slice(0, 200) || 'The clone didn’t work.' }
   }
 }

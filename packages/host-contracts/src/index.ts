@@ -2,19 +2,21 @@
  * Messages between the window and the host process. They cross a MessagePort as structured
  * clones, and both ends are ours, so there is no runtime schema check on this hot path.
  */
-import type { AgentExtras, AgentsStateExtras } from './agents-extra'
+import type { AgentAccountExtras, AgentExtras, AgentsStateExtras } from './agents-extra'
 import type { ChatDraftMessage, ChatQuestionExtras } from './answers-extra'
 import type { AgentsSetupClientMessage, AgentsSetupHostMessage } from './agentset-extra'
-import type { ChatCan, ChatSendExtras } from './chat-extra'
+import type { ChatCan, ChatSendExtras, ChatSetupExtras, ChatTextExtras } from './chat-extra'
 import type { ImageClientMessage, ImageHostMessage } from './image-extra'
 import type { PhoneClientMessage, PhoneHostMessage } from './phone-extra'
 import type { RepoClientMessage, RepoHostMessage } from './git-extra'
 import type { McpExtraClientMessage, McpExtraHostMessage } from './mcp-extra'
 import type { ChatHelper, HelpersClientMessage, HelpersHostMessage } from './helpers-extra'
 import type { PrClientMessage, PrHostMessage } from './pr-extra'
+import type { ChecksClientMessage, ChecksHostMessage } from './checks-extra'
 import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
+import type { ReviewClientMessage, ReviewHostMessage } from './review-extra'
 import type {
   ChatPlacesClientMessage,
   ChatSummaryPlaces,
@@ -27,27 +29,41 @@ import type { ChatActivity, ShellClientMessage, ShellHostMessage } from './shell
 import type { FeedbackClientMessage, FeedbackHostMessage } from './feedback-extra'
 import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
+import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
+import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
+import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
+import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
+import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
+import type { BackgroundClientMessage, BackgroundHostMessage } from './background-extra'
 
 export * from './agents-extra'
+export * from './background-extra'
 export * from './agentset-extra'
 export * from './answers-extra'
 export * from './browser-extra'
+export * from './changes-extra'
 export * from './chat-extra'
+export * from './computer-extra'
 export * from './image-extra'
+export * from './imports-extra'
 export * from './phone-extra'
 export * from './git-extra'
 export * from './mcp-extra'
 export * from './helpers-extra'
 export * from './pr-extra'
+export * from './checks-extra'
 export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
+export * from './review-extra'
 export * from './places-extra'
 export * from './devices-extra'
 export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
 export * from './composer-extra'
+export * from './schedules-extra'
+export * from './profile-extra'
 
 /** Window → host. */
 export type ClientMessage =
@@ -81,7 +97,15 @@ export type ClientMessage =
   | { type: 'agents.use'; agent: AgentId; account: string }
   | { type: 'agents.signIn'; agent: AgentId; account: string }
   | { type: 'agents.cancelSignIn'; agent: AgentId; account: string }
+  /** Keys typed into an account's sign-in terminal (`AgentAccount.signInTerminal`), as a
+      terminal sends them. */
+  | { type: 'agents.signInInput'; agent: AgentId; account: string; data: string }
+  /** The size the window shows an account's sign-in terminal at. */
+  | { type: 'agents.signInResize'; agent: AgentId; account: string; cols: number; rows: number }
   | { type: 'agents.signOut'; agent: AgentId; account: string }
+  /** Spends one of an account's limit resets (`AgentAccount.resets`): only on the person's
+      confirmed click, once per click. */
+  | { type: 'agents.reset'; agent: AgentId; account: string }
   | { type: 'chat.watch' }
   | { type: 'chat.open'; chat: string }
   /** More of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one of them
@@ -179,8 +203,10 @@ export type ClientMessage =
   | McpExtraClientMessage
   | WorkspaceClientMessage
   | PrClientMessage
+  | ChecksClientMessage
   | QueueClientMessage
   | RestoreClientMessage
+  | ReviewClientMessage
   | PlacesClientMessage
   | ChatPlacesClientMessage
   | ShellClientMessage
@@ -191,6 +217,12 @@ export type ClientMessage =
   | AgentsSetupClientMessage
   | AgentBrowserClientMessage
   | DevicesClientMessage
+  | ComputerClientMessage
+  | SchedulesClientMessage
+  | ChangesClientMessage
+  | ProfileClientMessage
+  | ImportsClientMessage
+  | BackgroundClientMessage
 
 export type HostMessage =
   | { type: 'ready'; platform: string; shell: string }
@@ -219,14 +251,14 @@ export type HostMessage =
       mtime?: number
     }
   | { type: 'fs.done'; id: string; ok: boolean; error?: string; mtime?: number }
-  | {
+  | ({
       type: 'git.changes'
       id: string
       repo: boolean
       root: string
       branch: string | null
       files: Change[]
-    }
+    } & ChangesExtras)
   | { type: 'git.patch'; id: string; patch: string | null; truncated?: boolean }
   | { type: 'ports.info'; id: string; ports: { port: number; command: string }[] }
   | {
@@ -279,15 +311,24 @@ export type HostMessage =
     }
   | { type: 'github.done'; id: string; ok: boolean; error?: string }
   | { type: 'project.where'; path: string }
-  | { type: 'project.made'; id: string; path?: string; error?: string }
+  | {
+      type: 'project.made'
+      id: string
+      path?: string
+      error?: string
+      /** Made, with something to know about it (no git to set up a repository with). */
+      note?: string
+    }
   | ImageHostMessage
   | PhoneHostMessage
   | RepoHostMessage
   | McpExtraHostMessage
   | WorkspaceHostMessage
   | PrHostMessage
+  | ChecksHostMessage
   | QueueHostMessage
   | RestoreHostMessage
+  | ReviewHostMessage
   | PlacesHostMessage
   | ShellHostMessage
   | HelpersHostMessage
@@ -297,6 +338,11 @@ export type HostMessage =
   | AgentsSetupHostMessage
   | AgentBrowserHostMessage
   | DevicesHostMessage
+  | ComputerHostMessage
+  | SchedulesHostMessage
+  | ProfileHostMessage
+  | ImportsHostMessage
+  | BackgroundHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
@@ -327,7 +373,12 @@ export type AgentAccount = {
   until?: number
   signingIn?: 'starting' | 'browser'
   problem?: string
-}
+  /** How many limit resets the account has to spend (the designer's); none: it has none, or
+      its agent has no such thing. */
+  resets?: number
+  /** A reset is being spent. */
+  resetting?: boolean
+} & AgentAccountExtras
 
 export type Agent = {
   id: AgentId
@@ -364,7 +415,7 @@ export type ChatSetup = {
   /** The account of its agent a new chat starts on, or a chat moves to (an id in
       `agents.state`). None: the agent's account in use. */
   account?: string
-}
+} & ChatSetupExtras
 
 export type ChatPart =
   | { text: string }
@@ -387,11 +438,31 @@ export type ChatSummary = {
   updated: number
   state: ChatState
   unread: boolean
+  /** At rest after its last turn was cut when the app closed: it reads as stopped. */
+  stopped?: boolean
   kind?: ChatKind
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
   work?: string
+  /** The chat's own checkout (a private git worktree of its project, on `branch`): the
+      folder its agent works in, and the one its files, changes, terminals and commits are
+      in. Absent when it works in `cwd` itself (or in `work`). */
+  checkout?: string
+  /** What in it waits for you, oldest first: open asks, open questions, a plan waiting for a go.
+      Absent when nothing does, and from a host that doesn't say. */
+  waiting?: ChatWaiting[]
 } & ChatSummaryPlaces
+
+/** One thing a chat waits for you on (`ChatSummary.waiting`). */
+export type ChatWaiting = {
+  /** The request's id for an ask or a question; `plan:<turn>` for a plan. */
+  id: string
+  kind: 'approval' | 'question' | 'plan'
+  /** What is asked, on one line: the command, the file, the question; the plan's first line. */
+  text: string
+  /** When it began to wait. */
+  since: number
+}
 
 export type ChatHit = { chat: string; item: string; who: 'you' | 'agent'; text: string }
 
@@ -502,7 +573,7 @@ export type ChatItem =
       /** Sent while a turn was under way: it goes to the agent when that ends. */
       queued?: boolean
     }
-  | { id: string; kind: 'text'; text: string; live?: boolean }
+  | ({ id: string; kind: 'text'; text: string; live?: boolean } & ChatTextExtras)
   | { id: string; kind: 'thinking'; live?: boolean; ms?: number }
   | {
       id: string
@@ -636,6 +707,7 @@ export type DesktopBridge = {
   setPinned(pinned: boolean): void
   notify(note: { title: string; body: string; tag: string }): void
   onNotificationClick(listener: (tag: string) => void): void
+  theme(source: 'system' | 'light' | 'dark'): Promise<boolean>
   frame: {
     minimize(): void
     toggleMaximize(): void

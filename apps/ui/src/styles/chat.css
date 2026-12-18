@@ -5,7 +5,7 @@
 }
 
 :root {
-  --yl-th-edge: #dcdde2;
+  --yl-th-edge: var(--yl-edge);
 }
 
 .yl-thread {
@@ -85,6 +85,45 @@
   text-overflow: ellipsis;
 }
 
+/* A name in the head is readable or absent, never a letter or two and an ellipsis: the title
+   keeps about four letters, and a folder or branch chip with less room than that for its name
+   wraps the name onto a second line its height cuts off, leaving the icon (the name stays in
+   the chip's label). The chips give way before the title. */
+.yl-thread__title {
+  min-width: calc-size(max-content, min(size, 3.8em));
+}
+
+.yl-thread__where {
+  flex-shrink: 100000;
+  min-width: 29px;
+}
+
+.yl-thread__where:has(> .yl-thread__chip + .yl-thread__chip) {
+  min-width: 60px;
+}
+
+.yl-thread__chip {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 20px;
+  min-width: 29px;
+  padding-block: 4px;
+  overflow: hidden;
+}
+
+.yl-thread__where > .yl-thread__chip:first-child {
+  flex-shrink: 100000;
+}
+
+.yl-thread__chip > .nd-icon {
+  margin-block: 2px;
+}
+
+.yl-thread__chip > .yl-thread__name {
+  flex: 1 1 3.8em;
+  max-width: calc-size(max-content, min(size, 26ch));
+}
+
 button.yl-thread__chip:is(:hover, :focus-visible),
 button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text);
@@ -146,9 +185,33 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: min(720px, 100%);
 }
 
+/* The box's note (.yl-chat__note) hangs over the box out of its layout; the rows stacked over
+   the box (doing now, the goal, the tasks, carry the chat on, the queue) stood in the same
+   place and were drawn on top of it. --yl-note-room is how far the note reaches up (ChatView's
+   useNoteRoom): the dock makes that room over the box, so the box keeps its place and every
+   row stands above the note. It comes at once, so no row is ever drawn over a note that has
+   just come; when the note goes, the rows come down as they do after /status. */
+.yl-thread__dock > .yl-chat[data-docked] {
+  margin-top: var(--yl-note-room, 0px);
+}
+
+.yl-thread__dock > .yl-chat[data-docked]:has(.yl-chat__note) {
+  transition: none;
+}
+
+/* /status's band takes the 36 px over the box: the note stands above it, not on it. */
+.yl-thread__dock > .yl-chat[data-docked][data-status] {
+  margin-top: max(36px, var(--yl-note-room, 0px));
+}
+
+.yl-thread__dock > .yl-chat[data-docked][data-status] > .yl-chat__note {
+  bottom: calc(100% + 36px + 10px);
+}
+
 .yl-thread__jump {
   position: absolute;
   z-index: 2;
+  /* Over the dock, which holds the box's note when one shows (--yl-note-room). */
   bottom: calc(100% + 10px);
   left: 50%;
   display: inline-flex;
@@ -158,7 +221,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   padding: 0 12px 0 8px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: #fff;
+  background: var(--yl-paper);
   background-clip: padding-box;
   border: 0.5px solid var(--yl-card-line);
   color: var(--nd-text-2);
@@ -238,7 +301,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   height: 18px;
   padding: 0 5px;
   border-radius: 5px;
-  background: rgb(0 0 0 / 5%);
+  background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text-2);
   font: 500 11px / 1 var(--font-ui);
 }
@@ -249,7 +312,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
   overflow: clip;
-  background: #fff;
+  background: var(--yl-paper);
 }
 
 .yl-plan__head {
@@ -315,7 +378,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   place-items: center;
   width: 16px;
   height: 18px;
-  color: #b2b3b9;
+  color: var(--yl-faint);
 }
 
 .yl-plan__task[data-state='done'] {
@@ -404,7 +467,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   min-width: 0;
   padding: 8px 14px;
   border-radius: 18px;
-  background: #f3f4f6;
+  background: var(--yl-soft);
   color: var(--nd-text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -435,7 +498,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin: 0 1px;
   padding: 0 7px 0 4px;
   border-radius: 7px;
-  background: rgb(0 0 0 / 6%);
+  background: rgb(var(--yl-fg) / 6%);
   color: var(--nd-text);
   font: 500 12.5px / 1 var(--font-ui);
   vertical-align: middle;
@@ -450,7 +513,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-act {
-  --yl-hover: rgb(0 0 0 / 5%);
+  --yl-hover: rgb(var(--yl-fg) / 5%);
   display: grid;
   flex: none;
   place-items: center;
@@ -558,7 +621,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-edit__note svg {
   flex: none;
   margin-top: 2px;
-  color: #b77f00;
+  color: var(--yl-warn);
 }
 
 .yl-edit__note b {
@@ -657,7 +720,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 12px;
   height: 12px;
   border-radius: 4px;
-  box-shadow: inset 0 0 0 1.5px #b9bac0;
+  box-shadow: inset 0 0 0 1.5px light-dark(#b9bac0, #4f4f51);
 }
 
 .yl-md li[data-task='done'] > .yl-md__box {
@@ -670,7 +733,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-md :not(pre) > code {
   padding: 1.5px 5px;
   border-radius: 5px;
-  background: rgb(0 0 0 / 5%);
+  background: rgb(var(--yl-fg) / 5%);
   font: 400 12.5px / 1 var(--font-mono);
 }
 
@@ -698,7 +761,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   height: 22px;
   padding: 0 8px;
   border-radius: 7px;
-  background: #fff;
+  background: var(--yl-paper);
   color: var(--nd-text-2);
   font: 500 11.5px / 1 var(--font-ui);
   box-shadow: var(--yl-card-edge);
@@ -758,7 +821,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-md__link {
   color: var(--nd-text);
   text-decoration: underline;
-  text-decoration-color: rgb(0 0 0 / 25%);
+  text-decoration-color: rgb(var(--yl-fg) / 25%);
   text-underline-offset: 2.5px;
   transition: text-decoration-color var(--dur-hover) ease;
 }
@@ -978,21 +1041,21 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   position: relative;
   border-radius: calc(var(--yl-r-panel) - 1px);
   corner-shape: squircle;
-  background: #fff;
+  background: var(--yl-paper);
 }
 
 .yl-q__card,
 .yl-files__card:not(:last-child),
 .yl-wrap__card:not(:last-child),
 .yl-edit__card {
-  border-bottom: 0.5px solid rgb(0 0 0 / 6%);
+  border-bottom: 0.5px solid var(--yl-seam);
   background-clip: padding-box;
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
 
 .yl-tl[data-card] > .yl-tl__paper {
   box-shadow:
-    0 0.5px 0 rgb(0 0 0 / 6%),
+    0 0.5px 0 light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 40%)),
     0 2px 4px -2px rgb(0 0 0 / 5%);
 }
 
@@ -1041,7 +1104,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 :is(.yl-tl__ask, .yl-q__tray, .yl-files__tray, .yl-wrap__tray, .yl-edit__tray)
   .yl-set__btn:not([data-ink]) {
-  background: #fff;
+  background: var(--yl-paper);
   background-clip: padding-box;
   border: 0.5px solid var(--yl-card-line);
   color: var(--nd-text);
@@ -1127,7 +1190,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px #b2b3b9;
+  box-shadow: inset 0 0 0 1.5px var(--yl-faint);
   transition:
     box-shadow 160ms ease,
     background-color 160ms ease;
@@ -1241,7 +1304,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   height: 16px;
   padding: 0 5px;
   border-radius: 5px;
-  background: rgb(0 0 0 / 5%);
+  background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text-2);
   font: 500 11px / 16px var(--font-ui);
 }
@@ -1326,7 +1389,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-note[data-tone='warn'] {
-  color: #b77f00;
+  color: var(--yl-warn);
 }
 
 .yl-thread :is(button, a):focus-visible {
@@ -1408,7 +1471,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin: 2px 0 6px;
   overflow: hidden;
   border-radius: 2px;
-  background: rgb(0 0 0 / 7%);
+  background: rgb(var(--yl-fg) / 7%);
 }
 
 .yl-info__fill {
@@ -1421,7 +1484,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-info__bar[data-high] .yl-info__fill {
-  background: #e5a000;
+  background: var(--yl-warn-fill);
 }
 
 .yl-info .yl-plan__list {
@@ -1554,7 +1617,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   corner-shape: squircle;
   background: none;
   color: var(--nd-text-2);
-  --yl-hover: rgb(0 0 0 / 6%);
+  --yl-hover: rgb(var(--yl-fg) / 6%);
 }
 
 .yl-find__btn:disabled {
@@ -1571,7 +1634,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 1px;
   height: 14px;
   margin: 0 3px;
-  background: rgb(0 0 0 / 9%);
+  background: rgb(var(--yl-fg) / 9%);
 }
 
 .yl-find__up {
@@ -1579,12 +1642,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 ::highlight(yl-find) {
-  background-color: rgb(0 0 0 / 10%);
+  background-color: rgb(var(--yl-fg) / 10%);
 }
 
 ::highlight(yl-find-now) {
   background-color: var(--nd-text);
-  color: #fff;
+  color: var(--yl-on-ink);
 }
 .yl-now__stuck {
   display: inline-flex;
@@ -1595,8 +1658,8 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   height: 22px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: rgb(183 121 31 / 10%);
-  color: #9a6518;
+  background: rgb(var(--yl-warn-rgb) / 10%);
+  color: var(--yl-warn-3);
   font: 500 12px / 22px var(--font-ui);
   white-space: nowrap;
   animation: yl-q-line-in 300ms ease backwards;
@@ -1632,10 +1695,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   flex-direction: column;
   gap: 10px;
   padding: 10px 10px 12px 14px;
-  border-bottom: 0.5px solid rgb(0 0 0 / 6%);
+  border-bottom: 0.5px solid var(--yl-seam);
   border-radius: calc(var(--yl-r-panel) - 1px);
   corner-shape: squircle;
-  background: #fff;
+  background: var(--yl-paper);
   background-clip: padding-box;
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
@@ -1665,13 +1728,13 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   flex: none;
   padding: 0 7px;
   border-radius: 6px;
-  background: #f3f4f6;
+  background: var(--yl-soft);
   color: var(--nd-text-2);
   font: 500 11.5px / 20px var(--font-ui);
 }
 
 .yl-over__close {
-  --yl-hover: rgb(0 0 0 / 6%);
+  --yl-hover: rgb(var(--yl-fg) / 6%);
   position: relative;
   display: grid;
   flex: none;
@@ -1734,7 +1797,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-over__tray [data-high] {
-  color: #b7791f;
+  color: var(--yl-warn-2);
 }
 
 .yl-vis {
@@ -1752,11 +1815,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   padding: 14px 16px 16px;
   border-radius: calc(var(--yl-r-panel) - 1px);
   corner-shape: squircle;
-  background: #fff;
+  background: var(--yl-paper);
 }
 
 .yl-vis__card:not(:last-child) {
-  border-bottom: 0.5px solid rgb(0 0 0 / 6%);
+  border-bottom: 0.5px solid var(--yl-seam);
   background-clip: padding-box;
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
@@ -1805,7 +1868,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-vis__track {
   height: 8px;
   border-radius: 4px;
-  background: rgb(0 0 0 / 5%);
+  background: rgb(var(--yl-fg) / 5%);
 }
 
 .yl-vis__fill {
@@ -1839,7 +1902,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   padding: 10px 12px 11px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: #f3f4f6;
+  background: var(--yl-soft);
   animation: yl-vis-rise 360ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
@@ -1861,7 +1924,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__delta[data-way='down'] {
-  color: #b7791f;
+  color: var(--yl-warn-2);
 }
 
 .yl-vis__steps {
@@ -1901,7 +1964,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #f3f4f6;
+  background: var(--yl-soft);
   color: var(--nd-text);
   font: 600 11.5px / 1 var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -1909,7 +1972,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__step:last-child .yl-vis__num {
   background: var(--nd-text);
-  color: #fff;
+  color: var(--yl-on-ink);
 }
 
 .yl-vis__says {
@@ -1954,7 +2017,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__table tbody tr {
-  border-top: 0.5px solid rgb(0 0 0 / 8%);
+  border-top: 0.5px solid rgb(var(--yl-fg) / 8%);
   animation: yl-vis-rise 320ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
@@ -1975,7 +2038,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   height: 18px;
   border-radius: 50%;
   background: var(--nd-text);
-  color: #fff;
+  color: var(--yl-on-ink);
   vertical-align: middle;
 }
 
@@ -2036,25 +2099,251 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   font: 400 12px / 16px var(--font-ui);
 }
 
-.yl-vis--drawing .yl-vis__card {
+.yl-vis[data-drawing] .yl-vis__card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
 .yl-vis__ghost {
   height: 10px;
   border-radius: 5px;
-  background: linear-gradient(90deg, #f1f2f4 25%, #e7e8eb 50%, #f1f2f4 75%) 0 0 / 200% 100%;
+  background: linear-gradient(
+      90deg,
+      light-dark(#f1f2f4, rgb(255 255 255 / 4%)) 25%,
+      light-dark(#e7e8eb, rgb(255 255 255 / 9%)) 50%,
+      light-dark(#f1f2f4, rgb(255 255 255 / 4%)) 75%
+    )
+    0 0 / 200% 100%;
   animation: yl-sheen 1.6s linear infinite;
 }
 
-.yl-vis__ghost:nth-child(2) {
+.yl-vis__ghost:nth-child(3n + 2) {
   width: 72%;
 }
 
-.yl-vis__ghost:nth-child(3) {
+.yl-vis__ghost:nth-child(3n) {
   width: 48%;
+}
+
+.yl-vis__ghosts {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 0;
+}
+
+.yl-vis[data-still],
+.yl-vis[data-still] :not(.yl-vis__tabbody),
+.yl-vis[data-still] ::before,
+.yl-vis[data-still] ::after {
+  animation: none;
+}
+
+.yl-vis [tabindex]:focus-visible {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.yl-vis__more {
+  margin: 10px 0 0;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+}
+
+.yl-vis__fill[data-neg] {
+  background: var(--nd-text-3);
+}
+
+.yl-vis__bar .yl-vis__label {
+  display: -webkit-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.yl-vis-broken {
+  margin: 14px 0;
+}
+
+.yl-vis-broken__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0;
+  color: var(--nd-text-3);
+  font: 400 13px / 20px var(--font-ui);
+}
+
+.yl-vis-broken__show {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--nd-text-2);
+  font: inherit;
+  cursor: pointer;
+  transition: color var(--dur-fast) ease;
+}
+
+.yl-vis-broken__show:hover {
+  color: var(--nd-text);
+}
+
+.yl-vis-broken .yl-code,
+.yl-vis-broken pre {
+  margin-top: 8px;
+}
+
+.yl-vis__spark {
+  display: block;
+  width: 100%;
+  height: 22px;
+  margin: 2px 0;
+  overflow: visible;
+}
+
+.yl-vis__spark polyline {
+  fill: none;
+  stroke: var(--nd-text-3);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.yl-vis__steps[data-states] .yl-vis__step:last-child .yl-vis__num {
+  background: var(--yl-soft);
+  color: var(--nd-text);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='done'] .yl-vis__num {
+  color: var(--nd-text-2);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='now'] .yl-vis__num {
+  background: var(--nd-text);
+  color: var(--yl-on-ink);
+}
+
+.yl-vis__steps[data-states]
+  .yl-vis__step:is([data-state='next'], [data-state='skip'])
+  .yl-vis__num {
+  color: var(--nd-text-3);
+}
+
+.yl-vis__steps[data-states]
+  .yl-vis__step:is([data-state='next'], [data-state='skip'])
+  .yl-vis__head {
+  color: var(--nd-text-2);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='fail'] .yl-vis__num {
+  color: var(--yl-warn-2);
+}
+
+.yl-vis__deltas {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto auto auto 1fr;
+  gap: 8px 10px;
+}
+
+.yl-vis__dlt {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  animation: yl-vis-rise 360ms var(--nd-glide) backwards;
+  animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
+}
+
+.yl-vis__dlt .yl-vis__label {
+  max-width: 220px;
+}
+
+.yl-vis__was {
+  color: var(--nd-text-3);
+  font: 400 12.5px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.yl-vis__to {
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+}
+
+.yl-vis__dlt .yl-vis__delta {
+  justify-self: end;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-vis__dlt .yl-vis__delta[data-good] {
+  color: var(--nd-text);
+}
+
+.yl-vis__dlt .yl-vis__delta[data-bad] {
+  color: var(--yl-warn-2);
+}
+
+.yl-vis__body {
+  min-width: 0;
+}
+
+.yl-vis__table thead th,
+.yl-vis__table td {
+  white-space: nowrap;
+}
+
+.yl-vis__table tbody th {
+  min-width: 8em;
+  overflow-wrap: anywhere;
+}
+
+.yl-vis :is(.yl-vis__note, .yl-vis__key, .yl-vis__toggle) {
+  min-width: 0;
+}
+
+.yl-vis .yl-vis__note {
+  flex-shrink: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-vis__donut > .yl-vis__legend {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.yl-vis__ring {
+  max-width: 140px;
+}
+
+.yl-vis__ring .yl-vis__label,
+.yl-vis__gauge .yl-vis__label {
+  max-width: 100%;
+}
+
+.yl-vis__cmd code {
+  flex: 1 1 auto;
+}
+
+.yl-vis__tabrow {
+  overflow-x: auto;
+}
+
+.yl-vis__tabrow::-webkit-scrollbar {
+  display: none;
+}
+
+.yl-vis__tab {
+  flex: none;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @keyframes yl-vis-rise {
@@ -2126,7 +2415,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__ring-track {
-  stroke: rgb(0 0 0 / 6%);
+  stroke: rgb(var(--yl-fg) / 6%);
 }
 
 .yl-vis__ring-arc {
@@ -2164,7 +2453,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__area {
-  fill: rgb(0 0 0 / 4%);
+  fill: rgb(var(--yl-fg) / 4%);
 }
 
 .yl-vis__stroke {
@@ -2181,7 +2470,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 8px;
   height: 8px;
   margin: -4px 0 0 -4px;
-  border: 2px solid #fff;
+  border: 2px solid var(--yl-paper);
   border-radius: 50%;
   background: var(--nd-text);
   box-sizing: content-box;
@@ -2236,7 +2525,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   height: 8px;
   border: 1.5px solid var(--nd-text);
   border-radius: 50%;
-  background: #fff;
+  background: var(--yl-paper);
   box-sizing: border-box;
 }
 
@@ -2270,7 +2559,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   align-items: center;
   gap: 10px;
   height: 30px;
-  border-top: 0.5px solid rgb(0 0 0 / 6%);
+  border-top: 0.5px solid rgb(var(--yl-fg) / 6%);
   animation: yl-vis-rise 320ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
@@ -2286,7 +2575,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__check[data-state='fail'] .yl-vis__mark,
 .yl-vis__check[data-state='fail'] .yl-vis__name {
-  color: #b7791f;
+  color: var(--yl-warn-2);
 }
 
 .yl-vis__check[data-state='skip'] .yl-vis__mark {
@@ -2308,7 +2597,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__part {
   min-width: 3px;
-  background: rgb(23 23 26 / var(--yl-vis-shade));
+  background: rgb(var(--yl-ink-rgb) / var(--yl-vis-shade));
 }
 
 .yl-vis__legend {
@@ -2332,7 +2621,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 8px;
   height: 8px;
   border-radius: 2.5px;
-  background: rgb(23 23 26 / var(--yl-vis-shade));
+  background: rgb(var(--yl-ink-rgb) / var(--yl-vis-shade));
 }
 
 .yl-vis__heat {
@@ -2350,25 +2639,25 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-vis__cell {
   aspect-ratio: 1;
   border-radius: 3.5px;
-  background: rgb(23 23 26 / 5%);
+  background: rgb(var(--yl-ink-rgb) / 5%);
   animation: yl-vis-fade 300ms ease backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
 
 .yl-vis__cell[data-level='1'] {
-  background: rgb(23 23 26 / 18%);
+  background: rgb(var(--yl-ink-rgb) / 18%);
 }
 
 .yl-vis__cell[data-level='2'] {
-  background: rgb(23 23 26 / 38%);
+  background: rgb(var(--yl-ink-rgb) / 38%);
 }
 
 .yl-vis__cell[data-level='3'] {
-  background: rgb(23 23 26 / 64%);
+  background: rgb(var(--yl-ink-rgb) / 64%);
 }
 
 .yl-vis__cell[data-level='4'] {
-  background: rgb(23 23 26 / 92%);
+  background: rgb(var(--yl-ink-rgb) / 92%);
 }
 
 .yl-vis__scale {
@@ -2405,7 +2694,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__copy {
-  --yl-hover: rgb(0 0 0 / 6%);
+  --yl-hover: rgb(var(--yl-fg) / 6%);
   position: relative;
   display: grid;
   flex: none;
@@ -2449,7 +2738,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   max-width: 36px;
   min-height: 2px;
   border-radius: 5px 5px 2px 2px;
-  background: rgb(23 23 26 / 82%);
+  background: rgb(var(--yl-ink-rgb) / 82%);
   transform-origin: bottom;
   transition: background 160ms ease;
   animation: yl-vis-rise-up 640ms var(--nd-glide) backwards;
@@ -2493,7 +2782,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__toggle {
-  --yl-hover: rgb(0 0 0 / 5%);
+  --yl-hover: rgb(var(--yl-fg) / 5%);
   position: relative;
   height: 24px;
   padding: 0 8px 0 6px;
@@ -2552,7 +2841,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   top: -4px;
   bottom: -4px;
   width: 1px;
-  background: rgb(0 0 0 / 14%);
+  background: rgb(var(--yl-fg) / 14%);
   pointer-events: none;
 }
 
@@ -2568,7 +2857,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   border: 0.5px solid var(--yl-menu-edge);
   border-radius: 10px;
   corner-shape: squircle;
-  background: #fff;
+  background: var(--yl-paper);
   background-clip: padding-box;
   box-shadow: var(--yl-menu-shadow);
   color: var(--nd-text-2);
@@ -2607,7 +2896,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__slice {
   fill: none;
-  stroke: rgb(23 23 26 / var(--yl-vis-shade));
+  stroke: rgb(var(--yl-ink-rgb) / var(--yl-vis-shade));
   stroke-width: 9;
   cursor: pointer;
   transition: opacity 160ms ease;
@@ -2741,7 +3030,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__stage-bar span {
-  color: #fff;
+  color: var(--yl-on-ink);
   font: 600 12px / 1 var(--font-ui);
   font-variant-numeric: tabular-nums;
 }
@@ -2768,7 +3057,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 6px;
   height: 14px;
   border-radius: 3px;
-  background: rgb(0 0 0 / 7%);
+  background: rgb(var(--yl-fg) / 7%);
 }
 
 .yl-vis__pips span[data-on] {
@@ -2792,7 +3081,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__kv > div + div {
-  border-top: 0.5px solid rgb(0 0 0 / 6%);
+  border-top: 0.5px solid rgb(var(--yl-fg) / 6%);
 }
 
 .yl-vis__kv dt {
@@ -2828,7 +3117,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   padding: 0 4px 0 12px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: #f6f7f8;
+  background: light-dark(#f6f7f8, #161617);
   animation: yl-vis-rise 320ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
@@ -2893,11 +3182,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__counts [data-add] {
-  color: #2f8a4e;
+  color: var(--yl-add);
 }
 
 .yl-vis__counts [data-del] {
-  color: #c4473a;
+  color: var(--yl-del);
 }
 
 .yl-vis__blocks {
@@ -2909,11 +3198,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 7px;
   height: 7px;
   border-radius: 2px;
-  background: rgb(196 71 58 / 70%);
+  background: rgb(var(--yl-del-rgb) / 70%);
 }
 
 .yl-vis__blocks span[data-kind='add'] {
-  background: rgb(47 138 78 / 80%);
+  background: rgb(var(--yl-add-rgb) / 80%);
 }
 
 .yl-vis__diff {
@@ -2923,7 +3212,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   font: 400 12px / 20px var(--font-mono, ui-monospace, monospace);
 }
 
-.yl-vis__title + .yl-vis__diff {
+.yl-vis__title + .yl-vis__body > .yl-vis__diff {
   margin-top: -4px;
 }
 
@@ -2935,11 +3224,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__dl[data-op='add'] {
-  background: rgb(47 138 78 / 8%);
+  background: rgb(var(--yl-add-rgb) / 8%);
 }
 
 .yl-vis__dl[data-op='del'] {
-  background: rgb(196 71 58 / 7%);
+  background: rgb(var(--yl-del-rgb) / 7%);
 }
 
 .yl-vis__dn {
@@ -2965,12 +3254,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__dl[data-op='add'] code::before {
   content: '+';
-  color: #2f8a4e;
+  color: var(--yl-add);
 }
 
 .yl-vis__dl[data-op='del'] code::before {
   content: '−';
-  color: #c4473a;
+  color: var(--yl-del);
 }
 
 .yl-vis__callout {
@@ -2986,13 +3275,13 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   height: 30px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: #f3f4f6;
+  background: var(--yl-soft);
   color: var(--nd-text);
 }
 
 .yl-vis__callout[data-tone='warn'] .yl-vis__callout-icon {
-  background: rgb(183 121 31 / 12%);
-  color: #b7791f;
+  background: rgb(var(--yl-warn-rgb) / 12%);
+  color: var(--yl-warn-2);
 }
 
 .yl-vis__tags {
@@ -3009,7 +3298,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   padding: 0 10px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: #f3f4f6;
+  background: var(--yl-soft);
   color: var(--nd-text-2);
   font: 400 12.5px / 26px var(--font-ui);
   animation: yl-vis-rise 280ms var(--nd-glide) backwards;
@@ -3017,13 +3306,13 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__tag[data-weight='2'] {
-  background: #e7e8eb;
+  background: light-dark(#e7e8eb, rgb(255 255 255 / 11%));
   color: var(--nd-text);
 }
 
 .yl-vis__tag[data-weight='3'] {
   background: var(--nd-text);
-  color: #fff;
+  color: var(--yl-on-ink);
   font-weight: 500;
 }
 
@@ -3054,7 +3343,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   border: 1px solid var(--yl-th-edge);
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: #fff;
+  background: var(--yl-paper);
 }
 
 .yl-vis__node-box:last-child .yl-vis__box {
@@ -3087,7 +3376,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   padding: 5px 10px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: #f3f4f6;
+  background: var(--yl-soft);
   color: var(--nd-text);
   font: 500 12.5px / 16px var(--font-ui);
   white-space: nowrap;
@@ -3186,12 +3475,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin: 4px 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: #f6f7f8;
+  background: light-dark(#f6f7f8, rgb(255 255 255 / 4%));
 }
 
 .yl-vis__qline {
   position: absolute;
-  background: rgb(0 0 0 / 8%);
+  background: rgb(var(--yl-fg) / 8%);
 }
 
 .yl-vis__qline[data-dir='x'] {
@@ -3213,7 +3502,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 10px;
   height: 10px;
   margin: 0 0 -5px -5px;
-  border: 2px solid #fff;
+  border: 2px solid var(--yl-paper);
   border-radius: 50%;
   background: var(--nd-text);
   box-sizing: border-box;
@@ -3249,7 +3538,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   padding: 8px;
   border-radius: calc(var(--yl-r-control) + 2px);
   corner-shape: squircle;
-  background: #f3f4f6;
+  background: var(--yl-soft);
   animation: yl-vis-rise 320ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
@@ -3270,10 +3559,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__card-item {
   padding: 7px 9px;
-  border-bottom: 0.5px solid rgb(0 0 0 / 6%);
+  border-bottom: 0.5px solid var(--yl-seam);
   border-radius: 9px;
   corner-shape: squircle;
-  background: #fff;
+  background: var(--yl-paper);
   background-clip: padding-box;
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
   color: var(--nd-text);
@@ -3317,7 +3606,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__day[data-on] {
   background: var(--nd-text);
-  color: #fff;
+  color: var(--yl-on-ink);
   font-weight: 600;
   animation: yl-vis-pop 320ms var(--nd-glide) backwards;
 }
@@ -3347,7 +3636,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   padding: 3px;
   border-radius: calc(var(--yl-r-control) + 3px);
   corner-shape: squircle;
-  background: #f3f4f6;
+  background: var(--yl-soft);
 }
 
 .yl-vis__pill {
@@ -3362,7 +3651,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   position: absolute;
   top: 0;
   height: 100%;
-  background: #fff;
+  background: light-dark(#fff, #28282a);
   transition:
     translate 340ms var(--nd-glide),
     scale 340ms var(--nd-glide);
@@ -3461,7 +3750,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__q {
-  --yl-hover: rgb(0 0 0 / 4%);
+  --yl-hover: rgb(var(--yl-fg) / 4%);
   position: relative;
   display: flex;
   align-items: center;
@@ -3501,7 +3790,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__choice {
-  --yl-hover: rgb(0 0 0 / 4%);
+  --yl-hover: rgb(var(--yl-fg) / 4%);
   position: relative;
   display: flex;
   align-items: center;
@@ -3528,7 +3817,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__choice[data-on] .yl-vis__num {
   background: var(--nd-text);
-  color: #fff;
+  color: var(--yl-on-ink);
 }
 
 .yl-vis__choice > svg {
@@ -3547,7 +3836,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__todo-row {
-  --yl-hover: rgb(0 0 0 / 4%);
+  --yl-hover: rgb(var(--yl-fg) / 4%);
   position: relative;
   display: flex;
   align-items: center;
@@ -3567,7 +3856,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-vis__todo-row[aria-checked='true'] .yl-vis__name {
   color: var(--nd-text-3);
   text-decoration: line-through;
-  text-decoration-color: rgb(0 0 0 / 25%);
+  text-decoration-color: rgb(var(--yl-fg) / 25%);
 }
 
 .yl-vis__todo-row .yl-vis__mark {
@@ -3623,7 +3912,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   border: 1px solid var(--yl-th-edge);
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: #fff;
+  background: var(--yl-paper);
   animation: yl-vis-rise 320ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
@@ -3632,10 +3921,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   flex: none;
   width: 30px;
   height: 30px;
-  border: 1px solid rgb(0 0 0 / 10%);
+  border: 1px solid rgb(var(--yl-fg) / 10%);
   border-radius: 9px;
   corner-shape: squircle;
-  background: #e7e8eb;
+  background: light-dark(#e7e8eb, #262628);
   background-clip: border-box;
   box-sizing: border-box;
 }
@@ -3707,8 +3996,8 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin-top: 2px;
   border-radius: 10px;
   corner-shape: squircle;
-  background: rgb(183 121 31 / 12%);
-  color: #b7791f;
+  background: rgb(var(--yl-warn-rgb) / 12%);
+  color: var(--yl-warn-2);
 }
 
 .yl-limitc__words {
@@ -3732,10 +4021,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   display: flex;
   flex-direction: column;
   padding: 6px 8px;
-  border-bottom: 0.5px solid rgb(0 0 0 / 6%);
+  border-bottom: 0.5px solid var(--yl-seam);
   border-radius: calc(var(--yl-r-panel) - 1px);
   corner-shape: squircle;
-  background: #fff;
+  background: var(--yl-paper);
   background-clip: padding-box;
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
@@ -3781,7 +4070,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-queue__now {
   height: 28px;
   border: 0;
-  background: #fff;
+  background: var(--yl-paper);
   cursor: pointer;
 }
 
@@ -3793,7 +4082,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-queue__one {
-  --yl-hover: rgb(0 0 0 / 5%);
+  --yl-hover: rgb(var(--yl-fg) / 5%);
   position: relative;
   flex: none;
   height: 24px;
@@ -3817,4 +4106,76 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-queue__one:hover {
   color: var(--nd-text);
+}
+
+/* Edit and Remove at a row's end, shown as its Send now is: under the pointer or the keys. */
+.yl-queue__acts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  margin-right: -4px;
+}
+
+.yl-queue__one + .yl-queue__acts {
+  margin-left: 0;
+}
+
+.yl-queue__acts .yl-act {
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+  transition:
+    opacity 140ms ease,
+    color var(--dur-hover) ease;
+}
+
+.yl-queue__row:is(:hover, :focus-within) .yl-queue__acts .yl-act {
+  opacity: 1;
+}
+
+/* The rail at the column's right edge: one mark per message you sent, the one at the view's top
+   marked (ChatRail.tsx). Clear of the scroll bar; only the marks take the pointer. */
+.yl-navrail {
+  position: absolute;
+  right: 14px;
+  z-index: 4;
+  width: 12px;
+  pointer-events: none;
+}
+
+.yl-navrail__mark {
+  position: absolute;
+  right: 0;
+  width: 8px;
+  height: 2px;
+  margin-top: -1px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: var(--nd-text-3);
+  opacity: 0.45;
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    opacity 120ms ease-out,
+    width 120ms ease-out;
+}
+
+/* A larger target than the line it draws. */
+.yl-navrail__mark::before {
+  content: '';
+  position: absolute;
+  inset: -3px -4px;
+}
+
+.yl-navrail__mark:hover {
+  opacity: 1;
+}
+
+.yl-navrail__mark[data-on] {
+  width: 12px;
+  background: var(--nd-text);
+  opacity: 0.85;
 }

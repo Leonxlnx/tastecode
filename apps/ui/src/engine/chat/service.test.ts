@@ -7,7 +7,7 @@ import { createConnection } from '../core/connection'
 import type { DomainEvent, MethodName, ResultOf } from '../core/dev'
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
-import { createChatService, FLUSH_MS, picks } from './service'
+import { createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
 
@@ -106,7 +106,36 @@ const text = (
 
 type Answers = Partial<{ [M in MethodName]: (params: never) => unknown }>
 
-function engine(answers: Answers = {}, kept = memory()) {
+/** A roster whose agents' list has not come yet: `arrive()` brings it, as the server's
+    answer to `providers.list` does after a start. */
+function lateRoster(): RosterStore & { arrive(): void } {
+  let known = false
+  const listeners = new Set<() => void>()
+  return {
+    get known() {
+      return known
+    },
+    sources: () => (known ? SOURCES : []),
+    source: (id) => (known ? SOURCES.find((one) => one.id === id) : undefined),
+    defaults: () => (known ? { source: 'codex', model: '' } : undefined),
+    activeAccount: () => undefined,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    arrive() {
+      known = true
+      for (const listener of listeners) listener()
+    },
+  }
+}
+
+function engine(
+  answers: Answers = {},
+  kept = memory(),
+  sources: RosterStore = roster,
+  onTurnFailed?: (source: string, account: string | undefined) => void,
+) {
   const base: Answers = {
     'projects.list': () => ({ projects: PROJECTS }),
     'thread.history': () => ({
@@ -132,9 +161,10 @@ function engine(answers: Answers = {}, kept = memory()) {
   const service = createChatService({
     connection,
     projects,
-    roster,
+    roster: sources,
     emit: (m) => out.push(m),
     kept,
+    ...(onTurnFailed ? { onTurnFailed } : {}),
   })
   const of = <T extends HostMessage['type']>(type: T) =>
     out.filter((message): message is Extract<HostMessage, { type: T }> => message.type === type)
@@ -233,6 +263,32 @@ describe('chat.watch', () => {
     expect(chats.find((chat) => chat.id === 'th-old')?.archived).toBe(true)
   })
 
+  it('tells the agents when an open chat’s turn failed, so its sign-in is read again', async () => {
+    const failed: Array<[string, string | undefined]> = []
+    const { service, transport } = engine({}, memory(), roster, (source, account) =>
+      failed.push([source, account]),
+    )
+    service.handle({ type: 'chat.watch' })
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait()
+    expect(failed).toEqual([])
+    transport.emit('thread.event', { threadId: 'th-1', event: started('t2'), seq: 3 })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't2', status: 'failed' },
+      seq: 4,
+    })
+    await wait()
+    expect(failed).toEqual([['codex', undefined]])
+  })
+
   it('follows a chat’s events between two reads of the list', async () => {
     const { service, of, transport } = engine()
     service.handle({ type: 'chat.watch' })
@@ -261,6 +317,53 @@ describe('chat.watch', () => {
     service.handle({ type: 'chat.read', chat: 'th-1', unread: false })
     await wait()
     expect(state()).toMatchObject({ unread: false })
+  })
+
+  it('tells the server a chat is read when its turn ended while the window looked at it', async () => {
+    // Like the server: every turn's end counts the chat unread there, and reading the chat's
+    // log counts it read. No list change is announced for either.
+    let unread = false
+    const answers: Answers = {
+      'projects.list': () => ({
+        projects: PROJECTS.map((project) => ({
+          ...project,
+          sessions: project.sessions.map((one) =>
+            one.id === 'th-1'
+              ? { ...one, unread, status: unread ? ('ready' as const) : ('idle' as const) }
+              : one,
+          ),
+        })),
+      }),
+      'thread.history': () => {
+        unread = false
+        return { events: [], running: false }
+      },
+    }
+    const { service, transport, kept } = engine(answers)
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    unread = true
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait()
+    service.handle({ type: 'chat.read', chat: 'th-1', unread: false })
+    await wait()
+    expect(unread).toBe(false)
+    // The next start lists it as read.
+    const again = engine(answers, kept)
+    again.service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(
+      again
+        .of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1'),
+    ).toMatchObject({ unread: false })
   })
 
   it('reads a chat whose messages only wait (held after a Stop) as at rest, not running', async () => {
@@ -293,6 +396,150 @@ describe('chat.watch', () => {
     transport.emit('projects.changed', {})
     await wait(1000)
     expect(state()).toMatchObject({ state: 'idle', activity: 'queued' })
+  })
+
+  it('keeps a chat at rest after its turn ended when the list it holds was read while it ran', async () => {
+    // A scheduled run's chat is renamed while its first turn runs, so the list every window
+    // holds says the chat is working; the server announces nothing when the turn ends.
+    let listed = PROJECTS
+    const { service, of, transport } = engine({ 'projects.list': () => ({ projects: listed }) })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const state = () =>
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    listed = PROJECTS.map((project) => ({
+      ...project,
+      sessions: project.sessions.map((one) =>
+        one.id === 'th-1' ? { ...one, status: 'working' as const, running: true } : one,
+      ),
+    }))
+    transport.emit('projects.changed', {})
+    await wait(1000)
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait()
+    expect(state()).toMatchObject({ state: 'idle', unread: true })
+    // Anything that shows the list again without reading it (another chat read here) must
+    // not bring back the running state the list held.
+    service.handle({ type: 'chat.read', chat: 'th-3', unread: false })
+    await wait(1000)
+    expect(state()).toMatchObject({ state: 'idle', unread: true })
+    expect(state()?.activity).toBeUndefined()
+    // A list read after the turn ended is the server's word again.
+    listed = PROJECTS.map((project) => ({
+      ...project,
+      sessions: project.sessions.map((one) =>
+        one.id === 'th-1' ? { ...one, status: 'ready' as const, unread: true } : one,
+      ),
+    }))
+    transport.emit('projects.changed', {})
+    await wait(1000)
+    expect(state()).toMatchObject({ state: 'idle', unread: true })
+  })
+
+  it('keeps a chat at rest when its turn ended between hearing a list change and showing it', async () => {
+    const { service, of, transport } = engine({
+      'projects.list': () => ({ projects: PROJECTS, revision: 7 }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const state = () =>
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    // A change made while the turn ran is heard; the turn ends before the list shows it.
+    const working = session({
+      id: 'th-1',
+      title: 'First',
+      lastActiveAt: 300,
+      status: 'working',
+      running: true,
+    })
+    transport.emit('projects.changed', {
+      revision: 8,
+      sessions: [{ path: 'E:/work/app', update: [working] }],
+    })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait(1000)
+    expect(state()).toMatchObject({ state: 'idle' })
+  })
+
+  it('keeps a chat at rest when a later change is about another chat', async () => {
+    const { service, of, transport } = engine({
+      'projects.list': () => ({ projects: PROJECTS, revision: 7 }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const state = () =>
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    // The scheduled chat is renamed while its turn runs: its record says it works.
+    transport.emit('projects.changed', {
+      revision: 8,
+      sessions: [
+        {
+          path: 'E:/work/app',
+          update: [
+            session({
+              id: 'th-1',
+              title: 'Renamed',
+              lastActiveAt: 300,
+              status: 'working',
+              running: true,
+            }),
+          ],
+        },
+      ],
+    })
+    await wait(1000)
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait()
+    expect(state()).toMatchObject({ state: 'idle' })
+    // Then another chat changes (renamed here): nothing new about th-1.
+    transport.emit('projects.changed', {
+      revision: 9,
+      sessions: [
+        {
+          path: 'E:/work/app',
+          update: [
+            session({
+              id: 'th-2',
+              title: 'Second, renamed',
+              lastActiveAt: 200,
+              status: 'working',
+              running: true,
+            }),
+          ],
+        },
+      ],
+    })
+    await wait(1000)
+    expect(
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-2')?.title,
+    ).toBe('Second, renamed')
+    expect(state()).toMatchObject({ state: 'idle' })
+    expect(state()?.activity).toBeUndefined()
   })
 })
 
@@ -519,6 +766,33 @@ describe('chat.send', () => {
     expect(asked('thread.start')[0]).toMatchObject({ provider: 'codex', accountId: 'work' })
   })
 
+  it('asks for a plan turn in plan mode, and for an ordinary one out of it', async () => {
+    const { service, asked } = engine({
+      'thread.start': () => ({ threadId: 'th-new' }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Plan it' }],
+      setup: { ...setup, plan: true },
+      cwd: 'E:/work/app',
+    })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'Build it' }],
+      setup: { ...setup, plan: false },
+    })
+    await wait()
+    const [plan, build] = asked('thread.sendTurn') as Record<string, unknown>[]
+    expect(plan).toMatchObject({ text: 'Plan it', plan: true })
+    expect(build).toMatchObject({ text: 'Build it' })
+    expect(build).not.toHaveProperty('plan')
+  })
+
   it('registers a folder the server does not know', async () => {
     const { service, asked } = engine({
       'projects.add': () => ({ path: 'E:/work/other', name: 'other', pinned: false, createdAt: 9 }),
@@ -676,6 +950,61 @@ describe('chat.send', () => {
       text: 'Look: ',
       attachments: ['E:/data/att/1.png', 'E:/work/app/a.ts'],
     })
+  })
+
+  it('never calls a chat opened before the agents’ list came one that takes no images', async () => {
+    const late = lateRoster()
+    const { service, of } = engine({}, memory(), late)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-3' })
+    await wait()
+    // Not known yet is not "no": the Browser's notes and Critique read `!== false`.
+    expect(of('chat.history').at(-1)?.info.can?.images).not.toBe(false)
+    late.arrive()
+    await wait(FLUSH_MS)
+    const told = of('chat.events').flatMap((message) =>
+      message.events.flatMap((event) =>
+        'info' in event && event.info.can ? [event.info.can] : [],
+      ),
+    )
+    expect(told.at(-1)?.images).toBe(true)
+  })
+
+  it('attaches an image pasted before the agents’ list came', async () => {
+    const late = lateRoster()
+    const { service, asked } = engine(
+      {
+        'attachments.saveImage': () => ({ path: 'E:/data/att/1.png' }),
+        'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+      },
+      memory(),
+      late,
+    )
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-3' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-3',
+      parts: [{ text: 'Look: ' }, { image: { name: 'shot.png', mime: 'image/png', data: 'AAAA' } }],
+      setup: { ...setup, agent: 'claude-code' },
+    })
+    await wait()
+    expect(asked('attachments.saveImage')).toEqual([{ mimeType: 'image/png', data: 'AAAA' }])
+    expect(asked('thread.sendTurn')[0]).toMatchObject({ attachments: ['E:/data/att/1.png'] })
+  })
+
+  it('still says no for an agent the list says takes no images', async () => {
+    const blind = SOURCES.map((one) => ({
+      ...one,
+      capabilities: { ...one.capabilities!, images: false },
+    }))
+    const sources: RosterStore = { ...roster, source: (id) => blind.find((one) => one.id === id) }
+    const { service, of } = engine({}, memory(), sources)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-3' })
+    await wait()
+    expect(of('chat.history').at(-1)?.info.can?.images).toBe(false)
   })
 
   it('refuses to change an earlier message, and shows the chat as it stands', async () => {
@@ -930,6 +1259,39 @@ describe('what else the window asks', () => {
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-2' }])
   })
 
+  it('keeps a step that failed before the Stop failed', async () => {
+    const { service, transport, of } = engine({ 'thread.interrupt': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const failed: DomainEvent = {
+      type: 'item.completed',
+      item: {
+        id: 'c1',
+        turnId: 't1',
+        type: 'command',
+        command: 'pnpm test',
+        status: 'failed',
+        text: 'exit 1',
+        createdAt: 1001,
+      },
+    }
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    transport.emit('thread.event', { threadId: 'th-1', event: failed, seq: 2 })
+    await wait(FLUSH_MS)
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'interrupted', completedAt: 4000 },
+      seq: 3,
+    })
+    await wait(FLUSH_MS)
+    const told = of('chat.events')
+      .flatMap((message) => message.events)
+      .flatMap((event) => ('item' in event && event.item.id === 'c1' ? [event.item] : []))
+    expect(told.at(-1)).toMatchObject({ id: 'c1', state: 'failed' })
+  })
   it('answers an ask: once, for good, or no', async () => {
     const { service, transport, asked } = engine({ 'thread.respondToApproval': () => ({}) })
     await wait()
@@ -1264,7 +1626,10 @@ describe('what else the window asks', () => {
     service.handle({ type: 'chat.commands', cwd: 'E:/work/app' })
     service.handle({ type: 'chat.commands', cwd: '' })
     await wait()
-    expect(asked('commands.list')).toEqual([{ provider: 'codex', projectPath: 'E:/work/app' }])
+    // The newest chat's id too: the server lists the commands of that chat's own account.
+    expect(asked('commands.list')).toEqual([
+      { provider: 'codex', projectPath: 'E:/work/app', threadId: 'th-1' },
+    ])
     expect(of('chat.commands')).toEqual([
       { type: 'chat.commands', cwd: '', commands: [] },
       {
@@ -1317,5 +1682,142 @@ describe('picks', () => {
     expect(picks('Blue, deep, Red', ['Red', 'Blue, deep', 'Blue'])).toEqual(['Red', 'Blue, deep'])
     expect(picks('A, something else', ['A', 'B'])).toEqual(['A', 'something else'])
     expect(picks('free words', [])).toEqual(['free words'])
+  })
+})
+
+describe('a message on its way before its turn starts', () => {
+  const setup = { agent: 'codex', model: '', effort: '', mode: 'ask' as const }
+  const stateOf = (of: ReturnType<typeof engine>['of'], id: string) =>
+    of('chat.list')
+      .at(-1)
+      ?.chats.find((chat) => chat.id === id)?.state
+
+  /** A chat at rest whose agent takes its time to start: sendTurn answers when told. */
+  async function slow(answer: () => unknown = () => ({ queued: false, turnId: 't1' })) {
+    let take: () => void = () => {}
+    const run = engine({
+      'thread.sendTurn': () => new Promise((resolve) => (take = () => resolve(answer()))),
+      'thread.interrupt': () => ({}),
+    })
+    run.service.handle({ type: 'chat.watch' })
+    await wait()
+    run.service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    run.service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'wait please' }], setup })
+    await wait()
+    return { ...run, take: () => take() }
+  }
+
+  it('counts the chat as working from the send until its turn starts', async () => {
+    const { of, take, transport } = await slow()
+    expect(stateOf(of, 'th-1')).toBe('running')
+    take()
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('running')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed', completedAt: 2000 },
+      seq: 2,
+    })
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
+  })
+
+  it('is at rest again when the message was not sent', async () => {
+    // The server refuses it: nothing starts.
+    const refused = engine({ 'thread.sendTurn': () => Promise.reject(new Error('no')) })
+    refused.service.handle({ type: 'chat.watch' })
+    await wait()
+    refused.service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    refused.service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'x' }], setup })
+    await wait(FLUSH_MS)
+    expect(stateOf(refused.of, 'th-1')).toBe('idle')
+  })
+
+  it('is at rest again when the message only waits (a Stop held the queue)', async () => {
+    const { of, take } = await slow(() => ({
+      queued: true,
+      queuedTurn: { id: 'q1', text: 'wait please', attachments: [], createdAt: 5 },
+    }))
+    expect(stateOf(of, 'th-1')).toBe('running')
+    take()
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
+  })
+
+  it('is at rest again after STARTED_MS when no turn start comes', async () => {
+    const { of, take } = await slow()
+    take()
+    await wait(STARTED_MS)
+    expect(stateOf(of, 'th-1')).toBe('idle')
+  })
+
+  it('keeps a Stop pressed meanwhile and sends it once the server has the message', async () => {
+    const { service, asked, take, of, transport } = await slow()
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    // Sent now, it could reach the server before the message and find nothing to stop.
+    expect(asked('thread.interrupt')).toEqual([])
+    // At rest from the click, also once the turn it stops has started.
+    expect(stateOf(of, 'th-1')).toBe('idle')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
+    take()
+    await wait()
+    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
+  })
+
+  it('shows the turn running again when the kept Stop is refused', async () => {
+    let take: () => void = () => {}
+    const { service, of, transport } = engine({
+      'thread.sendTurn': () =>
+        new Promise((resolve) => (take = () => resolve({ queued: false, turnId: 't1' }))),
+      'thread.interrupt': () => Promise.reject(new Error('the agent refused')),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'go' }], setup })
+    await wait()
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    expect(stateOf(of, 'th-1')).toBe('idle')
+    take()
+    await wait(FLUSH_MS)
+    expect(stateOf(of, 'th-1')).toBe('running')
+  })
+
+  it('stops a turn that runs at once, also with a message on its way', async () => {
+    const { service, asked, transport } = await slow()
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-1' }])
+  })
+
+  it('forgets a Stop for a message that was not sent', async () => {
+    let fail = true
+    const { service, asked } = engine({
+      'thread.sendTurn': () =>
+        fail ? Promise.reject(new Error('no')) : { queued: false, turnId: 't2' },
+      'thread.interrupt': () => ({}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'x' }], setup })
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    fail = false
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'y' }], setup })
+    await wait()
+    expect(asked('thread.sendTurn')).toHaveLength(2)
+    expect(asked('thread.interrupt')).toEqual([])
   })
 })

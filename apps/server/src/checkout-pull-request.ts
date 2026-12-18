@@ -10,6 +10,7 @@ import {
   type PullRequestCreateResult,
 } from '@harness/contracts'
 import { z } from 'zod'
+import { gitEnvironment } from './git-environment.js'
 import {
   checkState,
   githubRepositoryFromRemote,
@@ -24,6 +25,8 @@ const LOOKUP_TTL_MS = 60_000
 /** A lookup that timed out or broke is retried sooner than an answer is refreshed. */
 const FAILED_TTL_MS = 15_000
 const LOOKUP_CACHE_LIMIT = 64
+/** How long the remote's default branch, asked when origin/HEAD is missing, is trusted. */
+const REMOTE_DEFAULT_TTL_MS = 10 * 60_000
 const CHECKOUT_LIMIT = 256
 const GIT_TIMEOUT_MS = 5_000
 // The first gh process on a busy Windows machine took over 15 s; the pull
@@ -98,6 +101,8 @@ export class CheckoutPullRequests {
   #inFlight = new Map<string, Promise<Lookup>>()
   /** The lookup key each checkout last resolved to, so a turn can drop it. */
   #keyByCheckout = new Map<string, string>()
+  /** The remote's default branch per checkout, for checkouts git has no origin/HEAD in. */
+  #remoteDefaults = new Map<string, { expiresAt: number; value: Promise<string | undefined> }>()
 
   constructor(options: {
     account: (refresh: boolean) => Promise<PullRequestAccount>
@@ -112,7 +117,7 @@ export class CheckoutPullRequests {
   }
 
   async forCheckout(checkout: string, refresh = false): Promise<CheckoutPullRequestResult> {
-    const git = await readCheckoutGit(checkout, this.#git)
+    const git = await this.#withDefault(checkout, await readCheckoutGit(checkout, this.#git))
     // What git knows is reported even when GitHub cannot be asked, so the
     // Review tab can still offer a push.
     const known = {
@@ -151,7 +156,7 @@ export class CheckoutPullRequests {
    * next read shows the new pull request or the one that already existed.
    */
   async create(checkout: string, request: PullRequestCreate): Promise<PullRequestCreateResult> {
-    const git = await readCheckoutGit(checkout, this.#git)
+    const git = await this.#withDefault(checkout, await readCheckoutGit(checkout, this.#git))
     if ('reason' in git) throw new Error(CREATE_REFUSALS[git.reason])
     const { branch, repository } = git
     const sameBranch = () =>
@@ -193,6 +198,54 @@ export class CheckoutPullRequests {
     } finally {
       this.#drop(key)
     }
+  }
+
+  /**
+   * Git writes origin/HEAD on clone, not after `git init` + `git remote add` + `git push -u`.
+   * Without it nobody could tell the default branch, and Ship would push straight to it. So
+   * the remote is asked once (`git ls-remote --symref`, which needs no gh; else gh for a
+   * GitHub repository), each bounded by its timeout, and the answer kept per checkout.
+   */
+  async #withDefault(checkout: string, git: CheckoutGit): Promise<CheckoutGit> {
+    if (git.defaultBranch || !git.branch) return git
+    if ('reason' in git && git.reason !== 'no_remote') return git
+    const now = this.#now()
+    let cached = this.#remoteDefaults.get(checkout)
+    if (!cached || cached.expiresAt <= now) {
+      const repository = 'repository' in git ? git.repository : undefined
+      const value = this.#askRemoteDefault(checkout, repository)
+      const entry = { expiresAt: now + REMOTE_DEFAULT_TTL_MS, value }
+      cached = entry
+      this.#remoteDefaults.set(checkout, entry)
+      if (this.#remoteDefaults.size > CHECKOUT_LIMIT) {
+        this.#remoteDefaults.delete(this.#remoteDefaults.keys().next().value!)
+      }
+      // An unanswered question is asked again sooner than an answer.
+      void value.then((name) => {
+        if (!name && this.#remoteDefaults.get(checkout) === entry)
+          entry.expiresAt = this.#now() + FAILED_TTL_MS
+      })
+    }
+    const defaultBranch = await cached.value
+    return defaultBranch ? { ...git, defaultBranch } : git
+  }
+
+  async #askRemoteDefault(checkout: string, repository: string | undefined) {
+    // Never a credential window for a question nobody asked: a remote that wants a sign-in answers no.
+    const listed = await this.#git(checkout, [
+      '-c',
+      'credential.interactive=false',
+      'ls-remote',
+      '--symref',
+      'origin',
+      'HEAD',
+    ])
+    if (listed.code === 0) {
+      const name = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(listed.stdout)?.[1]
+      if (name) return name
+    }
+    if (!repository) return undefined
+    return this.#defaultBranch(repository).catch(() => undefined)
   }
 
   async #defaultBranch(repository: string): Promise<string> {
@@ -398,7 +451,13 @@ export const runGit: GitRunner = (cwd, args) =>
     execFile(
       'git',
       args,
-      { cwd, windowsHide: true, timeout: GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
+      {
+        cwd,
+        env: gitEnvironment(),
+        windowsHide: true,
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: 1024 * 1024,
+      },
       (error, stdout) => {
         if (!error) resolve({ code: 0, stdout })
         else resolve({ code: typeof error.code === 'number' ? error.code : -1, stdout: '' })

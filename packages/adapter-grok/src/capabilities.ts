@@ -18,4 +18,7 @@ export const GROK_CAPABILITIES: Capabilities = {
   // Every process can run in another GROK_HOME, which holds that account's
   // sign-in, settings and sessions (account-home.ts).
   multipleAccounts: true,
+  // Print mode runs a plan turn in Grok's own plan mode (--permission-mode plan). A session
+  // over ACP has none (1.0.106: no session modes) and reports its own, instructed, mode.
+  plan: 'native',
 }

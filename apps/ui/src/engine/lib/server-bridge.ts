@@ -15,7 +15,17 @@ export type ServerBridge = {
   reportStartupMilestone?: (name: RendererStartupMilestone) => void
   ownServerToken?: unknown
   ownServerListening?: () => Promise<void>
+  ownServerFailure?: () => Promise<ServerStartFailure | null>
+  onOwnServerFailure?: (listener: (failure: ServerStartFailure | null) => void) => () => void
+  retryOwnServer?: () => Promise<boolean>
 }
+
+/**
+ * Why the server the desktop started for this window failed to start: another program holds
+ * its port, or it stopped for a reason it wrote. Mirrors apps/desktop/src/server-supervisor.ts.
+ */
+export type ServerStartFailure =
+  { kind: 'port-taken'; port: number } | { kind: 'failed'; reason: string }
 
 export type RendererStartupMilestone =
   | 'module-loaded'
@@ -52,6 +62,27 @@ export const ownServerToken = typeof token === 'string' && token ? token : undef
  */
 export function ownServerListening(): Promise<void> | undefined {
   return ownServerToken ? bridge?.ownServerListening?.() : undefined
+}
+
+/** Why this window's server failed to start, now and on every change; null while it didn't. */
+export function watchOwnServerFailure(
+  listener: (failure: ServerStartFailure | null) => void,
+): () => void {
+  if (!ownServerToken || !bridge?.onOwnServerFailure) return () => {}
+  let changed = false
+  const stop = bridge.onOwnServerFailure((failure) => {
+    changed = true
+    listener(failure)
+  })
+  void bridge.ownServerFailure?.().then((failure) => {
+    if (!changed) listener(failure)
+  })
+  return stop
+}
+
+/** Starts this window's server again (Retry). False when there is none to start. */
+export async function retryOwnServer(): Promise<boolean> {
+  return ownServerToken ? ((await bridge?.retryOwnServer?.()) ?? false) : false
 }
 
 export function reportStartupMilestone(name: RendererStartupMilestone): void {

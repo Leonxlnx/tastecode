@@ -4,12 +4,12 @@
  * it can do. Pure: the service gathers the reads, this only maps them, so it is tested with
  * plain data.
  */
-import type { Agent, AgentAccount, AgentModel, ChatMode } from '@yolren/contracts'
+import type { Agent, AgentAccount, AgentModel, ChatMode, SignInTerminal } from '@yolren/contracts'
 import type { Capabilities, Model, ProviderId } from '../core/dev'
 import { DEFAULT_ACCOUNT, type ProviderAccount, type SourceDetail } from '../core/roster'
 import type { Source } from '../core/types'
-import { limitsOf, rowsOf, standingOf, type LimitSource } from './limits'
-import { PROVIDER_DEFAULT } from './words'
+import { limitsOf, live, resetsOf, rowsOf, standingOf, type LimitSource } from './limits'
+import { givenLabel, PROVIDER_DEFAULT } from './words'
 
 /** What `auth.status` said for one account, or why it could not say. */
 export type AuthRead = { signedIn: boolean; email?: string; plan?: string } | { problem: string }
@@ -25,6 +25,10 @@ export type AgentsInput = {
   /** By `accountKey(source, account)`. */
   auth: ReadonlyMap<string, AuthRead>
   signing: ReadonlyMap<string, SigningIn>
+  /** What each CLI sign-in under way shows, by `accountKey`. Absent: none. */
+  terminals?: ReadonlyMap<string, SignInTerminal>
+  /** The accounts spending a limit reset now, by `accountKey`. Absent: none. */
+  resetting?: ReadonlySet<string>
   /** A sign-in or sign-out that failed, by `accountKey`. */
   problems: ReadonlyMap<string, string>
   /** By `limitKey(provider, account)`, with when they were read. */
@@ -76,6 +80,7 @@ function accountOf(
   const key = accountKey(source.id, id)
   const read = input.auth.get(key)
   const signing = input.signing.get(key)
+  const terminal = input.terminals?.get(key)
   const problem = input.problems.get(key) ?? (read && 'problem' in read ? read.problem : undefined)
   const metered = detail.kind === 'connection'
   // Until its own check answers, the default account goes by what the provider list said.
@@ -91,13 +96,20 @@ function accountOf(
         : null
   const email = (read && 'email' in read ? read.email : undefined) ?? listed?.email
   const plan = (read && 'plan' in read ? read.plan : undefined) ?? listed?.plan
+  const label = givenLabel(id, listed?.label)
   const held =
     detail.kind === 'provider' ? input.limits.get(limitKey(source.ref.provider, id)) : undefined
-  const limits = signedIn && !metered ? limitsOf(rowsOf(held?.source)) : []
+  // As they stand now: a window whose reset has passed shows as started over, not as it was read.
+  const limits =
+    signedIn && !metered
+      ? limitsOf(rowsOf(held?.source)).map((limit) => live(limit, input.now))
+      : []
+  const resets = signedIn && !metered ? resetsOf(rowsOf(held?.source)) : undefined
   const account: AgentAccount = {
     id,
     builtIn: id === DEFAULT_ACCOUNT,
     signedIn,
+    ...(label ? { label } : {}),
     ...(email ? { email } : {}),
     ...(plan ? { plan } : {}),
     ...(metered ? { metered: true } : {}),
@@ -105,7 +117,10 @@ function accountOf(
     ...(held ? { readAt: held.readAt } : {}),
     standing: 'unknown',
     ...(signing ? { signingIn: signing.phase } : {}),
+    ...(signing && terminal ? { signInTerminal: terminal } : {}),
     ...(problem ? { problem } : {}),
+    ...(resets ? { resets } : {}),
+    ...(input.resetting?.has(key) ? { resetting: true } : {}),
   }
   const { standing, until } = standingOf(account, input.now)
   account.standing = standing
@@ -179,6 +194,7 @@ export function agentsOf(input: AgentsInput): Agent[] {
         // No server switch turns an agent's questions away (spec G28).
         questions: false,
         stop: capabilities?.interrupt === true,
+        plan: capabilities?.plan !== undefined,
         ...(reportsLimits(input, detail, provider) ? {} : { limits: false }),
       },
       ...(setup && (setup.installCommand || setup.installUrl)

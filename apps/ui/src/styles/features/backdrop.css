@@ -1,0 +1,253 @@
+/* The animated background (features/backdrop/) and its Settings › Appearance section.
+   The field is ported from Sable's art.css (`.dither`); on TasteCode's light card its ground is the
+   card's own white, so it melts into the card, and the grid's hairlines are white gaps. */
+
+/* ── the field ── */
+
+.yl-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 900ms ease;
+  /* Its own layer: a new frame never repaints or relayouts anything around it. */
+  contain: strict;
+}
+
+.yl-backdrop[data-ready='true'] {
+  opacity: var(--dither-opacity, 1);
+}
+
+/* A low-resolution bitmap (one pixel per cell), sized in whole cells by the component and scaled up hard. */
+.yl-backdrop canvas {
+  display: block;
+  image-rendering: pixelated;
+}
+
+/* Characters and dots are drawn at device resolution on a transparent canvas; soft is a
+   low-resolution field scaled up smoothly. */
+.yl-backdrop[data-texture='ascii'],
+.yl-backdrop[data-texture='halftone'],
+.yl-backdrop[data-texture='soft'] {
+  background: var(--nd-main-bg);
+}
+
+.yl-backdrop[data-texture='ascii'] canvas,
+.yl-backdrop[data-texture='halftone'] canvas,
+.yl-backdrop[data-texture='soft'] canvas {
+  image-rendering: auto;
+}
+
+/* The screen: hairline gaps between cells make the pixels read as tiles. */
+.yl-backdrop--grid::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--nd-main-bg) 42%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--nd-main-bg) 42%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: var(--cell) var(--cell);
+}
+
+/* The user's picture (PictureBackdrop): a plain bitmap covering the page; any blur is baked in. */
+.yl-backdrop--picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+
+/* The New chat page holds the field under its content: its own stacking context, so the field's
+   z-index -1 stays above the card and below the headline and the chat box. */
+.nd-body:has(> .yl-backdrop) {
+  isolation: isolate;
+}
+
+/* ── Settings › Appearance ── */
+
+/* A setting with a control at its end; laid out like `.yl-set__toggle`, without its hover card. */
+.yl-bg__row {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 44px;
+  padding: 6px 12px 6px 14px;
+}
+
+/* Where a row's choices do not fit beside its label (Colour's seven are about 405 px), they go on a
+   line of their own under it and wrap there, at their own size: nothing leaves the card or covers the
+   label. The sliding pill only moves sideways, so on these rows the chosen tab is drawn white itself. */
+@container (width < 520px) {
+  .yl-bg__row > .yl-seg {
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+  }
+
+  .yl-bg__row > .yl-seg > .yl-seg__pill {
+    display: none;
+  }
+
+  .yl-bg__row > .yl-seg > .yl-seg__tab[aria-checked='true'] {
+    background: var(--yl-paper);
+    box-shadow:
+      0 0 0 0.5px rgb(var(--yl-fg) / 8%),
+      0 1px 2px rgb(0 0 0 / 8%);
+    color: var(--nd-text);
+  }
+}
+
+.yl-bg__step {
+  margin-right: 0;
+}
+
+.yl-bg__value {
+  display: inline-grid;
+  min-width: 36px;
+  justify-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-bg__card {
+  gap: 4px;
+}
+
+/* Choose and Remove at the end of the picture's row. */
+.yl-bg__actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* The New chat page in miniature over the real field. */
+.yl-bg__preview {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  height: 200px;
+  overflow: hidden;
+  border-radius: calc(var(--yl-r-panel) - 4px);
+  corner-shape: squircle;
+  border: 0.5px solid rgb(var(--yl-fg) / 6%);
+  background: var(--nd-main-bg);
+}
+
+.yl-bg__preview[data-focusable] {
+  cursor: crosshair;
+}
+
+.yl-bg__mini {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 56%;
+  pointer-events: none;
+}
+
+.yl-bg__mini i {
+  display: block;
+}
+
+.yl-bg__mini-title {
+  width: 46%;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--nd-text);
+  opacity: 0.8;
+}
+
+.yl-bg__mini-box {
+  width: 100%;
+  height: 34px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  border: 0.5px solid var(--yl-card-line);
+  background: var(--nd-main-bg);
+  background-clip: padding-box;
+  box-shadow: var(--yl-card-float);
+}
+
+.yl-bg__focus {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--nd-main-bg);
+  box-shadow:
+    0 0 0 1.5px var(--nd-text),
+    0 1px 3px rgb(0 0 0 / 16%);
+  cursor: grab;
+}
+
+.yl-bg__focus[data-dragging] {
+  cursor: grabbing;
+}
+
+.yl-bg__focus:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 2px;
+}
+
+.yl-bg__presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.yl-bg__preset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 6px 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 12px / 16px var(--font-ui);
+  text-align: left;
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-bg__preset:hover,
+.yl-bg__preset[aria-checked='true'] {
+  color: var(--nd-text);
+}
+
+.yl-bg__preset:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}
+
+.yl-bg__swatch {
+  position: relative;
+  isolation: isolate;
+  display: block;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: calc(var(--yl-r-control) - 3px);
+  corner-shape: squircle;
+  background: var(--nd-main-bg);
+  box-shadow: 0 0 0 0.5px rgb(var(--yl-fg) / 10%);
+}
+
+.yl-bg__preset[aria-checked='true'] .yl-bg__swatch {
+  box-shadow: 0 0 0 1.5px var(--nd-text);
+}
+
+.yl-bg__preset-name {
+  padding-left: 2px;
+}

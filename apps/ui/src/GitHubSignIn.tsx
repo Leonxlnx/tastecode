@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { openLink } from './chat/store'
-import { signInGitHub, type SignInStep } from './connect'
+import {
+  cancelGitHubSignIn,
+  forgetFinishedGitHubSignIn,
+  startGitHubSignIn,
+  useGitHubSignIn,
+} from './connect'
 import { CopyIcon, GitHubIcon, RunningIcon } from './icons'
+import { copyText } from './clipboard'
 
 export function GitHubSignIn({
   label: labelIn,
@@ -13,31 +19,28 @@ export function GitHubSignIn({
   onDone?: () => void
 }) {
   const label = labelIn ?? 'Sign in with GitHub'
-  const [step, setStep] = useState<SignInStep | null>(null)
+  // TasteCode's: the sign-in lives in connect.ts, so leaving the page doesn't cancel it.
+  const step = useGitHubSignIn()
   const [copied, setCopied] = useState(false)
-  const stop = useRef<(() => void) | null>(null)
+  const seen = useRef(step)
 
-  useEffect(() => () => stop.current?.(), [])
+  useEffect(() => {
+    if (step === seen.current) return
+    seen.current = step
+    if (step?.step === 'done') onDone?.()
+  }, [step, onDone])
+  useEffect(() => () => forgetFinishedGitHubSignIn(), [])
 
   const start = () => {
-    stop.current?.()
     setCopied(false)
-    stop.current = signInGitHub((next) => {
-      setStep(next)
-      if (next.step === 'done' || next.step === 'failed') stop.current = null
-      if (next.step === 'done') onDone?.()
-    })
+    startGitHubSignIn()
   }
 
-  const cancel = () => {
-    stop.current?.()
-    stop.current = null
-    setStep(null)
-  }
+  const cancel = () => cancelGitHubSignIn()
 
   const copyAndOpen = () => {
     if (!step?.code || !step.url) return
-    void navigator.clipboard?.writeText(step.code).then(
+    void copyText(step.code).then(
       () => setCopied(true),
       () => {},
     )

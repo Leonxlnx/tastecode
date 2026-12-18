@@ -30,6 +30,9 @@ export function triggerAt(node: Node, offset: number): Trigger | null {
   const found = /(^|[\s([{])([$@])([\w.:-]*)$/.exec(text.data.slice(0, offset))
   if (!found) return null
   const query = found[3]!
+  // A price or an amount ("$10", "@2x"), not a name: Enter has to send it, not pick a skill
+  // whose description happens to hold the digits.
+  if (/^\d/.test(query)) return null
   const start = offset - query.length - 1
   // At its text's start, the text before it (another piece) has to end a word.
   const previous = text.previousSibling
@@ -100,7 +103,7 @@ export function noneText(
   list: ResourceList | null,
 ): string {
   const noun = NOUNS[marker]
-  if (!cwd) return `Pick a project to see its ${noun.many}`
+  if (!cwd && marker !== '$') return `Pick a project to see its ${noun.many}`
   if (!list || (list.loading && list.items.length === 0)) return `Looking for ${noun.many}…`
   if (list.failed && list.items.length === 0) return `Couldn’t read the ${noun.many}`
   if (query) return `No ${noun.one} by that name`

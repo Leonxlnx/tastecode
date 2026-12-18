@@ -14,6 +14,7 @@ import {
   methods,
   PreviewCaptureRequestSchema,
   PreviewCaptureResultSchema,
+  ProjectSessionSchema,
   PushSchema,
   RequestSchema,
   ResponseSchema,
@@ -439,6 +440,40 @@ describe('protocol envelopes', () => {
     expect(methods['usage.consumeReset'].result.safeParse({ started: true }).success).toBe(false)
   })
 
+  it('reads profile totals with an optional time zone', () => {
+    expect(methods['profile.stats'].params.parse({})).toEqual({})
+    expect(methods['profile.stats'].params.parse({ timeZone: 'Europe/Berlin' })).toEqual({
+      timeZone: 'Europe/Berlin',
+    })
+    expect(methods['profile.stats'].params.safeParse({ timeZone: '' }).success).toBe(false)
+    const stats = {
+      chats: 2,
+      firstChatAt: 1_700_000_000_000,
+      turns: 3,
+      messages: 3,
+      tokens: { input: 120, output: 40 },
+      days: [{ date: '2026-12-16', turns: 3 }],
+      sources: [
+        { provider: 'codex' as const, chats: 1, turns: 2, tokens: 100 },
+        {
+          provider: 'acp' as const,
+          agent: 'gemini',
+          accountId: 'work',
+          chats: 1,
+          turns: 1,
+          tokens: 60,
+        },
+      ],
+      models: [{ provider: 'codex' as const, model: 'gpt-5.5', chats: 1, tokens: 100 }],
+    }
+    expect(methods['profile.stats'].result.parse(stats)).toEqual(stats)
+    expect(methods['profile.stats'].result.safeParse({ ...stats, turns: -1 }).success).toBe(false)
+    expect(
+      methods['profile.stats'].result.safeParse({ ...stats, days: [{ date: 'today', turns: 1 }] })
+        .success,
+    ).toBe(false)
+  })
+
   it('requires a sequence on every push so clients can detect gaps', () => {
     expect(() => PushSchema.parse({ channel: 'server.welcome', data: {} })).toThrow()
   })
@@ -560,6 +595,13 @@ describe('protocol envelopes', () => {
       items: [],
       canSteer: true,
     })
+    // Whether a Stop holds the queue: told by a newer server, absent from an older one.
+    expect(methods['thread.queue'].result.parse({ items: [], canSteer: true, held: true })).toEqual(
+      { items: [], canSteer: true, held: true },
+    )
+    expect(
+      methods['thread.queue'].result.safeParse({ items: [], canSteer: true, held: 'yes' }).success,
+    ).toBe(false)
     expect(
       methods['thread.respondToUserInput'].params.parse({
         threadId: 'th1',
@@ -667,6 +709,58 @@ describe('protocol envelopes', () => {
     expect(
       methods['workspace.switchBranch'].params.parse({ path: 'D:\\x', branch: 'feature/shelf' }),
     ).toEqual({ path: 'D:\\x', branch: 'feature/shelf' })
+  })
+
+  it('carries an isolated session folder and a missing project folder, both optional', () => {
+    const list = methods['projects.list'].result
+    const parsed = list.parse({
+      projects: [
+        {
+          path: 'D:\\gone',
+          name: 'gone',
+          pinned: false,
+          createdAt: 0,
+          missing: true,
+          sessions: [
+            {
+              id: 'th1',
+              title: 'Isolated',
+              provider: 'codex',
+              createdAt: 0,
+              running: false,
+              worktreeBranch: 'harness/th1',
+              worktreePath: 'D:\\worktrees\\th1',
+            },
+          ],
+        },
+        { path: 'D:\\here', name: 'here', pinned: false, createdAt: 0, sessions: [] },
+      ],
+    })
+    expect(parsed.projects[0]?.missing).toBe(true)
+    expect(parsed.projects[0]?.sessions[0]?.worktreePath).toBe('D:\\worktrees\\th1')
+    expect(parsed.projects[1]).not.toHaveProperty('missing')
+    expect(() =>
+      list.parse({
+        projects: [
+          {
+            path: 'D:\\x',
+            name: 'x',
+            pinned: false,
+            createdAt: 0,
+            sessions: [
+              {
+                id: 'th1',
+                title: 't',
+                provider: 'codex',
+                createdAt: 0,
+                running: false,
+                worktreePath: '',
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow()
   })
 
   it('marks a chat folder in the project list and when one is created', () => {
@@ -1010,6 +1104,14 @@ describe('protocol envelopes', () => {
         decision: 'accept',
       }).decision,
     ).toBe('accept')
+    // A reject answers what puts it back; an older server answers without it.
+    expect(methods['thread.reviewHunk'].result.parse({ diff, undo: 'u-1' }).undo).toBe('u-1')
+    expect(methods['thread.reviewFile'].result.parse({ diff }).undo).toBeUndefined()
+    expect(
+      methods['thread.undoReview'].params.parse({ threadId: 'thread-1', undo: 'u-1' }),
+    ).toEqual({ threadId: 'thread-1', undo: 'u-1' })
+    expect(() => methods['thread.undoReview'].params.parse({ threadId: 't', undo: '' })).toThrow()
+    expect(methods['thread.undoReview'].result.parse({ diff })).toEqual({ diff })
     expect(() =>
       DiffFileSchema.parse({
         path: 'asset.bin',
@@ -1389,6 +1491,62 @@ describe('protocol envelopes', () => {
     })
   })
 
+  it('says where an inherited server is loaded from, and reads servers that do not say', () => {
+    const server = {
+      id: 'shared-docs',
+      scope: 'global',
+      enabled: true,
+      tools: [],
+      resources: [],
+      resourceTemplates: [],
+    }
+    expect(McpServerSchema.parse(server)).not.toHaveProperty('origin')
+    for (const origin of ['user', 'project', 'local', 'plugin', 'connector', 'managed'] as const)
+      expect(McpServerSchema.parse({ ...server, origin }).origin).toBe(origin)
+    expect(McpServerSchema.safeParse({ ...server, origin: 'workspace' }).success).toBe(false)
+    expect(McpServerSchema.safeParse({ ...server, origin: '' }).success).toBe(false)
+  })
+
+  it("names the account whose MCP servers are listed and changed, and keeps older calls the default's", () => {
+    const project = { provider: 'codex', projectPath: 'D:\\project' } as const
+    expect(methods['mcp.list'].params.parse(project)).toEqual(project)
+    expect(methods['mcp.list'].params.parse({ ...project, accountId: 'work-2' })).toEqual({
+      ...project,
+      accountId: 'work-2',
+    })
+    for (const method of [
+      'mcp.startOAuth',
+      'mcp.signOut',
+      'mcp.reconnect',
+      'mcp.removeInherited',
+    ] as const) {
+      const call = { ...project, serverId: 'docs' }
+      expect(methods[method].params.parse(call)).not.toHaveProperty('accountId')
+      expect(methods[method].params.parse({ ...call, accountId: 'work-2' }).accountId).toBe(
+        'work-2',
+      )
+      expect(methods[method].params.safeParse({ ...call, accountId: 'Work 2' }).success).toBe(false)
+    }
+    // TasteCode's own project servers reach chats on every account, so these name none.
+    expect(
+      methods['mcp.add'].params.parse({
+        ...project,
+        server: { id: 'docs', enabled: false },
+        accountId: 'work-2',
+      }),
+    ).not.toHaveProperty('accountId')
+    expect(methods['mcp.list'].params.safeParse({ ...project, accountId: '' }).success).toBe(false)
+
+    const oauth = { ...project, serverId: 'docs', loginId: 'l1', success: true, error: null }
+    expect(channels['mcp.oauth'].parse(oauth)).not.toHaveProperty('accountId')
+    expect(channels['mcp.oauth'].parse({ ...oauth, accountId: 'work-2' }).accountId).toBe('work-2')
+    expect(channels['mcp.changed'].parse({ ...project, accountId: 'work-2' })).toEqual({
+      ...project,
+      accountId: 'work-2',
+    })
+    expect(channels['mcp.changed'].parse(project)).toEqual(project)
+  })
+
   it('validates provider-neutral Agent Skills inventory and mutations', () => {
     const skill = SkillSchema.parse({
       id: 'project-design',
@@ -1414,6 +1572,21 @@ describe('protocol envelopes', () => {
         projectPath: 'D:\\project',
       }),
     ).toEqual({ provider: 'codex', projectPath: 'D:\\project' })
+    // No project named: the skills that come with the app only (a chat with no folder).
+    expect(methods['skills.list'].params.parse({ provider: 'codex' })).toEqual({
+      provider: 'codex',
+    })
+    expect(
+      methods['skills.list'].params.safeParse({ provider: 'codex', projectPath: '' }).success,
+    ).toBe(false)
+    // The calls that change a project's skills still name one.
+    expect(
+      methods['skills.setEnabled'].params.safeParse({
+        provider: 'codex',
+        skillId: 'design',
+        enabled: true,
+      }).success,
+    ).toBe(false)
     expect(
       methods['skills.list'].result.parse({
         capabilities: { inventory: true, configure: true, install: true },
@@ -1449,6 +1622,28 @@ describe('protocol envelopes', () => {
         enabled: true,
       }),
     ).toThrow()
+  })
+
+  it("names the account whose skills are listed and switched, and keeps older calls the default's", () => {
+    const project = { provider: 'codex', projectPath: 'D:\\project' } as const
+    const calls = [
+      ['skills.list', project],
+      ['skills.setEnabled', { ...project, skillId: 'design', enabled: false }],
+      ['skills.installFromFolder', { ...project, folderPath: 'D:\\downloads\\design' }],
+    ] as const
+    for (const [method, call] of calls) {
+      expect(methods[method].params.parse(call)).toEqual(call)
+      expect(methods[method].params.parse({ ...call, accountId: 'work-2' })).toEqual({
+        ...call,
+        accountId: 'work-2',
+      })
+      expect(methods[method].params.safeParse({ ...call, accountId: 'Work 2' }).success).toBe(false)
+    }
+    expect(channels['skills.changed'].parse(project)).toEqual(project)
+    expect(channels['skills.changed'].parse({ ...project, accountId: 'work-2' })).toEqual({
+      ...project,
+      accountId: 'work-2',
+    })
   })
 
   it('bounds normalized voice clips at the protocol boundary', () => {
@@ -1656,6 +1851,13 @@ describe('protocol envelopes', () => {
         canSteer: false,
       }),
     ).toBeTruthy()
+    expect(
+      channels['thread.queue'].parse({ threadId: 'th1', items: [], canSteer: true, held: false }),
+    ).toEqual({ threadId: 'th1', items: [], canSteer: true, held: false })
+    expect(
+      channels['thread.queue'].safeParse({ threadId: 'th1', items: [], canSteer: true, held: 1 })
+        .success,
+    ).toBe(false)
   })
 
   it('validates the ephemeral Side chat lifecycle', () => {
@@ -2015,6 +2217,18 @@ describe('provider command contracts', () => {
         targets: ['skills', 'mcp', 'commands'],
       }).targets,
     ).toEqual(['skills', 'mcp', 'commands'])
+  })
+
+  it("watches an account's own skills and servers, and the default account's without one", () => {
+    const watch = { provider: 'codex', projectPath: '/repo', targets: ['skills', 'mcp'] }
+    expect(methods['providers.watch'].params.parse(watch)).toEqual(watch)
+    expect(methods['providers.watch'].params.parse({ ...watch, accountId: 'work-2' })).toEqual({
+      ...watch,
+      accountId: 'work-2',
+    })
+    expect(
+      methods['providers.watch'].params.safeParse({ ...watch, accountId: 'Work 2' }).success,
+    ).toBe(false)
   })
 })
 
@@ -2784,6 +2998,38 @@ describe('subagents.settings', () => {
   })
 })
 
+describe('computer use', () => {
+  const status = { available: true, enabled: false, controlling: [] }
+
+  it('reports availability, the setting and the chats in control', () => {
+    expect(methods['computerUse.status'].result.parse(status)).toEqual(status)
+    const controlling = { ...status, enabled: true, controlling: [{ threadId: 't', since: 5 }] }
+    expect(channels['computerUse.changed'].parse(controlling)).toEqual(controlling)
+    // A status always says whether it is on: absent is not "off" by accident on the wire.
+    expect(methods['computerUse.status'].result.safeParse({ available: true }).success).toBe(false)
+    expect(
+      methods['computerUse.status'].result.safeParse({
+        ...status,
+        controlling: [{ threadId: '', since: 1 }],
+      }).success,
+    ).toBe(false)
+  })
+
+  it('turns on or off only by an explicit answer', () => {
+    const set = methods['computerUse.setEnabled'].params
+    expect(set.parse({ enabled: true })).toEqual({ enabled: true })
+    expect(set.safeParse({}).success).toBe(false)
+    expect(set.safeParse({ enabled: 'yes' }).success).toBe(false)
+  })
+
+  it('stops one chat or every chat', () => {
+    const stop = methods['computerUse.stop'].params
+    expect(stop.parse({})).toEqual({})
+    expect(stop.parse({ threadId: 't' })).toEqual({ threadId: 't' })
+    expect(stop.safeParse({ threadId: '' }).success).toBe(false)
+  })
+})
+
 describe('accounts.pool', () => {
   it('describes each account and the combined windows', () => {
     const pool = {
@@ -2855,5 +3101,68 @@ describe('accounts.pool', () => {
         windows: [],
       }).success,
     ).toBe(false)
+  })
+})
+
+describe('chat list changes', () => {
+  const session = {
+    id: 'thread-1',
+    title: 'Fix the build',
+    provider: 'codex',
+    createdAt: 1,
+    running: false,
+    lastActiveAt: 2,
+  }
+  const list = {
+    projects: [{ path: 'C:/work', name: 'work', pinned: false, createdAt: 1, sessions: [session] }],
+  }
+
+  it('still parses a list and a change from a server without revisions', () => {
+    expect(methods['projects.list'].result.parse(list)).toEqual(list)
+    expect(channels['projects.changed'].parse({})).toEqual({})
+  })
+
+  it('round-trips a revision on the list', () => {
+    const revised = { ...list, revision: 1_734_000_000_000 }
+    expect(methods['projects.list'].result.parse(revised)).toEqual(revised)
+  })
+
+  it('round-trips a change that carries its chats', () => {
+    const change = {
+      revision: 7,
+      sessions: [
+        {
+          path: 'C:/work',
+          remove: ['thread-0'],
+          update: [{ ...session, title: 'Fix the build on Windows', pinned: true }],
+          insert: [{ index: 0, session: { ...session, id: 'thread-2', running: true } }],
+          order: ['thread-2', 'thread-1'],
+        },
+      ],
+    }
+    expect(channels['projects.changed'].parse(change)).toEqual(change)
+    expect(channels['projects.changed'].parse({ revision: 8 })).toEqual({ revision: 8 })
+  })
+
+  it('rejects a malformed change instead of applying it', () => {
+    expect(channels['projects.changed'].safeParse({ revision: -1 }).success).toBe(false)
+    expect(channels['projects.changed'].safeParse({ revision: 1.5 }).success).toBe(false)
+    expect(
+      channels['projects.changed'].safeParse({
+        revision: 2,
+        sessions: [{ path: 'C:/work', insert: [{ index: -1, session }] }],
+      }).success,
+    ).toBe(false)
+    expect(
+      channels['projects.changed'].safeParse({
+        revision: 2,
+        sessions: [{ path: 'C:/work', update: [{ id: 'thread-1' }] }],
+      }).success,
+    ).toBe(false)
+  })
+
+  it('keeps the list rows and the changed rows one schema', () => {
+    const row = methods['projects.list'].result.shape.projects.element.shape.sessions.element
+    expect(row).toBe(ProjectSessionSchema)
   })
 })

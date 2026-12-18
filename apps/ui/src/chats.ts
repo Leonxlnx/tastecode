@@ -5,10 +5,12 @@
  * you've read) and how you like the list shown, kept in localStorage.
  */
 import type { ChatSummary, Place } from '@yolren/contracts'
+import { applyChatOrder, applyProjectOrder, type ChatOrder } from './features/sidebar/order'
 import type { RunningKind } from './icons'
 import { EXAMPLE_PROJECTS, NO_FOLDER, type Project } from './places'
 
-export type ChatStatus = 'idle' | 'running' | 'waiting' | 'failed' | 'ready'
+/** stopped: at rest after its last turn was cut when the app closed (not new, not failed). */
+export type ChatStatus = 'idle' | 'running' | 'waiting' | 'failed' | 'ready' | 'stopped'
 
 export type Chat = {
   id: string
@@ -32,7 +34,14 @@ export function listed(chat: ChatSummary): Chat {
     project: chat.cwd,
     created: chat.created,
     updated: chat.updated,
-    status: chat.state === 'idle' ? (chat.unread ? 'ready' : 'idle') : chat.state,
+    status:
+      chat.state === 'idle'
+        ? chat.stopped
+          ? 'stopped'
+          : chat.unread
+            ? 'ready'
+            : 'idle'
+        : chat.state,
     real: true,
     ...(chat.pinned === undefined ? {} : { pinned: chat.pinned }),
     ...(chat.archived === undefined ? {} : { archived: chat.archived }),
@@ -54,8 +63,14 @@ export function pinsOf(kept: string[], chats: Chat[]): string[] {
 /** The projects the chats are in: a folder for each place the host's chats run, by name
     (so they don't swap places as chats move), No folder for those that have none, then
     the examples' projects. With the server's projects (`places`), those too (with no
-    chats as well), by their names there, the pinned ones first. */
-export function projectsOf(chats: Chat[], examples: boolean, places?: Place[] | null): Project[] {
+    chats as well), by their names there, the pinned ones first. Once you've moved one,
+    each group keeps your `order` (features/sidebar/order). */
+export function projectsOf(
+  chats: Chat[],
+  examples: boolean,
+  places?: Place[] | null,
+  order: readonly string[] = [],
+): Project[] {
   const folders = new Map<string, Project>()
   for (const place of places ?? [])
     folders.set(place.path, {
@@ -81,10 +96,30 @@ export function projectsOf(chats: Chat[], examples: boolean, places?: Place[] | 
   }
   const none = folders.delete(NO_FOLDER.id)
   const pinned = new Set(places?.filter((place) => place.pinned).map((place) => place.path))
-  const named = [...folders.values()].sort(
-    (a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)) || a.name.localeCompare(b.name),
-  )
-  return [...named, ...(none ? [NO_FOLDER] : []), ...(examples ? EXAMPLE_PROJECTS : [])]
+  const named = [...folders.values()].sort((a, b) => a.name.localeCompare(b.name))
+  return [
+    ...applyProjectOrder(
+      named.filter((project) => pinned.has(project.id)),
+      order,
+    ),
+    ...applyProjectOrder(
+      named.filter((project) => !pinned.has(project.id)),
+      order,
+    ),
+    ...(none ? [NO_FOLDER] : []),
+    ...(examples ? applyProjectOrder(EXAMPLE_PROJECTS, order) : []),
+  ]
+}
+
+/** Which projects trade places with each other: pinned ones among themselves, the rest
+    among themselves, the examples among themselves. No folder stays where it is. */
+export function projectGroupOf(
+  project: Project,
+  places?: Place[] | null,
+): 'pinned' | 'rest' | 'examples' | null {
+  if (project === NO_FOLDER) return null
+  if (EXAMPLE_PROJECTS.includes(project)) return 'examples'
+  return places?.some((place) => place.path === project.id && place.pinned) ? 'pinned' : 'rest'
 }
 
 export type Organize = 'project' | 'activity' | 'date' | 'list'
@@ -237,7 +272,7 @@ const ACTIVITY: { key: string; label: string; holds: ChatStatus[] }[] = [
   { key: 'needs', label: 'Needs you', holds: ['waiting', 'failed'] },
   { key: 'running', label: 'Running', holds: ['running'] },
   { key: 'ready', label: 'Ready', holds: ['ready'] },
-  { key: 'earlier', label: 'Earlier', holds: ['idle'] },
+  { key: 'earlier', label: 'Earlier', holds: ['idle', 'stopped'] },
 ]
 
 const DAYS = ['Today', 'Yesterday', 'Previous 7 days', 'Earlier'] as const
@@ -253,7 +288,8 @@ function dayOf(time: number, now: number): (typeof DAYS)[number] {
 /**
  * The list as it's drawn: the pinned chats (in your order, whatever the organizing), then
  * the rest in sections, newest first by the sort, then the archived ones. Projects keep
- * their own order (the project menu's), so they don't swap places as chats move.
+ * their own order (the project menu's), so they don't swap places as chats move. In the
+ * Projects view, a project whose chats you moved keeps your `order` (features/sidebar/order).
  */
 export function organize(
   chats: Chat[],
@@ -262,6 +298,7 @@ export function organize(
   now: number,
   hold: Hold | null,
   projects: Project[],
+  order: ChatOrder = {},
 ): { pinned: Chat[]; sections: Section[]; archived: Chat[] } {
   const pins = pinned.flatMap((id) => chats.find((chat) => chat.id === id) ?? [])
   const all = chats
@@ -274,11 +311,17 @@ export function organize(
 
   let sections: Section[]
   if (view.organize === 'project') {
+    const byProject = new Map<string, Chat[]>()
+    for (const chat of rest) {
+      const list = byProject.get(chat.project)
+      if (list) list.push(chat)
+      else byProject.set(chat.project, [chat])
+    }
     sections = projects.map((project) => ({
       kind: 'project',
       key: `project:${project.id}`,
       project,
-      chats: rest.filter((chat) => chat.project === project.id),
+      chats: applyChatOrder(byProject.get(project.id) ?? [], order[project.id]),
     }))
   } else if (view.organize === 'activity') {
     sections = ACTIVITY.map(({ key, label, holds }) => ({

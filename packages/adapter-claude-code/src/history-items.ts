@@ -1,6 +1,7 @@
 import type { Item } from '@harness/contracts'
+import { readableApiError } from './api-error.js'
 import { splitAttachedFilePaths } from './attached-files.js'
-import { toolUseItemFields } from './events.js'
+import { toolUseItemFields, writtenOver } from './events.js'
 
 export type SavedRecord = Record<string, unknown>
 
@@ -194,7 +195,9 @@ export function historyItems(
             ...itemBase,
             type: row.isApiErrorMessage ? 'error' : 'message',
             role: 'assistant',
-            text: string(block.text) ?? '',
+            text: row.isApiErrorMessage
+              ? readableApiError(string(block.text) ?? '')
+              : (string(block.text) ?? ''),
           },
         ]
       }
@@ -235,20 +238,25 @@ export function historyItems(
         // A finished edit keeps its diff alone, as the live item does: the diff view
         // would show Claude's success message as lines of the file.
         const edited = call?.type === 'file_change' && !block.is_error
+        // A plan keeps what its call carried, as the live item does: the result only says
+        // whether plan mode ended, which a plan turn refuses on purpose.
+        const planned = call?.type === 'plan'
         const item: Item = {
           ...itemBase,
           ...call,
           type: call?.type ?? 'tool_call',
-          status: block.is_error ? 'failed' : 'completed',
-          ...(edited ? {} : { text: call?.text ? `${call.text}\n\n${text}` : text }),
+          status: block.is_error && !planned ? 'failed' : 'completed',
+          ...(edited || planned ? {} : { text: call?.text ? `${call.text}\n\n${text}` : text }),
           ...(attachments.length ? { attachments } : {}),
           ...(call?.command ? { command: call.command } : {}),
           ...(call?.path ? { path: call.path } : {}),
           ...(exitCode !== undefined ? { exitCode } : {}),
           ...(typeof result.durationMs === 'number' ? { durationMs: result.durationMs } : {}),
         }
-        if (call) tools.set(string(block.tool_use_id) ?? '', item)
-        return [item]
+        // A Write over a file that was there reads as a change, as it does live.
+        const shown = edited ? writtenOver(item, text, row.toolUseResult) : item
+        if (call) tools.set(string(block.tool_use_id) ?? '', shown)
+        return [shown]
       }
       const ref = attachment(block)
       return [

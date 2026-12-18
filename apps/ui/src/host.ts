@@ -76,6 +76,10 @@ const reading = new Map<string, ClientMessage>()
 const terminals = new Set<string>()
 /** The simulator being watched, to watch it again. */
 let watching: ClientMessage | null = null
+/** Whether the page watches the profile, to watch it again. */
+let watchingProfile = false
+/** Whether the page watches the background picture, to watch it again. */
+let watchingBackground = false
 const keyOf = (message: ClientMessage | HostMessage) =>
   'id' in message ? message.id : 'cwd' in message ? `${message.type}:${message.cwd}` : message.type
 
@@ -83,6 +87,8 @@ function post(to: MessagePort, message: ClientMessage) {
   if (message.type === 'pty.open') terminals.add(message.id)
   else if (message.type === 'pty.close') terminals.delete(message.id)
   else if (message.type === 'sim.watch') watching = message.udid ? message : null
+  else if (message.type === 'profile.watch') watchingProfile = true
+  else if (message.type === 'background.watch') watchingBackground = true
   else if (READS.has(message.type)) reading.set(keyOf(message), message)
   to.postMessage(message)
 }
@@ -107,6 +113,8 @@ if (window.yolren) {
       for (const id of terminals) tell({ type: 'pty.exit', id, code: -1 })
       terminals.clear()
       if (watching) port.postMessage(watching)
+      if (watchingProfile) port.postMessage({ type: 'profile.watch' })
+      if (watchingBackground) port.postMessage({ type: 'background.watch' })
       for (const message of reading.values()) port.postMessage(message)
     }
     for (const message of queue.splice(0)) post(port, message)
@@ -236,16 +244,26 @@ export const trashEntry = async (path: string) => (await window.yolren?.trash(pa
 
 export const revealEntry = (path: string) => window.yolren?.reveal(path)
 
-export type Changes = { repo: boolean; root: string; branch: string | null; files: Change[] }
+export type Changes = {
+  repo: boolean
+  root: string
+  branch: string | null
+  files: Change[]
+  /** git couldn't be found to ask (`repo` is false then). */
+  git?: 'missing'
+}
 
 export async function readChanges(path: string): Promise<Changes> {
   if (!host.available) return { repo: false, root: path, branch: null, files: [] }
-  const { repo, root, branch, files } = await request(
+  const { repo, root, branch, files, git } = await request(
     (id) => ({ type: 'git.status', id, path }),
     'git.changes',
   )
-  return { repo, root, branch, files }
+  return git ? { repo, root, branch, files, git } : { repo, root, branch, files }
 }
+
+/** Starts a repository (branch main) in a folder that is in none. */
+export const startRepository = (path: string) => done((id) => ({ type: 'git.init', id, path }))
 
 export async function readPatch(
   root: string,

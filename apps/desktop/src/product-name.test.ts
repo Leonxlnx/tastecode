@@ -9,7 +9,10 @@ const json = (relative: string) =>
 const product = json('../../../product.json') as { name: string; osName: string }
 const manifest = json('../package.json') as {
   productName: string
-  build: { mac: { extendInfo: { NSMicrophoneUsageDescription: string } } }
+  build: {
+    win: { executableName?: string }
+    mac: { extendInfo: { NSMicrophoneUsageDescription: string } }
+  }
 }
 
 describe("the desktop app's name", () => {
@@ -23,6 +26,14 @@ describe("the desktop app's name", () => {
     expect(manifest.build.mac.extendInfo.NSMicrophoneUsageDescription).toMatch(
       new RegExp(`^${PRODUCT_NAME} uses your microphone `),
     )
+  })
+
+  it('keeps the Windows exe file name of installed copies, whatever the name', () => {
+    // electron-builder names the exe and a fresh install's folder after executableName. An
+    // update only keeps desktop and Start menu shortcuts (renamed to the new name) and taskbar
+    // pins when the exe it installs already exists at the old path (installUtil.nsh), so this
+    // stays "Taste Code" and does not follow product.json.
+    expect(manifest.build.win.executableName).toBe('Taste Code')
   })
 
   it('titles the update window with the name text uses', () => {

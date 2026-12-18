@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import { HOST_PORT_MESSAGE, LUNERI_CHANNELS as C, MENU_COMMAND_MESSAGE } from './luneri-channels.js'
+import {
+  HOST_PORT_MESSAGE,
+  LUNERI_CHANNELS as C,
+  MENU_COMMAND_MESSAGE,
+  OPEN_TAB_MESSAGE,
+} from './luneri-channels.js'
 import { isLuneriKeyChord, isLuneriPageCommand, type LuneriKeyChord } from './luneri-menu.js'
 
 /**
@@ -9,6 +14,7 @@ import { isLuneriKeyChord, isLuneriPageCommand, type LuneriKeyChord } from './lu
  * luneri-bridge-contract.ts (type-checked with the host's settings).
  */
 export type LuneriMaterial = 'glass' | 'vibrancy' | 'acrylic' | 'none'
+export type LuneriTheme = 'system' | 'light' | 'dark'
 
 export type LuneriBridge = {
   platform: string
@@ -23,6 +29,7 @@ export type LuneriBridge = {
   setPinned(pinned: boolean): void
   notify(note: { title: string; body: string; tag: string }): void
   onNotificationClick(listener: (tag: string) => void): void
+  theme(source: LuneriTheme): Promise<boolean>
   frame: {
     minimize(): void
     toggleMaximize(): void
@@ -84,6 +91,12 @@ export function createLuneriBridge(): LuneriBridge {
       page().postMessage({ type: MENU_COMMAND_MESSAGE, command }, '*', [])
   })
 
+  // A web address to open in a top tab (a link's native menu): http and https only.
+  ipcRenderer.on(C.openTab, (_event, url: unknown) => {
+    if (typeof url === 'string' && url.length <= 4096 && /^https?:\/\//i.test(url))
+      page().postMessage({ type: OPEN_TAB_MESSAGE, url }, '*', [])
+  })
+
   // The host's port lands here, in the isolated preload world, and is handed to the page.
   // A file:// page's origin is "null", which cannot be named as a target; the message goes
   // to this window only either way.
@@ -128,6 +141,7 @@ export function createLuneriBridge(): LuneriBridge {
         if (typeof tag === 'string') listener(tag)
       })
     },
+    theme: async (source) => (await ipcRenderer.invoke(C.theme, source)) === true,
     frame: {
       minimize: () => ipcRenderer.send(C.minimize),
       toggleMaximize: () => ipcRenderer.send(C.toggleMaximize),

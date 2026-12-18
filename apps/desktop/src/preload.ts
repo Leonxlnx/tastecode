@@ -2,7 +2,19 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import type { PreviewCaptureRequest, PreviewCaptureResult } from '@harness/contracts'
 import type { AppUpdateState } from './app-updater.js'
 import type { UpdateWindowState } from './update-window.js'
-import { isBrowserShortcutMessage, type BrowserShortcutAction } from './browser-shortcuts.js'
+import {
+  isBrowserDownloadMessage,
+  type BrowserDownloadAction,
+  type BrowserDownloadMessage,
+} from './browser-download-message.js'
+import { agentActAnswer } from './agent-browser-answer.js'
+import { isBrowserPageStateMessage, type BrowserPageState } from './browser-page-state.js'
+import {
+  isBrowserShortcutMessage,
+  isWindowKeyMessage,
+  type BrowserShortcutAction,
+  type WindowKeyMessage,
+} from './browser-shortcuts.js'
 import { clipboardText } from './clipboard-text.js'
 import { isNativeMenuActionMessage, type NativeMenuActionSource } from './menu-contract.js'
 import { isLuneriArgument } from './interface-mode.js'
@@ -13,7 +25,9 @@ import {
   isAppUpdateState,
   isFiniteNumber,
   isOwnServerToken,
+  isServerStartFailure,
 } from './preload-validation.js'
+import type { ServerStartFailure } from './server-supervisor.js'
 import type { WindowChrome } from './window-theme.js'
 import type { WindowMaterialSupport } from './window-material.js'
 
@@ -77,6 +91,15 @@ const api = {
     ipcRenderer.invoke('harness:agentBrowserGuest', webContentsId, driven),
   agentBrowserIsolated: (webContentsId: number, code: string): Promise<unknown> =>
     ipcRenderer.invoke('harness:agentBrowserIsolated', webContentsId, code),
+  agentBrowserAct: (
+    webContentsId: number,
+    act:
+      | { kind: 'page' }
+      | { kind: 'script'; code: string }
+      | { kind: 'capture' }
+      | { kind: 'load'; url: string },
+  ): Promise<unknown> =>
+    ipcRenderer.invoke('harness:agentBrowserAct', webContentsId, act).then(agentActAnswer),
   revealProjectFile: (path: string, projectPath: string): Promise<void> =>
     ipcRenderer.invoke('harness:revealProjectFile', path, projectPath),
   savePastedFile: (file: {
@@ -107,6 +130,7 @@ const api = {
   setDiagnosticsEnabled: (enabled: boolean): Promise<boolean> =>
     ipcRenderer.invoke('harness:setDiagnosticsEnabled', enabled),
   openDiagnostics: (): Promise<boolean> => ipcRenderer.invoke('harness:openDiagnostics'),
+  openLicences: (): Promise<boolean> => ipcRenderer.invoke('harness:openLicences'),
   crashAgents: (): Promise<unknown> => ipcRenderer.invoke('harness:crashAgents'),
   launchCrashAgent: (agent: string, details: unknown): Promise<void> =>
     ipcRenderer.invoke('harness:launchCrashAgent', agent, details),
@@ -121,6 +145,12 @@ const api = {
   reportRunningAgents: (count: number): void => ipcRenderer.send('harness:runningAgents', count),
   /** Chats whose agent works, repeated while above zero; the computer stays awake meanwhile. */
   reportWorkingAgents: (count: number): void => ipcRenderer.send('harness:workingAgents', count),
+  /** The key that stops computer use was pressed, wherever the focus was. */
+  onStopComputerUse: (listener: () => void): (() => void) => {
+    const handler = () => listener()
+    ipcRenderer.on('harness:stopComputerUse', handler)
+    return () => ipcRenderer.removeListener('harness:stopComputerUse', handler)
+  },
   setMenuShortcuts: (shortcuts: unknown): void =>
     ipcRenderer.send('harness:setMenuShortcuts', shortcuts),
   onMenuAction: (
@@ -152,6 +182,53 @@ const api = {
     ipcRenderer.on('harness:browserShortcut', handler)
     return () => ipcRenderer.removeListener('harness:browserShortcut', handler)
   },
+  /** The window's own keys, which the shell then takes out of its Browser pages. */
+  setWindowKeys: (chords: unknown): void => ipcRenderer.send('harness:setWindowKeys', chords),
+  /** One of those keys, pressed inside a Browser page of this window. */
+  onWindowKey: (listener: (key: WindowKeyMessage) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, message: unknown) => {
+      if (isWindowKeyMessage(message)) listener(message)
+    }
+    ipcRenderer.on('harness:windowKey', handler)
+    return () => ipcRenderer.removeListener('harness:windowKey', handler)
+  },
+  /** An in-app Browser page stopped answering, or answers again, with the guest it is. */
+  onBrowserPageState: (
+    listener: (guestId: number, state: BrowserPageState) => void,
+  ): (() => void) => {
+    const handler = (_event: IpcRendererEvent, message: unknown) => {
+      if (isBrowserPageStateMessage(message)) listener(message.guestId, message.state)
+    }
+    ipcRenderer.on('harness:browserPageState', handler)
+    return () => ipcRenderer.removeListener('harness:browserPageState', handler)
+  },
+  /** Loads an in-app Browser page of this window again in a new process (crashed or not answering). */
+  restartBrowserPage: (guestId: number): Promise<boolean> =>
+    ipcRenderer.invoke('harness:restartBrowserPage', guestId),
+  /** Downloads from in-app Browser pages: each goes to the Downloads folder, and how it goes. */
+  onBrowserDownload: (listener: (download: BrowserDownloadMessage) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, message: unknown) => {
+      if (isBrowserDownloadMessage(message)) listener(message)
+    }
+    ipcRenderer.on('harness:browserDownload', handler)
+    return () => ipcRenderer.removeListener('harness:browserDownload', handler)
+  },
+  browserDownloadAction: (id: string, action: BrowserDownloadAction): Promise<void> =>
+    ipcRenderer.invoke('harness:browserDownloadAction', id, action),
+  /** The in-app Browser's extensions; adding one opens a folder picker in the shell. */
+  browserExtensions: (): Promise<unknown> => ipcRenderer.invoke('harness:browserExtensions'),
+  addBrowserExtension: (): Promise<unknown> => ipcRenderer.invoke('harness:addBrowserExtension'),
+  setBrowserExtensionEnabled: (folder: string, enabled: boolean): Promise<unknown> =>
+    ipcRenderer.invoke('harness:setBrowserExtensionEnabled', folder, enabled),
+  removeBrowserExtension: (folder: string): Promise<unknown> =>
+    ipcRenderer.invoke('harness:removeBrowserExtension', folder),
+  /** What sites in the in-app Browser were allowed or blocked; forgetting null forgets all. */
+  browserSitePermissions: (): Promise<unknown> =>
+    ipcRenderer.invoke('harness:browserSitePermissions'),
+  forgetBrowserSite: (site: string | null): Promise<unknown> =>
+    ipcRenderer.invoke('harness:forgetBrowserSite', site),
+  /** Signs out of every site in the in-app Browser and clears their data. */
+  clearBrowserData: (): Promise<void> => ipcRenderer.invoke('harness:clearBrowserData'),
   /** The chats that are not at rest; the shell decides what to notify. */
   reportChatAttention: (report: unknown): void => ipcRenderer.send('harness:chatAttention', report),
   /** A chat notification was clicked: open that chat. */
@@ -180,6 +257,29 @@ const api = {
   /** Proves the server this window reaches is its own app's; absent when the desktop owns none. */
   ...(isOwnServerToken(ownServerToken) ? { ownServerToken } : {}),
   ...(ownServerListening ? { ownServerListening: (): Promise<void> => ownServerListening } : {}),
+  /** Why this app's server last failed to start (null while none did), and Retry for it. */
+  ...(isOwnServerToken(ownServerToken)
+    ? {
+        ownServerFailure: (): Promise<ServerStartFailure | null> =>
+          Promise.resolve(ipcRenderer.invoke('harness:ownServerFailure')).then(
+            (failure: unknown) => (isServerStartFailure(failure) ? failure : null),
+            () => null,
+          ),
+        onOwnServerFailure: (
+          listener: (failure: ServerStartFailure | null) => void,
+        ): (() => void) => {
+          const handler = (_event: IpcRendererEvent, failure: unknown) =>
+            listener(isServerStartFailure(failure) ? failure : null)
+          ipcRenderer.on('harness:ownServerFailure', handler)
+          return () => ipcRenderer.removeListener('harness:ownServerFailure', handler)
+        },
+        retryOwnServer: (): Promise<boolean> =>
+          Promise.resolve(ipcRenderer.invoke('harness:retryOwnServer')).then(
+            (started: unknown) => started === true,
+            () => false,
+          ),
+      }
+    : {}),
   isDesktop: true,
 }
 

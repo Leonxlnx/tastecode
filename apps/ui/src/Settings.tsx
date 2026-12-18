@@ -1,12 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type {
-  Agent,
-  AgentAccount,
-  GitHubStatus,
-  McpScope,
-  McpServer,
-  Skill,
-} from '@yolren/contracts'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
+import type { Agent, AgentAccount, GitHubStatus } from '@yolren/contracts'
 import {
   addAccount,
   cancelSignIn,
@@ -35,68 +29,72 @@ import {
   type WhileWorking,
 } from './chat/store'
 import { Avatar } from './Avatar'
+import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
 import {
-  addServer,
-  createSkill,
   githubStatus,
-  listServers,
-  listSkills,
-  removeServer,
   setGitHubPrefs,
   switchGitHub,
-  trashSkill,
   useGitHubAccount,
   useGitHubPrefs,
 } from './connect'
 import { ArchiveSetting } from './features/sidebar/ArchiveSetting'
 import { GitHubSignIn } from './GitHubSignIn'
-import { host, revealEntry } from './host'
+import { host } from './host'
 import {
   AgentsIcon,
-  FailedIcon,
+  BrowserIcon,
   GitHubIcon,
-  GlobeIcon,
+  HistoryIcon,
   InfoIcon,
   KeyboardIcon,
-  KeyIcon,
-  LaptopIcon,
   PlugIcon,
   PlusIcon,
   RefreshIcon,
   RunningIcon,
   SettingsIcon,
-  SlashIcon,
-  TerminalIcon,
   ToolIcon,
 } from './icons'
-import { projectOf, useWorkspace } from './workspace'
-import { panelTools } from './RightPanel'
-import { ChoiceMenu, type Choice } from './ChoiceMenu'
-import { ChevronIcon, FolderIcon } from './pages/NavIcons'
-import { SwapText } from './pages/SwapText'
-import { joinPath, shortPath } from './paths'
+import { settingsProjectOf, useWorkspace } from './workspace'
+import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Phone, PhoneNavIcon } from './settings/Phone'
+import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
-import { SHOW_IN, TRASH } from './system'
+import { WINDOWS } from './system'
+import { setThemeChoice, useThemeChoice, type ThemeChoice } from './theme'
 import { Tip } from './Tip'
 import { AddAgentsTool } from './settings/AddAgents'
 import { AgentGroups } from './settings/AgentGroups'
 import { AgentRunRows } from './settings/InstallCard'
 import { Models, ModelsIcon } from './settings/Models'
 import { About } from './settings/About'
+import { ImportChats, ImportNavIcon } from './settings/ImportChats'
+import { BrowserSettings } from './settings/BrowserSettings'
+import { browserProfileAvailable } from './features/browser/shell'
+import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
+import { renameAccount } from './features/agentset/store'
+import { closeInnermost, useEscapeCloses } from './settings/escape'
+import { SettingsSearch } from './settings/SettingsSearch'
+import { Looking } from './settings/Looking'
+import { limitsUnread } from './engine/agents/limits'
+import { keepSettingsScroll, settingsScrollFor } from './settings/place'
+import { possessive } from './possessive'
+import { isRawProblem, plainProblem } from './settings/problem'
 
 const MAC = navigator.userAgent.includes('Mac')
+
+/** An agent's sign-in terminal: loaded only while one runs (it brings the terminal). */
+const SignInScreen = lazy(() => import('./settings/SignInScreen'))
 
 const HIGH = 80
 
 function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Starting' }
-  if (account.problem) return { text: account.problem, high: true }
+  if (account.problem) return { text: plainProblem(account.problem), high: true }
   if (account.signedIn === null) return { text: 'Checking' }
   if (!account.signedIn) return { text: 'Signed out' }
   if (account.metered) return { text: 'Billed by use' }
@@ -112,21 +110,46 @@ function standingText(account: AgentAccount, now: number): { text: string; high?
 function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccount; now: number }) {
   const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
+  // TasteCode's: the account's name, changed in place on its row (as a chat's is in the
+  // sidebar); nothing typed takes it back to its address.
+  const [renaming, setRenaming] = useState(false)
+  const [renameError, setRenameError] = useState('')
+  const editing = useRef(false)
+  useEscapeCloses(removing, () => setRemoving(false))
   const inUse = agent.active === account.id
   const state = standingText(account, now)
   const name = nameOf(agent, account)
+  const canRename = agent.can?.accounts === true
+  const startRename = () => {
+    editing.current = true
+    setRenameError('')
+    setRenaming(true)
+  }
+  const endRename = (value: string | null) => {
+    if (!editing.current) return
+    editing.current = false
+    setRenaming(false)
+    if (value === null) return
+    const next = value.trim()
+    if (next === (account.label ?? '')) return
+    void renameAccount(agent.id, account.id, next).then((error) => setRenameError(error ?? ''))
+  }
 
   // The one thing to do with it now, at the row's end (signing in only where the agent can
   // be signed in from here).
+  // TasteCode's: nothing while its sign-in is still being checked ("Checking"), where Sign in
+  // or Use would act on a state not known yet.
   const act = account.signingIn
     ? { label: 'Cancel', run: () => cancelSignIn(agent.id, account.id) }
-    : !account.signedIn
-      ? agent.login
-        ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
-        : null
-      : !inUse
-        ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
-        : null
+    : account.signedIn === null && !account.problem
+      ? null
+      : !account.signedIn
+        ? agent.login
+          ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
+          : null
+        : !inUse
+          ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
+          : null
 
   return (
     <div className="yl-set__account" data-open={open ? '' : undefined}>
@@ -143,18 +166,51 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           <span className="yl-set__name">{name}</span>
           {account.plan && <span className="yl-set__plan">{account.plan}</span>}
           {inUse && account.signedIn && <span className="yl-set__tag">In use</span>}
-          <span className="yl-set__state" data-high={state.high ? '' : undefined}>
+          <span
+            className="yl-set__state"
+            data-high={state.high ? '' : undefined}
+            title={account.problem && isRawProblem(account.problem) ? account.problem : state.text}
+          >
             {account.signingIn && <RunningIcon kind="chase" />}
-            {state.text}
+            <span className="yl-set__state-text">{state.text}</span>
           </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
+        {renaming && (
+          <input
+            className="f-agentset-rename"
+            aria-label="Account name"
+            defaultValue={account.label ?? ''}
+            placeholder={nameOf(agent, { ...account, label: '' })}
+            maxLength={80}
+            spellCheck={false}
+            autoComplete="off"
+            ref={(input) => {
+              if (input && document.activeElement !== input) {
+                input.focus({ preventScroll: true })
+                input.select()
+              }
+            }}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Enter') endRename(e.currentTarget.value)
+              else if (e.key === 'Escape') endRename(null)
+            }}
+            onBlur={(e) => endRename(e.currentTarget.value)}
+          />
+        )}
         {act && (
           <button className="yl-set__btn" data-ink={act.ink ? '' : undefined} onClick={act.run}>
             {act.label}
           </button>
         )}
       </div>
+
+      {account.signingIn && account.signInTerminal && (
+        <Suspense fallback={null}>
+          <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
+        </Suspense>
+      )}
 
       <div className="yl-acc" data-open={open ? '' : undefined} inert={!open}>
         <div className="yl-acc__inner">
@@ -189,14 +245,34 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
                   : 'Its limits haven’t been read yet.'}
               </p>
             )}
+            {account.label && account.email && <p className="yl-set__note">{account.email}</p>}
             {account.org && <p className="yl-set__note">{account.org}</p>}
+            {account.problem && isRawProblem(account.problem) && (
+              <p className="yl-set__note">{account.problem}</p>
+            )}
+            {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
             {account.builtIn ? (
-              <p className="yl-set__note">
-                {agent.name}’s own sign-in on this computer. Sign it out in {agent.name}.
-              </p>
+              <>
+                <p className="yl-set__note">
+                  {possessive(agent.name)} own sign-in on this computer. Sign it out in {agent.name}
+                  .
+                </p>
+                {canRename && (
+                  <div className="yl-set__ask">
+                    <button className="yl-set__btn" onClick={startRename}>
+                      Rename
+                    </button>
+                  </div>
+                )}
+              </>
             ) : removing ? (
               <div className="yl-set__ask">
-                <span>Remove this account and its settings from {PRODUCT_NAME}?</span>
+                {/* TasteCode's: the server keeps the account's folder and its sign-in unless
+                    asked to delete them (`accounts.remove` deleteHome), which this never asks. */}
+                <span>
+                  Remove this account from {PRODUCT_NAME}? Its folder and sign-in stay on this
+                  computer.
+                </span>
                 <button className="yl-set__btn" onClick={() => setRemoving(false)}>
                   Cancel
                 </button>
@@ -210,6 +286,11 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
               </div>
             ) : (
               <div className="yl-set__ask">
+                {canRename && (
+                  <button className="yl-set__btn" onClick={startRename}>
+                    Rename
+                  </button>
+                )}
                 {account.signedIn && (
                   <button className="yl-set__btn" onClick={() => signOut(agent.id, account.id)}>
                     Sign out
@@ -301,27 +382,43 @@ export function Toggle({
   )
 }
 
-export type SettingsSection =
-  | 'general'
-  | 'agents'
-  | 'models'
-  | 'usage'
-  | 'connections'
-  | 'github'
-  | 'phone'
-  | 'skills'
-  | 'shortcuts'
-  | 'about'
+/** Every page Settings has; the search index (settings/SettingsSearch.tsx) must know each one. */
+export const SETTINGS_SECTION_IDS = [
+  'general',
+  'appearance',
+  'agents',
+  'import',
+  'models',
+  'usage',
+  'connections',
+  'github',
+  'phone',
+  'skills',
+  'schedules',
+  'browser',
+  'shortcuts',
+  'about',
+] as const
+
+export type SettingsSection = (typeof SETTINGS_SECTION_IDS)[number]
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
+  { id: 'appearance', label: 'Appearance', icon: <AppearanceNavIcon /> },
   { id: 'agents', label: 'Agents', icon: <AgentsIcon /> },
+  ...(host.engine
+    ? [{ id: 'import' as const, label: 'Import chats', icon: <ImportNavIcon /> }]
+    : []),
   { id: 'models', label: 'Models', icon: <ModelsIcon /> },
   ...(usageAvailable ? [{ id: 'usage' as const, label: 'Usage', icon: <UsageNavIcon /> }] : []),
   { id: 'connections', label: 'Connections', icon: <PlugIcon /> },
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
+  { id: 'schedules', label: 'Schedules', icon: <HistoryIcon /> },
+  ...(browserProfileAvailable()
+    ? [{ id: 'browser' as const, label: 'Browser', icon: <BrowserIcon /> }]
+    : []),
   { id: 'shortcuts', label: 'Keyboard shortcuts', icon: <KeyboardIcon /> },
   { id: 'about', label: 'About', icon: <InfoIcon /> },
 ]
@@ -332,6 +429,68 @@ export function Heading({ title, children }: { title: string; children?: ReactNo
       <h2>{title}</h2>
       {children}
     </div>
+  )
+}
+
+const LOOKS: { id: ThemeChoice; label: string }[] = [
+  { id: 'system', label: 'System' },
+  { id: 'light', label: 'Light' },
+  { id: 'dark', label: 'Dark' },
+]
+
+const SYSTEM_NAME = MAC ? 'your Mac' : WINDOWS ? 'Windows' : 'your system'
+
+function LookPreview({ look }: { look: 'light' | 'dark' }) {
+  return (
+    <span className="yl-look__shot" data-look={look} aria-hidden>
+      <span className="yl-look__rail">
+        <i data-on />
+        <i />
+        <i />
+      </span>
+      <span className="yl-look__page">
+        <i />
+        <i />
+        <span className="yl-look__box" />
+      </span>
+    </span>
+  )
+}
+
+function Appearance() {
+  const choice = useThemeChoice()
+  return (
+    <>
+      <Heading title="Appearance" />
+      <p className="yl-set__hint">System follows {SYSTEM_NAME}, light or dark, as it changes.</p>
+      <div className="yl-set__sheet">
+        <div className="yl-set__card yl-looks" role="radiogroup" aria-label="Appearance">
+          {LOOKS.map((one) => (
+            <button
+              key={one.id}
+              className="yl-look"
+              role="radio"
+              aria-checked={choice === one.id}
+              onClick={() => setThemeChoice(one.id)}
+            >
+              <span className="yl-look__frame">
+                {one.id === 'system' ? (
+                  <>
+                    <LookPreview look="light" />
+                    <span className="yl-look__half">
+                      <LookPreview look="dark" />
+                    </span>
+                  </>
+                ) : (
+                  <LookPreview look={one.id} />
+                )}
+              </span>
+              <span className="yl-look__label">{one.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
   )
 }
 
@@ -361,6 +520,8 @@ function General() {
   const [busy, setBusy] = useState(whileWorking)
   return (
     <>
+      <Appearance />
+
       <Heading title="Notifications" />
       <p className="yl-set__hint">
         When a chat stops working while you’re in another app, a notification says so. Pressing it
@@ -398,7 +559,8 @@ function General() {
           Send a test
           <span className="yl-set__end" key={tested ?? ''}>
             {tested === 'sent'
-              ? 'Sent: look at the top right of your screen'
+              ? // TasteCode's: Windows shows notifications at the bottom right.
+                `Sent: look at the ${WINDOWS ? 'bottom' : 'top'} right of your screen`
               : tested === 'blocked'
                 ? 'Your browser blocks them'
                 : ''}
@@ -464,8 +626,17 @@ function SendTestIcon() {
 }
 
 function Agents() {
-  const { known, agents } = useAgents()
+  const { known, complete, agents } = useAgents()
   const now = useNow()
+  // TasteCode's: a provider whose limits are read only for a view that shows them (Claude
+  // Code) read "Its limits haven't been read yet" until Read limits again was pressed. This
+  // page shows them, so it reads them once as it opens.
+  const readLimits = useRef(false)
+  useEffect(() => {
+    if (readLimits.current || !complete || !limitsUnread(agents)) return
+    readLimits.current = true
+    refreshAgents()
+  }, [complete, agents])
   return (
     <>
       <Heading title="Agents">
@@ -483,141 +654,10 @@ function Agents() {
       {known ? (
         agents.map((agent) => <AgentSheet key={agent.id} agent={agent} now={now} />)
       ) : (
-        <p className="yl-set__hint">Looking for your agents…</p>
+        <Looking />
       )}
       <AgentGroups />
     </>
-  )
-}
-
-function MenuChip<T extends string>({
-  label,
-  value,
-  choices,
-  width,
-  disabled,
-  onPick,
-}: {
-  label: string
-  value: T
-  choices: (Choice & { id: T })[]
-  width: number
-  disabled?: boolean
-  onPick: (id: T) => void
-}) {
-  const chip = useRef<HTMLButtonElement>(null)
-  const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
-  const [changed, setChanged] = useState(false)
-  const on = choices.find((one) => one.id === value) ?? choices[0]!
-  return (
-    <>
-      <button
-        ref={chip}
-        type="button"
-        className="yl-chat__chip yl-set__chip"
-        aria-label={`${label}: ${on.label}`}
-        aria-haspopup="dialog"
-        aria-expanded={!!menu}
-        disabled={disabled}
-        onClick={(e) => setMenu((open) => (open ? null : { fromKeys: e.detail === 0 }))}
-      >
-        <span key={on.id} className="yl-chat__chip-icon" data-fresh={changed || undefined}>
-          {on.icon}
-        </span>
-        <SwapText text={on.label} />
-        <ChevronIcon size={12} className="yl-np__kind-chevron" />
-      </button>
-      <ChoiceMenu
-        open={!!menu}
-        fromKeys={menu?.fromKeys ?? false}
-        anchor={chip}
-        label={label}
-        width={width}
-        twoLine
-        choices={choices}
-        value={value}
-        onPick={(id) => {
-          if (id !== value) setChanged(true)
-          onPick(id as T)
-        }}
-        onClose={(returnFocus) => {
-          setMenu(null)
-          if (returnFocus) chip.current?.focus({ preventScroll: true })
-        }}
-      />
-    </>
-  )
-}
-
-function NewCard({
-  icon,
-  name,
-  namePlaceholder,
-  detail,
-  detailPlaceholder,
-  mono,
-  focus,
-  onName,
-  onDetail,
-}: {
-  icon: ReactNode
-  name: string
-  namePlaceholder: string
-  detail: string
-  detailPlaceholder: string
-  mono?: boolean
-  focus: boolean
-  onName: (value: string) => void
-  onDetail: (value: string) => void
-}) {
-  const field = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (!focus) return
-    const timer = setTimeout(() => field.current?.focus({ preventScroll: true }), 60)
-    return () => clearTimeout(timer)
-  }, [focus])
-  return (
-    <div className="yl-set__new">
-      <span className="yl-np__glyph yl-set__glyph" aria-hidden>
-        {icon}
-      </span>
-      <div className="yl-set__new-words">
-        <input
-          ref={field}
-          className="yl-np__title yl-set__new-name"
-          value={name}
-          placeholder={namePlaceholder}
-          aria-label="Name"
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(e) => onName(e.target.value)}
-        />
-        <input
-          className="yl-set__new-detail"
-          data-mono={mono || undefined}
-          value={detail}
-          placeholder={detailPlaceholder}
-          aria-label={detailPlaceholder}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(e) => onDetail(e.target.value)}
-        />
-      </div>
-    </div>
-  )
-}
-
-function Note({ text }: { text: string }) {
-  const [shown, setShown] = useState(text)
-  if (text && text !== shown) setShown(text)
-  return (
-    <div className="yl-acc" data-open={text ? '' : undefined}>
-      <div className="yl-acc__inner">
-        <p className="yl-np__error yl-set__new-note" role="alert">
-          {shown}
-        </p>
-      </div>
-    </div>
   )
 }
 
@@ -711,580 +751,23 @@ export function Field({
 
 function useFolder() {
   const workspace = useWorkspace()
-  const project = projectOf(workspace)
-  const real = project.opened ? project : null
+  const real = settingsProjectOf(workspace)
   return { cwd: real?.id ?? '', name: real?.name ?? null }
 }
 
-const SCOPE_NAME: Record<McpServer['scope'], string> = {
-  user: 'Yours',
-  project: 'Project',
-  local: 'Just you here',
-  plugin: 'Plugin',
-  'claude.ai': 'claude.ai',
-  managed: 'Your organization',
-  other: '',
-}
-
-function serverState(server: McpServer) {
-  switch (server.status) {
-    case 'connected':
-      return server.tools ? `${server.tools} tool${server.tools === 1 ? '' : 's'}` : 'Connected'
-    case 'needs-auth':
-      return 'Needs sign-in'
-    case 'failed':
-      return 'Failed'
-    case 'pending':
-      return 'Connecting'
-    case 'disabled':
-      return 'Off'
-  }
-}
-
-function ServerRow({
-  server,
-  cwd,
-  onGone,
-}: {
-  server: McpServer
-  cwd: string
-  onGone: () => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [removing, setRemoving] = useState<'ask' | 'busy' | null>(null)
-  const [error, setError] = useState('')
-  const own = server.scope === 'user' || server.scope === 'project' || server.scope === 'local'
-  const high = server.status === 'failed' || server.status === 'needs-auth'
-  const remove = async () => {
-    setRemoving('busy')
-    const done = await removeServer(cwd, server.name, server.scope as McpScope)
-    if (done.ok) onGone()
-    else {
-      setRemoving(null)
-      setError(done.error ?? 'It couldn’t be removed.')
-    }
-  }
-  return (
-    <div className="yl-set__account" data-open={open || undefined} data-flip={server.name}>
-      <div className="yl-set__line">
-        <button className="yl-set__row" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="yl-set__icon yl-set__status" data-status={server.status}>
-            {server.status === 'failed' ? (
-              <FailedIcon />
-            ) : server.status === 'pending' ? (
-              <RunningIcon kind="chase" />
-            ) : (
-              <span className="yl-set__dot" />
-            )}
-          </span>
-          <span className="yl-set__name">{server.name}</span>
-          {server.detail && <span className="yl-set__plan">{server.detail}</span>}
-          {SCOPE_NAME[server.scope] && (
-            <span className="yl-set__tag">{SCOPE_NAME[server.scope]}</span>
-          )}
-          <span className="yl-set__state" data-high={high || undefined}>
-            {serverState(server)}
-          </span>
-          <ChevronIcon className="yl-dd__chevron" />
-        </button>
-      </div>
-      <div className="yl-acc" data-open={open || undefined} inert={!open}>
-        <div className="yl-acc__inner">
-          <div className="yl-set__detail">
-            {server.error && <p className="yl-set__note yl-set__note--error">{server.error}</p>}
-            {server.status === 'needs-auth' && (
-              <p className="yl-set__note">
-                It needs you to sign in. In a terminal, run <code>claude</code>, then{' '}
-                <code>/mcp</code> and pick it.
-              </p>
-            )}
-            <p className="yl-set__note">
-              {server.transport === 'stdio'
-                ? `Runs ${server.detail ?? 'a command'} on this computer.`
-                : server.detail
-                  ? `Calls ${server.detail}.`
-                  : `Set outside ${PRODUCT_NAME}.`}{' '}
-              {server.scope === 'user'
-                ? 'Yours, in every project.'
-                : server.scope === 'project'
-                  ? 'Shared with the project in its .mcp.json.'
-                  : server.scope === 'local'
-                    ? 'Only for you, in this project.'
-                    : 'Set where it came from, so it’s changed there.'}
-            </p>
-            {error && <p className="yl-set__note yl-set__note--error">{error}</p>}
-            {own &&
-              (removing ? (
-                <div className="yl-set__ask">
-                  <span>Remove {server.name} from Claude Code?</span>
-                  <button
-                    className="yl-set__btn"
-                    disabled={removing === 'busy'}
-                    onClick={() => setRemoving(null)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    className="yl-set__btn"
-                    data-ink=""
-                    disabled={removing === 'busy'}
-                    onClick={() => void remove()}
-                  >
-                    {removing === 'busy' && <RunningIcon kind="chase" />}
-                    Remove
-                  </button>
-                </div>
-              ) : (
-                <div className="yl-set__ask">
-                  <button className="yl-set__btn" onClick={() => setRemoving('ask')}>
-                    Remove
-                  </button>
-                </div>
-              ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
+// Each page shows only what every agent's chats load, per agent and account, as TasteCode's
+// server reads it (settings/McpServers.tsx, settings/SkillList.tsx). An earlier group above
+// them asked the host to start Claude Code on its default configuration (~/.claude), so it
+// showed and changed a configuration the chats might not use at all, and told a user without
+// Claude Code that it wasn't installed.
 function Connections() {
   const { cwd, name } = useFolder()
-  const [servers, setServers] = useState<McpServer[] | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [adding, setAdding] = useState(false)
-  const [form, setForm] = useState({
-    name: '',
-    transport: 'http' as 'http' | 'stdio',
-    target: '',
-    scope: 'user' as McpScope,
-  })
-  const [busy, setBusy] = useState(false)
-  const [formError, setFormError] = useState('')
-  const [run, setRun] = useState(0)
-
-  useEffect(() => {
-    let live = true
-    setLoading(true)
-    void listServers(cwd).then((answer) => {
-      if (!live) return
-      setServers(answer.servers)
-      setError(answer.error ?? '')
-      setLoading(false)
-    })
-    return () => {
-      live = false
-    }
-  }, [cwd, run])
-
-  const nameOk = /^[\w.-]{1,64}$/.test(form.name)
-  const nameNote =
-    form.name && !nameOk ? 'A name is letters, numbers, dots, dashes and underscores.' : ''
-  const targetOk =
-    form.transport === 'http' ? /^https?:\/\/\S+$/.test(form.target.trim()) : !!form.target.trim()
-  const add = async () => {
-    if (!nameOk || !targetOk || busy) return
-    setBusy(true)
-    setFormError('')
-    const done = await addServer(cwd, form.name, form.scope, form.transport, form.target.trim())
-    setBusy(false)
-    if (!done.ok) return setFormError(done.error ?? 'It couldn’t be added.')
-    setAdding(false)
-    setForm({ name: '', transport: 'http', target: '', scope: 'user' })
-    setRun(run + 1)
-  }
-
-  return (
-    <>
-      <Heading title="MCP servers">
-        <button
-          className="yl-tool yl-set__spin"
-          aria-label="Check again"
-          data-spinning={loading || undefined}
-          onClick={() => setRun(run + 1)}
-        >
-          <RefreshIcon />
-          <Tip label="Check again" end />
-        </button>
-      </Heading>
-      <p className="yl-set__hint">
-        Tools your agents can use, as Claude Code sees them
-        {name ? ` in ${name}` : ''}. Yours work in every project; a project’s are shared in its
-        .mcp.json.
-      </p>
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          {servers === null ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Asking Claude Code…
-            </p>
-          ) : servers.length === 0 ? (
-            <p className="yl-set__loading">{error || 'No MCP servers yet.'}</p>
-          ) : (
-            servers.map((server) => (
-              <ServerRow
-                key={`${server.scope}:${server.name}`}
-                server={server}
-                cwd={cwd}
-                onGone={() => setRun(run + 1)}
-              />
-            ))
-          )}
-        </div>
-        <button
-          className="yl-set__add"
-          aria-expanded={adding}
-          onClick={() => {
-            setAdding(!adding)
-            setFormError('')
-          }}
-        >
-          <span className="yl-set__icon yl-set__plus" data-open={adding || undefined}>
-            <PlusIcon />
-          </span>
-          Add a server
-        </button>
-        <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
-          <div className="yl-acc__inner">
-            <form
-              className="yl-set__new-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void add()
-              }}
-            >
-              <NewCard
-                icon={
-                  <span key={form.transport} className="yl-np__glyph-in" data-fresh="">
-                    {form.transport === 'http' ? <GlobeIcon /> : <TerminalIcon />}
-                  </span>
-                }
-                name={form.name}
-                namePlaceholder="Name, like github"
-                detail={form.target}
-                detailPlaceholder={
-                  form.transport === 'http'
-                    ? 'https://mcp.example.com/mcp'
-                    : 'npx -y @modelcontextprotocol/server-filesystem ~/Documents'
-                }
-                mono
-                focus={adding}
-                onName={(value) => {
-                  setForm({ ...form, name: value })
-                  setFormError('')
-                }}
-                onDetail={(value) => {
-                  setForm({ ...form, target: value })
-                  setFormError('')
-                }}
-              />
-              <Note text={formError || nameNote} />
-              <div className="yl-np__foot yl-set__new-foot">
-                <div className="yl-set__chips">
-                  <MenuChip
-                    label="Kind"
-                    value={form.transport}
-                    width={256}
-                    disabled={busy}
-                    choices={[
-                      {
-                        id: 'http',
-                        label: 'URL',
-                        detail: 'A server reached over the web',
-                        icon: <GlobeIcon />,
-                      },
-                      {
-                        id: 'stdio',
-                        label: 'Command',
-                        detail: 'A program Claude Code starts',
-                        icon: <TerminalIcon />,
-                      },
-                    ]}
-                    onPick={(transport) => setForm({ ...form, transport })}
-                  />
-                  <MenuChip
-                    label="Where"
-                    value={form.scope}
-                    width={280}
-                    disabled={busy}
-                    choices={[
-                      {
-                        id: 'user',
-                        label: 'Every project',
-                        detail: 'Yours, wherever you work',
-                        icon: <LaptopIcon />,
-                      },
-                      ...(cwd
-                        ? [
-                            {
-                              id: 'project' as const,
-                              label: 'Shared here',
-                              detail: `In ${name}’s .mcp.json, for everyone`,
-                              icon: <FolderIcon />,
-                            },
-                            {
-                              id: 'local' as const,
-                              label: 'Just me here',
-                              detail: `Only you, only in ${name}`,
-                              icon: <KeyIcon />,
-                            },
-                          ]
-                        : []),
-                    ]}
-                    onPick={(scope) => setForm({ ...form, scope })}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="yl-np__go"
-                  data-ready={(nameOk && targetOk) || busy || undefined}
-                  aria-disabled={!nameOk || !targetOk}
-                  aria-busy={busy || undefined}
-                >
-                  {busy && <RunningIcon kind="chase" />}
-                  <SwapText text={busy ? 'Adding…' : 'Add'} />
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      </div>
-      <McpServers cwd={cwd} project={name} />
-    </>
-  )
-}
-
-function SkillRow({ skill, onGone }: { skill: Skill; onGone: () => void }) {
-  const [open, setOpen] = useState(false)
-  const [trashing, setTrashing] = useState(false)
-  const shownPath = shortPath(skill.path)
-  return (
-    <div className="yl-set__account" data-open={open || undefined}>
-      <div className="yl-set__line">
-        <button
-          className="yl-set__row yl-set__row--two"
-          aria-expanded={open}
-          onClick={() => {
-            setOpen(!open)
-            setTrashing(false)
-          }}
-        >
-          <span className="yl-set__icon">
-            {skill.kind === 'skill' ? <ToolIcon /> : <SlashIcon />}
-          </span>
-          <span className="yl-set__words">
-            <span className="yl-set__name">
-              {skill.kind === 'command' ? `/${skill.name}` : skill.name}
-            </span>
-            {skill.description && <span className="yl-set__about">{skill.description}</span>}
-          </span>
-          <span className="yl-set__tag">{skill.where === 'project' ? 'Project' : 'Yours'}</span>
-          <ChevronIcon className="yl-dd__chevron" />
-        </button>
-      </div>
-      <div className="yl-acc" data-open={open || undefined} inert={!open}>
-        <div className="yl-acc__inner">
-          <div className="yl-set__detail">
-            <p className="yl-set__note">
-              {skill.kind === 'skill'
-                ? 'A skill: Claude Code uses it when what you ask fits what it says it does.'
-                : `A command: it runs when you type /${skill.name} in a chat.`}{' '}
-              <span className="yl-set__path">{shownPath}</span>
-            </p>
-            {trashing ? (
-              <div className="yl-set__ask">
-                <span>
-                  Put {skill.name} in the {TRASH}?
-                </span>
-                <button className="yl-set__btn" onClick={() => setTrashing(false)}>
-                  Cancel
-                </button>
-                <button
-                  className="yl-set__btn"
-                  data-ink=""
-                  onClick={() => void trashSkill(skill).then((ok) => ok && onGone())}
-                >
-                  Move to {TRASH}
-                </button>
-              </div>
-            ) : (
-              <div className="yl-set__ask">
-                {host.available && (
-                  <button className="yl-set__btn" onClick={() => revealEntry(skill.path)}>
-                    {SHOW_IN}
-                  </button>
-                )}
-                <button className="yl-set__btn" onClick={() => setTrashing(true)}>
-                  Move to {TRASH}
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
+  return <McpServers cwd={cwd} project={name} />
 }
 
 function Skills() {
   const { cwd, name } = useFolder()
-  const [skills, setSkills] = useState<Skill[] | null>(null)
-  const [run, setRun] = useState(0)
-  const [adding, setAdding] = useState(false)
-  const [form, setForm] = useState({
-    name: '',
-    description: '',
-    where: 'user' as 'user' | 'project',
-  })
-  const [busy, setBusy] = useState(false)
-  const [made, setMade] = useState<{ path?: string; error?: string } | null>(null)
-
-  useEffect(() => {
-    let live = true
-    void listSkills(cwd).then((list) => live && setSkills(list))
-    return () => {
-      live = false
-    }
-  }, [cwd, run])
-
-  const ok = !!form.name.trim() && !!form.description.trim()
-  const create = async () => {
-    if (!ok || busy) return
-    setBusy(true)
-    const done = await createSkill(cwd, form.where, form.name, form.description)
-    setBusy(false)
-    setMade(done)
-    if (done.path) {
-      setAdding(false)
-      setForm({ name: '', description: '', where: 'user' })
-      setRun(run + 1)
-    }
-  }
-
-  const project = skills?.filter((one) => one.where === 'project') ?? []
-  const yours = skills?.filter((one) => one.where === 'user') ?? []
-
-  return (
-    <>
-      <Heading title="Skills and commands">
-        <button className="yl-tool" aria-label="Read again" onClick={() => setRun(run + 1)}>
-          <RefreshIcon />
-          <Tip label="Read again" end />
-        </button>
-      </Heading>
-      <p className="yl-set__hint">
-        Skills teach Claude Code how to do something, and it uses one when it fits. Commands run
-        when you type their name after /{name ? `. ${name}’s come first.` : '.'}
-      </p>
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          {skills === null ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Reading them…
-            </p>
-          ) : skills.length === 0 ? (
-            <p className="yl-set__loading">None yet.</p>
-          ) : (
-            [...project, ...yours].map((skill) => (
-              <SkillRow key={skill.path} skill={skill} onGone={() => setRun(run + 1)} />
-            ))
-          )}
-        </div>
-        {made?.path && (
-          <div className="yl-set__made">
-            <span>Made it. Fill in its SKILL.md to teach it what to do.</span>
-            {host.available && (
-              <button
-                className="yl-set__btn"
-                onClick={() => revealEntry(joinPath(made.path!, 'SKILL.md'))}
-              >
-                {SHOW_IN}
-              </button>
-            )}
-          </div>
-        )}
-        <button
-          className="yl-set__add"
-          aria-expanded={adding}
-          onClick={() => {
-            setAdding(!adding)
-            setMade(null)
-          }}
-        >
-          <span className="yl-set__icon yl-set__plus" data-open={adding || undefined}>
-            <PlusIcon />
-          </span>
-          New skill
-        </button>
-        <div className="yl-acc" data-open={adding || undefined} inert={!adding}>
-          <div className="yl-acc__inner">
-            <form
-              className="yl-set__new-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void create()
-              }}
-            >
-              <NewCard
-                icon={<ToolIcon />}
-                name={form.name}
-                namePlaceholder="Name, like release-notes"
-                detail={form.description}
-                detailPlaceholder="What it does, and when to use it"
-                focus={adding}
-                onName={(value) => setForm({ ...form, name: value })}
-                onDetail={(value) => setForm({ ...form, description: value })}
-              />
-              <Note text={made?.error ?? ''} />
-              <div className="yl-np__foot yl-set__new-foot">
-                <div className="yl-set__chips">
-                  <MenuChip
-                    label="Where"
-                    value={form.where}
-                    width={264}
-                    disabled={busy}
-                    choices={[
-                      {
-                        id: 'user',
-                        label: 'Yours',
-                        detail: 'In every project you open',
-                        icon: <LaptopIcon />,
-                      },
-                      ...(cwd
-                        ? [
-                            {
-                              id: 'project' as const,
-                              label: `In ${name}`,
-                              detail: 'In its .claude folder, for everyone',
-                              icon: <FolderIcon />,
-                            },
-                          ]
-                        : []),
-                    ]}
-                    onPick={(where) => setForm({ ...form, where })}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="yl-np__go"
-                  data-ready={ok || busy || undefined}
-                  aria-disabled={!ok}
-                  aria-busy={busy || undefined}
-                >
-                  {busy && <RunningIcon kind="chase" />}
-                  <SwapText text={busy ? 'Creating…' : 'Create'} />
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      </div>
-      <SkillList cwd={cwd} project={name} />
-    </>
-  )
+  return <SkillList cwd={cwd} project={name} />
 }
 
 function GitHub() {
@@ -1439,34 +922,11 @@ function GitHub() {
 }
 
 const mod = (key: string) => (MAC ? `⌘${key}` : `Ctrl ${key}`)
-const alt = (key: string) => (MAC ? `⌥⌘${key}` : `Ctrl Alt ${key}`)
+const pairs = (rows: KeyRow[]) => rows.map((row) => [row.label, row.keys] as [string, string])
 
 function shortcutGroups(): { name: string; keys: [string, string][] }[] {
   return [
-    {
-      name: 'Everywhere',
-      keys: [
-        ['Search', mod('K')],
-        ['Settings', mod(',')],
-        ['Keyboard shortcuts', mod('/')],
-        ['Open or close the sidebar', mod('B')],
-        ['Open or close the right panel', alt('B')],
-        ['Hide the chat', alt('E')],
-        ['Zoom in', mod('+')],
-        ['Zoom out', mod('-')],
-        ['Actual size', mod('0')],
-      ],
-    },
-    {
-      name: 'Tabs',
-      keys: [
-        ['New tab', mod('T')],
-        ['Close tab', mod('W')],
-        ['Go to a tab', MAC ? '⌘1 – ⌘9' : 'Ctrl 1 – 9'],
-        ['Next tab', '⌃Tab'],
-        ['Previous tab', '⌃⇧Tab'],
-      ],
-    },
+    ...windowKeyGroups().map((group) => ({ name: group.name, keys: pairs(group.rows) })),
     {
       name: 'Chat',
       keys: [
@@ -1475,12 +935,15 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
         ['Your last message again, in an empty box', '↑'],
         ['Commands', '/'],
         ['Find in the chat', mod('F')],
+        ['Your previous message', STEP_KEYS.up],
+        ['Your next message', STEP_KEYS.down],
+        ['Go to a message', INDEX_KEYS],
         ['Stop the agent', `${mod('.')}  or  esc`],
       ],
     },
     {
       name: 'Right panel',
-      keys: panelTools().map((tool) => [tool.label, tool.keys] as [string, string]),
+      keys: pairs(panelKeyRows()),
     },
     {
       name: 'Files',
@@ -1488,7 +951,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
         ['Go to file', mod('P')],
         ['Save', mod('S')],
         ['Ask the agent about the selection', mod('K')],
-        ['Go to line', '⌃G'],
+        ['Go to line', MAC ? '⌃G' : 'Ctrl G'],
         ['Find', mod('F')],
         ['Rename', 'F2'],
       ],
@@ -1525,14 +988,47 @@ function Shortcuts() {
   )
 }
 
+/** What the user does that ends putting Settings back where it was scrolled. */
+const TAKES_OVER = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const
+
+/**
+ * TasteCode's: scrolls `body` back to `top`. A section's rows can come a little later (the
+ * agents, the models), so it tries again until the page is tall enough, for about a second and
+ * a half, or until the user scrolls or clicks. Timers, not frames: they run in a window that
+ * is not in front too. Returns the stop; `done` is called once it stops.
+ */
+function putBack(body: HTMLElement, top: number, done: () => void): () => void {
+  let timer = 0
+  let tries = 0
+  let over = false
+  const stop = () => {
+    if (over) return
+    over = true
+    window.clearTimeout(timer)
+    for (const name of TAKES_OVER) body.removeEventListener(name, stop)
+    done()
+  }
+  const step = () => {
+    body.scrollTop = top
+    if (Math.abs(body.scrollTop - top) < 1 || ++tries > 60) return stop()
+    timer = window.setTimeout(step, 25)
+  }
+  for (const name of TAKES_OVER) body.addEventListener(name, stop, { passive: true })
+  step()
+  return stop
+}
+
 export function Settings({
   onClose,
   section: askedIn,
   run: runIn,
+  onSection,
 }: {
   onClose: () => void
   section?: SettingsSection
   run?: number
+  /** TasteCode's: the section the user picked here, for the shell to keep while the app runs. */
+  onSection?: (section: SettingsSection) => void
 }) {
   const asked = askedIn ?? 'general'
   const run = runIn ?? 0
@@ -1542,13 +1038,47 @@ export function Settings({
     setTaken(run)
     setSection(asked)
   }
+  const pick = (id: SettingsSection) => {
+    setSection(id)
+    onSection?.(id)
+  }
   const page = useRef<HTMLDivElement>(null)
 
   useEffect(() => page.current?.focus({ preventScroll: true }), [])
 
+  // TasteCode's: drawn afresh when it comes back, it is put back where it was scrolled
+  // (settings/place.ts); another section starts at its top.
+  const place = useRef({ section, run })
+  place.current = { section, run }
+  const puttingBack = useRef<(() => void) | null>(null)
+  const drawn = useRef(false)
   useLayoutEffect(() => {
-    page.current?.closest('.nd-body')?.scrollTo({ top: 0 })
+    const body = page.current?.closest<HTMLElement>('.nd-body')
+    if (!body) return
+    puttingBack.current?.()
+    const top = drawn.current ? 0 : settingsScrollFor(section, run)
+    drawn.current = true
+    if (top <= 0) {
+      body.scrollTo({ top: 0 })
+      return
+    }
+    let stop = () => {}
+    puttingBack.current = () => stop()
+    stop = putBack(body, top, () => (puttingBack.current = null))
   }, [section])
+  useEffect(() => {
+    const body = page.current?.closest<HTMLElement>('.nd-body')
+    if (!body) return
+    const keep = () => {
+      if (!puttingBack.current)
+        keepSettingsScroll(place.current.section, place.current.run, body.scrollTop)
+    }
+    body.addEventListener('scroll', keep, { passive: true })
+    return () => {
+      body.removeEventListener('scroll', keep)
+      puttingBack.current?.()
+    }
+  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1560,6 +1090,8 @@ export function Settings({
         return
       }
       e.preventDefault()
+      // A confirmation or a form open in a page closes first.
+      if (closeInnermost()) return
       onClose()
     }
     document.addEventListener('keydown', onKey)
@@ -1571,6 +1103,8 @@ export function Settings({
       <div className="yl-edge" aria-hidden />
       <header className="yl-set__head">
         <h1 className="yl-set__title">Settings</h1>
+        {/* TasteCode's: search across every section (settings/SettingsSearch.tsx). */}
+        <SettingsSearch sections={SECTIONS} onGo={pick} />
         <button className="yl-set__btn" onClick={onClose}>
           Done
         </button>
@@ -1582,7 +1116,7 @@ export function Settings({
               key={one.id}
               className="yl-set__navrow yl-hov"
               aria-current={section === one.id ? 'page' : undefined}
-              onClick={() => setSection(one.id)}
+              onClick={() => pick(one.id)}
             >
               <span className="yl-set__icon">{one.icon}</span>
               {one.label}
@@ -1591,13 +1125,17 @@ export function Settings({
         </nav>
         <div className="yl-set__content" key={section}>
           {section === 'general' && <General />}
+          {section === 'appearance' && <Backdrop />}
           {section === 'agents' && <Agents />}
+          {section === 'import' && <ImportChats />}
           {section === 'models' && <Models />}
           {section === 'usage' && <Usage />}
           {section === 'connections' && <Connections />}
           {section === 'github' && <GitHub />}
           {section === 'phone' && <Phone />}
           {section === 'skills' && <Skills />}
+          {section === 'schedules' && <Schedules />}
+          {section === 'browser' && <BrowserSettings />}
           {section === 'shortcuts' && <Shortcuts />}
           {section === 'about' && <About />}
         </div>

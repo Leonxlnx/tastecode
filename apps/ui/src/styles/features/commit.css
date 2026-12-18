@@ -73,7 +73,7 @@
 }
 
 .f-commit-btn:not([data-ink]) {
-  --yl-hover: rgb(0 0 0 / 5%);
+  --yl-hover: rgb(var(--yl-fg) / 5%);
 }
 
 .f-commit-btn:hover:not(:disabled) {
@@ -82,12 +82,12 @@
 
 .f-commit-btn[data-ink] {
   background: var(--nd-text);
-  color: #fff;
+  color: var(--yl-on-ink);
 }
 
 .f-commit-btn[data-ink]:hover:not(:disabled) {
-  background: #36363b;
-  color: #fff;
+  background: var(--yl-ink-hover);
+  color: var(--yl-on-ink);
 }
 
 .f-commit-btn:disabled {
@@ -189,7 +189,7 @@
   overflow: hidden;
   padding: 1px 5px;
   border-radius: 5px;
-  background: rgb(0 0 0 / 5%);
+  background: rgb(var(--yl-fg) / 5%);
   color: var(--nd-text-2);
   font: 400 11.5px / 16px var(--font-mono);
   text-overflow: ellipsis;
@@ -236,6 +236,20 @@
   text-wrap: pretty;
 }
 
+/* An error a line for each of its lines; a git command to type in the note's code look, on
+   its own line, wrapping where the panel is narrow. */
+.f-commit-line,
+.f-commit-cmd {
+  display: block;
+}
+
+.f-commit-note .f-commit-cmd {
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
 .f-commit-head + .f-commit-note {
   margin-top: 0;
 }
@@ -259,4 +273,100 @@
 .f-commit-done > span {
   flex: 1;
   min-width: 0;
+}
+
+/* Where the branch's open pull request stands, under its row: its checks (which one failed),
+   its review, and Fix CI at the end, which asks the chat's agent to fix the failure. The
+   marks and the review's word are the Pull requests list's own (yl-pr__check, yl-pr__word,
+   used as they are): asked-for changes in its amber, a failed check its ink mark (the mark's
+   own rule keeps it ink there too), the rest quiet. The
+   mark sits under the branch's, its words where the branch's name starts. */
+.f-commit-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 26px;
+  margin: -4px 12px 6px;
+  padding: 0 0 0 14px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.f-commit-checks {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-commit-sep {
+  flex: none;
+  color: var(--nd-text-3);
+}
+
+/* ---------- Ship (panel/Ship.tsx) ----------
+   The pull request's form above, with a new branch's name in the route row when the folder
+   is on its default branch, and the steps in the box's row while the chain runs: the Pull
+   requests list's own marks, quiet words, the one under way in full ink. */
+.f-ship-branch {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 6ch;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgb(var(--yl-fg) / 5%);
+  color: var(--nd-text);
+  font: 400 11.5px / 16px var(--font-mono);
+  field-sizing: content;
+}
+
+.f-ship-hint {
+  margin: 0 0 2px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.f-ship-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 26px;
+  margin: 0;
+  padding: 4px 0 0;
+  list-style: none;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.f-ship-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.f-ship-steps li[data-state='run'] {
+  color: var(--nd-text);
+}
+
+.f-ship-steps li[data-state='done'] {
+  color: var(--nd-text-2);
+}
+
+.f-ship-steps .yl-run,
+.f-ship-steps svg {
+  width: 12px;
+  height: 12px;
+}
+
+.f-ship-dot {
+  width: 5px;
+  height: 5px;
+  margin: 0 3.5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
 }

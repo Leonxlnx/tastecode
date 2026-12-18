@@ -88,6 +88,9 @@ const weekly = (usedPercent: number): ProviderLimit => ({
   resetsAt: Date.now() + 30 * HOUR,
 })
 
+/** The account new Claude Code chats start on, which the model picker lists. */
+let activeClaude = 'default'
+
 /** Claude Code as two accounts, Default (the chat's) and Work. */
 const accounts: AccountDirectory = {
   home: (provider, accountId) => {
@@ -95,7 +98,7 @@ const accounts: AccountDirectory = {
     if (provider === 'claude-code' && accountId === 'work') return workHome
     throw new AccountNotFoundError()
   },
-  active: () => 'default',
+  active: (provider) => (provider === 'claude-code' ? activeClaude : 'default'),
   accounts: (provider) =>
     provider === 'claude-code'
       ? [
@@ -112,6 +115,7 @@ afterEach(async () => {
 beforeEach(() => {
   claude.limits = {}
   claude.signedIn = {}
+  activeClaude = 'default'
 })
 
 function harness() {
@@ -396,3 +400,31 @@ describe('sub-agents on other accounts', { timeout: 30_000 }, () => {
     expect(text).not.toContain('"work"')
   })
 })
+
+describe(
+  'sub-agents on a provider whose active account is not the default',
+  { timeout: 30_000 },
+  () => {
+    it('offers the provider the model picker listed for that account', async () => {
+      activeClaude = 'work'
+      const h = harness()
+      h.store.setSubagentOtherProviders(true)
+      // The window lists a provider's models for its active account only.
+      await h.orchestrator.listModels('claude-code', undefined, 'work')
+      const parent = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
+      const options = h.started.at(-1)!.options
+      h.sessions.at(-1)!.emit({
+        type: 'turn.started',
+        turn: { id: 'parent-turn', threadId: parent.id, status: 'running', createdAt: Date.now() },
+      })
+      await expect(callTool(options, 'list_agent_models', {})).resolves.toMatchObject({
+        providers: [{ provider: 'claude-code', models: [{ id: 'opus' }] }],
+      })
+      const before = h.started.length
+      await expect(
+        callTool(options, 'start_agent', { provider: 'claude-code', task: 'Review src/a.ts' }),
+      ).resolves.toMatchObject({ status: 'running', provider: 'claude-code' })
+      await until(() => h.sessions[before]?.sent.length === 1)
+    })
+  },
+)

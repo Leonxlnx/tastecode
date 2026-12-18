@@ -12,10 +12,10 @@
  */
 
 /** What text says: sentences, prompts, status and error messages, the page title. */
-export const PRODUCT_NAME = 'TasteCode'
+export const PRODUCT_NAME = 'Syntax'
 
 /**
  * What the operating system shows for the app: window titles, the tray, the installer and
  * its shortcuts, the macOS app bundle and menus, process names in Task Manager.
  */
-export const PRODUCT_OS_NAME = 'Taste Code'
+export const PRODUCT_OS_NAME = 'Syntax'

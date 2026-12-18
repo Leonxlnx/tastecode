@@ -5,10 +5,11 @@ import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
 import { host } from './host'
 import { PRODUCT_NAME } from './product'
+import { onLook, shownLook, type Look } from './theme'
 
 const FONT = '"Geist Mono Variable", ui-monospace, Menlo, Consolas, monospace'
 
-const THEME: ITheme = {
+const LIGHT: ITheme = {
   background: '#ffffff',
   foreground: '#1f1f22',
   cursor: '#1f1f22',
@@ -30,6 +31,49 @@ const THEME: ITheme = {
   brightMagenta: '#9d5ccb',
   brightCyan: '#279099',
   brightWhite: '#b0b0b6',
+}
+
+const DARK: ITheme = {
+  background: '#131313',
+  foreground: '#e4e4e7',
+  cursor: '#ececee',
+  cursorAccent: '#131313',
+  selectionBackground: 'rgba(236, 236, 238, 0.16)',
+  black: '#3a3a40',
+  red: '#ee7064',
+  green: '#55c07f',
+  yellow: '#e3a83e',
+  blue: '#78a6f2',
+  magenta: '#c08ff0',
+  cyan: '#5ec4cc',
+  white: '#c8c8cd',
+  brightBlack: '#77777e',
+  brightRed: '#f48a7f',
+  brightGreen: '#72d396',
+  brightYellow: '#efbd5e',
+  brightBlue: '#94baf7',
+  brightMagenta: '#d0a8f5',
+  brightCyan: '#7ed4da',
+  brightWhite: '#f4f4f5',
+}
+
+export const THEMES: Record<Look, ITheme> = { light: LIGHT, dark: DARK }
+export const TERMINAL_FONT = FONT
+
+/**
+ * Keys the terminal leaves to the app. xterm turns a key it knows into input for the shell and
+ * stops it there, so the app's own handler never saw Ctrl+Tab: a Terminal tab kept the keyboard
+ * and a keyboard user could not leave it. No shell reads Ctrl+Tab or Ctrl+Shift+Tab, so they
+ * switch tabs here too, as do Ctrl+1 to Ctrl+9 (xterm sent Ctrl+3 to Ctrl+7 to the shell as
+ * old control codes that have keys of their own, Esc among them). Keys a shell does use (Ctrl+K,
+ * Ctrl+B, Ctrl+T, Ctrl+W) stay with the shell.
+ */
+export function leftToApp(
+  e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+) {
+  if (!e.ctrlKey || e.metaKey || e.altKey) return false
+  if (e.key === 'Tab') return true
+  return !e.shiftKey && /^Digit[1-9]$/.test(e.code)
 }
 
 export function Terminal({
@@ -88,8 +132,10 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
     cursorWidth: 2,
     scrollback: 5000,
     allowProposedApi: false,
-    theme: THEME,
+    theme: THEMES[shownLook()],
   })
+  // false: xterm skips the key and it goes on to the window's own shortcuts.
+  term.attachCustomKeyEventHandler((e) => !leftToApp(e))
   const fit = new FitAddon()
   term.loadAddon(fit)
   term.open(container)
@@ -109,8 +155,12 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
     })
   })
   resizeObserver.observe(container)
+  const stopLook = onLook((look) => {
+    term.options.theme = THEMES[look]
+  })
 
   const teardown = () => {
+    stopLook()
     cancelAnimationFrame(frame)
     resizeObserver.disconnect()
     term.dispose()

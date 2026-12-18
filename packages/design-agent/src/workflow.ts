@@ -34,7 +34,7 @@ const SURFACE_GUIDANCE = `${dashboardModeEnabled() ? DASHBOARD_SURFACE_GUIDANCE 
 New websites include visible entrance and scroll animations by default.${dashboardModeEnabled() ? ' Dashboards instead include useful transitions for filters, sorting, tabs, navigation, drawers and charts where present.' : ''} Record an explicit request for no animation when given; do not infer motionless behavior merely from words such as calm, professional, or restrained.`
 
 export function designBriefingPrompt(request: string): string {
-  return `You are running TasteCode Design Briefing mode.
+  return `You are running ${PRODUCT_NAME} Design Briefing mode.
 
 This is a focused classification and extraction step. Read the supplied request first. For an existing website, inspect only the relevant project files, brand tokens, assets and current page structure needed to identify existing style and constraints. Do not browse or invoke external design skills. For a new site, extract the brief directly without unnecessary tool work. Do not describe your reasoning.
 
@@ -67,7 +67,7 @@ export function designBriefingContinuation(
   questions: BriefingQuestion[],
   answers: Record<string, string[]>,
 ): string {
-  return `Continue the TasteCode Design Briefing using the answers below.
+  return `Continue the ${PRODUCT_NAME} Design Briefing using the answers below.
 
 Answer immediately from the supplied answers only. Do not inspect the workspace, call tools, browse, invoke skills or MCP servers, or describe your reasoning.
 

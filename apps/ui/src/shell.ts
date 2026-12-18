@@ -50,6 +50,17 @@ export type ShellBridge = {
   reportChatAttention?: (report: ChatAttentionReport) => void
   /** A chat's notification was pressed. */
   onOpenChat?: (listener: (chatId: string) => void) => Off
+  /** The shell's key that stops computer use was pressed. */
+  onStopComputerUse?: (listener: () => void) => Off
+  /** Whether the shell keeps its local diagnostics log (apps/desktop/src/local-diagnostics.ts). */
+  getDiagnosticsEnabled?: () => Promise<boolean>
+  /** Turns the log on or off; answers what holds now. */
+  setDiagnosticsEnabled?: (enabled: boolean) => Promise<boolean>
+  /** Opens the log's folder in the system's file manager; false when it could not. */
+  openDiagnostics?: () => Promise<boolean>
+  /** Opens the folder the open-source licences ship in, with their notices picked out; false
+      when they are not there (apps/desktop/src/licence-notices.ts). */
+  openLicences?: () => Promise<boolean>
 }
 
 /** The bridge, if this page runs in the desktop app. */

@@ -1,13 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type {
-  GitHubStatus,
-  HostMessage,
-  McpScope,
-  McpServer,
-  PullRequest,
-  PullRequestDetail,
-  Skill,
-} from '@yolren/contracts'
+import type { GitHubStatus, HostMessage, PullRequest, PullRequestDetail } from '@yolren/contracts'
 import { host, request } from './host'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -31,171 +23,7 @@ function next<K extends HostMessage['type']>(
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-let exampleServers: McpServer[] = [
-  {
-    name: 'github',
-    scope: 'user',
-    status: 'connected',
-    transport: 'http',
-    detail: 'api.githubcopilot.com',
-    tools: 41,
-  },
-  {
-    name: 'linear',
-    scope: 'user',
-    status: 'needs-auth',
-    transport: 'http',
-    detail: 'mcp.linear.app',
-  },
-  {
-    name: 'playwright',
-    scope: 'project',
-    status: 'connected',
-    transport: 'stdio',
-    detail: 'npx',
-    tools: 21,
-  },
-  {
-    name: 'postgres',
-    scope: 'local',
-    status: 'failed',
-    transport: 'stdio',
-    detail: 'uvx',
-    error: 'Connection closed: the server exited as it started.',
-  },
-]
-// Only the designer's demo (no server either) starts with examples; with the engine, none.
-if (!host.demo) exampleServers = []
-
-export type Servers = { servers: McpServer[]; error?: string }
-
-export async function listServers(cwd: string): Promise<Servers> {
-  if (!host.available) {
-    await wait(500)
-    return { servers: exampleServers }
-  }
-  const { servers, error } = await next(
-    'mcp.list',
-    (message) => message.cwd === cwd,
-    () => host.send({ type: 'mcp.list', cwd }),
-  )
-  return error ? { servers, error } : { servers }
-}
-
 export type Done = { ok: boolean; error?: string }
-
-export async function addServer(
-  cwd: string,
-  name: string,
-  scope: McpScope,
-  transport: 'stdio' | 'http',
-  target: string,
-): Promise<Done> {
-  if (!host.available) {
-    await wait(700)
-    exampleServers = [
-      ...exampleServers.filter((one) => one.name !== name),
-      {
-        name,
-        scope,
-        status: 'connected',
-        transport,
-        detail: transport === 'http' ? new URL(target).host : target.split(/\s+/)[0]!,
-        tools: 6,
-      },
-    ]
-    return { ok: true }
-  }
-  const { ok, error } = await request(
-    (id) => ({ type: 'mcp.add', id, cwd, name, scope, transport, target }),
-    'mcp.done',
-  )
-  return error ? { ok, error } : { ok }
-}
-
-export async function removeServer(cwd: string, name: string, scope: McpScope): Promise<Done> {
-  if (!host.available) {
-    await wait(500)
-    exampleServers = exampleServers.filter((one) => one.name !== name)
-    return { ok: true }
-  }
-  const { ok, error } = await request(
-    (id) => ({ type: 'mcp.remove', id, cwd, name, scope }),
-    'mcp.done',
-  )
-  return error ? { ok, error } : { ok }
-}
-
-let exampleSkills: Skill[] = [
-  {
-    name: 'release-notes',
-    description: 'Writes release notes from the commits since the last tag.',
-    path: '~/code/yolren/.claude/skills/release-notes',
-    where: 'project',
-    kind: 'skill',
-  },
-  {
-    name: 'review',
-    description: 'Reviews the uncommitted changes for bugs before a commit.',
-    path: '~/.claude/commands/review.md',
-    where: 'user',
-    kind: 'command',
-  },
-  {
-    name: 'pdf',
-    description: 'Reads, fills and makes PDF files.',
-    path: '~/.claude/skills/pdf',
-    where: 'user',
-    kind: 'skill',
-  },
-]
-if (!host.demo) exampleSkills = []
-
-export async function listSkills(cwd: string): Promise<Skill[]> {
-  if (!host.available) {
-    await wait(300)
-    return exampleSkills
-  }
-  const { skills } = await next(
-    'skills.list',
-    (message) => message.cwd === cwd,
-    () => host.send({ type: 'skills.list', cwd }),
-  )
-  return skills
-}
-
-export async function createSkill(
-  cwd: string,
-  where: 'user' | 'project',
-  name: string,
-  description: string,
-): Promise<{ path?: string; error?: string }> {
-  if (!host.available) {
-    await wait(400)
-    const slug = name
-      .trim()
-      .toLowerCase()
-      .replace(/[^\w-]+/g, '-')
-    const path =
-      where === 'user' ? `~/.claude/skills/${slug}` : `~/code/yolren/.claude/skills/${slug}`
-    exampleSkills = [{ name: slug, description, path, where, kind: 'skill' }, ...exampleSkills]
-    return { path }
-  }
-  const { path, error } = await request(
-    (id) => ({ type: 'skills.create', id, cwd, where, name, description }),
-    'skills.created',
-  )
-  return error ? { error } : path ? { path } : { error: 'It couldn’t be made.' }
-}
-
-export async function trashSkill(skill: Skill) {
-  if (!host.available) {
-    await wait(300)
-    exampleSkills = exampleSkills.filter((one) => one.path !== skill.path)
-    return true
-  }
-  return (await window.yolren?.trash(skill.path)) ?? false
-}
 
 export type PullRequests = Omit<Extract<HostMessage, { type: 'prs.list' }>, 'type'>
 
@@ -494,6 +322,51 @@ export function signInGitHub(onStep: (step: SignInStep) => void): () => void {
   }
 }
 
+// TasteCode's: the sign-in under way, kept outside the page that started it. Held by the
+// button, leaving Settings (or its GitHub section, or its tab) mid sign-in sent
+// `github.cancel`, so finishing on github.com signed nothing in and the page offered a plain
+// Sign in again. It goes on until it is done, fails, or Cancel is pressed; the button shows it
+// again when it comes back.
+let signing: { step: SignInStep | null; stop: () => void } | null = null
+const signingListeners = new Set<() => void>()
+const tellSigning = () => signingListeners.forEach((listener) => listener())
+
+export function useGitHubSignIn(): SignInStep | null {
+  return useSyncExternalStore(
+    (listener) => {
+      signingListeners.add(listener)
+      return () => void signingListeners.delete(listener)
+    },
+    () => signing?.step ?? null,
+  )
+}
+
+export function startGitHubSignIn() {
+  signing?.stop()
+  const one: NonNullable<typeof signing> = { step: null, stop: () => {} }
+  signing = one
+  one.stop = signInGitHub((step) => {
+    if (signing !== one) return
+    one.step = step
+    tellSigning()
+  })
+  tellSigning()
+}
+
+export function cancelGitHubSignIn() {
+  signing?.stop()
+  signing = null
+  tellSigning()
+}
+
+/** A finished sign-in (done, or failed with its reason) is let go once no one shows it. */
+export function forgetFinishedGitHubSignIn() {
+  if (signing?.step?.step === 'done' || signing?.step?.step === 'failed') {
+    signing = null
+    tellSigning()
+  }
+}
+
 export async function switchGitHub(login: string): Promise<Done> {
   if (!host.available) {
     await wait(400)
@@ -562,18 +435,21 @@ export async function projectsHome(): Promise<string> {
   return path
 }
 
-export type Made = { path?: string; error?: string }
+/** A project made (`path`, with `note` when there's something to know about it) or why not. */
+export type Made = { path?: string; error?: string; note?: string }
 
 export async function createProject(parent: string, name: string, git: boolean): Promise<Made> {
   if (!host.available) {
     await wait(500)
     return { error: 'Projects are made in the desktop app.' }
   }
-  const { path, error } = await request(
+  const { path, error, note } = await request(
     (id) => ({ type: 'project.create', id, parent, name, git }),
     'project.made',
   )
-  return error ? { error } : path ? { path } : { error: 'It couldn’t be made.' }
+  if (error) return { error }
+  if (!path) return { error: 'It couldn’t be made.' }
+  return note ? { path, note } : { path }
 }
 
 export async function cloneProject(parent: string, url: string, name?: string): Promise<Made> {

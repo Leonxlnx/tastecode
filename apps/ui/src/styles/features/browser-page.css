@@ -1,0 +1,112 @@
+/* ---------- The Browser's tools (features/browser/BrowserTools.tsx) ----------
+   Built from what the app already has: find is the chat's find box (chat.css .yl-find) at the
+   end of a row under the address, folding in with .yl-acc; the zoom level is
+   quiet text at the address's end, and the downloads sit at the Browser's foot on the panel's
+   own background as Background tasks' rows do. No new colours: ink, the muted text tones and
+   the hover grey. */
+.f-bpage-find {
+  flex: none;
+}
+
+.f-bpage-find__row {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 14px 8px;
+}
+
+.f-bpage-zoom {
+  flex: none;
+  margin-right: -5px;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--nd-text-2);
+  font: 400 12px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.f-bpage-zoom:hover {
+  color: var(--nd-text);
+}
+
+.f-bpage-downloads {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 6px 8px 8px;
+  list-style: none;
+}
+
+.f-bpage-download {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 5px 4px 5px 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  overflow: hidden;
+}
+
+.f-bpage-download__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--nd-text-2);
+}
+
+.f-bpage-download__words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.f-bpage-download__name {
+  overflow: hidden;
+  color: var(--nd-text);
+  font: 400 13px / 17px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-bpage-download__status {
+  color: var(--nd-text-3);
+  font: 400 12px / 15px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.f-bpage-download__meter {
+  position: absolute;
+  right: 10px;
+  bottom: 2px;
+  left: 36px;
+  height: 1.5px;
+  background: linear-gradient(
+    to right,
+    var(--nd-text) calc(var(--share, 0) * 100%),
+    var(--yl-menu-hover) calc(var(--share, 0) * 100%)
+  );
+}
+
+.f-bpage-download__act {
+  flex: none;
+  height: 28px;
+  color: var(--nd-text);
+}
+
+/* Settings › Browser: an extension's switch at its row's end, beside the row that opens. */
+.f-bpage-switch {
+  display: grid;
+  flex: none;
+  place-items: center;
+  padding: 8px 6px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}

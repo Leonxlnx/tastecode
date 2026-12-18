@@ -12,14 +12,24 @@
  * opened again, a remount) takes its colours from what was painted before.
  */
 
+import { recolourFrom } from './code-lines'
+
 // Holds the painted blocks and the wrap choice: a hot update reloads the page instead.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
 /** A run of a block's text and the class it's drawn with ('' for none). */
 export type Piece = readonly [text: string, kind: string]
 
-/** What a block was painted as: for which language and text. */
-export type Painted = { lang: string; text: string; pieces: readonly Piece[] }
+/** What a block was painted as: for which language and text. `pieces` cover the text from
+    `from` on (a block still arriving is painted again only from near its end, code-lines.ts);
+    `whole`: the block had closed, so its last line is complete too. */
+export type Painted = {
+  lang: string
+  text: string
+  pieces: readonly Piece[]
+  from?: number
+  whole?: boolean
+}
 
 /** How long a block that's still arriving waits between two paintings. */
 export const STREAM_MS = 400
@@ -34,6 +44,9 @@ const KEEP_CHARS = 4_000_000
     shows) and the file a download makes. Others are looked up in CodeMirror's list once
     it's loaded. */
 const KNOWN: Record<string, readonly [name: string, file: string]> = {}
+/** Fence words for plain text: no grammar paints them. */
+const PLAIN_WORDS = 'text txt plain plaintext'
+const PLAIN = new Set(PLAIN_WORDS.split(' '))
 for (const [name, file, words] of [
   ['TypeScript', 'code.ts', 'ts typescript mts cts'],
   ['TSX', 'code.tsx', 'tsx'],
@@ -64,6 +77,8 @@ for (const [name, file, words] of [
   ['PHP', 'code.php', 'php'],
   ['Dockerfile', 'Dockerfile', 'dockerfile docker'],
   ['Lua', 'code.lua', 'lua'],
+  // Said as for a fence with no word. CodeMirror's list gives LaTeX the extension "text".
+  ['Plain text', 'code.txt', PLAIN_WORDS],
 ] as const)
   for (const word of words.split(' ')) KNOWN[word] = [name, file]
 
@@ -75,7 +90,7 @@ type Grammar = {
 
 type Engine = {
   find(word: string): Grammar | null
-  paint(grammar: Grammar, text: string): Promise<Piece[]>
+  paint(grammar: Grammar, text: string, from?: number): Promise<Piece[]>
 }
 
 let engine: Promise<Engine> | null = null
@@ -151,6 +166,7 @@ function loadEngine(): Promise<Engine> {
       const made: Engine = {
         find(word) {
           const key = word.toLowerCase()
+          if (PLAIN.has(key)) return null
           const known = KNOWN[key]
           return (
             byName.get(known ? known[0].toLowerCase() : key) ??
@@ -158,11 +174,11 @@ function loadEngine(): Promise<Engine> {
             null
           )
         },
-        async paint(grammar, text) {
+        async paint(grammar, text, from = 0) {
           const { language } = await grammar.load()
           const tree = language.parser.parse(text) as Parameters<typeof highlightTree>[0]
           const pieces: Piece[] = []
-          let at = 0
+          let at = from
           const put = (to: number, kind: string) => {
             if (to <= at) return
             const last = pieces.at(-1)
@@ -172,10 +188,16 @@ function loadEngine(): Promise<Engine> {
             else pieces.push([text.slice(at, to), kind])
             at = to
           }
-          highlightTree(tree, classes, (from, to, kind) => {
-            put(from, '')
-            put(to, kind)
-          })
+          highlightTree(
+            tree,
+            classes,
+            (start, end, kind) => {
+              put(start, '')
+              put(end, kind)
+            },
+            from,
+            text.length,
+          )
           put(text.length, '')
           return pieces
         },
@@ -257,17 +279,17 @@ export const counted = { paints: 0 }
  * `keepIt`: a finished block, kept for when it's drawn again (not every stage of one that's
  * still arriving).
  */
-export async function paint(lang: string, text: string, keepIt = true) {
+export async function paint(lang: string, text: string, keepIt = true, from = 0) {
   if (!lang || !text || text.length > MAX_PAINT) return null
-  const before = keptPaint(lang, text)
+  const before = from === 0 ? keptPaint(lang, text) : undefined
   if (before) return before
   const ready = await loadEngine()
   const grammar = ready.find(lang)
   if (!grammar) return null
   return queued(async () => {
     counted.paints++
-    const pieces = await ready.paint(grammar, text)
-    if (keepIt) keep(lang, text, pieces)
+    const pieces = await ready.paint(grammar, text, from)
+    if (keepIt && from === 0) keep(lang, text, pieces)
     return pieces as readonly Piece[]
   })
 }
@@ -331,18 +353,25 @@ export class Painter {
 
   private async start() {
     if (this.dead) return
-    const { lang, text, closed } = this
+    const { lang, text, closed, done } = this
+    // A block still arriving is painted again only from a few lines before its end: the
+    // lines before keep the colours they were shown in (code-lines.ts). A closed one whole,
+    // to be kept for when it's drawn again.
+    const from =
+      !closed && done && done.lang === lang && text.startsWith(done.text)
+        ? recolourFrom(done.text)
+        : 0
     this.running = true
     let pieces: readonly Piece[] | null = null
     try {
-      pieces = await this.run(lang, text, closed)
+      pieces = await this.run(lang, text, closed, from)
     } catch {
       // A grammar that didn't load: the block stays plain.
     }
     this.running = false
     if (this.dead) return
     this.done = { lang, text, kept: closed }
-    if (pieces) this.onPaint({ lang, text, pieces })
+    if (pieces) this.onPaint({ lang, text, pieces, from, whole: closed })
     // What came in meanwhile.
     this.kick()
   }

@@ -83,3 +83,14 @@ describe('preload dropped files', () => {
     )
   })
 })
+
+describe('preload computer use', () => {
+  beforeEach(() => {
+    send.mockReset()
+  })
+
+  it('gives the page no way to show or hide the pill: the server tells main directly', () => {
+    expect('reportComputerUse' in api).toBe(false)
+    expect(typeof api.onStopComputerUse).toBe('function')
+  })
+})
