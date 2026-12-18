@@ -16,6 +16,7 @@ import type { ChecksClientMessage, ChecksHostMessage } from './checks-extra'
 import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
+import type { ReviewClientMessage, ReviewHostMessage } from './review-extra'
 import type {
   ChatPlacesClientMessage,
   ChatSummaryPlaces,
@@ -31,6 +32,7 @@ import type { ComposerClientMessage, ComposerHostMessage } from './composer-extr
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
 import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
 import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
+import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
 
 export * from './agents-extra'
 export * from './agentset-extra'
@@ -40,6 +42,7 @@ export * from './changes-extra'
 export * from './chat-extra'
 export * from './computer-extra'
 export * from './image-extra'
+export * from './imports-extra'
 export * from './phone-extra'
 export * from './git-extra'
 export * from './mcp-extra'
@@ -49,6 +52,7 @@ export * from './checks-extra'
 export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
+export * from './review-extra'
 export * from './places-extra'
 export * from './devices-extra'
 export * from './shell-extra'
@@ -193,6 +197,7 @@ export type ClientMessage =
   | ChecksClientMessage
   | QueueClientMessage
   | RestoreClientMessage
+  | ReviewClientMessage
   | PlacesClientMessage
   | ChatPlacesClientMessage
   | ShellClientMessage
@@ -206,6 +211,7 @@ export type ClientMessage =
   | ComputerClientMessage
   | ChangesClientMessage
   | ProfileClientMessage
+  | ImportsClientMessage
 
 export type HostMessage =
   | { type: 'ready'; platform: string; shell: string }
@@ -311,6 +317,7 @@ export type HostMessage =
   | ChecksHostMessage
   | QueueHostMessage
   | RestoreHostMessage
+  | ReviewHostMessage
   | PlacesHostMessage
   | ShellHostMessage
   | HelpersHostMessage
@@ -322,6 +329,7 @@ export type HostMessage =
   | DevicesHostMessage
   | ComputerHostMessage
   | ProfileHostMessage
+  | ImportsHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a

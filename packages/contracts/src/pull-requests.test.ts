@@ -229,6 +229,18 @@ describe('checkout pull-request contracts', () => {
     expect(push.result.safeParse({ branch: 'feature/pr-chip' }).success).toBe(false)
   })
 
+  it('starts a new branch by a plain name only', () => {
+    const create = methods['workspace.createBranch']
+    const params = { projectPath: 'D:\\project', branch: 'fix-the-login' }
+    expect(create.params.parse(params)).toEqual(params)
+    expect(create.params.parse({ ...params, threadId: 'th1' }).threadId).toBe('th1')
+    for (const bad of ['', '-f', '--force', 'x'.repeat(201)])
+      expect(create.params.safeParse({ ...params, branch: bad }).success).toBe(false)
+    expect(create.params.safeParse({ branch: 'x' }).success).toBe(false)
+    expect(create.result.parse({ branch: 'fix-the-login' })).toEqual({ branch: 'fix-the-login' })
+    expect(create.result.safeParse({}).success).toBe(false)
+  })
+
   it('creates a pull request with bounded text and a plain base branch', () => {
     const create = methods['pullRequests.create']
     const params = {
