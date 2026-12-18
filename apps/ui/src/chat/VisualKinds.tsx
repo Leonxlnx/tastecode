@@ -1,8 +1,26 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from 'react'
 import { glideHeight } from '../glide'
 import { CopyIcon, TaskDoneIcon, TaskOpenIcon, WarningIcon, InfoIcon } from '../icons'
 import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
-import { lag, list, number, pairs, reply, shade, words } from './visualKit'
+import {
+  beyond,
+  lag,
+  list,
+  number,
+  pairs,
+  reply,
+  shade,
+  toNumber,
+  VisualAnswer,
+  words,
+} from './visualKit'
 import { copyText } from '../clipboard'
 
 const GLIDE = 'cubic-bezier(0.25, 1, 0.5, 1)'
@@ -10,7 +28,12 @@ const GLIDE = 'cubic-bezier(0.25, 1, 0.5, 1)'
 type Spec = Record<string, unknown> & { unit?: string }
 type Props = { spec: Spec }
 
-const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+const num = (value: unknown) => toNumber(value) ?? 0
+
+function More({ items, most }: { items: unknown; most: number }) {
+  const n = beyond(items, most)
+  return n > 0 ? <p className="yl-vis__more">{n} more not shown</p> : null
+}
 
 function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false)
@@ -222,37 +245,45 @@ export function Gauge({ spec }: Props) {
 
 export function Progress({ spec }: Props) {
   return (
-    <div className="yl-vis__progress">
-      {list<[string, number, number]>(spec['items'], 12).map((item, i) => {
-        const [label, done, total] = Array.isArray(item) ? item : [String(item), 0, 1]
-        const whole = num(total) || 100
-        const share = Math.max(0, Math.min(100, (num(done) / whole) * 100))
-        return (
-          <div key={i} className="yl-vis__prog" style={lag(i, 45)}>
-            <span className="yl-vis__prog-top">
-              <span className="yl-vis__name">{words(label)}</span>
-              <span className="yl-vis__note">
-                {total === undefined ? `${Math.round(share)}%` : `${num(done)} of ${whole}`}
+    <>
+      <div className="yl-vis__progress">
+        {list<[string, number, number]>(spec['items'], 12).map((item, i) => {
+          const [label, done, total] = Array.isArray(item) ? item : [String(item), 0, 1]
+          const whole = num(total) || 100
+          const share = Math.max(0, Math.min(100, (num(done) / whole) * 100))
+          return (
+            <div key={i} className="yl-vis__prog" style={lag(i, 45)}>
+              <span className="yl-vis__prog-top">
+                <span className="yl-vis__name">{words(label)}</span>
+                <span className="yl-vis__note">
+                  {total === undefined
+                    ? `${Math.round(share)}%`
+                    : `${number(num(done))} of ${number(whole)}`}
+                </span>
               </span>
-            </span>
-            <span className="yl-vis__track">
-              <span
-                className="yl-vis__fill"
-                data-done={share >= 100 || undefined}
-                style={{ width: `${share}%` }}
-              />
-            </span>
-          </div>
-        )
-      })}
-    </div>
+              <span className="yl-vis__track">
+                <span
+                  className="yl-vis__fill"
+                  data-done={share >= 100 || undefined}
+                  style={{ width: `${share}%` }}
+                />
+              </span>
+            </div>
+          )
+        })}
+      </div>
+      <More items={spec['items']} most={12} />
+    </>
   )
 }
 
 export function Range({ spec }: Props) {
-  const items = list<[string, number, number]>(spec['items'], 12).filter(
-    (one) => Array.isArray(one) && Number.isFinite(one[1]) && Number.isFinite(one[2]),
-  )
+  const items = list<unknown[]>(spec['items'], 12).flatMap((one): [string, number, number][] => {
+    if (!Array.isArray(one)) return []
+    const a = toNumber(one[1])
+    const b = toNumber(one[2])
+    return a === null || b === null ? [] : [[words(one[0]), Math.min(a, b), Math.max(a, b)]]
+  })
   const low = Math.min(...items.map(([, a]) => a), 0)
   const high = Math.max(...items.map(([, , b]) => b), 1)
   const span = high - low || 1
@@ -281,19 +312,22 @@ export function Range({ spec }: Props) {
 
 export function Funnel({ spec }: Props) {
   const items = pairs(spec['items']).slice(0, 8)
-  const first = items[0]?.[1] || 1
+  const first = items[0]?.[1] ?? 0
+  const top = Math.max(...items.map(([, n]) => n), 0) || 1
   return (
     <div className="yl-vis__funnel">
       {items.map(([label, n], i) => (
         <div key={i} className="yl-vis__stage" style={lag(i, 60)}>
           <span
             className="yl-vis__stage-bar"
-            style={{ width: `${Math.max(8, (n / first) * 100)}%`, ...shade(i) }}
+            style={{ width: `${Math.min(100, Math.max(8, (n / top) * 100))}%`, ...shade(i) }}
           >
             <span>{number(n, spec.unit)}</span>
           </span>
           <span className="yl-vis__name">{words(label)}</span>
-          <span className="yl-vis__note">{i === 0 ? '' : `${Math.round((n / first) * 100)}%`}</span>
+          <span className="yl-vis__note">
+            {i === 0 || first <= 0 ? '' : `${number(Math.round((n / first) * 100))}%`}
+          </span>
         </div>
       ))}
     </div>
@@ -330,14 +364,17 @@ export function Scores({ spec }: Props) {
 
 export function Facts({ spec }: Props) {
   return (
-    <dl className="yl-vis__kv">
-      {list<[string, unknown]>(spec['items'], 16).map((item, i) => (
-        <div key={i} style={lag(i, 30)}>
-          <dt>{words(Array.isArray(item) ? item[0] : item)}</dt>
-          <dd>{words(Array.isArray(item) ? item[1] : '')}</dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      <dl className="yl-vis__kv">
+        {list<[string, unknown]>(spec['items'], 16).map((item, i) => (
+          <div key={i} style={lag(i, 30)}>
+            <dt>{words(Array.isArray(item) ? item[0] : item)}</dt>
+            <dd>{words(Array.isArray(item) ? item[1] : '')}</dd>
+          </div>
+        ))}
+      </dl>
+      <More items={spec['items']} most={16} />
+    </>
   )
 }
 
@@ -372,7 +409,7 @@ export function Commands({ spec }: Props) {
           <div key={i} className="yl-vis__cmd" style={lag(i, 40)}>
             <span className="yl-vis__prompt">$</span>
             <code>{words(line)}</code>
-            {note && <span className="yl-vis__note">{words(note)}</span>}
+            {words(note) && <span className="yl-vis__note">{words(note)}</span>}
             <Copy text={words(line)} />
           </div>
         )
@@ -406,6 +443,7 @@ export function Files({ spec }: Props) {
           </div>
         )
       })}
+      <More items={spec['items']} most={20} />
     </div>
   )
 }
@@ -434,6 +472,7 @@ export function Diff({ spec }: Props) {
           </div>
         )
       })}
+      <More items={spec['items'] ?? spec['lines']} most={60} />
     </div>
   )
 }
@@ -795,18 +834,28 @@ export function Faq({ spec }: Props) {
 }
 
 export function Choices({ spec }: Props) {
+  const answer = useContext(VisualAnswer)
   const [picked, setPicked] = useState<number | null>(null)
+  const items = list<[string, string] | string>(spec['items'], 6)
+  const said =
+    answer === undefined
+      ? -1
+      : items.findIndex(
+          (item) => words(Array.isArray(item) ? item[0] : item).trim() === answer.trim(),
+        )
+  const chosen = picked ?? (said >= 0 ? said : null)
+  const closed = picked !== null || answer !== undefined
   return (
-    <div className="yl-vis__choices" data-picked={picked !== null || undefined}>
-      {list<[string, string] | string>(spec['items'], 6).map((item, i) => {
+    <div className="yl-vis__choices" data-picked={closed || undefined}>
+      {items.map((item, i) => {
         const [head, detail] = Array.isArray(item) ? item : [item, '']
         return (
           <button
             key={i}
             type="button"
             className="yl-vis__choice yl-hov"
-            data-on={picked === i || undefined}
-            disabled={picked !== null}
+            data-on={chosen === i || undefined}
+            disabled={closed}
             style={lag(i, 45)}
             onClick={(e) => {
               setPicked(i)
@@ -816,9 +865,9 @@ export function Choices({ spec }: Props) {
             <span className="yl-vis__num">{i + 1}</span>
             <span className="yl-vis__says">
               <span className="yl-vis__head">{words(head)}</span>
-              {detail && <span className="yl-vis__detail">{words(detail)}</span>}
+              {words(detail) && <span className="yl-vis__detail">{words(detail)}</span>}
             </span>
-            {picked === i && <CheckIcon size={13} />}
+            {chosen === i && <CheckIcon size={13} />}
           </button>
         )
       })}
@@ -866,55 +915,65 @@ export function Checklist({ spec }: Props) {
 export function Table({ spec }: Props) {
   const cols = list<string>(spec['cols'], 6).map(words)
   const rows = list<unknown[]>(spec['rows'], 30).filter(Array.isArray)
+  const value = (x: unknown) => toNumber(x)
   const [sort, setSort] = useState<{ col: number; up: boolean } | null>(null)
   const sorted = sort
     ? [...rows].sort((a, b) => {
         const x = a[sort.col]
         const y = b[sort.col]
         const diff =
-          typeof x === 'number' && typeof y === 'number' ? x - y : words(x).localeCompare(words(y))
+          value(x) !== null && value(y) !== null
+            ? value(x)! - value(y)!
+            : words(x).localeCompare(words(y))
         return sort.up ? diff : -diff
       })
     : rows
   return (
-    <div className="yl-vis__table">
-      <table>
-        <thead>
-          <tr>
-            {cols.map((col, i) => (
-              <th key={i}>
-                <button
-                  type="button"
-                  className="yl-vis__sort"
-                  data-sorted={sort?.col === i ? (sort.up ? 'up' : 'down') : undefined}
-                  onClick={() =>
-                    setSort(sort?.col === i ? { col: i, up: !sort.up } : { col: i, up: true })
-                  }
+    <>
+      <div className="yl-vis__table">
+        <table>
+          <thead>
+            <tr>
+              {cols.map((col, i) => (
+                <th
+                  key={i}
+                  aria-sort={sort?.col === i ? (sort.up ? 'ascending' : 'descending') : undefined}
                 >
-                  {col}
-                  <ChevronIcon size={10} className="yl-vis__chev" />
-                </button>
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((row, r) => (
-            <tr key={rows.indexOf(row)} style={sort ? undefined : lag(r, 30)}>
-              {cols.map((_, c) => (
-                <td key={c}>
-                  {typeof row[c] === 'number' ? number(row[c] as number) : words(row[c])}
-                </td>
+                  <button
+                    type="button"
+                    className="yl-vis__sort"
+                    data-sorted={sort?.col === i ? (sort.up ? 'up' : 'down') : undefined}
+                    onClick={() =>
+                      setSort(sort?.col === i ? { col: i, up: !sort.up } : { col: i, up: true })
+                    }
+                  >
+                    {col}
+                    <ChevronIcon size={10} className="yl-vis__chev" />
+                  </button>
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {sorted.map((row, r) => (
+              <tr key={rows.indexOf(row)} style={sort ? undefined : lag(r, 30)}>
+                {cols.map((_, c) => (
+                  <td key={c}>
+                    {typeof row[c] === 'number' ? number(row[c] as number) : words(row[c])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <More items={spec['rows']} most={30} />
+    </>
   )
 }
 
-const COLOR = /^#(?:[0-9a-f]{3}){1,2}$|^rgb\(|^hsl\(|^oklch\(/i
+const COLOR =
+  /^(?:#(?:[0-9a-f]{3,4}){1,2}|(?:rgba?|hsla?|oklch|oklab)\([\d\s.,%/+-]*(?:deg)?[\d\s.,%/+-]*\))$/i
 
 export function Palette({ spec }: Props) {
   return (
@@ -926,7 +985,7 @@ export function Palette({ spec }: Props) {
           <div key={i} className="yl-vis__chip" style={lag(i, 35)}>
             <span
               className="yl-vis__color"
-              style={COLOR.test(value) ? { background: value } : undefined}
+              style={COLOR.test(value.trim()) ? { backgroundColor: value.trim() } : undefined}
             />
             <span className="yl-vis__says">
               <span className="yl-vis__head">{words(item[0])}</span>

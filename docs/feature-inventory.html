@@ -1757,8 +1757,9 @@
                   the window: the title, agent, model and folder, then what you and the agent wrote,
                   its questions with your answers, notes, and per turn its commands, changed files
                   with line counts, helpers and the rest counted; a long chat's earlier turns are
-                  read first; thinking and tool output stay out
-                  (<code>chat/copy-markdown.ts</code>)</span
+                  read first; thinking and tool output stay out; a ```visual the chat draws is
+                  copied as a Markdown table (compare, table) or a list of its values, never as its
+                  JSON (<code>chat/copy-markdown.ts</code>, <code>chat/visualSpec.ts</code>)</span
                 ></span
               ></label
             >
@@ -2251,6 +2252,30 @@
                   choice; tables get the same header row (table label plus Copy, Download and
                   Fullscreen ghost actions) in a rounded card with inner lines, wide tables scroll
                   inside the card, and the copy and download menus use the app font</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Visual replies: an agent's ```visual drawn in the chat
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >one JSON object in a ```visual fence is drawn as one of 38 kinds (charts, tables,
+                  checks, steps, choices and more; <code>chat/Visual.tsx</code>,
+                  <code>chat/VisualKinds.tsx</code>), read by one parser
+                  (<code>chat/visualSpec.ts</code>) that refuses prototype names and takes fields
+                  agents get slightly wrong (objects for tuples, "data" for "items", numbers as
+                  strings, singular kind names); while it arrives a ghost card with its title and
+                  about as many lines as rows so far, then the drawing in the same card with its
+                  entrance once; drawn still from history and when the chat's windowing mounts it
+                  again; a visual that cannot be drawn (unknown kind, broken JSON, nothing to show,
+                  a field that would crash) is one quiet line, "This visual could not be drawn.",
+                  with its source behind Show source, never a crash of the window and never raw
+                  JSON; cut lists say how many rows were left out; chart kinds give screen readers
+                  their values as words; long labels show their full text on hover; a choices visual
+                  sends one answer, marks it and closes once you said anything after its reply</span
                 ></span
               ></label
             >
