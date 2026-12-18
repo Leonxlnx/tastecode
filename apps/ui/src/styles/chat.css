@@ -2202,11 +2202,15 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--yl-on-ink);
 }
 
-.yl-vis__steps[data-states] .yl-vis__step:is([data-state='next'], [data-state='skip']) .yl-vis__num {
+.yl-vis__steps[data-states]
+  .yl-vis__step:is([data-state='next'], [data-state='skip'])
+  .yl-vis__num {
   color: var(--nd-text-3);
 }
 
-.yl-vis__steps[data-states] .yl-vis__step:is([data-state='next'], [data-state='skip']) .yl-vis__head {
+.yl-vis__steps[data-states]
+  .yl-vis__step:is([data-state='next'], [data-state='skip'])
+  .yl-vis__head {
   color: var(--nd-text-2);
 }
 

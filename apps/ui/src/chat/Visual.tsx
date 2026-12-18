@@ -74,7 +74,12 @@ function Stats({ spec }: Of<{ items: unknown[] }>) {
           <div key={i} className="yl-vis__stat" style={lag(i, 50)}>
             <span className="yl-vis__big">{n === null ? words(value) || '–' : number(n)}</span>
             {path && (
-              <svg className="yl-vis__spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden>
+              <svg
+                className="yl-vis__spark"
+                viewBox="0 0 100 24"
+                preserveAspectRatio="none"
+                aria-hidden
+              >
                 <polyline points={path} />
               </svg>
             )}
@@ -110,9 +115,7 @@ const STEP: Record<string, string> = {
 }
 
 function Steps({ spec }: Of<{ items: unknown[] }>) {
-  const states = spec.items.map((item) =>
-    Array.isArray(item) ? lookup(STEP, item[2]) : undefined,
-  )
+  const states = spec.items.map((item) => (Array.isArray(item) ? lookup(STEP, item[2]) : undefined))
   const stated = states.some(Boolean)
   return (
     <>
@@ -491,11 +494,11 @@ function Broken({ source }: { source: string }) {
 }
 
 class Guard extends Component<{ source: string; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
+  override state = { failed: false }
   static getDerivedStateFromError() {
     return { failed: true }
   }
-  render() {
+  override render() {
     return this.state.failed ? <Broken source={this.props.source} /> : this.props.children
   }
 }

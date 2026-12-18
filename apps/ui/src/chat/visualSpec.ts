@@ -186,8 +186,9 @@ export function parseVisual(source: string): Spec | null {
   if (Array.isArray(spec['items'])) spec['items'] = spec['items'].map((item) => asRow(item, type))
   if (type === 'compare' || type === 'table') {
     if (!Array.isArray(spec['cols']) || !Array.isArray(spec['rows'])) return null
-    spec['rows'] = tableRows(spec['rows'], spec['cols'], type === 'compare')
-    return spec['rows'].length ? (spec as Spec) : null
+    const rows = tableRows(spec['rows'], spec['cols'], type === 'compare')
+    spec['rows'] = rows
+    return rows.length ? (spec as Spec) : null
   }
   if (type === 'lines') return Array.isArray(spec['series']) ? (spec as Spec) : null
   if (type === 'gauge') return toNumber(spec['value']) === null ? null : (spec as Spec)
@@ -274,7 +275,10 @@ export function visualLines(spec: Spec): string[] {
     case 'progress':
       return items.map((item) => {
         const [label, done, total] = cells(item)
-        return said(label, total === undefined ? `${shown(done)}%` : `${shown(done)} of ${shown(total)}`)
+        return said(
+          label,
+          total === undefined ? `${shown(done)}%` : `${shown(done)} of ${shown(total)}`,
+        )
       })
     case 'delta':
       return items.map((item) => {
@@ -319,7 +323,9 @@ export function visualLines(spec: Spec): string[] {
       return [
         said(
           spec['month'] ?? '',
-          items.map((item) => (Array.isArray(item) ? said(item[0], words(item[1])) : words(item))).join('; '),
+          items
+            .map((item) => (Array.isArray(item) ? said(item[0], words(item[1])) : words(item)))
+            .join('; '),
         ),
       ]
     case 'lines': {
@@ -367,7 +373,11 @@ export function visualMarkdown(spec: Spec): string {
       ].join('\n'),
     )
   } else if (spec.type === 'steps' || spec.type === 'flow' || spec.type === 'choices') {
-    out.push(visualLines(spec).map((line, i) => `${i + 1}. ${line}`).join('\n'))
+    out.push(
+      visualLines(spec)
+        .map((line, i) => `${i + 1}. ${line}`)
+        .join('\n'),
+    )
   } else if (spec.type === 'checklist') {
     out.push(
       rowsOf(spec['items'])
@@ -380,7 +390,12 @@ export function visualMarkdown(spec: Spec): string {
   } else if (spec.type === 'tree' || spec.type === 'commands' || spec.type === 'diff') {
     const lang = spec.type === 'diff' ? 'diff' : ''
     out.push(['```' + lang, ...visualLines(spec), '```'].join('\n'))
-  } else out.push(visualLines(spec).map((line) => `- ${line}`).join('\n'))
+  } else
+    out.push(
+      visualLines(spec)
+        .map((line) => `- ${line}`)
+        .join('\n'),
+    )
   if (spec.note) out.push(`*${spec.note}*`)
   return out.join('\n\n')
 }

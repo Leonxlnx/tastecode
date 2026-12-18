@@ -246,30 +246,30 @@ export function Progress({ spec }: Props) {
   return (
     <>
       <div className="yl-vis__progress">
-      {list<[string, number, number]>(spec['items'], 12).map((item, i) => {
-        const [label, done, total] = Array.isArray(item) ? item : [String(item), 0, 1]
-        const whole = num(total) || 100
-        const share = Math.max(0, Math.min(100, (num(done) / whole) * 100))
-        return (
-          <div key={i} className="yl-vis__prog" style={lag(i, 45)}>
-            <span className="yl-vis__prog-top">
-              <span className="yl-vis__name">{words(label)}</span>
-              <span className="yl-vis__note">
-                {total === undefined
-                  ? `${Math.round(share)}%`
-                  : `${number(num(done))} of ${number(whole)}`}
+        {list<[string, number, number]>(spec['items'], 12).map((item, i) => {
+          const [label, done, total] = Array.isArray(item) ? item : [String(item), 0, 1]
+          const whole = num(total) || 100
+          const share = Math.max(0, Math.min(100, (num(done) / whole) * 100))
+          return (
+            <div key={i} className="yl-vis__prog" style={lag(i, 45)}>
+              <span className="yl-vis__prog-top">
+                <span className="yl-vis__name">{words(label)}</span>
+                <span className="yl-vis__note">
+                  {total === undefined
+                    ? `${Math.round(share)}%`
+                    : `${number(num(done))} of ${number(whole)}`}
+                </span>
               </span>
-            </span>
-            <span className="yl-vis__track">
-              <span
-                className="yl-vis__fill"
-                data-done={share >= 100 || undefined}
-                style={{ width: `${share}%` }}
-              />
-            </span>
-          </div>
-        )
-      })}
+              <span className="yl-vis__track">
+                <span
+                  className="yl-vis__fill"
+                  data-done={share >= 100 || undefined}
+                  style={{ width: `${share}%` }}
+                />
+              </span>
+            </div>
+          )
+        })}
       </div>
       <More items={spec['items']} most={12} />
     </>
@@ -839,7 +839,9 @@ export function Choices({ spec }: Props) {
   const said =
     answer === undefined
       ? -1
-      : items.findIndex((item) => words(Array.isArray(item) ? item[0] : item).trim() === answer.trim())
+      : items.findIndex(
+          (item) => words(Array.isArray(item) ? item[0] : item).trim() === answer.trim(),
+        )
   const chosen = picked ?? (said >= 0 ? said : null)
   const closed = picked !== null || answer !== undefined
   return (
@@ -927,49 +929,50 @@ export function Table({ spec }: Props) {
     : rows
   return (
     <>
-    <div className="yl-vis__table">
-      <table>
-        <thead>
-          <tr>
-            {cols.map((col, i) => (
-              <th
-                key={i}
-                aria-sort={sort?.col === i ? (sort.up ? 'ascending' : 'descending') : undefined}
-              >
-                <button
-                  type="button"
-                  className="yl-vis__sort"
-                  data-sorted={sort?.col === i ? (sort.up ? 'up' : 'down') : undefined}
-                  onClick={() =>
-                    setSort(sort?.col === i ? { col: i, up: !sort.up } : { col: i, up: true })
-                  }
+      <div className="yl-vis__table">
+        <table>
+          <thead>
+            <tr>
+              {cols.map((col, i) => (
+                <th
+                  key={i}
+                  aria-sort={sort?.col === i ? (sort.up ? 'ascending' : 'descending') : undefined}
                 >
-                  {col}
-                  <ChevronIcon size={10} className="yl-vis__chev" />
-                </button>
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((row, r) => (
-            <tr key={rows.indexOf(row)} style={sort ? undefined : lag(r, 30)}>
-              {cols.map((_, c) => (
-                <td key={c}>
-                  {typeof row[c] === 'number' ? number(row[c] as number) : words(row[c])}
-                </td>
+                  <button
+                    type="button"
+                    className="yl-vis__sort"
+                    data-sorted={sort?.col === i ? (sort.up ? 'up' : 'down') : undefined}
+                    onClick={() =>
+                      setSort(sort?.col === i ? { col: i, up: !sort.up } : { col: i, up: true })
+                    }
+                  >
+                    {col}
+                    <ChevronIcon size={10} className="yl-vis__chev" />
+                  </button>
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-    <More items={spec['rows']} most={30} />
+          </thead>
+          <tbody>
+            {sorted.map((row, r) => (
+              <tr key={rows.indexOf(row)} style={sort ? undefined : lag(r, 30)}>
+                {cols.map((_, c) => (
+                  <td key={c}>
+                    {typeof row[c] === 'number' ? number(row[c] as number) : words(row[c])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <More items={spec['rows']} most={30} />
     </>
   )
 }
 
-const COLOR = /^(?:#(?:[0-9a-f]{3,4}){1,2}|(?:rgba?|hsla?|oklch|oklab)\([\d\s.,%/+-]*(?:deg)?[\d\s.,%/+-]*\))$/i
+const COLOR =
+  /^(?:#(?:[0-9a-f]{3,4}){1,2}|(?:rgba?|hsla?|oklch|oklab)\([\d\s.,%/+-]*(?:deg)?[\d\s.,%/+-]*\))$/i
 
 export function Palette({ spec }: Props) {
   return (
