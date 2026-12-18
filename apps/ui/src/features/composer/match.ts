@@ -30,6 +30,9 @@ export function triggerAt(node: Node, offset: number): Trigger | null {
   const found = /(^|[\s([{])([$@])([\w.:-]*)$/.exec(text.data.slice(0, offset))
   if (!found) return null
   const query = found[3]!
+  // A price or an amount ("$10", "@2x"), not a name: Enter has to send it, not pick a skill
+  // whose description happens to hold the digits.
+  if (/^\d/.test(query)) return null
   const start = offset - query.length - 1
   // At its text's start, the text before it (another piece) has to end a word.
   const previous = text.previousSibling
