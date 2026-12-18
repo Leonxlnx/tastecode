@@ -518,8 +518,10 @@ describe('starting a run', () => {
       },
       trackSubmission: (_threadId, submit) => submit(),
       submitTurn: async (threadId, text, attachments, options, clientId, origin) => {
+        ids.push(clientId)
+        const id = /^[0-9a-f-]{36}$/.test(clientId) ? 'fresh-id' : String(clientId)
         calls.push(
-          `submit ${threadId} ${text} ${attachments.length} ${JSON.stringify(options)} ${String(clientId)} ${origin}`,
+          `submit ${threadId} ${text} ${attachments.length} ${JSON.stringify(options)} ${id} ${origin}`,
         )
         return {}
       },
@@ -527,6 +529,7 @@ describe('starting a run', () => {
     }
     return { fake, calls }
   }
+  const ids: string[] = []
 
   it('starts the chat with exactly the schedule’s setup and sends its prompt as not the window', async () => {
     const { fake, calls } = server()
@@ -536,10 +539,19 @@ describe('starting a run', () => {
       'prepare t1 Morning review · Dec 18',
       'history t1',
       // `unknown`: the orchestrator takes any computer-use permission back for such a prompt.
-      `submit t1 Review the open pull requests. 0 ${JSON.stringify({ model: 'gpt-5.5', effort: 'high' })} undefined unknown`,
+      // A submission id: with it the server keeps the prompt as the chat's user message.
+      `submit t1 Review the open pull requests. 0 ${JSON.stringify({ model: 'gpt-5.5', effort: 'high' })} fresh-id unknown`,
       'retitle t1 Morning review · Dec 18',
     ])
     expect(scheduledRunOptions(schedule)).not.toHaveProperty('computerUse')
+  })
+
+  it('sends each run’s prompt with an id of its own', async () => {
+    ids.length = 0
+    await startScheduledRun(server().fake, schedule, 'a')
+    await startScheduledRun(server().fake, schedule, 'b')
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).not.toBe(ids[1])
   })
 
   it('starts nothing, and prompts nothing, once the server is closing', async () => {
