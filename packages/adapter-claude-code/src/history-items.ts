@@ -1,7 +1,7 @@
 import type { Item } from '@harness/contracts'
 import { readableApiError } from './api-error.js'
 import { splitAttachedFilePaths } from './attached-files.js'
-import { toolUseItemFields } from './events.js'
+import { toolUseItemFields, writtenOver } from './events.js'
 
 export type SavedRecord = Record<string, unknown>
 
@@ -253,8 +253,10 @@ export function historyItems(
           ...(exitCode !== undefined ? { exitCode } : {}),
           ...(typeof result.durationMs === 'number' ? { durationMs: result.durationMs } : {}),
         }
-        if (call) tools.set(string(block.tool_use_id) ?? '', item)
-        return [item]
+        // A Write over a file that was there reads as a change, as it does live.
+        const shown = edited ? writtenOver(item, text, row.toolUseResult) : item
+        if (call) tools.set(string(block.tool_use_id) ?? '', shown)
+        return [shown]
       }
       const ref = attachment(block)
       return [
