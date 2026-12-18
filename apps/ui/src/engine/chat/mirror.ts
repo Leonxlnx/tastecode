@@ -36,7 +36,7 @@ import type {
   UserInputRequest,
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
-import { filesOf, mergeFiles } from './diff'
+import { dropFiles, filesOf, mergeFiles } from './diff'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
 import { parseToolCall } from '../core/dev'
@@ -345,6 +345,7 @@ export class ChatMirror {
         // A turn that has ended (its changes undone since) isn't under way again.
         if (this.turn?.id === event.turnId || !this.at.has(`turn:${event.turnId}`))
           this.turnFor(event.turnId).diff = event.diff
+        else this.diffAfterEnd(event.turnId, event.diff)
         break
       case 'approval.requested':
         this.asked(event.request)
@@ -649,6 +650,23 @@ export class ChatMirror {
     }
     this.asks.clear()
     this.askRows.clear()
+  }
+
+  /**
+   * A turn's change that came after its end: the server works it out from the turn's
+   * checkpoint then, for an agent that reports none of its own. It knows which files were
+   * there before, which the agent's own items may not (a whole-file Write reads as a new
+   * file), so the turn's card and the chat's count go by it. An empty one (the change was
+   * undone since) leaves the card as it was.
+   */
+  private diffAfterEnd(turnId: string, diff: string): void {
+    const rowId = `turn:${turnId}`
+    const row = this.rowAt(rowId)
+    if (row?.kind !== 'turn' || !diff) return
+    const files = this.shownFiles(filesOf(diff))
+    if (files.length === 0) return
+    this.put({ ...row, files })
+    this.tell({ files: mergeFiles(dropFiles(this.info.files, row.files), files) })
   }
 
   private shownFiles(files: ChatFile[]): ChatFile[] {
