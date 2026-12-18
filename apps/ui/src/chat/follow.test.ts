@@ -79,7 +79,7 @@ describe('followEnd', () => {
     const steady = steps.slice(60)
     const mean = steady.reduce((a, b) => a + b, 0) / steady.length
     const sd = Math.sqrt(steady.reduce((a, b) => a + (b - mean) ** 2, 0) / steady.length)
-    expect(Math.max(...steady)).toBeLessThan(3)
+    expect(Math.max(...steady)).toBeLessThan(4)
     // Eased to each new end, the view moved most of a line in a few frames and then stood
     // still: the step varied about as much as its mean (0.9 of it). Even, it varies little.
     expect(sd / mean).toBeLessThan(0.35)

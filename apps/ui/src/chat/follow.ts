@@ -7,12 +7,12 @@ const FOLLOW_MS = 70
  * shown (smooth.tsx lays it out as it lands and reveals it later). Easing to each new end made
  * the view move most of a line in a few frames and then stand still until the next one: steps
  * of up to a line and a half a frame where the text itself moves evenly. Instead the view moves
- * at a speed that follows how fast the end runs away (about the end's distance over GROW_MS),
+ * at a speed that follows how fast the end runs away (about the end's distance over GROW_MS, so it keeps a few pixels behind it),
  * and that speed changes smoothly (SPEED_MS), so a steady stream scrolls by a pixel or two
  * every frame and a pause eases to a stop.
  */
-const GROW_MS = 220
-const SPEED_MS = 120
+const GROW_MS = 150
+const SPEED_MS = 140
 /** A distance this many views long is not a line arriving: it is caught up as a jump. */
 const FAR_VIEWS = 1.5
 const NEAR = 48
