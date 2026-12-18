@@ -4,9 +4,10 @@ const compact = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, not
 const plain = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
 
 export const number = (n: number, unit = '') => {
-  const shown = Math.abs(n) >= 10_000 ? compact.format(n) : plain.format(n)
+  const big = Math.abs(n) >= 10_000
+  const shown = big ? compact.format(n) : plain.format(n)
   if (!unit) return shown
-  return /^[%a-zµ]/i.test(unit) && unit.length <= 3 ? `${shown}${unit}` : `${shown} ${unit}`
+  return !big && /^[%a-zµ]/i.test(unit) && unit.length <= 3 ? `${shown}${unit}` : `${shown} ${unit}`
 }
 
 export const words = (value: unknown): string => {
