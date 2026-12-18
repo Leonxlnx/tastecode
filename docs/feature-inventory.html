@@ -1368,7 +1368,7 @@
                 bar above the composer; contextual dialogs retain their local feedback
                 <span
                   class="ui ui-part"
-                  title="Errors show as notices in the chat; the error a turn ended on shows once, on the failed turn&#8217;s line with Try again (and Accounts, to Settings › Agents, when the chat&#8217;s account reads signed out; Claude Code&#8217;s &#8220;Please run /login&#8221; reads &#8220;Claude Code is signed out. Sign in again in Settings › Agents.&#8221;, fix4); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
+                  title="Errors show as notices in the chat; the error a turn ended on shows once, on the failed turn&#8217;s line with Try again (and Accounts, to Settings › Agents, when the chat&#8217;s account reads signed out; a run Claude Code refuses as signed out makes the server read that account&#8217;s sign-in again at once, past its held answer, and tell every window; Claude Code&#8217;s &#8220;Please run /login&#8221; reads &#8220;Claude Code is signed out. Sign in again in Settings › Agents.&#8221;, fix4); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
                   >new UI: partial, gap 11</span
                 ></span
               ></label
@@ -1790,7 +1790,7 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title='/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. A $ or @ followed by a digit (a price such as $10) opens no menu, so Enter sends it (verify-a); /model with no model named opens the model picker (verify-a). The designer&#8217;s @ mentions (feat/ui-file-mentions, landed): a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent in the words as @ and its path in the chat&#8217;s folder (@"path" when the path holds a space; the file&#8217;s text is not put in); MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752).'
+                  title='/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. In a chat with no folder $ lists those skills too, asked without a project path (skills.list takes none), and @ lists no servers. A $ or @ followed by a digit (a price such as $10) opens no menu, so Enter sends it (verify-a); /model with no model named opens the model picker (verify-a). The designer&#8217;s @ mentions (feat/ui-file-mentions, landed): a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent in the words as @ and its path in the chat&#8217;s folder (@"path" when the path holds a space; the file&#8217;s text is not put in); MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752).'
                   >new UI: partial, gap 19</span
                 >
                 <span class="d"
@@ -2575,7 +2575,7 @@
                 >Turn-level diff, expandable per file
                 <span
                   class="ui ui-yes"
-                  title="Changed-files card with a diff per file. Once a turn ends, the card and a Write row that is the turn&#8217;s only one for its file show the turn&#8217;s real change (+2 &#8722;2, not the whole file), and so does Copy as Markdown."
+                  title="Changed-files card with a diff per file. Once a turn ends, the card and a Write row that is the turn&#8217;s only one for its file show the turn&#8217;s real change (+2 &#8722;2, not the whole file), and so does Copy as Markdown, also when the chat is opened again after a restart (the opening replay keeps each turn&#8217;s own change)."
                   >new UI</span
                 ></span
               ></label
@@ -2721,11 +2721,12 @@
                   >in every chat with a folder, Local ones included: against the folder's last
                   commit, as Changes shows it, never outside the chat's folder. Undo reverses only
                   that hunk's lines and refuses when the file changed so it no longer applies; Put
-                  back restores the bytes exactly, until the chat's next turn, and only if the files
-                  still stand as the undo left them. Keep writes nothing: the hunk folds to its
-                  header, marked Kept, and counts toward "n of m kept". A rename or a binary file is
-                  one action; a new or deleted file is one hunk. The actions wait while the agent
-                  works. Line endings stay as they were under core.autocrlf</span
+                  back restores the bytes exactly, until the chat's next turn, in any order, and
+                  only if the lines the undo wrote and the three lines around them still stand as it
+                  left them. Keep writes nothing: the hunk folds to its header, marked Kept, and
+                  counts toward "n of m kept". A rename or a binary file is one action; a new or
+                  deleted file is one hunk. The actions wait while the agent works. Line endings
+                  stay as they were under core.autocrlf</span
                 ></span
               ></label
             >
@@ -4540,7 +4541,11 @@
             <label
               ><input type="checkbox" /><span
                 >Search across every category
-                <span class="ui ui-gap">UI removed, gap 74</span>
+                <span
+                  class="ui ui-part"
+                  title="A field in the Settings title row lists, grouped by page, the pages and settings whose name or a related word matches (listed by hand in settings/SettingsSearch.tsx; a test fails when a page has no entry); Enter or a press opens the page and focuses the setting with a ring; Escape clears the field first. Not searched: the text inside a page's rows, such as one shortcut's keys or one account's name."
+                  >new UI: partial, gap 74</span
+                >
                 <span class="d"
                   >The field above the categories finds a category by name and individual controls
                   by label, description or related word, including keyboard shortcuts and provider
@@ -5462,19 +5467,22 @@
                   access level, and a time rule (once at a date and time, every day at a time, or
                   chosen weekdays at a time, in the computer's own time zone; a daily time stays on
                   the wall clock across daylight-saving changes); each run starts a new chat in the
-                  project titled with the schedule's name and the day, sends the prompt, and is from
-                  then on a normal chat; the server keeps schedules (they survive a restart) and
-                  runs them while the app runs, with or without a window; a run missed while the app
-                  was closed runs once at the next start if it is at most 12 hours late, else it is
-                  skipped and the list says so; a run is skipped, never queued, while the previous
-                  run's chat still works, when its account is at a plan limit, or when the project's
-                  folder is gone or the project was removed; nothing starts, and no run's agent is
-                  prompted, while the app quits; Full access needs a confirmation on every save,
-                  edits included; only the app's own window may make, change, pause, run or remove a
-                  schedule (not a phone, a page or a local process); a run never carries computer
-                  use; Settings › Schedules lists them with the next run, the last run's time and
-                  result, Run now, Pause or Resume, Edit and Remove; a project's menu has
-                  Schedules…, which opens that list with the project's schedules alone</span
+                  project titled with the schedule's name and the day, sends the prompt (kept as the
+                  chat's first message, shown and copied as a typed one), and is from then on a
+                  normal chat (its sidebar row stops showing Running when its turn ends, although
+                  the list naming it was announced while that turn ran); the server keeps schedules
+                  (they survive a restart) and runs them while the app runs, with or without a
+                  window; a run missed while the app was closed runs once at the next start if it is
+                  at most 12 hours late, else it is skipped and the list says so; a run is skipped,
+                  never queued, while the previous run's chat still works, when its account is at a
+                  plan limit, or when the project's folder is gone or the project was removed;
+                  nothing starts, and no run's agent is prompted, while the app quits; Full access
+                  needs a confirmation on every save, edits included; only the app's own window may
+                  make, change, pause, run or remove a schedule (not a phone, a page or a local
+                  process); a run never carries computer use; Settings › Schedules lists them with
+                  the next run, the last run's time and result, Run now, Pause or Resume, Edit and
+                  Remove; a project's menu has Schedules…, which opens that list with the project's
+                  schedules alone</span
                 ></span
               ></label
             >

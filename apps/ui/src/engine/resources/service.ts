@@ -137,26 +137,27 @@ export function createResourcesService(deps: {
   }
 
   async function read(entry: Asked) {
-    if (!entry.cwd || !entry.provider) {
+    // A chat with no folder still has the skills that come with the app; a server list
+    // belongs to a project.
+    if (!entry.provider || (!entry.cwd && entry.kind !== 'skills')) {
       entry.items = []
       return tell(entry)
     }
     const at = ++entry.read
-    const params = {
-      provider: entry.provider,
-      projectPath: entry.cwd,
-      ...accountField(entry.account),
-    }
+    const base = { provider: entry.provider, ...accountField(entry.account) }
     try {
       if (entry.kind === 'skills') {
-        const answer = await connection.request('skills.list', params)
+        const answer = await connection.request('skills.list', {
+          ...base,
+          ...(entry.cwd ? { projectPath: entry.cwd } : {}),
+        })
         if (at !== entry.read) return
         entry.items = (entry.included ? answer.skills.filter(isIncluded) : answer.skills).map(
           skillItem,
         )
         tell(entry)
       } else {
-        const answer = await connection.request('mcp.list', params)
+        const answer = await connection.request('mcp.list', { ...base, projectPath: entry.cwd })
         if (at !== entry.read) return
         entry.items = answer.servers.map(serverItem)
         // Still collecting: an `mcp.changed` follows when it settles.
@@ -176,7 +177,13 @@ export function createResourcesService(deps: {
     let entry = asked.get(key)
     // The provider the lists come from: a provider's own; for one of its agents only the
     // skills that come with the app (read from the provider it runs on); none for a connection.
-    const source = cwd ? (agent ? agent : sourceFor(cwd)) : undefined
+    const source = cwd
+      ? agent
+        ? agent
+        : sourceFor(cwd)
+      : kind === 'skills'
+        ? agent || roster.defaults()?.source
+        : undefined
     const ref = source ? parseSourceId(source) : undefined
     const included = ref?.agent !== undefined && !ref.connectionId
     const provider =

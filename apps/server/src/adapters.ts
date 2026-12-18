@@ -172,6 +172,11 @@ export interface AgentSession {
   onDisconnected?(listener: () => void): () => void
   /** Provider reported or rotated the opaque identity needed after a restart. */
   onProviderSessionId?(listener: (providerSessionId: string) => void): void
+  /**
+   * The agent refused a run because the account it runs as is signed out (the adapter's own
+   * reading of its error): the server reads that account's sign-in again, once.
+   */
+  onSignedOut?(listener: () => void): void
   respondToApproval(approvalId: string, decision: ApprovalDecision): void
   respondToUserInput?(requestId: string, answers: Record<string, string[]>): void
   /**
@@ -1113,6 +1118,7 @@ function claudeRuntime(
       return () => adapter.off('backgroundWorkChanged', listener)
     },
     onDisconnected: (listener) => adapter.onDisconnected(listener),
+    onSignedOut: (listener) => adapter.on('signedOut', listener),
     dispose: () => adapter.dispose(),
     on: (event: 'event' | 'log', listener: never) => adapter.on(event, listener),
   })

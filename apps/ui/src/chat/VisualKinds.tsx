@@ -21,6 +21,7 @@ import {
   VisualAnswer,
   words,
 } from './visualKit'
+import { copyText } from '../clipboard'
 
 const GLIDE = 'cubic-bezier(0.25, 1, 0.5, 1)'
 
@@ -43,7 +44,7 @@ function Copy({ text }: { text: string }) {
       aria-label={done ? 'Copied' : `Copy ${text}`}
       onClick={() => {
         // Its tick only once the clipboard has it (a write can be refused).
-        void navigator.clipboard?.writeText(text).then(
+        void copyText(text).then(
           () => {
             setDone(true)
             window.setTimeout(() => setDone(false), 1400)

@@ -260,7 +260,9 @@ export interface ScheduledRunServer {
       effort?: string | undefined
       serviceTier?: string | undefined
     },
-    clientSubmissionId: undefined,
+    /** A fresh id, as a window sends one: with it the server keeps the prompt as the chat's
+        user message, shown and copied as a typed one is. */
+    clientSubmissionId: string,
     origin: 'unknown',
   ): Promise<unknown>
   /** The first prompt may have titled the chat: the schedule's title goes back on. */
@@ -290,7 +292,7 @@ export async function startScheduledRun(
       schedule.prompt,
       [],
       { model: schedule.model, effort: schedule.effort, serviceTier: schedule.serviceTier },
-      undefined,
+      crypto.randomUUID(),
       'unknown',
     )
   })

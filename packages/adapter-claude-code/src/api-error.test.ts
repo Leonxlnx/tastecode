@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { readableApiError } from './api-error.js'
+import { readableApiError, signedOutError } from './api-error.js'
+
+describe('signedOutError', () => {
+  it('tells a sign-in error from any other', () => {
+    expect(signedOutError('Invalid API key · Please run /login')).toBe(true)
+    expect(signedOutError('API Error: 401 {"type":"error"}')).toBe(true)
+    expect(
+      signedOutError('API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'),
+    ).toBe(false)
+    expect(signedOutError('Claude Code ended the turn without an answer.')).toBe(false)
+  })
+})
 
 describe('readableApiError', () => {
   it.each([

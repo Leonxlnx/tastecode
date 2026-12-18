@@ -1160,6 +1160,16 @@ place is ours (`settings/place.ts`).
 - `workspace.ts`: New chat and Ctrl+T move off a project whose folder is gone, as off a removed
   one.
 
+### `apps/ui/src`: search across Settings (2026-12-18, search)
+
+- `Settings.tsx` (`Settings`): `SettingsSearch` (`settings/SettingsSearch.tsx`, ours) sits in the
+  title row between the title and Done; the list of section ids is now `SETTINGS_SECTION_IDS`
+  (the type is derived from it, so a test can see every page). Why: search across every
+  section (gap 74).
+- `styles/desktop.css`: `.yl-set__find`, `.yl-set__search`, `.yl-set__found`, `.yl-set__group`
+  and `[data-found]`, built from the existing tokens (`--yl-card-line`, `--yl-menu-tray`,
+  `--yl-menu-hover`, the nav row's focus ring).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
