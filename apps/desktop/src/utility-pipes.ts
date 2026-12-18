@@ -42,17 +42,19 @@ export class UtilityPipes {
   }
 
   /**
-   * Closes every pipe still open and settles once all have closed. Output a process wrote
-   * after it was told to stop may be dropped; the quit must not wait on a pipe that a
-   * process the server or host started keeps open.
+   * Closes every pipe still open and settles once all have closed, or after `limitMs`
+   * when one never says so (a handle a process the server or host started keeps, a
+   * destroy that fails later): a quit that never ends is worse than the abort this
+   * avoids. Never rejects. Output a process wrote after it was told to stop may be dropped.
    */
-  closeAll(): Promise<void> {
+  closeAll(limitMs: number): Promise<void> {
     const open = [...this.#open]
     this.#open.clear()
-    return Promise.all(
+    if (open.length === 0) return Promise.resolve()
+    const closed = Promise.all(
       open.map(
         (pipe) =>
-          // Only pipes that have not emitted 'close' are still here, so 'close' will come.
+          // Only pipes that have not emitted 'close' are still here, so 'close' should come.
           new Promise<void>((resolve) => {
             pipe.once('close', resolve)
             if (pipe.destroyed) return
@@ -63,6 +65,14 @@ export class UtilityPipes {
             }
           }),
       ),
-    ).then(() => undefined)
+    )
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, limitMs)
+    })
+    return Promise.race([closed, limit]).then(
+      () => clearTimeout(timer),
+      () => clearTimeout(timer),
+    )
   }
 }

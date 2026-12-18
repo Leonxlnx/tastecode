@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UtilityPipes } from './utility-pipes.js'
+
+const LIMIT = 1_500
 
 class FakePipe extends EventEmitter {
   destroyed = false
@@ -28,7 +30,7 @@ describe('UtilityPipes', () => {
     expect(pipes.size).toBe(2)
 
     let closed = false
-    const done = pipes.closeAll().then(() => (closed = true))
+    const done = pipes.closeAll(LIMIT).then(() => (closed = true))
     expect(a.destroyCalls).toBe(1)
     expect(b.destroyCalls).toBe(1)
     // Not settled before the sockets said they are closed.
@@ -46,7 +48,7 @@ describe('UtilityPipes', () => {
     stdout.emit('pipe', a)
     a.emit('close')
     expect(pipes.size).toBe(0)
-    await pipes.closeAll()
+    await pipes.closeAll(LIMIT)
     expect(a.destroyCalls).toBe(0)
   })
 
@@ -57,7 +59,7 @@ describe('UtilityPipes', () => {
     const a = new FakePipe()
     stdout.emit('pipe', a)
     a.destroyed = true
-    const done = pipes.closeAll()
+    const done = pipes.closeAll(LIMIT)
     expect(a.destroyCalls).toBe(0)
     a.emit('close')
     await done
@@ -70,8 +72,69 @@ describe('UtilityPipes', () => {
     const source = new PassThrough()
     source.pipe(target)
     expect(pipes.size).toBe(1)
-    await pipes.closeAll()
+    await pipes.closeAll(LIMIT)
     expect(source.destroyed).toBe(true)
+  })
+
+  describe('the limit', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('settles after the limit when a pipe never says it closed', async () => {
+      vi.useFakeTimers()
+      const pipes = new UtilityPipes()
+      const stdout = new PassThrough()
+      pipes.track(stdout)
+      const stuck = new FakePipe()
+      stuck.destroy = () => {
+        stuck.destroyCalls++
+        stuck.destroyed = true
+        // no 'close', ever
+      }
+      stdout.emit('pipe', stuck)
+      let settled = false
+      const done = pipes.closeAll(LIMIT).then(() => (settled = true))
+      await vi.advanceTimersByTimeAsync(LIMIT - 1)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await done
+      expect(settled).toBe(true)
+      expect(stuck.destroyCalls).toBe(1)
+    })
+
+    it('does not wait for the limit when every pipe closes', async () => {
+      vi.useFakeTimers()
+      const pipes = new UtilityPipes()
+      const stdout = new PassThrough()
+      pipes.track(stdout)
+      const a = new FakePipe()
+      a.destroy = () => {
+        a.destroyCalls++
+        a.destroyed = true
+        queueMicrotask(() => a.emit('close'))
+      }
+      stdout.emit('pipe', a)
+      let settled = false
+      const done = pipes.closeAll(LIMIT).then(() => (settled = true))
+      await vi.advanceTimersByTimeAsync(0)
+      await done
+      expect(settled).toBe(true)
+      // The limit's timer was cleared, not left to run.
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('settles when a destroy throws', async () => {
+      const pipes = new UtilityPipes()
+      const stdout = new PassThrough()
+      pipes.track(stdout)
+      const a = new FakePipe()
+      a.destroy = () => {
+        throw new Error('gone')
+      }
+      stdout.emit('pipe', a)
+      await pipes.closeAll(LIMIT)
+    })
   })
 
   it('ignores a missing stream', () => {

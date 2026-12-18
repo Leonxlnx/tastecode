@@ -45,7 +45,8 @@ function fixture(
     browserPopups: { closeAll: vi.fn() },
     mainWindowStatePersistence: { saveAndStop: vi.fn() },
     mainWindow,
-    utilityPipes: { closeAll: vi.fn(closePipes) },
+    utilityPipes: { closeAll: vi.fn((_limitMs: number) => closePipes()) },
+    UTILITY_PIPES_CLOSE_LIMIT_MS: 1_500,
     console: { warn: vi.fn() },
     process: { platform },
     Promise,
@@ -421,6 +422,34 @@ describe("the utility processes' output pipes", () => {
     expect(app.quit).toHaveBeenCalledTimes(1)
     closed()
     await flush()
+    expect(app.quit).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['the owned server', true],
+    ['only the host', false],
+  ])('passes the limit and still quits after %s when closing them fails', async (_, owned) => {
+    const host = {
+      running: true,
+      stop: vi.fn(async () => {
+        host.running = false
+      }),
+    }
+    const server = owned ? { stop: vi.fn(async () => {}) } : undefined
+    const { app, utilityPipes } = fixture(
+      () => {},
+      'idle',
+      server,
+      0,
+      undefined,
+      'win32',
+      host,
+      () => Promise.reject(new Error('pipes failed')),
+    )
+    app.quit()
+    await flush()
+    await flush()
+    expect(utilityPipes.closeAll).toHaveBeenCalledWith(1_500)
     expect(app.quit).toHaveBeenCalledTimes(2)
   })
 })
