@@ -1,0 +1,217 @@
+import type { HostMessage } from '@yolren/contracts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TestTransport, type TestRequestResolver } from '../lib/test-transport.js'
+import { createConnection } from '../core/connection'
+import type { DomainEvent, MethodName, ResultOf } from '../core/dev'
+import { createProjectsStore } from '../core/projects'
+import type { Kept, RosterStore } from '../core/types'
+import { createChatService } from './service'
+
+type Projects = ResultOf<'projects.list'>['projects']
+
+const session = (over: Partial<Projects[number]['sessions'][number]> & { id: string }) => ({
+  title: 'A chat',
+  provider: 'codex' as const,
+  createdAt: 100,
+  running: false,
+  ...over,
+})
+
+const roster: RosterStore = {
+  known: true,
+  sources: () => [],
+  source: () => undefined,
+  defaults: () => ({ source: 'codex', model: '' }),
+  activeAccount: () => undefined,
+  subscribe: () => () => {},
+}
+
+function memory(): Kept {
+  const all = new Map<string, string>()
+  return {
+    getItem: (key) => all.get(key) ?? null,
+    setItem: (key, value) => void all.set(key, value),
+  }
+}
+
+const ask = (id: string): DomainEvent => ({
+  type: 'approval.requested',
+  request: { id, kind: 'command', command: 'npm test', createdAt: 10 },
+})
+
+type Answers = Partial<{ [M in MethodName]: (params: never) => unknown }>
+
+function engine(projects: Projects, answers: Answers = {}) {
+  let listed = projects
+  const all: Answers = {
+    'projects.list': () => ({ projects: listed }),
+    'thread.history': () => ({
+      events: [],
+      running: false,
+      page: { olderCursor: null, snapshotSeq: 0 },
+    }),
+    ...answers,
+  }
+  const resolver: TestRequestResolver = (method, params) => {
+    const answer = all[method]
+    if (!answer) throw new Error(`Unhandled test request: ${method}`)
+    return answer(params as never)
+  }
+  const transport = new TestTransport(resolver)
+  const connection = createConnection(transport)
+  const store = createProjectsStore(connection)
+  const out: HostMessage[] = []
+  const service = createChatService({
+    connection,
+    projects: store,
+    roster,
+    emit: (m) => out.push(m),
+    kept: memory(),
+  })
+  const lists = () =>
+    out.filter((m): m is Extract<HostMessage, { type: 'chat.list' }> => m.type === 'chat.list')
+  const waitingOf = (id: string) =>
+    lists()
+      .at(-1)
+      ?.chats.find((chat) => chat.id === id)?.waiting
+  const asked = (method: MethodName) =>
+    transport.requests.filter((one) => one.method === method).map((one) => one.params)
+  return {
+    transport,
+    service,
+    lists,
+    waitingOf,
+    asked,
+    relist: (next: Projects) => {
+      listed = next
+      return store.refresh()
+    },
+  }
+}
+
+const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+const PROJECT = (sessions: Projects[number]['sessions']): Projects => [
+  { path: 'E:/work/app', name: 'app', pinned: false, createdAt: 1, sessions },
+]
+
+describe('what waits for you, in the chat list', () => {
+  it('reads, without marking it read, the ask a chat waited on before the window started', async () => {
+    const { service, waitingOf, asked } = engine(
+      PROJECT([
+        session({ id: 'th-1', status: 'approval' }),
+        session({ id: 'th-2', status: 'idle' }),
+      ]),
+      {
+        'thread.history': () => ({
+          events: [
+            {
+              seq: 1,
+              event: {
+                type: 'turn.started',
+                turn: { id: 't1', threadId: 'th-1', status: 'running', createdAt: 5 },
+              },
+            },
+            { seq: 2, event: ask('a1') },
+          ],
+          running: true,
+          page: { olderCursor: null, snapshotSeq: 2 },
+        }),
+      },
+    )
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    // Only the chat the server lists as waiting is read, and only its newest turn, as a peek.
+    expect(asked('thread.history')).toEqual([
+      { threadId: 'th-1', peek: true, page: { turnLimit: 1 } },
+    ])
+    expect(waitingOf('th-1')).toEqual([{ id: 'a1', kind: 'approval', text: 'npm test', since: 10 }])
+    expect(waitingOf('th-2')).toBeUndefined()
+  })
+
+  it('takes an ask answered in another window off at once, and lists it only once', async () => {
+    const { service, transport, waitingOf, lists } = engine(
+      PROJECT([session({ id: 'th-1', status: 'idle' })]),
+    )
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: ask('a1'), seq: 1 })
+    transport.emit('thread.event', { threadId: 'th-1', event: ask('a1'), seq: 2 })
+    await wait()
+    expect(waitingOf('th-1')).toHaveLength(1)
+    const before = lists().length
+    // Answered elsewhere: the server says it is resolved.
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'approval.resolved', id: 'a1' },
+      seq: 3,
+    })
+    await wait()
+    expect(lists().length).toBe(before + 1)
+    expect(waitingOf('th-1')).toBeUndefined()
+  })
+
+  it('a chat that is stopped takes its asks with it', async () => {
+    const { service, transport, waitingOf } = engine(
+      PROJECT([session({ id: 'th-1', status: 'idle' })]),
+    )
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: {
+        type: 'turn.started',
+        turn: { id: 't1', threadId: 'th-1', status: 'running', createdAt: 5 },
+      },
+      seq: 1,
+    })
+    transport.emit('thread.event', { threadId: 'th-1', event: ask('a1'), seq: 2 })
+    await wait()
+    expect(waitingOf('th-1')).toHaveLength(1)
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'interrupted' },
+      seq: 3,
+    })
+    await wait()
+    expect(waitingOf('th-1')).toBeUndefined()
+  })
+
+  it('a chat that is deleted takes its items with it', async () => {
+    const { service, transport, waitingOf, relist } = engine(
+      PROJECT([session({ id: 'th-1', status: 'idle' }), session({ id: 'th-2', status: 'idle' })]),
+    )
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: ask('a1'), seq: 1 })
+    await wait()
+    expect(waitingOf('th-1')).toHaveLength(1)
+    await relist(PROJECT([session({ id: 'th-2', status: 'idle' })]))
+    await wait()
+    expect(waitingOf('th-1')).toBeUndefined()
+  })
+
+  it('sends no new list for streamed text', async () => {
+    const { service, transport, lists } = engine(PROJECT([session({ id: 'th-1', status: 'idle' })]))
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: ask('a1'), seq: 1 })
+    await wait()
+    const before = lists().length
+    for (let n = 0; n < 50; n += 1)
+      transport.emit('thread.event', {
+        threadId: 'th-1',
+        event: { type: 'item.delta', turnId: 't1', itemId: 'm1', textDelta: 'word ' },
+        seq: 2 + n,
+      })
+    await wait()
+    expect(lists().length).toBe(before)
+  })
+})

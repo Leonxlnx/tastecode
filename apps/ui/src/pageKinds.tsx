@@ -18,8 +18,10 @@ import {
   TerminalIcon,
   WaitingIcon,
 } from './icons'
+import { faceOf, useMe } from './me'
 import { PullRequestIcon } from './pages/NavIcons'
 import { NewChatIcon } from './pages/NewChatIcon'
+import { WAITING_WORDS } from './features/waiting/items'
 
 /** A kind's own state on a tab: plain data, saved with the tab as it is. */
 export type TabState = Readonly<Record<string, unknown>>
@@ -102,17 +104,46 @@ const PULL_REQUESTS: PageKind = {
   dataPage: 'pull-requests',
 }
 
+/** Everything that waits for you across the chats (features/waiting). */
+const WAITING: PageKind = {
+  id: 'waiting',
+  owns: (page) => page === 'waiting',
+  shown: () => ({ label: WAITING_WORDS.title, look: 'waiting', icon: <WaitingIcon /> }),
+  stays: true,
+  // A chat opened from it opens beside it: the list stays up for the next one.
+  keeps: true,
+  dataPage: 'waiting',
+}
+
+/** The profile's tab shows the user's picture (the designer's 551b32f). */
+function ProfileFace() {
+  const face = faceOf(useMe())
+  return <span className="yl-ptab__face" style={{ backgroundImage: `url(${face})` }} />
+}
+
+const PROFILE: PageKind = {
+  id: 'profile',
+  owns: (page) => page === 'profile',
+  shown: () => ({ label: 'Profile', look: 'profile', icon: <ProfileFace /> }),
+  // Like Settings, drawn afresh each time it comes up.
+  stays: false,
+  dataPage: 'profile',
+}
+
 /**
  * A Browser tab's state: the page it shows (none: its start page), the session that page runs
  * in (the user's, or an agent's page that was moved here and stays the agent's), and the
  * page's title and icon for the tab. Its address and session come back after a restart; what
- * was typed into the page does not.
+ * was typed into the page does not. `flooded`: the page at that address flooded its console
+ * (the shell slowed it down or ended it), so after a restart it waits for the user instead of
+ * loading by itself (panel/Browser.tsx); kept only while it is the tab's address.
  */
 export type BrowserTabState = {
   url?: string
   session?: 'user' | 'agent'
   title?: string
   icon?: string
+  flooded?: string
 }
 
 const MOST_URL = 4096
@@ -132,11 +163,13 @@ export function browserStateOf(state: TabState | undefined): BrowserTabState {
       ? raw['title'].slice(0, MOST_TITLE)
       : undefined
   const icon = typeof raw['icon'] === 'string' ? raw['icon'] : undefined
+  const flooded = raw['flooded'] === url
   return {
     url,
     session: raw['session'] === 'agent' ? 'agent' : 'user',
     ...(title ? { title } : {}),
     ...(icon ? { icon } : {}),
+    ...(flooded ? { flooded: url } : {}),
   }
 }
 
@@ -183,8 +216,10 @@ const BROWSER: PageKind = {
   keeps: true,
   dataPage: 'browser',
   restore: (raw) => {
-    const { url, session, title } = browserStateOf(raw as TabState | undefined)
-    return url ? { url, session, ...(title ? { title } : {}) } : undefined
+    const { url, session, title, flooded } = browserStateOf(raw as TabState | undefined)
+    return url
+      ? { url, session, ...(title ? { title } : {}), ...(flooded ? { flooded } : {}) }
+      : undefined
   },
 }
 
@@ -207,6 +242,8 @@ export const PAGE_KINDS: readonly PageKind[] = [
   CHAT,
   SETTINGS,
   PULL_REQUESTS,
+  WAITING,
+  PROFILE,
   BROWSER,
   TERMINAL,
 ]

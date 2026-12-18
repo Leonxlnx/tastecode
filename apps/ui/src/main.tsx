@@ -8,6 +8,7 @@ import './styles/desktop.css'
 import { StrictMode, useLayoutEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import { startResumes } from './chat/resumeWatch'
 import { Recover } from './Recover'
 import { startTheme } from './theme'
 import { warmShaders } from './warm'
@@ -16,6 +17,8 @@ import { startZoom } from './zoom'
 document.documentElement.dataset['platform'] = window.yolren?.platform ?? 'web'
 document.documentElement.dataset['material'] = window.yolren?.material ?? 'none'
 startTheme()
+// Chats armed to carry on at their reset go out from the main window only (chat/resume.ts).
+if (!location.hash.startsWith('#side-chat')) startResumes()
 window.yolren?.onFullScreen?.((full) => {
   if (full) document.documentElement.dataset['fullscreen'] = ''
   else delete document.documentElement.dataset['fullscreen']
