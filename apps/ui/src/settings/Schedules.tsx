@@ -14,8 +14,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChatMode, ScheduledChat, SchedulesState, ScheduleWhen } from '@yolren/contracts'
-import { useNow } from '../agents'
-import { newSetup } from '../chat/outgoing'
+import { agentsNow, useNow } from '../agents'
+import { newSetup, runs } from '../chat/outgoing'
 import {
   DATE_PATTERN,
   dayName,
@@ -38,6 +38,7 @@ import { ChevronIcon } from '../pages/NavIcons'
 import { PERMISSIONS } from '../places'
 import { Field, Heading, Segments } from '../Settings'
 import { allProjects, useWorkspace } from '../workspace'
+import '../styles/features/schedules.css'
 
 const KINDS: { id: ScheduleWhen['kind']; label: string }[] = [
   { id: 'once', label: 'Once' },
@@ -48,11 +49,16 @@ const KINDS: { id: ScheduleWhen['kind']; label: string }[] = [
 const ACCESS = PERMISSIONS.map((one) => ({ id: one.id as ChatMode, label: one.label }))
 const accessName = (mode: ChatMode) => ACCESS.find((one) => one.id === mode)?.label ?? mode
 
-function modelName(agent: string, model: string): string {
-  const entry = modelById(modelKey(agent, model))
-  return entry.name
-    ? `${entry.name}${entry.provider.name ? ` · ${entry.provider.name}` : ''}`
-    : agent
+/** The model and agent a schedule runs on. `modelById` answers a key the picker doesn't list
+    (an agent that's signed out, not installed or hidden) with the default model: that would
+    name a model the runs don't use, so such a key is named by its own words. */
+export function modelName(agent: string, model: string): string {
+  const key = modelKey(agent, model)
+  const entry = modelById(key)
+  if (entry.id === key && entry.name)
+    return `${entry.name}${entry.provider.name ? ` · ${entry.provider.name}` : ''}`
+  const source = agentsNow().agents.find((one) => one.id === agent)?.name ?? agent
+  return model ? `${model} · ${source}` : source
 }
 
 export function Schedules() {
@@ -241,7 +247,7 @@ function ScheduleRow({
                 </button>
               </div>
             ) : (
-              <div className="yl-set__ask">
+              <div className="yl-set__ask f-sched-wrap">
                 <button
                   className="yl-set__btn"
                   disabled={busy !== undefined}
@@ -338,7 +344,13 @@ function ScheduleForm({
   const entry = modelById(model)
 
   const submit = () => {
-    const setup = { ...newSetup(model), mode }
+    // newSetup puts the default agent in place of one that can't run now; a schedule must
+    // never be moved to another agent behind the person's back, so such a model is sent as
+    // it is and the save says that no agent is set up to run it.
+    const setup =
+      picked && !runs(model)
+        ? { agent: picked.agent, model: picked.model, effort: '', mode }
+        : { ...newSetup(model), mode }
     saveSchedule({
       ...(editing ? { id: editing.id } : {}),
       name: name.trim(),
@@ -387,7 +399,7 @@ function ScheduleForm({
         <Segments value={kind} options={KINDS} onChange={setKind} label="When" />
       </div>
       {kind === 'weekdays' && (
-        <div className="yl-set__form-row" role="group" aria-label="Days">
+        <div className="yl-set__form-row f-sched-wrap" role="group" aria-label="Days">
           {WEEK.map((day) => {
             const on = days.includes(day)
             return (
@@ -413,7 +425,7 @@ function ScheduleForm({
         )}
         <Field label="Time" value={time} placeholder="09:00" mono onChange={setTime} />
       </div>
-      <div className="yl-set__form-row">
+      <div className="yl-set__form-row f-sched-wrap">
         <button
           ref={modelButton}
           type="button"
@@ -425,7 +437,16 @@ function ScheduleForm({
           {picked ? modelName(picked.agent, picked.model) : (entry.name ?? 'Choose a model')}
           <ChevronIcon className="yl-dd__chevron" />
         </button>
-        <Segments value={mode} options={ACCESS} onChange={setMode} label="Access" />
+        <Segments
+          value={mode}
+          options={ACCESS}
+          onChange={(next) => {
+            // Full access is confirmed each time it's chosen, never carried over.
+            if (next !== mode) setConfirmFull(false)
+            setMode(next)
+          }}
+          label="Access"
+        />
       </div>
       <ModelPicker
         open={picking}
