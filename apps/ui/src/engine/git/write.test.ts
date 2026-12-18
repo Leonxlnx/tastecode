@@ -28,6 +28,7 @@ const PROJECTS: Projects = [
         createdAt: 2,
         running: false,
         worktreeBranch: 'tastecode/th-own',
+        worktreePath: 'E:/checkouts/th-own/app',
       },
     ],
   },
@@ -219,6 +220,32 @@ describe('the repo.* messages against the server', () => {
     await ask({ type: 'repo.push', id: 'p1', path: 'E:/work/app', inChat: 'th-own' })
     expect(calls('workspace.commit')[0]).toMatchObject({ threadId: 'th-1' })
     expect(calls('workspace.push')).toEqual([{ projectPath: 'E:/work/app' }])
+  })
+
+  it('commits, branches and pushes a chat with its own checkout there, never in the project folder', async () => {
+    const { ask, calls } = engine({
+      'workspace.commit': () => ({ commit: HASH }),
+      'workspace.createBranch': () => ({ branch: 'next' }),
+      'workspace.push': () => ({ branch: 'tastecode/th-own', remote: 'origin' }),
+      'backgroundModel.generateCommitMessage': () => ({ message: 'Drafted' }),
+      'pullRequests.forCheckout': () => checkout(),
+    })
+    const own = 'E:\\checkouts\\th-own\\app'
+    await ask({ type: 'repo.read', id: 'r1', path: own, inChat: 'th-own' })
+    await ask({ type: 'repo.draft', id: 'd1', path: own, inChat: 'th-own' })
+    await ask({ type: 'repo.commit', id: 'c1', path: own, inChat: 'th-own', message: 'A' })
+    await ask({ type: 'repo.branch', id: 'b1', path: own, inChat: 'th-own', branch: 'next' })
+    await ask({ type: 'repo.push', id: 'p1', path: own, inChat: 'th-own' })
+    // Named without its chat, the checkout is still its chat's.
+    await ask({ type: 'repo.push', id: 'p2', path: own })
+    const place = { projectPath: 'E:/work/app', threadId: 'th-own' }
+    expect(calls('pullRequests.forCheckout')).toEqual([place])
+    expect(calls('backgroundModel.generateCommitMessage')).toEqual([place])
+    expect(calls('workspace.commit')).toEqual([{ ...place, message: 'A', includeUntracked: true }])
+    expect(calls('workspace.createBranch')).toEqual([{ ...place, branch: 'next' }])
+    expect(calls('workspace.push')).toEqual([place, place])
+    // The checkout never becomes a project of its own.
+    expect(calls('projects.add')).toEqual([])
   })
 
   it('finds the server’s id for a chat the window named itself', async () => {

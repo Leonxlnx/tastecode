@@ -8,6 +8,7 @@ const project = {
   name: 'Project',
   pinned: false,
   createdAt: 1,
+  missing: true,
   sessions: [
     {
       id: 'thread',
@@ -24,6 +25,7 @@ const project = {
       stopped: true,
       closedAt: 5,
       worktreeBranch: 'work',
+      worktreePath: '/checkouts/thread/project',
       lifecycle: { state: 'active', keepActive: true, wokeAt: 3 },
     },
   ],

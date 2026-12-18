@@ -16,10 +16,16 @@ const STARTED: Changes = {
 /** What the host answers: the folder's changes, and how starting a repository goes. */
 const answers = { changes: NO_REPO as Changes, start: { ok: true } as Done }
 const started: string[] = []
+/** The folders Changes read, and the chat's own checkout when it has one. */
+const read: string[] = []
+const chat: { checkout?: string } = {}
 
 vi.mock('../host', () => ({
   host: { engine: false, available: true },
-  readChanges: async () => answers.changes,
+  readChanges: async (path: string) => {
+    read.push(path)
+    return answers.changes
+  },
   readPatch: async () => ({ patch: '' }),
   request: async () => ({}),
   startRepository: async (path: string) => {
@@ -31,7 +37,7 @@ vi.mock('../host', () => ({
 vi.mock('../chat/store', () => ({
   useCurrentChat: () => 'c1',
   useSummary: (id: string | null) =>
-    id ? { id, cwd: FOLDER, title: 'A chat', state: 'idle' } : null,
+    id ? { id, cwd: FOLDER, title: 'A chat', state: 'idle', ...chat } : null,
   useChat: () => ({ info: null }),
   sendMessage: () => 'c1',
 }))
@@ -62,6 +68,8 @@ beforeEach(() => {
   answers.changes = NO_REPO
   answers.start = { ok: true }
   started.length = 0
+  read.length = 0
+  delete chat.checkout
   place = document.createElement('div')
   document.body.append(place)
   root = createRoot(place)
@@ -103,5 +111,19 @@ describe('Changes in a folder git cannot read', () => {
     expect(started).toEqual([FOLDER])
     expect(text()).toContain('Not a git repository')
     expect(text()).toContain('Permission denied')
+  })
+})
+
+describe('Changes of a chat with its own checkout', () => {
+  it('lists the checkout, never the project folder', async () => {
+    chat.checkout = 'E:/checkouts/c1/notes'
+    await draw()
+    expect(read.length).toBeGreaterThan(0)
+    expect(new Set(read)).toEqual(new Set(['E:/checkouts/c1/notes']))
+  })
+
+  it('lists the project folder for a chat that works there', async () => {
+    await draw()
+    expect(new Set(read)).toEqual(new Set([FOLDER]))
   })
 })

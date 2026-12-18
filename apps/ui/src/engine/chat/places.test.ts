@@ -157,6 +157,13 @@ describe('placesOf', () => {
       { path: 'E:/work/empty', name: 'empty', pinned: false, created: 2 },
     ])
   })
+
+  it('says which project folder is gone', () => {
+    const [first, ...rest] = projectsList()
+    const places = placesOf([{ ...first!, missing: true }, ...rest])
+    expect(places.find((one) => one.path === first!.path)?.gone).toBe(true)
+    expect(places.filter((one) => one.gone)).toHaveLength(1)
+  })
 })
 
 describe('isArchived', () => {

@@ -81,7 +81,8 @@ import {
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
-import { askLost, composerNote } from './chat/composerNote'
+import { askLost, composerNote, goneFolderNote } from './chat/composerNote'
+import { usePlaces } from './features/sidebar/store'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { useKeptDraft } from './features/drafts/kept'
@@ -331,6 +332,10 @@ export function Composer({
   // The model's agent isn't offered by this build (a chat from an older profile): its name.
   const withheld = roster.complete ? notInBuild(inUse.provider.id, roster.offered) : undefined
   // Why this can't be sent as it is, or git's reason a branch pick failed (chat/composerNote).
+  // The project's folder is gone as the server last looked: said now, not after a send.
+  const places = usePlaces()
+  const goneFolder = chat ? chat.cwd : here.opened ? here.id : ''
+  const gone = goneFolder !== '' && !!places?.some((one) => one.gone && one.path === goneFolder)
   const note = composerNote({
     agent: !!agent,
     runner: !!runner,
@@ -342,10 +347,12 @@ export function Composer({
     // Enter doing nothing.
     noAgent: roster.known && roster.complete && usable(agents, true).length === 0,
     notInBuild: !runner && !!withheld,
+    gone,
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
-  const cwd = chat ? chat.cwd : folder
+  // A chat in its own checkout reads its files, commands and skills there.
+  const cwd = chat ? chat.checkout || chat.cwd : folder
   const listed = useCommands(cwd)
   const [slash, setSlash] = useState<{ typed: string; active: number; mid?: boolean } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
@@ -847,6 +854,10 @@ export function Composer({
         <p className="yl-chat__note" role="alert">
           This message wasn’t sent: {PRODUCT_NAME}’s server isn’t running.
         </p>
+      ) : note === 'folder-gone' ? (
+        <p className="yl-chat__note" role="alert">
+          {goneFolderNote(goneFolder)}
+        </p>
       ) : note === 'cant-run' && runner ? (
         <p className="yl-chat__note">
           {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner)}
@@ -1137,7 +1148,7 @@ export function Composer({
             aria-haspopup="dialog"
             aria-expanded={tray?.which === 'project' || undefined}
             disabled={!!chat}
-            title={chat?.cwd || place}
+            title={chat?.checkout || chat?.cwd || place}
             onClick={openTray('project')}
           >
             <span

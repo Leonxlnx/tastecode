@@ -1310,7 +1310,16 @@ export function ChatList({
                         )}
                         <ChevronIcon className="yl-cproj__chevron" />
                       </span>
-                      <span className="yl-cproj__name">{section.project.name}</span>
+                      <span
+                        className="yl-cproj__name"
+                        // Its folder is gone as the server last looked: said on hover, with
+                        // the chat box's note in its chats (no new look on the row).
+                        {...(placeOf(section.project.id)?.gone
+                          ? { title: `${section.project.path} is gone (moved or deleted)` }
+                          : {})}
+                      >
+                        {section.project.name}
+                      </span>
                       {quiet && (
                         <span className="yl-cproj__mark" key={quiet}>
                           <Mark status={quiet} id={section.key} />
