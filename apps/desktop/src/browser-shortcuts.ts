@@ -93,6 +93,92 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null
 }
 
+/**
+ * One of the app window's own keys (apps/ui appKeys.ts, the list Settings › Keyboard shortcuts
+ * shows), as the window tells the shell: `primary` is Cmd on macOS and Ctrl elsewhere.
+ */
+export type WindowChord = {
+  mod: 'primary' | 'control'
+  key?: string
+  code?: string
+  shift?: boolean
+  alt?: boolean
+}
+
+/** A window key pressed inside a Browser page, sent back to the window to act on. */
+export type WindowKeyMessage = {
+  key: string
+  code: string
+  control: boolean
+  meta: boolean
+  alt: boolean
+  shift: boolean
+  repeat: boolean
+}
+
+const MAX_CHORDS = 200
+const chordFields = new Set(['mod', 'key', 'code', 'shift', 'alt'])
+const shortText = (value: unknown) =>
+  typeof value === 'string' && value.length > 0 && value.length <= 32
+
+/** The window's keys as it sent them, or undefined when the message is not such a list. */
+export function parseWindowChords(value: unknown): WindowChord[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_CHORDS) return undefined
+  const chords: WindowChord[] = []
+  for (const one of value) {
+    if (!isRecord(one) || Object.keys(one).some((field) => !chordFields.has(field)))
+      return undefined
+    const { mod, key, code, shift, alt } = one
+    if (mod !== 'primary' && mod !== 'control') return undefined
+    if (key === undefined && code === undefined) return undefined
+    if (key !== undefined && !shortText(key)) return undefined
+    if (code !== undefined && !shortText(code)) return undefined
+    if (shift !== undefined && typeof shift !== 'boolean') return undefined
+    if (alt !== undefined && typeof alt !== 'boolean') return undefined
+    chords.push({
+      mod,
+      ...(key === undefined ? {} : { key: (key as string).toLowerCase() }),
+      ...(code === undefined ? {} : { code: code as string }),
+      shift: shift === true,
+      alt: alt === true,
+    })
+  }
+  return chords
+}
+
+/** Whether `input` is one of the window's keys. */
+export function isWindowKey(
+  input: BrowserShortcutInput,
+  chords: readonly WindowChord[],
+  platform: NodeJS.Platform,
+): boolean {
+  const mac = platform === 'darwin'
+  const key = input.key.toLowerCase()
+  return chords.some((chord) => {
+    const held =
+      chord.mod === 'control'
+        ? input.control && !input.meta
+        : mac
+          ? input.meta && !input.control
+          : input.control && !input.meta
+    if (!held || input.shift !== (chord.shift === true) || input.alt !== (chord.alt === true))
+      return false
+    return chord.key === key || (chord.code !== undefined && chord.code === input.code)
+  })
+}
+
+export function isWindowKeyMessage(value: unknown): value is WindowKeyMessage {
+  if (!isRecord(value)) return false
+  const { key, code, control, meta, alt, shift, repeat } = value
+  return (
+    Object.keys(value).length === 7 &&
+    shortText(key) &&
+    typeof code === 'string' &&
+    code.length <= 32 &&
+    [control, meta, alt, shift, repeat].every((flag) => typeof flag === 'boolean')
+  )
+}
+
 type BrowserGuest = {
   readonly id: number
   on(
@@ -104,6 +190,7 @@ type BrowserGuest = {
 type BrowserEmbedder = {
   isDestroyed(): boolean
   send(channel: 'harness:browserShortcut', message: BrowserShortcutMessage): void
+  send(channel: 'harness:windowKey', message: WindowKeyMessage): void
 }
 
 /** The Browser keys a pop-up window acts on itself; it has no address field, find bar or zoom
@@ -163,20 +250,39 @@ export function handlePopupShortcuts(
   })
 }
 
-/** Route the Browser keys pressed inside a guest page to the window that shows it. */
+/**
+ * Route the keys pressed inside a guest page to the window that shows it: the Browser keys
+ * first, then the window's own keys (`windowChords`, as the window last sent them), which the
+ * window then handles as if pressed there. Every other key stays the page's.
+ */
 export function forwardBrowserShortcuts(
   guest: BrowserGuest,
   embedder: BrowserEmbedder,
   platform: NodeJS.Platform = process.platform,
+  windowChords: () => readonly WindowChord[] = () => [],
 ): void {
   guest.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return
     const action = browserShortcut(input, platform)
-    if (!action) return
-    // Neither the page nor the window menu gets the key: Ctrl+W would close
-    // the app window and Ctrl+L would move focus to the chat composer.
+    if (action) {
+      // Neither the page nor the window menu gets the key: Ctrl+W would close
+      // the app window and Ctrl+L would move focus to the chat composer.
+      event.preventDefault()
+      if (input.isAutoRepeat || embedder.isDestroyed()) return
+      embedder.send('harness:browserShortcut', { guestId: guest.id, action })
+      return
+    }
+    if (!isWindowKey(input, windowChords(), platform)) return
     event.preventDefault()
-    if (input.isAutoRepeat || embedder.isDestroyed()) return
-    embedder.send('harness:browserShortcut', { guestId: guest.id, action })
+    if (embedder.isDestroyed()) return
+    embedder.send('harness:windowKey', {
+      key: input.key,
+      code: input.code ?? '',
+      control: input.control,
+      meta: input.meta,
+      alt: input.alt,
+      shift: input.shift,
+      repeat: input.isAutoRepeat === true,
+    })
   })
 }
