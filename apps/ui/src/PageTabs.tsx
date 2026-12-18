@@ -179,6 +179,8 @@ export function withoutChats(pages: Pages, gone: (chat: string) => boolean): Pag
 
 const keysFor = (at: number) => (at < 9 ? (MAC ? `⌘${at + 1}` : `Ctrl ${at + 1}`) : undefined)
 export const NEW_TAB_KEYS = MAC ? '⌘T' : 'Ctrl T'
+/** The same new tab, by the key most chat and editor apps use for a new chat. */
+export const NEW_CHAT_KEYS = MAC ? '⌘N' : 'Ctrl N'
 
 export function PageTabs({
   pages,

@@ -934,7 +934,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
     {
       name: 'Tabs',
       keys: [
-        [notInTerminal('New tab'), mod('T')],
+        [notInTerminal('New tab'), `${mod('T')}  or  ${mod('N')}`],
         [notInTerminal('Close tab'), mod('W')],
         ['Go to a tab', MAC ? '⌘1 – ⌘9' : 'Ctrl 1 – 9'],
         ['Next tab', MAC ? '⌃Tab' : 'Ctrl Tab'],
