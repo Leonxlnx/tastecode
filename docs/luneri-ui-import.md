@@ -255,6 +255,12 @@ Each entry names the step of the base work that made the edit:
 - `workspace.ts` (panels): the example projects (start project and project list) only when
   `host.demo`. Why: examples only in the demo.
 
+### `apps/ui/src`: Ctrl+N for a new chat (2026-12-18)
+
+- `pages/NewDesign.tsx`, `PageTabs.tsx`, `Settings.tsx`: Ctrl+N (Cmd+N) opens the same new chat tab
+  as Ctrl+T (`NEW_CHAT_KEYS`), listed beside New tab in the palette and in Settings > Keyboard
+  shortcuts.
+
 ### `apps/ui/src`: fixes (4)
 
 - `chat/ChatView.tsx` (perf, file counted above): the body of the column's `rows.map` moved
