@@ -7,6 +7,7 @@ import {
   useGitHubSignIn,
 } from './connect'
 import { CopyIcon, GitHubIcon, RunningIcon } from './icons'
+import { copyText } from './clipboard'
 
 export function GitHubSignIn({
   label: labelIn,
@@ -39,7 +40,7 @@ export function GitHubSignIn({
 
   const copyAndOpen = () => {
     if (!step?.code || !step.url) return
-    void navigator.clipboard?.writeText(step.code).then(
+    void copyText(step.code).then(
       () => setCopied(true),
       () => {},
     )

@@ -2470,6 +2470,22 @@ export class Orchestrator {
     return account
   }
 
+  /**
+   * A chat's agent refused a run because its account is signed out: that account's sign-in
+   * is read again once, so Settings › Agents and the chat's note show it without waiting for
+   * the held answer to run out.
+   */
+  #signInRefused(threadId: string): void {
+    const thread = this.#store.thread(threadId)
+    if (!thread) return
+    const { controls } = this.#scope(thread.provider, sourceAccount(thread.agent, thread.accountId))
+    void controls
+      .recheckAccount(thread.provider, thread.agent)
+      .catch((error: unknown) =>
+        this.#onLog(`Could not read the sign-in again: ${errorMessage(error)}`),
+      )
+  }
+
   /** Spends a reset the account earned, in its own folder; absent, the default account's. */
   async consumeRateLimitReset(
     provider: ProviderId,
@@ -7777,6 +7793,9 @@ export class Orchestrator {
         else if (this.#subagentParents.has(thread.id))
           this.#saveSubagentHistoryRecord(thread, providerSessionId)
       }
+    })
+    session.onSignedOut?.(() => {
+      if (this.#threads.get(thread.id)?.session === session) this.#signInRefused(thread.id)
     })
     session.on('event', (event) => {
       if (this.#threads.get(thread.id)?.session === session && this.#store.thread(thread.id)) {
