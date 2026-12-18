@@ -14,7 +14,7 @@ import { AgentsCard } from '../AgentsCard'
 import { NewLook } from '../features/upgrade/NewLook'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { Welcome } from '../Welcome'
-import { afterSettings, mayMoveFocus, shownChatBox } from './focusReturn'
+import { afterSettings, mayMoveFocus, shownAddress, shownChatBox } from './focusReturn'
 import { recentFirst, rests } from './rest'
 import { ChatView } from '../chat/ChatView'
 import {
@@ -470,6 +470,19 @@ export function NewDesign() {
   // The shown page's chat box; none while the first-run sheet is up on it (it keeps the focus).
   const focusBox = () =>
     requestAnimationFrame(() => shownChatBox(shell.current)?.focus({ preventScroll: true }))
+  // A new Browser tab takes typing in its address field, as a new chat takes it in its chat
+  // box. Its Browser can take a few frames to draw; the palette that opened it may still hold
+  // the focus while it slides away, so the focus moves unless the person already typed elsewhere.
+  const focusAddress = (frames = 12) =>
+    requestAnimationFrame(() => {
+      const field = shownAddress(shell.current)
+      if (!field) {
+        if (frames > 0) focusAddress(frames - 1)
+        return
+      }
+      if (mayMoveFocus(document, document.querySelector('.yl-pal')))
+        field.focus({ preventScroll: true })
+    })
 
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
@@ -566,6 +579,7 @@ export function NewDesign() {
     if (panel.open && panel.wide) setWide(false)
     setPages((was) => openTab(was, page))
     if (page === 'new-chat') focusBox()
+    else if (page === 'browser') focusAddress()
   }
 
   // A tab asked for elsewhere (the Browser pane's Open in a tab, a link's menu): it opens

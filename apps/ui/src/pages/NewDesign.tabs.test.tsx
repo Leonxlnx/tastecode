@@ -46,7 +46,9 @@ vi.mock('../panel/Browser', async () => {
           data-active={String(active)}
           data-start={tab?.start.url ?? ''}
           data-session={tab?.start.session ?? ''}
-        />
+        >
+          <input className="yl-address__field" aria-label="Address" />
+        </div>
       )
     },
   }
@@ -194,6 +196,21 @@ describe('the strip’s +', () => {
     expect(stubs()[0]!.dataset['active']).toBe('true')
     expect(stubs()[0]!.dataset['start']).toBe('')
     expect(host.querySelector('.nd-body[data-page="browser"][data-on]')).toBeTruthy()
+  })
+
+  it('puts the caret in a new Browser tab’s address field, as a new chat does in its box', async () => {
+    await start()
+    // The palette held the focus in its own field when the pick ran.
+    const paletteField = document.createElement('input')
+    const paletteBox = document.createElement('div')
+    paletteBox.className = 'yl-pal'
+    paletteBox.append(paletteField)
+    document.body.append(paletteBox)
+    paletteField.focus()
+    await pickNew('Browser')
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(stubs()[0]!.querySelector('.yl-address__field')),
+    )
   })
 })
 
