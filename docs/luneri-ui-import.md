@@ -1042,6 +1042,31 @@ Leon, 17 Dec: "think through every thing in the settings make it work". The new 
   rows, took about 2 s to appear and froze the window for about 5 s on the way back to Projects.
   Same rows, order, keys and look.
 
+### `apps/ui/src`: the focus after Ctrl+W (2026-12-18)
+
+- `pages/NewDesign.tsx` (qa2 F6): Ctrl+W and the palette's Close tab go through `closeShown`,
+  which gives the tab that comes to the front the focus (`shownField`, `pages/focusReturn.ts`,
+  ours: its chat box, else its Browser's address field; a Terminal takes it itself). Why: the
+  focus fell to `<body>` and what was typed next went nowhere.
+
+### `apps/ui/src`: a Terminal kept the tab keys (2026-12-18, fix4)
+
+- `Terminal.tsx`: `leftToApp` and xterm's `attachCustomKeyEventHandler` leave Ctrl+Tab,
+  Ctrl+Shift+Tab and Ctrl+1-9 to the window, so they switch tabs from a Terminal tab or pane.
+  Why: xterm took every key it knows for the shell, and a keyboard user could not leave a
+  Terminal tab (QA w15-qa2 F1).
+- `Settings.tsx` (Keyboard shortcuts): Search, the sidebar, the right panel, Hide the chat, New
+  tab and Close tab say "(not in a Terminal)" on Windows and Linux. Why: the list said
+  "Everywhere", and a Terminal's shell takes those Ctrl keys.
+
+### `apps/ui/src`: a signed-out agent's failed turn (2026-12-18, fix4)
+
+- `chat/items.tsx` (`Turn`): a failed last turn whose account reads signed out
+  (`useAccountSignedOut`) shows Accounts beside Try again, opening Settings › Agents as the limit
+  card's Accounts does (the engine, ours, reads that account's sign-in again when a turn of it
+  fails). Why: the turn said "Please run /login" and offered only Try again (QA w15-qa2 F2).
+- `agents.ts`: `useAccountSignedOut` for that.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

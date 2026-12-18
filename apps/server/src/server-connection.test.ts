@@ -52,6 +52,7 @@ const state = vi.hoisted(() => ({
   /** What had been handled each time the store was asked to finish deletes. */
   deletesFinished: [] as string[][],
   finishDeletesError: undefined as Error | undefined,
+  closeError: undefined as Error | undefined,
   accountCalls: [] as unknown[][],
   accountList: [] as unknown[],
   usageHistory: undefined as { accountHomes?: () => unknown } | undefined,
@@ -271,6 +272,7 @@ vi.mock('./orchestrator.js', () => ({
     async undoRestore() {}
     async close(threadId: string) {
       state.handled.push(`orchestrator.close(${threadId})`)
+      if (state.closeError) throw state.closeError
     }
     forgetDeletedThread(threadId: string) {
       state.handled.push(`orchestrator.forgetDeletedThread(${threadId})`)
@@ -558,6 +560,7 @@ afterEach(async () => {
   state.origins.length = 0
   state.deletesFinished.length = 0
   state.finishDeletesError = undefined
+  state.closeError = undefined
   state.accountCalls.length = 0
   state.accountList = []
   state.usageHistory = undefined
@@ -2062,6 +2065,19 @@ describe('chat deletes', () => {
     ).toBe(true)
   })
 
+  it('deletes nothing when the running chat’s agent could not be stopped', async () => {
+    // A chat the user can no longer see must not keep working: the delete stops it first,
+    // and when that fails the chat stays (the window brings its row back and says so).
+    state.threads.set('t', { projectPath: '/project', provider: 'claude-code' })
+    state.closeError = new Error('agent did not exit')
+    const { port } = await listen()
+    expect(await request(port, 'thread.delete', { threadId: 't' })).toMatchObject({
+      id: 'delete',
+      error: { message: expect.stringContaining('agent did not exit') },
+    })
+    const calls = state.handled.filter((entry) => /^(orchestrator|store)\./.test(entry))
+    expect(calls).toEqual(['orchestrator.close(t)'])
+  })
   it('answers a delete as done once the chat is hidden, even when removing its rows fails', async () => {
     // The chat is gone for every reader after the hide; the rows are under a durable
     // mark and go at the next delete or start. Reporting a failure would ask for a

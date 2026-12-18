@@ -241,6 +241,33 @@ describe('a chat picked in the palette', () => {
     })
   })
 })
+
+describe('closing the tab in front with its key', () => {
+  it('puts the caret in the chat box of the tab that comes to the front', async () => {
+    await start()
+    await press('t')
+    expect(labels()).toEqual(['New chat', 'New chat'])
+    await press('w')
+    expect(labels()).toEqual(['New chat'])
+    await vi.waitFor(() => {
+      const box = host.querySelector('.yl-page[data-on] .yl-chat__field')
+      expect(box).toBeTruthy()
+      expect(document.activeElement).toBe(box)
+    })
+  })
+
+  it('puts it in the address field when a Browser tab comes to the front', async () => {
+    await start()
+    await pickNew('Browser')
+    await press('t')
+    expect(onLabel()).toBe('New chat')
+    await press('w')
+    expect(onLabel()).toBe('Browser')
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(stubs()[0]!.querySelector('.yl-address__field')),
+    )
+  })
+})
 describe('a Browser tab among the others', () => {
   it('takes its title from its page and saves its address', async () => {
     await start()

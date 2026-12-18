@@ -913,19 +913,22 @@ function GitHub() {
 
 const mod = (key: string) => (MAC ? `⌘${key}` : `Ctrl ${key}`)
 const alt = (key: string) => (MAC ? `⌥⌘${key}` : `Ctrl Alt ${key}`)
+/** A Terminal sends these Ctrl keys to its shell, which has its own use for them (Terminal.tsx
+    leftToApp); with ⌘ on a Mac the app keeps them. */
+const notInTerminal = (label: string) => (MAC ? label : `${label} (not in a Terminal)`)
 
 function shortcutGroups(): { name: string; keys: [string, string][] }[] {
   return [
     {
       name: 'Everywhere',
       keys: [
-        ['Search', mod('K')],
+        [notInTerminal('Search'), mod('K')],
         [WAITING_WORDS.title, WAITING_KEYS],
         ['Settings', mod(',')],
         ['Keyboard shortcuts', mod('/')],
-        ['Open or close the sidebar', mod('B')],
-        ['Open or close the right panel', alt('B')],
-        ['Hide the chat', alt('E')],
+        [notInTerminal('Open or close the sidebar'), mod('B')],
+        [notInTerminal('Open or close the right panel'), alt('B')],
+        [notInTerminal('Hide the chat'), alt('E')],
         ['Zoom in', mod('+')],
         ['Zoom out', mod('-')],
         ['Actual size', mod('0')],
@@ -934,8 +937,8 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
     {
       name: 'Tabs',
       keys: [
-        ['New tab', mod('T')],
-        ['Close tab', mod('W')],
+        [notInTerminal('New tab'), mod('T')],
+        [notInTerminal('Close tab'), mod('W')],
         ['Go to a tab', MAC ? '⌘1 – ⌘9' : 'Ctrl 1 – 9'],
         ['Next tab', MAC ? '⌃Tab' : 'Ctrl Tab'],
         ['Previous tab', MAC ? '⌃⇧Tab' : 'Ctrl Shift Tab'],
