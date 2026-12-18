@@ -383,6 +383,11 @@ null, parts, setParts)`, after the block that puts a fork's message in the box
   across opening another chat and a restart; the box lost it when its tab turned to another
   chat. No visual change.
 
+### `apps/ui/src`: one note for a cut turn (2026-12-18)
+
+- `chat/items.tsx`: `Turn` leaves out the line "Cut off after 7s when Syntax closed" when the cut card
+  with Continue is shown (`cutCard`); the line stays on earlier turns, which have no card.
+
 ### Accounts: carrying a chat on as another account (2026-12-09)
 
 Files already counted above.
