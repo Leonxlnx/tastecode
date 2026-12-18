@@ -471,6 +471,11 @@ The line is ours (`features/home/HomeLine.tsx`, `styles/features/home.css`).
   the page's grid three rows only while the line is there and the first-run sheet is not; the
   chat box keeps its exact place and his rules are not changed.
 
+### `apps/ui/src`: top tabs fold earlier (2026-12-18)
+
+- `tabs.ts`, `styles/panel.css`: a tab that is not up keeps 96 px (`TAB_MIN`; was 34) before it folds
+  into "N more", so titles no longer shrink to an icon and a letter. The folding rule is his.
+
 ### `apps/ui/src`: the animated background (2026-12-11)
 
 Ported from Sable into `features/backdrop/` (ours) and `styles/features/backdrop.css` (ours).
