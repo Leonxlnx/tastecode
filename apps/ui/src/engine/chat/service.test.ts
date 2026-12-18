@@ -106,9 +106,34 @@ const text = (
 
 type Answers = Partial<{ [M in MethodName]: (params: never) => unknown }>
 
+/** A roster whose agents' list has not come yet: `arrive()` brings it, as the server's
+    answer to `providers.list` does after a start. */
+function lateRoster(): RosterStore & { arrive(): void } {
+  let known = false
+  const listeners = new Set<() => void>()
+  return {
+    get known() {
+      return known
+    },
+    sources: () => (known ? SOURCES : []),
+    source: (id) => (known ? SOURCES.find((one) => one.id === id) : undefined),
+    defaults: () => (known ? { source: 'codex', model: '' } : undefined),
+    activeAccount: () => undefined,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    arrive() {
+      known = true
+      for (const listener of listeners) listener()
+    },
+  }
+}
+
 function engine(
   answers: Answers = {},
   kept = memory(),
+  sources: RosterStore = roster,
   onTurnFailed?: (source: string, account: string | undefined) => void,
 ) {
   const base: Answers = {
@@ -136,7 +161,7 @@ function engine(
   const service = createChatService({
     connection,
     projects,
-    roster,
+    roster: sources,
     emit: (m) => out.push(m),
     kept,
     ...(onTurnFailed ? { onTurnFailed } : {}),
@@ -240,7 +265,7 @@ describe('chat.watch', () => {
 
   it('tells the agents when an open chat’s turn failed, so its sign-in is read again', async () => {
     const failed: Array<[string, string | undefined]> = []
-    const { service, transport } = engine({}, memory(), (source, account) =>
+    const { service, transport } = engine({}, memory(), roster, (source, account) =>
       failed.push([source, account]),
     )
     service.handle({ type: 'chat.watch' })
@@ -781,6 +806,61 @@ describe('chat.send', () => {
       text: 'Look: ',
       attachments: ['E:/data/att/1.png', 'E:/work/app/a.ts'],
     })
+  })
+
+  it('never calls a chat opened before the agents’ list came one that takes no images', async () => {
+    const late = lateRoster()
+    const { service, of } = engine({}, memory(), late)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-3' })
+    await wait()
+    // Not known yet is not "no": the Browser's notes and Critique read `!== false`.
+    expect(of('chat.history').at(-1)?.info.can?.images).not.toBe(false)
+    late.arrive()
+    await wait(FLUSH_MS)
+    const told = of('chat.events').flatMap((message) =>
+      message.events.flatMap((event) =>
+        'info' in event && event.info.can ? [event.info.can] : [],
+      ),
+    )
+    expect(told.at(-1)?.images).toBe(true)
+  })
+
+  it('attaches an image pasted before the agents’ list came', async () => {
+    const late = lateRoster()
+    const { service, asked } = engine(
+      {
+        'attachments.saveImage': () => ({ path: 'E:/data/att/1.png' }),
+        'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+      },
+      memory(),
+      late,
+    )
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-3' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-3',
+      parts: [{ text: 'Look: ' }, { image: { name: 'shot.png', mime: 'image/png', data: 'AAAA' } }],
+      setup: { ...setup, agent: 'claude-code' },
+    })
+    await wait()
+    expect(asked('attachments.saveImage')).toEqual([{ mimeType: 'image/png', data: 'AAAA' }])
+    expect(asked('thread.sendTurn')[0]).toMatchObject({ attachments: ['E:/data/att/1.png'] })
+  })
+
+  it('still says no for an agent the list says takes no images', async () => {
+    const blind = SOURCES.map((one) => ({
+      ...one,
+      capabilities: { ...one.capabilities!, images: false },
+    }))
+    const sources: RosterStore = { ...roster, source: (id) => blind.find((one) => one.id === id) }
+    const { service, of } = engine({}, memory(), sources)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-3' })
+    await wait()
+    expect(of('chat.history').at(-1)?.info.can?.images).toBe(false)
   })
 
   it('refuses to change an earlier message, and shows the chat as it stands', async () => {

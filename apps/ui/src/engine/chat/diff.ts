@@ -100,6 +100,27 @@ export function filesOf(diff: string): ChatFile[] {
   return parseDiff(diff, false).map(({ hunks: _hunks, ...file }) => file)
 }
 
+/** A list of changed files without what `gone` added to it (`mergeFiles` taken back). */
+export function dropFiles(total: ChatFile[], gone: ChatFile[]): ChatFile[] {
+  if (gone.length === 0) return total
+  const byPath = new Map(total.map((file) => [file.path, file]))
+  for (const file of gone) {
+    const was = byPath.get(file.path)
+    if (!was) continue
+    const added = was.added - file.added
+    const removed = was.removed - file.removed
+    if (added <= 0 && removed <= 0) byPath.delete(file.path)
+    else
+      byPath.set(file.path, {
+        path: file.path,
+        added: Math.max(0, added),
+        removed: Math.max(0, removed),
+        ...(was.created && !file.created ? { created: true } : {}),
+      })
+  }
+  return [...byPath.values()]
+}
+
 /** Two lists of changed files as one: a file in both has its counts added up. */
 export function mergeFiles(before: ChatFile[], more: ChatFile[]): ChatFile[] {
   if (more.length === 0) return before
