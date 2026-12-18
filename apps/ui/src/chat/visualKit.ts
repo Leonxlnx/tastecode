@@ -24,6 +24,11 @@ export const toNumber = (value: unknown): number | null => {
   return Number.isFinite(n) ? n : null
 }
 
+export const lookup = (map: Record<string, string>, key: unknown) => {
+  const at = words(key).trim().toLowerCase()
+  return Object.hasOwn(map, at) ? map[at] : undefined
+}
+
 export const lag = (i: number, step: number): CSSProperties =>
   ({ '--yl-vis-i': Math.min(i, 24), '--yl-vis-step': `${step}ms` }) as CSSProperties
 
