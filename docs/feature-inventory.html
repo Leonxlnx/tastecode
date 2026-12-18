@@ -349,9 +349,9 @@
               ><input type="checkbox" /><span
                 >Live model list from the provider
                 <span
-                  class="ui ui-yes"
-                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731)."
-                  >new UI</span
+                  class="ui ui-part"
+                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731). Every listed model starts shown in this interface: the older generations the note hides by default stay on until switched off in Settings › Models (verify-c, 18 Dec)."
+                  >new UI: partial</span
                 >
                 <span class="d"
                   >only models the installed CLI still ships, newest generation of each tier first
@@ -566,9 +566,9 @@
                 >Versioned SDK models without the synthetic Default row, merged with the full
                 catalog
                 <span
-                  class="ui ui-yes"
-                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731)."
-                  >new UI</span
+                  class="ui ui-part"
+                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731). Every listed model starts shown in this interface: the older generations the note hides by default stay on until switched off in Settings › Models (verify-c, 18 Dec)."
+                  >new UI: partial</span
                 >
                 <span class="d"
                   >the current lineup leads in tier order: Fable 5.1, Opus 5.5 (default), Sonnet 5.5
@@ -1602,9 +1602,9 @@
               ><input type="checkbox" /><span
                 >Resume at usage reset
                 <span
-                  class="ui ui-gap"
-                  title="Draft feat/ui-limit-card-ways-forward: the designer&#8217;s newer limit card shows on the newest failed turn whose account is full by the readings, with Continue at &lt;reset time&gt; (the turn goes out once, on the same account, or is dropped), Continue on &lt;another account&gt; (one click, this chat), and Use a reset with a confirming click (Codex, usage.consumeReset). No account is ever switched by itself. On dev: after a failed turn it offers to carry the chat on in another agent, or on another account of it (#2756); a notification says when an account runs out of a limit (#2800)."
-                  >UI removed, gaps 11, 62</span
+                  class="ui ui-part"
+                  title="On dev (Leon&#8217;s item 2 of run 6; chat/Cards.tsx LimitCard, chat/resume.ts): the designer&#8217;s newer limit card shows on the newest failed turn whose account is full by the readings, with Continue at &lt;reset time&gt; (the turn goes out once, on the same account, or is dropped), Continue on &lt;another account&gt; (one click, this chat), and Use a reset with a confirming click (Codex, usage.consumeReset). No account is ever switched by itself. On dev: after a failed turn it offers to carry the chat on in another agent, or on another account of it (#2756); a notification says when an account runs out of a limit (#2800)."
+                  >new UI: partial, gaps 11, 62</span
                 >
                 <span class="d"
                   >In review,
@@ -1789,7 +1789,7 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title='/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. @ lists MCP servers only, not project files (after launch). Draft (feat/ui-file-mentions): the designer&#8217;s @ mentions, a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent in the words as @ and its path in the chat&#8217;s folder (@"path" when the path holds a space; the file&#8217;s text is not put in); MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752).'
+                  title='/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. A $ or @ followed by a digit (a price such as $10) opens no menu, so Enter sends it (verify-a); /model with no model named opens the model picker (verify-a). The designer&#8217;s @ mentions (feat/ui-file-mentions, landed): a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent in the words as @ and its path in the chat&#8217;s folder (@"path" when the path holds a space; the file&#8217;s text is not put in); MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752).'
                   >new UI: partial, gap 19</span
                 >
                 <span class="d"
@@ -2171,9 +2171,9 @@
               ><input type="checkbox" /><span
                 >Streaming markdown with syntax highlighting
                 <span
-                  class="ui ui-yes"
-                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841)."
-                  >new UI</span
+                  class="ui ui-part"
+                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are not drawn: the new interface has no KaTeX, so $$E=mc^2$$ stays as written and \( \) loses its backslashes (checked by verify-a)."
+                  >new UI: partial</span
                 >
                 <span class="d"
                   >the visible live tail applies each versioned suffix once through the bounded
@@ -2414,7 +2414,11 @@
             <label
               ><input type="checkbox" /><span
                 >Turn navigation, jump between turns
-                <span class="ui ui-new" title="Draft: feat/ui-chat-navigator">new in his UI</span>
+                <span
+                  class="ui ui-new"
+                  title="Alt+Up and Alt+Down, Ctrl+G's Your messages and the rail are in the new interface (feat/ui-chat-navigator, landed; checked by verify-a)."
+                  >new in his UI</span
+                >
                 <span class="d"
                   >saved chats open at the bottom and stay there as content loads or changes size;
                   Jump to latest chases the end of an answer that is still growing, lands there and
@@ -2525,7 +2529,7 @@
                 >Image viewer overlay for attached and produced images
                 <span
                   class="ui ui-yes"
-                  title="Pictures attached or shown in replies open over the window, with zoom and Download (#2713)."
+                  title="Pictures attached or shown in replies open over the window, with zoom and Download (#2713). A reply's screenshot by absolute path is asked for again while the server still refuses it (it hands it out once the reply is complete), so it shows without reopening the chat (verify-a); a relative path stays words."
                   >new UI</span
                 ></span
               ></label
@@ -3534,7 +3538,11 @@
             <label
               ><input type="checkbox" /><span
                 >Chats without a project
-                <span class="ui ui-yes">new UI</span>
+                <span
+                  class="ui ui-yes"
+                  title="The new chat's project menu starts with No folder (A chat on its own, with no project); the first message makes the folder under threads and the chat is listed under No folder after the projects (checked 18 Dec)."
+                  >new UI</span
+                >
                 <span class="d"
                   >the new-chat project picker ends with No project ("Gets a folder of its own"),
                   and the palette offers New thread without a project; the first message asks the
@@ -3899,7 +3907,7 @@
                 inspect, per-project scope
                 <span
                   class="ui ui-yes"
-                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again. One of the agent’s own turned off here keeps its origin tag instead of reading Added here, and the ACP agents’ servers are offered under ACP’s own name (settings2)."
+                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again. One of the agent’s own turned off here keeps its origin tag instead of reading Added here, and the ACP agents’ servers are offered under ACP’s own name (settings2). A server removed here that a running chat still holds no longer reads as the agent’s own while that chat keeps it (verify-c)."
                   >new UI</span
                 >
                 <span class="d"
@@ -3980,7 +3988,7 @@
                 >Per-server MCP actions: sign in again, reconnect, sign out, remove
                 <span
                   class="ui ui-yes"
-                  title="Sign in again or out, reconnect, switch off and remove, where the agent can (#2721)."
+                  title="Sign in again or out, reconnect, switch off and remove, where the agent can (#2721): buttons in the server&#8217;s fold, not a … menu; Remove asks first."
                   >new UI</span
                 >
                 <span class="d"
@@ -4478,7 +4486,7 @@
                 >Twelve compact sections with flat selection states
                 <span
                   class="ui ui-part"
-                  title="Ten sections: General, Agents, Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Keyboard shortcuts, About. Left for another tab and come back to (its tab, Ctrl+, or the profile menu), Settings shows the section and scroll place it was left at, for as long as the app runs; a place that names a section goes there (the limit card's Accounts and the profile menu's Connect your agents open Agents); a new start opens General (w16-stay, 18 Dec)."
+                  title="Thirteen sections: General, Appearance (the animated or picture background), Agents, Import chats (desktop), Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Browser (with the Browser's own profile), Keyboard shortcuts, About; no Profile, Keybinds or Data page of its own (checked in a developer-edition build of 8af9892e2, 18 Dec). Left for another tab and come back to (its tab, Ctrl+, or the profile menu), Settings shows the section and scroll place it was left at, for as long as the app runs; a place that names a section goes there (the limit card's Accounts and the profile menu's Connect your agents open Agents); a new start opens General (w16-stay, 18 Dec)."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -5168,7 +5176,8 @@
                 <span class="ui ui-na">shell or server</span>
                 <span class="d"
                   >accepts no Origin, the packaged <code>file://</code> renderer, and one renderer
-                  origin (<code>http://127.0.0.1:5183</code> or
+                  origin (<code>http://127.0.0.1:5184</code> in development,
+                  <code>file://</code> for the packaged app, or
                   <code>HARNESS_RENDERER_ORIGIN</code>); other loopback ports are refused</span
                 ></span
               ></label
@@ -5402,6 +5411,37 @@
                   that turn that the key is in use by another app, the rest of that turn is refused
                   at once and the next turn tries the key again); the main window's close button
                   stops it too, also where it only hides the window</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Scheduled chats
+                <span
+                  class="ui ui-new"
+                  title="Contracts #3046 and #3051; server book, engine service and Settings › Schedules in the scheduled-chats draft. Draft for Leon: not landed."
+                  >new in his UI</span
+                >
+                <span class="d"
+                  >a schedule belongs to a project and holds a name, a prompt, the agent, model and
+                  access level, and a time rule (once at a date and time, every day at a time, or
+                  chosen weekdays at a time, in the computer's own time zone; a daily time stays on
+                  the wall clock across daylight-saving changes); each run starts a new chat in the
+                  project titled with the schedule's name and the day, sends the prompt, and is from
+                  then on a normal chat; the server keeps schedules (they survive a restart) and
+                  runs them while the app runs, with or without a window; a run missed while the app
+                  was closed runs once at the next start if it is at most 12 hours late, else it is
+                  skipped and the list says so; a run is skipped, never queued, while the previous
+                  run's chat still works, when its account is at a plan limit, or when the project's
+                  folder is gone or the project was removed; nothing starts, and no run's agent is
+                  prompted, while the app quits; Full access needs a confirmation on every save,
+                  edits included; only the app's own window may make, change, pause, run or remove a
+                  schedule (not a phone, a page or a local process); a run never carries computer
+                  use; Settings › Schedules lists them with the next run, the last run's time and
+                  result, Run now, Pause or Resume, Edit and Remove; a project's menu has
+                  Schedules…, which opens that list with the project's schedules alone</span
                 ></span
               ></label
             >
@@ -5800,7 +5840,11 @@
             <label
               ><input type="checkbox" /><span
                 >Skills: create a SKILL.md from Settings
-                <span class="ui ui-new">new in his UI</span>
+                <span
+                  class="ui ui-gap"
+                  title="Removed with his host-backed Skills group on 2026-12-14 (luneri-ui-import.md, S07-03): Settings › Skills lists each agent's skills and offers Install from a folder…, but no way to write a new SKILL.md; the host still answers skills.create."
+                  >UI removed</span
+                >
                 <span class="d"><code>skills.create</code> through his desktop host</span></span
               ></label
             >
@@ -5830,7 +5874,9 @@
               ><input type="checkbox" /><span
                 >Hide the chat
                 <span class="ui ui-new">new in his UI</span>
-                <span class="d">Alt+E</span></span
+                <span class="d"
+                  >Ctrl+Alt+E (Cmd+Alt+E on a Mac), as Settings › Keyboard shortcuts lists it</span
+                ></span
               ></label
             >
           </li>

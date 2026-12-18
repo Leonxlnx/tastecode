@@ -767,6 +767,11 @@ export class Orchestrator {
   #sidebarStatusRevision = 0
   #sidebarStatusChanges: Array<{ revision: number; threadId: string }> = []
   #mcpConfig: McpConfigStore
+  /**
+   * Servers removed here, by provider and project, that a running chat may still hold until
+   * it resumes (`listMcpServers`). Kept only while some chat still reports one.
+   */
+  #removedMcp = new Map<string, Set<string>>()
   #customHarnesses: CustomHarnessStore
   /** Keyed by source id. */
   #backgroundSources = new Map<string, BackgroundSourceEntry>()
@@ -1653,8 +1658,22 @@ export class Orchestrator {
             : undefined,
         )
       : { capabilities: PROJECT_MCP_MANAGEMENT_CAPABILITIES, servers: [] }
-    // TasteCode's own agent tools are not one of the user's servers.
-    const inherited = inventory.servers.filter((server) => server.id !== AGENT_TOOLS_SERVER_ID)
+    // TasteCode's own agent tools are not one of the user's servers, and neither is one removed
+    // here that a running chat still holds until it resumes: it names no origin of its own, so
+    // it would read as the agent's own settings. One that names an origin is the agent's own.
+    const removedKey = `${provider}\0${projectPath}`
+    const removed = this.#removedMcp.get(removedKey)
+    const inherited = inventory.servers.filter(
+      (server) =>
+        server.id !== AGENT_TOOLS_SERVER_ID &&
+        !(server.origin === undefined && removed?.has(server.id)),
+    )
+    if (removed && !inventory.loading) {
+      // Gone from every running chat: nothing is left to keep out.
+      for (const id of removed)
+        if (!inventory.servers.some((server) => server.id === id)) removed.delete(id)
+      if (removed.size === 0) this.#removedMcp.delete(removedKey)
+    }
     const servers = new Map(inherited.map((server) => [server.id, server]))
     for (const config of this.#mcpConfig.list(provider, projectPath)) {
       const current = servers.get(config.id)
@@ -1885,6 +1904,7 @@ export class Orchestrator {
     assertUserMcpServerId(server.id)
     this.#controls.forProvider(provider).validateMcpServer?.(server)
     this.#mcpConfig.add(provider, projectPath, server)
+    this.#removedMcp.get(`${provider}\0${projectPath}`)?.delete(server.id)
     this.#projectMcpConfigChanged(provider, projectPath)
   }
 
@@ -1898,7 +1918,16 @@ export class Orchestrator {
 
   removeMcpServer(provider: ProviderId, projectPath: string, serverId: string): void {
     this.#requireMcpManagement(provider)
+    const removed = this.#mcpConfig
+      .list(provider, projectPath)
+      .some((server) => server.id === serverId)
     this.#mcpConfig.remove(provider, projectPath, serverId)
+    if (removed) {
+      const key = `${provider}\0${projectPath}`
+      const ids = this.#removedMcp.get(key) ?? new Set<string>()
+      ids.add(serverId)
+      this.#removedMcp.set(key, ids)
+    }
     this.#projectMcpConfigChanged(provider, projectPath)
   }
 
