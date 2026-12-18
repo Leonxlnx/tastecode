@@ -252,6 +252,9 @@ describe('numbers', () => {
     expect(number(1_234_567, 'ms')).toMatch(/^1[.,]2\D* ms$/)
     expect(number(420, 'ms')).toBe('420ms')
     expect(number(81, '%')).toBe('81%')
+  })
+})
+
 describe('new kinds', () => {
   it('draws a before and after with its change, the better way in ink', async () => {
     await draw(
