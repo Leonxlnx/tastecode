@@ -41,13 +41,13 @@ export type NoteView = HTMLElement & {
 
 const TRACKING_MS = 250
 /** Long past a healthy page's answer, which takes a frame. */
-const PAGE_ANSWER_MS = 2_000
+export const PAGE_ANSWER_MS = 2_000
 const CAPTURE_MS = 10_000
 /** The widest picture of the page sent with a note: wider costs the agent, not detail. */
 export const NOTE_PICTURE_WIDTH = 1600
 
 /** A hung page never answers, and every click would wait for it. */
-function withinTime<T>(answer: Promise<T>, limit: number): Promise<T> {
+export function withinTime<T>(answer: Promise<T>, limit: number): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('The page did not answer')), limit)
     void answer.then(resolve, reject).finally(() => clearTimeout(timer))

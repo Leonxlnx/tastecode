@@ -89,7 +89,7 @@ export function runTime(at: number): string {
     day: 'numeric',
     month: 'short',
   })
-  const time = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
   return `${day}, ${time}`
 }
 
