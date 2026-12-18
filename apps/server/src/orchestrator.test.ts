@@ -2382,6 +2382,50 @@ describe('default skills', () => {
   })
 
   it.each(ProviderIdSchema.options)(
+    'lists only the bundled skills for %s when no project is named',
+    async (provider) => {
+      // A provider's own skills and a project's `.agents/skills` belong to a project.
+      const vendorSkill = {
+        id: 'vendor:user:review',
+        name: 'review',
+        description: 'Review the change',
+        source: { type: 'provider' as const },
+        scope: 'user' as const,
+        enabled: true,
+        dependencyErrors: [],
+      }
+      const { orchestrator, project } = await skillsHarness(
+        Object.fromEntries(
+          ProviderIdSchema.options.map((id) => [
+            id,
+            {
+              listSkills: async () => ({
+                capabilities: { inventory: true, configure: true, install: true },
+                skills: [vendorSkill],
+                errors: [],
+              }),
+            },
+          ]),
+        ),
+      )
+      mkdirSync(path.join(project, '.agents', 'skills', 'local'), { recursive: true })
+      writeFileSync(
+        path.join(project, '.agents', 'skills', 'local', 'SKILL.md'),
+        '---\nname: local\ndescription: A project skill\n---\n',
+      )
+      const inventory = await orchestrator.listSkills(provider, undefined)
+
+      expect(inventory.skills.map((skill) => skill.name)).toEqual([
+        'cinetic',
+        'design-taste-frontend',
+        'cook',
+      ])
+      expect(inventory.errors).toEqual([])
+      await orchestrator.disposeAll()
+    },
+  )
+
+  it.each(ProviderIdSchema.options)(
     'gives %s chats the default skills, but not a Side chat',
     async (provider) => {
       const { orchestrator, startedOptions, store, root } = await skillsHarness()
