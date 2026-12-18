@@ -918,6 +918,9 @@ the window buttons 6 px under the window's upper edge.
 
 - `Settings.tsx` (`AccountRow`): under an account's limit bars, when they were read
   (`limitsReadAt`, engine words). Why: a figure read hours ago passed for a live one.
+- `Settings.tsx` (`Settings`): the nav's sections are wrapped in `SettingsSearch`
+  (`settings/SettingsSearch.tsx`, ours), a search field over them. Why: search across every
+  section (gap 74).
 
 ### Removed here (13)
 
