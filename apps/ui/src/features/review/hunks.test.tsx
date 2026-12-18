@@ -46,10 +46,18 @@ const server = {
 const sent: ClientMessage[] = []
 const chat = { state: 'idle' }
 
+/** How often the window read the folder's list and a file's diff from the host. */
+const hostReads = { changes: 0, patch: 0 }
 vi.mock('../../host', () => ({
   host: { engine: true, available: true },
-  readChanges: async () => changesNow(),
-  readPatch: async () => ({ patch: patchNow() }),
+  readChanges: async () => {
+    hostReads.changes++
+    return changesNow()
+  },
+  readPatch: async () => {
+    hostReads.patch++
+    return { patch: patchNow() }
+  },
   request: async (make: (id: string) => ClientMessage, reply: string) => {
     const message = make('ask-1')
     sent.push(message)
@@ -152,6 +160,49 @@ describe('keeping or undoing a hunk in Changes', () => {
       undo: 'u-1',
     })
     expect(buttons(HUNK_WORDS.putBack)).toHaveLength(0)
+  })
+
+  it('reads the server’s list once per undo and put back: the answer is that read', async () => {
+    await draw()
+    sent.length = 0
+    hostReads.changes = hostReads.patch = 0
+    await click(buttons(HUNK_WORDS.undo)[1])
+    await settle()
+    await settle()
+    // The row changed on the answer, and the folder's list changing after it is not read again.
+    expect(place.textContent).not.toContain('second edit')
+    expect(buttons(HUNK_WORDS.undo)).toHaveLength(2)
+    expect(sent.map((one) => one.type)).toEqual(['chat.reviewHunk'])
+    expect(hostReads.changes).toBe(1)
+
+    await click(buttons(HUNK_WORDS.putBack)[0])
+    await settle()
+    await settle()
+    expect(place.textContent).toContain('second edit')
+    expect(buttons(HUNK_WORDS.undo)).toHaveLength(3)
+    expect(sent.map((one) => one.type)).toEqual(['chat.reviewHunk', 'chat.undoReview'])
+    expect(hostReads.changes).toBe(2)
+  })
+
+  it('still reads the server’s list when the folder changes later, not by an action', async () => {
+    await draw()
+    await click(buttons(HUNK_WORDS.undo)[1])
+    await settle()
+    await settle()
+    sent.length = 0
+    // Later, the folder changes by itself (the user, an editor): Refresh reads it.
+    folder.undone = null
+    const later = performance.now() + 4000
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(later)
+    try {
+      await click(place.querySelector<HTMLElement>('button[aria-label="Refresh"]') ?? undefined)
+      await settle()
+      await settle()
+    } finally {
+      clock.mockRestore()
+    }
+    expect(sent.map((one) => one.type)).toEqual(['chat.diff'])
+    expect(place.textContent).toContain('second edit')
   })
 
   it('says why when the server refused, and offers nothing to put back', async () => {
