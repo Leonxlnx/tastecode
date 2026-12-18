@@ -66,7 +66,11 @@ export function useResourceMenu({
   const servers = useRef(false)
   const [shut, setShut] = useState<string | null>(null)
   const list = useResources(KINDS[marker], cwd ?? '', agent, account)
-  const items = typing && cwd ? ranked(list?.items ?? [], typing.query, typing.taken) : []
+  // The skills that come with the app are listed with no folder too; servers are a project's.
+  const items =
+    typing && (cwd || typing.marker === '$')
+      ? ranked(list?.items ?? [], typing.query, typing.taken)
+      : []
   const open = typing !== null && shut !== `${typing.marker}${typing.query}`
   const first = items.findIndex((item) => !item.off)
   const litAt = items.findIndex((item) => item.token === lit)
@@ -106,7 +110,7 @@ export function useResourceMenu({
       setTyping({ marker: found.marker, query: found.query, taken })
       setLit(null)
     }
-    if (cwd) askResources(KINDS[found.marker], cwd, agent, account)
+    if (cwd || found.marker === '$') askResources(KINDS[found.marker], cwd ?? '', agent, account)
   }
 
   /** Puts a pick in the message in place of what's typed, a space after it. */
