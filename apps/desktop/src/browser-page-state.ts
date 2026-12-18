@@ -5,9 +5,16 @@
  * window that shows the page. A page that does not answer cannot be reloaded by asking it to (the
  * reload waits for the busy page), so Reload on such a page ends its process first and then loads
  * it again, as Chromium's own "page unresponsive" choice does.
+ *
+ * Main also says when a page floods its console so hard that it is slowed down or ended
+ * (browser-console.ts), at the moment it happens: the window remembers that page's address, so
+ * that the page does not load again by itself at the next start (it froze the window for 9-15 s
+ * at every start while it did, w12-lockout).
  */
 
-export const BROWSER_PAGE_STATES = ['unresponsive', 'responsive'] as const
+/** What Chromium tells main about a page, passed on as it is. */
+const CHROMIUM_STATES = ['unresponsive', 'responsive'] as const
+export const BROWSER_PAGE_STATES = [...CHROMIUM_STATES, 'flooded'] as const
 export type BrowserPageState = (typeof BROWSER_PAGE_STATES)[number]
 export type BrowserPageStateMessage = { guestId: number; state: BrowserPageState }
 
@@ -28,21 +35,30 @@ export function isBrowserPageStateMessage(value: unknown): value is BrowserPageS
 
 type BrowserGuest = {
   readonly id: number
-  on(event: BrowserPageState, listener: () => void): unknown
+  on(event: (typeof CHROMIUM_STATES)[number], listener: () => void): unknown
 }
 
-type BrowserEmbedder = {
+export type BrowserEmbedder = {
   isDestroyed(): boolean
   send(channel: 'harness:browserPageState', message: BrowserPageStateMessage): void
 }
 
 /** Tells the window that shows `guest` when its page stops answering and when it answers again. */
 export function forwardBrowserPageState(guest: BrowserGuest, embedder: BrowserEmbedder): void {
-  for (const state of BROWSER_PAGE_STATES)
+  for (const state of CHROMIUM_STATES)
     guest.on(state, () => {
       if (!embedder.isDestroyed())
         embedder.send('harness:browserPageState', { guestId: guest.id, state })
     })
+}
+
+/** Tells the window that shows `guest` that its page flooded its console (it is slowed down or ended). */
+export function tellBrowserPageFlooded(
+  guest: { readonly id: number },
+  embedder: BrowserEmbedder,
+): void {
+  if (!embedder.isDestroyed())
+    embedder.send('harness:browserPageState', { guestId: guest.id, state: 'flooded' })
 }
 
 type RestartablePage = {
