@@ -45,6 +45,7 @@ import { Tip } from './Tip'
 import { useWorkspace } from './workspace'
 import { PRODUCT_NAME } from './product'
 import './styles/chat.css'
+import { copyText } from './clipboard'
 
 type Organize = 'status' | 'repo' | 'all'
 type View = { organize: Organize; folded: string[] }
@@ -612,7 +613,7 @@ function Detail({
             <button
               className="yl-prd__branch yl-tipped"
               onClick={() => {
-                void navigator.clipboard?.writeText(pr.branch).then(
+                void copyText(pr.branch).then(
                   () => onSay(`Copied ${pr.branch}`),
                   () => {},
                 )

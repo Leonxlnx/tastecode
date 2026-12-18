@@ -61,6 +61,7 @@ import {
   type Own,
 } from '../features/answers/answers'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
+import { copyText } from '../clipboard'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 export type Tool = Of<'tool'>
@@ -430,7 +431,7 @@ function CopyAct({ text, hints }: { text: () => string; hints: boolean }) {
       label={done ? 'Copied' : 'Copy'}
       hints={hints}
       onClick={() => {
-        void navigator.clipboard.writeText(text()).then(
+        void copyText(text()).then(
           () => setDone(true),
           () => {},
         )

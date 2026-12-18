@@ -53,6 +53,7 @@ import { bytes, Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './p
 import { noteOpened, preloadFiles, QuickOpen } from './QuickOpen'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
 import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
+import { copyText } from '../clipboard'
 
 const CodeEditor = lazy(() => import('./CodeEditor'))
 
@@ -530,8 +531,8 @@ export function FilesPane({ active }: PaneProps) {
     else if (id === 'new-folder') void startNew(true, path)
     else if (id === 'rename') startRename(path)
     else if (id === 'duplicate') void duplicate(path, dir)
-    else if (id === 'copy-path') void navigator.clipboard.writeText(path)
-    else if (id === 'copy-relative') void navigator.clipboard.writeText(path.slice(root.length + 1))
+    else if (id === 'copy-path') void copyText(path).catch(() => {})
+    else if (id === 'copy-relative') void copyText(path.slice(root.length + 1)).catch(() => {})
     else if (id === 'reveal') revealEntry(path)
   }
 
