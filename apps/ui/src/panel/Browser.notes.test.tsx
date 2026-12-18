@@ -66,6 +66,7 @@ let hit: Record<string, unknown> = {
 }
 
 const pageReads: string[] = []
+let widthHangs = false
 const made = new WeakSet<Element>()
 function fakeView(el: Element) {
   if (made.has(el)) return el
@@ -81,6 +82,8 @@ function fakeView(el: Element) {
     getURL: () => 'http://127.0.0.1:5137/shop',
     getTitle: () => 'Shop',
     executeJavaScript: vi.fn(async (code: string) => {
+      // A page whose innerWidth is a promise that never settles: Electron waits for it.
+      if (code === 'innerWidth' && widthHangs) return new Promise(() => {})
       if (code === 'innerWidth') return 760
       pageReads.push(code)
       return { width: 760, height: 900, targets: [], hit }
@@ -102,6 +105,7 @@ beforeEach(() => {
   box.handed = []
   shot.fail = false
   shot.asked = []
+  widthHangs = false
   resetNoteNumbers()
   pageReads.length = 0
   host = document.createElement('div')
@@ -312,6 +316,29 @@ describe('Critique', () => {
     expect(shot.asked).toEqual([])
     expect(box.handed).toEqual([])
     expect(bar()).toBe('Critique needs an agent that takes pictures')
+  })
+
+  it('goes on without the width when the page never answers for it, and can be used again', async () => {
+    widthHangs = true
+    await openPage()
+    vi.useFakeTimers()
+    try {
+      await act(async () => button('Critique')!.click())
+      expect(box.handed).toEqual([])
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000)
+      })
+      expect(box.handed).toHaveLength(1)
+      expect(bar()).toBe('Critique added to the chat box')
+      // Not left busy: a second press is taken.
+      await act(async () => button('Critique')!.click())
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000)
+      })
+      expect(box.handed).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says it when the picture can’t be taken, and puts nothing in the box', async () => {
