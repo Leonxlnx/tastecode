@@ -1,0 +1,219 @@
+// @vitest-environment happy-dom
+// The designer's limit card: every way forward is the person's own click. Nothing on the card
+// sends, moves the chat, arms or spends by itself.
+import type { Agent, AgentAccount, ChatSetup } from '@yolren/contracts'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Agents } from '../agents'
+import { RESET_WORDS } from '../ResetButton'
+import { CONTINUE, LimitCard } from './Cards'
+import { armedNow, armResume, reloadResumes } from './resume'
+
+const NOW = Date.UTC(2026, 11, 17, 4, 0)
+const BACK = NOW + 60_000
+let now: Agents = { known: true, complete: true, agents: [] }
+const spendReset = vi.fn()
+const setChatSetup = vi.fn()
+
+vi.mock('../agents', async (actual) => ({
+  ...(await actual<typeof import('../agents')>()),
+  useAgents: () => now,
+  useNow: () => NOW,
+  spendReset: (...args: unknown[]) => spendReset(...args),
+}))
+vi.mock('./store', async (actual) => ({
+  ...(await actual<typeof import('./store')>()),
+  setChatSetup: (...args: unknown[]) => setChatSetup(...args),
+}))
+vi.mock('../settingsAsk', () => ({ askSettings: vi.fn() }))
+// The running mark paints in a worker, which the test page has not.
+vi.mock('../icons', async (actual) => ({
+  ...(await actual<typeof import('../icons')>()),
+  RunningIcon: () => null,
+}))
+
+const SETUP: ChatSetup = { agent: 'codex', model: 'gpt', effort: 'medium', mode: 'auto' }
+
+function account(id: string, full: boolean, more: Partial<AgentAccount> = {}): AgentAccount {
+  return {
+    id,
+    builtIn: id === 'default',
+    signedIn: true,
+    email: `${id}@example.com`,
+    limits: [
+      {
+        id: 'five_hour',
+        label: '5-hour',
+        percent: full ? 100 : 20,
+        kind: 'session',
+        ...(full ? { resetsAt: BACK } : {}),
+      },
+    ],
+    standing: full ? 'held' : 'ready',
+    ...(full ? { until: BACK } : {}),
+    ...more,
+  }
+}
+
+function set(accounts: AgentAccount[]) {
+  now = {
+    known: true,
+    complete: true,
+    agents: [
+      {
+        id: 'codex',
+        name: 'Codex',
+        installed: true,
+        active: 'default',
+        chosen: 'default',
+        accounts,
+        models: [],
+        modes: ['auto'],
+        can: { accounts: true, images: false, questions: false, stop: true, plan: false },
+      } as unknown as Agent,
+    ],
+  }
+}
+
+let host: HTMLDivElement
+let root: Root
+const onSay = vi.fn()
+
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  localStorage.clear()
+  reloadResumes()
+  spendReset.mockReset()
+  setChatSetup.mockReset()
+  onSay.mockReset()
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.useRealTimers()
+})
+
+function render() {
+  act(() =>
+    root.render(
+      <LimitCard
+        chat="chat-1"
+        turn="turn-1"
+        agent="codex"
+        account="default"
+        setup={SETUP}
+        busy={false}
+        onSay={onSay}
+      />,
+    ),
+  )
+}
+const buttons = () => [...host.querySelectorAll('button')]
+const button = (text: string) => buttons().find((one) => one.textContent?.startsWith(text))
+const click = (text: string, detail = 1) =>
+  act(() => {
+    button(text)!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
+  })
+
+describe('LimitCard', () => {
+  it('offers the ways forward and does nothing by itself', async () => {
+    vi.useFakeTimers()
+    set([account('default', true, { resets: 2 }), account('work', false)])
+    render()
+    expect(host.textContent).toContain('2 resets left on this account.')
+    expect(button('Continue on work@example.com')).toBeTruthy()
+    expect(button('Continue at')).toBeTruthy()
+    expect(button(RESET_WORDS.use)).toBeTruthy()
+    await act(async () => {
+      vi.advanceTimersByTime(10 * 60_000)
+    })
+    expect(onSay).not.toHaveBeenCalled()
+    expect(setChatSetup).not.toHaveBeenCalled()
+    expect(spendReset).not.toHaveBeenCalled()
+    expect(armedNow()).toEqual({})
+  })
+
+  it('offers another account only when it is signed in and has room', () => {
+    set([account('default', true), account('work', true)])
+    render()
+    expect(button('Continue on')).toBeUndefined()
+    set([account('default', true), account('work', false, { signedIn: false, standing: 'off' })])
+    render()
+    expect(button('Continue on')).toBeUndefined()
+  })
+
+  it('moves this chat to the other account and carries on, only on the click', () => {
+    set([account('default', true), account('work', false)])
+    render()
+    click('Continue on work@example.com')
+    expect(setChatSetup).toHaveBeenCalledTimes(1)
+    expect(setChatSetup).toHaveBeenCalledWith('chat-1', { account: 'work' })
+    expect(onSay).toHaveBeenCalledTimes(1)
+    expect(onSay).toHaveBeenCalledWith(CONTINUE)
+  })
+
+  it('arms the turn on this chat’s own account, and Don’t continue drops it', () => {
+    set([account('default', true), account('work', false)])
+    render()
+    click('Continue at')
+    expect(armedNow()['chat-1']).toMatchObject({
+      turn: 'turn-1',
+      at: BACK,
+      agent: 'codex',
+      account: 'default',
+    })
+    expect(onSay).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('The turn carries on by itself then.')
+    click('Don’t continue at')
+    expect(armedNow()).toEqual({})
+  })
+
+  it('keeps an armed turn on screen after a restart, before the limits are read again', () => {
+    set([{ ...account('default', false), limits: [], standing: 'unknown' }, account('work', false)])
+    armResume('chat-1', {
+      turn: 'turn-1',
+      at: BACK,
+      agent: 'codex',
+      account: 'default',
+      setup: SETUP,
+    })
+    render()
+    expect(host.textContent).toContain('The turn carries on by itself then.')
+    expect(button('Don’t continue at')).toBeTruthy()
+    expect(onSay).not.toHaveBeenCalled()
+  })
+
+  it('spends one reset only after the confirming click, never on a double click or twice', async () => {
+    set([account('default', true, { resets: 2 })])
+    render()
+    click(RESET_WORDS.use)
+    expect(spendReset).not.toHaveBeenCalled()
+    click(RESET_WORDS.cancel)
+    expect(spendReset).not.toHaveBeenCalled()
+    click(RESET_WORDS.use)
+    // The second click of a double click on "Use a reset" lands on the confirming button.
+    click(RESET_WORDS.confirm, 2)
+    expect(spendReset).not.toHaveBeenCalled()
+    click(RESET_WORDS.confirm)
+    await act(async () => {})
+    expect(spendReset).toHaveBeenCalledTimes(1)
+    expect(spendReset).toHaveBeenCalledWith('codex', 'default')
+    // Another window, or this one again, within the minute: no second spend.
+    const { spendOnce } = await import('../ResetButton')
+    expect(await spendOnce('codex', 'default')).toBe(false)
+    expect(spendReset).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows no reset to use when the account has none or is not full', () => {
+    set([account('default', true)])
+    render()
+    expect(button(RESET_WORDS.use)).toBeUndefined()
+    set([account('default', false, { resets: 2 })])
+    render()
+    expect(button(RESET_WORDS.use)).toBeUndefined()
+  })
+})

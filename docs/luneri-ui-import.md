@@ -761,8 +761,8 @@ turned into a role, the terminal's dark set, the editor's `light-dark()` colours
 - `Settings.tsx`: our backdrop page is imported as `Backdrop` (`Appearance as Backdrop`), so his
   new `Appearance` (the theme choice, first in General) keeps its name; `import { WINDOWS }`
   from `./system` (his line also names `SHOW_IN` and `TRASH`, which this file does not use).
-- `pages/NewDesign.tsx`: his palette item `appearance` and its imports; his Profile parts left
-  out (see "Not imported").
+- `pages/NewDesign.tsx`: his palette item `appearance` and its imports; his Profile parts are
+  listed under "The designer's profile page" below.
 - `styles/desktop.css`: his roles block, `:root[data-theme='dark']`, the theme-swap and
   view-transition rules at the top as in his file; his dark `.nd.nd` block after
   `:root[data-theme='light'] .nd`; his `.yl-look*` rules after `.yl-set__state-text`. Our own
@@ -778,6 +778,34 @@ N%)`). `.yl-view img` keeps its white ground (a picture's).
   interface's windows. The interface's windows no longer force `themeSource = 'light'`.
 - Our own style sheets (`styles/features/*.css`) and `features/backdrop/DitherField.tsx`: the
   same literals on his roles, and the background field's ground follows the shown theme.
+
+### The designer's @ mentions of files (yolren `9898674`, 2026-12-17, draft)
+
+His @ mentions came from the same push (`MentionMenu.tsx`, the `mention` attachment in
+`message.ts`, `useFiles`/`filesFor` in `panel/QuickOpen.tsx`, the box's part in `Composer.tsx`).
+`MentionMenu.tsx` is his file unchanged under a header comment; his `.yl-mention__list` rule
+went into `styles/desktop.css` before `.yl-dd__me`, where his file has it.
+
+- `message.ts`: his `mention` attachment, `mentionFor` and the chip's `mention` branch, plus
+  `mentionWords` and `mentionTyped` (ours): the words a mention goes as and his `@` trigger as
+  functions, so the box, the draft and the tests share them. The chip also carries
+  `data-words`. Why: his engine sends a mention as a `file` part with `mention: true` (a field
+  in his contracts that ours do not have) and his host writes it into the agent's words as the
+  path in the project; here the window writes the same words itself, so nothing in
+  `packages/contracts` changes and every agent reads it the same way.
+- `chat/outgoing.ts`: a mention goes as those words, run on with the text around it (his
+  `outgoing` pushed a `file` part).
+- `panel/QuickOpen.tsx`: his `readFiles`, `useFiles`, `filesFor`, `Found` and `Marked` exports;
+  `readFiles` also forgets a read that failed, so the next @ asks again.
+- `Composer.tsx`: his mention state, keys, `putMention` and sheet. The folder is our `cwd`
+  (his `root`), `found` is memoised on the list and what is typed, and his chip placing
+  (`setIn`) is ours split out of `attach`. A typed `@` that the + menu's MCP servers row put in
+  lists servers, not files (`extras.serving()`).
+- `ResourceMenu.tsx` (ours): a typed `@` no longer lists MCP servers; only the + menu's MCP
+  servers row does. Why: his `@` is the file sheet.
+- `features/drafts/kept.ts` (ours): a kept draft writes a mention as its words (`wordsOfBox`).
+- Not taken: his transcript's `FileChip` for a mention (it needs the `mention` field on the
+  shown message); a sent mention shows as its path in the words.
 
 ### `apps/ui/src`: a skipped theme transition (2026-12-17)
 
@@ -806,6 +834,69 @@ along its top and bottom.
   `tastecode-app-icon.png` are byte for byte his. Why: his icon carries a light on its outer
   edge that reads as glass at 256 px and as a hard bright line along the top and bottom at the
   taskbar's size.
+
+### The designer's profile page (yolren `551b32f`, 2026-12-17)
+
+His page as he built it, on this app's data: the name and picture kept by the desktop shell, the
+figures counted by the server over its own chats. What his page shows that the server cannot
+count is left out (see "Not imported"). Imported files:
+
+- `PictureCrop.tsx`: byte-identical to his.
+- `Profile.tsx` (edited): `AGENT_LOGO[agent.id]` is `logoFor(agent)`; `modelLook` finds the
+  model by id in the agents' own model lists (else shows the id, as his did); the Totals tiles
+  are Chats, Turns, Tokens and Since (his Time worked, At API prices, Files changed and Pull
+  requests are left out) and the note keeps its first sentence; no Share button and no Share
+  section; "Yolren" reads `PRODUCT_NAME` (three sentences); `hours`, `MONEY` and
+  `SHARE_WEEKS` went with the figures and the card that used them. Why: the server's store
+  holds no time worked, prices, changed files or pull requests, and his Share does nothing.
+- `me.ts` (edited): `readStats()` asks the engine (`host.engine`) and answers null where there
+  is no server or it failed, instead of his `profile-demo.ts` figures; `shownName` falls back
+  to `PRODUCT_NAME`. Why: no example figures outside his demo; the product's name.
+- `ProfileMenu.tsx`: his `me` row (picture and name, opens the page) and his Profile row,
+  `onProfile`; the name is `shownName(me)` (was `PRODUCT_NAME`).
+- `pages/NewDesign.tsx`: his lazy `Profile`, `openProfile`, the profile tab closing back to
+  the tab before it, the page's render, the sidebar's picture and name from `useMe()`; not his
+  palette item. `PageTabs.tsx`: unchanged; the tab is a page kind in `pageKinds.tsx` (ours:
+  `PROFILE`, his `yl-ptab__face` picture as the tab's icon, not kept mounted, like Settings).
+- `icons.tsx`: his `ProfileIcon`. `host.ts`: `profile.watch` is sent again after a host
+  restart (his `WATCHES`).
+- `styles/desktop.css`: his rules from `.yl-dd__me .yl-dd__name` to the end of his file
+  (`.yl-ptab__face`, `.yl-prof*`, `.yl-heat*`, `.yl-crop*`, their reduced-motion rules),
+  appended at the end, without the Share rules.
+- `packages/host-contracts/src/profile-extra.ts` (ours): his `Profile` and the
+  `profile.watch`, `profile.save`, `profile.state` and `profile.stats` messages; `ProfileStats`
+  has only the figures the server counts, and `profile.stats` may carry an `error`.
+- `apps/desktop/src/host/profile.ts` (his, rewritten): kept in the app's data folder
+  (`HARNESS_HOST_DATA_DIR`, set by `main.ts` to the shell's data folder; on Windows
+  `%APPDATA%TasteCodeprofile.json`), never `~/.yolren`; the picture must be a PNG, JPEG or
+  WebP data URL of at most 600 000 characters whose bytes start like that kind of picture;
+  every window the host serves hears a change. `host/index.ts`: the `profile.watch` and
+  `profile.save` cases.
+- `apps/ui/src/engine/profile/service.ts` (ours): `profile.stats` from the server's
+  `profile.stats` (days in the window's time zone; sources and accounts named as `Agent.id` and
+  `AgentAccount.id`).
+
+### The limit card's ways forward (yolren `9898674`, 2026-12-17)
+
+From his `chat/Cards.tsx` (`LimitCard`), `chat/resume.ts`, `ResetButton.tsx`, `icons.tsx`
+(`LimitIcon`), `agents.ts` (`spendReset`, `isOut`, `resetsLeft`), the `.yl-reset` rules of
+`styles/desktop.css`, and in his contracts `agents.reset` with `AgentAccount.resets` and
+`resetting` (added to `packages/host-contracts` as optional fields and one message). His host's
+`spendReset` is the engine's `agents.reset` (`engine/agents/service.ts`), which asks the
+server's `usage.consumeReset`; the count comes from the limit row that declares it can be spent
+(`action: 'consume-reset'`). His words and layout are kept. Ours, for Leon's rule that no
+account is ever switched by itself:
+
+- `chat/resume.ts`: an armed turn also remembers its agent, account and setup; `decide` (pure,
+  clock as input) sends it once on that account or drops it; it goes out from the main window
+  (`chat/resumeWatch.ts`), not from the card, so it does not need the chat on screen; a Web Lock
+  and a fresh read of the storage make it go once across windows. An arming whose time passed
+  while the app was closed is dropped and the card asks (his card sends it late).
+- `ResetButton.tsx`: a confirming click before a reset is spent (his spends on the first click),
+  and one spend per account a minute across windows.
+- `chat/items.tsx`: the server marks no turn as stopped at a limit, so the newest failed turn
+  whose account is full by the readings gets the card.
+- `chat/store.ts`: sending, stopping, deleting or moving the chat drops its armed turn.
 
 ### `apps/ui/src`: the top row's height (2026-12-18)
 
@@ -846,23 +937,24 @@ the foot of Changes, which is ours: `panel/Commit.tsx` (a Ship button beside Com
 
 ## Not imported
 
-From yolren `551b32f`: the profile page (`Profile.tsx`, `PictureCrop.tsx`, `me.ts`,
-`profile-demo.ts`, his `ProfileIcon` and `ShareIcon`, the profile parts of `ProfileMenu.tsx`,
-`PageTabs.tsx`, `NewDesign.tsx` and `host.ts`, the `.yl-prof*`, `.yl-heat*`, `.yl-crop*`,
-`.yl-dd__me` and `.yl-ptab__face` rules, the `profile.*` messages and types in his contracts,
-and in his host `profile.ts`, `chat/stats.ts`, `readChatRecord` and the `profile.*` cases). Its
-name and picture are kept by his host in `~/.yolren/profile.json`, which nothing here may write,
-and its figures are added up from his host's chat files, which this app does not have (the
-server owns chats); its Share does nothing yet. Shipping it needs the name and picture kept by
-the server or the desktop shell and `profile.stats` answered by the engine from the server's
-chats. The desktop shell's icon files of the same commit (`apps/desktop/assets`, `Yolren.icon`,
-`scripts/icons.js`, the `electron-builder.yml` icon line, `dockIcon`) are brought in separately.
+From yolren `551b32f`: `profile-demo.ts` (his example figures), his `ShareIcon`, the Share
+button and Share section of `Profile.tsx` with their `.yl-prof__share` and `.yl-prof__card*`
+rules (his Share does nothing yet: "Coming soon"), the Totals tiles Time worked, At API prices,
+Files changed and Pull requests and the note's price sentence (the server's store does not hold
+those figures), his host's `chat/stats.ts`, `readChatRecord` and `profile.stats` case (his host
+read its own chat files; here the server answers), the `ProfileStats` fields `worked`, `cost`,
+`files`, `added`, `removed`, `prs`, `messages` per day and per-account `cost`, his family
+mapping of model ids to names in `modelLook` (`MODELS` is gone here), and his palette item
+`profile` in `NewDesign.tsx` (the page is reached from the profile menu only). The profile page
+itself is imported: see "The designer's profile page" above. The desktop shell's icon files of
+the same commit (`apps/desktop/assets`, `Yolren.icon`, `scripts/icons.js`, the
+`electron-builder.yml` icon line, `dockIcon`) are brought in separately.
 
 From yolren's history between `af9d962` and `1a6e64e`: his merged `unfinished/*` pull requests
 #3 to #13 (eleven commits, 170 files). Much of them came here earlier as his tastecode pull
 requests #2773 to #2800; the rest is not here (among others `FilePeek`, `Integrations`,
-`LinkMenu`, `MentionMenu`, `PullRequestActions`, `ResetButton`, `Sessions`, `chat/FileChip`,
-`chat/SitePreview`, `chat/resume`, `chat/worktree`, `drafts`, `links`, `repo`).
+`LinkMenu`, `MentionMenu`, `PullRequestActions`, `Sessions`, `chat/FileChip`,
+`chat/SitePreview`, `chat/worktree`, `drafts`, `links`, `repo`).
 
 `packages/mac-glass` (his macOS Liquid Glass addon, 6 files) is not in this repository: the
 scaffold imported it and the desktop step removed it. His own switches leave it off, and on

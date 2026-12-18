@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import type { ChatFile, ChatHunk, ChatItem, ChatToolKind } from '@yolren/contracts'
+import type { ChatFile, ChatHunk, ChatItem, ChatSetup, ChatToolKind } from '@yolren/contracts'
 import {
   ChangesIcon,
   DuplicateIcon,
@@ -35,6 +35,8 @@ import { PictureChip } from './Lightbox'
 import { refill } from './refill'
 import { HelperMeta } from '../features/subagents/parts'
 import { CutCard, LimitCard } from './Cards'
+import { useAccountOut } from '../agents'
+import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
 import {
   answerAsk,
@@ -975,6 +977,8 @@ function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatH
 }
 
 export function Turn({
+  chat,
+  setup,
   agent,
   account,
   item,
@@ -1005,9 +1009,23 @@ export function Turn({
   /** The chat's agent and the account it runs on, for a turn stopped at a limit. */
   agent?: string | undefined
   account?: string | undefined
+  /** The chat and its setup, for a limit card that arms the turn to carry on (resume.ts). */
+  chat?: string | undefined
+  setup?: ChatSetup | undefined
 }) {
   const { near, on } = useNear()
-  const card = last && !busy && (!!item.cut || !!item.limit)
+  // The server marks no turn as stopped at a limit: the newest turn that failed while its
+  // account is full by the readings counts as one (as the failed-turn menu reads it,
+  // accountRoom.ts), and gets the limit card.
+  const atLimit = useAccountOut(
+    agent,
+    account,
+    last && !busy && item.state === 'failed' && !item.cut,
+  )
+  // A turn armed to carry on at the reset keeps its card, also before the limits are read again.
+  const armedHere = useArmedTurn(chat, item.id)
+  const limit = !!item.limit || atLimit || armedHere
+  const card = last && !busy && (!!item.cut || limit)
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
   return (
@@ -1059,8 +1077,16 @@ export function Turn({
         </section>
       )}
       {card && item.cut && <CutCard ms={item.ms} busy={busy} onSay={onSay} />}
-      {card && item.limit && (
-        <LimitCard agent={agent} account={account} busy={busy} onSay={onSay} />
+      {card && limit && !item.cut && (
+        <LimitCard
+          chat={chat ?? ''}
+          turn={item.id}
+          agent={agent}
+          account={account}
+          setup={setup}
+          busy={busy}
+          onSay={onSay}
+        />
       )}
       <p className="yl-turn" data-state={item.state} hidden={card || undefined} {...on}>
         {item.cut ? (
@@ -1069,7 +1095,7 @@ export function Turn({
           ) : (
             `Cut off when ${PRODUCT_NAME} closed`
           )
-        ) : item.limit ? (
+        ) : limit ? (
           `Stopped at the limit after ${took(item.ms)}`
         ) : item.state === 'failed' ? (
           <>
