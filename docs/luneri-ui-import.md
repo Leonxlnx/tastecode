@@ -981,6 +981,10 @@ Leon's item 8 of the last-day plan: a chat that starts by itself at a set time.
 - `packages/host-contracts`: `schedules-extra.ts` (ours) and its two lines in `index.ts`.
 - `engine/chat/service.ts` (ours): `serverSetup`, so a schedule's setup reaches the server as a
   new chat's does; `engine/schedules/service.ts` (ours) answers `schedules.*`.
+- A project's menu (`features/sidebar/ProjectMenu.tsx`, ours) has Schedules…, which opens that
+  section with the project's schedules alone. The narrow-form rules are ours too
+  (`styles/features/schedules.css`, `f-sched-*`); none of his rules changed.
+
 ### Ship in the foot of Changes (2026-12-18)
 
 None of his files changed. Ship (commit, push and open the pull request in one go) lives in
