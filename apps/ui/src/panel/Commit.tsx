@@ -40,8 +40,10 @@ import {
   RunningIcon,
 } from '../icons'
 import { PullRequestIcon } from '../pages/NavIcons'
+import { shipSummary, SHIP_WORDS, type ShipResult } from '../features/commit/ship'
 import '../styles/features/commit.css'
 import { Tip } from '../Tip'
+import { ShipForm } from './Ship'
 
 const MAC = window.yolren
   ? window.yolren.platform === 'darwin'
@@ -145,6 +147,8 @@ export function CommitBox({
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<{ text: string; pr?: AskedPullRequest } | null>(null)
   const [form, setForm] = useState(false)
+  /** Ship's form is up, or its chain runs. */
+  const [shipping, setShipping] = useState(false)
   // The last commit's message: a pull request opened after it starts from it.
   const [last, setLast] = useState<string | null>(null)
   const alive = useRef(true)
@@ -237,7 +241,7 @@ export function CommitBox({
   const push = state?.push
   const create = state?.create
   const pr = state?.pr
-  const anything = files > 0 || push || create || pr || error || done || form
+  const anything = files > 0 || push || create || pr || error || done || form || shipping
   if (!anything) return null
 
   const ready = message.trim().length > 0 && !busy && !running
@@ -323,6 +327,38 @@ export function CommitBox({
     setForm(false)
     setDone({ text: COMMIT_WORDS.opened(answer.pr.number), pr: made })
     askPullRequest(made)
+  }
+
+  // What Ship did: a commit counts as the commit box's would, the branch is read again (with
+  // GitHub, so its pull request's chip and checks come), and the end says what happened.
+  const shipped = (result: ShipResult, text: string) => {
+    setShipping(false)
+    if (result.done.includes('commit')) {
+      drafted.current = null
+      setMessage((now) => (now === text ? '' : now))
+      setLast(text)
+      onChanged()
+    }
+    fresh.current = true
+    setReads((n) => n + 1)
+    const said = shipSummary(result)
+    if (result.failed) return setError(`${said}\n${result.failed.error}`)
+    const made = result.pr
+    setDone({
+      text: said,
+      ...(made && result.branch
+        ? {
+            pr: {
+              ...made,
+              title: text.trim().split('\n')[0]?.trim() ?? '',
+              branch: result.branch,
+              ...(result.base ? { base: result.base } : {}),
+              draft: false,
+              folder: path,
+            },
+          }
+        : {}),
+    })
   }
 
   const showPr = () => {
@@ -419,7 +455,23 @@ export function CommitBox({
         />
       )}
 
-      {form && create ? (
+      {shipping ? (
+        <ShipForm
+          key="ship"
+          path={path}
+          chat={chat}
+          title={summary?.title}
+          branch={branch}
+          state={state}
+          message={message}
+          blocked={running}
+          onDone={shipped}
+          onCancel={() => {
+            setError(null)
+            setShipping(false)
+          }}
+        />
+      ) : form && create ? (
         <PullRequestForm
           key="pr"
           branch={create.branch}
@@ -483,6 +535,22 @@ export function CommitBox({
                 <Tip label={COMMIT_WORDS.draftHint} above />
               </button>
               <span className="yl-side__gap" />
+              {head && (
+                <button
+                  type="button"
+                  className="f-commit-btn yl-hov yl-tipped"
+                  aria-label={SHIP_WORDS.shipHint}
+                  disabled={busy !== null || running}
+                  onClick={() => {
+                    setError(null)
+                    setDone(null)
+                    setShipping(true)
+                  }}
+                >
+                  {SHIP_WORDS.ship}
+                  <Tip label={SHIP_WORDS.shipHint} above end />
+                </button>
+              )}
               <button
                 className="f-commit-btn yl-tipped"
                 data-ink=""
@@ -498,7 +566,7 @@ export function CommitBox({
         )
       )}
 
-      {running && (files > 0 || push || form) && (
+      {running && (files > 0 || push || form || shipping) && (
         <p className="yl-set__note f-commit-note">{COMMIT_WORDS.wait}</p>
       )}
       {error && (
