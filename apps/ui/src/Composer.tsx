@@ -158,6 +158,7 @@ import {
 } from './workspace'
 import { openFeedback } from './features/feedback/feedback'
 import { PLAN_MODE } from './chat/plan'
+import { NEEDS_FOLDER, runParallel, useParallelEnabled } from './features/parallel/parallel'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -189,6 +190,9 @@ export function Composer({
   const [parts, setParts] = useState<Part[]>([])
   const bullets = useBullets()
   const [statusOpen, setStatusOpen] = useState(false)
+  // Several runs of one prompt: /parallel, only while the server has them on.
+  const parallel = useParallelEnabled()
+  const [parallelNote, setParallelNote] = useState<string | null>(null)
   // How hard the model thinks before it answers: one of the model's own levels.
   const [effort, setEffort] = useState(() => loadChoices().effort)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
@@ -365,6 +369,7 @@ export function Composer({
     ...(canPlan ? { plan: true } : {}),
     ...(runner ? { models: (runner.models ?? []).map((one) => one.name) } : {}),
     ...(runner ? { efforts: inUse.efforts } : {}),
+    ...(parallel ? { parallel: true } : {}),
   }
   const commands = slash
     ? matching(
@@ -548,6 +553,27 @@ export function Composer({
       setPlanning(!plan)
       setPermissionMoved(true)
       choose({ plan: !plan })
+    } else if (name === 'parallel') {
+      const cwd = chat ? chat.cwd : folder
+      if (!agent || !cwd) {
+        setParallelNote(NEEDS_FOLDER)
+        return true
+      }
+      setParallelNote('…')
+      void runParallel(rest, {
+        cwd,
+        setup: {
+          ...agent,
+          effort: level,
+          mode: mode.id,
+          ...tierFor(inUse.id),
+          ...(account ? { account } : {}),
+        },
+        ...(branch ? { where: { base: branch } } : {}),
+      }).then(
+        (said) => setParallelNote(said || null),
+        (error: unknown) => setParallelNote(error instanceof Error ? error.message : String(error)),
+      )
     } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
     } else if (name === 'model' && !rest.trim()) {
@@ -879,6 +905,11 @@ export function Composer({
       ) : note === 'switch-failed' && switchError ? (
         <p className="yl-chat__note f-git-error" role="alert">
           {switchError.text}
+        </p>
+      ) : null}
+      {parallel && parallelNote ? (
+        <p className="yl-chat__note" role="status" style={{ whiteSpace: 'pre-line' }}>
+          {parallelNote}
         </p>
       ) : null}
       <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />

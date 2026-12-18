@@ -67,6 +67,7 @@ import type {
 } from './core/types'
 import { createHelpersService } from './helpers/service'
 import { createImportsService, type ImportsClientMessage } from './imports/service'
+import { createParallelService, type ParallelClientMessage } from './parallel/service'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
@@ -139,6 +140,8 @@ const isSchedules = (message: ClientMessage): message is SchedulesClientMessage 
   message.type.startsWith('schedules.')
 const isImports = (message: ClientMessage): message is ImportsClientMessage =>
   message.type.startsWith('imports.')
+const isParallel = (message: ClientMessage): message is ParallelClientMessage =>
+  message.type.startsWith('parallel.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -235,6 +238,12 @@ export function startEngine(
     ...(isDesktop ? { pickFolder: pickSkillFolder } : {}),
   })
   const workspace = createWorkspaceService({ connection, emit, threadOf: chat.threadOf })
+  const parallel = createParallelService({
+    connection,
+    emit,
+    runSetup: chat.runSetup,
+    threadOf: chat.threadOf,
+  })
   const prs = createPrService({ connection, emit })
   const shell = createShellService({ connection, emit })
   // A chat's helpers: read from what the chat half tells the window, and their own messages.
@@ -306,7 +315,8 @@ export function startEngine(
       isDevices(message) ||
       isComputer(message) ||
       isSchedules(message) ||
-      isImports(message),
+      isImports(message) ||
+      isParallel(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
@@ -332,6 +342,7 @@ export function startEngine(
       else if (isComputer(message)) computer.handle(message)
       else if (isSchedules(message)) schedules.handle(message)
       else if (isImports(message)) imports.handle(message)
+      else if (isParallel(message)) parallel.handle(message)
     },
     on,
   }
