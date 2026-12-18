@@ -11,6 +11,7 @@ import { modelKey } from '../models'
 import { ProviderLogo } from '../ProviderLogo'
 import { Heading, Toggle } from '../Settings'
 import { canSetUp, hideModels } from '../features/agentset/store'
+import { Looking } from './Looking'
 import '../styles/features/agentset.css'
 
 /** Models: a solid stack of three layers, the top one whole. */
@@ -87,7 +88,7 @@ export function Models() {
         on it keeps it.
       </p>
       {!canSetUp() ? null : !known ? (
-        <p className="yl-set__hint">Looking for your agents…</p>
+        <Looking />
       ) : listed.length === 0 ? (
         <div className="yl-set__sheet">
           <div className="yl-set__card">

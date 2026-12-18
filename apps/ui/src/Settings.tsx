@@ -76,6 +76,7 @@ import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { renameAccount } from './features/agentset/store'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
+import { Looking } from './settings/Looking'
 import { limitsUnread } from './engine/agents/limits'
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -634,7 +635,7 @@ function Agents() {
       {known ? (
         agents.map((agent) => <AgentSheet key={agent.id} agent={agent} now={now} />)
       ) : (
-        <p className="yl-set__hint">Looking for your agents…</p>
+        <Looking />
       )}
       <AgentGroups />
     </>

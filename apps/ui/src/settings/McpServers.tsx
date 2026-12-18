@@ -33,6 +33,7 @@ import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading, Segments } from '../Settings'
 import { Tip } from '../Tip'
 import { useEscapeCloses } from './escape'
+import { Looking } from './Looking'
 import '../styles/features/mcp.css'
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
@@ -525,10 +526,7 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           {!state.agentsKnown ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Looking for your agents…
-            </p>
+            <Looking className="yl-set__loading" running />
           ) : !state.agent ? (
             <p className="yl-set__loading">No agent is installed yet.</p>
           ) : !cwd ? (
