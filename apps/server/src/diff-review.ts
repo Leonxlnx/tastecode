@@ -139,9 +139,11 @@ async function readBytes(file: string): Promise<Buffer | null> {
 }
 
 /**
- * Puts back what one reject took out, byte for byte, as long as every file it wrote still
- * stands exactly as the reject left it; otherwise writes nothing. Forgets that reject's
- * decision (the one before it comes back).
+ * Puts back what one reject took out, byte for byte, as long as the lines it wrote (and
+ * the lines around them) still stand exactly as the reject left it; otherwise writes
+ * nothing. Other lines of the same file may have changed since, as another undo or its
+ * putting back does, so undos can be put back in any order. Forgets that reject's decision
+ * (the one before it comes back).
  */
 export async function restoreRejectedFiles(
   repoPath: string,
@@ -150,20 +152,77 @@ export async function restoreRejectedFiles(
   store: Store,
 ): Promise<SessionDiff> {
   const now = await Promise.all(rejected.files.map((one) => readBytes(one.path)))
-  const same = (a: Buffer | null, b: Buffer | null) =>
-    a === null || b === null ? a === b : a.equals(b)
-  if (rejected.files.some((one, i) => !same(one.after, now[i]!))) throw new StaleRejectError()
-  for (const one of rejected.files) {
-    if (one.before === null) await rm(one.path, { force: true })
+  const restored = rejected.files.map((one, i) => putBackBytes(one, now[i]!))
+  if (restored.some((bytes) => bytes === undefined)) throw new StaleRejectError()
+  for (const [i, one] of rejected.files.entries()) {
+    const bytes = restored[i]!
+    if (bytes === null) await rm(one.path, { force: true })
     else {
       await mkdir(path.dirname(one.path), { recursive: true })
-      await writeFile(one.path, one.before)
+      await writeFile(one.path, bytes)
     }
   }
   if (rejected.previous) store.setDiffDecision(threadId, rejected.target, rejected.previous)
   else store.clearDiffDecision(threadId, rejected.target)
   return readSessionDiff(repoPath, threadId, store)
 }
+
+/** Unchanged lines on each side of a put-back region that must still match, as in Git's patches. */
+const PUT_BACK_CONTEXT = 3
+
+/**
+ * The bytes that put one file's reject back into `now`: null deletes the file, undefined
+ * means the lines the reject wrote (or the lines around them) changed since, so it can't.
+ */
+export function putBackBytes(file: FileBytes, now: Buffer | null): Buffer | null | undefined {
+  const same = (a: Buffer | null, b: Buffer | null) =>
+    a === null || b === null ? a === b : a.equals(b)
+  if (same(file.after, now)) return file.before
+  // A file the reject made or removed is put back only exactly as it left it.
+  if (file.before === null || file.after === null || now === null) return undefined
+  // Byte-exact text: latin1 maps every byte to one character and back.
+  const lines = (bytes: Buffer) => bytes.toString('latin1').match(/[^\n]*\n|[^\n]+$/g) ?? []
+  const before = lines(file.before)
+  const after = lines(file.after)
+  const current = lines(now)
+
+  // What the reject changed: `after` lines [prefix, after.length - suffix) replaced the
+  // `before` lines [prefix, before.length - suffix).
+  let prefix = 0
+  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix])
+    prefix += 1
+  let suffix = 0
+  while (
+    suffix < before.length - prefix &&
+    suffix < after.length - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+  )
+    suffix += 1
+  const leading = after.slice(Math.max(0, prefix - PUT_BACK_CONTEXT), prefix)
+  const trailing = after.slice(after.length - suffix, after.length - suffix + PUT_BACK_CONTEXT)
+  const needle = [...leading, ...after.slice(prefix, after.length - suffix), ...trailing]
+  // Less context than asked for means the region touches the file's start or end.
+  const atStart = prefix < PUT_BACK_CONTEXT
+  const atEnd = suffix < PUT_BACK_CONTEXT
+  const expected = prefix - leading.length
+
+  // Where those lines stand now; the nearest to where they stood, as `git apply` picks.
+  let found = -1
+  for (let start = 0; start + needle.length <= current.length; start++) {
+    if (atStart && start !== 0) break
+    if (atEnd && start + needle.length !== current.length) continue
+    if (!needle.every((line, i) => current[start + i] === line)) continue
+    if (found < 0 || Math.abs(start - expected) < Math.abs(found - expected)) found = start
+  }
+  if (found < 0) return undefined
+  const replaced = [
+    ...current.slice(0, found + leading.length),
+    ...before.slice(prefix, before.length - suffix),
+    ...current.slice(found + needle.length - trailing.length),
+  ]
+  return Buffer.from(replaced.join(''), 'latin1')
+}
+
 async function currentDiff(
   repoPath: string,
   threadId: string,

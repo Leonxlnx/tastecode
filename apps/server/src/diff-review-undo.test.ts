@@ -126,16 +126,114 @@ describe('undoing one hunk in Changes, and putting it back', () => {
     expect(read('three.txt')).toBe(meanwhile)
   }, 30_000)
 
-  it('refuses to put an undo back once anything in the file changed, and writes nothing', async () => {
+  it('refuses to put an undo back when a line next to it changed, and writes nothing', async () => {
     writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 20: 'undo me' }))
     const rejected = await undoHunk('three.txt', 0)
-    const meanwhile = numbered(40, { 2: 'edited far away' })
+    // Line 18 is one of the three unchanged lines Git kept around the hunk.
+    const meanwhile = numbered(40, { 18: 'written meanwhile' })
     writeFileSync(path.join(repo, 'three.txt'), meanwhile)
 
     await expect(restoreRejectedFiles(repo, 'chat', rejected, store)).rejects.toBeInstanceOf(
       StaleRejectError,
     )
     expect(read('three.txt')).toBe(meanwhile)
+  }, 30_000)
+
+  it('puts an undo back when only lines far from it changed, where they now stand', async () => {
+    writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 20: 'undo me' }))
+    const rejected = await undoHunk('three.txt', 0)
+    // Two lines added near the top move the undone line down by two.
+    const meanwhile = 'added one\nadded two\n' + numbered(40, { 2: 'edited far away' })
+    writeFileSync(path.join(repo, 'three.txt'), meanwhile)
+
+    await restoreRejectedFiles(repo, 'chat', rejected, store)
+
+    expect(read('three.txt')).toBe(
+      'added one\nadded two\n' + numbered(40, { 2: 'edited far away', 20: 'undo me' }),
+    )
+  }, 30_000)
+
+  it('puts back two undone hunks of one file in either order', async () => {
+    const edited = numbered(40, { 5: 'first edit', 30: 'second edit' })
+    for (const order of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      writeFileSync(path.join(repo, 'three.txt'), edited)
+      const undos = [await undoHunk('three.txt', 0), await undoHunk('three.txt', 0)]
+      expect(read('three.txt')).toBe(numbered(40))
+
+      await restoreRejectedFiles(repo, 'chat', undos[order[0]!]!, store)
+      expect(read('three.txt')).toBe(
+        numbered(40, order[0] === 0 ? { 5: 'first edit' } : { 30: 'second edit' }),
+      )
+      await restoreRejectedFiles(repo, 'chat', undos[order[1]!]!, store)
+      expect(read('three.txt'), `order ${order.join(',')}`).toBe(edited)
+    }
+  }, 60_000)
+
+  it('puts back three undone hunks of one file in every order, line counts changing', async () => {
+    // The first hunk adds two lines and the third removes one, so each undo moves the lines
+    // of the hunks after it, and each putting back moves them again.
+    const original = numbered(40)
+    const edited = original
+      .replace('line 5\n', 'line 5\nadded a\nadded b\n')
+      .replace('line 20\n', 'line 20, edited\n')
+      .replace('line 35\n', '')
+    const edits = [
+      (text: string) => text.replace('line 5\n', 'line 5\nadded a\nadded b\n'),
+      (text: string) => text.replace('line 20\n', 'line 20, edited\n'),
+      (text: string) => text.replace('line 35\n', ''),
+    ]
+    const orders = [
+      [0, 1, 2],
+      [0, 2, 1],
+      [1, 0, 2],
+      [1, 2, 0],
+      [2, 0, 1],
+      [2, 1, 0],
+    ]
+    for (const order of orders) {
+      writeFileSync(path.join(repo, 'three.txt'), edited)
+      // Undone top to bottom, so undo i took out edit i.
+      const undos = [
+        await undoHunk('three.txt', 0),
+        await undoHunk('three.txt', 0),
+        await undoHunk('three.txt', 0),
+      ]
+      expect(read('three.txt')).toBe(original)
+
+      const back = new Set<number>()
+      for (const index of order) {
+        await restoreRejectedFiles(repo, 'chat', undos[index]!, store)
+        back.add(index)
+        const expected = edits.reduce(
+          (text, edit, i) => (back.has(i) ? edit(text) : text),
+          original,
+        )
+        expect(read('three.txt'), `order ${order.join(',')}`).toBe(expected)
+      }
+    }
+  }, 120_000)
+
+  it('still refuses the older undo when its own lines changed after a later undo', async () => {
+    writeFileSync(
+      path.join(repo, 'three.txt'),
+      numbered(40, { 5: 'first edit', 30: 'second edit' }),
+    )
+    const older = await undoHunk('three.txt', 0)
+    const newer = await undoHunk('three.txt', 0)
+    // A real change on the older undo's line, after both undos.
+    const meanwhile = numbered(40, { 5: 'written meanwhile' })
+    writeFileSync(path.join(repo, 'three.txt'), meanwhile)
+
+    await expect(restoreRejectedFiles(repo, 'chat', older, store)).rejects.toBeInstanceOf(
+      StaleRejectError,
+    )
+    expect(read('three.txt')).toBe(meanwhile)
+    // The newer one's lines are untouched, so it still goes back.
+    await restoreRejectedFiles(repo, 'chat', newer, store)
+    expect(read('three.txt')).toBe(numbered(40, { 5: 'written meanwhile', 30: 'second edit' }))
   }, 30_000)
 
   it('keeps an LF file LF where Git would write CRLF (core.autocrlf true)', async () => {
