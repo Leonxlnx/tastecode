@@ -901,7 +901,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
             />
           </div>
         )}
-        {!first && <StartPage ports={ports} onOpen={go} />}
+        {!first && <StartPage ports={ports} onOpen={go} waiting={waiting} />}
       </div>
       {real && <Downloads />}
     </>
@@ -922,18 +922,26 @@ function ServerIcon({ port }: { port: number }) {
   )
 }
 
+/** Said under "Open a page" for a tab held back because its page froze the window last time. */
+export const WAITING_DETAIL =
+  'This page froze the window last time, so it waits. Press Enter in the address or Reload to load it.'
+
 function StartPage({
   ports,
   onOpen,
+  waiting,
 }: {
   ports: { port: number; command: string }[] | null
   onOpen: (url: string) => void
+  waiting: boolean
 }) {
   return (
     <div className="yl-start">
       <div className="yl-start__intro">
         <p className="yl-empty__title">Open a page</p>
-        <p className="yl-empty__detail">Type an address above, or open a server on this machine.</p>
+        <p className="yl-empty__detail">
+          {waiting ? WAITING_DETAIL : 'Type an address above, or open a server on this machine.'}
+        </p>
       </div>
       <h3 className="yl-start__heading">Running here</h3>
       {ports === null ? null : ports.length === 0 ? (
