@@ -6444,10 +6444,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   max-height: 60vh;
   padding: 6px;
   overflow-y: auto;
-  border: 0.5px solid var(--yl-card-line);
+  border: 0.5px solid var(--yl-menu-edge);
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
   background: var(--yl-menu-tray);
+  background-clip: padding-box;
+  box-shadow: var(--yl-menu-shadow);
+  animation: yl-dd-in 180ms var(--nd-glide);
 }
 
 .yl-set__found .yl-set__hint {
