@@ -1,86 +1,64 @@
-import type { CSSProperties, ReactNode } from 'react'
+import {
+  Component,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { FailedIcon, FileIcon, RunningIcon, SkippedIcon, TaskDoneIcon } from '../icons'
 import { CheckIcon, FolderIcon } from '../pages/NavIcons'
-import { lag, number, pairs, SHADES, words } from './visualKit'
+import { CodeBlock } from './CodeBlock'
+import { beyond, lag, number, pairs, SHADES, toNumber, words } from './visualKit'
 import { MORE } from './VisualKinds'
+import { parseVisual, visualLines, type Spec } from './visualSpec'
+
+export { parseVisual }
 
 type Cell = string | number | boolean | null
+type Of<T> = { spec: Spec & T }
 
-type Spec =
-  | { type: 'bars'; title?: string; note?: string; unit?: string; items: [string, number][] }
-  | { type: 'stats'; title?: string; note?: string; items: [string, Cell, string?][] }
-  | { type: 'steps'; title?: string; note?: string; items: (string | [string, string])[] }
-  | { type: 'compare'; title?: string; note?: string; cols: string[]; rows: Cell[][] }
-  | { type: 'tree'; title?: string; note?: string; items: (string | [string, string])[] }
-  | { type: 'ring'; title?: string; note?: string; items: [string, number][] }
-  | { type: 'line'; title?: string; note?: string; unit?: string; items: [string, number][] }
-  | { type: 'timeline'; title?: string; note?: string; items: [string, string, string?][] }
-  | { type: 'checks'; title?: string; note?: string; items: [string, string, string?][] }
-  | { type: 'share'; title?: string; note?: string; unit?: string; items: [string, number][] }
-  | { type: 'heat'; title?: string; note?: string; cols?: number; items: number[] }
-  | { type: keyof typeof MORE; title?: string; note?: string; [key: string]: unknown }
-
-const KINDS = new Set([
-  'bars',
-  'stats',
-  'steps',
-  'compare',
-  'tree',
-  'ring',
-  'line',
-  'timeline',
-  'checks',
-  'share',
-  'heat',
-])
-
-export function parseVisual(source: string): Spec | null {
-  try {
-    const spec = JSON.parse(source) as Spec
-    if (spec && typeof spec === 'object' && spec.type in MORE) return spec
-    if (!spec || !KINDS.has(spec.type)) return null
-    if (spec.type === 'compare')
-      return Array.isArray(spec.cols) && Array.isArray(spec.rows) ? spec : null
-    return Array.isArray(spec.items) && spec.items.length ? spec : null
-  } catch {
-    return null
-  }
+function More({ items, most }: { items: unknown; most: number }) {
+  const n = beyond(items, most)
+  return n > 0 ? <p className="yl-vis__more">{n} more not shown</p> : null
 }
 
-function Bars({ spec }: { spec: Extract<Spec, { type: 'bars' }> }) {
-  const items = spec.items.filter((item) => Array.isArray(item) && Number.isFinite(item[1]))
+function Bars({ spec }: Of<{ items: unknown }>) {
+  const items = pairs(spec.items)
   const top = Math.max(...items.map(([, n]) => Math.abs(n)), 0) || 1
   return (
-    <div className="yl-vis__bars">
-      {items.slice(0, 16).map(([label, n], i) => (
-        <div key={i} className="yl-vis__bar" style={lag(i, 45)}>
-          <span className="yl-vis__label">{words(label)}</span>
-          <span className="yl-vis__track">
-            <span className="yl-vis__fill" style={{ width: `${(Math.abs(n) / top) * 100}%` }} />
-          </span>
-          <span className="yl-vis__value">{number(n, spec.unit)}</span>
-        </div>
-      ))}
-    </div>
+    <>
+      <div className="yl-vis__bars">
+        {items.slice(0, 16).map(([label, n], i) => (
+          <div key={i} className="yl-vis__bar" style={lag(i, 45)}>
+            <span className="yl-vis__label">{label}</span>
+            <span className="yl-vis__track">
+              <span
+                className="yl-vis__fill"
+                data-neg={n < 0 || undefined}
+                style={{ width: `${(Math.abs(n) / top) * 100}%` }}
+              />
+            </span>
+            <span className="yl-vis__value">{number(n, spec.unit)}</span>
+          </div>
+        ))}
+      </div>
+      <More items={items} most={16} />
+    </>
   )
 }
 
-function Stats({ spec }: { spec: Extract<Spec, { type: 'stats' }> }) {
+function Stats({ spec }: Of<{ items: unknown[] }>) {
+  const items = spec.items.filter(Array.isArray) as [unknown, unknown, unknown?][]
   return (
     <div className="yl-vis__stats">
-      {spec.items.slice(0, 8).map(([label, value, note], i) => {
-        const way = note
-          ? /^\s*[+↑]/.test(note)
-            ? 'up'
-            : /^\s*[-−↓]/.test(note)
-              ? 'down'
-              : ''
-          : ''
+      {items.slice(0, 8).map(([label, value, change], i) => {
+        const note = words(change)
+        const way = /^\s*[+↑]/.test(note) ? 'up' : /^\s*[-−↓]/.test(note) ? 'down' : ''
+        const n = typeof value === 'number' ? toNumber(value) : null
         return (
           <div key={i} className="yl-vis__stat" style={lag(i, 50)}>
-            <span className="yl-vis__big">
-              {typeof value === 'number' ? number(value) : words(value)}
-            </span>
+            <span className="yl-vis__big">{n === null ? words(value) || '–' : number(n)}</span>
             <span className="yl-vis__label">{words(label)}</span>
             {note && (
               <span className="yl-vis__delta" data-way={way || undefined}>
@@ -94,96 +72,106 @@ function Stats({ spec }: { spec: Extract<Spec, { type: 'stats' }> }) {
   )
 }
 
-function Steps({ spec }: { spec: Extract<Spec, { type: 'steps' }> }) {
+function Steps({ spec }: Of<{ items: unknown[] }>) {
   return (
-    <ol className="yl-vis__steps">
-      {spec.items.slice(0, 12).map((item, i) => {
-        const [head, detail] = Array.isArray(item) ? item : [item, '']
-        return (
-          <li key={i} className="yl-vis__step" style={lag(i, 60)}>
-            <span className="yl-vis__num">{i + 1}</span>
-            <span className="yl-vis__says">
-              <span className="yl-vis__head">{words(head)}</span>
-              {detail && <span className="yl-vis__detail">{words(detail)}</span>}
-            </span>
-          </li>
-        )
-      })}
-    </ol>
+    <>
+      <ol className="yl-vis__steps">
+        {spec.items.slice(0, 12).map((item, i) => {
+          const [head, detail] = Array.isArray(item) ? item : [item, '']
+          return (
+            <li key={i} className="yl-vis__step" style={lag(i, 60)}>
+              <span className="yl-vis__num">{i + 1}</span>
+              <span className="yl-vis__says">
+                <span className="yl-vis__head">{words(head)}</span>
+                {words(detail) && <span className="yl-vis__detail">{words(detail)}</span>}
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+      <More items={spec.items} most={12} />
+    </>
   )
 }
 
 function Mark({ value }: { value: Cell }): ReactNode {
   if (value === true || value === 'yes' || value === '✓')
     return (
-      <span className="yl-vis__yes" aria-label="Yes">
+      <span className="yl-vis__yes" role="img" aria-label="Yes">
         <CheckIcon size={12} />
       </span>
     )
   if (value === false || value === 'no' || value === '✗')
-    return <span className="yl-vis__no" aria-label="No" />
+    return <span className="yl-vis__no" role="img" aria-label="No" />
   if (typeof value === 'number') return number(value)
   return words(value)
 }
 
-function Compare({ spec }: { spec: Extract<Spec, { type: 'compare' }> }) {
+function Compare({ spec }: Of<{ cols: unknown[]; rows: unknown[] }>) {
   const cols = spec.cols.slice(0, 5)
+  const rows = spec.rows.filter(Array.isArray) as Cell[][]
   return (
-    <div className="yl-vis__table">
-      <table>
-        <thead>
-          <tr>
-            <th />
-            {cols.map((col, i) => (
-              <th key={i}>{words(col)}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {spec.rows.slice(0, 14).map((row, i) => (
-            <tr key={i} style={lag(i, 35)}>
-              <th scope="row">{words(row[0])}</th>
-              {cols.map((_, c) => (
-                <td key={c}>
-                  <Mark value={row[c + 1] ?? null} />
-                </td>
+    <>
+      <div className="yl-vis__table">
+        <table>
+          <thead>
+            <tr>
+              <th />
+              {cols.map((col, i) => (
+                <th key={i}>{words(col)}</th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.slice(0, 14).map((row, i) => (
+              <tr key={i} style={lag(i, 35)}>
+                <th scope="row">{words(row[0])}</th>
+                {cols.map((_, c) => (
+                  <td key={c}>
+                    <Mark value={row[c + 1] ?? null} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <More items={rows} most={14} />
+    </>
   )
 }
 
-function Tree({ spec }: { spec: Extract<Spec, { type: 'tree' }> }) {
+function Tree({ spec }: Of<{ items: unknown[] }>) {
   return (
-    <div className="yl-vis__tree">
-      {spec.items.slice(0, 40).map((item, i) => {
-        const [line, note] = Array.isArray(item) ? item : [item, '']
-        const text = words(line)
-        const depth = Math.min(Math.floor((text.length - text.trimStart().length) / 2), 8)
-        const name = text.trim()
-        const folder = name.endsWith('/')
-        return (
-          <div
-            key={i}
-            className="yl-vis__node"
-            style={{ ...lag(i, 18), '--yl-vis-depth': depth } as CSSProperties}
-          >
-            <span className="yl-vis__glyph">
-              {folder ? <FolderIcon size={14} /> : <FileIcon size={14} />}
-            </span>
-            <span className="yl-vis__name">{folder ? name.slice(0, -1) : name}</span>
-            {note && <span className="yl-vis__note">{words(note)}</span>}
-          </div>
-        )
-      })}
-    </div>
+    <>
+      <div className="yl-vis__tree">
+        {spec.items.slice(0, 40).map((item, i) => {
+          const [line, note] = Array.isArray(item) ? item : [item, '']
+          const text = words(line)
+          const depth = Math.min(Math.floor((text.length - text.trimStart().length) / 2), 8)
+          const name = text.trim()
+          const folder = name.endsWith('/')
+          return (
+            <div
+              key={i}
+              className="yl-vis__node"
+              style={{ ...lag(i, 18), '--yl-vis-depth': depth } as CSSProperties}
+            >
+              <span className="yl-vis__glyph">
+                {folder ? <FolderIcon size={14} /> : <FileIcon size={14} />}
+              </span>
+              <span className="yl-vis__name">{folder ? name.slice(0, -1) : name}</span>
+              {words(note) && <span className="yl-vis__note">{words(note)}</span>}
+            </div>
+          )
+        })}
+      </div>
+      <More items={spec.items} most={40} />
+    </>
   )
 }
 
-function Ring({ spec }: { spec: Extract<Spec, { type: 'ring' }> }) {
+function Ring({ spec }: Of<{ items: unknown }>) {
   return (
     <div className="yl-vis__rings">
       {pairs(spec.items)
@@ -206,7 +194,7 @@ function Ring({ spec }: { spec: Extract<Spec, { type: 'ring' }> }) {
                 </svg>
                 <span className="yl-vis__ring-n">{Math.round(share)}%</span>
               </span>
-              <span className="yl-vis__label">{words(label)}</span>
+              <span className="yl-vis__label">{label}</span>
             </div>
           )
         })}
@@ -214,26 +202,34 @@ function Ring({ spec }: { spec: Extract<Spec, { type: 'ring' }> }) {
   )
 }
 
-function Line({ spec }: { spec: Extract<Spec, { type: 'line' }> }) {
+function Line({ spec }: Of<{ items: unknown }>) {
   const items = pairs(spec.items).slice(0, 60)
-  if (items.length < 2) return null
   const values = items.map(([, n]) => n)
+  const first = values[0] ?? 0
+  const last = values[values.length - 1] ?? 0
+  if (items.length < 2)
+    return (
+      <div className="yl-vis__line">
+        <div className="yl-vis__line-head">
+          <span className="yl-vis__big">{number(last, spec.unit)}</span>
+          <span className="yl-vis__label">{items[0]?.[0]}</span>
+        </div>
+      </div>
+    )
   const low = Math.min(...values)
   const high = Math.max(...values)
   const span = high - low || 1
   const at = values.map((n, i) => [(i / (values.length - 1)) * 100, 36 - ((n - low) / span) * 32])
   const line = at.map(([x, y]) => `${x},${y}`).join(' ')
   const [endX, endY] = at[at.length - 1]!
-  const first = values[0]!
-  const last = values[values.length - 1]!
   const change = first ? ((last - first) / Math.abs(first)) * 100 : 0
   return (
     <div className="yl-vis__line">
       <div className="yl-vis__line-head">
         <span className="yl-vis__big">{number(last, spec.unit)}</span>
-        {first !== last && (
+        {first !== 0 && Math.round(change) !== 0 && (
           <span className="yl-vis__delta" data-way={change > 0 ? 'up' : 'down'}>
-            {change > 0 ? '↑' : '↓'} {Math.abs(Math.round(change))}%
+            {change > 0 ? '↑' : '↓'} {number(Math.abs(Math.round(change)))}%
           </span>
         )}
       </div>
@@ -245,30 +241,33 @@ function Line({ spec }: { spec: Extract<Spec, { type: 'line' }> }) {
         <span className="yl-vis__dot" style={{ left: `${endX}%`, top: `${(endY! / 40) * 100}%` }} />
       </div>
       <div className="yl-vis__axis">
-        <span>{words(items[0]![0])}</span>
-        <span>{words(items[items.length - 1]![0])}</span>
+        <span>{items[0]![0]}</span>
+        <span>{items[items.length - 1]![0]}</span>
       </div>
     </div>
   )
 }
 
-function Timeline({ spec }: { spec: Extract<Spec, { type: 'timeline' }> }) {
+function Timeline({ spec }: Of<{ items: unknown[] }>) {
   return (
-    <ol className="yl-vis__times">
-      {spec.items.slice(0, 14).map((item, i) => {
-        const [time, what, detail] = Array.isArray(item) ? item : ['', item, '']
-        return (
-          <li key={i} className="yl-vis__time" style={lag(i, 55)}>
-            <span className="yl-vis__when">{words(time)}</span>
-            <span className="yl-vis__pin" />
-            <span className="yl-vis__says">
-              <span className="yl-vis__head">{words(what)}</span>
-              {detail && <span className="yl-vis__detail">{words(detail)}</span>}
-            </span>
-          </li>
-        )
-      })}
-    </ol>
+    <>
+      <ol className="yl-vis__times">
+        {spec.items.slice(0, 14).map((item, i) => {
+          const [time, what, detail] = Array.isArray(item) ? item : ['', item, '']
+          return (
+            <li key={i} className="yl-vis__time" style={lag(i, 55)}>
+              <span className="yl-vis__when">{words(time)}</span>
+              <span className="yl-vis__pin" />
+              <span className="yl-vis__says">
+                <span className="yl-vis__head">{words(what)}</span>
+                {words(detail) && <span className="yl-vis__detail">{words(detail)}</span>}
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+      <More items={spec.items} most={14} />
+    </>
   )
 }
 
@@ -277,6 +276,7 @@ const STATES: Record<string, string> = {
   passed: 'pass',
   ok: 'pass',
   done: 'pass',
+  success: 'pass',
   fail: 'fail',
   failed: 'fail',
   error: 'fail',
@@ -287,19 +287,26 @@ const STATES: Record<string, string> = {
   running: 'run',
 }
 
-function Checks({ spec }: { spec: Extract<Spec, { type: 'checks' }> }) {
-  const items = spec.items.filter(Array.isArray).slice(0, 16)
-  const passed = items.filter(([, state]) => STATES[words(state).toLowerCase()] === 'pass').length
+const SAID: Record<string, string> = {
+  pass: 'passed',
+  fail: 'failed',
+  skip: 'skipped',
+  run: 'running',
+}
+
+function Checks({ spec }: Of<{ items: unknown[] }>) {
+  const all = spec.items.filter(Array.isArray) as [unknown, unknown, unknown?][]
+  const passed = all.filter(([, state]) => STATES[words(state).toLowerCase()] === 'pass').length
   return (
     <div className="yl-vis__checks">
       <span className="yl-vis__tally">
-        {passed} of {items.length} passed
+        {passed} of {all.length} passed
       </span>
-      {items.map(([name, state, detail], i) => {
+      {all.slice(0, 16).map(([name, state, detail], i) => {
         const look = STATES[words(state).toLowerCase()] ?? 'skip'
         return (
           <div key={i} className="yl-vis__check" data-state={look} style={lag(i, 40)}>
-            <span className="yl-vis__mark">
+            <span className="yl-vis__mark" role="img" aria-label={SAID[look]}>
               {look === 'pass' ? (
                 <TaskDoneIcon size={14} />
               ) : look === 'fail' ? (
@@ -311,15 +318,16 @@ function Checks({ spec }: { spec: Extract<Spec, { type: 'checks' }> }) {
               )}
             </span>
             <span className="yl-vis__name">{words(name)}</span>
-            {detail && <span className="yl-vis__note">{words(detail)}</span>}
+            {words(detail) && <span className="yl-vis__note">{words(detail)}</span>}
           </div>
         )
       })}
+      <More items={all} most={16} />
     </div>
   )
 }
 
-function Share({ spec }: { spec: Extract<Spec, { type: 'share' }> }) {
+function Share({ spec }: Of<{ items: unknown }>) {
   const items = pairs(spec.items)
     .filter(([, n]) => n > 0)
     .slice(0, 6)
@@ -331,7 +339,7 @@ function Share({ spec }: { spec: Extract<Spec, { type: 'share' }> }) {
           <span
             key={i}
             className="yl-vis__part"
-            title={words(label)}
+            title={label}
             style={{ flexGrow: n, '--yl-vis-shade': SHADES[i] } as CSSProperties}
           />
         ))}
@@ -344,7 +352,7 @@ function Share({ spec }: { spec: Extract<Spec, { type: 'share' }> }) {
             style={{ ...lag(i, 45), '--yl-vis-shade': SHADES[i] } as CSSProperties}
           >
             <span className="yl-vis__swatch" />
-            <span className="yl-vis__name">{words(label)}</span>
+            <span className="yl-vis__name">{label}</span>
             <span className="yl-vis__note">
               {spec.unit ? number(n, spec.unit) : `${Math.round((n / total) * 100)}%`}
             </span>
@@ -355,9 +363,12 @@ function Share({ spec }: { spec: Extract<Spec, { type: 'share' }> }) {
   )
 }
 
-function Heat({ spec }: { spec: Extract<Spec, { type: 'heat' }> }) {
-  const values = spec.items.filter((n) => Number.isFinite(n)).slice(0, 371)
-  const cols = Math.max(1, Math.min(53, Math.round(spec.cols ?? 7)))
+function Heat({ spec }: Of<{ items: unknown[]; cols?: unknown }>) {
+  const values = spec.items
+    .map(toNumber)
+    .filter((n): n is number => n !== null)
+    .slice(0, 371)
+  const cols = Math.max(1, Math.min(53, Math.round(toNumber(spec.cols) ?? 7)))
   const top = Math.max(...values, 0) || 1
   const level = (n: number) => (n <= 0 ? 0 : Math.min(4, Math.ceil((n / top) * 4)))
   return (
@@ -399,26 +410,120 @@ const DRAW = {
   ...MORE,
 } as Record<string, (props: { spec: never }) => ReactNode>
 
-export function Visual({ source, open }: { source: string; open: boolean }) {
-  const spec = parseVisual(source)
-  if (!spec)
-    return open ? (
-      <div className="yl-vis yl-vis--drawing" aria-label="Drawing a visual">
-        <div className="yl-vis__card">
-          <span className="yl-vis__ghost" />
-          <span className="yl-vis__ghost" />
-          <span className="yl-vis__ghost" />
-        </div>
-      </div>
-    ) : null
-  const Draw = DRAW[spec.type]!
+const PICTURES = new Set([
+  'bars',
+  'ring',
+  'line',
+  'share',
+  'heat',
+  'columns',
+  'lines',
+  'donut',
+  'gauge',
+  'range',
+  'funnel',
+  'matrix',
+  'sequence',
+])
+
+function Broken({ source }: { source: string }) {
+  const [open, setOpen] = useState(false)
   return (
-    <figure className="yl-vis" data-type={spec.type}>
+    <div className="yl-vis-broken">
+      <p className="yl-vis-broken__line">
+        <span>This visual could not be drawn.</span>
+        <button
+          type="button"
+          className="yl-vis-broken__show yl-hov"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Hide source' : 'Show source'}
+        </button>
+      </p>
+      {open && <CodeBlock lang="json" text={source} closed />}
+    </div>
+  )
+}
+
+class Guard extends Component<{ source: string; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    return this.state.failed ? <Broken source={this.props.source} /> : this.props.children
+  }
+}
+
+const ROW = /\]\s*,\s*\[/g
+
+function Drawing({ source }: { source: string }) {
+  const title = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(source)?.[1]
+  const rows = Math.max(2, Math.min(10, (source.match(ROW)?.length ?? 0) + 1))
+  return (
+    <div className="yl-vis__card" aria-hidden>
+      {title && <span className="yl-vis__title">{title.replace(/\\(.)/g, '$1')}</span>}
+      <span className="yl-vis__ghosts">
+        {Array.from({ length: rows }, (_, i) => (
+          <span key={i} className="yl-vis__ghost" />
+        ))}
+      </span>
+    </div>
+  )
+}
+
+const TEXTISH =
+  '.yl-vis__label, .yl-vis__name, .yl-vis__head, .yl-vis__detail, .yl-vis__note, .yl-vis__col-label, .yl-vis__when, .yl-vis__table th, .yl-vis__table td'
+
+function Body({ spec }: { spec: Spec }) {
+  const Draw = DRAW[spec.type]!
+  const picture = PICTURES.has(spec.type)
+  return (
+    <>
       <div className="yl-vis__card">
         {spec.title && <figcaption className="yl-vis__title">{spec.title}</figcaption>}
-        <Draw spec={spec as never} />
+        <div className="yl-vis__body" aria-hidden={picture || undefined}>
+          <Draw spec={spec as never} />
+        </div>
+        {picture && (
+          <ul className="yl-sr">
+            {visualLines(spec).map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        )}
       </div>
       {spec.note && <p className="yl-vis__foot">{spec.note}</p>}
-    </figure>
+    </>
+  )
+}
+
+export function Visual({ source, open }: { source: string; open: boolean }) {
+  const [born] = useState(open)
+  const box = useRef<HTMLElement>(null)
+  const spec = parseVisual(source)
+  const drawn = spec !== null
+  useLayoutEffect(() => {
+    if (!drawn || open) return
+    for (const el of box.current?.querySelectorAll<HTMLElement>(TEXTISH) ?? [])
+      if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
+        el.title = el.textContent ?? ''
+  }, [drawn, open])
+  if (!spec && !open) return <Broken source={source} />
+  return (
+    <Guard source={source}>
+      <figure
+        ref={box}
+        className="yl-vis"
+        data-type={spec?.type}
+        data-drawing={spec ? undefined : ''}
+        data-still={!born || undefined}
+        aria-busy={spec ? undefined : true}
+        aria-label={spec ? spec.title || undefined : 'Drawing a visual'}
+      >
+        {spec ? <Body spec={spec} /> : <Drawing source={source} />}
+      </figure>
+    </Guard>
   )
 }

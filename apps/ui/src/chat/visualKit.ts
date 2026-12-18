@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { createContext, type CSSProperties } from 'react'
 
 const compact = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, notation: 'compact' })
 const plain = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
@@ -9,18 +9,36 @@ export const number = (n: number, unit = '') => {
   return /^[%a-zµ]/i.test(unit) && unit.length <= 3 ? `${shown}${unit}` : `${shown} ${unit}`
 }
 
-export const words = (value: unknown) => (typeof value === 'string' ? value : String(value ?? ''))
+export const words = (value: unknown): string => {
+  if (typeof value === 'string') return value
+  if (value === null || value === undefined) return ''
+  if (Array.isArray(value)) return value.map(words).filter(Boolean).join(', ')
+  if (typeof value === 'object') return Object.values(value).map(words).filter(Boolean).join(', ')
+  return String(value)
+}
+
+export const toNumber = (value: unknown): number | null => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value !== 'string' || !value.trim()) return null
+  const n = Number(value.trim().replace(/[\s_]/g, ''))
+  return Number.isFinite(n) ? n : null
+}
 
 export const lag = (i: number, step: number): CSSProperties =>
   ({ '--yl-vis-i': Math.min(i, 24), '--yl-vis-step': `${step}ms` }) as CSSProperties
 
 export const pairs = (items: unknown) =>
-  (Array.isArray(items) ? items : []).filter(
-    (item): item is [string, number] => Array.isArray(item) && Number.isFinite(item[1]),
-  )
+  (Array.isArray(items) ? items : []).flatMap((item): [string, number][] => {
+    if (!Array.isArray(item)) return []
+    const n = toNumber(item[1])
+    return n === null ? [] : [[words(item[0]), n]]
+  })
 
 export const list = <T>(items: unknown, most: number) =>
   (Array.isArray(items) ? (items as T[]) : []).slice(0, most)
+
+export const beyond = (items: unknown, most: number) =>
+  Array.isArray(items) ? Math.max(0, items.length - most) : 0
 
 export const SHADES = [1, 0.62, 0.4, 0.24, 0.14, 0.08]
 
@@ -29,3 +47,5 @@ export const shade = (i: number) =>
 
 export const reply = (from: Element, text: string) =>
   from.dispatchEvent(new CustomEvent('yl-visual-reply', { detail: text, bubbles: true }))
+
+export const VisualAnswer = createContext<string | undefined>(undefined)
