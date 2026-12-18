@@ -11,7 +11,7 @@ const FIRST = 60
     stay until they have arrived. */
 const CARRY_MS = 400
 
-type Range = { start: number; end: number }
+type Range = { start: number; end: number; focused: string | null }
 
 /** For a FLIP snapshot (flip.ts) of the list: where the rows not made are. Asking also keeps
     the rows made now for the next commit, so they glide to their new place. */
@@ -47,8 +47,7 @@ export function WindowedRows<T>({
   children: (item: T) => ReactNode
 }) {
   const mark = useRef<HTMLDivElement>(null)
-  const [range, setRange] = useState<Range>(() => ({ start: 0, end: FIRST }))
-  const [focused, setFocused] = useState<string | null>(null)
+  const [range, setRange] = useState<Range>(() => ({ start: 0, end: FIRST, focused: null }))
   // The rows made when a FLIP snapshot was taken: made in the next commit too.
   const [carry, setCarry] = useState<readonly string[]>([])
   const count = items.length
@@ -63,7 +62,16 @@ export function WindowedRows<T>({
     let end = Math.max(0, Math.ceil((view.bottom - top) / step) + WINDOW_OVER)
     start = Math.floor(start / CHUNK) * CHUNK
     end = Math.max(start, Math.ceil(end / CHUNK) * CHUNK)
-    setRange((was) => (was.start === start && was.end === end ? was : { start, end }))
+    // The row with the focus stays made (read here, not from focus events: a window without
+    // the system's focus gets none, and its focused row would go).
+    const active = at.ownerDocument.activeElement
+    const row = active && at.parentElement?.contains(active) ? active.closest('[data-flip]') : null
+    const focused = row instanceof HTMLElement ? (row.dataset['flip'] ?? null) : null
+    setRange((was) =>
+      was.start === start && was.end === end && was.focused === focused
+        ? was
+        : { start, end, focused },
+    )
   }
 
   // After every commit: what is above the list may have grown or shrunk (pins, a fold).
@@ -81,19 +89,6 @@ export function WindowedRows<T>({
     }
   }, [scroller, step])
 
-  // The focused row stays made while the list scrolls away from it (Tab keeps its place).
-  useEffect(() => {
-    const group = mark.current?.parentElement
-    if (!group) return
-    const onFocus = (e: FocusEvent) => {
-      const row = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-flip]')
-      const key = row && group.contains(row) ? (row.dataset['flip'] ?? null) : null
-      setFocused(key)
-    }
-    group.addEventListener('focusin', onFocus)
-    return () => group.removeEventListener('focusin', onFocus)
-  }, [])
-
   useEffect(() => {
     if (!carry.length) return
     const timer = setTimeout(() => setCarry([]), CARRY_MS)
@@ -104,7 +99,7 @@ export function WindowedRows<T>({
   const end = Math.min(range.end, count)
   const wanted = new Set<string>(carry)
   for (const one of keep) if (one) wanted.add(one)
-  if (focused) wanted.add(focused)
+  if (range.focused) wanted.add(range.focused)
   const made: number[] = []
   for (let index = 0; index < count; index++) {
     if ((index >= start && index < end) || (wanted.size && wanted.has(flipOf(items[index]!))))
