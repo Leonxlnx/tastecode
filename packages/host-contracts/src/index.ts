@@ -16,6 +16,7 @@ import type { ChecksClientMessage, ChecksHostMessage } from './checks-extra'
 import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
+import type { ReviewClientMessage, ReviewHostMessage } from './review-extra'
 import type {
   ChatPlacesClientMessage,
   ChatSummaryPlaces,
@@ -30,6 +31,7 @@ import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
 import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
+import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
 import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
 
 export * from './agents-extra'
@@ -50,12 +52,14 @@ export * from './checks-extra'
 export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
+export * from './review-extra'
 export * from './places-extra'
 export * from './devices-extra'
 export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
 export * from './composer-extra'
+export * from './profile-extra'
 
 /** Window → host. */
 export type ClientMessage =
@@ -90,6 +94,9 @@ export type ClientMessage =
   | { type: 'agents.signIn'; agent: AgentId; account: string }
   | { type: 'agents.cancelSignIn'; agent: AgentId; account: string }
   | { type: 'agents.signOut'; agent: AgentId; account: string }
+  /** Spends one of an account's limit resets (`AgentAccount.resets`): only on the person's
+      confirmed click, once per click. */
+  | { type: 'agents.reset'; agent: AgentId; account: string }
   | { type: 'chat.watch' }
   | { type: 'chat.open'; chat: string }
   /** More of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one of them
@@ -190,6 +197,7 @@ export type ClientMessage =
   | ChecksClientMessage
   | QueueClientMessage
   | RestoreClientMessage
+  | ReviewClientMessage
   | PlacesClientMessage
   | ChatPlacesClientMessage
   | ShellClientMessage
@@ -202,6 +210,7 @@ export type ClientMessage =
   | DevicesClientMessage
   | ComputerClientMessage
   | ChangesClientMessage
+  | ProfileClientMessage
   | ImportsClientMessage
 
 export type HostMessage =
@@ -308,6 +317,7 @@ export type HostMessage =
   | ChecksHostMessage
   | QueueHostMessage
   | RestoreHostMessage
+  | ReviewHostMessage
   | PlacesHostMessage
   | ShellHostMessage
   | HelpersHostMessage
@@ -318,6 +328,7 @@ export type HostMessage =
   | AgentBrowserHostMessage
   | DevicesHostMessage
   | ComputerHostMessage
+  | ProfileHostMessage
   | ImportsHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
@@ -349,6 +360,11 @@ export type AgentAccount = {
   until?: number
   signingIn?: 'starting' | 'browser'
   problem?: string
+  /** How many limit resets the account has to spend (the designer's); none: it has none, or
+      its agent has no such thing. */
+  resets?: number
+  /** A reset is being spent. */
+  resetting?: boolean
 } & AgentAccountExtras
 
 export type Agent = {
@@ -415,7 +431,21 @@ export type ChatSummary = {
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
   work?: string
+  /** What in it waits for you, oldest first: open asks, open questions, a plan waiting for a go.
+      Absent when nothing does, and from a host that doesn't say. */
+  waiting?: ChatWaiting[]
 } & ChatSummaryPlaces
+
+/** One thing a chat waits for you on (`ChatSummary.waiting`). */
+export type ChatWaiting = {
+  /** The request's id for an ask or a question; `plan:<turn>` for a plan. */
+  id: string
+  kind: 'approval' | 'question' | 'plan'
+  /** What is asked, on one line: the command, the file, the question; the plan's first line. */
+  text: string
+  /** When it began to wait. */
+  since: number
+}
 
 export type ChatHit = { chat: string; item: string; who: 'you' | 'agent'; text: string }
 

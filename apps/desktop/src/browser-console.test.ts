@@ -336,4 +336,42 @@ describe('Browser console bound', () => {
     log(guest, CONSOLE_PER_SECOND * 4)
     expect(heard).toHaveLength(CONSOLE_PER_SECOND)
   })
+
+  it('tells the window at once that a tab flooded, and nothing about a tab that logs a lot', () => {
+    const listeners = new Map<string, (...args: any[]) => void>()
+    const send = vi.fn()
+    configureEmbeddedBrowser({
+      on: vi.fn((name: string, listener: (...args: any[]) => void) =>
+        listeners.set(name, listener),
+      ),
+      isDestroyed: () => false,
+      send,
+    } as never)
+    const guestOf = (id: number) =>
+      Object.assign(fakePage().page, {
+        id,
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn(),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session: {
+          webRequest: { onBeforeRequest: vi.fn() },
+          setPermissionCheckHandler: vi.fn(),
+          setPermissionRequestHandler: vi.fn(),
+          on: vi.fn(),
+        },
+      })
+    const busy = guestOf(7)
+    listeners.get('did-attach-webview')!({}, busy)
+    // Dropping alone (more than CONSOLE_PER_SECOND, fewer than CONSOLE_SLOW_AT) is no flood.
+    log(busy, CONSOLE_PER_SECOND * 4)
+    expect(send).not.toHaveBeenCalled()
+    const flooding = guestOf(8)
+    listeners.get('did-attach-webview')!({}, flooding)
+    log(flooding, CONSOLE_PER_SECOND + CONSOLE_SLOW_AT)
+    expect(send.mock.calls).toEqual([
+      ['harness:browserPageState', { guestId: 8, state: 'flooded' }],
+    ])
+  })
 })
