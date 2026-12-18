@@ -98,6 +98,9 @@ export function modelShown(
 ): string {
   const picked = setup.model ? pick(setup.agent, setup.model) : null
   if (picked) return name(picked)
+  // The agent names its model by its id: by the name its list gives it, as at rest.
+  const said = reported ? pick(setup.agent, reported) : null
+  if (said) return name(said)
   if (reported !== undefined) return reported
   if (setup.model) return setup.model
   const fallback = pick(setup.agent, '')

@@ -1,6 +1,24 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { usedTokens } from './Info'
+import { modelShown, usedTokens } from './Info'
+
+describe('the model Chat info names', () => {
+  const listed: Record<string, string> = { 'claude-code:claude-opus-5-5': 'Opus 5.5' }
+  const pick = (agent: string, model: string) =>
+    model === 'claude-opus-5-5' || model === '' ? `${agent}:claude-opus-5-5` : null
+  const name = (key: string) => listed[key] ?? key
+  const setup = { agent: 'claude-code', model: '' }
+
+  // F4 of the 18 Dec test: "claude-opus-5-5" while a turn ran, "Opus 5.5" otherwise.
+  it('names the model the agent says it runs on, as when it rests', () => {
+    expect(modelShown(setup, undefined, pick, name)).toBe('Opus 5.5')
+    expect(modelShown(setup, 'claude-opus-5-5', pick, name)).toBe('Opus 5.5')
+  })
+
+  it('keeps an id no agent lists as it is', () => {
+    expect(modelShown(setup, 'claude-next-1', pick, name)).toBe('claude-next-1')
+  })
+})
 
 describe('the tokens Chat info shows', () => {
   // D3 of the first real-agent run: a stopped or steered Claude Code turn reports its cost and
