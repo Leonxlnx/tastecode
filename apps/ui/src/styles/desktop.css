@@ -6433,7 +6433,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-set__found {
   position: absolute;
-  z-index: 5;
+  /* Above the sticky section list (z-index 6), which sits right under the field in a narrow window. */
+  z-index: 7;
   top: calc(100% + 6px);
   left: 0;
   right: 0;
