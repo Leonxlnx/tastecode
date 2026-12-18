@@ -440,6 +440,24 @@ export class SubagentBroker implements AgentToolsBroker {
     return true
   }
 
+  /**
+   * The parent chat moved to another access mode. A start is asked about only in Ask first,
+   * so in any other mode the starts that still wait go ahead, as that mode would
+   * have let them; their sub-agents run in the parent's new mode.
+   */
+  allowWaitingStarts(parentThreadId: string, approval: ApprovalMode): void {
+    if (approval === 'ask') return
+    for (const live of new Set(this.#startApprovals.values())) {
+      if (live.run.parentThreadId !== parentThreadId) continue
+      const spec = this.#settleAsk(live, 'mode')
+      if (!spec) continue
+      live.run.state = 'running'
+      this.#runs.update(live.run.itemId, { state: 'running' })
+      this.#changed(live)
+      void this.#launch(live, spec)
+    }
+  }
+
   async wait(caller: AgentToolsCaller, args: WaitForAgentsArgs, signal: AbortSignal) {
     this.#host.parent(caller.threadId)
     const select = () => this.#select(caller.threadId, args.agent_ids)
@@ -1026,8 +1044,9 @@ export class SubagentBroker implements AgentToolsBroker {
     })
   }
 
-  /** Takes a run's start question off the parent; returns the start it asked about. */
-  #settleAsk(live: LiveRun): SubagentChildSpec | undefined {
+  /** Takes a run's start question off the parent; returns the start it asked about. `by`:
+      the access mode answered it, not the person. */
+  #settleAsk(live: LiveRun, by?: 'mode'): SubagentChildSpec | undefined {
     const pending = live.pendingStart
     if (!pending) return undefined
     live.pendingStart = undefined
@@ -1035,6 +1054,7 @@ export class SubagentBroker implements AgentToolsBroker {
     this.#host.recordOnParent(live.run.parentThreadId, {
       type: 'approval.resolved',
       id: pending.approvalId,
+      ...(by ? { by } : {}),
     })
     return pending.spec
   }

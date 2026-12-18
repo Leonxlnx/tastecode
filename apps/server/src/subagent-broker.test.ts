@@ -356,6 +356,33 @@ describe('SubagentBroker', () => {
     expect(f.created).toHaveLength(3)
   })
 
+  it('lets a waiting start go ahead once the chat moves to a mode that would not have asked', async () => {
+    const f = fixture()
+    f.state.parent = { ...f.state.parent, approval: 'ask' }
+    await expect(start(f.broker)).resolves.toMatchObject({ status: 'waiting_for_approval' })
+    const asked = f.approvals()[0] as Extract<DomainEvent, { type: 'approval.requested' }>
+
+    // Ask first still asks; another chat's change is not this chat's.
+    f.broker.allowWaitingStarts('parent', 'ask')
+    f.broker.allowWaitingStarts('other-chat', 'full')
+    await settle()
+    expect(f.approvals()).toHaveLength(1)
+    expect(f.created).toEqual([])
+
+    f.state.parent = { ...f.state.parent, approval: 'auto' }
+    f.broker.allowWaitingStarts('parent', 'auto')
+    expect(f.approvals()[1]).toEqual({
+      type: 'approval.resolved',
+      id: asked.request.id,
+      by: 'mode',
+    })
+    await settle()
+    expect(f.sent).toEqual([{ threadId: 'child-1', task: 'Check the tests.' }])
+    // A late answer by the person changes nothing any more.
+    expect(f.broker.answer('parent', asked.request.id, 'deny')).toBe(true)
+    expect(f.created).toHaveLength(1)
+  })
+
   // S03-05: the question named raw ids ("Start a subagent on kimi (kimi-k3)").
   it("names the agent and model in the start question as the app's lists do", async () => {
     const f = fixture()
