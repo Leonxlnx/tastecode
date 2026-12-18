@@ -5437,10 +5437,11 @@
                   access level, and a time rule (once at a date and time, every day at a time, or
                   chosen weekdays at a time, in the computer's own time zone; a daily time stays on
                   the wall clock across daylight-saving changes); each run starts a new chat in the
-                  project titled with the schedule's name and the day, sends the prompt, and is from
-                  then on a normal chat; the server keeps schedules (they survive a restart) and
-                  runs them while the app runs, with or without a window; a run missed while the app
-                  was closed runs once at the next start if it is at most 12 hours late, else it is
+                  project titled with the schedule's name and the day, sends the prompt (kept as the
+                  chat's first message, shown and copied as a typed one), and is from then on a
+                  normal chat; the server keeps schedules (they survive a restart) and runs them
+                  while the app runs, with or without a window; a run missed while the app was
+                  closed runs once at the next start if it is at most 12 hours late, else it is
                   skipped and the list says so; a run is skipped, never queued, while the previous
                   run's chat still works, when its account is at a plan limit, or when the project's
                   folder is gone or the project was removed; nothing starts, and no run's agent is
