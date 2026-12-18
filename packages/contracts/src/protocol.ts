@@ -1228,6 +1228,13 @@ export const ProjectSessionSchema = z.object({
   /** The private checkout branch, when this session is isolated. */
   worktreeBranch: z.string().optional(),
   /**
+   * The folder the session works in when it is isolated: the project's
+   * folder inside its private checkout. Its files, changes, branch and
+   * terminals are there, not in the project folder. Absent for a session that
+   * works in the project folder, and from servers that predate it.
+   */
+  worktreePath: z.string().min(1).optional(),
+  /**
    * The model of the chat's shared setup (`thread.settings`), so a
    * list can show or filter by it. Absent until a client chose one.
    */
@@ -2140,6 +2147,14 @@ export const methods = {
            * rather than as a project of their own.
            */
           chat: z.boolean().optional(),
+          /**
+           * The project's folder is not there (moved, renamed or deleted) as
+           * the server last looked: its chats cannot start or resume until it
+           * comes back. The server looks again from time to time and announces
+           * `projects.changed` when this flips. Absent while the folder is
+           * there, and from servers that predate it.
+           */
+          missing: z.boolean().optional(),
           sessions: z.array(ProjectSessionSchema),
         }),
       ),

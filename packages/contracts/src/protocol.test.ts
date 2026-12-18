@@ -711,6 +711,58 @@ describe('protocol envelopes', () => {
     ).toEqual({ path: 'D:\\x', branch: 'feature/shelf' })
   })
 
+  it('carries an isolated session folder and a missing project folder, both optional', () => {
+    const list = methods['projects.list'].result
+    const parsed = list.parse({
+      projects: [
+        {
+          path: 'D:\\gone',
+          name: 'gone',
+          pinned: false,
+          createdAt: 0,
+          missing: true,
+          sessions: [
+            {
+              id: 'th1',
+              title: 'Isolated',
+              provider: 'codex',
+              createdAt: 0,
+              running: false,
+              worktreeBranch: 'harness/th1',
+              worktreePath: 'D:\\worktrees\\th1',
+            },
+          ],
+        },
+        { path: 'D:\\here', name: 'here', pinned: false, createdAt: 0, sessions: [] },
+      ],
+    })
+    expect(parsed.projects[0]?.missing).toBe(true)
+    expect(parsed.projects[0]?.sessions[0]?.worktreePath).toBe('D:\\worktrees\\th1')
+    expect(parsed.projects[1]).not.toHaveProperty('missing')
+    expect(() =>
+      list.parse({
+        projects: [
+          {
+            path: 'D:\\x',
+            name: 'x',
+            pinned: false,
+            createdAt: 0,
+            sessions: [
+              {
+                id: 'th1',
+                title: 't',
+                provider: 'codex',
+                createdAt: 0,
+                running: false,
+                worktreePath: '',
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow()
+  })
+
   it('marks a chat folder in the project list and when one is created', () => {
     const folder = {
       path: '/home/me/.tastecode/threads/2026-11-01-amber-heron',
