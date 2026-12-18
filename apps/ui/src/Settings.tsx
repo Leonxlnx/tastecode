@@ -79,6 +79,7 @@ import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { renameAccount } from './features/agentset/store'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
+import { SettingsSearch } from './settings/SettingsSearch'
 import { Looking } from './settings/Looking'
 import { limitsUnread } from './engine/agents/limits'
 import { keepSettingsScroll, settingsScrollFor } from './settings/place'
@@ -383,21 +384,25 @@ export function Toggle({
   )
 }
 
-export type SettingsSection =
-  | 'general'
-  | 'appearance'
-  | 'agents'
-  | 'import'
-  | 'models'
-  | 'usage'
-  | 'connections'
-  | 'github'
-  | 'phone'
-  | 'skills'
-  | 'schedules'
-  | 'browser'
-  | 'shortcuts'
-  | 'about'
+/** Every page Settings has; the search index (settings/SettingsSearch.tsx) must know each one. */
+export const SETTINGS_SECTION_IDS = [
+  'general',
+  'appearance',
+  'agents',
+  'import',
+  'models',
+  'usage',
+  'connections',
+  'github',
+  'phone',
+  'skills',
+  'schedules',
+  'browser',
+  'shortcuts',
+  'about',
+] as const
+
+export type SettingsSection = (typeof SETTINGS_SECTION_IDS)[number]
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
@@ -1127,6 +1132,8 @@ export function Settings({
       <div className="yl-edge" aria-hidden />
       <header className="yl-set__head">
         <h1 className="yl-set__title">Settings</h1>
+        {/* TasteCode's: search across every section (settings/SettingsSearch.tsx). */}
+        <SettingsSearch sections={SECTIONS} onGo={pick} />
         <button className="yl-set__btn" onClick={onClose}>
           Done
         </button>
