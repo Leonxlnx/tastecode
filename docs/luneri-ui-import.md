@@ -562,6 +562,8 @@ engine's `engine/chat/review.ts`; the messages in `packages/host-contracts/src/r
   nothing is drawn.
 - `styles/features/hunks.css` (ours) sizes his quiet `.yl-set__btn` to sit in a header line and
   uses his text colours; his rules are not changed.
+- Polish (2026-12-18): a disabled Keep, Undo or Put back hides its hover card, as a disabled
+  `.yl-set__btn` in the chat does (`chat.css`); it stayed grey while the action ran.
 
 ### Plan mode (2026-12-11)
 
