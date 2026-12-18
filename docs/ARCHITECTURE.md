@@ -160,7 +160,7 @@ Use a matching dev checkout on the computer. Pairing with the packaged desktop s
 for #3148, #3149 and #3057. Access starts off. Pair a phone in Settings or the command palette
 turns it on. Then a second listener (`HARNESS_PHONE_PORT`, default 4317) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
 (100.64.0.0/10) addresses only, refuses any request carrying an `Origin` header (no page can
-reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_ChaChaPoly_SHA256`,
+reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_AESGCM_SHA256`,
 prologue `tastecode-link/1`) until the phone has proved its key. The pairing code is a
 `tastecode://pair` link holding the computer's static X25519 key, its port, its addresses (local
 name, Wi-Fi, Tailscale) and a one-time secret that expires after ten minutes. The code must
@@ -174,7 +174,12 @@ in the first encrypted transport record. The computer checks that record against
 pairing and revocation state before admitting the phone. The computer's answer, including
 any refusal reason, is encrypted. Both apps must be updated together. The QR format and saved
 keys stay the same. The WebSocket upgrade, timing and traffic sizes remain visible on the
-network. The protection for app data comes from [Noise IK](https://noiseprotocol.org/noise.html).
+network. The protection for app data comes from [Noise IK](https://noiseprotocol.org/noise.html). Both
+implementations (Node's crypto in `apps/server/src/phone-noise.ts`, CryptoKit in
+`apps/mobile/modules/tastecode-link`) reproduce the published cacophony vector byte for byte.
+The cipher is AES-256-GCM because packaged builds run the server inside Electron, whose crypto
+(BoringSSL) has no ChaCha20-Poly1305; the release gate's native proof runs a whole handshake in
+the packaged app.
 
 **Framing.** A binary WebSocket message carries up to 64 MiB of plaintext in full
 65,535-byte Noise records and a shorter authenticated final record. An exact multiple of
@@ -1971,6 +1976,7 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
 | 2026-12-14 | Moved phone pairing into the authenticated Noise session, bounded and rekeyed transport records, and added connection checks on network changes.                                                                                                                                                          |
 | 2026-12-18 | Speed pass: sidebar cache kept on subagent starts and settings, per-delta zod fast paths, no schemas in the launch chunk, one chat render per batch. Pi tool updates no longer repeat output.                                                                                                             |
+| 2026-12-18 | Phone link cipher changed from ChaChaPoly to AESGCM (`Noise_IK_25519_AESGCM_SHA256`): Electron's BoringSSL has no ChaCha20-Poly1305, so no phone could link to a packaged build; AES-256-GCM is native on every side and needs no JavaScript cipher.                                                      |
 | 2026-12-22 | Added themes people write themselves: files in the data folder, three colours or everything by name, a checked GLSL wallpaper in a worker, live edits, and agent tools; the app's own look is unchanged.                                                                                                  |
 | 2026-12-22 | Started git from one place that takes no commands from the opened folder, and every program by its full path.                                                                                                                                                                                             |
 | 2026-12-22 | Bounded history pages by size as well as turns: a page can begin inside a turn (`page.opening`), long texts travel shortened, and imported chats are paged from the log through `history_runs` instead of the full read.                                                                                  |
