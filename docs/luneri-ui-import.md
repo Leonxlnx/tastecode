@@ -795,6 +795,10 @@ went into `styles/desktop.css` before `.yl-dd__me`, where his file has it.
   `packages/contracts` changes and every agent reads it the same way.
 - `chat/outgoing.ts`: a mention goes as those words, run on with the text around it (his
   `outgoing` pushed a `file` part).
+- 2026-12-18 (`fix/mention-sends-path`): `mentionWords` writes `@` before the path, and
+  `@"path"` instead of backticks when the path holds a space. Why: a real Claude Code agent
+  got a file at the top of the folder as the bare word `numbers.txt` and did not take it for
+  a file; `@path` is the reference Claude Code's own box writes. The chip is unchanged.
 - `panel/QuickOpen.tsx`: his `readFiles`, `useFiles`, `filesFor`, `Found` and `Marked` exports;
   `readFiles` also forgets a read that failed, so the next @ asks again.
 - `Composer.tsx`: his mention state, keys, `putMention` and sheet. The folder is our `cwd`
