@@ -939,6 +939,20 @@ the foot of Changes, which is ours: `panel/Commit.tsx` (a Ship button beside Com
 `styles/features/commit.css` (`f-ship-*`), all ours. The window message `repo.branch` and
 `RepoState.defaultBranch` are in `packages/host-contracts/src/git-extra.ts` (ours).
 
+### `apps/ui/src`: notes on the page in the Browser (2026-12-18)
+
+Leon's item 4 of 17 December ("click an element in the preview, write a note, and the agent gets
+it with a picture"). The mode itself is ours (`features/browser/PageNotes.tsx`, `notes.ts`).
+
+- `panel/Browser.tsx`: one more tool in the toolbar, Notes on the page (`PencilIcon`, in the same
+  folding slot as Open in a tab and Close page, shown while a page is up and answering); the
+  notes' bar (`NotesBar`) under the agent's bar; the notes' layer over the page; `endNotes`
+  called when an address is opened, the page is closed, navigates to another document, fails
+  or crashes; `BrowserTab` gains `chat`, the chat a tab's notes go to. Why: the notes are about
+  one page and go into one chat's box.
+- `pages/NewDesign.tsx`: a Browser tab is given `chat: lastChat`, the chat of the card tab last
+  in front. Why: a top Browser tab belongs to no chat of its own.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
