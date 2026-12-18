@@ -41,4 +41,17 @@ describe('chat import contracts', () => {
     const job = { state: 'running', done: 1, total: 3, imported: 1, failed: 0, projects: [] }
     expect(channels['chatImport.progress'].parse(job)).toEqual(job)
   })
+
+  it('names the chats an import could not read', () => {
+    const job = {
+      state: 'finished',
+      done: 2,
+      total: 2,
+      imported: 1,
+      failed: 1,
+      projects: [],
+      failedChats: [{ id: 'claude-code:broken', title: 'Broken session' }],
+    }
+    expect(channels['chatImport.progress'].parse(job)).toEqual(job)
+  })
 })
