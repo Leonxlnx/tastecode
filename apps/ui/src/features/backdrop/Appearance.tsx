@@ -148,9 +148,7 @@ export function Appearance() {
               <Stepper
                 label="Amount"
                 value={cfg.amount}
-                onChange={(amount) =>
-                  setBackdrop(amount > 0 ? { amount } : { source: 'off' })
-                }
+                onChange={(amount) => setBackdrop(amount > 0 ? { amount } : { source: 'off' })}
               />
               <Stepper
                 label="Reach"
