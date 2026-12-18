@@ -25,9 +25,11 @@ import {
   runSchedule,
   runTime,
   saveSchedule,
+  showAllSchedules,
   TIME_PATTERN,
   today,
   useSchedules,
+  useSchedulesProject,
   WEEK,
   whenText,
 } from '../features/schedules/schedules'
@@ -63,6 +65,8 @@ export function modelName(agent: string, model: string): string {
 
 export function Schedules() {
   const schedules = useSchedules()
+  const only = useSchedulesProject()
+  const { opened } = useWorkspace()
   const [editing, setEditing] = useState<ScheduledChat | null>(null)
   const [adding, setAdding] = useState(false)
   const closeForm = useCallback(() => {
@@ -100,6 +104,10 @@ export function Schedules() {
       ? schedules.failed.error
       : undefined
   const failedSave = schedules.failed?.action === 'save' ? schedules.failed.error : undefined
+  const onlyName = only
+    ? (allProjects(opened).find((one) => one.id === only)?.name ?? only)
+    : undefined
+  const shown = only ? schedules.list.filter((one) => one.cwd === only) : schedules.list
   return (
     <>
       <Heading title="Schedules" />
@@ -108,12 +116,20 @@ export function Schedules() {
         app has to be running then; a run missed while it was closed runs when it next starts, if
         that is within 12 hours.
       </p>
+      {onlyName && (
+        <div className="yl-set__ask f-sched-wrap">
+          <span>Only {onlyName}’s schedules.</span>
+          <button className="yl-set__btn" onClick={showAllSchedules}>
+            Show all
+          </button>
+        </div>
+      )}
       <div className="yl-set__sheet">
         <div className="yl-set__card">
-          {schedules.list.length === 0 ? (
+          {shown.length === 0 ? (
             <p className="yl-set__loading">No schedule yet.</p>
           ) : (
-            schedules.list.map((schedule) => (
+            shown.map((schedule) => (
               <ScheduleRow
                 key={schedule.id}
                 schedule={schedule}
@@ -151,6 +167,7 @@ export function Schedules() {
               <ScheduleForm
                 key={editing?.id ?? 'new'}
                 editing={editing}
+                project={only}
                 saving={schedules.busy?.action === 'save'}
                 failed={failedSave}
                 stamp={schedules}
@@ -284,12 +301,15 @@ function ScheduleRow({
 
 function ScheduleForm({
   editing,
+  project,
   saving,
   failed,
   stamp,
   onDone,
 }: {
   editing: ScheduledChat | null
+  /** A new schedule's project, when Schedules shows one project's alone. */
+  project: string | undefined
   saving: boolean
   failed: string | undefined
   /** The schedules' state: a new one is the engine's word after a save was sent. */
@@ -300,7 +320,12 @@ function ScheduleForm({
   const projects = allProjects(opened)
   const [name, setName] = useState(editing?.name ?? '')
   const [prompt, setPrompt] = useState(editing?.prompt ?? '')
-  const [cwd, setCwd] = useState(editing?.cwd ?? projects[0]?.id ?? '')
+  const [cwd, setCwd] = useState(
+    editing?.cwd ??
+      (projects.some((one) => one.id === project) ? project : undefined) ??
+      projects[0]?.id ??
+      '',
+  )
   const [kind, setKind] = useState<ScheduleWhen['kind']>(editing?.when.kind ?? 'daily')
   const [date, setDate] = useState(editing?.when.kind === 'once' ? editing.when.date : today())
   const [time, setTime] = useState(editing?.when.time ?? '09:00')

@@ -18,7 +18,9 @@ vi.mock('../features/schedules/schedules', async (real) => {
   return {
     ...actual,
     useSchedules: () => fake.schedules,
+    useSchedulesProject: () => fake.only,
     saveSchedule: (draft: unknown) => fake.saved.push(draft),
+    showAllSchedules: () => (fake.shownAll += 1),
   }
 })
 
@@ -176,5 +178,16 @@ describe('Settings › Schedules', () => {
     await act(async () => radio('Full access').click())
     expect(add().hasAttribute('disabled')).toBe(true)
     expect(form.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false)
+  })
+
+  it('shows one project’s schedules alone when its menu opened Schedules', async () => {
+    fake.schedules = state([schedule(), schedule({ id: 's2', name: 'API checks', cwd: '/w/api' })])
+    fake.only = '/w/api'
+    await draw()
+    expect(text()).toContain('Only api’s schedules.')
+    expect(text()).toContain('API checks')
+    expect(text()).not.toContain('Nightly')
+    await act(async () => button('Show all').click())
+    expect(fake.shownAll).toBe(1)
   })
 })

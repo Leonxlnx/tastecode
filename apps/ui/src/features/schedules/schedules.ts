@@ -9,6 +9,7 @@
 import { useSyncExternalStore } from 'react'
 import type { ScheduleDraft, ScheduledChat, SchedulesState, ScheduleWhen } from '@yolren/contracts'
 import { host } from '../../host'
+import { askSettings } from '../../settingsAsk'
 
 // Holds the window's state: a hot update would start it over empty and never ask again.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -37,6 +38,27 @@ const subscribe = (listener: () => void) => {
 }
 
 export const useSchedules = () => useSyncExternalStore(subscribe, () => state)
+
+/** The project Settings › Schedules shows alone: the one whose menu opened it ("Schedules…"),
+    until "Show all" is pressed. Undefined: every project's. */
+let onlyProject: string | undefined
+const onlyListeners = new Set<() => void>()
+const subscribeOnly = (listener: () => void) => {
+  onlyListeners.add(listener)
+  return () => void onlyListeners.delete(listener)
+}
+function setOnlyProject(project: string | undefined) {
+  onlyProject = project
+  for (const listener of onlyListeners) listener()
+}
+export const useSchedulesProject = () => useSyncExternalStore(subscribeOnly, () => onlyProject)
+
+/** A project's menu: Settings › Schedules with that project's schedules alone. */
+export function showSchedulesOf(project: string) {
+  setOnlyProject(project)
+  askSettings('schedules')
+}
+export const showAllSchedules = () => setOnlyProject(undefined)
 
 export const saveSchedule = (draft: ScheduleDraft) => host.send({ type: 'schedules.save', draft })
 export const pauseSchedule = (id: string, paused: boolean) =>
