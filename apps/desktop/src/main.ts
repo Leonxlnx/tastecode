@@ -56,6 +56,7 @@ import {
   type AppUpdateState,
 } from './app-updater.js'
 import type { UpdateProgressWindowController, UpdateWindowState } from './update-window.js'
+import { UtilityPipes } from './utility-pipes.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
 import { noticesFile, openNotices } from './licence-notices.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
@@ -511,6 +512,14 @@ const computerUseOverlay = new ComputerUseOverlay({
 app.once('will-quit', () => computerUseOverlay.dispose())
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
+/** The server's and host's output pipes, closed before the app ends. */
+const utilityPipes = new UtilityPipes()
+/**
+ * How long the quit waits for those pipes to close once the server and host have stopped.
+ * They close in milliseconds; a pipe whose 'close' never comes must not keep the app (and
+ * its single-instance lock) alive in the background, so the quit goes on after this.
+ */
+const UTILITY_PIPES_CLOSE_LIMIT_MS = 1_500
 let mainWindowStatePersistence: MainWindowStatePersistence | undefined
 let waitingForHostShutdown = false
 /** The interface's side chat, popped out of its right panel. One at a time. */
@@ -769,6 +778,8 @@ function launchUtilityServer(
     serviceName: `${PRODUCT_OS_NAME} Core Server`,
     stdio: 'pipe',
   })
+  utilityPipes.track(child.stdout)
+  utilityPipes.track(child.stderr)
   // What killTree needs to know about the server: its pid, whether it is gone.
   const server = {
     // Known once the process has started.
@@ -1143,6 +1154,8 @@ function launchLuneriHost() {
     serviceName: `${PRODUCT_OS_NAME} Host`,
     stdio: 'pipe',
   })
+  utilityPipes.track(child.stdout)
+  utilityPipes.track(child.stderr)
   const killable = {
     get pid() {
       return child.pid
@@ -1853,10 +1866,16 @@ if (ownsSingleInstance) {
       const supervisor = serverSupervisor
       serverSupervisor = undefined
       const host = luneriHost
-      const finishQuit = () => {
+      const quitNow = () => {
         waitingForServerShutdown = false
         app.quit()
       }
+      // The server's and host's output pipes close before the app ends (see
+      // utility-pipes.ts), within UTILITY_PIPES_CLOSE_LIMIT_MS; a failure still quits.
+      const finishQuit = () =>
+        void Promise.resolve()
+          .then(() => utilityPipes.closeAll(UTILITY_PIPES_CLOSE_LIMIT_MS))
+          .then(quitNow, quitNow)
       // The host's terminals end while the server stops.
       void Promise.all([
         Promise.resolve().then(() => supervisor.stop()),
@@ -1887,11 +1906,15 @@ if (ownsSingleInstance) {
       waitingForHostShutdown = true
       appIsQuitting = true
       previewCaptures.cancelAll()
-      const finishQuit = () => {
+      const quitNow = () => {
         waitingForHostShutdown = false
         luneriHost = undefined
         app.quit()
       }
+      const finishQuit = () =>
+        void Promise.resolve()
+          .then(() => utilityPipes.closeAll(UTILITY_PIPES_CLOSE_LIMIT_MS))
+          .then(quitNow, quitNow)
       void Promise.resolve()
         .then(() => host.stop())
         .then(finishQuit, finishQuit)
