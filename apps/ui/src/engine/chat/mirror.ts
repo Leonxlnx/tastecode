@@ -667,6 +667,33 @@ export class ChatMirror {
     if (files.length === 0) return
     this.put({ ...row, files })
     this.tell({ files: mergeFiles(dropFiles(this.info.files, row.files), files) })
+    this.countRows(turnId, files)
+  }
+
+  /**
+   * The turn's file rows say the same as its card once the checkpoint's change is known.
+   * Only a file with one row in the turn: with several, the checkpoint's counts belong to
+   * all of them together and no one row can take them.
+   */
+  private countRows(turnId: string, files: ChatFile[]): void {
+    const rows = new Map<string, string[]>()
+    for (const dev of this.devs.values()) {
+      if (dev.item.turnId !== turnId || dev.item.type !== 'file_change') continue
+      const row = this.rowAt(dev.row)
+      if (row?.kind !== 'tool' || !row.file) continue
+      const at = files.find((file) => samePath(file.path, row.file!.path))
+      if (at) rows.set(at.path, [...(rows.get(at.path) ?? []), dev.row])
+    }
+    for (const [path, ids] of rows) {
+      const file = files.find((one) => one.path === path)
+      const row = ids.length === 1 ? this.rowAt(ids[0]!) : undefined
+      if (!file || row?.kind !== 'tool' || !row.file) continue
+      const { created: _created, ...was } = row.file
+      this.put({
+        ...row,
+        file: { ...was, added: file.added, removed: file.removed, ...(file.created ? { created: true } : {}) },
+      })
+    }
   }
 
   private shownFiles(files: ChatFile[]): ChatFile[] {
