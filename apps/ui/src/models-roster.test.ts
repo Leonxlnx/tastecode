@@ -167,7 +167,9 @@ describe('older generations', () => {
   const older = (models: ReturnType<typeof lineage>[]) => {
     roster.complete = true
     roster.agents = [{ ...agent('x', true, []), models }]
-    return usable(roster.agents, true)[0]!.models.filter((m) => m.older).map((m) => m.model)
+    return usable(roster.agents, true)[0]!
+      .models.filter((m) => m.older)
+      .map((m) => m.model)
   }
 
   it('folds what the Claude Code adapter lists behind its current generation', () => {
