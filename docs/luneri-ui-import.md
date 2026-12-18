@@ -68,6 +68,11 @@ Each entry names the step of the base work that made the edit:
 - **base**: fixes made while integrating the steps.
 - **perf**: speed with long chats; nothing drawn differently.
 
+### `apps/ui/src`: the profile menu's width (2026-12-18)
+
+- `ProfileMenu.tsx`: `menuWidth(mac)` replaces the constant 216 px: 232 px off the Mac, where "Ctrl /" is
+  wider than "⌘/" and cut "Keyboard shortcuts". The Mac's menu is as it was.
+
 ### Workspace and config (6)
 
 - `apps/ui/package.json` (scaffold, engine, clean): name `@harness/ui` (was `@yolren/web`),
