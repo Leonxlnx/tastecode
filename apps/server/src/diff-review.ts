@@ -50,7 +50,7 @@ export async function reviewDiffHunk(
   store: Store,
   onReject?: (rejected: RejectedFiles) => void,
 ): Promise<SessionDiff> {
-  const diff = await currentDiff(repoPath, threadId, version, store)
+  const diff = await currentDiff(repoPath, threadId, version, store, filePath)
   const file = diff.files.find((entry) => entry.value.path === filePath)
   const hunk = file?.hunks.find((entry) => entry.value.id === hunkId)
   if (!file || !hunk) throw new Error('diff hunk not found')
@@ -71,7 +71,7 @@ export async function reviewDiffFile(
   store: Store,
   onReject?: (rejected: RejectedFiles) => void,
 ): Promise<SessionDiff> {
-  const diff = await currentDiff(repoPath, threadId, version, store)
+  const diff = await currentDiff(repoPath, threadId, version, store, filePath)
   const file = diff.files.find((entry) => entry.value.path === filePath)
   if (!file) throw new Error('diff file not found')
 
@@ -228,8 +228,11 @@ async function currentDiff(
   threadId: string,
   version: string,
   store: Store,
+  onlyPath: string,
 ): Promise<ParsedDiff> {
-  const diff = await parseDiff(repoPath, threadId, store)
+  // The folder's changes as `version` saw them, for one action on `onlyPath`: only that file's
+  // patch is read (a reject needs no other); the whole list is read once, after the write.
+  const diff = await parseDiff(repoPath, threadId, store, onlyPath)
   if (diff.value.version !== version) throw new StaleDiffSnapshotError()
   return diff
 }
@@ -238,18 +241,27 @@ async function parseDiff(
   repoPath: string,
   threadId: string,
   store?: DecisionReader,
+  onlyPath?: string,
 ): Promise<ParsedDiff> {
   const root = canonicalCheckoutRoot(repoPath)
   // Git's top-level literal pathspecs use '/' even on Windows.
   const scope = path.relative(root, realpathSync(repoPath)).split(path.sep).join('/') || '.'
   // Before the first commit, changes are shown against the empty tree.
-  const snapshotFrom = await snapshotBase(root)
+  // Both only read HEAD; one after the other they cost a read a few git runs more.
+  const [snapshotFrom, snapshot] = await Promise.all([snapshotBase(root), takeSnapshot(repoPath)])
   const base = snapshotFrom.head ?? snapshotFrom.tree
-  const snapshot = await takeSnapshot(repoPath)
   repoPath = root
   const tree = (await git(repoPath, ['rev-parse', `${snapshot.commit}^{tree}`])).trim()
   const version = digest(`${base}\0${tree}`)
-  const parsed = await parseReviewFiles(repoPath, threadId, store, base, snapshot.commit, scope)
+  const parsed = await parseReviewFiles(
+    repoPath,
+    threadId,
+    store,
+    base,
+    snapshot.commit,
+    scope,
+    onlyPath,
+  )
   return {
     value: { threadId, version, files: parsed.map((file) => file.value) },
     files: parsed,
@@ -264,8 +276,10 @@ export async function parseReviewFiles(
   base: string,
   commit: string,
   scope = '.',
+  onlyPath?: string,
 ): Promise<ParsedFile[]> {
-  const files = await changedFiles(repoPath, base, commit, scope)
+  const all = await changedFiles(repoPath, base, commit, scope)
+  const files = onlyPath === undefined ? all : all.filter((file) => file.path === onlyPath)
   // Only a Review with decisions can reject a file and needs the payload that restores it.
   // The read-only workspace Review shows a binary change as a label, so Git summarizes it.
   const binary = store !== undefined
