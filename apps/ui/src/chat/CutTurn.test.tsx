@@ -65,7 +65,9 @@ describe('a turn cut off by quitting', () => {
   it('shows the card with Continue and no second line saying the same', () => {
     render(true)
     expect(host.textContent).toContain('closed before this turn finished')
-    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Continue')).toBe(true)
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Continue')).toBe(
+      true,
+    )
     expect(host.textContent).not.toContain('Cut off')
   })
 

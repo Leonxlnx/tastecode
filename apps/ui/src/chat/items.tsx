@@ -1100,51 +1100,51 @@ export function Turn({
         />
       )}
       {(!cutCard || said || onFork || more) && (
-      <p className="yl-turn" data-state={item.state} hidden={card || undefined} {...on}>
-        {cutCard ? null : item.cut ? (
-          item.ms >= 1000 ? (
-            `Cut off after ${took(item.ms)} when ${PRODUCT_NAME} closed`
+        <p className="yl-turn" data-state={item.state} hidden={card || undefined} {...on}>
+          {cutCard ? null : item.cut ? (
+            item.ms >= 1000 ? (
+              `Cut off after ${took(item.ms)} when ${PRODUCT_NAME} closed`
+            ) : (
+              `Cut off when ${PRODUCT_NAME} closed`
+            )
+          ) : limit ? (
+            `Stopped at the limit after ${took(item.ms)}`
+          ) : item.state === 'failed' ? (
+            <>
+              <FailedIcon />
+              <span className="yl-turn__error">{item.error ?? 'The turn ended on an error.'}</span>
+              {signedOut && (
+                <button className="yl-set__btn" onClick={() => askSettings('agents')}>
+                  Accounts
+                </button>
+              )}
+              {last && (
+                <button
+                  className="yl-set__btn"
+                  disabled={busy}
+                  onClick={() => onSay('Try that again.')}
+                >
+                  Try again
+                </button>
+              )}
+            </>
+          ) : item.state === 'stopped' ? (
+            `Stopped after ${took(item.ms)}`
           ) : (
-            `Cut off when ${PRODUCT_NAME} closed`
-          )
-        ) : limit ? (
-          `Stopped at the limit after ${took(item.ms)}`
-        ) : item.state === 'failed' ? (
-          <>
-            <FailedIcon />
-            <span className="yl-turn__error">{item.error ?? 'The turn ended on an error.'}</span>
-            {signedOut && (
-              <button className="yl-set__btn" onClick={() => askSettings('agents')}>
-                Accounts
-              </button>
-            )}
-            {last && (
-              <button
-                className="yl-set__btn"
-                disabled={busy}
-                onClick={() => onSay('Try that again.')}
-              >
-                Try again
-              </button>
-            )}
-          </>
-        ) : item.state === 'stopped' ? (
-          `Stopped after ${took(item.ms)}`
-        ) : (
-          `Worked for ${took(item.ms)}${item.tokens ? ` · ${count(item.tokens)} tokens` : ''}`
-        )}
-        {(said || onFork || more) && (
-          <span className="yl-turn__acts">
-            {said && <CopyAct text={() => said} hints={near} />}
-            {onFork && (
-              <Act label="Fork from here" hints={near} onClick={onFork}>
-                <ForkIcon size={14} />
-              </Act>
-            )}
-            {more?.(near)}
-          </span>
-        )}
-      </p>
+            `Worked for ${took(item.ms)}${item.tokens ? ` · ${count(item.tokens)} tokens` : ''}`
+          )}
+          {(said || onFork || more) && (
+            <span className="yl-turn__acts">
+              {said && <CopyAct text={() => said} hints={near} />}
+              {onFork && (
+                <Act label="Fork from here" hints={near} onClick={onFork}>
+                  <ForkIcon size={14} />
+                </Act>
+              )}
+              {more?.(near)}
+            </span>
+          )}
+        </p>
       )}
     </>
   )
