@@ -7,6 +7,7 @@ import {
   toUsage,
   type ClaudeEvent,
 } from './events.js'
+import { historyItems } from './history-items.js'
 
 /**
  * Fixtures captured from claude-code 2.1.220's actual output.
@@ -232,6 +233,36 @@ describe('claude event translation', () => {
         tools,
       )
       expect(oldSide(created)).toBe('--- /dev/null')
+    })
+
+    it('reads the same in saved history', () => {
+      const tools = new Map()
+      const call = {
+        type: 'assistant',
+        uuid: 'r1',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 'w1',
+              name: 'Write',
+              input: { file_path: 'C:\\work\\hello\\numbers.txt', content: '3\n7\n' },
+            },
+          ],
+        },
+      }
+      const answer = {
+        type: 'user',
+        uuid: 'r2',
+        toolUseResult: { type: 'update', filePath: 'C:\\work\\hello\\numbers.txt' },
+        message: {
+          content: [{ type: 'tool_result', tool_use_id: 'w1', content: 'The file was written.' }],
+        },
+      }
+      historyItems(call, 't1', 1, tools)
+      const [item] = historyItems(answer, 't1', 2, tools)
+      expect(item).toMatchObject({ type: 'file_change', status: 'completed' })
+      expect(String(item?.text).split('\n')[1]).toBe('--- a/C:\\work\\hello\\numbers.txt')
     })
 
     it('stays new for a created file (claude 2.1.332 fixture words) and after a failure', () => {
