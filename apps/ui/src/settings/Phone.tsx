@@ -35,6 +35,7 @@ import { ChevronIcon } from '../pages/NavIcons'
 import { PRODUCT_NAME } from '../product'
 import { Heading, Toggle } from '../Settings'
 import '../styles/features/phone.css'
+import { copyText } from '../clipboard'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -333,9 +334,7 @@ function Code({
   }, [copy])
 
   const copyLink = () => {
-    const clipboard = navigator.clipboard
-    if (!clipboard) return setCopy('failed')
-    clipboard.writeText(pairing.uri).then(
+    copyText(pairing.uri).then(
       () => setCopy('copied'),
       () => setCopy('failed'),
     )
