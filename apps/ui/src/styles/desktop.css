@@ -5719,11 +5719,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   user-select: text;
 }
 
-.yl-prs__asktray {
+.yl-prs__askact {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 10px;
+  margin-top: 8px;
 }
 
 .yl-prs__notice {
