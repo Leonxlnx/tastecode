@@ -77,6 +77,23 @@ describe('CodeBlock', () => {
     expect(page.querySelectorAll('button')[2]!.textContent).toBe('Copied')
   })
 
+  it('says Copied only when the clipboard took it', async () => {
+    // A window without the focus: the browser refuses the write.
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async () => {
+          throw new DOMException('Document is not focused.', 'NotAllowedError')
+        },
+      },
+    })
+    await draw(<CodeBlock lang="py" text={'print("hi")'} closed />)
+    const copy = () => page.querySelectorAll('button')[2]!
+    await act(async () => copy().click())
+    expect(copy().textContent).toBe('Copy')
+    expect(copy().getAttribute('aria-label')).toBe('Copy py code')
+  })
+
   it('wraps every block at once, and keeps the choice', async () => {
     await draw(
       <>
