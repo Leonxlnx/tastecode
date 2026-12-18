@@ -54,6 +54,8 @@ export interface Roster extends RosterStore {
   /** The providers this build offers: every one `providers.list` names (the server leaves out
       those its edition doesn't offer), listed by the user or not. Undefined until read. */
   offered(): readonly ProviderId[] | undefined
+  /** A provider's name as `providers.list` gives it; undefined for one it doesn't name. */
+  providerName(provider: ProviderId): string | undefined
 }
 
 /** The classic client's mark for a provider or one of its agents (provider-presentation.ts). */
@@ -363,6 +365,7 @@ export function createRosterStore(connection: Connection): Roster {
     source: (id) => byId.get(id)?.source,
     detail: (id) => byId.get(id)?.detail,
     offered: () => (known ? statuses.map((status) => status.id) : undefined),
+    providerName: (provider) => statuses.find((status) => status.id === provider)?.displayName,
     accounts: (provider) => {
       const status = statuses.find((one) => one.id === provider)
       if (status?.capabilities?.multipleAccounts !== true) return []

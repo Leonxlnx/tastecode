@@ -6,15 +6,20 @@
 import type { ToolAgent } from '@yolren/contracts'
 import type { ProviderId } from '../core/dev'
 import { DEFAULT_ACCOUNT_ID } from '../core/dev-agents'
+import type { Roster } from '../core/roster'
+import { parseSourceId, sourceId } from '../core/sources'
 import type { Connection, RosterStore } from '../core/types'
 
 /**
  * The server's installed agents, in its order. One of an agent's own agents and an API
- * connection are left out: their servers and skills are their provider's.
+ * connection are left out: their servers and skills are their provider's. A provider reached
+ * only through its agents (ACP: every agent is one of its own) is listed once, under its own
+ * name, after them: its agents' chats load its servers and skills, which were otherwise never
+ * offered.
  */
 export function toolAgents(roster: RosterStore): ToolAgent[] {
-  return roster
-    .sources()
+  const sources = roster.sources()
+  const own: ToolAgent[] = sources
     .filter(
       (source) =>
         source.ref.agent === undefined &&
@@ -22,11 +27,34 @@ export function toolAgents(roster: RosterStore): ToolAgent[] {
         source.installed === true,
     )
     .map((source) => ({ id: source.id, name: source.name }))
+  const full = roster as Partial<Roster>
+  const through: ToolAgent[] = []
+  for (const source of sources) {
+    const provider = source.ref.provider
+    const id = sourceId({ provider })
+    if (
+      source.ref.agent === undefined ||
+      source.installed !== true ||
+      full.detail?.(source.id)?.kind !== 'agent' ||
+      roster.source(id) ||
+      through.some((one) => one.id === id)
+    )
+      continue
+    through.push({ id, name: full.providerName?.(provider) ?? provider })
+  }
+  return [...own, ...through]
 }
 
-/** The provider the server knows an agent by. */
-export const providerOf = (roster: RosterStore, agent: string): ProviderId | undefined =>
-  roster.source(agent)?.ref.provider
+/** The provider the server knows an agent by (`toolAgents` names a provider reached only
+    through its agents by the provider itself). */
+export const providerOf = (roster: RosterStore, agent: string): ProviderId | undefined => {
+  const listed = roster.source(agent)?.ref.provider
+  if (listed) return listed
+  const ref = parseSourceId(agent)
+  return ref && ref.agent === undefined && ref.connectionId === undefined
+    ? roster.sources().find((source) => source.ref.provider === ref.provider)?.ref.provider
+    : undefined
+}
 
 /**
  * The account an agent's own servers and skills are read and changed as: the one asked for,

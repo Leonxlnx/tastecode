@@ -106,8 +106,12 @@ export function toDomainEvents(
       const call = block.tool_use_id ? tools?.get(block.tool_use_id) : undefined
       if (call && block.tool_use_id) {
         tools?.delete(block.tool_use_id)
+        const done = completedCall(call, text, block.is_error)
         return [
-          { type: 'item.completed' as const, item: completedCall(call, text, block.is_error) },
+          {
+            type: 'item.completed' as const,
+            item: block.is_error ? done : writtenOver(done, text, event.tool_use_result),
+          },
         ]
       }
       if (!text) return []
@@ -230,6 +234,28 @@ function completedCall(call: Item, output: string, failed: boolean | undefined):
     }
   }
   return { ...call, status, ...(output ? { text: `${call.text ?? ''}\n${output}` } : {}) }
+}
+
+/** A Write's call cannot tell a new file from one it replaced, so its diff starts as new. */
+const NEW_FILE_HEADER = '\n--- /dev/null\n'
+
+/**
+ * A finished Write whose result says it replaced a file that was there: its diff then names
+ * the old side as the file, not /dev/null, so the chat does not call it new. The result
+ * says so as `tool_use_result.type` "update" ("create" for a new file) or in its words ("The
+ * file ... has been updated successfully"; a new file's are "File created successfully at",
+ * fixtures/plan-mode-claude-2.1.332.jsonl). Anything else leaves the item as it was.
+ */
+export function writtenOver(item: Item, output: string, result: unknown): Item {
+  if (item.type !== 'file_change' || !item.path || !item.text?.includes(NEW_FILE_HEADER))
+    return item
+  const kind =
+    result && typeof result === 'object' ? (result as Record<string, unknown>)['type'] : undefined
+  const updated =
+    kind === 'update' ||
+    (kind === undefined && /^The file .+ has been updated successfully/.test(output))
+  if (!updated) return item
+  return { ...item, text: item.text.replace(NEW_FILE_HEADER, `\n--- a/${item.path}\n`) }
 }
 
 /** The edit tools describe a change as strings; the transcript wants a diff. */

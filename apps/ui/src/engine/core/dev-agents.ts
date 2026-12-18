@@ -15,7 +15,10 @@ export {
   clearInstall,
   installState,
   loginKey,
+  resizeSession,
+  signInCode,
   subscribeInstalls,
+  typeInto,
 } from '../lib/provider-install.js'
 export { ProviderIcon } from '../lib/ProviderIcon.js'
 /** For tests only: the classic client's fake transport, which checks every answer and push it

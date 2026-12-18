@@ -6298,6 +6298,70 @@ describe('several sessions at once', () => {
       await orchestrator.disposeAll()
     })
 
+    it('take "Send next now" again while the agent still ends the stopped turn, sending nothing twice', async () => {
+      const { sessions, orchestrator } = harness()
+      const thread = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.turnIds = ['t1', 't2', 't3', 't4']
+      await orchestrator.submitTurn(thread.id, 'running')
+      const first = await orchestrator.submitTurn(thread.id, 'first queued')
+      const second = await orchestrator.submitTurn(thread.id, 'second queued')
+      if (!first.queued || !second.queued) throw new Error('expected the prompts to queue')
+      let confirm!: () => void
+      session.interruptBarrier = new Promise<void>((resolve) => (confirm = resolve))
+      const stopping = orchestrator.interrupt(thread.id)
+      await vi.waitFor(() => expect(session.interrupted).toBe(true))
+
+      await orchestrator.steerQueuedTurn(thread.id, first.queuedTurn.id)
+      // The window still lists the first one, and the next press names it again; a later
+      // press names the one after it. No turn runs for the user, and nothing is refused.
+      await expect(orchestrator.steerQueuedTurn(thread.id, first.queuedTurn.id)).resolves.toBe(
+        undefined,
+      )
+      await expect(orchestrator.steerQueuedTurn(thread.id, second.queuedTurn.id)).resolves.toBe(
+        undefined,
+      )
+      expect(session.sent).toEqual(['running'])
+
+      confirm()
+      await stopping
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'interrupted' })
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'first queued']))
+      session.emit({ type: 'turn.completed', turnId: 't2', status: 'completed' })
+      await vi.waitFor(() =>
+        expect(session.sent).toEqual(['running', 'first queued', 'second queued']),
+      )
+      session.emit({ type: 'turn.completed', turnId: 't3', status: 'completed' })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(session.sent).toEqual(['running', 'first queued', 'second queued'])
+      await orchestrator.disposeAll()
+    })
+
+    it('send the next one at once when "Send next now" comes and no turn runs', async () => {
+      const { sessions, orchestrator } = harness()
+      const thread = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.turnIds = ['t1', 't2', 't3']
+      await orchestrator.submitTurn(thread.id, 'running')
+      const first = await orchestrator.submitTurn(thread.id, 'first queued')
+      const second = await orchestrator.submitTurn(thread.id, 'second queued')
+      if (!first.queued || !second.queued) throw new Error('expected the prompts to queue')
+      // The first one goes when the turn ends, and its own turn ends too: the gap before the
+      // queue goes on is where a press lands with no turn running.
+      session.emit({ type: 'turn.completed', turnId: 't1', status: 'completed' })
+      await vi.waitFor(() => expect(session.sent).toEqual(['running', 'first queued']))
+      session.emit({ type: 'turn.completed', turnId: 't2', status: 'completed' })
+      await expect(orchestrator.steerQueuedTurn(thread.id, second.queuedTurn.id)).resolves.toBe(
+        undefined,
+      )
+      await vi.waitFor(() =>
+        expect(session.sent).toEqual(['running', 'first queued', 'second queued']),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(session.sent).toEqual(['running', 'first queued', 'second queued'])
+      await orchestrator.disposeAll()
+    })
+
     it('stay held without a new agent process when the Stop ends the old one', async () => {
       const { sessions, orchestrator } = harness()
       const thread = await orchestrator.startThread('codex', '/repo')
@@ -10340,6 +10404,20 @@ describe('overnight race pins', () => {
     expect(store.thread(thread.id)).toBeUndefined()
     expect(store.history(thread.id)).toEqual([])
     expect(store.leftProviderSessions('claude-code')).toEqual([savedSession])
+    await orchestrator.disposeAll()
+  })
+
+  it('refuses to finish closing a running chat whose agent does not stop, so it is not deleted', async () => {
+    // thread.delete closes first and deletes only after: an agent still at work must not
+    // be left running where no chat shows it.
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('claude-code', '/repo')
+    await orchestrator.submitTurn(thread.id, 'running')
+    sessions[0]!.disposeBarrier = Promise.reject(new Error('agent did not exit'))
+    sessions[0]!.disposeBarrier.catch(() => undefined)
+    await expect(orchestrator.close(thread.id)).rejects.toThrow('agent did not exit')
+    expect(store.thread(thread.id)).toBeDefined()
+    sessions[0]!.disposeBarrier = undefined
     await orchestrator.disposeAll()
   })
 

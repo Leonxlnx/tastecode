@@ -19,8 +19,9 @@ const BUDGET = {
   visualFormat: 1_124,
   subagent: 388,
   catalogPerSkill: 160,
-  /** The lines of the skills packages/default-skills ships (five since cinetic v3). */
-  catalogShipped: 324,
+  /** The lines of the skills packages/default-skills ships (five since cinetic v3; the
+      summaries say which video skill is which and that taste-skill also does dashboards). */
+  catalogShipped: 351,
   toolsAgent: 3_606,
   toolsBrowser: 8_841,
   toolsComputer: 14_361,

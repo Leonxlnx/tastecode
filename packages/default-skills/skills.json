@@ -9,7 +9,7 @@
   "skills": [
     {
       "folder": "cinetic",
-      "summary": "cinematic videos and motion design made in code",
+      "summary": "Remotion/React videos and existing Cinetic projects",
       "repository": "Leonxlnx/cinetic",
       "ref": "v3.0.0",
       "commit": "ba59853731b5c1a8053fcdc979120f62921ce040",
@@ -23,7 +23,7 @@
     },
     {
       "folder": "cinetic-studio",
-      "summary": "launch films and motion graphics with music and sound",
+      "summary": "new launch films and motion graphics with music and sound",
       "repository": "Leonxlnx/cinetic",
       "ref": "v3.0.0",
       "commit": "ba59853731b5c1a8053fcdc979120f62921ce040",
@@ -37,17 +37,17 @@
     },
     {
       "folder": "design-taste-frontend",
-      "summary": "art direction for websites (tasteskill)",
+      "summary": "art direction for websites and web dashboards (tasteskill)",
       "repository": "Leonxlnx/taste-skill",
-      "ref": "v2.6",
-      "commit": "ad608c002e35c6c6d497cc2f6141b9ef30e5286f",
+      "ref": "v2.6.0",
+      "commit": "7de35f0ae302b709f3d3e402d637288bd0298632",
       "path": "skills/taste-skill",
       "license": "MIT",
       "licenseFile": "LICENSE",
-      "archiveSha256": "29016a7df77452fd95d8b716274a118a7b8bde70a46ade2465e72964ed06fd3a",
-      "treeSha256": "08d71d3c05d751745a07dfbd93a3802a58e6cf698e12092021064216b4a46db7",
-      "files": 1728,
-      "bytes": 23687682,
+      "archiveSha256": "ffee4bddc6ddbe46ee8603e8809bb2f4d4c132d7e755afda69b5f80451238c99",
+      "treeSha256": "f779984f656ca17c5193a1afe91ebc3ca09a062cc745e1f714f271ffc0a73ee8",
+      "files": 1784,
+      "bytes": 24171880,
       "omit": {
         "about": "Never bundled and never fetched: the photo library, the sample photographs of the demos and hero templates, the demo icon sets, the objects kit's sample posters and sample product specs, the sample film and poster of the video part's demo, the sample pictures of the toolbox demo pages, the photographs, stills, fonts and credits pages of the finished example pages (exemplars), the sample photographs of the move demos, the Three.js pieces' sample posters and stills, and their credits files. Syntax gives no default images (Leon, 2026-11-05).",
         "paths": [
@@ -78,7 +78,7 @@
       "patch": {
         "about": "Syntax copies in patches/design-taste-frontend/ that point the skill at the user's own pictures; each value is the sha256 of the upstream file the copy was written against.",
         "files": {
-          "SKILL.md": "87a6540c72d1ed6a01167e846bf974f496e5cdcf6b8e9232f59a2e519aa5f554",
+          "SKILL.md": "227d4e7ceadf80dfe491dc864ad9576ff19cbb5a3db1fc52962b9cf815c54c1b",
           "references/kit.md": "194a6b290493d9582097b76620f6af4c3b343a7b1d21fc3d643b0cf447031a7e",
           "references/photos.md": "ec9b2e5b1afab0ef08303fb97e13c3618e96301100574475a72d4602678616a7",
           "scripts/photos.mjs": "7add1259482d7dce21dc5b051e9e4f27bc7f276ad80c5d6d253ad33f8ba669d9"

@@ -28,10 +28,19 @@ describe('readableApiError', () => {
       'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.","details":{"error_code":"claude_code_version_too_old"}}}',
       'Claude refused the request: Claude Code 2.1.278 does not support this model; version 2.1.280 or newer is required.',
     ],
-    // The CLI's hint after the JSON stays.
+    // Signed out, or the sign-in ran out: there is no /login here, so the way back in is told.
     [
       'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired. Please obtain a new token or refresh your existing token."}} · Please run /login',
-      'Claude refused the request: OAuth token has expired. Please obtain a new token or refresh your existing token. Please run /login.',
+      'Claude Code is signed out. Sign in again in Settings › Agents.',
+    ],
+    [
+      'Invalid API key · Please run /login',
+      'Claude Code is signed out. Sign in again in Settings › Agents.',
+    ],
+    // The CLI's hint after the JSON stays.
+    [
+      'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"Prompt is too long"}} · Run /compact first',
+      'Claude refused the request: Prompt is too long. Run /compact first.',
     ],
     // Held error texts joined one per line: the first one is told.
     [
@@ -43,7 +52,10 @@ describe('readableApiError', () => {
       'API Error: 403 {"type":"error","error":{"type":"permission_error"}}',
       'Claude refused the request (error 403).',
     ],
-    ['API Error: 401 {"type":"error",', 'Claude refused the request (error 401).'],
+    [
+      'API Error: 401 {"type":"error",',
+      'Claude Code is signed out. Sign in again in Settings › Agents.',
+    ],
   ])('says %s in a sentence', (raw, sentence) => {
     expect(readableApiError(raw)).toBe(sentence)
   })

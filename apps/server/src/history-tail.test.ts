@@ -353,6 +353,40 @@ describe('the indexed newest history page', () => {
     store.close()
   })
 
+  it("keeps each turn's token counts when every turn ends with a context reading", () => {
+    // As Claude Code reports a turn: its own counts, then a context reading with none.
+    const store = newStore()
+    const append = (events: DomainEvent[]) =>
+      store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
+    const reading = (totalTokens: number): DomainEvent => ({
+      type: 'usage.updated',
+      usage: {
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+        totalTokens,
+        contextWindow: 1_000_000,
+      },
+    })
+    for (let index = 0; index < 40; index += 1)
+      append(plainTurn(index, [usage(index + 1), reading(30_000 + index)]))
+
+    for (const firstReadRows of [1, 9, 64]) {
+      const page = readIndexedNewestHistoryPage(store, THREAD, 2, firstReadRows)
+      const expected = expectedPage(store, 2)
+      if (page) expect(page, `${firstReadRows} rows`).toEqual(expected)
+      const counted = expected.events.filter(
+        ({ event }) => event.type === 'usage.updated' && event.usage.inputTokens > 0,
+      )
+      // The page's two turns keep their own counts, after the carried one before them.
+      expect(
+        counted.map(({ event }) => event.type === 'usage.updated' && event.usage.inputTokens),
+      ).toEqual([38, 39, 40])
+    }
+    store.close()
+  })
+
   it('leaves imported provider turns and threads another build wrote to the full read', () => {
     const location = fileLocation()
     let store = newStore(location)

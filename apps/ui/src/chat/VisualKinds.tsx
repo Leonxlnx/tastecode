@@ -19,9 +19,14 @@ function Copy({ text }: { text: string }) {
       className="yl-vis__copy yl-hov"
       aria-label={done ? 'Copied' : `Copy ${text}`}
       onClick={() => {
-        void navigator.clipboard?.writeText(text)
-        setDone(true)
-        window.setTimeout(() => setDone(false), 1400)
+        // Its tick only once the clipboard has it (a write can be refused).
+        void navigator.clipboard?.writeText(text).then(
+          () => {
+            setDone(true)
+            window.setTimeout(() => setDone(false), 1400)
+          },
+          () => {},
+        )
       }}
     >
       {done ? <CheckIcon size={12} /> : <CopyIcon size={13} />}

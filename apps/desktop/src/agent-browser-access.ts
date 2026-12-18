@@ -1,4 +1,5 @@
 import type { IpcMainInvokeEvent, WebContents } from 'electron'
+import { agentLoadFailed } from './agent-browser-answer.js'
 import { browserGuestUrl, isAgentSessionGuest, setAgentDrivenGuest } from './embedded-browser.js'
 
 /**
@@ -94,7 +95,18 @@ export function handleAgentBrowserIpc(
   ipc.handle('harness:agentBrowserAct', async (event, webContentsId: unknown, value: unknown) => {
     requireOwnRenderer(event.sender)
     const act = parseAgentAct(value)
-    return runAgentAct(agentGuest(webContentsId, lookup), act)
+    const guest = agentGuest(webContentsId, lookup)
+    if (act.kind !== 'load') return runAgentAct(guest, act)
+    // A page that does not load is the page's failure, not the app's: a warning, as the
+    // Browser's other page events are, and an answer the window turns back into the rejection
+    // the agent's command reports (agent-browser-answer.ts).
+    try {
+      return await runAgentAct(guest, act)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      console.warn(`[browser] an agent's page did not load: ${message}`)
+      return agentLoadFailed(message)
+    }
   })
 }
 

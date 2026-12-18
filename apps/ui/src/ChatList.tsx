@@ -47,6 +47,7 @@ import {
 } from './chats'
 import { play, snapshot, stillCopy, type Snapshot } from './flip'
 import { FoldedRows } from './FoldedRows'
+import { WindowedRows } from './WindowedRows'
 import { host } from './host'
 import { archivable, onMenuCommand } from './desktopMenu'
 import { IconMenu } from './IconMenu'
@@ -234,6 +235,7 @@ export function ChatList({
   const menuAnchor = useRef<HTMLElement | null>(null)
   const menuReturn = useRef<HTMLElement | null>(null)
   const flipFrom = useRef<Snapshot | null>(null)
+  const windowPlaces = useRef<(() => Snapshot) | null>(null)
   const suppressClick = useRef(false)
   const keepFocus = useRef(false)
   const editing = useRef<string | null>(null)
@@ -271,7 +273,13 @@ export function ChatList({
   }
 
   const moving = (place?: Snapshot) => {
-    if (list.current) flipFrom.current = snapshot(list.current, place)
+    if (!list.current) return
+    // All chats makes only the rows near the visible part: the others' places come from it.
+    const outside = windowPlaces.current?.()
+    flipFrom.current = snapshot(
+      list.current,
+      outside?.size ? new Map([...outside, ...(place ?? [])]) : place,
+    )
   }
 
   const setStatus = (id: string, status: ChatStatus) => {
@@ -1388,9 +1396,23 @@ export function ChatList({
                 </div>
               )
             }
+            // One long list (All chats): only the rows near the visible part are made.
             return (
               <div key={section.key} className="yl-chats__group">
-                {rowsOf(section.key, section.chats, Infinity)}
+                <WindowedRows
+                  items={section.chats}
+                  flipOf={(chat) => `chat:${chat.id}`}
+                  step={STEP}
+                  scroller={scroller}
+                  keep={[
+                    drag && `chat:${drag.id}`,
+                    menu === 'chat' && menuChat ? `chat:${menuChat}` : null,
+                    renaming && `chat:${renaming}`,
+                  ]}
+                  places={windowPlaces}
+                >
+                  {(chat) => row(chat)}
+                </WindowedRows>
               </div>
             )
           })}

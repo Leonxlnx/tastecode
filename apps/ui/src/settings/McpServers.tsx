@@ -32,6 +32,8 @@ import { FailedIcon, PlusIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading, Segments } from '../Settings'
 import { Tip } from '../Tip'
+import { useEscapeCloses } from './escape'
+import { Looking } from './Looking'
 import '../styles/features/mcp.css'
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
@@ -78,6 +80,7 @@ function ServerRow({
   const [busy, setBusy] = useState<AgentMcpAction | null>(null)
   const [error, setError] = useState('')
   const [said, setSaid] = useState('')
+  useEscapeCloses(removing, () => setRemoving(false))
   const signIn = state.signIn?.server === server.id ? state.signIn : undefined
   const waiting = signIn?.state === 'waiting'
   const end = stateOf(server, waiting)
@@ -142,24 +145,27 @@ function ServerRow({
           </span>
           <ChevronIcon className="yl-dd__chevron" />
         </button>
-        {waiting
-          ? state.can.cancelSignIn && (
-              <button className="yl-set__btn" onClick={() => void run('cancelSignIn')}>
-                Cancel
-              </button>
-            )
-          : server.auth === 'needed' &&
-            server.can.signIn && (
-              <button
-                className="yl-set__btn"
-                data-ink=""
-                disabled={busy !== null || state.signIn?.state === 'waiting'}
-                onClick={() => void run('signIn')}
-              >
-                {busy === 'signIn' && <RunningIcon kind="chase" />}
-                Sign in
-              </button>
-            )}
+        {waiting ? (
+          // Always: no agent declares it can cancel on its side, and without this a sign-in
+          // left in the browser kept the row waiting with every button off. Cancel stops the
+          // waiting here (and asks the agent to stop where it can).
+          <button className="yl-set__btn" onClick={() => void run('cancelSignIn')}>
+            Cancel
+          </button>
+        ) : (
+          server.auth === 'needed' &&
+          server.can.signIn && (
+            <button
+              className="yl-set__btn"
+              data-ink=""
+              disabled={busy !== null || state.signIn?.state === 'waiting'}
+              onClick={() => void run('signIn')}
+            >
+              {busy === 'signIn' && <RunningIcon kind="chase" />}
+              Sign in
+            </button>
+          )
+        )}
       </div>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
@@ -299,6 +305,7 @@ function AddServer({
   const [form, setForm] = useState({ name: '', kind: 'http' as 'http' | 'stdio', target: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useEscapeCloses(adding, () => setAdding(false))
   const nameOk = /^[\w.-]{1,64}$/.test(form.name.trim())
   const targetOk =
     form.kind === 'http' ? /^https?:\/\/\S+$/.test(form.target.trim()) : !!form.target.trim()
@@ -405,6 +412,7 @@ function TurnOffByName({
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useEscapeCloses(open, () => setOpen(false))
   const ok = !!name.trim()
   const turnOff = async () => {
     if (!ok || busy) return
@@ -488,6 +496,10 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
   }
   const loading = !!current && (current.loading || current.checking)
   const servers = current?.known ? current.servers : null
+  // An agent that can neither list, add nor hide a server takes no MCP servers at all (Pi):
+  // "No MCP servers yet" and "its own settings' servers load in its chats" were both untrue.
+  const noMcp =
+    !!current?.known && !current.listed && !current.can.add && !current.can.turnOffByName
 
   return (
     <>
@@ -514,10 +526,7 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           {!state.agentsKnown ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Looking for your agents…
-            </p>
+            <Looking className="yl-set__loading" running />
           ) : !state.agent ? (
             <p className="yl-set__loading">No agent is installed yet.</p>
           ) : !cwd ? (
@@ -538,7 +547,10 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
                 {agentName} is still looking for its servers…
               </p>
             ) : (
-              <p className="yl-set__loading">{current?.error || 'No MCP servers yet.'}</p>
+              <p className="yl-set__loading">
+                {current?.error ||
+                  (noMcp ? `${agentName} can’t use MCP servers.` : 'No MCP servers yet.')}
+              </p>
             )
           ) : (
             servers.map((server) => (
@@ -578,7 +590,7 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
       {current?.error && servers && servers.length > 0 && (
         <p className="yl-set__hint yl-set__hint--after f-mcp-error">{current.error}</p>
       )}
-      {current?.known && !current.listed && (
+      {current?.known && !current.listed && !noMcp && (
         <p className="yl-set__hint yl-set__hint--after">
           Servers in {agentName}’s own settings load in its chats, but can’t be shown here.
         </p>

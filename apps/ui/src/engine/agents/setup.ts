@@ -142,6 +142,8 @@ export type SetupService = {
   /** The agents service's emit, with each `agents.state`'s models marked as hidden or not
       and given the service tiers they declare. */
   decorate(emit: Emit): Emit
+  /** Reads the agents' install states again, as Read limits again asks. */
+  refresh(): void
 }
 
 export const isSetupMessage = (message: { type: string }): message is AgentsSetupClientMessage =>
@@ -625,5 +627,13 @@ export function createSetupService(deps: {
   subscribeInstalls(follow)
   void readHidden()
 
-  return { handle, decorate }
+  /** Read limits again (\gents.refresh\ with \
+ow\): the agents' install states are read
+      again too, so one installed by hand since stops reading as not installed in Add agents
+      and the welcome sheet while its sheet shows its version. */
+  const refresh = () => {
+    if (watching) void readStatuses().catch(() => undefined)
+  }
+
+  return { handle, decorate, refresh }
 }
