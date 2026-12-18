@@ -12,6 +12,8 @@ import type { ResultOf } from '../core/dev'
 import type { Connection, Emit } from '../core/types'
 
 type SessionDiff = ResultOf<'thread.diff'>
+/** What an action needs of a read of the folder's changes. */
+type Read = { version: string; files: Array<{ path: string; hunks: Array<{ id: string }> }> }
 
 /** What the window needs of the server's diff: no lines (Changes reads those from the host). */
 export function reviewFiles(diff: Pick<SessionDiff, 'files'>): ReviewFile[] {
@@ -43,6 +45,29 @@ export function createReview(deps: {
   why: (error: unknown) => string
 }) {
   const { request, emit, threadOf, why } = deps
+  /**
+   * The last read of one chat's changes (Changes shows one chat at a time). An action is
+   * sent against it without reading the folder again first: the server refuses when the
+   * folder changed since (its `version`), and the action then reads afresh and tries once more.
+   */
+  let known: { threadId: string; read: Read } | undefined
+  /** Keeps only what an action needs of a read (not its lines), and answers the read. */
+  const remember = <T extends Pick<SessionDiff, 'version' | 'files'>>(
+    threadId: string,
+    diff: T,
+  ) => {
+    known = {
+      threadId,
+      read: {
+        version: diff.version,
+        files: diff.files.map((file) => ({
+          path: file.path,
+          hunks: file.hunks.map((hunk) => ({ id: hunk.id })),
+        })),
+      },
+    }
+    return diff
+  }
 
   async function diff(id: string, chat: string) {
     const threadId = threadOf(chat)
@@ -51,36 +76,44 @@ export function createReview(deps: {
       emit({
         type: 'chat.review',
         id,
-        files: reviewFiles(await request('thread.diff', { threadId })),
+        files: reviewFiles(remember(threadId, await request('thread.diff', { threadId }))),
       })
     } catch (error) {
       emit({ type: 'chat.review', id, error: why(error) })
     }
   }
 
-  /** Reads the folder's changes, then acts on them; once more if the folder moved between. */
+  /** Acts on the folder's changes as last read; reads them afresh once if they moved since. */
   async function act(
     id: string,
     chat: string,
-    run: (
-      threadId: string,
-      diff: SessionDiff,
-    ) => Promise<{ diff: Pick<SessionDiff, 'files'>; undo?: string } | 'gone'>,
+    run: (threadId: string, read: Read) => Promise<{ diff: SessionDiff; undo?: string } | 'gone'>,
   ) {
     const threadId = threadOf(chat)
     if (!threadId) return emit({ type: 'chat.reviewed', id, ok: false, error: why(undefined) })
-    for (let attempt = 0; ; attempt++) {
+    // The last read when there is one; then a fresh read, and once more if the folder moved
+    // between that read and the action.
+    let reads = known?.threadId === threadId ? 0 : 1
+    for (;;) {
+      let fresh: SessionDiff | undefined
       try {
-        const now = await request('thread.diff', { threadId })
-        const done = await run(threadId, now)
-        if (done === 'gone')
+        if (reads > 0) fresh = remember(threadId, await request('thread.diff', { threadId }))
+        const done = await run(threadId, fresh ?? known!.read)
+        if (done === 'gone') {
+          // Not in the last read: perhaps it is in the folder now.
+          if (!fresh) {
+            reads = 1
+            continue
+          }
           return emit({
             type: 'chat.reviewed',
             id,
             ok: false,
-            files: reviewFiles(now),
+            files: reviewFiles(fresh),
             error: GONE,
           })
+        }
+        remember(threadId, done.diff)
         return emit({
           type: 'chat.reviewed',
           id,
@@ -89,7 +122,10 @@ export function createReview(deps: {
           ...(done.undo ? { undo: done.undo } : {}),
         })
       } catch (error) {
-        if (attempt === 0 && error instanceof Error && STALE.test(error.message)) continue
+        if (reads < 2 && error instanceof Error && STALE.test(error.message)) {
+          reads += 1
+          continue
+        }
         return emit({ type: 'chat.reviewed', id, ok: false, error: why(error) })
       }
     }
@@ -128,6 +164,7 @@ export function createReview(deps: {
             return emit({ type: 'chat.reviewed', id: message.id, ok: false, error: why(undefined) })
           try {
             const { diff } = await request('thread.undoReview', { threadId, undo: message.undo })
+            remember(threadId, diff)
             emit({ type: 'chat.reviewed', id: message.id, ok: true, files: reviewFiles(diff) })
           } catch (error) {
             emit({ type: 'chat.reviewed', id: message.id, ok: false, error: why(error) })
