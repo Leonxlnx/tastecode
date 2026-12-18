@@ -10407,6 +10407,20 @@ describe('overnight race pins', () => {
     await orchestrator.disposeAll()
   })
 
+  it('refuses to finish closing a running chat whose agent does not stop, so it is not deleted', async () => {
+    // thread.delete closes first and deletes only after: an agent still at work must not
+    // be left running where no chat shows it.
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('claude-code', '/repo')
+    await orchestrator.submitTurn(thread.id, 'running')
+    sessions[0]!.disposeBarrier = Promise.reject(new Error('agent did not exit'))
+    sessions[0]!.disposeBarrier.catch(() => undefined)
+    await expect(orchestrator.close(thread.id)).rejects.toThrow('agent did not exit')
+    expect(store.thread(thread.id)).toBeDefined()
+    sessions[0]!.disposeBarrier = undefined
+    await orchestrator.disposeAll()
+  })
+
   it('waits for a pending provider start before panic reports success', async () => {
     const { orchestrator, sessions } = harness()
     const thread = await orchestrator.startThread('codex', '/repo')
