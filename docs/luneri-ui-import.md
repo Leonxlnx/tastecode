@@ -86,6 +86,12 @@ Each entry names the step of the base work that made the edit:
 - `styles/chat.css`: `.yl-vis[data-still]`, the ghost rows, `.yl-vis__more`, `.yl-vis-broken`,
   a negative bar, two-line bar labels.
 
+### `apps/ui/src`: three more visual shapes (2026-12-18)
+
+- `chat/VisualKinds.tsx`: `Delta` (kind `delta`, before and after with the change).
+  `chat/Visual.tsx`: Steps take an optional state per item (`data-state`, `data-states`), Stats an
+  optional trend (`.yl-vis__spark`). `styles/chat.css`: their rules.
+
 ### `apps/ui/src`: the profile menu's width (2026-12-18)
 
 - `ProfileMenu.tsx`: `menuWidth(mac)` replaces the constant 216 px: 232 px off the Mac, where "Ctrl /" is
