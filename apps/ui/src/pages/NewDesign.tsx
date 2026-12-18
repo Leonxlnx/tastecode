@@ -12,6 +12,7 @@ import '../styles/new-design.css'
 import '../styles/features/tab-pages.css'
 import { AgentsCard } from '../AgentsCard'
 import { NewLook } from '../features/upgrade/NewLook'
+import { ImportOffer } from '../features/imports/ImportOffer'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { Welcome } from '../Welcome'
 import { afterSettings, mayMoveFocus, shownAddress, shownChatBox } from './focusReturn'
@@ -1083,6 +1084,8 @@ export function NewDesign() {
           <ConnectionLine />
           {/* Once, after the classic interface: what changed (features/upgrade/NewLook.tsx). */}
           <NewLook />
+          {/* Once, on a first start: the chats other agents saved here (features/imports). */}
+          <ImportOffer />
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
           <AgentsCard onOpen={openSettings} />
         </div>

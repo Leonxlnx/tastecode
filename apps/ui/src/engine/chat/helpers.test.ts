@@ -111,7 +111,7 @@ describe('the rows a mirror makes', () => {
     ]
     for (const event of events) mirror.apply(event)
     const rows = mirror.history().items.filter((item) => item.kind === 'tool')
-    expect(rows[0]).toMatchObject({ state: 'failed', helper: { state: 'stopped' } })
+    expect(rows[0]).toMatchObject({ state: 'done', helper: { state: 'stopped' } })
     expect(rows[0]).not.toHaveProperty('helper.now')
     expect(rows[1]).toMatchObject({
       state: 'running',

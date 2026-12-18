@@ -816,6 +816,10 @@ went into `styles/desktop.css` before `.yl-dd__me`, where his file has it.
   `packages/contracts` changes and every agent reads it the same way.
 - `chat/outgoing.ts`: a mention goes as those words, run on with the text around it (his
   `outgoing` pushed a `file` part).
+- 2026-12-18 (`fix/mention-sends-path`): `mentionWords` writes `@` before the path, and
+  `@"path"` instead of backticks when the path holds a space. Why: a real Claude Code agent
+  got a file at the top of the folder as the bare word `numbers.txt` and did not take it for
+  a file; `@path` is the reference Claude Code's own box writes. The chip is unchanged.
 - `panel/QuickOpen.tsx`: his `readFiles`, `useFiles`, `filesFor`, `Found` and `Marked` exports;
   `readFiles` also forgets a read that failed, so the next @ asks again.
 - `Composer.tsx`: his mention state, keys, `putMention` and sheet. The folder is our `cwd`
@@ -855,6 +859,20 @@ along its top and bottom.
   `tastecode-app-icon.png` are byte for byte his. Why: his icon carries a light on its outer
   edge that reads as glass at 256 px and as a hard bright line along the top and bottom at the
   taskbar's size.
+
+### `apps/ui/src`: offering the sessions already on the computer (2026-12-18)
+
+Leon's item 6 of 17 December: offer the Claude Code and Codex sessions already on the machine
+on first start. Ours: `features/imports/` (the store and the sidebar card, with its test),
+`settings/ImportChats.tsx` (with its test), `engine/imports/` (answers `imports.*` from the
+server's `chatImport.*`), `packages/host-contracts/src/imports-extra.ts`.
+
+- `pages/NewDesign.tsx`: `<ImportOffer />` in the sidebar after `<NewLook />`, and its import.
+  It renders nothing except on a first start with sessions to offer. Why: the offer is drawn as
+  his agents card is, at the same place.
+- `Settings.tsx`: an Import chats section (`'import'` in `SettingsSection`, its `SECTIONS` entry
+  after Agents with `ImportNavIcon`, only with the engine; one render line; the import). Why:
+  the place the offer leads to, and the way back to it later.
 
 ### `apps/ui/src`: Settings fixes (2026-12-18, settings/1218)
 

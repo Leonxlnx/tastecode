@@ -65,12 +65,13 @@ import type {
   RosterStore,
 } from './core/types'
 import { createHelpersService } from './helpers/service'
+import { createImportsService, type ImportsClientMessage } from './imports/service'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
       `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
-      `engine.`, `browser.`, `devices.` or `computer.`, or it is `profile.stats`. */
+      `engine.`, `browser.`, `devices.`, `computer.` or `imports.`, or it is `profile.stats`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -132,6 +133,8 @@ const isDevices = (message: ClientMessage): message is DevicesClientMessage =>
   message.type.startsWith('devices.')
 const isComputer = (message: ClientMessage): message is ComputerClientMessage =>
   message.type.startsWith('computer.')
+const isImports = (message: ClientMessage): message is ImportsClientMessage =>
+  message.type.startsWith('imports.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -260,6 +263,7 @@ export function startEngine(
     threadOf: chat.threadOf,
     onThread: chat.onThread,
   })
+  const imports = createImportsService({ connection, emit })
   if (isStartupBenchmark) reportWhenKnown(projects, roster)
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
@@ -294,7 +298,8 @@ export function startEngine(
       isPlaces(message) ||
       isBrowser(message) ||
       isDevices(message) ||
-      isComputer(message),
+      isComputer(message) ||
+      isImports(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
@@ -318,6 +323,7 @@ export function startEngine(
       else if (isBrowser(message)) browser.handle(message)
       else if (isDevices(message)) devices.handle(message)
       else if (isComputer(message)) computer.handle(message)
+      else if (isImports(message)) imports.handle(message)
     },
     on,
   }
