@@ -452,6 +452,11 @@ empty space as tall as those turns were when last drawn (`chat/window.ts`, ours,
   `rowsAfter`. Why: a turn's rows are no longer all siblings in the column.
 - `chat/rows.ts` (ours): `rowsOf` also says where each turn's rows start (`starts`).
 
+### `apps/ui/src`: why a held-back Browser tab waits (2026-12-18)
+
+- `panel/Browser.tsx`: `StartPage` takes `waiting` and, for a tab held back because its page froze
+  the window, says why under "Open a page" (`WAITING_DETAIL`). Nothing else changes.
+
 ### Pull request status and Fix CI (2026-12-11)
 
 Files already counted above. The status line and Fix CI live in the foot of Changes
