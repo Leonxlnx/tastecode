@@ -978,21 +978,21 @@ export function PullRequests({
               <h2>{problem.title}</h2>
               <p>{problem.detail}</p>
               {'code' in problem && problem.code && <code>{problem.code}</code>}
-            </div>
-            <div className="yl-prs__asktray">
-              {state === 'signed-out' ? (
-                <GitHubSignIn look="button" />
-              ) : (
-                <button
-                  className="yl-np__btn"
-                  data-ink=""
-                  disabled={loading}
-                  onClick={() => void read()}
-                >
-                  {loading && <RunningIcon kind="chase" />}
-                  {state === 'no-gh' ? 'Check again' : 'Try again'}
-                </button>
-              )}
+              <div className="yl-prs__askact">
+                {state === 'signed-out' ? (
+                  <GitHubSignIn look="button" />
+                ) : (
+                  <button
+                    className="yl-np__btn"
+                    data-ink=""
+                    disabled={loading}
+                    onClick={() => void read()}
+                  >
+                    {loading && <RunningIcon kind="chase" />}
+                    {state === 'no-gh' ? 'Check again' : 'Try again'}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

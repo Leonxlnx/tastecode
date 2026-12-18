@@ -241,6 +241,8 @@ describe('a Browser tab whose page flooded its console', () => {
     expect(view()).toBeNull()
     expect(field().value).toBe('127.0.0.1:4941/flood')
     expect(host.textContent).toContain('Open a page')
+    // It says why it waits and how to load it.
+    expect(host.textContent).toContain('froze the window last time')
     expect(button('Reload')!.disabled).toBe(false)
     // The tab keeps what it saved, the flood included.
     expect(told).toEqual([])
