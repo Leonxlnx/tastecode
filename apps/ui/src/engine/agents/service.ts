@@ -72,7 +72,11 @@ export function createAgentsService(deps: {
   emit: Emit
   /** For tests: how long the first full roster is waited for. */
   completeWithinMs?: number
-}): { handle(message: AgentsClientMessage): void } {
+}): {
+  handle(message: AgentsClientMessage): void
+  /** Reads one account's sign-in now, past the quiet time: a turn of it just failed. */
+  check(source: string, account: string | undefined): void
+} {
   const { connection, roster, emit } = deps
   const extra = extrasOf(roster)
   const auth = new Map<string, AuthRead>()
@@ -540,5 +544,11 @@ export function createAgentsService(deps: {
   })
   subscribeInstalls(watchCli)
 
-  return { handle }
+  function check(agent: string, account: string | undefined) {
+    const found = find(agent, account)
+    if (!found || !checkable(found.source)) return
+    void readAuth(found.source, found.account)
+  }
+
+  return { handle, check }
 }

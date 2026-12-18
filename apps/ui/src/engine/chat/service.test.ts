@@ -130,7 +130,12 @@ function lateRoster(): RosterStore & { arrive(): void } {
   }
 }
 
-function engine(answers: Answers = {}, kept = memory(), sources: RosterStore = roster) {
+function engine(
+  answers: Answers = {},
+  kept = memory(),
+  sources: RosterStore = roster,
+  onTurnFailed?: (source: string, account: string | undefined) => void,
+) {
   const base: Answers = {
     'projects.list': () => ({ projects: PROJECTS }),
     'thread.history': () => ({
@@ -159,6 +164,7 @@ function engine(answers: Answers = {}, kept = memory(), sources: RosterStore = r
     roster: sources,
     emit: (m) => out.push(m),
     kept,
+    ...(onTurnFailed ? { onTurnFailed } : {}),
   })
   const of = <T extends HostMessage['type']>(type: T) =>
     out.filter((message): message is Extract<HostMessage, { type: T }> => message.type === type)
@@ -255,6 +261,32 @@ describe('chat.watch', () => {
     const chats = of('chat.list').at(-1)?.chats ?? []
     expect(chats.find((chat) => chat.id === 'th-quiet')?.archived).toBe(false)
     expect(chats.find((chat) => chat.id === 'th-old')?.archived).toBe(true)
+  })
+
+  it('tells the agents when an open chat’s turn failed, so its sign-in is read again', async () => {
+    const failed: Array<[string, string | undefined]> = []
+    const { service, transport } = engine({}, memory(), roster, (source, account) =>
+      failed.push([source, account]),
+    )
+    service.handle({ type: 'chat.watch' })
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait()
+    expect(failed).toEqual([])
+    transport.emit('thread.event', { threadId: 'th-1', event: started('t2'), seq: 3 })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't2', status: 'failed' },
+      seq: 4,
+    })
+    await wait()
+    expect(failed).toEqual([['codex', undefined]])
   })
 
   it('follows a chat’s events between two reads of the list', async () => {

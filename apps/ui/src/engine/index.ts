@@ -215,6 +215,7 @@ export function startEngine(
     emit,
     kept,
     places,
+    onTurnFailed: (source, account) => agents.check(source, account),
   })
   const setup = createSetupService({ connection, roster, emit })
   const agents = createAgentsService({ connection, roster, emit: setup.decorate(emit) })
