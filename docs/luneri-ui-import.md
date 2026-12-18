@@ -482,6 +482,12 @@ Ported from Sable into `features/backdrop/` (ours) and `styles/features/backdrop
   entry after General with `AppearanceNavIcon`, one render line, the import). Why: the
   background's settings.
 
+### `apps/ui/src`: the limit sentences (2026-12-18)
+
+- `agents.ts`, `AgentsCard.tsx`, `chat/Cards.tsx`: the limit sentences share `limitName` (the chat's
+  limit card had its own copy): "codex has reached its 5-hour limit" for the sidebar card and the
+  notification, where they said "used up its 5 hours".
+
 ### `apps/ui/src`: line comments in Changes (2026-12-10)
 
 Comments on a diff's lines, gathered as the chat's pending review and sent to it as one message
