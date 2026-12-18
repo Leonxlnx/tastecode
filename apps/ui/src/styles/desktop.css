@@ -2955,6 +2955,17 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-bottom-left-radius: 6px;
 }
 
+/* "Older models" inside an open provider: quieter than a model, and the guide ends at it while
+   its generations are folded away (its own list follows it, so it is never :last-child). */
+.yl-mp__older .yl-dd__label,
+.yl-mp__older .yl-dd__end {
+  color: var(--nd-text-3);
+}
+
+.yl-mp__older[aria-expanded='false']::before {
+  bottom: calc(50% + 6px);
+}
+
 .yl-mp__empty {
   padding: 10px;
   color: var(--nd-text-3);
