@@ -1780,7 +1780,7 @@ export class Orchestrator {
   /** The skills a project's chats on one account can use; absent names the default account. */
   async listSkills(
     provider: ProviderId,
-    projectPath: string,
+    projectPath: string | undefined,
     accountId?: AccountId,
   ): Promise<{
     capabilities: SkillCapabilities
@@ -1788,6 +1788,13 @@ export class Orchestrator {
     errors: SkillDiscoveryError[]
   }> {
     const control = this.#scope(provider, accountId).controls.forProvider(provider)
+    // No project named (a chat with no folder): the bundled skills only, never a project's.
+    if (!projectPath)
+      return {
+        capabilities: NO_SKILL_CAPABILITIES,
+        skills: this.#bundledSkills().skills,
+        errors: [],
+      }
     // `.agents/skills` is Codex's folder. Listing it for a CLI that never loads
     // it offered skills that did nothing when picked.
     const local = control.capabilities.agentsSkillsDir

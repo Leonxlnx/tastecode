@@ -2,6 +2,7 @@ import type { ChatEvent, ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
+import { chatMarkdown } from '../../chat/copy-markdown'
 import { ChatMirror, type Entry } from './mirror'
 import { ALWAYS } from './words'
 
@@ -353,6 +354,38 @@ describe('tools', () => {
       files: [{ path: 'src/app.js', added: 1, removed: 1 }],
     })
     expect(replayed.info.files).toEqual([{ path: 'src/app.js', added: 1, removed: 1 }])
+  })
+
+  it('shows the turn’s real change on the Write row and in the Markdown copy', () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `+line ${i}`)
+    const written = ['--- /dev/null', '+++ b/src/app.js', '@@ -0,0 +1,40 @@', ...lines].join('\n')
+    const checkpoint = [
+      'diff --git a/src/app.js b/src/app.js',
+      '--- a/src/app.js',
+      '+++ b/src/app.js',
+      '@@ -1,3 +1,3 @@',
+      ' a',
+      '-b',
+      '-c',
+      '+B',
+      '+C',
+    ].join('\n')
+    const events: DomainEvent[] = [
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/app.js', text: written }),
+      completed(),
+    ]
+    const live = run(events)
+    const tool = () => live.history().items.find((one) => one.kind === 'tool')
+    // Until the change is known: what the agent's own item says.
+    expect(tool()).toMatchObject({ file: { path: 'src/app.js', added: 40, removed: 0 } })
+    const after = run([...events, { type: 'diff.updated', turnId: 't1', diff: checkpoint }])
+    const row = after.history().items.find((one) => one.kind === 'tool')
+    expect(row).toMatchObject({ file: { path: 'src/app.js', added: 2, removed: 2 } })
+    expect((row as { file: { created?: boolean } }).file.created).toBeUndefined()
+    const markdown = chatMarkdown({ title: 'T', cwd: '' }, after.history().items)
+    expect(markdown).toContain('+2 −2')
+    expect(markdown).not.toContain('+40')
   })
 
   it('keeps the card of an ended turn when its change is undone later', () => {

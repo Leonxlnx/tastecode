@@ -2382,6 +2382,50 @@ describe('default skills', () => {
   })
 
   it.each(ProviderIdSchema.options)(
+    'lists only the bundled skills for %s when no project is named',
+    async (provider) => {
+      // A provider's own skills and a project's `.agents/skills` belong to a project.
+      const vendorSkill = {
+        id: 'vendor:user:review',
+        name: 'review',
+        description: 'Review the change',
+        source: { type: 'provider' as const },
+        scope: 'user' as const,
+        enabled: true,
+        dependencyErrors: [],
+      }
+      const { orchestrator, project } = await skillsHarness(
+        Object.fromEntries(
+          ProviderIdSchema.options.map((id) => [
+            id,
+            {
+              listSkills: async () => ({
+                capabilities: { inventory: true, configure: true, install: true },
+                skills: [vendorSkill],
+                errors: [],
+              }),
+            },
+          ]),
+        ),
+      )
+      mkdirSync(path.join(project, '.agents', 'skills', 'local'), { recursive: true })
+      writeFileSync(
+        path.join(project, '.agents', 'skills', 'local', 'SKILL.md'),
+        '---\nname: local\ndescription: A project skill\n---\n',
+      )
+      const inventory = await orchestrator.listSkills(provider, undefined)
+
+      expect(inventory.skills.map((skill) => skill.name)).toEqual([
+        'cinetic',
+        'design-taste-frontend',
+        'cook',
+      ])
+      expect(inventory.errors).toEqual([])
+      await orchestrator.disposeAll()
+    },
+  )
+
+  it.each(ProviderIdSchema.options)(
     'gives %s chats the default skills, but not a Side chat',
     async (provider) => {
       const { orchestrator, startedOptions, store, root } = await skillsHarness()
@@ -9288,6 +9332,46 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     const again = await orchestrator.diff(owner.id)
     await orchestrator.reviewFile(owner.id, again.version, 'new.txt', 'reject')
     expect(existsSync(path.join(checkout, 'new.txt'))).toBe(false)
+
+    expect(folderHash(repo)).toBe(before)
+    await orchestrator.disposeAll()
+  })
+
+  it('puts back two undone hunks of one file oldest first, only in its own checkout', async () => {
+    const lines = (edits: Record<number, string>) =>
+      Array.from({ length: 40 }, (_, i) => edits[i + 1] ?? `line ${i + 1}`).join('\n') + '\n'
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: repo, windowsHide: true, encoding: 'utf8' })
+    writeFileSync(path.join(repo, 'long.txt'), lines({}))
+    git('add', 'long.txt')
+    git('commit', '-qm', 'long file')
+    const { orchestrator, store } = harness(trees)
+    const owner = await orchestrator.startThread('codex', repo, { isolate: true })
+    const checkout = store.thread(owner.id)!.worktreePath!
+    writeFileSync(path.join(repo, 'long.txt'), lines({ 20: 'the project folder’s own work' }))
+    const before = folderHash(repo)
+    const edited = lines({ 5: 'first', 30: 'second' })
+    writeFileSync(path.join(checkout, 'long.txt'), edited)
+
+    const undo = async (index: number) => {
+      const diff = await orchestrator.diff(owner.id)
+      const file = diff.files.find((one) => one.path === 'long.txt')!
+      return orchestrator.reviewHunk(
+        owner.id,
+        diff.version,
+        file.path,
+        file.hunks[index]!.id,
+        'reject',
+      )
+    }
+    const older = await undo(0)
+    const newer = await undo(0)
+    expect(readFileSync(path.join(checkout, 'long.txt'), 'utf8')).toBe(lines({}))
+
+    await orchestrator.undoReview(owner.id, older.undo!)
+    expect(readFileSync(path.join(checkout, 'long.txt'), 'utf8')).toBe(lines({ 5: 'first' }))
+    await orchestrator.undoReview(owner.id, newer.undo!)
+    expect(readFileSync(path.join(checkout, 'long.txt'), 'utf8')).toBe(edited)
 
     expect(folderHash(repo)).toBe(before)
     await orchestrator.disposeAll()
