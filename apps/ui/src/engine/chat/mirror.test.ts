@@ -347,16 +347,51 @@ describe('tools', () => {
     'mcp__tastecode__browser_read_text',
     'tastecode.browser_read_text',
     'tastecode_browser_read_text',
-  ])('names the app’s own tool server by the product: %s', (name) => {
+  ])('says what the app’s own Browser tool does, in each form engines name it: %s', (name) => {
     const chat = run([
       started(),
-      end({ id: 'x1', type: 'tool_call', text: `${name}\n{"url":"http://127.0.0.1"}\nok` }),
+      end({ id: 'x1', type: 'tool_call', text: `${name}\n{"selector":"#count"}\nok` }),
     ])
     expect(chat.history().items[0]).toMatchObject({
       name,
-      title: 'Browser read text',
-      detail: PRODUCT_NAME,
+      tool: 'other',
+      title: 'Read the page in the Browser',
+      detail: '#count',
     })
+  })
+
+  // D7 of the first real-agent run: every Browser row said "Syntax", and a page on 127.0.0.1
+  // counted as going online.
+  it('shows the page a Browser row opens, and calls only a page elsewhere going online', () => {
+    const chat = run([
+      started(),
+      end({
+        id: 'x1',
+        type: 'tool_call',
+        text: 'mcp__tastecode__browser_open\n{"url":"http://127.0.0.1:5102/"}\nok',
+      }),
+      end({
+        id: 'x2',
+        type: 'tool_call',
+        text: 'mcp__tastecode__browser_navigate\n{"url":"https://example.com/docs"}\nok',
+      }),
+      end({ id: 'x3', type: 'tool_call', text: 'mcp__tastecode__browser_click\n{"x":4,"y":9}' }),
+    ])
+    expect(chat.history().items.slice(0, 3)).toEqual([
+      expect.objectContaining({
+        tool: 'other',
+        title: 'Open a page in the Browser',
+        detail: '127.0.0.1:5102',
+      }),
+      expect.objectContaining({
+        tool: 'web',
+        title: 'Open a page in the Browser',
+        detail: 'example.com/docs',
+      }),
+      expect.objectContaining({ tool: 'other', title: 'Click in the Browser', detail: '4, 9' }),
+    ])
+    for (const row of chat.history().items.slice(0, 3))
+      expect(row).not.toMatchObject({ detail: PRODUCT_NAME })
   })
 
   // The simulator's server is the app's too (id `tastecode-simulator`, kept for the same reason).
