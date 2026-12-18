@@ -71,6 +71,29 @@ export function ChangesPane({ active }: PaneProps) {
     summary?.state === 'running' || summary?.state === 'waiting',
     () => setSpins((n) => n + 1),
   )
+  // A file's diff is kept by its counts (keyOf), so a file that comes back to counts it had
+  // before (an undo, then another) showed the diff of that earlier state, and its hunks found
+  // no actions. The server's hunk ids follow the file's content: when they change, the file's
+  // diff is read again.
+  const hunkIds = useRef(new Map<string, string>())
+  useEffect(() => {
+    const changed: string[] = []
+    for (const [path, file] of hunks.files) {
+      const ids = file.hunks.map((hunk) => hunk.id).join(',')
+      const before = hunkIds.current.get(path)
+      if (before !== undefined && before !== ids) changed.push(path)
+      hunkIds.current.set(path, ids)
+    }
+    // A file the server no longer lists (all undone) is read again when it comes back.
+    for (const path of hunkIds.current.keys())
+      if (!hunks.files.has(path)) hunkIds.current.set(path, '')
+    if (changed.length === 0) return
+    setPatches((all) =>
+      Object.fromEntries(
+        Object.entries(all).filter(([key]) => !changed.some((path) => key.startsWith(`${path}:`))),
+      ),
+    )
+  }, [hunks.files])
 
   useEffect(() => {
     setData(null)

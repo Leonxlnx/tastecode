@@ -11,18 +11,23 @@ const CHANGES: Changes = {
   branch: 'feature',
   files: [{ file: 'src/app.ts', status: 'modified', added: 3, removed: 3 }],
 }
+/** What the folder holds: all three edits, or one of them undone (by the server's actions). */
+const folder = { undone: null as null | 'h1' | 'h2' | 'h3' }
 // Three hunks, as the host's diff draws them; the second has a function name after its numbers.
-const PATCH = [
-  '@@ -3,1 +3,1 @@',
-  '-one',
-  '+first edit',
-  '@@ -20,1 +20,1 @@ function middle() {',
-  '-two',
-  '+second edit',
-  '@@ -37 +37 @@',
-  '-three',
-  '+third edit',
-].join('\n')
+const HUNKS = {
+  h1: ['@@ -3,1 +3,1 @@', '-one', '+first edit'],
+  h2: ['@@ -20,1 +20,1 @@ function middle() {', '-two', '+second edit'],
+  h3: ['@@ -37 +37 @@', '-three', '+third edit'],
+}
+const patchNow = () =>
+  Object.entries(HUNKS)
+    .filter(([id]) => id !== folder.undone)
+    .flatMap(([, lines]) => lines)
+    .join('\n')
+const changesNow = (): Changes => {
+  const count = folder.undone ? 2 : 3
+  return { ...CHANGES, files: [{ ...CHANGES.files[0]!, added: count, removed: count }] }
+}
 /** What the server says of the file's hunks; a test can mark one kept. */
 const server = {
   file: (): ReviewFile => ({
@@ -33,7 +38,7 @@ const server = {
       { id: 'h1', header: '@@ -3 +3 @@' },
       { id: 'h2', header: '@@ -20 +20 @@ function middle() {', ...server.second },
       { id: 'h3', header: '@@ -37 +37 @@' },
-    ],
+    ].filter((hunk) => hunk.id !== folder.undone),
   }),
   second: {} as { decision?: 'accept' },
   answer: { ok: true, undo: 'u-1' } as { ok: boolean; undo?: string; error?: string },
@@ -43,12 +48,15 @@ const chat = { state: 'idle' }
 
 vi.mock('../../host', () => ({
   host: { engine: true, available: true },
-  readChanges: async () => CHANGES,
-  readPatch: async () => ({ patch: PATCH }),
+  readChanges: async () => changesNow(),
+  readPatch: async () => ({ patch: patchNow() }),
   request: async (make: (id: string) => ClientMessage, reply: string) => {
     const message = make('ask-1')
     sent.push(message)
     if (reply === 'chat.review') return { type: reply, id: 'ask-1', files: [server.file()] }
+    if (server.answer.ok && message.type === 'chat.reviewHunk' && message.decision === 'reject')
+      folder.undone = message.hunk as 'h1' | 'h2' | 'h3'
+    if (server.answer.ok && message.type === 'chat.undoReview') folder.undone = null
     return { type: reply, id: 'ask-1', files: [server.file()], ...server.answer }
   },
 }))
@@ -94,6 +102,7 @@ beforeEach(() => {
   sent.length = 0
   server.second = {}
   server.answer = { ok: true, undo: 'u-1' }
+  folder.undone = null
   chat.state = 'idle'
 })
 
@@ -124,7 +133,7 @@ describe('keeping or undoing a hunk in Changes', () => {
     await draw()
     await click(buttons(HUNK_WORDS.undo)[1])
     await settle()
-    expect(sent.at(-1)).toEqual({
+    expect(sent.findLast((one) => one.type === 'chat.reviewHunk')).toEqual({
       type: 'chat.reviewHunk',
       id: 'ask-1',
       chat: 'c1',
@@ -136,7 +145,12 @@ describe('keeping or undoing a hunk in Changes', () => {
 
     await click(buttons(HUNK_WORDS.putBack)[0])
     await settle()
-    expect(sent.at(-1)).toEqual({ type: 'chat.undoReview', id: 'ask-1', chat: 'c1', undo: 'u-1' })
+    expect(sent.findLast((one) => one.type === 'chat.undoReview')).toEqual({
+      type: 'chat.undoReview',
+      id: 'ask-1',
+      chat: 'c1',
+      undo: 'u-1',
+    })
     expect(buttons(HUNK_WORDS.putBack)).toHaveLength(0)
   })
 
@@ -169,5 +183,25 @@ describe('keeping or undoing a hunk in Changes', () => {
     const before = sent.length
     await click(undo)
     expect(sent.length).toBe(before)
+  })
+
+  it('shows the folder as it is after an undo, a put back and another undo', async () => {
+    // Changes keeps a file's diff by its counts. Undo the second hunk (2 of 3 left), put it back,
+    // undo the first: the counts are those of the first undo again, and check build H2-08 showed
+    // that first undo's diff, whose first hunk then had no actions.
+    await draw()
+    await click(buttons(HUNK_WORDS.undo)[1])
+    await settle()
+    expect(place.textContent).not.toContain('second edit')
+    await click(buttons(HUNK_WORDS.putBack)[0])
+    await settle()
+    expect(place.textContent).toContain('second edit')
+    await click(buttons(HUNK_WORDS.undo)[0])
+    await settle()
+    await settle()
+    expect(place.textContent).not.toContain('first edit')
+    expect(place.textContent).toContain('second edit')
+    expect(buttons(HUNK_WORDS.undo)).toHaveLength(2)
+    expect(buttons(HUNK_WORDS.keep)).toHaveLength(2)
   })
 })

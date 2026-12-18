@@ -185,6 +185,8 @@ export function useHunkReview(
   const dismiss = (target: HunkNote) => setNotes((all) => all.filter((one) => one.id !== target.id))
 
   return {
+    /** The server's changed files, by path, as last read. */
+    files,
     review: (path: string) => review(files.get(path)),
     notes,
     putBack,
