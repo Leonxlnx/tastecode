@@ -578,6 +578,46 @@ describe('tools', () => {
     ])
     expect(finished.history().items[0]).toMatchObject({ id: 'c1', state: 'failed' })
   })
+
+  it('keeps Failed for a step that failed before Stop was pressed, with nothing heard between', () => {
+    // A test command exits 1, the agent's next model call says nothing yet, the user stops.
+    const chat = mirror()
+    const before: DomainEvent[] = [
+      started(),
+      end({ id: 'c1', type: 'command', command: 'pnpm test', status: 'failed', text: 'exit 1' }),
+    ]
+    for (const [index, event] of before.entries()) chat.apply(event, index + 1)
+    chat.stopAsked()
+    chat.apply(completed('t1', 'interrupted'), 3)
+    const [command, turn] = chat.history().items
+    expect(command).toMatchObject({ id: 'c1', state: 'failed' })
+    expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('still calls a step the agent ended as failed after Stop was pressed stopped', () => {
+    const chat = mirror()
+    chat.apply(started(), 1)
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'sleep 99' }), 2)
+    chat.stopAsked()
+    chat.apply(end({ id: 'c1', type: 'command', command: 'sleep 99', status: 'failed' }), 3)
+    chat.apply(completed('t1', 'interrupted'), 4)
+    const [command, turn] = chat.history().items
+    expect(command).toMatchObject({ id: 'c1', state: 'done' })
+    expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('tells the two apart in one turn: failed before the Stop, cut off after it', () => {
+    const chat = mirror()
+    chat.apply(started(), 1)
+    chat.apply(end({ id: 'c1', type: 'command', command: 'false', status: 'failed' }), 2)
+    chat.apply(begin({ id: 'c2', type: 'command', command: 'sleep 99' }), 3)
+    chat.stopAsked()
+    chat.apply(end({ id: 'c2', type: 'command', command: 'sleep 99', status: 'failed' }), 4)
+    chat.apply(completed('t1', 'interrupted'), 5)
+    const rows = chat.history().items
+    expect(rows.find((row) => row.id === 'c1')).toMatchObject({ state: 'failed' })
+    expect(rows.find((row) => row.id === 'c2')).toMatchObject({ state: 'done' })
+  })
 })
 
 describe('asks', () => {
