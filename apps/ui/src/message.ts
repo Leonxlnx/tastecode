@@ -1,13 +1,12 @@
 import { reducedMotion } from './pages/motion'
+import { baseName } from './paths'
 
-export type Attachment = {
-  id: number
-  kind: 'file' | 'image'
-  name: string
-  size: string
-  preview?: string
-  file: File
-}
+type Common = { id: number; name: string; size: string; preview?: string }
+
+/** A file or picture put in the box, or (Yolren's @ mentions, MentionMenu.tsx) one of the
+    project's files named by its path: `name` the path in the project, `path` the whole one. */
+export type Attachment =
+  (Common & { kind: 'file' | 'image'; file: File }) | (Common & { kind: 'mention'; path: string })
 
 export type Part = { text: string } | { attachment: number }
 
@@ -31,6 +30,18 @@ export function attachmentOf(file: File): Attachment {
   }
 }
 
+export function mentionFor(path: string, name: string): Attachment {
+  return { id: nextId++, kind: 'mention', name, size: '', path }
+}
+
+/** A mentioned file as it goes in the message's words (as Yolren's host puts it there): its
+    path in the project, in backticks when it holds a space. */
+export const mentionWords = (name: string) => (/\s/.test(name) ? `\`${name}\`` : name)
+
+/** What's typed after an @ at a word's start, up to the caret (`line`: the line before it);
+    null: no @ there. As Yolren's box reads it: an address (a@b.com) has its @ inside a word. */
+export const mentionTyped = (line: string) => /(?:^|\s)@([^\s@]*)$/.exec(line)?.[1] ?? null
+
 const SVG = 'http://www.w3.org/2000/svg'
 const PAGE =
   'M4.75 1.5h4.6c.4 0 .78.16 1.06.44l2.65 2.65c.28.28.44.66.44 1.06v7.1c0 .97-.78 1.75-1.75 1.75h-7a1.75 1.75 0 0 1-1.75-1.75v-9.5c0-.97.78-1.75 1.75-1.75Z'
@@ -42,8 +53,13 @@ export function chipFor(item: Attachment) {
   chip.contentEditable = 'false'
   chip.dataset['id'] = String(item.id)
   chip.dataset['kind'] = item.kind
-  chip.title = `${item.name} · ${item.size}`
+  chip.title = item.kind === 'mention' ? item.name : `${item.name} · ${item.size}`
   if (item.preview) chip.dataset['peek'] = item.preview
+  if (item.kind === 'mention') {
+    chip.dataset['file'] = item.path
+    // What it is in the words, for a draft kept after the window goes (features/drafts).
+    chip.dataset['words'] = mentionWords(item.name)
+  }
 
   const lead = document.createElement('span')
   lead.className = 'yl-inline__lead'
@@ -78,6 +94,7 @@ export function chipFor(item: Attachment) {
   const name = document.createElement('span')
   name.className = 'yl-inline__name'
   if (item.kind === 'file') name.textContent = item.name
+  else if (item.kind === 'mention') name.textContent = baseName(item.name)
   chip.append(lead, name)
   return chip
 }
@@ -114,6 +131,7 @@ export function textOf(parts: Part[], attachments: ReadonlyMap<number, Attachmen
       if ('text' in part) return part.text
       const item = attachments.get(part.attachment)
       if (!item) return ''
+      if (item.kind === 'mention') return item.name
       return item.kind === 'image' ? `[Image ${++images}]` : `[File: ${item.name}]`
     })
     .join('')

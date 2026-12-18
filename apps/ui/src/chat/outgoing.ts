@@ -1,6 +1,6 @@
 import type { AgentId, ChatEffort, ChatMode, ChatPart, ChatSetup } from '@yolren/contracts'
 import { pathOf } from '../features/answers/paths'
-import type { Attachment, Part } from '../message'
+import { mentionWords, type Attachment, type Part } from '../message'
 import { agentOf, canRun, carryEffort, defaultModel, modelById, modelKey } from '../models'
 
 /** The longest side of a kept preview, in pixels. */
@@ -39,13 +39,25 @@ export async function outgoing(
   attachments: ReadonlyMap<number, Attachment>,
 ): Promise<ChatPart[]> {
   const out: ChatPart[] = []
+  // Words run on into the words before them: a mentioned file is words too.
+  const say = (text: string) => {
+    const last = out.at(-1)
+    if (last && 'text' in last) out[out.length - 1] = { text: last.text + text }
+    else out.push({ text })
+  }
   for (const part of parts) {
     if ('text' in part) {
-      out.push({ text: part.text.replace(/(^|\n)• /g, '$1- ') })
+      say(part.text.replace(/(^|\n)• /g, '$1- '))
       continue
     }
     const item = attachments.get(part.attachment)
     if (!item) continue
+    // A file mentioned with @ goes as its path in the project, in the words, as Yolren's host
+    // puts it there: every agent reads it the same way.
+    if (item.kind === 'mention') {
+      say(mentionWords(item.name))
+      continue
+    }
     if (item.kind === 'image') {
       const data = base64(new Uint8Array(await item.file.arrayBuffer()))
       const thumb = await thumbOf(item.file)

@@ -44,9 +44,14 @@ import {
   SettingsIcon,
   StopIcon,
   TerminalIcon,
+  WaitingIcon,
   YouIcon,
 } from '../icons'
+import { isWaitingKey, WAITING_KEYS } from '../features/waiting/keys'
+import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
+import { MessageIndexHost } from '../chat/MessageIndex'
+import { INDEX_KEYS, openIndex } from '../chat/navigator'
 import { shownLook, toggleLook } from '../theme'
 import { NO_FOLDER } from '../places'
 import {
@@ -119,8 +124,7 @@ import { HomeBackdrop } from '../features/backdrop/home'
 import { HomeLine } from '../features/home/HomeLine'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
-import logo from '../assets/logo.png'
-import { PRODUCT_NAME } from '../product'
+import { faceOf, shownName, useMe } from '../me'
 
 const easeDrawer = bezier(0.35, 0, 0.65, 1)
 const DRAWER_MS = 360
@@ -155,9 +159,13 @@ const railFade = (open: number) => {
 
 const Settings = lazy(() => import('../Settings').then((m) => ({ default: m.Settings })))
 const NewProject = lazy(() => import('../NewProject').then((m) => ({ default: m.NewProject })))
+const Waiting = lazy(() =>
+  import('../features/waiting/Waiting').then((m) => ({ default: m.Waiting })),
+)
 const PullRequests = lazy(() =>
   import('../PullRequests').then((m) => ({ default: m.PullRequests })),
 )
+const Profile = lazy(() => import('../Profile').then((m) => ({ default: m.Profile })))
 const BrowserPane = lazy(() => import('../panel/Browser').then((m) => ({ default: m.BrowserPane })))
 const TerminalPane = lazy(() =>
   import('../panel/Terminal').then((m) => ({ default: m.TerminalPane })),
@@ -199,6 +207,7 @@ export function NewDesign() {
   const chat = chatOf(active)
   useEffect(() => setCurrentChat(chat), [chat])
   const [profileOpen, setProfileOpen] = useState(false)
+  const me = useMe()
   const switcher = useRef<HTMLButtonElement>(null)
   const sliding = useRef<(() => void) | null>(null)
   const peekAt = useRef(0)
@@ -471,7 +480,7 @@ export function NewDesign() {
       })
     }
     if (
-      tab.page === 'settings' &&
+      (tab.page === 'settings' || tab.page === 'profile') &&
       id === pages.on &&
       before &&
       next.tabs.some((one) => one.id === before)
@@ -493,6 +502,12 @@ export function NewDesign() {
     inTab('settings', true)
   }
   useEffect(() => onSettingsAsk((section) => openSettings(section)))
+  const openProfile = () => {
+    if (active === 'profile') return
+    if (panel.open && panel.wide) setWide(false)
+    setBefore(pages.on)
+    inTab('profile', true)
+  }
   useEffect(() => onPullRequestAsk(() => inTab('pull-requests')))
   const closeSettings = () => {
     const tab = pages.tabs.find((one) => one.page === 'settings')
@@ -679,6 +694,13 @@ export function NewDesign() {
         icon: <CloseIcon />,
         run: () => closePage(pages.on),
       },
+      here !== undefined && {
+        id: 'message-index',
+        label: 'Go to a message…',
+        keys: INDEX_KEYS,
+        icon: <YouIcon />,
+        run: () => openIndex(here.id),
+      },
       working && {
         id: 'stop',
         label: 'Stop the agent',
@@ -697,6 +719,13 @@ export function NewDesign() {
         label: 'Pull requests',
         icon: <PullRequestIcon />,
         run: () => go('pull-requests'),
+      },
+      {
+        id: 'waiting',
+        label: WAITING_WORDS.title,
+        keys: WAITING_KEYS,
+        icon: <WaitingIcon />,
+        run: () => inTab('waiting'),
       },
       {
         id: 'open-folder',
@@ -829,6 +858,14 @@ export function NewDesign() {
           return
         }
       }
+      if (isWaitingKey(e)) {
+        e.preventDefault()
+        // The overview of what waits: up, or closed when it's up.
+        const on = pages.tabs.find((tab) => tab.id === pages.on)
+        if (on?.page === 'waiting') closePage(on.id)
+        else inTab('waiting')
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === '/') {
         e.preventDefault()
         openSettings('shortcuts')
@@ -960,10 +997,10 @@ export function NewDesign() {
             >
               <span
                 className="nd-workspace__avatar"
-                style={{ backgroundImage: `url(${logo})` }}
+                style={{ backgroundImage: `url(${faceOf(me)})` }}
                 aria-hidden
               />
-              <span className="nd-workspace__name">{PRODUCT_NAME}</span>
+              <span className="nd-workspace__name">{shownName(me)}</span>
               <svg
                 className="nd-workspace__chevron"
                 width="10"
@@ -991,7 +1028,9 @@ export function NewDesign() {
           <ModuleNav
             active={active}
             onSelect={(page) => {
-              go(page)
+              // The overview of what waits comes up beside the page that's up, not in its place.
+              if (page === 'waiting') inTab(page)
+              else go(page)
               if (page === 'new-chat') focusBox()
             }}
           />
@@ -1082,6 +1121,23 @@ export function NewDesign() {
                   </Suspense>
                 </section>
               )}
+              {tab.page === 'waiting' && (
+                <Suspense fallback={null}>
+                  <Waiting
+                    active={on && !(panel.open && panel.wide)}
+                    onOpen={(sent) => inTab(`chat:${sent}`)}
+                    onClose={() => closePage(tab.id)}
+                  />
+                </Suspense>
+              )}
+              {tab.page === 'profile' && (
+                <Suspense fallback={null}>
+                  <Profile
+                    onSettings={(section) => openSettings(section)}
+                    onPullRequests={() => go('pull-requests')}
+                  />
+                </Suspense>
+              )}
               {tab.page === 'pull-requests' && (
                 <Suspense fallback={null}>
                   <PullRequests
@@ -1125,6 +1181,7 @@ export function NewDesign() {
           if (returnFocus) switcher.current?.focus({ preventScroll: true })
         }}
         onSettings={(section) => openSettings(section === 'shortcuts' ? 'shortcuts' : undefined)}
+        onProfile={openProfile}
       />
       <RightPanel
         ref={panelColumn}
@@ -1227,6 +1284,7 @@ export function NewDesign() {
           onClose={closeSearch}
         />
       )}
+      <MessageIndexHost />
       <FeedbackSheet />
     </div>
   )

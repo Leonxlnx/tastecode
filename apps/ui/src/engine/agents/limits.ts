@@ -80,3 +80,14 @@ export function standingOf(
 export function rowsOf(source: LimitSource | undefined): readonly ProviderLimit[] {
   return source?.status === 'ready' ? source.limits : []
 }
+
+/** How many limit resets an account can spend: the row that declares it can be spent as one
+    (`action: 'consume-reset'`), never a provider's name. Its count is the number its words
+    start with (the adapter writes "<n> available"), else the credits it lists. */
+export function resetsOf(rows: readonly ProviderLimit[]): number | undefined {
+  const row = rows.find((one) => one.action === 'consume-reset')
+  if (!row) return undefined
+  const said = Number.parseInt(row.valueLabel ?? '', 10)
+  const count = Number.isFinite(said) ? said : (row.resetCredits?.length ?? 0)
+  return count > 0 ? count : undefined
+}
