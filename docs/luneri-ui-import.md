@@ -119,6 +119,13 @@ Each entry names the step of the base work that made the edit:
     `| ChatDraftMessage` (`chat.draft`) in `HostMessage`. Why: typed answers; a refused message
     goes back into its box.
 
+### `apps/ui/src`: a failed sign-in check on Settings > Agents (2026-12-18)
+
+- `Settings.tsx`: `standingText` headlines an account whose sign-in check failed with one sentence
+  (`settings/problem.ts`, ours) when the server passed a raw command failure on ("… exited with
+  code 1"); the raw text stays as the status's hover text and as a note in the account's opened
+  detail.
+
 ### Desktop host (4)
 
 - `apps/desktop/src/host/index.ts` (desktop): no chat or agents service and no `chat.*` or
