@@ -1576,9 +1576,9 @@ describe('protocol envelopes', () => {
     expect(methods['skills.list'].params.parse({ provider: 'codex' })).toEqual({
       provider: 'codex',
     })
-    expect(methods['skills.list'].params.safeParse({ provider: 'codex', projectPath: '' }).success).toBe(
-      false,
-    )
+    expect(
+      methods['skills.list'].params.safeParse({ provider: 'codex', projectPath: '' }).success,
+    ).toBe(false)
     // The calls that change a project's skills still name one.
     expect(
       methods['skills.setEnabled'].params.safeParse({
