@@ -996,6 +996,14 @@ it with a picture"). The mode itself is ours (`features/browser/PageNotes.tsx`, 
   the bundled taste skill into the same chat box (`features/browser/critique.ts`, ours); for a
   chat whose agent takes no pictures its label and the notes' bar say so instead.
 
+### `apps/ui/src`: no 0 tokens beside a cost in Chat info (2026-12-18)
+
+- `panel/Info.tsx` (D3 of the first real-agent run): Tokens in and Tokens out read through
+  `usedTokens`, which gives a dash, as Worked does, while no turn has reported a count. Why: a
+  stopped or steered Claude Code turn reports its cost and no counts, and Used read "0" beside
+  the cost. (The approvals' and the Browser rows' words of the same pull request are in the
+  engine, `engine/chat/items.ts`, `mirror.ts`, `waiting.ts`, `words.ts`, all ours.)
+
 ### `apps/ui/src`: Settings that did not work (2026-12-18, settings2)
 
 Leon, 17 Dec: "think through every thing in the settings make it work". The new parts are ours

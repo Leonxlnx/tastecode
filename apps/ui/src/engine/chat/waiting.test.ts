@@ -67,6 +67,21 @@ describe('what waits in a chat', () => {
     expect(waiting.of('th')).toBeUndefined()
   })
 
+  it('says what an ask about a tool does, as the chat’s row of it does, not the tool’s id', () => {
+    const waiting = createWaiting({})
+    waiting.heard('th', {
+      type: 'approval.requested',
+      request: {
+        id: 'a1',
+        kind: 'permissions',
+        reason:
+          'mcp__tastecode__browser_open\nClaude wants to use it\n{"url":"http://127.0.0.1:5102/"}',
+        createdAt: 10,
+      },
+    })
+    expect(waiting.of('th')?.[0]?.text).toBe('Browser open · 127.0.0.1:5102')
+  })
+
   it('never lists one twice, and keeps the same list while nothing changes', () => {
     const waiting = createWaiting({})
     waiting.heard('th', ask('a1'))

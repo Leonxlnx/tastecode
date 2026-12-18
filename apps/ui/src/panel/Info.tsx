@@ -74,6 +74,18 @@ function State({ chat, doing }: { chat: ChatSummary; doing: string | undefined }
   return <>Nothing running</>
 }
 
+/**
+ * The chat's tokens as Used shows them. No count yet (a stopped or steered turn reports its cost
+ * without one, D3 of the first real-agent run): a dash, as for Worked, not a 0 beside a cost.
+ */
+export function usedTokens(tokens: { in: number; out: number; cached: number }): {
+  in: string
+  out: string
+} {
+  if (tokens.in + tokens.cached + tokens.out === 0) return { in: '—', out: '—' }
+  return { in: count(tokens.in + tokens.cached), out: count(tokens.out) }
+}
+
 export function InfoPane({ open }: PaneProps) {
   const id = useCurrentChat()
   const chat = useSummary(id)
@@ -109,6 +121,7 @@ export function InfoPane({ open }: PaneProps) {
   const say = (text: string) => sendMessage(chat.id, [{ text }], info.setup)
   const added = info.files.reduce((sum, file) => sum + file.added, 0)
   const removed = info.files.reduce((sum, file) => sum + file.removed, 0)
+  const tokens = usedTokens(info.tokens)
 
   return (
     <div className="yl-pane__body">
@@ -166,8 +179,8 @@ export function InfoPane({ open }: PaneProps) {
           <h3 className="yl-info__label">Used</h3>
           <Row name="Turns">{info.turns}</Row>
           <Row name="Worked">{info.worked ? took(info.worked) : '—'}</Row>
-          <Row name="Tokens in">{count(info.tokens.in + info.tokens.cached)}</Row>
-          <Row name="Tokens out">{count(info.tokens.out)}</Row>
+          <Row name="Tokens in">{tokens.in}</Row>
+          <Row name="Tokens out">{tokens.out}</Row>
           {info.cost > 0 && (
             <Row name="At API prices">
               <span title="What the agent says this would cost billed by use. A plan pays nothing extra for it.">
