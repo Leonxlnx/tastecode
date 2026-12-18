@@ -40,7 +40,7 @@ const agent = (id: string, name: string, signedIn: boolean, model: string) =>
   ({
     id,
     name,
-    logo: id,
+    logo: 'anthropic',
     installed: true,
     active: 'default',
     chosen: 'default',
@@ -69,6 +69,11 @@ const flush = () =>
   })
 
 const notes = () => [...host.querySelectorAll('.yl-chat__note')].map((one) => one.textContent)
+// The agents store draws the agents' marks (a lazy import) before it takes their state.
+const settle = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  })
 
 // First start from nothing (w17-firstrun): every agent signed out, and the chat box said
 // "Opus 5.5 runs on Claude Code, which you're not signed in to. Pick another model to send."
@@ -85,6 +90,10 @@ describe('a new chat box when no agent is signed in', () => {
       ],
     })
     await flush()
+    await vi.waitFor(async () => {
+      await settle()
+      expect(notes().length).toBe(1)
+    })
     expect(notes()).toEqual([
       'Opus 5.5 runs on Claude Code, which you’re not signed in to. Sign in to it in Settings › Agents to send.',
     ])
@@ -103,6 +112,7 @@ describe('a new chat box when no agent is signed in', () => {
       ],
     })
     await flush()
+    await settle()
     expect(notes().join(' ')).not.toContain('Settings › Agents')
   })
 })
