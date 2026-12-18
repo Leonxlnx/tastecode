@@ -38,7 +38,7 @@ vi.mock('../chat/store', () => ({
   useCurrentChat: () => 'c1',
   useSummary: (id: string | null) =>
     id ? { id, cwd: FOLDER, title: 'A chat', state: 'idle', ...chat } : null,
-  useChat: () => ({ info: null }),
+  useChatInfo: () => null,
   sendMessage: () => 'c1',
 }))
 vi.mock('../workspace', () => ({
