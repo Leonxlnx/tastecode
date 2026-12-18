@@ -74,6 +74,39 @@ function State({ chat, doing }: { chat: ChatSummary; doing: string | undefined }
   return <>Nothing running</>
 }
 
+/**
+ * The chat's tokens as Used shows them. No count yet (a stopped or steered turn reports its cost
+ * without one, D3 of the first real-agent run): a dash, as for Worked, not a 0 beside a cost.
+ */
+export function usedTokens(tokens: { in: number; out: number; cached: number }): {
+  in: string
+  out: string
+} {
+  if (tokens.in + tokens.cached + tokens.out === 0) return { in: '—', out: '—' }
+  return { in: count(tokens.in + tokens.cached), out: count(tokens.out) }
+}
+
+/**
+ * The model Chat info names: the chat's own pick, else the model the agent says it runs on
+ * (`info.model`, while a turn runs), else the agent's default.
+ */
+export function modelShown(
+  setup: { agent: string; model: string },
+  reported: string | undefined,
+  pick: (agent: string, model: string) => string | null = pickerModel,
+  name: (key: string) => string = (key) => modelById(key).name,
+): string {
+  const picked = setup.model ? pick(setup.agent, setup.model) : null
+  if (picked) return name(picked)
+  // The agent names its model by its id: by the name its list gives it, as at rest.
+  const said = reported ? pick(setup.agent, reported) : null
+  if (said) return name(said)
+  if (reported !== undefined) return reported
+  if (setup.model) return setup.model
+  const fallback = pick(setup.agent, '')
+  return fallback ? name(fallback) : ''
+}
+
 export function InfoPane({ open }: PaneProps) {
   const id = useCurrentChat()
   const chat = useSummary(id)
@@ -98,17 +131,14 @@ export function InfoPane({ open }: PaneProps) {
   const account = agent && accountOf(agent, info.account ?? agent.active)
   const limit = account && tightest(account)
   // A chat that names no model runs on its agent's default.
-  const picked = info.setup.model ? pickerModel(info.setup.agent, info.setup.model) : null
-  const fallback = pickerModel(info.setup.agent, '')
-  const model = picked
-    ? modelById(picked).name
-    : (info.model ?? (info.setup.model || (fallback ? modelById(fallback).name : '')))
+  const model = modelShown(info.setup, info.model)
   const mode = PERMISSIONS.find((one) => one.id === info.setup.mode)
   const full = info.context ? Math.round((info.context.used / info.context.max) * 100) : 0
   const busy = chat.state === 'running' || chat.state === 'waiting'
   const say = (text: string) => sendMessage(chat.id, [{ text }], info.setup)
   const added = info.files.reduce((sum, file) => sum + file.added, 0)
   const removed = info.files.reduce((sum, file) => sum + file.removed, 0)
+  const tokens = usedTokens(info.tokens)
 
   return (
     <div className="yl-pane__body">
@@ -166,8 +196,8 @@ export function InfoPane({ open }: PaneProps) {
           <h3 className="yl-info__label">Used</h3>
           <Row name="Turns">{info.turns}</Row>
           <Row name="Worked">{info.worked ? took(info.worked) : '—'}</Row>
-          <Row name="Tokens in">{count(info.tokens.in + info.tokens.cached)}</Row>
-          <Row name="Tokens out">{count(info.tokens.out)}</Row>
+          <Row name="Tokens in">{tokens.in}</Row>
+          <Row name="Tokens out">{tokens.out}</Row>
           {info.cost > 0 && (
             <Row name="At API prices">
               <span title="What the agent says this would cost billed by use. A plan pays nothing extra for it.">

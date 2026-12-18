@@ -22,7 +22,7 @@
 import type { ChatWaiting } from '@yolren/contracts'
 import type { ApprovalRequest, DomainEvent, UserInputRequest } from '../core/dev'
 import type { Kept } from '../core/types'
-import { oneLine, shown } from './items'
+import { askedTool, describe, oneLine, shown } from './items'
 
 /** Where the chats that had a plan waiting are kept between runs. */
 export const PLANS_KEY = 'yolren.waiting.plans'
@@ -93,6 +93,12 @@ export function createWaiting(deps: {
   }
 
   function askText(threadId: string, request: ApprovalRequest): string {
+    // An ask about one tool call says what the call does, as the chat's row of it does.
+    const call = request.kind === 'permissions' ? askedTool(request.reason) : undefined
+    if (call) {
+      const said = describe(call.name, call.args, cwdOf(threadId))
+      return oneLine([said.title, said.detail].filter(Boolean).join(' · '), LINE_MAX)
+    }
     const text =
       request.kind === 'command'
         ? (request.command ?? '')

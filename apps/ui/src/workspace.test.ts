@@ -189,3 +189,28 @@ describe('the project a new chat starts in (QA bugs 42 and 44)', () => {
     expect(store.projectOf(seen.now!).id).toBe(SITE)
   })
 })
+
+describe("the project Settings' Skills and Connections pages read", () => {
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    localStorage.clear()
+  })
+  afterEach(() => unmount())
+
+  it('is the first project listed while No folder is picked', async () => {
+    // An install that opened no folder here starts on No folder, with the server's projects.
+    const { store, seen, tell } = await workspace()
+    tell([place(APP, 'The app'), place(SITE, 'site')])
+    expect(store.projectOf(seen.now!).id).toBe('')
+    expect(store.settingsProjectOf(seen.now!)?.id).toBe(APP)
+  })
+
+  it('is the picked project, and none without any project', async () => {
+    const { store, seen, tell } = await workspace()
+    tell([])
+    expect(store.settingsProjectOf(seen.now!)).toBeNull()
+    tell([place(APP, 'The app'), place(SITE, 'site')])
+    await act(() => store.chooseProject(SITE))
+    expect(store.settingsProjectOf(seen.now!)?.id).toBe(SITE)
+  })
+})

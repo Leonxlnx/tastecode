@@ -84,12 +84,26 @@ describe('a mentioned file', () => {
     expect(chip.querySelector('[aria-label="Remove src/app.ts"]')).toBeTruthy()
   })
 
-  it('goes in the words as its path in the project, in backticks when it holds a space', () => {
-    expect(mentionWords('src/app.ts')).toBe('src/app.ts')
-    expect(mentionWords('docs/My Notes.md')).toBe('`docs/My Notes.md`')
+  it('goes in the words as @ and its path in the folder, quoted when it holds a space', () => {
+    // At the top of the folder the path is the bare name: the @ is what makes it a file.
+    expect(mentionWords('numbers.txt')).toBe('@numbers.txt')
+    expect(mentionWords('src/app.ts')).toBe('@src/app.ts')
+    expect(mentionWords('docs/My Notes.md')).toBe('@"docs/My Notes.md"')
   })
 
-  it('goes as one piece of words with the text around it', async () => {
+  it('tells two files of the same name apart by their paths', async () => {
+    const one = mentionFor('E:/p/a/util.ts', 'a/util.ts')
+    const two = mentionFor('E:/p/b/util.ts', 'b/util.ts')
+    const files = new Map([
+      [one.id, one],
+      [two.id, two],
+    ])
+    expect(
+      await outgoing([{ attachment: one.id }, { text: ' or ' }, { attachment: two.id }], files),
+    ).toEqual([{ text: '@a/util.ts or @b/util.ts' }])
+  })
+
+  it('goes as one piece of words with the text around it, never as its text', async () => {
     const one = mentionFor('E:/p/src/app.ts', 'src/app.ts')
     const two = mentionFor('E:/p/docs/My Notes.md', 'docs/My Notes.md')
     const files = new Map([
@@ -103,7 +117,7 @@ describe('a mentioned file', () => {
       { attachment: two.id },
     ]
     expect(await outgoing(parts, files)).toEqual([
-      { text: 'compare src/app.ts with `docs/My Notes.md`' },
+      { text: 'compare @src/app.ts with @"docs/My Notes.md"' },
     ])
     expect(textOf(parts, files)).toBe('compare src/app.ts with docs/My Notes.md')
   })
@@ -113,7 +127,7 @@ describe('a mentioned file', () => {
     box.append('see ', chipFor(mentionFor('E:/p/a b.md', 'a b.md')), ' and ')
     box.append(chipFor(mentionFor('E:/p/src/x.ts', 'src/x.ts')))
     expect(partsOf(box)).toHaveLength(4)
-    expect(wordsOfBox(box)).toBe('see `a b.md` and src/x.ts')
+    expect(wordsOfBox(box)).toBe('see @"a b.md" and @src/x.ts')
   })
 })
 
@@ -281,7 +295,7 @@ describe('the @ sheet in the chat box', () => {
     await key('Enter')
     await flush()
     // The space after the chip is the box's, as after any chip.
-    expect(sentWords()).toEqual(['look at src/app.ts '])
+    expect(sentWords()).toEqual(['look at @src/app.ts '])
   })
 
   it('closes with Escape and leaves what was typed', async () => {

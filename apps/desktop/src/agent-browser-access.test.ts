@@ -8,6 +8,7 @@ import {
   parseAgentAct,
   runAgentAct,
 } from './agent-browser-access.js'
+import { agentActAnswer } from './agent-browser-answer.js'
 import { configureBrowserSession, isAgentDrivenGuest } from './embedded-browser.js'
 
 function fakeSession() {
@@ -163,6 +164,31 @@ describe('the window’s agent browser calls in main', () => {
     expect(agentTab.loadURL).toHaveBeenCalledWith('https://b.test/')
     await call('harness:agentBrowserGuest', 1, false)
     expect(isAgentDrivenGuest(1)).toBe(false)
+  })
+
+  it('answers a page that does not load with a warning, not a thrown main-process error', async () => {
+    const refused = "ERR_CONNECTION_REFUSED (-102) loading 'http://127.0.0.1:8765/index.html'"
+    agentTab.loadURL.mockRejectedValueOnce(new Error(refused))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const answer = await call('harness:agentBrowserAct', 1, {
+        kind: 'load',
+        url: 'http://127.0.0.1:8765/index.html',
+      })
+      expect(answer).toEqual({ agentLoadFailed: refused })
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(refused))
+      expect(error).not.toHaveBeenCalled()
+      // The window still hears it as the load's own rejection.
+      expect(() => agentActAnswer(answer)).toThrow(refused)
+      expect(agentActAnswer({ url: 'https://shop.test/', title: 'Shop' })).toEqual({
+        url: 'https://shop.test/',
+        title: 'Shop',
+      })
+    } finally {
+      warn.mockRestore()
+      error.mockRestore()
+    }
   })
 
   it('answers only the app’s own window', async () => {

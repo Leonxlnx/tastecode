@@ -134,6 +134,34 @@ describe('Settings › Appearance', () => {
     expect(q<HTMLButtonElement>('[aria-label="More reach"]')).toHaveProperty('disabled', true)
   })
 
+  // The switch read on while an amount of 0 drew nothing.
+  it('turns off when the amount reaches 0, and turning it on brings that strength back', async () => {
+    const config = await open()
+    const before = config.backdrop().amount
+    expect(before).toBeGreaterThan(0)
+    for (let step = 0; step < 30 && config.backdrop().source !== 'off'; step += 1)
+      await press(q('[aria-label="Less amount"]'))
+    expect(config.backdrop().source).toBe('off')
+    expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('false')
+    // The last strength it drew with is kept.
+    const kept = config.backdrop().amount
+    expect(kept).toBeGreaterThan(0)
+    await press(named('switch', 'Animated background'))
+    expect(config.backdrop()).toMatchObject({ source: 'pattern', amount: kept })
+    expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('reads off for an amount of 0 kept from before, and comes back at the default', async () => {
+    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'pattern', amount: 0 }))
+    const config = await open()
+    expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('false')
+    await press(named('switch', 'Animated background'))
+    expect(config.backdrop()).toMatchObject({
+      source: 'pattern',
+      amount: config.DEFAULT_BACKDROP.amount,
+    })
+  })
+
   it('offers hue and saturation only for a custom colour, and the angle only for directional patterns', async () => {
     await open()
     expect(q('[aria-label="Hue"]')).toBeNull()

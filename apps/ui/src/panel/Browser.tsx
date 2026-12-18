@@ -10,9 +10,28 @@ import {
   type PageView,
 } from '../features/browser/BrowserTools'
 import { browserShell, type BrowserKey } from '../features/browser/shell'
+import { notesToParts, type PageNote } from '../features/browser/notes'
+import {
+  NotesBar,
+  pagePicture,
+  PageNotes,
+  type NotesState,
+  type NoteView,
+} from '../features/browser/PageNotes'
+import { critiqueParts, pageWidth } from '../features/browser/critique'
+import { handToBox } from '../features/answers/drafts'
 import { takeAsk, usePanelAsk } from '../features/links/open'
+import { useChat, useCurrentChat } from '../chat/store'
 import { host, listPorts } from '../host'
-import { ArrowIcon, BrowserIcon, NewTabIcon, RefreshIcon, StopIcon } from '../icons'
+import {
+  ArrowIcon,
+  BrowserIcon,
+  NewTabIcon,
+  PencilIcon,
+  RefreshIcon,
+  ReviewIcon,
+  StopIcon,
+} from '../icons'
 import { CloseIcon } from '../pages/NavIcons'
 import type { BrowserTabState } from '../pageKinds'
 import type { PaneProps } from '../RightPanel'
@@ -30,16 +49,17 @@ const PORTS_MS = 3000
 const DONE_MS = 420
 
 /** The part of Electron's <webview> used here. */
-type Webview = PageView & {
-  loadURL(url: string): Promise<void>
-  goBack(): void
-  goForward(): void
-  reload(): void
-  reloadIgnoringCache(): void
-  stop(): void
-  canGoBack(): boolean
-  canGoForward(): boolean
-}
+type Webview = PageView &
+  NoteView & {
+    loadURL(url: string): Promise<void>
+    goBack(): void
+    goForward(): void
+    reload(): void
+    reloadIgnoringCache(): void
+    stop(): void
+    canGoBack(): boolean
+    canGoForward(): boolean
+  }
 
 type NavEvent = Event & { url: string; isMainFrame?: boolean }
 type FailEvent = Event & {
@@ -182,7 +202,15 @@ function sameAddress(text: string, current: string): boolean {
 export type BrowserTab = {
   start: BrowserTabState
   onPage: (page: BrowserTabState) => void
+  /** The chat this tab's notes go to: the chat last in front in a card tab; none, New chat's. */
+  chat?: string | null
 }
+
+const notesCount = (count: number) => (count === 1 ? '1 note' : `${count} notes`)
+/** How long the Browser says where its notes went. */
+const SAID_MS = 3_000
+/** What Critique says for a chat whose agent can't see a picture. */
+const CRITIQUE_NO_PICTURES = 'Critique needs an agent that takes pictures'
 
 const MOST_ICON = 4096
 
@@ -276,6 +304,40 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   const [guest, setGuest] = useState<number | null>(null)
   const [find, setFind] = useState({ open: false, ask: 0 })
   const [zoom, setZoom] = useState(1)
+  // Notes on the page (features/browser/PageNotes.tsx): whether the mode is on, the round as it
+  // stands, and the chat box they go to: the panel's goes to the chat on screen (New chat's on
+  // New chat), a tab's to the chat its tab names.
+  const shownChat = useCurrentChat()
+  const boxChat = tab ? (tab.chat ?? null) : shownChat
+  const images = useChat(boxChat).info?.can?.images !== false
+  const [notesOn, setNotesOn] = useState(false)
+  const [round, setRound] = useState<NotesState>({ notes: [], status: 'empty' })
+  const [said, setSaid] = useState<string | null>(null)
+  // The newest of these for a page event heard in an effect (a navigation ends the round).
+  const notesNow = useRef<{ on: boolean; notes: PageNote[]; chat: string | null }>({
+    on: false,
+    notes: [],
+    chat: null,
+  })
+  useLayoutEffect(() => {
+    notesNow.current = { on: notesOn, notes: round.notes, chat: boxChat }
+  })
+  /** Ends the mode; its notes go into the chat box, where the user sends them. */
+  const endNotes = () => {
+    const { on, notes, chat } = notesNow.current
+    if (!on) return
+    notesNow.current = { on: false, notes: [], chat }
+    setNotesOn(false)
+    setRound({ notes: [], status: 'empty' })
+    if (notes.length === 0) return
+    handToBox(chat, notesToParts(notes))
+    setSaid(`${notesCount(notes.length)} added to the chat box`)
+  }
+  useEffect(() => {
+    if (!said) return
+    const timer = window.setTimeout(() => setSaid(null), SAID_MS)
+    return () => clearTimeout(timer)
+  }, [said])
   // An agent's commands are run by the panel's Browser only, never a tab's.
   const agent = useAgentBrowser({
     active: active && !tab,
@@ -325,6 +387,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   // replaced by a new one in the right session.
   const go = (target: string, by: BrowserSessionKind = 'user') => {
     const asked = ++loads.current
+    endNotes()
     setWaiting(false)
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
@@ -388,6 +451,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   }
 
   const closePage = () => {
+    endNotes()
     setPage(null)
     setTitle(undefined)
     setIcon(undefined)
@@ -492,6 +556,8 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       // Another document: its own icon comes with it (the title too, or the address stands).
       // A document came in: the page's process is up and answering.
       if (e.type === 'did-navigate') {
+        // Notes were about the page that went.
+        endNotes()
         setTitle(undefined)
         setIcon(undefined)
         restarting.current = false
@@ -508,6 +574,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     const onFail = (e: Event) => {
       const fail = e as FailEvent
       if (!fail.isMainFrame || fail.errorCode === -3) return
+      endNotes()
       restarting.current = false
       setTrouble(null)
       setFailed({ url: fail.validatedURL, reason: fail.errorDescription, code: fail.errorCode })
@@ -517,6 +584,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     const onCrash = (e: Event) => {
       const reason = (e as GoneEvent).details?.reason
       if (reason === 'clean-exit' || restarting.current) return
+      endNotes()
       setLoading(false)
       setTrouble('crashed')
     }
@@ -627,6 +695,39 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       closePage()
   }
 
+  // A page that is up and answering can take notes; its view, for them, once it's ready.
+  const notable = real && !!first && guest !== null && !failed && !trouble
+  const [notesView, setNotesView] = useState<NoteView | null>(null)
+  useEffect(() => setNotesView(guest !== null ? view.current : null), [guest])
+  // A page that goes (closed, crashed, failed) ends the round.
+  useEffect(() => {
+    if (!notable) endNotes()
+  }, [notable])
+
+  // Critique (features/browser/critique.ts): the visible page's picture and a request naming the
+  // taste skill go into the chat box; a chat whose agent takes no pictures is told instead.
+  const [critiquing, setCritiquing] = useState(false)
+  const critique = async () => {
+    const el = notesView
+    if (!el || critiquing) return
+    if (!images) {
+      setSaid(CRITIQUE_NO_PICTURES)
+      return
+    }
+    endNotes()
+    setCritiquing(true)
+    try {
+      const width = pageWidth(await el.executeJavaScript('innerWidth').catch(() => undefined))
+      const picture = await pagePicture(el, { width: width ?? 1, height: 1 })
+      handToBox(boxChat, critiqueParts(picture, el.getURL(), width))
+      setSaid('Critique added to the chat box')
+    } catch {
+      setSaid('Couldn’t take a picture of this page')
+    } finally {
+      setCritiquing(false)
+    }
+  }
+
   const reload = () => {
     if (waiting && start) go(start.url, start.session)
     else if (trouble && real) restart()
@@ -704,6 +805,28 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
           )}
           {first && !editing && <ZoomLevel factor={zoom} onReset={() => zoomPage('zoomReset')} />}
         </form>
+        {real && (
+          <span className="yl-browser__close" data-shown={notable || undefined} inert={!notable}>
+            <Tool
+              label={notesOn ? 'Stop taking notes' : 'Notes on the page'}
+              pressed={notesOn}
+              onClick={() => (notesOn ? endNotes() : setNotesOn(true))}
+            >
+              <PencilIcon />
+            </Tool>
+          </span>
+        )}
+        {real && (
+          <span className="yl-browser__close" data-shown={notable || undefined} inert={!notable}>
+            <Tool
+              label={images ? 'Critique' : CRITIQUE_NO_PICTURES}
+              disabled={critiquing}
+              onClick={() => void critique()}
+            >
+              <ReviewIcon />
+            </Tool>
+          </span>
+        )}
         {!tab && canAskTab() && (
           <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
             <Tool label="Open in a tab" onClick={moveToTab}>
@@ -718,6 +841,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
         </span>
       </header>
       <AgentBar use={agent.use} onStop={agent.stop} />
+      <NotesBar on={notesOn} round={round} images={images} said={said} onDone={endNotes} />
       {real && (
         <FindBar
           view={view}
@@ -747,6 +871,15 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
               onLoad={() => setLoading(false)}
             />
           ))}
+        {notesOn && notable && notesView && (
+          <PageNotes
+            key={page?.mount}
+            view={notesView}
+            images={images}
+            onNotes={setRound}
+            onExit={endNotes}
+          />
+        )}
         {failed && (
           <div className="yl-browser__over">
             <Empty

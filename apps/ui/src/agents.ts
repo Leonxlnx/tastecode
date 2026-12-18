@@ -123,6 +123,23 @@ export function useAccountOut(
   })
 }
 
+/**
+ * Whether the agent's account (none: the one in use) says it is signed out, asked only where
+ * `ask` holds. A yes/no, as `useAccountOut`.
+ */
+export function useAccountSignedOut(
+  agent: AgentId | undefined,
+  account: string | undefined,
+  ask: boolean,
+) {
+  return useSyncExternalStore(subscribe, () => {
+    if (!ask || !agent) return false
+    const found = state.agents.find((one) => one.id === agent)
+    const own = found?.accounts.find((one) => one.id === (account ?? found.active))
+    return own?.signedIn === false
+  })
+}
+
 /** The agents as last heard, outside React (models.ts reads its models from them). */
 export const agentsNow = () => state
 
@@ -145,6 +162,10 @@ export const signIn = (agent: AgentId, account: string) =>
   send({ type: 'agents.signIn', agent, account })
 export const cancelSignIn = (agent: AgentId, account: string) =>
   send({ type: 'agents.cancelSignIn', agent, account })
+export const typeSignIn = (agent: AgentId, account: string, data: string) =>
+  send({ type: 'agents.signInInput', agent, account, data })
+export const sizeSignIn = (agent: AgentId, account: string, cols: number, rows: number) =>
+  send({ type: 'agents.signInResize', agent, account, cols, rows })
 export const signOut = (agent: AgentId, account: string) =>
   send({ type: 'agents.signOut', agent, account })
 /** Spends one of the account's limit resets: only from ResetButton's confirmed click. */

@@ -85,6 +85,94 @@ const ownTool = (name: string) => {
 const shownSkill = (skill: string) =>
   skill.startsWith(OWN_SKILL_PREFIX) ? skill.slice(OWN_SKILL_PREFIX.length) : skill
 
+/** A page on this computer (a dev server, say): opening it is not going online. */
+function onThisComputer(url: string): boolean {
+  let host: string
+  try {
+    host = new URL(url).hostname.toLowerCase()
+  } catch {
+    return false
+  }
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '[::1]' ||
+    host === '0.0.0.0' ||
+    /^127(\.\d{1,3}){3}$/.test(host)
+  )
+}
+
+/** What a call of the app's own tools does, with what it does it to. */
+function ownToolWords(
+  tool: string,
+  fields: Record<string, unknown>,
+): { tool: ChatToolKind; title: string; detail?: string } | undefined {
+  // The row's name made from the tool's id, as every tool without words of its own has it.
+  const named = plain(tool) || tool
+  const url = str(fields['url'])
+  const selector = oneLine(str(fields['selector']), 120)
+  const point =
+    typeof fields['x'] === 'number' && typeof fields['y'] === 'number'
+      ? `${fields['x']}, ${fields['y']}`
+      : ''
+  const words = (kind: ChatToolKind, title: string, detail = '') => ({
+    tool: kind,
+    title,
+    ...(detail ? { detail } : {}),
+  })
+  // Opening a page goes online unless the page is on this computer; the rest act on the page
+  // already open in the app's Browser.
+  const opens = url && !onThisComputer(url) ? 'web' : 'other'
+  switch (tool) {
+    case 'browser_open':
+    case 'browser_navigate':
+      return words(opens, named, site(url))
+    case 'browser_click':
+      return words('other', named, selector || point)
+    case 'browser_type':
+      return words('other', named, selector)
+    case 'browser_scroll':
+      return words('other', named)
+    case 'browser_read_text':
+      return words('other', named, selector)
+    case 'browser_screenshot':
+      return words('other', named)
+    case 'browser_console':
+      return words('other', named)
+    case 'computer_screenshot':
+      return words('other', named)
+    case 'computer_click':
+      return words('other', named, point)
+    case 'computer_type':
+      return words('other', named)
+    case 'computer_key':
+      return words('other', named, oneLine(str(fields['keys']), 60))
+    case 'computer_scroll':
+      return words('other', named, point)
+  }
+  return undefined
+}
+
+/**
+ * The tool call an ask is about, when its words name one the way a tool call's own text does
+ * (items' convention, lib/tool-call-text.ts): the tool's id alone on the first line, its input
+ * as a JSON line after it. Any provider whose ask is written so reads like the call's row.
+ */
+export function askedTool(
+  text: string | undefined,
+): { name: string; args: Record<string, unknown> | undefined } | undefined {
+  const lines = (text ?? '').split('\n')
+  const name = lines[0]?.trim() ?? ''
+  if (!/^[\w.:-]+$/.test(name)) return undefined
+  for (let index = lines.length - 1; index > 0; index -= 1) {
+    const line = lines[index]!.trim()
+    if (!line.startsWith('{')) continue
+    const { args } = parseToolCall(`${name}\n${line}`)
+    if (args && !Array.isArray(args)) return { name, args }
+  }
+  return { name, args: undefined }
+}
+
 /** A tool's name for people when nothing better is known: "mcp__github__list_issues" is
     "List issues". */
 function plain(name: string): string {
@@ -103,8 +191,9 @@ export function clip(text: string | undefined): { output?: string; cut?: boolean
 
 const str = (value: unknown) => (typeof value === 'string' ? value : '')
 
-/** What a call is: its kind, a short name for what it does, and what it does it to. */
-function describe(
+/** What a call is: its kind, a short name for what it does, and what it does it to. The row
+    of a call and an ask about it both read from here. */
+export function describe(
   name: string,
   args: Record<string, unknown> | unknown[] | undefined,
   cwd: string,
@@ -145,14 +234,17 @@ function describe(
       : /grep|glob|search|find|^ls$|list/.test(lower)
         ? 'search'
         : 'other'
-  const own = ownTool(name)
-  if (own) return { tool, title: plain(own) || own, detail: PRODUCT_NAME }
   const server = name.startsWith('mcp__') ? (name.split('__')[1] ?? '') : ''
-  const shownServer = OWN_SERVERS.includes(server) ? PRODUCT_NAME : server
+  const own = ownTool(name) ?? (OWN_SERVERS.includes(server) ? name.split('__')[2] : undefined)
+  if (own) {
+    const words = ownToolWords(own, fields)
+    if (words) return words
+    return { tool, title: plain(own) || own, detail: PRODUCT_NAME }
+  }
   return {
     tool,
     title: plain(name) || name,
-    ...some(shownServer || toolArgumentSnippet(args) || ''),
+    ...some(server || toolArgumentSnippet(args) || ''),
   }
 }
 

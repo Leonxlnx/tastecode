@@ -322,6 +322,51 @@ export function signInGitHub(onStep: (step: SignInStep) => void): () => void {
   }
 }
 
+// TasteCode's: the sign-in under way, kept outside the page that started it. Held by the
+// button, leaving Settings (or its GitHub section, or its tab) mid sign-in sent
+// `github.cancel`, so finishing on github.com signed nothing in and the page offered a plain
+// Sign in again. It goes on until it is done, fails, or Cancel is pressed; the button shows it
+// again when it comes back.
+let signing: { step: SignInStep | null; stop: () => void } | null = null
+const signingListeners = new Set<() => void>()
+const tellSigning = () => signingListeners.forEach((listener) => listener())
+
+export function useGitHubSignIn(): SignInStep | null {
+  return useSyncExternalStore(
+    (listener) => {
+      signingListeners.add(listener)
+      return () => void signingListeners.delete(listener)
+    },
+    () => signing?.step ?? null,
+  )
+}
+
+export function startGitHubSignIn() {
+  signing?.stop()
+  const one: NonNullable<typeof signing> = { step: null, stop: () => {} }
+  signing = one
+  one.stop = signInGitHub((step) => {
+    if (signing !== one) return
+    one.step = step
+    tellSigning()
+  })
+  tellSigning()
+}
+
+export function cancelGitHubSignIn() {
+  signing?.stop()
+  signing = null
+  tellSigning()
+}
+
+/** A finished sign-in (done, or failed with its reason) is let go once no one shows it. */
+export function forgetFinishedGitHubSignIn() {
+  if (signing?.step?.step === 'done' || signing?.step?.step === 'failed') {
+    signing = null
+    tellSigning()
+  }
+}
+
 export async function switchGitHub(login: string): Promise<Done> {
   if (!host.available) {
     await wait(400)

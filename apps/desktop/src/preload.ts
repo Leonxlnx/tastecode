@@ -7,6 +7,7 @@ import {
   type BrowserDownloadAction,
   type BrowserDownloadMessage,
 } from './browser-download-message.js'
+import { agentActAnswer } from './agent-browser-answer.js'
 import { isBrowserPageStateMessage, type BrowserPageState } from './browser-page-state.js'
 import { isBrowserShortcutMessage, type BrowserShortcutAction } from './browser-shortcuts.js'
 import { clipboardText } from './clipboard-text.js'
@@ -92,7 +93,8 @@ const api = {
       | { kind: 'script'; code: string }
       | { kind: 'capture' }
       | { kind: 'load'; url: string },
-  ): Promise<unknown> => ipcRenderer.invoke('harness:agentBrowserAct', webContentsId, act),
+  ): Promise<unknown> =>
+    ipcRenderer.invoke('harness:agentBrowserAct', webContentsId, act).then(agentActAnswer),
   revealProjectFile: (path: string, projectPath: string): Promise<void> =>
     ipcRenderer.invoke('harness:revealProjectFile', path, projectPath),
   savePastedFile: (file: {
