@@ -94,8 +94,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * One of the app window's own keys (apps/ui appKeys.ts, the list Settings › Keyboard shortcuts
- * shows), as the window tells the shell: `primary` is Cmd on macOS and Ctrl elsewhere.
+ * One of the app window's keys that it takes from its Browser pages too (apps/ui appKeys.ts, the
+ * list Settings › Keyboard shortcuts shows, the rows marked `fromPages`: the tab keys and
+ * Settings, as a browser keeps them from its pages), as the window tells the shell: `primary` is
+ * Cmd on macOS and Ctrl elsewhere.
  */
 export type WindowChord = {
   mod: 'primary' | 'control'

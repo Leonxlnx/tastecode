@@ -1155,11 +1155,12 @@ place is ours (`settings/place.ts`).
 ### `apps/ui/src`: the window's keys from inside a Browser page (2026-12-18, keys2)
 
 - `Settings.tsx` (Keyboard shortcuts): the "Everywhere", "Tabs" and "Right panel" rows come from
-  `appKeys.ts` (ours), which holds each row with its key presses. Same rows, same words.
+  `appKeys.ts` (ours), which holds each row with its key presses and whether a Browser page gives
+  it up (`fromPages`: only the tab keys and Settings). Same rows, same words.
 - `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`).
 - `pages/NewDesign.tsx`: one effect hands those presses to the desktop shell
   (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
-  key, so Ctrl+Tab, Ctrl+1-9, Ctrl+K, Ctrl+B and the rest did nothing there.
+  key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
 
 ### Removed here (13)
 

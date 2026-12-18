@@ -1,8 +1,11 @@
 /**
  * The app's own window-wide keys: the rows Settings › Keyboard shortcuts shows under
  * "Everywhere", "Tabs" and "Right panel", each with the key presses that do it. The page shows
- * them from here, and the desktop shell takes the same presses out of a focused Browser page
- * (`windowChords`), so a key added here works from a Browser page without a second list.
+ * them from here. Each row also says whether a focused Browser page gives it up (`fromPages`):
+ * only the keys a browser itself keeps from its pages (the tab keys and Settings) do, and the
+ * desktop shell takes those presses out of the page (`windowChords`). Every other key, Ctrl+K,
+ * Ctrl+B or Ctrl+J among them, stays with the page, which may use it itself (an editor's bold, a
+ * site's command palette).
  */
 import { WAITING_KEYS } from './features/waiting/keys'
 import { WAITING_WORDS } from './features/waiting/items'
@@ -23,7 +26,9 @@ export type Chord = {
   alt?: boolean
 }
 
-export type KeyRow = { label: string; keys: string; chords: Chord[] }
+/** `fromPages`: the window takes these presses from a focused Browser page too. Required, so
+    a new row has to choose. */
+export type KeyRow = { label: string; keys: string; chords: Chord[]; fromPages: boolean }
 
 const mod = (key: string) => (MAC ? `⌘${key}` : `Ctrl ${key}`)
 const alt = (key: string) => (MAC ? `⌥⌘${key}` : `Ctrl Alt ${key}`)
@@ -45,41 +50,53 @@ export function windowKeyGroups(): { name: string; rows: KeyRow[] }[] {
     {
       name: 'Everywhere',
       rows: [
-        { label: notInTerminal('Search'), keys: mod('K'), chords: [primary('k')] },
+        {
+          label: notInTerminal('Search'),
+          keys: mod('K'),
+          chords: [primary('k')],
+          fromPages: false,
+        },
         {
           label: WAITING_WORDS.title,
           keys: WAITING_KEYS,
           chords: [{ mod: 'primary', key: 'a', code: 'KeyA', shift: true }],
+          fromPages: false,
         },
-        { label: 'Settings', keys: mod(','), chords: [primary(',')] },
+        { label: 'Settings', keys: mod(','), chords: [primary(',')], fromPages: true },
         {
           label: 'Keyboard shortcuts',
           keys: mod('/'),
           chords: [primary('/'), primary('/', { shift: true })],
+          fromPages: false,
         },
         {
           label: notInTerminal('Open or close the sidebar'),
           keys: mod('B'),
           chords: [primary('b')],
+          fromPages: false,
         },
         // By the key, not its code: AltGr arrives as Ctrl+Alt on Windows, and AltGr+E types €.
         {
           label: notInTerminal('Open or close the right panel'),
           keys: alt('B'),
           chords: [primary('b', { alt: true })],
+          fromPages: false,
         },
         {
           label: notInTerminal('Hide the chat'),
           keys: alt('E'),
           chords: [primary('e', { alt: true })],
+          fromPages: false,
         },
         {
           label: 'Zoom in',
           keys: mod('+'),
           chords: [primary('='), primary('+'), primary('+', { shift: true })],
+          // In a page they zoom the page (a Browser key, apps/desktop browser-shortcuts.ts).
+          fromPages: false,
         },
-        { label: 'Zoom out', keys: mod('-'), chords: [primary('-')] },
-        { label: 'Actual size', keys: mod('0'), chords: [primary('0')] },
+        { label: 'Zoom out', keys: mod('-'), chords: [primary('-')], fromPages: false },
+        { label: 'Actual size', keys: mod('0'), chords: [primary('0')], fromPages: false },
       ],
     },
     {
@@ -89,22 +106,31 @@ export function windowKeyGroups(): { name: string; rows: KeyRow[] }[] {
           label: notInTerminal('New tab'),
           keys: `${mod('T')}  or  ${mod('N')}`,
           chords: [primary('t'), primary('n')],
+          fromPages: true,
         },
-        { label: notInTerminal('Close tab'), keys: mod('W'), chords: [primary('w')] },
+        {
+          label: notInTerminal('Close tab'),
+          keys: mod('W'),
+          chords: [primary('w')],
+          fromPages: true,
+        },
         {
           label: 'Go to a tab',
           keys: MAC ? '⌘1 – ⌘9' : 'Ctrl 1 – 9',
           chords: DIGITS.map((n) => ({ mod: 'primary', code: `Digit${n}` }) as Chord),
+          fromPages: true,
         },
         {
           label: 'Next tab',
           keys: MAC ? '⌃Tab' : 'Ctrl Tab',
           chords: [{ mod: 'control', key: 'tab' }],
+          fromPages: true,
         },
         {
           label: 'Previous tab',
           keys: MAC ? '⌃⇧Tab' : 'Ctrl Shift Tab',
           chords: [{ mod: 'control', key: 'tab', shift: true }],
+          fromPages: true,
         },
       ],
     },
@@ -113,12 +139,18 @@ export function windowKeyGroups(): { name: string; rows: KeyRow[] }[] {
 
 /** Settings › Keyboard shortcuts, "Right panel": each tool's key. */
 export function panelKeyRows(): KeyRow[] {
-  return panelTools().map((tool) => ({ label: tool.label, keys: tool.keys, chords: [tool.chord] }))
+  // A page keeps them: Ctrl+I, Ctrl+J and the Ctrl+Shift letters are a page's keys too.
+  return panelTools().map((tool) => ({
+    label: tool.label,
+    keys: tool.keys,
+    chords: [tool.chord],
+    fromPages: false,
+  }))
 }
 
-/** Every key press of the window-wide rows above. */
+/** The presses the window takes from a focused Browser page: those of the rows marked so. */
 export function windowChords(): Chord[] {
-  return [...windowKeyGroups().flatMap((group) => group.rows), ...panelKeyRows()].flatMap(
-    (row) => row.chords,
-  )
+  return [...windowKeyGroups().flatMap((group) => group.rows), ...panelKeyRows()]
+    .filter((row) => row.fromPages)
+    .flatMap((row) => row.chords)
 }

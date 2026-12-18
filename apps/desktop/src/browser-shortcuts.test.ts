@@ -155,7 +155,7 @@ describe('forwarding guest keys to the window', () => {
   it("takes the window's own keys from the page and sends them back to the window", () => {
     const { embedder, press } = setup()
     expect(press(key('Tab', { control: true, code: 'Tab' }))).toHaveBeenCalledOnce()
-    expect(press(key('k', { control: true, code: 'KeyK' }))).toHaveBeenCalledOnce()
+    expect(press(key('t', { control: true, code: 'KeyT' }))).toHaveBeenCalledOnce()
     expect(embedder.send).toHaveBeenNthCalledWith(1, 'harness:windowKey', {
       key: 'Tab',
       code: 'Tab',
@@ -167,7 +167,7 @@ describe('forwarding guest keys to the window', () => {
     })
     expect(embedder.send).toHaveBeenLastCalledWith(
       'harness:windowKey',
-      expect.objectContaining({ key: 'k', control: true }),
+      expect.objectContaining({ key: 't', control: true }),
     )
   })
 
@@ -184,14 +184,20 @@ describe('forwarding guest keys to the window', () => {
   it("leaves the page every key that is not the window's", () => {
     const { embedder, press } = setup()
     expect(press(key('c', { control: true }))).not.toHaveBeenCalled()
+    // Not the window's from a page: an editor's bold and italic, a site's command palette.
+    for (const letter of ['k', 'b', 'i', 'j'])
+      expect(press(key(letter, { control: true }))).not.toHaveBeenCalled()
     expect(press(key('k'))).not.toHaveBeenCalled()
     expect(press(key('Tab'))).not.toHaveBeenCalled()
     expect(embedder.send).not.toHaveBeenCalled()
   })
 })
 
+// What the window sends (apps/ui appKeys.ts windowChords) plus one Alt chord for the matching.
 const APP_KEYS: WindowChord[] = [
-  { mod: 'primary', key: 'k' },
+  { mod: 'primary', key: 't' },
+  { mod: 'primary', key: 'n' },
+  { mod: 'primary', key: ',' },
   { mod: 'primary', key: 'w' },
   { mod: 'primary', code: 'Digit1' },
   { mod: 'primary', key: 'b', alt: true },
@@ -201,9 +207,9 @@ const APP_KEYS: WindowChord[] = [
 
 describe("the window's own keys", () => {
   it('match the press exactly, with Shift and Alt as given', () => {
-    expect(isWindowKey(key('K', { control: true }), APP_KEYS, 'win32')).toBe(true)
-    expect(isWindowKey(key('k', { control: true, shift: true }), APP_KEYS, 'win32')).toBe(false)
-    expect(isWindowKey(key('k', { control: true, alt: true }), APP_KEYS, 'win32')).toBe(false)
+    expect(isWindowKey(key('T', { control: true }), APP_KEYS, 'win32')).toBe(true)
+    expect(isWindowKey(key('t', { control: true, shift: true }), APP_KEYS, 'win32')).toBe(false)
+    expect(isWindowKey(key('t', { control: true, alt: true }), APP_KEYS, 'win32')).toBe(false)
     expect(isWindowKey(key('Tab', { control: true, shift: true }), APP_KEYS, 'win32')).toBe(true)
     expect(isWindowKey(key('b', { control: true, alt: true }), APP_KEYS, 'win32')).toBe(true)
   })
@@ -220,8 +226,8 @@ describe("the window's own keys", () => {
   })
 
   it('use Cmd on macOS, but Ctrl for the tab keys there too', () => {
-    expect(isWindowKey(key('k', { meta: true }), APP_KEYS, 'darwin')).toBe(true)
-    expect(isWindowKey(key('k', { control: true }), APP_KEYS, 'darwin')).toBe(false)
+    expect(isWindowKey(key('t', { meta: true }), APP_KEYS, 'darwin')).toBe(true)
+    expect(isWindowKey(key('t', { control: true }), APP_KEYS, 'darwin')).toBe(false)
     expect(isWindowKey(key('Tab', { control: true }), APP_KEYS, 'darwin')).toBe(true)
     expect(isWindowKey(key('Tab', { meta: true }), APP_KEYS, 'darwin')).toBe(false)
   })

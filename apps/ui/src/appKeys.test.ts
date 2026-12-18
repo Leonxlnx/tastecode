@@ -26,23 +26,27 @@ describe('the window-wide keys', () => {
     for (const row of rows) expect(row.chords.length, row.label).toBeGreaterThan(0)
   })
 
-  it('name the keys a Browser page used to keep', () => {
+  it('take from a Browser page only the keys a browser keeps from its pages', () => {
     const chords = windowChords()
     const primary = MAC ? { meta: true } : { control: true }
     expect(taken(chords, { key: 'Tab', control: true })).toBe(true)
     expect(taken(chords, { key: 'Tab', control: true, shift: true })).toBe(true)
     for (let n = 1; n <= 9; n++)
       expect(taken(chords, { key: String(n), code: `Digit${n}`, ...primary })).toBe(true)
-    for (const key of ['w', 't', 'n', 'k', 'b', 'j', ','])
+    for (const key of ['w', 't', 'n', ','])
       expect(taken(chords, { key, ...primary }), key).toBe(true)
   })
 
   it("leave a page's own keys alone", () => {
     const chords = windowChords()
     const primary = MAC ? { meta: true } : { control: true }
-    for (const key of ['c', 'v', 'x', 'a', 'z', 'y', 'r', 'l'])
+    // An editor's bold and italic, a site's command palette, and every other letter.
+    for (const key of ['k', 'b', 'i', 'j', '/', 'c', 'v', 'x', 'a', 'z', 'y', 'r', 'l'])
       expect(taken(chords, { key, ...primary }), key).toBe(false)
     expect(taken(chords, { key: 'k' })).toBe(false)
+    for (const key of ['t', 'd', 'f', 'm', 'h', 'b'])
+      expect(taken(chords, { key, shift: true, ...primary }), key).toBe(false)
+    expect(taken(chords, { key: 'b', alt: true, ...primary })).toBe(false)
   })
 })
 
