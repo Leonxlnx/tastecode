@@ -44,6 +44,7 @@ import { createPrService } from './prs/service'
 import { createRosterStore } from './core/roster'
 import { createPhoneService, type PhoneClientMessage } from './phone/service'
 import { createComputerService, type ComputerClientMessage } from './computer/service'
+import { createSchedulesService, type SchedulesClientMessage } from './schedules/service'
 import { createRepoService } from './git/write'
 import { pickSkillFolder } from './core/dev-mcp'
 import { createMcpService, type McpClientMessage } from './mcp/service'
@@ -71,7 +72,8 @@ export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
       `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
-      `engine.`, `browser.`, `devices.`, `computer.` or `imports.`, or it is `profile.stats`. */
+      `engine.`, `browser.`, `devices.`, `computer.`, `imports.` or `schedules.`, or it is
+      `profile.stats`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -133,6 +135,8 @@ const isDevices = (message: ClientMessage): message is DevicesClientMessage =>
   message.type.startsWith('devices.')
 const isComputer = (message: ClientMessage): message is ComputerClientMessage =>
   message.type.startsWith('computer.')
+const isSchedules = (message: ClientMessage): message is SchedulesClientMessage =>
+  message.type.startsWith('schedules.')
 const isImports = (message: ClientMessage): message is ImportsClientMessage =>
   message.type.startsWith('imports.')
 
@@ -264,6 +268,7 @@ export function startEngine(
     threadOf: chat.threadOf,
     onThread: chat.onThread,
   })
+  const schedules = createSchedulesService({ connection, emit, serverSetup: chat.serverSetup })
   const imports = createImportsService({ connection, emit })
   if (isStartupBenchmark) reportWhenKnown(projects, roster)
   // Every listener for the server's pushes is on by now: a push is only read for a channel
@@ -300,6 +305,7 @@ export function startEngine(
       isBrowser(message) ||
       isDevices(message) ||
       isComputer(message) ||
+      isSchedules(message) ||
       isImports(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
@@ -324,6 +330,7 @@ export function startEngine(
       else if (isBrowser(message)) browser.handle(message)
       else if (isDevices(message)) devices.handle(message)
       else if (isComputer(message)) computer.handle(message)
+      else if (isSchedules(message)) schedules.handle(message)
       else if (isImports(message)) imports.handle(message)
     },
     on,

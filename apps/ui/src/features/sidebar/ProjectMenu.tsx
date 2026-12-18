@@ -1,7 +1,8 @@
 /**
  * A project's menu in the chat list (right-click on its row), for a project TasteCode's
  * server keeps: Pin or Unpin (pinned projects come first), Rename (in place, on the row),
- * its icon and colour (Yolren's grid, IconMenu.tsx), and on the tray Delete chats and Remove
+ * its icon and colour (Yolren's grid, IconMenu.tsx), Schedules… (Settings › Schedules with
+ * this project's alone, features/schedules), and on the tray Delete chats and Remove
  * from sidebar, each asking first in the menu. The classic sidebar's project menu, in the
  * chat list's own menu sheet (ChoiceMenu.tsx).
  */
@@ -10,9 +11,10 @@ import type { Place } from '@yolren/contracts'
 import { deleteChat } from '../../chat/store'
 import type { Chat } from '../../chats'
 import { ChoiceMenu, type Action, type Choice } from '../../ChoiceMenu'
-import { PencilIcon, PinIcon, TrashIcon } from '../../icons'
+import { HistoryIcon, PencilIcon, PinIcon, TrashIcon } from '../../icons'
 import { ProjectIcon } from '../../pages/NavIcons'
 import { colorClass } from '../../projectLook'
+import { showSchedulesOf } from '../schedules/schedules'
 import { RemoveFolderIcon } from './icons'
 import { pinPlace, removePlace } from './store'
 import { deleteChatsDetail, removeDetail } from './words'
@@ -65,6 +67,7 @@ export function ProjectMenu({
           label: 'Icon and colour…',
           icon: <ProjectIcon id={look.icon} className={colorClass(look.color)} />,
         },
+        { id: 'schedules', label: 'Schedules…', icon: <HistoryIcon /> },
       ]
     : []
 
@@ -111,6 +114,8 @@ export function ProjectMenu({
       pinPlace(place.path, !place.pinned)
     } else if (id === 'rename') onRename()
     else if (id === 'look') onLook()
+    // Settings › Schedules, with this project's schedules alone.
+    else if (id === 'schedules') showSchedulesOf(place.path)
   }
 
   return (
