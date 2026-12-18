@@ -1632,11 +1632,14 @@ export const methods = {
    * `skills.installFromFolder` copies into the project, for every account, and
    * finds the new skill in that account's list. Older servers ignore the field
    * and answer for the default account.
+   *
+   * `projectPath` absent asks for the skills that come with the app and no
+   * project's own: a chat with no folder has no project to name.
    */
   'skills.list': {
     params: z.object({
       provider: ProviderIdSchema,
-      projectPath: z.string().min(1),
+      projectPath: z.string().min(1).optional(),
       accountId: AccountIdSchema.optional(),
     }),
     result: z.object({
