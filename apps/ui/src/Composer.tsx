@@ -542,6 +542,9 @@ export function Composer({
       choose({ plan: !plan })
     } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
+    } else if (name === 'model' && !rest.trim()) {
+      // No model named: the picker, as the slash menu promises ("/model opens the model picker").
+      setPicker({ fromKeys: true })
     } else if (name === 'model') {
       // One of the agent in use's models, by its id, its name or a part of its name.
       const named = runner ? findModel(runner, rest) : undefined
