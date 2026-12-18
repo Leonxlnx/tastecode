@@ -423,7 +423,9 @@ function TurnOffByName({
     setBusy(false)
     if (!done.ok) return setError(done.error ?? 'It couldn’t be turned off.')
     setOpen(false)
-    onDone(`${name.trim()} is off in this project. ${possessive(agentName)} own settings stay as they are.`)
+    onDone(
+      `${name.trim()} is off in this project. ${possessive(agentName)} own settings stay as they are.`,
+    )
     setName('')
   }
   return (
@@ -593,7 +595,8 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
       )}
       {current?.known && !current.listed && !noMcp && (
         <p className="yl-set__hint yl-set__hint--after">
-          Servers in {possessive(agentName)} own settings load in its chats, but can’t be shown here.
+          Servers in {possessive(agentName)} own settings load in its chats, but can’t be shown
+          here.
         </p>
       )}
     </>

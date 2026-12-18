@@ -249,7 +249,8 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             {account.builtIn ? (
               <>
                 <p className="yl-set__note">
-                  {possessive(agent.name)} own sign-in on this computer. Sign it out in {agent.name}.
+                  {possessive(agent.name)} own sign-in on this computer. Sign it out in {agent.name}
+                  .
                 </p>
                 {canRename && (
                   <div className="yl-set__ask">
