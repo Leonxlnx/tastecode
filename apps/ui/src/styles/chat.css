@@ -2110,7 +2110,9 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis[data-still],
-.yl-vis[data-still] :not(.yl-vis__tabbody) {
+.yl-vis[data-still] :not(.yl-vis__tabbody),
+.yl-vis[data-still] ::before,
+.yl-vis[data-still] ::after {
   animation: none;
 }
 
