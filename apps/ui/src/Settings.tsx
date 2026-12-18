@@ -81,6 +81,7 @@ import { renameAccount } from './features/agentset/store'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
 import { Looking } from './settings/Looking'
 import { limitsUnread } from './engine/agents/limits'
+import { keepSettingsScroll, settingsScrollFor } from './settings/place'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -1005,14 +1006,47 @@ function Shortcuts() {
   )
 }
 
+/** What the user does that ends putting Settings back where it was scrolled. */
+const TAKES_OVER = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const
+
+/**
+ * TasteCode's: scrolls `body` back to `top`. A section's rows can come a little later (the
+ * agents, the models), so it tries again until the page is tall enough, for about a second and
+ * a half, or until the user scrolls or clicks. Timers, not frames: they run in a window that
+ * is not in front too. Returns the stop; `done` is called once it stops.
+ */
+function putBack(body: HTMLElement, top: number, done: () => void): () => void {
+  let timer = 0
+  let tries = 0
+  let over = false
+  const stop = () => {
+    if (over) return
+    over = true
+    window.clearTimeout(timer)
+    for (const name of TAKES_OVER) body.removeEventListener(name, stop)
+    done()
+  }
+  const step = () => {
+    body.scrollTop = top
+    if (Math.abs(body.scrollTop - top) < 1 || ++tries > 60) return stop()
+    timer = window.setTimeout(step, 25)
+  }
+  for (const name of TAKES_OVER) body.addEventListener(name, stop, { passive: true })
+  step()
+  return stop
+}
+
 export function Settings({
   onClose,
   section: askedIn,
   run: runIn,
+  onSection,
 }: {
   onClose: () => void
   section?: SettingsSection
   run?: number
+  /** TasteCode's: the section the user picked here, for the shell to keep while the app runs. */
+  onSection?: (section: SettingsSection) => void
 }) {
   const asked = askedIn ?? 'general'
   const run = runIn ?? 0
@@ -1022,13 +1056,47 @@ export function Settings({
     setTaken(run)
     setSection(asked)
   }
+  const pick = (id: SettingsSection) => {
+    setSection(id)
+    onSection?.(id)
+  }
   const page = useRef<HTMLDivElement>(null)
 
   useEffect(() => page.current?.focus({ preventScroll: true }), [])
 
+  // TasteCode's: drawn afresh when it comes back, it is put back where it was scrolled
+  // (settings/place.ts); another section starts at its top.
+  const place = useRef({ section, run })
+  place.current = { section, run }
+  const puttingBack = useRef<(() => void) | null>(null)
+  const drawn = useRef(false)
   useLayoutEffect(() => {
-    page.current?.closest('.nd-body')?.scrollTo({ top: 0 })
+    const body = page.current?.closest<HTMLElement>('.nd-body')
+    if (!body) return
+    puttingBack.current?.()
+    const top = drawn.current ? 0 : settingsScrollFor(section, run)
+    drawn.current = true
+    if (top <= 0) {
+      body.scrollTo({ top: 0 })
+      return
+    }
+    let stop = () => {}
+    puttingBack.current = () => stop()
+    stop = putBack(body, top, () => (puttingBack.current = null))
   }, [section])
+  useEffect(() => {
+    const body = page.current?.closest<HTMLElement>('.nd-body')
+    if (!body) return
+    const keep = () => {
+      if (!puttingBack.current)
+        keepSettingsScroll(place.current.section, place.current.run, body.scrollTop)
+    }
+    body.addEventListener('scroll', keep, { passive: true })
+    return () => {
+      body.removeEventListener('scroll', keep)
+      puttingBack.current?.()
+    }
+  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1064,7 +1132,7 @@ export function Settings({
               key={one.id}
               className="yl-set__navrow yl-hov"
               aria-current={section === one.id ? 'page' : undefined}
-              onClick={() => setSection(one.id)}
+              onClick={() => pick(one.id)}
             >
               <span className="yl-set__icon">{one.icon}</span>
               {one.label}

@@ -4363,6 +4363,30 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Picture behind New chat
+                <span
+                  class="ui ui-new"
+                  title="feat/background-image (#3086 adds its host messages). The classic Window background › Image, back where the animated background sits; not behind the whole window, and no Transparent or Effect."
+                  >new UI</span
+                >
+                <span class="d"
+                  >Settings › Appearance › Picture background, off by default and in place of the
+                  animation (turning one on turns the other off): the user picks a PNG, JPEG or WebP
+                  of up to 50 MB (Choose…, Change…, Remove), checked by its bytes. The window
+                  decodes it once and scales it to at most 2560 px (EXIF and GPS dropped); the
+                  desktop host copies that into the app's data folder (background.*), so it is there
+                  after a restart and an update, never leaves the computer and is gone after Remove.
+                  It covers the New chat page behind its content at an Amount (its opacity over the
+                  page's own ground, so light and dark keep their ground) and a Blur baked once into
+                  a 1600 px copy, so no filter runs while an answer streams; Settings shows it in
+                  the miniature</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >A line above the chat box on New chat, from Sable
                 <span class="ui ui-yes" title="Wording and placement are open look choices."
                   >new UI</span
@@ -4454,7 +4478,7 @@
                 >Twelve compact sections with flat selection states
                 <span
                   class="ui ui-part"
-                  title="Ten sections: General, Agents, Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Keyboard shortcuts, About."
+                  title="Ten sections: General, Agents, Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Keyboard shortcuts, About. Left for another tab and come back to (its tab, Ctrl+, or the profile menu), Settings shows the section and scroll place it was left at, for as long as the app runs; a place that names a section goes there (the limit card's Accounts and the profile menu's Connect your agents open Agents); a new start opens General (w16-stay, 18 Dec)."
                   >new UI: partial</span
                 >
                 <span class="d"
