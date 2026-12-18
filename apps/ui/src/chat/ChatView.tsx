@@ -74,6 +74,17 @@ import { ContinueRow } from './ErrorActions'
 import { ComputerRow } from '../features/computer/ComputerRow'
 import { rowsOf, type Row } from './rows'
 import { useTurnWindow } from './window'
+import {
+  doneJump,
+  keysWelcome,
+  marksOf,
+  navKey,
+  openIndex,
+  stepFrom,
+  useJumpAsk,
+  type Mark,
+} from './navigator'
+import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { phaseOf, useThinkingWord } from './words'
 import { REVEAL } from '../system'
@@ -327,6 +338,8 @@ const ChatRow = memo(function ChatRow({
     case 'turn':
       return (
         <Turn
+          chat={id}
+          setup={info?.setup}
           agent={info?.setup.agent}
           account={info?.account}
           item={item}
@@ -506,6 +519,15 @@ export function ChatView({
   useLayoutEffect(() => {
     narrowRef.current = span.narrow
   })
+  // What a step to one of your messages reads when a key is pressed (navigator.ts): nothing
+  // about it is worked out while the chat renders.
+  const nav = useRef({ rows, starts, more: false, show: span.show })
+  useLayoutEffect(() => {
+    nav.current = { rows, starts, more: info?.older === true, show: span.show }
+  })
+  // Steps up past the earliest message here asked for earlier turns: taken (as many as were
+  // pressed meanwhile) when they come in; or a jump to a message that wasn't here yet.
+  const pending = useRef<{ item: string | null; steps: number; at: number } | null>(null)
   const atTop = span.from === 0
   // A long chat comes with its newest turns only (TasteCode's chats can be very long, and
   // every item here is drawn): the earlier ones are asked for as you near its top. They go in
@@ -565,6 +587,142 @@ export function ChatView({
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [])
+
+  // Where the view's top is for a step: below the fade at the column's top, where the chat's
+  // first message sits when it's scrolled to the top.
+  const lineOf = (box: HTMLElement, col: HTMLElement) => {
+    const edge = box.querySelector(':scope > .yl-edge')?.getBoundingClientRect().height ?? 0
+    return box.getBoundingClientRect().top + Math.max(edge, px(getComputedStyle(col).paddingTop))
+  }
+  const itemEl = (col: HTMLElement, item: string) =>
+    col.querySelector<HTMLElement>(`[data-item="${CSS.escape(item)}"]`)
+  // Puts one of your messages at the view's top, drawing its turn first if it isn't drawn.
+  const land = (item: string, turn: number) => {
+    const box = scroller.current
+    const col = column.current
+    if (!box || !col) return
+    nav.current.show?.(turn, () => {
+      const el = itemEl(col, item)
+      if (!el) return
+      follower.current?.hold()
+      box.scrollTop += el.getBoundingClientRect().top - lineOf(box, col)
+    })
+  }
+  const yours = () => {
+    const order: string[] = []
+    const turnOf = new Map<string, number>()
+    for (const row of nav.current.rows)
+      if (row.kind === 'item' && row.item.kind === 'user') {
+        order.push(row.item.id)
+        turnOf.set(row.item.id, row.turn)
+      }
+    return { order, turnOf }
+  }
+  const step = (by: -1 | 1) => {
+    const box = scroller.current
+    const col = column.current
+    if (!box || !col) return
+    const { rows: all, starts: firsts } = nav.current
+    const { order, turnOf } = yours()
+    const line = lineOf(box, col)
+    // The turn at the view's top: the last drawn one that starts at or above it.
+    const turns = new Map<string, number>()
+    firsts.forEach((at, turn) => turns.set(rowKey(all[at]!), turn))
+    let topTurn = -1
+    let firstDrawn = -1
+    for (const wrap of col.querySelectorAll<HTMLElement>(':scope > [data-turn]')) {
+      const turn = turns.get(wrap.dataset.turn!)
+      const shown = [...wrap.children].find((one) => one.getClientRects().length)
+      if (turn === undefined || !shown) continue
+      if (firstDrawn < 0) firstDrawn = turn
+      if (shown.getBoundingClientRect().top <= line + 2) topTurn = turn
+    }
+    if (topTurn < 0) topTurn = firstDrawn - 1
+    const at = stepFrom(
+      order,
+      (one) => turnOf.get(one) ?? -1,
+      {
+        turn: topTurn,
+        offset: (one) => {
+          const el = itemEl(col, one)
+          return el ? el.getBoundingClientRect().top - line : null
+        },
+      },
+      by,
+    )
+    if (at < 0) {
+      // Past the earliest message here: earlier turns are asked for, as scrolling up does.
+      if (nav.current.more) {
+        const was = pending.current
+        // Asked again if nothing came for a while (a page that failed).
+        const ask = !was || Date.now() - was.at > 5000
+        pending.current = {
+          item: null,
+          steps: (was?.item === null ? was.steps : 0) + 1,
+          at: ask ? Date.now() : was.at,
+        }
+        if (ask) olderChat(id)
+      }
+      return
+    }
+    if (at >= order.length) {
+      // Past your last message: the end, which is followed again.
+      follower.current?.toEnd(true)
+      return
+    }
+    land(order[at]!, turnOf.get(order[at]!)!)
+  }
+  const jumpTo = (item: string) => {
+    const { order, turnOf } = yours()
+    if (order.includes(item)) return land(item, turnOf.get(item)!)
+    if (!nav.current.more) return
+    pending.current = { item, steps: 0, at: Date.now() }
+    olderChat(id, true)
+  }
+  const navRef = useRef({ step, jumpTo })
+  useLayoutEffect(() => {
+    navRef.current = { step, jumpTo }
+  })
+  // The rail's marks: worked out again when the number of items or the state changes, not on
+  // each streamed piece of an answer (ChatRail.tsx).
+  const pick = useRef((item: string) => navRef.current.jumpTo(item))
+  const marksKey = `${data.items.length}:${working}`
+  const [kept, setKept] = useState<{ key: string; marks: Mark[] } | null>(null)
+  let marks = kept?.marks ?? []
+  if (kept?.key !== marksKey) {
+    marks = marksOf(data.items, working)
+    setKept({ key: marksKey, marks })
+  }
+  // Both out of React's commit (a microtask): a turn far away is drawn at once (flushSync).
+  useEffect(() => {
+    const p = pending.current
+    if (!p) return
+    pending.current = null
+    queueMicrotask(() => {
+      if (p.item) return navRef.current.jumpTo(p.item)
+      for (let i = 0; i < p.steps; i++) navRef.current.step(-1)
+    })
+  }, [first, more])
+  const jumpAsk = useJumpAsk(id)
+  useEffect(() => {
+    if (!jumpAsk) return
+    doneJump(jumpAsk.run)
+    queueMicrotask(() => navRef.current.jumpTo(jumpAsk.item))
+  }, [jumpAsk])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const key = navKey(e)
+      if (key === null) return
+      const box = scroller.current
+      if (!box?.closest('.yl-page[data-on]') || box.closest('[inert]')) return
+      if (!keysWelcome(document.activeElement, key !== 'index')) return
+      e.preventDefault()
+      if (key === 'index') openIndex(id)
+      else navRef.current.step(key)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [id])
 
   const toLatest = () => {
     const box = scroller.current
@@ -768,6 +926,15 @@ export function ChatView({
         </div>
         {noteRoom > 0 && <div aria-hidden data-space="note" style={{ height: noteRoom }} />}
       </div>
+      {!rested && (
+        <ChatRail
+          marks={marks}
+          drawn={`${span.from}:${span.to}:${span.tail}:${starts.length}`}
+          scroller={scroller}
+          column={column}
+          onPick={pick}
+        />
+      )}
 
       <div className="yl-thread__dock" ref={dock}>
         <button

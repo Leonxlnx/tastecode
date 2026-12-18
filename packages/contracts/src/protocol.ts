@@ -814,6 +814,54 @@ export const UsageHistoryResultSchema = z.object({
 })
 export type UsageHistoryResult = z.infer<typeof UsageHistoryResultSchema>
 
+/**
+ * Totals over the chats this app's own store holds (not the providers' local
+ * histories, which `usage.history` reads): what the profile page shows. Side
+ * chats and other hidden threads count towards turns, messages and tokens but
+ * not towards `chats`.
+ */
+export const ProfileStatsSchema = z.object({
+  /** Chats a user sees in the sidebar. */
+  chats: z.number().int().nonnegative(),
+  /** When the oldest of them was started (Unix ms); absent with no chat. */
+  firstChatAt: z.number().int().nonnegative().optional(),
+  turns: z.number().int().nonnegative(),
+  /** Messages the user sent. */
+  messages: z.number().int().nonnegative(),
+  tokens: z.object({
+    /** Input tokens, cached input included. */
+    input: z.number().int().nonnegative(),
+    output: z.number().int().nonnegative(),
+  }),
+  /** Turns started per day in the asked time zone, oldest first, at most 400 days back. */
+  days: z.array(z.object({ date: z.string().date(), turns: z.number().int().positive() })),
+  /** Per source of chats (provider, ACP agent or API connection) and account. */
+  sources: z.array(
+    z.object({
+      provider: ProviderIdSchema,
+      /** The ACP agent, for chats run through one. */
+      agent: z.string().min(1).optional(),
+      /** The API connection, for chats run through one. */
+      connectionId: z.string().min(1).optional(),
+      /** Absent means the default account. */
+      accountId: AccountIdSchema.optional(),
+      chats: z.number().int().nonnegative(),
+      turns: z.number().int().nonnegative(),
+      tokens: z.number().int().nonnegative(),
+    }),
+  ),
+  /** Tokens per model, where the agent named the model with its usage. */
+  models: z.array(
+    z.object({
+      provider: ProviderIdSchema,
+      model: z.string().min(1),
+      chats: z.number().int().nonnegative(),
+      tokens: z.number().int().nonnegative(),
+    }),
+  ),
+})
+export type ProfileStats = z.infer<typeof ProfileStatsSchema>
+
 export const ProviderLimitSchema = z.object({
   /**
    * Stable identity of this window within its provider, such as "five_hour"
@@ -1890,6 +1938,23 @@ export const methods = {
     }),
   },
   /**
+   * Start a new local branch at the checkout's HEAD and switch to it, keeping
+   * every uncommitted change in place (`git switch -c`). Refused when the name
+   * is not a valid branch name or a branch of that name already exists.
+   */
+  'workspace.createBranch': {
+    params: z.object({
+      projectPath: z.string().min(1),
+      threadId: z.string().min(1).optional(),
+      branch: z
+        .string()
+        .min(1)
+        .max(200)
+        .refine((value) => !value.startsWith('-'), 'expected a branch name'),
+    }),
+    result: z.object({ branch: z.string().min(1) }),
+  },
+  /**
    * Push the checkout's branch to its remote, setting the upstream on the
    * first push. Refused on a detached HEAD. Never forces.
    */
@@ -2333,7 +2398,8 @@ export const methods = {
       hunkId: z.string().min(1),
       decision: DiffDecisionSchema,
     }),
-    result: z.object({ diff: SessionDiffSchema }),
+    /** `undo`: after a reject, what `thread.undoReview` takes to put the hunk back. */
+    result: z.object({ diff: SessionDiffSchema, undo: z.string().min(1).optional() }),
   },
   'thread.reviewFile': {
     params: z.object({
@@ -2342,6 +2408,16 @@ export const methods = {
       path: z.string().min(1),
       decision: DiffDecisionSchema,
     }),
+    /** `undo`: after a reject, what `thread.undoReview` takes to put the file back. */
+    result: z.object({ diff: SessionDiffSchema, undo: z.string().min(1).optional() }),
+  },
+  /**
+   * Puts back what one reject of a hunk or a file took out, with the `undo` it answered.
+   * Good until the chat's next turn starts; refused, with nothing written, when the files
+   * changed since so that it no longer applies.
+   */
+  'thread.undoReview': {
+    params: z.object({ threadId: z.string(), undo: z.string().min(1) }),
     result: z.object({ diff: SessionDiffSchema }),
   },
   /** Persistent token totals, with money only when the provider reports it. */
@@ -2371,6 +2447,14 @@ export const methods = {
       account: z.object({ provider: ProviderIdSchema, accountId: AccountIdSchema }).optional(),
     }),
     result: UsageHistoryResultSchema,
+  },
+  /** Read-only totals over this app's own chats, for the profile page. */
+  'profile.stats': {
+    params: z.object({
+      /** IANA time zone the days are counted in; absent means the server's own. */
+      timeZone: z.string().min(1).max(80).optional(),
+    }),
+    result: ProfileStatsSchema,
   },
   /** Clears the generated local usage index and starts a cold background scan. */
   'usage.resetHistory': {

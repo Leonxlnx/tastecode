@@ -1201,6 +1201,15 @@ describe('git writes in a chat checkout', () => {
     ).toMatchObject({
       error: { code: 'internal', message: 'This checkout has no GitHub remote named origin.' },
     })
+
+    // A new branch starts in the chat's own checkout, also while no turn runs there.
+    await writeFile(path.join(worktreePath, 'next.txt'), 'next\n')
+    expect(await call(port, 'workspace.createBranch', { ...checkout, branch: 'chat/two' })).toEqual(
+      { id: 'git', result: { branch: 'chat/two' } },
+    )
+    expect(git(worktreePath, 'symbolic-ref', '--short', 'HEAD')).toBe('chat/two')
+    expect(git(worktreePath, 'status', '--porcelain')).toBe('?? next.txt')
+    expect(state.idleCheckouts).toEqual([worktreePath, worktreePath])
   })
   // Every step spawns git, which takes a while on a busy Windows machine.
 }, 60_000)
