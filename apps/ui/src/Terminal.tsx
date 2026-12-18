@@ -60,6 +60,22 @@ const DARK: ITheme = {
 export const THEMES: Record<Look, ITheme> = { light: LIGHT, dark: DARK }
 export const TERMINAL_FONT = FONT
 
+/**
+ * Keys the terminal leaves to the app. xterm turns a key it knows into input for the shell and
+ * stops it there, so the app's own handler never saw Ctrl+Tab: a Terminal tab kept the keyboard
+ * and a keyboard user could not leave it. No shell reads Ctrl+Tab or Ctrl+Shift+Tab, so they
+ * switch tabs here too, as do Ctrl+1 to Ctrl+9 (xterm sent Ctrl+3 to Ctrl+7 to the shell as
+ * old control codes that have keys of their own, Esc among them). Keys a shell does use (Ctrl+K,
+ * Ctrl+B, Ctrl+T, Ctrl+W) stay with the shell.
+ */
+export function leftToApp(
+  e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+) {
+  if (!e.ctrlKey || e.metaKey || e.altKey) return false
+  if (e.key === 'Tab') return true
+  return !e.shiftKey && /^Digit[1-9]$/.test(e.code)
+}
+
 export function Terminal({
   cwd,
   active,
@@ -118,6 +134,8 @@ function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: n
     allowProposedApi: false,
     theme: THEMES[shownLook()],
   })
+  // false: xterm skips the key and it goes on to the window's own shortcuts.
+  term.attachCustomKeyEventHandler((e) => !leftToApp(e))
   const fit = new FitAddon()
   term.loadAddon(fit)
   term.open(container)
