@@ -186,11 +186,43 @@ export type BrowserTab = {
 
 const MOST_ICON = 4096
 
+/**
+ * The window is going away (the app quits): its pages go with it, and Electron still tells the
+ * window each <webview>'s 'destroyed' after 'pagehide' (seen in a packaged copy, 10 ms later). That
+ * is no page closing itself: the tab keeps the address it saved. Read as one, it put an ended
+ * Browser tab back on its start page at the next start (w12-lockout, A run 1).
+ */
+let leaving = false
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    leaving = true
+  })
+  window.addEventListener('pageshow', () => {
+    leaving = false
+  })
+}
+
+/**
+ * How long a page that flooded its console must run, loaded again, without the shell saying it
+ * floods before its tab forgets the flood. A document the shell said floods keeps it for as long
+ * as it is on screen: the shell may say so only once, and ends one that cannot be slowed.
+ */
+export const FLOOD_FORGET_MS = 10_000
+
 export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserTab }) {
   const real = host.available
   const start = tab?.start.url
     ? { url: tab.start.url, session: real ? (tab.start.session ?? 'user') : ('user' as const) }
     : null
+  // The address of a page that flooded its console (the shell slowed it down or ended it), kept
+  // on the tab as it happens. A tab that comes back on such a page waits for the user: it shows
+  // the address over the start page and loads it on Enter or Reload. Loaded by itself, the page
+  // froze the window for 9-15 s at every start while its tab stayed open (w12-lockout). Every
+  // other page loads as before.
+  const [flooded, setFlooded] = useState(() => tab?.start.flooded)
+  // The shell said the document on screen floods: it is not forgotten while it is up.
+  const [floodedHere, setFloodedHere] = useState(false)
+  const [waiting, setWaiting] = useState(() => !!start && tab?.start.flooded === start.url)
   // The page first asked for (it mounts the view; later ones load into it), the session its
   // view runs in (the user's, or the agent's: apps/desktop embedded-browser.ts) and which view it
   // is (a new one whenever the session changes: a page can't change sessions), and where it is.
@@ -198,8 +230,8 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     url: string
     session: BrowserSessionKind
     mount: number
-  } | null>(() => (start ? { ...start, mount: 1 } : null))
-  const mounts = useRef(start ? 1 : 0)
+  } | null>(() => (start && !waiting ? { ...start, mount: 1 } : null))
+  const mounts = useRef(start && !waiting ? 1 : 0)
   // Counts the loads asked of the view, so that a late answer to an earlier one changes nothing.
   const loads = useRef(0)
   // The view on screen was refused as it attached (see onGone): it can load nothing more.
@@ -210,7 +242,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   // saying it as soon as the page is closed or replaced by one in the user's session.
   const agentPage = !!page && page.session === 'agent'
   const tipId = useId()
-  const [url, setUrl] = useState(() => start?.url ?? '')
+  const [url, setUrl] = useState(() => (waiting ? '' : (start?.url ?? '')))
   const [address, setAddress] = useState(() => (start ? shownIn(start.url, start.session) : ''))
   // The page's own title and icon, for a tab's title and icon.
   const [title, setTitle] = useState<string | undefined>(() => tab?.start.title)
@@ -266,21 +298,34 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     tell.current = tab?.onPage
   })
   useEffect(() => {
-    if (!tell.current) return
+    // A waiting page keeps the tab's saved address, title, session and flood as they are.
+    if (!tell.current || waiting) return
     if (!first || !/^https?:\/\//i.test(url)) return tell.current({})
     tell.current({
       url,
       session,
       ...(title ? { title } : {}),
       ...(icon && icon.length <= MOST_ICON ? { icon } : {}),
+      ...(flooded === url ? { flooded } : {}),
     })
-  }, [first, url, session, title, icon])
+  }, [waiting, first, url, session, title, icon, flooded])
+
+  // Another address forgets the flood; so does the page loaded again once it has run
+  // FLOOD_FORGET_MS without flooding. A page the shell ended keeps it.
+  useEffect(() => {
+    if (!flooded || waiting || !first || !url) return
+    if (url !== flooded) return setFlooded(undefined)
+    if (floodedHere || trouble === 'crashed') return
+    const timer = setTimeout(() => setFlooded(undefined), FLOOD_FORGET_MS)
+    return () => clearTimeout(timer)
+  }, [flooded, floodedHere, waiting, first, url, trouble])
 
   // `by`: whose page it is. The user's own (address field, start page, a chat link) always
   // loads in the user's session, an agent's in the agent's; a view in the other session is
   // replaced by a new one in the right session.
   const go = (target: string, by: BrowserSessionKind = 'user') => {
     const asked = ++loads.current
+    setWaiting(false)
     if (loading) setRuns((n) => n + 1)
     setFailed(null)
     if (target !== url) {
@@ -321,6 +366,12 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
         showAddress(shownIn(url, session))
         field.current?.blur()
       }
+      return
+    }
+    // Enter on a waiting tab's own address loads it in the session it was saved in.
+    if (waiting && start && !typed.current) {
+      field.current?.blur()
+      go(start.url, start.session)
       return
     }
     const target = toUrl(address)
@@ -379,11 +430,18 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     else if (key === 'hardReload') el.reloadIgnoringCache()
   }
   useBrowserKeys(guest, onKey)
-  useBrowserPageState(guest, (state) =>
+  useBrowserPageState(guest, (state) => {
+    if (state === 'flooded') {
+      if (/^https?:\/\//i.test(url)) {
+        setFlooded(url)
+        setFloodedHere(true)
+      }
+      return
+    }
     setTrouble((was) =>
       state === 'unresponsive' ? (was ?? 'unresponsive') : was === 'unresponsive' ? null : was,
-    ),
-  )
+    )
+  })
 
   // Loads the page again in a new process: the shell ends one that doesn't answer first (a plain
   // reload would wait for it). Outside the desktop shell a reload is all there is.
@@ -413,6 +471,13 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
       setZoom(el.getZoomFactor() / appZoom())
       sync()
     }
+    // The page is known by its webContents as soon as it is attached: a page that floods its
+    // console from its first script may say so (useBrowserPageState) before its DOM is ready.
+    const onAttach = () => {
+      try {
+        setGuest(el.getWebContentsId())
+      } catch {}
+    }
     const onStart = () => {
       setLoading(true)
       setFailed(null)
@@ -431,6 +496,8 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
         setIcon(undefined)
         restarting.current = false
         setTrouble(null)
+        // A new document has not flooded (yet).
+        setFloodedHere(false)
       }
       setUrl(to)
       showAddress(shownIn(to, session))
@@ -458,7 +525,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     // start page, as Close page does; the next page mounts a new view. Only while this view is
     // still the tab's: a view already replaced has nothing to close.
     const onGone = () => {
-      if (view.current !== el) return
+      if (view.current !== el || leaving) return
       // Destroyed before it was ever ready: main refused the view as it attached, because its
       // address breaks the Browser's own rules (file:, plain http off this computer). That says
       // so as a refused load over an open page does, instead of a start page without a word.
@@ -475,6 +542,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     const events: [string, (e: Event) => void][] = [
       ['page-title-updated', onTitle],
       ['page-favicon-updated', onIcon],
+      ['did-attach', onAttach],
       ['dom-ready', onReady],
       ['did-start-loading', onStart],
       ['did-stop-loading', onStop],
@@ -560,7 +628,8 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   }
 
   const reload = () => {
-    if (trouble && real) restart()
+    if (waiting && start) go(start.url, start.session)
+    else if (trouble && real) restart()
     else if (loading) view.current?.stop()
     else if (failed) go(failed.url, session)
     else if (real) view.current?.reload()
@@ -576,7 +645,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
         <Tool label="Forward" disabled={!nav.forward} onClick={() => view.current?.goForward()}>
           <ArrowIcon forward />
         </Tool>
-        <Tool label={loading ? 'Stop' : 'Reload'} disabled={!first} onClick={reload}>
+        <Tool label={loading ? 'Stop' : 'Reload'} disabled={!first && !waiting} onClick={reload}>
           {loading ? <StopIcon /> : <RefreshIcon />}
         </Tool>
         <form className="yl-address" data-editing={editing || undefined} onSubmit={submit}>

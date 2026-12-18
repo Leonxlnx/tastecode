@@ -38,6 +38,7 @@ import type {
   DomainEvent,
   Item,
   JsonValue,
+  ProfileStats,
   ProviderContextSettingsMap,
   ProviderId,
   ProviderHistorySession,
@@ -54,6 +55,7 @@ import { z } from 'zod'
 import type { TurnOptions } from './adapters.js'
 import { canonicalDataPath } from './data-lease.js'
 import type { HistoryCarry } from './history-page.js'
+import { profileStats, type ProfileThread } from './profile-stats.js'
 import type { WriteEvent } from './restore-scope.js'
 import {
   historyIndexKeys,
@@ -5187,6 +5189,61 @@ export class Store {
       })
     }
     return events
+  }
+
+  /**
+   * What the profile page counts, read from the indexes the store keeps anyway (threads, the
+   * turn lifecycles of the recovery index, user submissions and usage rows), never by scanning
+   * the event log. A turn whose rows were rewritten away (undo, restore) is not counted.
+   */
+  profileStats(timeZone?: string, now = Date.now()): ProfileStats {
+    const threads: ProfileThread[] = []
+    for (const row of sqliteRows<{
+      id: string
+      provider: string
+      agent: string | null
+      connection_id: string | null
+      account_id: string | null
+      created_at: SqliteInteger
+      ephemeral: SqliteInteger
+    }>(
+      this.#db.prepare(
+        `SELECT id, provider, agent, connection_id, account_id, created_at, ephemeral FROM threads`,
+      ),
+    )) {
+      const provider = toProviderId(row.provider)
+      if (!provider || this.#deleting(row.id)) continue
+      threads.push({
+        id: row.id,
+        provider,
+        agent: row.agent ?? undefined,
+        connectionId: row.connection_id ?? undefined,
+        accountId: row.account_id ?? undefined,
+        createdAt: Number(row.created_at),
+        hidden: Number(row.ephemeral) !== 0,
+      })
+    }
+    const turns = sqliteRows<{ thread_id: string; at: SqliteInteger }>(
+      this.#db.prepare(
+        `SELECT r.thread_id, COALESCE(done.at, began.at) AS at
+         FROM recovery_lifecycles r
+         LEFT JOIN events done ON done.seq = r.terminal_seq
+         LEFT JOIN events began ON began.seq = r.started_seq
+         WHERE r.lifecycle_key LIKE 'turn:%' AND COALESCE(done.at, began.at) IS NOT NULL`,
+      ),
+    ).map((row) => ({ threadId: row.thread_id, at: Number(row.at) }))
+    const messages = new Map<string, number>()
+    for (const row of sqliteRows<{ thread_id: string; sent: SqliteInteger }>(
+      this.#db.prepare(
+        `SELECT thread_id, COUNT(*) AS sent FROM user_submission_items GROUP BY thread_id`,
+      ),
+    ))
+      messages.set(row.thread_id, Number(row.sent))
+    const usage = this.usageEvents().map((event) => ({
+      threadId: event.threadId,
+      usage: event.usage,
+    }))
+    return profileStats({ threads, turns, messages, usage, now, timeZone })
   }
 
   /**

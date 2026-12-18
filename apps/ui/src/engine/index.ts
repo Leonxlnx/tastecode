@@ -52,6 +52,7 @@ import { createShellService } from './shell/service'
 import { createSkillsService, type SkillsClientMessage } from './skills/service'
 import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
 import { createUsageService, type UsageClientMessage } from './usage/service'
+import { createProfileService, isProfileStats } from './profile/service'
 import { createResourcesService, type ResourcesClientMessage } from './resources/service'
 import { createVoiceService, type VoiceClientMessage } from './voice/service'
 import type {
@@ -69,7 +70,7 @@ export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
       `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
-      `engine.`, `browser.`, `devices.` or `computer.`. */
+      `engine.`, `browser.`, `devices.` or `computer.`, or it is `profile.stats`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -232,6 +233,7 @@ export function startEngine(
   const helpers = createHelpersService({ connection, projects, roster, emit, kept })
   on(helpers.heard)
   const usage = createUsageService({ connection, roster, emit })
+  const profile = createProfileService({ connection, emit })
   const feedback = createFeedbackService({ connection, projects, emit })
   const resources = createResourcesService({ connection, projects, roster, emit })
   const voice = createVoiceService({ connection, emit })
@@ -283,6 +285,7 @@ export function startEngine(
       isMcp(message) ||
       isSkills(message) ||
       isUsage(message) ||
+      isProfileStats(message) ||
       isFeedback(message) ||
       isResources(message) ||
       isVoice(message) ||
@@ -303,6 +306,7 @@ export function startEngine(
       else if (isMcp(message)) mcp.handle(message)
       else if (isSkills(message)) skills.handle(message)
       else if (isUsage(message)) usage.handle(message)
+      else if (isProfileStats(message)) profile.handle(message)
       else if (isFeedback(message)) feedback.handle(message)
       else if (isResources(message)) resources.handle(message)
       else if (isVoice(message)) voice.handle(message)
