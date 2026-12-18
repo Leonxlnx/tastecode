@@ -1018,6 +1018,13 @@ Leon, 17 Dec: "think through every thing in the settings make it work". The new 
 - `Terminal.tsx`: `THEMES` and the font are exported for the sign-in terminal. Same look.
 - `agents.ts`: `typeSignIn` and `sizeSignIn` send keys and size to that terminal.
 
+### `apps/ui/src`: the focus after Ctrl+W (2026-12-18)
+
+- `pages/NewDesign.tsx` (qa2 F6): Ctrl+W and the palette's Close tab go through `closeShown`,
+  which gives the tab that comes to the front the focus (`shownField`, `pages/focusReturn.ts`,
+  ours: its chat box, else its Browser's address field; a Terminal takes it itself). Why: the
+  focus fell to `<body>` and what was typed next went nowhere.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
