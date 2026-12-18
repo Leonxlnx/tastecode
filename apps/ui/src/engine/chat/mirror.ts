@@ -112,6 +112,9 @@ type Turn = {
   /** The steps that ended failed with nothing heard after them: on a Stop, an agent ends
       what still runs as failed just before the turn's end, so these were stopped. */
   lastFailed?: string[]
+  /** The steps that had already failed when the user pressed Stop in this window: real
+      failures (a command that exited 1 before a silent model call), not cut off by it. */
+  failedBeforeStop?: string[]
 }
 
 type Ask = {
@@ -584,6 +587,7 @@ export class ChatMirror {
     // was stopped. A row has no stopped state of its own (host-contracts ChatItem).
     if (state === 'stopped') {
       for (const row of turn.lastFailed ?? []) {
+        if (turn.failedBeforeStop?.includes(row)) continue
         const item = this.rowAt(row)
         if (item?.kind !== 'tool' || item.state !== 'failed') continue
         const helper = item.helper ? { helper: endedWithTurn(item.helper, 'stopped') } : {}
@@ -1130,6 +1134,17 @@ export class ChatMirror {
   /** Whether a turn is under way, as far as the events say. */
   get running(): boolean {
     return this.turn !== undefined
+  }
+
+  /**
+   * The user pressed Stop in this window. What had failed by then failed on its own and keeps
+   * saying so when the turn ends stopped; only what fails from now on was cut off by the Stop.
+   * A turn stopped elsewhere, or read back from its log, has no such mark and is judged by
+   * what came after each failure alone.
+   */
+  stopAsked(): void {
+    if (this.turn && !this.turn.failedBeforeStop)
+      this.turn.failedBeforeStop = [...(this.turn.lastFailed ?? [])]
   }
 
   /** Nothing is under way after all (the server says so), though the log ends mid-turn. */
