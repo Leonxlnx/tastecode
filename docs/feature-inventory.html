@@ -3534,7 +3534,11 @@
             <label
               ><input type="checkbox" /><span
                 >Chats without a project
-                <span class="ui ui-yes">new UI</span>
+                <span
+                  class="ui ui-yes"
+                  title="The new chat's project menu starts with No folder (A chat on its own, with no project); the first message makes the folder under threads and the chat is listed under No folder after the projects (checked 18 Dec)."
+                  >new UI</span
+                >
                 <span class="d"
                   >the new-chat project picker ends with No project ("Gets a folder of its own"),
                   and the palette offers New thread without a project; the first message asks the
@@ -4454,7 +4458,7 @@
                 >Twelve compact sections with flat selection states
                 <span
                   class="ui ui-part"
-                  title="Ten sections: General, Agents, Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Keyboard shortcuts, About."
+                  title="Thirteen sections: General, Appearance (the animated background), Agents, Import chats (desktop), Models, Usage (with the server), Connections, GitHub, Phone (with phone access), Skills, Browser (with the Browser's own profile), Keyboard shortcuts, About; it opens on General and each page at its top; no Profile, Keybinds or Data page of its own (checked in a developer-edition build of 8af9892e2, 18 Dec)."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -5776,7 +5780,11 @@
             <label
               ><input type="checkbox" /><span
                 >Skills: create a SKILL.md from Settings
-                <span class="ui ui-new">new in his UI</span>
+                <span
+                  class="ui ui-gap"
+                  title="Removed with his host-backed Skills group on 2026-12-14 (luneri-ui-import.md, S07-03): Settings › Skills lists each agent's skills and offers Install from a folder…, but no way to write a new SKILL.md; the host still answers skills.create."
+                  >UI removed</span
+                >
                 <span class="d"><code>skills.create</code> through his desktop host</span></span
               ></label
             >
