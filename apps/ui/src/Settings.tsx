@@ -54,7 +54,7 @@ import {
   SettingsIcon,
   ToolIcon,
 } from './icons'
-import { projectOf, useWorkspace } from './workspace'
+import { settingsProjectOf, useWorkspace } from './workspace'
 import { panelTools } from './RightPanel'
 import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
@@ -715,8 +715,7 @@ export function Field({
 
 function useFolder() {
   const workspace = useWorkspace()
-  const project = projectOf(workspace)
-  const real = project.opened ? project : null
+  const real = settingsProjectOf(workspace)
   return { cwd: real?.id ?? '', name: real?.name ?? null }
 }
 

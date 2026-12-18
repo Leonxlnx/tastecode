@@ -616,6 +616,10 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
+- `Settings.tsx` and `workspace.ts` (2026-12-18): `useFolder` reads `settingsProjectOf`, the
+  picked project or, with No folder picked, the first project listed. Why: Skills and
+  Connections asked to "Pick a project in the sidebar first", but clicking a sidebar project
+  only folds it, and every window that never opened a folder itself starts on No folder.
 
 ### `apps/ui/src`: the agents card and the chat box agree (2026-12-14)
 
