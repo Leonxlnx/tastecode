@@ -185,8 +185,9 @@ class SymmetricState {
 
   constructor(prologue: Buffer) {
     const name = Buffer.from(NOISE_PROTOCOL_NAME)
-    // Exactly HASHLEN bytes, so the name itself is the initial hash.
-    this.handshakeHash = name.length === KEY_BYTES ? name : hash(name)
+    // Noise §5.2: a name of at most HASHLEN bytes is the initial hash, zero-padded; a longer
+    // one is hashed.
+    this.handshakeHash = name.length <= KEY_BYTES ? Buffer.concat([name], KEY_BYTES) : hash(name)
     this.chainingKey = this.handshakeHash
     this.mixHash(prologue)
   }
