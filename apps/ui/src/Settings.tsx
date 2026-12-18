@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { WAITING_KEYS } from './features/waiting/keys'
 import { WAITING_WORDS } from './features/waiting/items'
 import type { Agent, AgentAccount, GitHubStatus } from '@yolren/contracts'
@@ -78,6 +78,9 @@ import { renameAccount } from './features/agentset/store'
 import { limitsUnread } from './engine/agents/limits'
 
 const MAC = navigator.userAgent.includes('Mac')
+
+/** An agent's sign-in terminal: loaded only while one runs (it brings the terminal). */
+const SignInScreen = lazy(() => import('./settings/SignInScreen'))
 
 const HIGH = 80
 
@@ -194,6 +197,12 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           </button>
         )}
       </div>
+
+      {account.signingIn && account.signInTerminal && (
+        <Suspense fallback={null}>
+          <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
+        </Suspense>
+      )}
 
       <div className="yl-acc" data-open={open ? '' : undefined} inert={!open}>
         <div className="yl-acc__inner">

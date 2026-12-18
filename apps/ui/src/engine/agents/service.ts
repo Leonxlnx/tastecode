@@ -5,7 +5,7 @@
  * an in-app OAuth page (`auth.startLogin`) or its CLI in a server-side terminal
  * (`providers.launch`, dev's provider-install.ts), whose first sign-in link is opened.
  */
-import type { Agent } from '@yolren/contracts'
+import type { Agent, SignInTerminal } from '@yolren/contracts'
 import type { AgentsClientMessage, Connection, Emit, RosterStore, Source } from '../core/types'
 import type { ProviderId } from '../core/dev'
 import {
@@ -14,7 +14,10 @@ import {
   clearInstall,
   installState,
   loginKey,
+  resizeSession,
+  signInCode,
   subscribeInstalls,
+  typeInto,
 } from '../core/dev-agents'
 import {
   DEFAULT_ACCOUNT,
@@ -36,6 +39,9 @@ export const NO_RESETS_LEFT = 'No resets left on this account'
 /** The longest the first full roster is waited for: a sign-in or a list of models that never
     answers can't keep the chat box from sending for good. */
 const COMPLETE_WITHIN_MS = 20_000
+/** How much of a sign-in terminal's latest output each state carries: a full screen of a
+    tool that redraws, with room to spare. */
+const TERMINAL_CHARS = 32_000
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -116,6 +122,7 @@ export function createAgentsService(deps: {
         activeAccount: (provider) => roster.activeAccount(provider),
         auth,
         signing,
+        terminals: terminals(),
         problems,
         limits,
         resetting,
@@ -271,17 +278,42 @@ export function createAgentsService(deps: {
     say()
   }
 
+  /** A CLI sign-in's place in the install store, from its `accountKey`. */
+  function loginOf(key: string) {
+    const at = key.lastIndexOf('@')
+    const account = key.slice(at + 1)
+    const source = roster.source(key.slice(0, at))
+    if (!source) return undefined
+    return { source, account, login: loginKey(target(source, account)) }
+  }
+
+  /** What each CLI sign-in under way shows: its terminal's latest output, and the code and
+      page it gave. Every CLI's, through one terminal, whatever it prints. */
+  function terminals() {
+    const shown = new Map<string, SignInTerminal>()
+    for (const [key, state] of signing) {
+      if (!state.cli) continue
+      const run = installState(loginOf(key)?.login ?? '')
+      if (run?.phase !== 'running') continue
+      const output = run.log.slice(-TERMINAL_CHARS)
+      const code = signInCode(run.log, run.openedAuthUrl)
+      shown.set(key, {
+        output,
+        offset: run.logOffset + run.log.length - output.length,
+        ...(code ? { code } : {}),
+        ...(run.openedAuthUrl ? { url: run.openedAuthUrl } : {}),
+      })
+    }
+    return shown
+  }
+
   /** CLI sign-ins: the browser opened, or the CLI ended (then its sign-in is read again). */
   function watchCli() {
     for (const [key, state] of signing) {
       if (!state.cli) continue
-      const [id, account] = [
-        key.slice(0, key.lastIndexOf('@')),
-        key.slice(key.lastIndexOf('@') + 1),
-      ]
-      const source = roster.source(id)
-      if (!source) continue
-      const login = loginKey(target(source, account))
+      const found = loginOf(key)
+      if (!found) continue
+      const { source, account, login } = found
       const run = installState(login)
       if (!run) continue
       if (run.phase === 'running') {
@@ -428,6 +460,19 @@ export function createAgentsService(deps: {
       case 'agents.cancelSignIn': {
         const found = find(incoming.agent, incoming.account)
         if (found) void cancel(found.source, found.account)
+        return
+      }
+      case 'agents.signInInput':
+      case 'agents.signInResize': {
+        const found = find(incoming.agent, incoming.account)
+        if (!found || !signing.get(found.key)?.cli) return
+        const login = loginKey(target(found.source, found.account))
+        const sent =
+          incoming.type === 'agents.signInInput'
+            ? typeInto(connection.transport, login, incoming.data)
+            : resizeSession(connection.transport, login, incoming.cols, incoming.rows)
+        // A terminal that just ended takes no keys; its end is read as it comes.
+        void sent.catch(() => undefined)
         return
       }
       case 'agents.reset': {
