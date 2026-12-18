@@ -2696,11 +2696,12 @@
                   >in every chat with a folder, Local ones included: against the folder's last
                   commit, as Changes shows it, never outside the chat's folder. Undo reverses only
                   that hunk's lines and refuses when the file changed so it no longer applies; Put
-                  back restores the bytes exactly, until the chat's next turn, and only if the files
-                  still stand as the undo left them. Keep writes nothing: the hunk folds to its
-                  header, marked Kept, and counts toward "n of m kept". A rename or a binary file is
-                  one action; a new or deleted file is one hunk. The actions wait while the agent
-                  works. Line endings stay as they were under core.autocrlf</span
+                  back restores the bytes exactly, until the chat's next turn, in any order, and
+                  only if the lines the undo wrote and the three lines around them still stand as it
+                  left them. Keep writes nothing: the hunk folds to its header, marked Kept, and
+                  counts toward "n of m kept". A rename or a binary file is one action; a new or
+                  deleted file is one hunk. The actions wait while the agent works. Line endings
+                  stay as they were under core.autocrlf</span
                 ></span
               ></label
             >
