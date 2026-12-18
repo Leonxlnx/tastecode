@@ -59,6 +59,15 @@
   background-size: var(--cell) var(--cell);
 }
 
+/* The user's picture (PictureBackdrop): a plain bitmap covering the page; any blur is baked in. */
+.yl-backdrop--picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+
 /* The New chat page holds the field under its content: its own stacking context, so the field's
    z-index -1 stays above the card and below the headline and the chat box. */
 .nd-body:has(> .yl-backdrop) {
@@ -113,6 +122,13 @@
 
 .yl-bg__card {
   gap: 4px;
+}
+
+/* Choose and Remove at the end of the picture's row. */
+.yl-bg__actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
 }
 
 /* The New chat page in miniature over the real field. */

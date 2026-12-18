@@ -21,6 +21,16 @@ import {
   type BackdropPattern,
   type BackdropStyle,
 } from './config'
+import {
+  PictureError,
+  PICTURE_TYPES,
+  preparePicture,
+  savePicture,
+  setPictureLook,
+  useKeptPicture,
+  usePictureLook,
+} from './picture'
+import { PictureBackdrop } from './PictureBackdrop'
 
 /** The field's code (the engine and its worker) loads once the background is on, not with Settings. */
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
@@ -36,7 +46,7 @@ export function Appearance() {
   // TasteCode's: an amount of 0 draws nothing (home.tsx), so the switch says off then. Taking
   // the amount down to 0 turns it off and keeps the strength it had, which turning it on
   // brings back; a 0 kept from before comes back at the default strength.
-  const on = cfg.source !== 'off' && cfg.amount > 0
+  const on = cfg.source === 'pattern' && cfg.amount > 0
   const custom = cfg.colour === 'custom'
   return (
     <>
@@ -185,6 +195,7 @@ export function Appearance() {
           </div>
         </>
       )}
+      <PictureSection showing={cfg.source === 'picture'} />
     </>
   )
 }
@@ -387,5 +398,114 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
         )
       })}
     </div>
+  )
+}
+
+// ── picture ──
+
+/**
+ * The user's own picture in place of the animation (picture.ts): a switch, then the picture in
+ * the miniature, the way to choose, change or remove it, and how strongly and how blurred it
+ * shows. Turning it on without a picture draws nothing until one is chosen.
+ */
+function PictureSection({ showing }: { showing: boolean }) {
+  const { picture } = useKeptPicture()
+  const look = usePictureLook()
+  const picker = useRef<HTMLInputElement>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const take = async (file: File | undefined) => {
+    if (!file) return
+    setProblem(null)
+    setBusy(true)
+    try {
+      savePicture(await preparePicture(file))
+      setBackdrop({ source: 'picture' })
+    } catch (error) {
+      setProblem(
+        error instanceof PictureError ? error.message : 'That picture could not be opened.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <Heading title="Picture" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <Toggle
+            label="Picture background"
+            detail="A picture of yours behind New chat, in place of the animation. It is copied into the app's data and never leaves this computer."
+            on={showing}
+            onChange={(next) => setBackdrop({ source: next ? 'picture' : 'off' })}
+          />
+        </div>
+      </div>
+      {showing && (
+        <div className="yl-set__sheet">
+          <div className="yl-set__card yl-bg__card">
+            <div className="yl-bg__preview">
+              <PictureBackdrop />
+              <div className="yl-bg__mini" aria-hidden>
+                <i className="yl-bg__mini-title" />
+                <i className="yl-bg__mini-box" />
+              </div>
+            </div>
+            <div className="yl-bg__row">
+              <span className="yl-set__words">
+                <span className="yl-set__label">{picture ? 'Your picture' : 'No picture yet'}</span>
+                <span className="yl-set__about" role={problem ? 'alert' : undefined}>
+                  {problem ?? 'PNG, JPEG or WebP, up to 50 MB.'}
+                </span>
+              </span>
+              <span className="yl-bg__actions">
+                <button
+                  type="button"
+                  className="yl-set__btn"
+                  disabled={busy}
+                  onClick={() => picker.current?.click()}
+                >
+                  {picture ? 'Change…' : 'Choose…'}
+                </button>
+                {picture && (
+                  <button
+                    type="button"
+                    className="yl-set__btn"
+                    disabled={busy}
+                    onClick={() => {
+                      setProblem(null)
+                      savePicture(null)
+                      setBackdrop({ source: 'off' })
+                    }}
+                  >
+                    Remove
+                  </button>
+                )}
+              </span>
+            </div>
+            <Stepper
+              label="Amount"
+              value={look.amount}
+              onChange={(amount) => setPictureLook({ amount })}
+            />
+            <Stepper label="Blur" value={look.blur} onChange={(blur) => setPictureLook({ blur })} />
+          </div>
+        </div>
+      )}
+      <input
+        ref={picker}
+        type="file"
+        accept={PICTURE_TYPES.join(',')}
+        hidden
+        aria-label="Background picture"
+        onChange={(e) => {
+          void take(e.target.files?.[0])
+          e.target.value = ''
+        }}
+      />
+    </>
   )
 }
