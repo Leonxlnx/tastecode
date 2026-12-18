@@ -24,6 +24,7 @@ import {
   type Piece,
 } from './highlight'
 import '../styles/features/code.css'
+import { copyText } from '../clipboard'
 
 /** The painted part of a block: drawn again only when it's painted again. */
 function Pieces({ pieces }: { pieces: readonly Piece[] }) {
@@ -111,7 +112,7 @@ export function CodeBlock({ lang, text, closed }: { lang: string; text: string; 
           onClick={() => {
             // "Copied" only once the clipboard has it: a write can be refused (the window
             // not focused), and then the button stays as it was.
-            void navigator.clipboard?.writeText(text).then(
+            void copyText(text).then(
               () => setCopied(true),
               () => {},
             )

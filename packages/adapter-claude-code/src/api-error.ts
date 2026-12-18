@@ -15,9 +15,13 @@ const API_ERROR = /^API Error: (\d{3})\b\s*([\s\S]*)$/u
 const SIGNED_OUT = /(?:^|\s)\/login\b|^API Error: 401\b/u
 export const SIGNED_OUT_TEXT = 'Claude Code is signed out. Sign in again in Settings › Agents.'
 
+/** Whether an error text says the account is signed out (`SIGNED_OUT`), by its first line. */
+export function signedOutError(text: string): boolean {
+  return SIGNED_OUT.test(text.trim().split('\n', 1)[0]!.trim())
+}
+
 export function readableApiError(text: string): string {
-  const first = text.trim().split('\n', 1)[0]!.trim()
-  if (SIGNED_OUT.test(first)) return SIGNED_OUT_TEXT
+  if (signedOutError(text)) return SIGNED_OUT_TEXT
   const match = API_ERROR.exec(text.trim())
   if (!match) return text
   const status = Number(match[1])
