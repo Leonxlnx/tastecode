@@ -71,6 +71,11 @@ export const ChatImportJobSchema = z.object({
   projects: z.array(z.string()),
   /** The most recently used chat it imported, for the way there. */
   thread: z.string().optional(),
+  /**
+   * The chats that could not be imported, by their listed id and title, so a person can
+   * tell which ones. At most the first 50; `failed` counts them all.
+   */
+  failedChats: z.array(z.object({ id: z.string(), title: z.string() })).optional(),
 })
 export type ChatImportJob = z.infer<typeof ChatImportJobSchema>
 

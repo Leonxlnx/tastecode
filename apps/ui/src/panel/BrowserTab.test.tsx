@@ -6,7 +6,7 @@ import { askPanel, usePanelAsks } from '../features/links/open'
 import type { BrowserTabState } from '../pageKinds'
 import { onTabAsk, type TabAsk } from '../tabAsk'
 import { SESSION_PARTITION } from './AgentBrowser'
-import { BrowserPane } from './Browser'
+import { BrowserPane, FLOOD_FORGET_MS } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
 vi.mock('../host', () => ({
@@ -178,11 +178,155 @@ describe('a Browser in a top tab', () => {
     expect(view()).toBeNull()
   })
 
+  it('keeps its address when the window goes away and takes the page with it', async () => {
+    const { tab, told } = tabOf({ url: 'http://127.0.0.1:4941/a', session: 'user' })
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    await fire('dom-ready', {})
+    await act(async () => void window.dispatchEvent(new Event('pagehide')))
+    await fire('destroyed', {})
+    expect(told.at(-1)).toEqual({ url: 'http://127.0.0.1:4941/a', session: 'user' })
+    expect(view()).not.toBeNull()
+    await act(async () => void window.dispatchEvent(new Event('pageshow')))
+    // While the window stays, a page that is destroyed is gone: the tab is back on its start page.
+    await fire('destroyed', {})
+    expect(told.at(-1)).toEqual({})
+  })
+
   it('offers no Open in a tab: it is a tab already', async () => {
     stopAsks = onTabAsk(() => {})
     const { tab } = tabOf({ url: 'http://127.0.0.1:4941/a', session: 'user' })
     await act(async () => root.render(<BrowserPane active tab={tab} />))
     expect(button('Open in a tab')).toBeNull()
+  })
+})
+
+describe('a Browser tab whose page flooded its console', () => {
+  const states = new Set<(guestId: number, state: string) => void>()
+  beforeEach(() => {
+    states.clear()
+    ;(globalThis as { harness?: unknown }).harness = {
+      onBrowserPageState: (listener: (guestId: number, state: string) => void) => {
+        states.add(listener)
+        return () => states.delete(listener)
+      },
+      restartBrowserPage: vi.fn(async () => true),
+    }
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    delete (globalThis as { harness?: unknown }).harness
+  })
+  // The shell's word for a page, by its webContents id (the test view's is 9).
+  const shellSays = (guestId: number, state: string) =>
+    act(async () => {
+      for (const listener of states) listener(guestId, state)
+    })
+  const A = 'http://127.0.0.1:4941/flood'
+
+  it('is remembered with its address the moment the shell says it floods, also before its DOM is ready', async () => {
+    const { tab, told } = tabOf({})
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    await openAddress(A)
+    await fire('did-attach', {})
+    // Another page's flood is not this one's.
+    await shellSays(5, 'flooded')
+    expect(told.at(-1)).toEqual({ url: A, session: 'user' })
+    await shellSays(9, 'flooded')
+    expect(told.at(-1)).toEqual({ url: A, session: 'user', flooded: A })
+  })
+
+  it('comes back without loading: its address over the start page, and nothing else said', async () => {
+    const { tab, told } = tabOf({ url: A, session: 'user', title: 'QA flood', flooded: A })
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    expect(view()).toBeNull()
+    expect(field().value).toBe('127.0.0.1:4941/flood')
+    expect(host.textContent).toContain('Open a page')
+    expect(button('Reload')!.disabled).toBe(false)
+    // The tab keeps what it saved, the flood included.
+    expect(told).toEqual([])
+  })
+
+  it('loads on Enter in the address, in the session it was saved in, and stays remembered', async () => {
+    const { tab, told } = tabOf({ url: A, session: 'agent', flooded: A })
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    await act(async () => {
+      field().form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(view()!.getAttribute('src')).toBe(A)
+    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.agent)
+    expect(told.at(-1)).toEqual({ url: A, session: 'agent', flooded: A })
+  })
+
+  it('loads on Reload', async () => {
+    const { tab } = tabOf({ url: A, session: 'user', flooded: A })
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    await act(async () => button('Reload')!.click())
+    expect(view()!.getAttribute('src')).toBe(A)
+  })
+
+  it('does not load when the user leaves the tab and comes back to it', async () => {
+    const { tab } = tabOf({ url: A, session: 'user', flooded: A })
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    await act(async () => root.render(<BrowserPane active={false} tab={tab} />))
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    expect(view()).toBeNull()
+  })
+
+  it('is forgotten when the tab opens another address', async () => {
+    const { tab, told } = tabOf({ url: A, session: 'user', flooded: A })
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    await openAddress('http://127.0.0.1:4941/page')
+    expect(told.at(-1)).toEqual({ url: 'http://127.0.0.1:4941/page', session: 'user' })
+    // Also when the page itself goes to another document.
+    const second = tabOf({ url: A, session: 'user', flooded: A })
+    await act(async () => root.render(<BrowserPane key="2" active tab={second.tab} />))
+    await act(async () => button('Reload')!.click())
+    await fire('did-navigate', { url: 'http://127.0.0.1:4941/next', isMainFrame: true })
+    expect(second.told.at(-1)).toEqual({ url: 'http://127.0.0.1:4941/next', session: 'user' })
+  })
+
+  it('is forgotten once the page, loaded again, runs FLOOD_FORGET_MS without flooding', async () => {
+    vi.useFakeTimers()
+    const { tab, told } = tabOf({ url: A, session: 'user', flooded: A })
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    await act(async () => button('Reload')!.click())
+    await fire('did-attach', {})
+    await fire('did-navigate', { url: A, isMainFrame: true })
+    await act(async () => void vi.advanceTimersByTime(FLOOD_FORGET_MS - 1000))
+    expect(told.at(-1)).toEqual({ url: A, session: 'user', flooded: A })
+    await act(async () => void vi.advanceTimersByTime(1000))
+    expect(told.at(-1)).toEqual({ url: A, session: 'user' })
+  })
+
+  it('stays remembered while the document that flooded is up, however long the shell is silent', async () => {
+    vi.useFakeTimers()
+    const { tab, told } = tabOf({})
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    await openAddress(A)
+    await fire('did-attach', {})
+    await fire('did-navigate', { url: A, isMainFrame: true })
+    await shellSays(9, 'flooded')
+    await act(async () => void vi.advanceTimersByTime(FLOOD_FORGET_MS * 3))
+    expect(told.at(-1)).toEqual({ url: A, session: 'user', flooded: A })
+    // Loaded again and calm: forgotten after FLOOD_FORGET_MS; flooding again: remembered again.
+    await fire('did-navigate', { url: A, isMainFrame: true })
+    await act(async () => void vi.advanceTimersByTime(FLOOD_FORGET_MS))
+    expect(told.at(-1)).toEqual({ url: A, session: 'user' })
+    await shellSays(9, 'flooded')
+    expect(told.at(-1)).toEqual({ url: A, session: 'user', flooded: A })
+  })
+
+  it('stays remembered while the page the shell ended is on screen', async () => {
+    vi.useFakeTimers()
+    const { tab, told } = tabOf({ url: A, session: 'user', flooded: A })
+    await act(async () => root.render(<BrowserPane active tab={tab} />))
+    await act(async () => button('Reload')!.click())
+    await fire('did-attach', {})
+    await shellSays(9, 'flooded')
+    await fire('render-process-gone', { details: { reason: 'crashed' } })
+    await act(async () => void vi.advanceTimersByTime(FLOOD_FORGET_MS * 3))
+    expect(host.textContent).toContain('This page crashed')
+    expect(told.at(-1)).toEqual({ url: A, session: 'user', flooded: A })
   })
 })
 

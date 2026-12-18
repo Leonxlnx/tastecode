@@ -1127,7 +1127,8 @@ const hostProcesses = new Map<number, Parameters<typeof killTree>[0]>()
 function launchLuneriHost() {
   const child = utilityProcess.fork(path.join(here, 'host.cjs'), [], {
     cwd: productDataPath,
-    env: { ...process.env, PWD: productDataPath },
+    // The host keeps the profile page's name and picture in this data folder.
+    env: { ...process.env, PWD: productDataPath, HARNESS_HOST_DATA_DIR: productDataPath },
     serviceName: `${PRODUCT_OS_NAME} Host`,
     stdio: 'pipe',
   })

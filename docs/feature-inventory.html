@@ -418,6 +418,26 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Waiting: everything that waits for the user across all chats in one page
+                <span
+                  class="ui ui-yes"
+                  title="Draft for the owner: placement and words are his call."
+                  >new UI (draft)</span
+                >
+                <span class="d"
+                  >open approvals, open questions and plans waiting for a go, oldest first, with the
+                  chat, project and age; the count beside the sidebar's Waiting row; each item
+                  answered with its chat's own card or opened in its chat (Enter); arrows or j/k
+                  move, Escape closes; Ctrl+Shift+A (⇧⌘A) and a palette entry; read from the chat
+                  list (never per streamed delta), so an answer anywhere takes the item off at
+                  once</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Image attachments in the prompt <span class="ui ui-yes">new UI</span></span
               ></label
             >
@@ -1577,7 +1597,7 @@
                 >Resume at usage reset
                 <span
                   class="ui ui-gap"
-                  title="No resume at the reset in apps/ui (grep); after a failed turn it offers to carry the chat on in another agent, or on another account of it (#2756). A notification says when an account runs out of a limit (#2800); its limit card is in the code but no turn shows it yet, since nothing sets a turn&#8217;s limit (chat/items.tsx)."
+                  title="Draft feat/ui-limit-card-ways-forward: the designer&#8217;s newer limit card shows on the newest failed turn whose account is full by the readings, with Continue at &lt;reset time&gt; (the turn goes out once, on the same account, or is dropped), Continue on &lt;another account&gt; (one click, this chat), and Use a reset with a confirming click (Codex, usage.consumeReset). No account is ever switched by itself. On dev: after a failed turn it offers to carry the chat on in another agent, or on another account of it (#2756); a notification says when an account runs out of a limit (#2800)."
                   >UI removed, gaps 11, 62</span
                 >
                 <span class="d"
@@ -1763,7 +1783,7 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. @ lists MCP servers only, not project files (after launch). Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752)."
+                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. @ lists MCP servers only, not project files (after launch). Draft (feat/ui-file-mentions): the designer&#8217;s @ mentions, a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent as its path in the project in the words; MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752)."
                   >new UI: partial, gap 19</span
                 >
                 <span class="d"
@@ -2388,7 +2408,7 @@
             <label
               ><input type="checkbox" /><span
                 >Turn navigation, jump between turns
-                <span class="ui ui-gap" title="Jump to latest only.">UI removed, gap 32</span>
+                <span class="ui ui-new" title="Draft: feat/ui-chat-navigator">new in his UI</span>
                 <span class="d"
                   >saved chats open at the bottom and stay there as content loads or changes size;
                   Jump to latest chases the end of an answer that is still growing, lands there and
@@ -2400,7 +2420,16 @@
                   the end, follows again; Jump to latest shows only beyond 160 px from the end,
                   hides below 96 px, fades in after 120 ms and decelerates into the end; a new turn
                   follows the natural end of the content with no blank room below it, short chats do
-                  not scroll into empty space, and a send from far up lands at once</span
+                  not scroll into empty space, and a send from far up lands at once; Alt+Up /
+                  Alt+Down (Mac ⌥↑ / ⌥↓, left to a non-empty text box there) step to the previous or
+                  next message you sent and put it at the top, drawing turns far away at once and
+                  asking for earlier pages past the first loaded message; a step away stops
+                  following a streaming answer and a step past your last message goes back to the
+                  end and follows it; Ctrl+G (Mac ⌃G) or the palette's "Go to a message…" opens an
+                  index of your messages, newest first, with time and how each answer went, a
+                  filter, arrows, Enter and Escape; a rail at the column's right edge draws one mark
+                  per message you sent, spaced by order, marks the one at the view's top (an
+                  IntersectionObserver, no layout reads) and goes to a message on a click</span
                 ></span
               ></label
             >
@@ -5505,10 +5534,34 @@
                   Browser pane's Open in a tab moves its page up, and a link's menu has Open in Tab;
                   a Browser tab is named by its page, a Terminal tab keeps its shell while another
                   tab is up, and both come back after a restart in their order, a Browser tab on its
-                  address; a chat tab further back than the one just left gives its rows back after
-                  a second and draws only what is on the screen when it comes back, at the same
-                  place (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>,
+                  address (one whose page flooded its console and was slowed down or ended shows
+                  that address over its start page and loads it only on Enter or Reload); a chat tab
+                  further back than the one just left gives its rows back after a second and draws
+                  only what is on the screen when it comes back, at the same place; the window's top
+                  row is 44 px high (was 40), the tabs and the sidebar's and window's buttons 8 px
+                  under its upper edge (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>,
                   <code>tabs.ts</code>, <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Profile page
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >The designer's profile page (yolren 551b32f), a draft: opened from the profile
+                  menu (the picture and name at its top, or its Profile row) in a tab of its own;
+                  the user's name and a picture (picked or dropped, cropped to a square) kept by the
+                  desktop shell in its data folder (<code>profile.json</code>), shown in the
+                  sidebar, the menu and the tab; Totals (chats, turns and messages, tokens in and
+                  out, since), a year of turns per day with streaks and the busiest day, each
+                  agent's accounts with their chats, turns and tokens, tokens per model, and GitHub,
+                  counted by the server over its own chats (<code>profile.stats</code>). Not shown:
+                  time worked, prices, files changed, pull requests and Share
+                  (<code>Profile.tsx</code>, <code>me.ts</code>, <code>host/profile.ts</code>,
+                  <code>profile-stats.ts</code>)</span
                 ></span
               ></label
             >
