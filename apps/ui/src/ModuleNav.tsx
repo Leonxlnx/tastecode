@@ -8,13 +8,26 @@ import {
 } from 'react'
 import { NewProjectIcon, PullRequestIcon } from './pages/NavIcons'
 import { NewChatIcon } from './pages/NewChatIcon'
+import { useChats } from './chat/store'
+import { WaitingIcon } from './icons'
+import { WAITING_WORDS, waitingCount } from './features/waiting/items'
 
 type Module = { id: string; label: string; Icon: ComponentType<{ size?: number }> }
+
+/** The sidebar's mark for a chat that waits for you, at the size of the rows' icons. */
+const WaitingNavIcon = ({ size }: { size?: number }) => (
+  // In the box the rows' own icons come in (new-design.css spaces them from the label).
+  <span className="nd-icon">
+    <WaitingIcon size={size ?? 16} />
+  </span>
+)
 
 const MODULES: Module[] = [
   { id: 'new-chat', label: 'New chat', Icon: NewChatIcon },
   { id: 'new-project', label: 'New project', Icon: NewProjectIcon },
   { id: 'pull-requests', label: 'Pull requests', Icon: PullRequestIcon },
+  // Everything that waits for you, with how much (features/waiting).
+  { id: 'waiting', label: WAITING_WORDS.title, Icon: WaitingNavIcon },
 ]
 
 const ORDER_KEY = 'yolren.modules.order'
@@ -26,12 +39,11 @@ function loadOrder(): string[] {
   const ids = MODULES.map((m) => m.id)
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(ORDER_KEY) ?? 'null')
-    if (
-      Array.isArray(saved) &&
-      saved.length === ids.length &&
-      ids.every((id) => saved.includes(id))
-    ) {
-      return saved.filter((id): id is string => typeof id === 'string')
+    if (Array.isArray(saved)) {
+      const kept = saved.filter((id): id is string => typeof id === 'string' && ids.includes(id))
+      // An order saved before a row was added keeps its order; the new row goes last.
+      if (new Set(kept).size === kept.length && kept.length >= ids.length - 1)
+        return [...kept, ...ids.filter((id) => !kept.includes(id))]
     }
   } catch {}
   return ids
@@ -60,6 +72,7 @@ export function ModuleNav({
   onSelect: (id: string) => void
 }) {
   const [order, setOrder] = useState(loadOrder)
+  const waiting = waitingCount(useChats())
   const [drag, setDrag] = useState<Drag | null>(null)
   const card = useRef<HTMLSpanElement>(null)
   const placedOrder = useRef(order)
@@ -173,6 +186,7 @@ export function ModuleNav({
               <Icon />
               <span className="nd-nav__label">{label}</span>
             </span>
+            {id === 'waiting' && waiting > 0 && <span className="nd-nav__count">{waiting}</span>}
           </button>
         )
       })}

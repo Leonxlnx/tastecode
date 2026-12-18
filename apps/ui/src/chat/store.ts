@@ -15,6 +15,7 @@ import type {
 } from '@yolren/contracts'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
+import { armedNow, disarmResume } from './resume'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
@@ -323,6 +324,11 @@ export const useFindAsk = (chat: string) =>
   )
 export const useChat = (id: string | null) =>
   useSyncExternalStore(subscribe, () => (id ? (state.open[id] ?? BLANK) : BLANK))
+/** A chat as this window holds it now, outside React (resume.ts looks at armed chats). */
+export const chatNow = (id: string) => ({
+  summary: state.chats.find((chat) => chat.id === id),
+  data: state.open[id],
+})
 export const useSummary = (id: string | null) =>
   useSyncExternalStore(subscribe, () => state.chats.find((chat) => chat.id === id) ?? null)
 
@@ -369,6 +375,7 @@ export function sendMessage(
   account?: string,
 ): string {
   const id = chat ?? crypto.randomUUID()
+  if (chat) disarmResume(chat)
   const quiet = kind ?? state.chats.find((one) => one.id === chat)?.kind
   if (!quiet && parts.every((part) => 'text' in part))
     lastSent = parts.map((part) => ('text' in part ? part.text : '')).join('')
@@ -532,17 +539,32 @@ export function wholeChat(id: string): Promise<ChatData | null> {
   })
 }
 
-export const stopChat = (chat: string) => send({ type: 'chat.stop', chat })
-export const sendQueuedNow = (chat: string, item: string) =>
+// A chat armed to carry on at its reset (resume.ts) is dropped by whatever the person does to it
+// instead: a stop, another message, a move, its deletion.
+export function stopChat(chat: string) {
+  disarmResume(chat)
+  send({ type: 'chat.stop', chat })
+}
+export function sendQueuedNow(chat: string, item: string) {
+  disarmResume(chat)
   send({ type: 'chat.queued', chat, item })
+}
 export const answerAsk = (
   chat: string,
   item: string,
   allow: boolean,
   more: { always?: boolean; answers?: Record<string, string> } = {},
 ) => send({ type: 'chat.answer', chat, item, allow, ...more })
-export const setChatSetup = (chat: string, setup: Partial<ChatSetup>) =>
+export function setChatSetup(chat: string, setup: Partial<ChatSetup>) {
+  const armed = armedNow()[chat]
+  if (
+    armed &&
+    ((setup.agent !== undefined && setup.agent !== armed.agent) ||
+      (setup.account !== undefined && setup.account !== armed.account))
+  )
+    disarmResume(chat)
   send({ type: 'chat.setup', chat, setup })
+}
 export const dismissWrap = (chat: string, item: string) =>
   send({ type: 'chat.dismiss', chat, item })
 const change = (id: string, to: Partial<ChatSummary>) =>
@@ -556,6 +578,7 @@ export function markChat(chat: string, unread: boolean) {
   send({ type: 'chat.read', chat, unread })
 }
 export function deleteChat(chat: string) {
+  disarmResume(chat)
   const { [chat]: _gone, ...open } = state.open
   set({ chats: state.chats.filter((one) => one.id !== chat), open })
   send({ type: 'chat.delete', chat })

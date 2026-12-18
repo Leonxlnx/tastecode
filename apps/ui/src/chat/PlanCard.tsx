@@ -19,12 +19,15 @@ export function PlanCard({
   item,
   info,
   ready,
+  onRevise,
 }: {
   chat: string
   item: PlanText
   info: ChatInfo | null
   /** The newest plan, the turn over and nothing said since: it can be built or changed. */
   ready: boolean
+  /** Shown away from its chat (features/waiting): Revise goes on there. */
+  onRevise?: () => void
 }) {
   const box = useRef<HTMLElement>(null)
   const build = () => {
@@ -38,6 +41,7 @@ export function PlanCard({
       ?.closest('.yl-page')
       ?.querySelector<HTMLElement>('.yl-chat__field')
       ?.focus({ preventScroll: true })
+    onRevise?.()
   }
   return (
     <section

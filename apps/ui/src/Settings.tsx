@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { WAITING_KEYS } from './features/waiting/keys'
+import { WAITING_WORDS } from './features/waiting/items'
 import type { Agent, AgentAccount, GitHubStatus } from '@yolren/contracts'
 import {
   addAccount,
@@ -28,6 +30,7 @@ import {
   type WhileWorking,
 } from './chat/store'
 import { Avatar } from './Avatar'
+import { INDEX_KEYS, STEP_KEYS } from './chat/navigator'
 import {
   githubStatus,
   setGitHubPrefs,
@@ -877,6 +880,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
       name: 'Everywhere',
       keys: [
         ['Search', mod('K')],
+        [WAITING_WORDS.title, WAITING_KEYS],
         ['Settings', mod(',')],
         ['Keyboard shortcuts', mod('/')],
         ['Open or close the sidebar', mod('B')],
@@ -905,6 +909,9 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
         ['Your last message again, in an empty box', '↑'],
         ['Commands', '/'],
         ['Find in the chat', mod('F')],
+        ['Your previous message', STEP_KEYS.up],
+        ['Your next message', STEP_KEYS.down],
+        ['Go to a message', INDEX_KEYS],
         ['Stop the agent', `${mod('.')}  or  esc`],
       ],
     },

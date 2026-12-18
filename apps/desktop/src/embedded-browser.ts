@@ -9,6 +9,7 @@ import type {
   WebPreferences,
 } from 'electron'
 import { boundConsoleMessages, endFloodingPage, slowDownPage } from './browser-console.js'
+import { tellBrowserPageFlooded, type BrowserEmbedder } from './browser-page-state.js'
 import type { BrowserPermissions } from './browser-permissions.js'
 import {
   isDetachedPopupRequest,
@@ -134,7 +135,7 @@ export function setAgentDrivenGuest(webContentsId: number, driven: boolean): voi
   else agentDrivenGuests.delete(webContentsId)
 }
 
-export interface EmbeddedBrowserOwner {
+export interface EmbeddedBrowserOwner extends Partial<BrowserEmbedder> {
   on(
     event: 'will-attach-webview',
     listener: (
@@ -199,8 +200,14 @@ export function configureEmbeddedBrowser(
     configureBrowserSession(guest.session, services, kind)
     guardBrowserContents(guest, services)
     // Every console message of a tab reaches the window; a page logging in a loop froze it.
+    // The window hears at once that the page flooded, so that it does not load it again by
+    // itself at the next start (browser-page-state.ts).
+    const embedder = owner.send && owner.isDestroyed ? (owner as BrowserEmbedder) : null
     boundConsoleMessages(guest, {
-      slowDown: () => slowDownPage(guest),
+      slowDown: () => {
+        slowDownPage(guest)
+        if (embedder) tellBrowserPageFlooded(guest, embedder)
+      },
       endPage: () => endFloodingPage(guest),
     })
   })

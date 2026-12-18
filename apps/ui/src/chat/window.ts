@@ -52,6 +52,9 @@ export type Span = {
   between: number | null
   /** Before the rows rest: only the turns on the screen stay drawn (ChatView). */
   narrow?: () => void
+  /** Draws a turn at once if it isn't drawn, lets `place` scroll to it, and keeps it there
+      while what's around it settles (a step to one of your messages, navigator.ts). */
+  show?: (turn: number, place: () => void) => void
 }
 
 type Win = {
@@ -550,9 +553,72 @@ export function useTurnWindow({
     update.current(true)
     narrowedAt.current = column.current?.clientWidth ?? null
   }
+  // A turn far from what's drawn: it and the few after it are drawn instead, with spaces as
+  // tall as the measured turns around them, so the column can be put at it straight away;
+  // `update` works out the rest from there once it's scrolled, as after any scroll.
+  // `place` then puts the column where it should be, and that turn is kept there while what's
+  // around it settles (a picture above it loads), as after turns came back.
+  const show = (turn: number, place: () => void) => {
+    const { count: n, keyOf: key, win: was, span: now } = live.current
+    if (turn < 0 || turn >= n) return
+    settle.current = null
+    if (!was.all && !((turn >= now.from && turn < now.to) || turn >= now.tail)) draw(turn)
+    place()
+    const box = scroller.current
+    const col = column.current
+    if (!box || !col || was.all) return
+    const at = turnTop(col, key(turn), box.getBoundingClientRect().top - box.scrollTop)
+    if (at === null) return
+    if (watch.current && watch.current.col !== col) {
+      watch.current.observer.observe(col)
+      watch.current.col = col
+    }
+    settle.current = {
+      key: key(turn),
+      offset: at - box.scrollTop,
+      top: box.scrollTop,
+      until: performance.now() + SETTLE_MS,
+    }
+  }
+  const draw = (turn: number) => {
+    const { count: n, keyOf: key, win: was, span: now } = live.current
+    const tail = Math.max(0, n - TAIL)
+    const hi = Math.min(n - 1, turn + STEP - 1)
+    const to = hi + 1 >= tail ? null : hi + 1
+    let above = 0
+    for (let i = 0; i < turn; i++) above += sizes.get(key(i)) ?? 0
+    let between = 0
+    if (to !== null) for (let i = to; i < tail; i++) between += sizes.get(key(i)) ?? 0
+    const wasDrawn = new Set<string>()
+    for (let i = 0; i < n; i++)
+      if ((i >= now.from && i < now.to) || i >= now.tail) wasDrawn.add(key(i))
+    quiet.current.until = performance.now() + QUIET_MS
+    flushSync(() =>
+      setWin({
+        from: key(turn),
+        fromAt: turn,
+        to: to === null ? null : key(to),
+        toAt: to ?? n,
+        tail: key(tail),
+        tailAt: tail,
+        above: above > 0 ? above - was.gap : null,
+        between: between > 0 ? between - was.gap : null,
+        all: false,
+        gap: was.gap,
+        part: n <= FIRST_TURNS,
+      }),
+    )
+    const col = column.current
+    if (col)
+      settled(
+        [...col.querySelectorAll<HTMLElement>(':scope > [data-turn]')].filter(
+          (wrap) => !wasDrawn.has(wrap.dataset.turn!),
+        ),
+      )
+  }
   return win.all || finding
-    ? { from: 0, to: count, tail: count, above: null, between: null, narrow }
-    : { ...span, narrow }
+    ? { from: 0, to: count, tail: count, above: null, between: null, narrow, show }
+    : { ...span, narrow, show }
 }
 
 /**
