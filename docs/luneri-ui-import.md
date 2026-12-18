@@ -562,6 +562,8 @@ engine's `engine/chat/review.ts`; the messages in `packages/host-contracts/src/r
   nothing is drawn.
 - `styles/features/hunks.css` (ours) sizes his quiet `.yl-set__btn` to sit in a header line and
   uses his text colours; his rules are not changed.
+- Polish (2026-12-18): a disabled Keep, Undo or Put back hides its hover card, as a disabled
+  `.yl-set__btn` in the chat does (`chat.css`); it stayed grey while the action ran.
 
 ### Plan mode (2026-12-11)
 
@@ -1168,6 +1170,16 @@ place is ours (`settings/place.ts`).
 - `styles/desktop.css`: `.yl-set__find`, `.yl-set__search`, `.yl-set__found`, `.yl-set__group`
   and `[data-found]`, built from the existing tokens (`--yl-card-line`, `--yl-menu-tray`,
   `--yl-menu-hover`, the nav row's focus ring).
+
+### `apps/ui/src`: the window's keys from inside a Browser page (2026-12-18, keys2)
+
+- `Settings.tsx` (Keyboard shortcuts): the "Everywhere", "Tabs" and "Right panel" rows come from
+  `appKeys.ts` (ours), which holds each row with its key presses and whether a Browser page gives
+  it up (`fromPages`: only the tab keys and Settings). Same rows, same words.
+- `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`).
+- `pages/NewDesign.tsx`: one effect hands those presses to the desktop shell
+  (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
+  key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
 
 ### Removed here (13)
 

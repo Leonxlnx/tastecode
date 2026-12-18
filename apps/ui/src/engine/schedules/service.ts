@@ -73,8 +73,29 @@ export function createSchedulesService(deps: {
   const { connection, emit } = deps
   let list: Schedule[] | undefined
   let available = true
-  let busy: SchedulesState['busy']
-  let failed: SchedulesState['failed']
+  type Doing = NonNullable<SchedulesState['busy']>
+  type Failed = NonNullable<SchedulesState['failed']>
+  /** Every ask under way and every one that didn't happen, by action and schedule: a Run now
+      or Pause pressed while a Save is on its way neither ends that save's wait nor wipes its
+      reason. The window hears one of each (`busy`, `failed`): a save first while it runs,
+      since the form waits for it; the newest failure. */
+  const doing = new Map<string, Doing>()
+  const failures = new Map<string, Failed>()
+  const keyOf = (one: { action: string; id?: string }) => `${one.action} ${one.id ?? ''}`
+  const fail = (one: Failed) => {
+    const key = keyOf(one)
+    failures.delete(key)
+    failures.set(key, one)
+  }
+  const busyNow = (): Doing | undefined => {
+    let last: Doing | undefined
+    for (const one of doing.values()) {
+      if (one.action === 'save') return one
+      last = one
+    }
+    return last
+  }
+  const failedNow = (): Failed | undefined => [...failures.values()].at(-1)
   let started: SchedulesState['started']
   let watching = false
   let queued = false
@@ -83,8 +104,8 @@ export function createSchedulesService(deps: {
     known: list !== undefined || !available,
     available,
     list: (list ?? []).map(scheduleView),
-    ...(busy ? { busy } : {}),
-    ...(failed ? { failed } : {}),
+    ...(doing.size ? { busy: busyNow()! } : {}),
+    ...(failures.size ? { failed: failedNow()! } : {}),
     ...(started ? { started } : {}),
   })
 
@@ -107,32 +128,36 @@ export function createSchedulesService(deps: {
     connection.request('schedules.list', {}).then(
       ({ schedules }) => {
         available = true
-        if (failed?.action === 'read') failed = undefined
+        failures.delete(keyOf({ action: 'read' }))
         accept(schedules)
       },
       (error: unknown) => {
         // An older server doesn't know the method: it keeps no schedules.
         if (/unknown method|method not found/i.test(message(error))) available = false
-        else if (!list) failed = { action: 'read', error: message(error) }
+        else if (!list) fail({ action: 'read', error: message(error) })
         say()
       },
     )
   }
 
   /** Runs one ask: what's under way while it runs, why it didn't happen if it fails. */
-  const act = (doing: NonNullable<SchedulesState['busy']>, run: () => Promise<void>) => {
-    busy = doing
-    failed = undefined
+  const act = (asked: Doing, run: () => Promise<void>) => {
+    const key = keyOf(asked)
+    doing.set(key, asked)
+    // Asking again is what clears a reason; a save clears any save's (one form is open).
+    for (const [other, one] of failures)
+      if (other === key || (asked.action === 'save' && one.action === 'save'))
+        failures.delete(other)
     started = undefined
     say()
     run().then(
       () => {
-        if (busy === doing) busy = undefined
+        if (doing.get(key) === asked) doing.delete(key)
         say()
       },
       (error: unknown) => {
-        if (busy === doing) busy = undefined
-        failed = { ...doing, error: message(error) }
+        if (doing.get(key) === asked) doing.delete(key)
+        fail({ ...asked, error: message(error) })
         say()
         read()
       },

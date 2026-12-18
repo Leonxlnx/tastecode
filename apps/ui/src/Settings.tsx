@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { WAITING_KEYS } from './features/waiting/keys'
-import { WAITING_WORDS } from './features/waiting/items'
+import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
 import type { Agent, AgentAccount, GitHubStatus } from '@yolren/contracts'
 import {
   addAccount,
@@ -56,7 +55,6 @@ import {
   ToolIcon,
 } from './icons'
 import { settingsProjectOf, useWorkspace } from './workspace'
-import { panelTools } from './RightPanel'
 import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
@@ -924,38 +922,11 @@ function GitHub() {
 }
 
 const mod = (key: string) => (MAC ? `⌘${key}` : `Ctrl ${key}`)
-const alt = (key: string) => (MAC ? `⌥⌘${key}` : `Ctrl Alt ${key}`)
-/** A Terminal sends these Ctrl keys to its shell, which has its own use for them (Terminal.tsx
-    leftToApp); with ⌘ on a Mac the app keeps them. */
-const notInTerminal = (label: string) => (MAC ? label : `${label} (not in a Terminal)`)
+const pairs = (rows: KeyRow[]) => rows.map((row) => [row.label, row.keys] as [string, string])
 
 function shortcutGroups(): { name: string; keys: [string, string][] }[] {
   return [
-    {
-      name: 'Everywhere',
-      keys: [
-        [notInTerminal('Search'), mod('K')],
-        [WAITING_WORDS.title, WAITING_KEYS],
-        ['Settings', mod(',')],
-        ['Keyboard shortcuts', mod('/')],
-        [notInTerminal('Open or close the sidebar'), mod('B')],
-        [notInTerminal('Open or close the right panel'), alt('B')],
-        [notInTerminal('Hide the chat'), alt('E')],
-        ['Zoom in', mod('+')],
-        ['Zoom out', mod('-')],
-        ['Actual size', mod('0')],
-      ],
-    },
-    {
-      name: 'Tabs',
-      keys: [
-        [notInTerminal('New tab'), `${mod('T')}  or  ${mod('N')}`],
-        [notInTerminal('Close tab'), mod('W')],
-        ['Go to a tab', MAC ? '⌘1 – ⌘9' : 'Ctrl 1 – 9'],
-        ['Next tab', MAC ? '⌃Tab' : 'Ctrl Tab'],
-        ['Previous tab', MAC ? '⌃⇧Tab' : 'Ctrl Shift Tab'],
-      ],
-    },
+    ...windowKeyGroups().map((group) => ({ name: group.name, keys: pairs(group.rows) })),
     {
       name: 'Chat',
       keys: [
@@ -972,7 +943,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
     },
     {
       name: 'Right panel',
-      keys: panelTools().map((tool) => [tool.label, tool.keys] as [string, string]),
+      keys: pairs(panelKeyRows()),
     },
     {
       name: 'Files',
