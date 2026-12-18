@@ -6,8 +6,18 @@ import type { BrowserTab } from '../panel/Browser'
 
 // The window's shell without its heavy parts: the top tabs and their pages are under test.
 const nothing = () => null
-vi.mock('../chat/ChatView', () => ({ ChatView: nothing }))
-vi.mock('../Composer', () => ({ Composer: nothing }))
+// A chat's view stands in as its chat box's field alone (the box is drawn inside it).
+vi.mock('../chat/ChatView', () => ({
+  ChatView: () => <textarea className="yl-chat__field" />,
+}))
+// The chat box stands in as its field alone: where the caret goes is under test.
+vi.mock('../Composer', () => ({ Composer: () => <textarea className="yl-chat__field" /> }))
+// One chat for the palette to offer.
+const listed = vi.hoisted(() => [{ id: 'c1', title: 'Fix the login loop', cwd: '', updated: 1 }])
+vi.mock('../chat/store', async (original) => ({
+  ...(await original<typeof import('../chat/store')>()),
+  useChats: () => listed,
+}))
 vi.mock('../ChatList', () => ({ ChatList: nothing }))
 vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
 vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
@@ -46,7 +56,9 @@ vi.mock('../panel/Browser', async () => {
           data-active={String(active)}
           data-start={tab?.start.url ?? ''}
           data-session={tab?.start.session ?? ''}
-        />
+        >
+          <input className="yl-address__field" aria-label="Address" />
+        </div>
       )
     },
   }
@@ -195,8 +207,40 @@ describe('the strip’s +', () => {
     expect(stubs()[0]!.dataset['start']).toBe('')
     expect(host.querySelector('.nd-body[data-page="browser"][data-on]')).toBeTruthy()
   })
+
+  it('puts the caret in a new Browser tab’s address field, as a new chat does in its box', async () => {
+    await start()
+    // The palette held the focus in its own field when the pick ran.
+    const paletteField = document.createElement('input')
+    const paletteBox = document.createElement('div')
+    paletteBox.className = 'yl-pal'
+    paletteBox.append(paletteField)
+    document.body.append(paletteBox)
+    paletteField.focus()
+    await pickNew('Browser')
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(stubs()[0]!.querySelector('.yl-address__field')),
+    )
+  })
 })
 
+describe('a chat picked in the palette', () => {
+  it('takes typing in its chat box, as a new chat does', async () => {
+    await start()
+    const paletteField = document.createElement('input')
+    const paletteBox = document.createElement('div')
+    paletteBox.className = 'yl-pal'
+    paletteBox.append(paletteField)
+    document.body.append(paletteBox)
+    paletteField.focus()
+    await fromPalette('Fix the login loop')
+    await vi.waitFor(() => {
+      const box = host.querySelector('.yl-page[data-on] .yl-chat__field')
+      expect(box).toBeTruthy()
+      expect(document.activeElement).toBe(box)
+    })
+  })
+})
 describe('a Browser tab among the others', () => {
   it('takes its title from its page and saves its address', async () => {
     await start()

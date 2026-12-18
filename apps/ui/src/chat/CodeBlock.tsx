@@ -109,8 +109,12 @@ export function CodeBlock({ lang, text, closed }: { lang: string; text: string; 
           className="f-code-pill"
           aria-label={copied ? 'Copied' : lang ? `Copy ${lang} code` : 'Copy code'}
           onClick={() => {
-            void navigator.clipboard?.writeText(text)
-            setCopied(true)
+            // "Copied" only once the clipboard has it: a write can be refused (the window
+            // not focused), and then the button stays as it was.
+            void navigator.clipboard?.writeText(text).then(
+              () => setCopied(true),
+              () => {},
+            )
           }}
         >
           {copied ? 'Copied' : 'Copy'}

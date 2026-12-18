@@ -7,6 +7,7 @@ import {
   toUsage,
   type ClaudeEvent,
 } from './events.js'
+import { historyItems } from './history-items.js'
 
 /**
  * Fixtures captured from claude-code 2.1.220's actual output.
@@ -168,6 +169,121 @@ describe('claude event translation', () => {
         linesRemoved: 0,
         text: 'diff --git a/notes.md b/notes.md\n--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1,1 @@\n+x',
       },
+    })
+  })
+
+  describe('a Write over a file that was there', () => {
+    const write = (tools: Map<string, never>) =>
+      toDomainEvents(
+        {
+          type: 'assistant',
+          message: {
+            content: [
+              {
+                type: 'tool_use',
+                id: 'w1',
+                name: 'Write',
+                input: { file_path: 'C:\\work\\hello\\numbers.txt', content: '3\n7\n' },
+              },
+            ],
+          },
+        },
+        't1',
+        tools,
+      )
+    const result = (content: string, extra: Record<string, unknown> = {}) => ({
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'w1', content, ...extra }] },
+    })
+    const oldSide = (events: ReturnType<typeof toDomainEvents>) =>
+      String((events[0] as { item: { text?: string } }).item.text).split('\n')[1]
+
+    it('names the file as the old side when the result says it was updated', () => {
+      const tools = new Map()
+      write(tools)
+      const done = toDomainEvents(
+        result(
+          'The file C:\\work\\hello\\numbers.txt has been updated successfully. (file state is current in your context — no need to Read it back)',
+        ),
+        't1',
+        tools,
+      )
+      expect(done).toMatchObject([
+        { item: { id: 'w1-call', type: 'file_change', status: 'completed', linesAdded: 2 } },
+      ])
+      expect(oldSide(done)).toBe('--- a/C:\\work\\hello\\numbers.txt')
+    })
+
+    it('reads the structured result first', () => {
+      const tools = new Map()
+      write(tools)
+      const updated = toDomainEvents(
+        { ...result('ok'), tool_use_result: { type: 'update', filePath: 'numbers.txt' } },
+        't1',
+        tools,
+      )
+      expect(oldSide(updated)).toBe('--- a/C:\\work\\hello\\numbers.txt')
+      write(tools)
+      const created = toDomainEvents(
+        {
+          ...result('The file x has been updated successfully.'),
+          tool_use_result: { type: 'create' },
+        },
+        't1',
+        tools,
+      )
+      expect(oldSide(created)).toBe('--- /dev/null')
+    })
+
+    it('reads the same in saved history', () => {
+      const tools = new Map()
+      const call = {
+        type: 'assistant',
+        uuid: 'r1',
+        message: {
+          content: [
+            {
+              type: 'tool_use',
+              id: 'w1',
+              name: 'Write',
+              input: { file_path: 'C:\\work\\hello\\numbers.txt', content: '3\n7\n' },
+            },
+          ],
+        },
+      }
+      const answer = {
+        type: 'user',
+        uuid: 'r2',
+        toolUseResult: { type: 'update', filePath: 'C:\\work\\hello\\numbers.txt' },
+        message: {
+          content: [{ type: 'tool_result', tool_use_id: 'w1', content: 'The file was written.' }],
+        },
+      }
+      historyItems(call, 't1', 1, tools)
+      const [item] = historyItems(answer, 't1', 2, tools)
+      expect(item).toMatchObject({ type: 'file_change', status: 'completed' })
+      expect(String(item?.text).split('\n')[1]).toBe('--- a/C:\\work\\hello\\numbers.txt')
+    })
+
+    it('stays new for a created file (claude 2.1.332 fixture words) and after a failure', () => {
+      const tools = new Map()
+      write(tools)
+      // fixtures/plan-mode-claude-2.1.332.jsonl, line 18.
+      const created = toDomainEvents(
+        result(
+          'File created successfully at: C:\\work\\hello\\numbers.txt (file state is current in your context — no need to Read it back)',
+        ),
+        't1',
+        tools,
+      )
+      expect(oldSide(created)).toBe('--- /dev/null')
+      write(tools)
+      const failed = toDomainEvents(
+        result('The file x has been updated successfully.', { is_error: true }),
+        't1',
+        tools,
+      )
+      expect(oldSide(failed)).toBe('--- /dev/null')
     })
   })
 

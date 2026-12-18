@@ -25,7 +25,7 @@ vi.mock('../host', () => ({
 /** The chat on the card, as the chat store has it; what was sent to it; how often it was read. */
 const chats = {
   current: null as string | null,
-  summary: undefined as { id: string; cwd: string; state: string } | undefined,
+  summary: undefined as { id: string; cwd: string; state: string; title?: string } | undefined,
   info: undefined as { setup: Record<string, unknown> } | undefined,
   said: [] as unknown[][],
   reads: 0,
@@ -506,5 +506,193 @@ describe('where the branch’s pull request stands', () => {
       await tick(60 * 60_000)
       expect(reads()).toBe(3)
     })
+  })
+})
+
+describe('Ship: commit, push and open the pull request in one go', () => {
+  const PR = { repo: 'owner/app', number: 12, url: 'https://github.com/owner/app/pull/12' }
+  const pushed = state({ branch: 'feature', create: { branch: 'feature', base: 'main' } })
+  const happy = () => {
+    engine.answers['repo.commit'] = () => ({ commit: HASH, branch: 'feature' })
+    engine.answers['repo.push'] = () => ({ branch: 'feature', remote: 'origin' })
+    engine.answers['repo.pr'] = () => ({ pr: PR })
+  }
+
+  it('on a branch of its own: commits, pushes and opens the pull request from the message', async () => {
+    happy()
+    let reads = 0
+    engine.answers['repo.read'] = () =>
+      ++reads > 1 ? pushed() : { state: { branch: 'feature', defaultBranch: 'main' } }
+    const asked: unknown[] = []
+    const stop = onPullRequestAsk(() => asked.push(true))
+    await draw(changes())
+    await settle()
+    await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'Add the thing\n\nWhy it helps.')
+    await click(button('Ship'))
+    // The form keeps what was typed; no branch to start here.
+    const form = $('form[aria-label="Commit, push and open a pull request"]')!
+    expect(form.querySelector('textarea')!.value).toBe('Add the thing\n\nWhy it helps.')
+    expect(form.querySelector('.f-ship-branch')).toBeNull()
+    expect(form.querySelector('.f-commit-route')!.textContent).toBe('featureintomain')
+    await click(form.querySelector('.f-commit-switch'))
+    await click(form.querySelector('button[aria-label="Commit, push and open a pull request"]'))
+    await settle()
+    await settle()
+    expect(engine.sent.map((one) => one.type).filter((one) => one !== 'repo.read')).toEqual([
+      'repo.commit',
+      'repo.push',
+      'repo.pr',
+    ])
+    expect(engine.sent.find((one) => one.type === 'repo.pr')).toMatchObject({
+      title: 'Add the thing',
+      body: 'Why it helps.',
+      draft: true,
+      base: 'main',
+    })
+    expect($('form[aria-label="Commit, push and open a pull request"]')).toBeNull()
+    expect($('.f-commit-done')?.textContent).toBe('Shipped: pull request #12 is open.Show')
+    expect(changed).toBe(1)
+    // It stays in the chat: the Pull requests page opens only from Show.
+    expect(asked).toHaveLength(0)
+    await click(button('Show'))
+    expect(asked).toHaveLength(1)
+    stop()
+  })
+
+  it('on the default branch: starts a branch named from the chat first', async () => {
+    happy()
+    chats.current = 'th-1'
+    chats.summary = { id: 'th-1', cwd: 'E:/work/app', state: 'idle', title: 'Fix the login bug' }
+    engine.answers['repo.branch'] = (m) => ({ branch: (m as { branch: string }).branch })
+    let reads = 0
+    engine.answers['repo.read'] = () =>
+      ++reads > 1 ? pushed() : { state: { branch: 'main', defaultBranch: 'main' } }
+    engine.answers['repo.draft'] = () => ({ message: 'fix: keep the login' })
+    await draw({ ...changes(), branch: 'main' })
+    await settle()
+    await click(button('Ship'))
+    await settle()
+    const form = $('form[aria-label="Commit, push and open a pull request"]')!
+    // An empty message is drafted as the form opens.
+    expect(form.querySelector('textarea')!.value).toBe('fix: keep the login')
+    const name = form.querySelector<HTMLInputElement>('.f-ship-branch')!
+    expect(name.value).toBe('fix-the-login-bug')
+    expect(form.querySelector('.f-ship-hint')?.textContent).toBe(
+      'main is the default branch: Ship starts a new one first.',
+    )
+    // Never the default branch itself.
+    await type(name, 'main')
+    const go = form.querySelector<HTMLButtonElement>(
+      'button[aria-label="Commit, push and open a pull request"]',
+    )!
+    expect(go.disabled).toBe(true)
+    await type(name, 'fix login')
+    expect(name.value).toBe('fix-login')
+    expect(go.disabled).toBe(false)
+    await press(name, 'Enter', { ctrlKey: true })
+    await settle()
+    await settle()
+    expect(engine.sent.find((one) => one.type === 'repo.branch')).toMatchObject({
+      path: 'E:/work/app',
+      inChat: 'th-1',
+      branch: 'fix-login',
+    })
+    expect(engine.sent.map((one) => one.type).indexOf('repo.branch')).toBeLessThan(
+      engine.sent.map((one) => one.type).indexOf('repo.commit'),
+    )
+    expect($('.f-commit-done')?.textContent).toBe('Shipped: pull request #12 is open.Show')
+  })
+
+  it('keeps showing its plan while it runs, though the folder has left the default branch', async () => {
+    happy()
+    engine.answers['repo.branch'] = (m) => ({ branch: (m as { branch: string }).branch })
+    let release = () => {}
+    engine.answers['repo.commit'] = () =>
+      new Promise((resolve) => {
+        release = () => resolve({ commit: HASH, branch: 'fix' })
+      })
+    engine.answers['repo.read'] = state({ branch: 'main', defaultBranch: 'main' })
+    await draw({ ...changes(), branch: 'main' })
+    await settle()
+    await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'Fix')
+    await click(button('Ship'))
+    await type($<HTMLInputElement>('.f-ship-branch')!, 'fix')
+    await click($('button[aria-label="Commit, push and open a pull request"][data-ink]'))
+    await settle()
+    // The branch was started: Changes now reads another branch.
+    engine.answers['repo.read'] = state({ branch: 'fix', defaultBranch: 'main' })
+    await draw({ ...changes(), branch: 'fix' })
+    await settle()
+    expect([...place.querySelectorAll('.f-ship-steps li')].map((li) => li.textContent)).toEqual([
+      'Start branch',
+      'Commit',
+      'Push',
+      'Open pull request',
+    ])
+    expect($('.f-commit-route')?.textContent).toContain('intomain')
+    release()
+    await settle()
+    await settle()
+  })
+
+  it('a failed step stops the chain and says which, with the server’s words', async () => {
+    happy()
+    engine.answers['repo.read'] = state({ branch: 'feature', defaultBranch: 'main' })
+    engine.answers['repo.commit'] = () => ({ error: 'pre-commit hook failed\nlint: 2 problems' })
+    await draw(changes())
+    await settle()
+    await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'Fix')
+    await click(button('Ship'))
+    await click($('button[aria-label="Commit, push and open a pull request"][data-ink]'))
+    await settle()
+    expect(engine.sent.some((one) => one.type === 'repo.push')).toBe(false)
+    expect([...$('[role=alert]')!.children].map((one) => one.textContent)).toEqual([
+      'The commit didn’t go through. Nothing was pushed.',
+      'pre-commit hook failed',
+      'lint: 2 problems',
+    ])
+    expect(changed).toBe(0)
+    // The message is still there for the next try.
+    expect($<HTMLTextAreaElement>('.f-commit-box textarea')!.value).toBe('Fix')
+  })
+
+  it('without a remote it commits and says there is nowhere to push', async () => {
+    happy()
+    engine.answers['repo.read'] = state({ branch: 'feature' })
+    engine.answers['repo.push'] = () => ({ error: 'This checkout has no remote to push to.' })
+    await draw(changes())
+    await settle()
+    await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'Fix')
+    await click(button('Ship'))
+    await click($('button[aria-label="Commit, push and open a pull request"][data-ink]'))
+    await settle()
+    expect($('[role=alert]')).toBeNull()
+    expect($('.f-commit-done')?.textContent).toBe(
+      'Committed. This repository has no remote, so there is nowhere to push.',
+    )
+    expect(changed).toBe(1)
+  })
+
+  it('waits while the chat’s turn runs', async () => {
+    chats.current = 'th-1'
+    chats.summary = { id: 'th-1', cwd: 'E:/work/app', state: 'running' }
+    await draw(changes())
+    await settle()
+    expect(button('Ship')?.disabled).toBe(true)
+    expect($('.f-commit-note')?.textContent).toBe('Wait until the chat finishes its turn.')
+  })
+
+  it('is not offered without a branch or without changes', async () => {
+    engine.answers['repo.read'] = state({})
+    await draw({ ...changes(), branch: null })
+    await settle()
+    expect(button('Ship')).toBeUndefined()
+    engine.answers['repo.read'] = state({
+      branch: 'feature',
+      push: { ahead: 1, upstream: 'origin/feature' },
+    })
+    await draw(changes([]))
+    await settle()
+    expect(button('Ship')).toBeUndefined()
   })
 })

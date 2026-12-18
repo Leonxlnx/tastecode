@@ -497,6 +497,23 @@ Comments on a diff's lines, gathered as the chat's pending review and sent to it
 - `styles/features/review.css` (ours) styles `.yl-diff__line[data-picked]` (a shade over the
   line) and `.f-review-n` beside his `.yl-diff__n`; his rules are not changed.
 
+### `apps/ui/src`: keep or undo a hunk in Changes (2026-12-18)
+
+Leon's item 7 of 17 December, "Accept or reject single hunks in Changes", answered by the
+server's review (`features/review/hunks.tsx`, ours; `styles/features/hunks.css`, ours; the
+engine's `engine/chat/review.ts`; the messages in `packages/host-contracts/src/review-extra.ts`).
+
+- `panel/Changes.tsx`: `ChangesPane` reads the chat on the card (`useCurrentChat`, `useSummary`)
+  and calls `useHunkReview`, draws `HunkNotes` (what was undone, with Put back, or why nothing
+  was) at the top of the pane's body, and hands each `ChangeRow` its file's review. `Diff` draws
+  `FileActions` over the diff (also over a binary file's line), keeps each hunk header's own
+  `@@` line (`raw` on his `Line`) to find the server's hunk by its numbers, draws `HunkActions`
+  at the end of that header line, and folds the lines under a kept hunk until Show. His
+  markup, classes and words are unchanged; without a chat on the card, or without the server,
+  nothing is drawn.
+- `styles/features/hunks.css` (ours) sizes his quiet `.yl-set__btn` to sit in a header line and
+  uses his text colours; his rules are not changed.
+
 ### Plan mode (2026-12-11)
 
 A chat can plan first: its agent explores and writes a plan but changes no files, and the plan
@@ -599,6 +616,10 @@ Ours: `packages/host-contracts/src/changes-extra.ts`; `startRepository` in
   configuration (`~/.claude`), whatever agent or account the chats use, so a Codex-only user
   read "Claude Code isn't installed" at the top, and "Add a server" wrote into a configuration
   the chats may not load. The per-agent lists cover each agent and account.
+- `Settings.tsx` and `workspace.ts` (2026-12-18): `useFolder` reads `settingsProjectOf`, the
+  picked project or, with No folder picked, the first project listed. Why: Skills and
+  Connections asked to "Pick a project in the sidebar first", but clicking a sidebar project
+  only folds it, and every window that never opened a folder itself starts on No folder.
 
 ### `apps/ui/src`: the agents card and the chat box agree (2026-12-14)
 
@@ -795,6 +816,10 @@ went into `styles/desktop.css` before `.yl-dd__me`, where his file has it.
   `packages/contracts` changes and every agent reads it the same way.
 - `chat/outgoing.ts`: a mention goes as those words, run on with the text around it (his
   `outgoing` pushed a `file` part).
+- 2026-12-18 (`fix/mention-sends-path`): `mentionWords` writes `@` before the path, and
+  `@"path"` instead of backticks when the path holds a space. Why: a real Claude Code agent
+  got a file at the top of the folder as the bare word `numbers.txt` and did not take it for
+  a file; `@path` is the reference Claude Code's own box writes. The chip is unchanged.
 - `panel/QuickOpen.tsx`: his `readFiles`, `useFiles`, `filesFor`, `Found` and `Marked` exports;
   `readFiles` also forgets a read that failed, so the next @ asks again.
 - `Composer.tsx`: his mention state, keys, `putMention` and sheet. The folder is our `cwd`
@@ -834,6 +859,37 @@ along its top and bottom.
   `tastecode-app-icon.png` are byte for byte his. Why: his icon carries a light on its outer
   edge that reads as glass at 256 px and as a hard bright line along the top and bottom at the
   taskbar's size.
+
+### `apps/ui/src`: offering the sessions already on the computer (2026-12-18)
+
+Leon's item 6 of 17 December: offer the Claude Code and Codex sessions already on the machine
+on first start. Ours: `features/imports/` (the store and the sidebar card, with its test),
+`settings/ImportChats.tsx` (with its test), `engine/imports/` (answers `imports.*` from the
+server's `chatImport.*`), `packages/host-contracts/src/imports-extra.ts`.
+
+- `pages/NewDesign.tsx`: `<ImportOffer />` in the sidebar after `<NewLook />`, and its import.
+  It renders nothing except on a first start with sessions to offer. Why: the offer is drawn as
+  his agents card is, at the same place.
+- `Settings.tsx`: an Import chats section (`'import'` in `SettingsSection`, its `SECTIONS` entry
+  after Agents with `ImportNavIcon`, only with the engine; one render line; the import). Why:
+  the place the offer leads to, and the way back to it later.
+
+### `apps/ui/src`: Settings fixes (2026-12-18, settings/1218)
+
+- `Settings.tsx` (`AccountRow`): no Sign in or Use while the account's sign-in is still being
+  checked (`signedIn === null` without a problem). Why: both acted on a state not known yet.
+- `Settings.tsx` (`Agents`): reads the limits once as the page opens when a signed-in account on
+  a plan shows none (`limitsUnread`, engine). Why: Claude Code's limits are read only for a view
+  that shows them, so the page said "Its limits haven't been read yet" until refreshed.
+- `Settings.tsx` (`General`): Send a test names the bottom right on Windows. Why: Windows shows
+  its notifications there.
+- `pages/NewDesign.tsx` (`openSettings`): opened anew without a section, Settings starts on
+  General (`settingsSectionFor`, engine). Why: it reopened on the section another place last
+  asked for. And the Ctrl+Alt keys skip a press that types a character (`typesCharacter`). Why:
+  AltGr+E (€) hid the chat on Windows.
+- `GitHubSignIn.tsx` and `connect.ts`: the sign-in under way lives in `connect.ts`
+  (`startGitHubSignIn`, `cancelGitHubSignIn`, `useGitHubSignIn`), not in the button. Why:
+  unmounting the button (leaving Settings, its section or its tab) cancelled the sign-in.
 
 ### The designer's profile page (yolren `551b32f`, 2026-12-17)
 
@@ -925,6 +981,62 @@ Leon's item 8 of the last-day plan: a chat that starts by itself at a set time.
 - `packages/host-contracts`: `schedules-extra.ts` (ours) and its two lines in `index.ts`.
 - `engine/chat/service.ts` (ours): `serverSetup`, so a schedule's setup reaches the server as a
   new chat's does; `engine/schedules/service.ts` (ours) answers `schedules.*`.
+### Ship in the foot of Changes (2026-12-18)
+
+None of his files changed. Ship (commit, push and open the pull request in one go) lives in
+the foot of Changes, which is ours: `panel/Commit.tsx` (a Ship button beside Commit), the form
+`panel/Ship.tsx`, the chain `features/commit/ship.ts` and its rules in
+`styles/features/commit.css` (`f-ship-*`), all ours. The window message `repo.branch` and
+`RepoState.defaultBranch` are in `packages/host-contracts/src/git-extra.ts` (ours).
+
+### `apps/ui/src`: notes on the page in the Browser (2026-12-18)
+
+Leon's item 4 of 17 December ("click an element in the preview, write a note, and the agent gets
+it with a picture"). The mode itself is ours (`features/browser/PageNotes.tsx`, `notes.ts`).
+
+- `panel/Browser.tsx`: one more tool in the toolbar, Notes on the page (`PencilIcon`, in the same
+  folding slot as Open in a tab and Close page, shown while a page is up and answering); the
+  notes' bar (`NotesBar`) under the agent's bar; the notes' layer over the page; `endNotes`
+  called when an address is opened, the page is closed, navigates to another document, fails
+  or crashes; `BrowserTab` gains `chat`, the chat a tab's notes go to. Why: the notes are about
+  one page and go into one chat's box.
+- `pages/NewDesign.tsx`: a Browser tab is given `chat: lastChat`, the chat of the card tab last
+  in front. Why: a top Browser tab belongs to no chat of its own.
+- `panel/Browser.tsx` (Leon's item 5, Critique): one more tool after Notes on the page, Critique
+  (`ReviewIcon`, same folding slot), which puts the visible page's picture and a request naming
+  the bundled taste skill into the same chat box (`features/browser/critique.ts`, ours); for a
+  chat whose agent takes no pictures its label and the notes' bar say so instead.
+
+### `apps/ui/src`: no 0 tokens beside a cost in Chat info (2026-12-18)
+
+- `panel/Info.tsx` (D3 of the first real-agent run): Tokens in and Tokens out read through
+  `usedTokens`, which gives a dash, as Worked does, while no turn has reported a count. Why: a
+  stopped or steered Claude Code turn reports its cost and no counts, and Used read "0" beside
+  the cost. (The approvals' and the Browser rows' words of the same pull request are in the
+  engine, `engine/chat/items.ts`, `mirror.ts`, `waiting.ts`, `words.ts`, all ours.)
+
+### `apps/ui/src`: Settings that did not work (2026-12-18, settings2)
+
+Leon, 17 Dec: "think through every thing in the settings make it work". The new parts are ours
+(`settings/SignInScreen.tsx`, `settings/Looking.tsx`, `settings/escape.ts`).
+
+- `Settings.tsx`: an account whose agent signs in through its own CLI shows that terminal under
+  its row while it runs (`SignInScreen`, loaded only then); Escape closes an open Remove
+  confirmation or form before Settings (`closeInnermost`); Remove's sentence says the folder and
+  sign-in stay on the computer (it said "and its settings"); Agents says why the agents never
+  come when the server isn't reached (`Looking`) instead of "Looking for your agents…" for good.
+  Why: each said or did something untrue.
+- `Terminal.tsx`: `THEMES` and the font are exported for the sign-in terminal. Same look.
+- `agents.ts`: `typeSignIn` and `sizeSignIn` send keys and size to that terminal.
+
+### `apps/ui/src`: All chats makes only the rows near the view (2026-12-18)
+
+- `ChatList.tsx` (qa2 F10): Organize › All chats draws its one flat list through `WindowedRows`
+  (ours): only the rows near the sidebar's visible part are made, a spacer keeps the place of the
+  others, and the focused, dragged, renamed and menu rows are always made. `moving()` adds the
+  places of the rows not made to the FLIP snapshot. Why: with 2,000 chats the list made 2,001
+  rows, took about 2 s to appear and froze the window for about 5 s on the way back to Projects.
+  Same rows, order, keys and look.
 
 ### Removed here (13)
 

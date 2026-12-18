@@ -29,6 +29,7 @@ import { FolderPlusIcon, RefreshIcon, RunningIcon, ToolIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading } from '../Settings'
 import { Tip } from '../Tip'
+import { Looking } from './Looking'
 import '../styles/features/mcp.css'
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -248,10 +249,7 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           {!state.agentsKnown ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Looking for your agents…
-            </p>
+            <Looking className="yl-set__loading" running />
           ) : !state.agent ? (
             <p className="yl-set__loading">No agent is installed yet.</p>
           ) : !cwd ? (

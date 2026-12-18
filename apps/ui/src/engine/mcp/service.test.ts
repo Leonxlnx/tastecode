@@ -209,6 +209,19 @@ describe('serverOf', () => {
     expect(serverOf({ ...OURS, origin: 'user' }, ALL)).not.toHaveProperty('origin')
   })
 
+  // One of the agent's own, turned off here, read "Added here".
+  it('keeps one of the agent’s own turned off here as the agent’s', () => {
+    const off = { ...FILES, scope: 'project', enabled: false, origin: 'user' } as McpServer
+    expect(serverOf(off, ALL)).toMatchObject({
+      from: 'agent',
+      origin: 'user',
+      on: false,
+      can: { turnOn: true },
+    })
+    // One added here and turned off stays TasteCode's.
+    expect(serverOf({ ...OURS, enabled: false }, ALL).from).toBe('tastecode')
+  })
+
   it('says where to sign in when the agent can’t start it here', () => {
     const caps = { ...ALL, startOAuth: false }
     expect(serverOf(LINEAR, caps)).toMatchObject({ signInElsewhere: true, auth: 'needed' })

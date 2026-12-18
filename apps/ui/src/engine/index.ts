@@ -66,12 +66,14 @@ import type {
   RosterStore,
 } from './core/types'
 import { createHelpersService } from './helpers/service'
+import { createImportsService, type ImportsClientMessage } from './imports/service'
 
 export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
       `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
-      `engine.`, `browser.`, `devices.`, `computer.` or `schedules.`, or it is `profile.stats`. */
+      `engine.`, `browser.`, `devices.`, `computer.`, `imports.` or `schedules.`, or it is
+      `profile.stats`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
   on(listener: Emit): () => void
@@ -135,6 +137,8 @@ const isComputer = (message: ClientMessage): message is ComputerClientMessage =>
   message.type.startsWith('computer.')
 const isSchedules = (message: ClientMessage): message is SchedulesClientMessage =>
   message.type.startsWith('schedules.')
+const isImports = (message: ClientMessage): message is ImportsClientMessage =>
+  message.type.startsWith('imports.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -264,6 +268,7 @@ export function startEngine(
     onThread: chat.onThread,
   })
   const schedules = createSchedulesService({ connection, emit, serverSetup: chat.serverSetup })
+  const imports = createImportsService({ connection, emit })
   if (isStartupBenchmark) reportWhenKnown(projects, roster)
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
@@ -299,13 +304,16 @@ export function startEngine(
       isBrowser(message) ||
       isDevices(message) ||
       isComputer(message) ||
-      isSchedules(message),
+      isSchedules(message) ||
+      isImports(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
       else if (isSetupMessage(message)) setup.handle(message)
-      else if (isAgents(message)) agents.handle(message)
-      else if (isShell(message)) shell.handle(message)
+      else if (isAgents(message)) {
+        if (message.type === 'agents.refresh' && message.now) setup.refresh()
+        agents.handle(message)
+      } else if (isShell(message)) shell.handle(message)
       else if (isPhone(message)) phone.handle(message)
       else if (isRepo(message)) repo.handle(message)
       else if (isMcp(message)) mcp.handle(message)
@@ -322,6 +330,7 @@ export function startEngine(
       else if (isDevices(message)) devices.handle(message)
       else if (isComputer(message)) computer.handle(message)
       else if (isSchedules(message)) schedules.handle(message)
+      else if (isImports(message)) imports.handle(message)
     },
     on,
   }

@@ -6,6 +6,14 @@ import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { LeftComments, ReviewBar, useLineComments } from '../features/review/Review'
+import {
+  FileActions,
+  HunkActions,
+  HunkNotes,
+  useHunkReview,
+  type FileReview,
+} from '../features/review/hunks'
+import { useCurrentChat, useSummary } from '../chat/store'
 import { CommitBox } from './Commit'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
@@ -54,6 +62,38 @@ export function ChangesPane({ active }: PaneProps) {
   const [startError, setStartError] = useState<string | null>(null)
   const starting = useRef(false)
   const shownPath = useRef(folder.path)
+  const current = useCurrentChat()
+  const summary = useSummary(folder.chat ? current : null)
+  const hunks = useHunkReview(
+    folder.chat ? current : null,
+    data,
+    openFiles.length > 0,
+    summary?.state === 'running' || summary?.state === 'waiting',
+    () => setSpins((n) => n + 1),
+  )
+  // A file's diff is kept by its counts (keyOf), so a file that comes back to counts it had
+  // before (an undo, then another) showed the diff of that earlier state, and its hunks found
+  // no actions. The server's hunk ids follow the file's content: when they change, the file's
+  // diff is read again.
+  const hunkIds = useRef(new Map<string, string>())
+  useEffect(() => {
+    const changed: string[] = []
+    for (const [path, file] of hunks.files) {
+      const ids = file.hunks.map((hunk) => hunk.id).join(',')
+      const before = hunkIds.current.get(path)
+      if (before !== undefined && before !== ids) changed.push(path)
+      hunkIds.current.set(path, ids)
+    }
+    // A file the server no longer lists (all undone) is read again when it comes back.
+    for (const path of hunkIds.current.keys())
+      if (!hunks.files.has(path)) hunkIds.current.set(path, '')
+    if (changed.length === 0) return
+    setPatches((all) =>
+      Object.fromEntries(
+        Object.entries(all).filter(([key]) => !changed.some((path) => key.startsWith(`${path}:`))),
+      ),
+    )
+  }, [hunks.files])
 
   useEffect(() => {
     setData(null)
@@ -138,6 +178,13 @@ export function ChangesPane({ active }: PaneProps) {
         </Tool>
       </PaneHead>
       <div className="yl-pane__body">
+        <HunkNotes
+          notes={hunks.notes}
+          busy={hunks.busy}
+          running={hunks.running}
+          onPutBack={hunks.putBack}
+          onDismiss={hunks.dismiss}
+        />
         {!folder.path ? (
           <NoFolder what="changes" />
         ) : !data ? (
@@ -189,6 +236,7 @@ export function ChangesPane({ active }: PaneProps) {
                 change={change}
                 open={openFiles.includes(change.file)}
                 patch={patches[keyOf(change)]}
+                review={hunks.review(change.file)}
                 onToggle={() => toggle(change.file)}
               />
             ))}
@@ -238,11 +286,13 @@ function ChangeRow({
   change,
   open,
   patch,
+  review,
   onToggle,
 }: {
   change: Change
   open: boolean
   patch: Patch | undefined
+  review: FileReview | undefined
   onToggle: () => void
 }) {
   const { dir, name } = split(change.file)
@@ -284,13 +334,21 @@ function ChangeRow({
         </span>
       </button>
       <div className="yl-acc" data-open={open || undefined}>
-        <div className="yl-acc__inner">{drawn && <Diff file={change.file} patch={patch} />}</div>
+        <div className="yl-acc__inner">
+          {drawn && <Diff file={change.file} patch={patch} review={review} />}
+        </div>
       </div>
     </div>
   )
 }
 
-type Line = { kind: 'hunk' | 'add' | 'del' | 'ctx' | 'note'; text: string; n?: number }
+/** `raw`: a hunk's own header line, by which its actions find the server's hunk. */
+type Line = {
+  kind: 'hunk' | 'add' | 'del' | 'ctx' | 'note'
+  text: string
+  n?: number
+  raw?: string
+}
 
 function parse(patch: string): Line[] {
   const lines: Line[] = []
@@ -307,6 +365,7 @@ function parse(patch: string): Line[] {
       lines.push({
         kind: 'hunk',
         text: where || (span > 1 ? `Lines ${now}–${now + span - 1}` : `Line ${now}`),
+        raw: line,
       })
     } else if (line.startsWith('+')) lines.push({ kind: 'add', text: line.slice(1), n: now++ })
     else if (line.startsWith('-')) lines.push({ kind: 'del', text: line.slice(1), n: old++ })
@@ -319,8 +378,18 @@ function parse(patch: string): Line[] {
   return lines
 }
 
-function Diff({ file, patch }: { file: string; patch: Patch | undefined }) {
+function Diff({
+  file,
+  patch,
+  review: hunks,
+}: {
+  file: string
+  patch: Patch | undefined
+  review?: FileReview | undefined
+}) {
   const [all, setAll] = useState(false)
+  // Kept hunks the user opened again; every other kept one is folded to its header.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set())
   const review = useLineComments(file)
   if (!patch || patch.patch === '') {
     return (
@@ -332,32 +401,64 @@ function Diff({ file, patch }: { file: string; patch: Patch | undefined }) {
     )
   }
   if (patch.patch === null)
-    return <p className="yl-diff__quiet">A binary file: no lines to show.</p>
+    return (
+      <>
+        {hunks && <FileActions review={hunks} />}
+        <p className="yl-diff__quiet">A binary file: no lines to show.</p>
+      </>
+    )
   const lines = parse(patch.patch)
   const shown = all ? lines : lines.slice(0, FIRST_LINES)
   const marks = review?.marks(shown)
+  // The server's hunk each header stands for; a kept one folds the lines under it.
+  let folded = false
   return (
-    <div className="yl-diff">
-      {shown.map((line, i) => (
-        <Fragment key={i}>
-          <div className="yl-diff__line" data-kind={line.kind} data-picked={marks?.picked(i)}>
-            {marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>}
-            <span className="yl-diff__sign">
-              {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}
-            </span>
-            <span className="yl-diff__text">{line.text || ' '}</span>
-          </div>
-          {marks?.under(i)}
-        </Fragment>
-      ))}
-      {marks?.rest}
-      {!all && lines.length > FIRST_LINES && (
-        <button className="yl-more" onClick={() => setAll(true)}>
-          Show all {lines.length.toLocaleString()} lines
-        </button>
-      )}
-      {patch.truncated && all && <p className="yl-diff__quiet">The rest is too long to show.</p>}
-    </div>
+    <>
+      {hunks && <FileActions review={hunks} />}
+      <div className="yl-diff">
+        {shown.map((line, i) => {
+          const hunk =
+            line.kind === 'hunk' && line.raw && hunks && !hunks.whole
+              ? hunks.hunkAt(line.raw)
+              : undefined
+          if (line.kind === 'hunk') folded = hunk?.decision === 'accept' && !unfolded.has(hunk.id)
+          else if (folded) return null
+          return (
+            <Fragment key={i}>
+              <div className="yl-diff__line" data-kind={line.kind} data-picked={marks?.picked(i)}>
+                {marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>}
+                <span className="yl-diff__sign">
+                  {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}
+                </span>
+                <span className="yl-diff__text">{line.text || ' '}</span>
+                {hunk && hunks && (
+                  <HunkActions
+                    review={hunks}
+                    hunk={hunk}
+                    folded={folded}
+                    onFold={() =>
+                      setUnfolded((open) => {
+                        const next = new Set(open)
+                        if (!next.delete(hunk.id)) next.add(hunk.id)
+                        return next
+                      })
+                    }
+                  />
+                )}
+              </div>
+              {marks?.under(i)}
+            </Fragment>
+          )
+        })}
+        {marks?.rest}
+        {!all && lines.length > FIRST_LINES && (
+          <button className="yl-more" onClick={() => setAll(true)}>
+            Show all {lines.length.toLocaleString()} lines
+          </button>
+        )}
+        {patch.truncated && all && <p className="yl-diff__quiet">The rest is too long to show.</p>}
+      </div>
+    </>
   )
 }
 

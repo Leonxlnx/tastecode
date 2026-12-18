@@ -12,9 +12,10 @@ import '../styles/new-design.css'
 import '../styles/features/tab-pages.css'
 import { AgentsCard } from '../AgentsCard'
 import { NewLook } from '../features/upgrade/NewLook'
+import { ImportOffer } from '../features/imports/ImportOffer'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { Welcome } from '../Welcome'
-import { afterSettings, mayMoveFocus, shownChatBox } from './focusReturn'
+import { afterSettings, mayMoveFocus, shownAddress, shownChatBox } from './focusReturn'
 import { recentFirst, rests } from './rest'
 import { ChatView } from '../chat/ChatView'
 import {
@@ -123,6 +124,7 @@ import { HomeBackdrop } from '../features/backdrop/home'
 import { HomeLine } from '../features/home/HomeLine'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
+import { settingsSectionFor, typesCharacter } from '../engine/lib/shortcut-keys'
 import { faceOf, shownName, useMe } from '../me'
 
 const easeDrawer = bezier(0.35, 0, 0.65, 1)
@@ -205,6 +207,12 @@ export function NewDesign() {
   const mainCard = useRef<HTMLElement>(null)
   const chat = chatOf(active)
   useEffect(() => setCurrentChat(chat), [chat])
+  // The chat last in front in a card tab: a Browser tab's notes go to its box.
+  const lastChat =
+    recent
+      .map((id) => pages.tabs.find((one) => one.id === id))
+      .map((one) => (one ? chatOf(one.page) : null))
+      .find((id) => id !== null) ?? null
   const [profileOpen, setProfileOpen] = useState(false)
   const me = useMe()
   const switcher = useRef<HTMLButtonElement>(null)
@@ -463,6 +471,25 @@ export function NewDesign() {
   // The shown page's chat box; none while the first-run sheet is up on it (it keeps the focus).
   const focusBox = () =>
     requestAnimationFrame(() => shownChatBox(shell.current)?.focus({ preventScroll: true }))
+  // What a page opened from the palette or as a new tab types into (a Browser tab's address
+  // field, a chat's box) takes the focus once it is drawn, which can take a few frames; the
+  // palette may still hold the focus while it slides away, so the focus moves unless the
+  // person already typed elsewhere.
+  const focusShown = (
+    find: (root: ParentNode | null | undefined) => HTMLElement | null,
+    frames = 12,
+  ): void => {
+    requestAnimationFrame(() => {
+      const field = find(shell.current)
+      if (!field) {
+        if (frames > 0) focusShown(find, frames - 1)
+        return
+      }
+      if (mayMoveFocus(document, document.querySelector('.yl-pal')))
+        field.focus({ preventScroll: true })
+    })
+  }
+  const focusAddress = () => focusShown(shownAddress)
 
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
@@ -493,7 +520,10 @@ export function NewDesign() {
     run: 0,
   })
   const openSettings = (section?: SettingsSection) => {
-    if (section) setSettingsAt((was) => ({ section, run: was.run + 1 }))
+    // TasteCode's: opened anew without a section (the key, the profile menu), it starts on
+    // General, not on the section another place last asked for.
+    const to = settingsSectionFor<SettingsSection>(section, active === 'settings', 'general')
+    if (to) setSettingsAt((was) => ({ section: to, run: was.run + 1 }))
     if (active === 'settings') return
     if (panel.open && panel.wide) setWide(false)
     settingsOpener.current = document.activeElement
@@ -556,6 +586,7 @@ export function NewDesign() {
     if (panel.open && panel.wide) setWide(false)
     setPages((was) => openTab(was, page))
     if (page === 'new-chat') focusBox()
+    else if (page === 'browser') focusAddress()
   }
 
   // A tab asked for elsewhere (the Browser pane's Open in a tab, a link's menu): it opens
@@ -784,7 +815,10 @@ export function NewDesign() {
           label: one.title || 'New chat',
           detail: one.cwd ? folderOf(one.cwd) : 'No folder',
           icon: <ChatIcon />,
-          run: () => go(`chat:${one.id}`),
+          run: () => {
+            go(`chat:${one.id}`)
+            focusShown(shownChatBox)
+          },
         })),
       ...[NO_FOLDER, ...allProjects(workspace.opened)]
         .filter((project, at, all) => all.findIndex((one) => one.id === project.id) === at)
@@ -872,6 +906,8 @@ export function NewDesign() {
       }
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey) return
       if (e.altKey) {
+        // TasteCode's: AltGr arrives as Ctrl+Alt on Windows; AltGr+E types €, it hides nothing.
+        if (typesCharacter(e, MAC)) return
         if (e.code === 'KeyB') {
           e.preventDefault()
           toggleRightPanel()
@@ -1048,6 +1084,8 @@ export function NewDesign() {
           <ConnectionLine />
           {/* Once, after the classic interface: what changed (features/upgrade/NewLook.tsx). */}
           <NewLook />
+          {/* Once, on a first start: the chats other agents saved here (features/imports). */}
+          <ImportOffer />
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
           <AgentsCard onOpen={openSettings} />
         </div>
@@ -1104,6 +1142,7 @@ export function NewDesign() {
                       close={() => closePage(tab.id)}
                       tab={{
                         start: browserStateOf(tab.state),
+                        chat: lastChat,
                         onPage: (page) =>
                           setPages((was) => withState(was, tab.id, page.url ? page : undefined)),
                       }}

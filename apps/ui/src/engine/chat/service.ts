@@ -49,6 +49,7 @@ import type { ShownPart } from './items'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
+import { createReview } from './review'
 import type { PlacesService } from './places'
 import { atRest, sending, stopping, summaryOf, track, type Live } from './summary'
 import { createWaiting } from './waiting'
@@ -361,6 +362,14 @@ export function createChatService(deps: {
 
   function canOf(source: Source | undefined, elsewhere: boolean): ChatCan {
     const can = source?.capabilities
+    // Whether it takes images: left out while that isn't known (the agents' list comes after
+    // the chats after a start), since "not known yet" is not "no"; the chat is told again
+    // when the list comes. An agent the list doesn't have takes none.
+    const images = can
+      ? can.imageFiles === true || can.images === true
+      : roster.known && !source
+        ? false
+        : undefined
     return {
       // Going back to an earlier message, and forking, have nothing behind them on the
       // server yet.
@@ -369,10 +378,13 @@ export function createChatService(deps: {
       stop: !elsewhere && can?.interrupt !== false,
       // No agent's questions can be turned off per chat on the server.
       questions: false,
-      // Unknown until the source has said: images are offered only once it says it takes them.
-      images: can ? can.imageFiles === true || can.images === true : false,
+      ...(images === undefined ? {} : { images }),
     }
   }
+
+  const sameCan = (a: ChatCan, b: ChatCan) =>
+    Object.keys(a).length === Object.keys(b).length &&
+    (Object.keys(b) as (keyof ChatCan)[]).every((key) => a[key] === b[key])
 
   function setupOf(chat: Open, entry: SessionEntry | undefined): ChatSetup {
     const before = chat.mirror.info.setup
@@ -462,6 +474,19 @@ export function createChatService(deps: {
     schedule(chat)
   }
 
+  // The agents' list came or changed: what each open chat's agent can do is read again. A
+  // chat opened before the list came was told only what was known then.
+  roster.subscribe(() => {
+    for (const chat of chats.values()) {
+      const before = chat.mirror.info.can
+      if (!before) continue
+      const can = canOf(sourceOf(chat.source), chat.elsewhere)
+      if (sameCan(before, can)) continue
+      chat.mirror.patchInfo({ can })
+      schedule(chat)
+    }
+  })
+
   /* ---------- Waiting messages, and going back (queue.ts, checkpoints.ts) ---------- */
 
   const chatOf = (ui: string) => chats.get(ui)
@@ -475,6 +500,7 @@ export function createChatService(deps: {
     reload: reread,
     why,
   })
+  const review = createReview({ request, emit, threadOf, why })
 
   /* ---------- Events ---------- */
 
@@ -1586,6 +1612,11 @@ export function createChatService(deps: {
       case 'chat.undoRestore':
       case 'chat.undoTurn':
         return points.handle(message)
+      case 'chat.diff':
+      case 'chat.reviewHunk':
+      case 'chat.reviewFile':
+      case 'chat.undoReview':
+        return review.handle(message)
     }
   }
 

@@ -38,6 +38,15 @@ export function shownChatBox(root: ParentNode | null | undefined): HTMLElement |
   return page.querySelector<HTMLElement>('.yl-chat__field')
 }
 
+/** The address field of the shown page's Browser (a Browser tab), if it is drawn yet. */
+export function shownAddress(root: ParentNode | null | undefined): HTMLInputElement | null {
+  return (
+    root
+      ?.querySelector('.yl-page[data-on]')
+      ?.querySelector<HTMLInputElement>('.yl-address__field') ?? null
+  )
+}
+
 /** Where the focus goes back to when Settings closes: what opened it while it is still there
     and can take it, else the shown page's chat box. */
 export function afterSettings(

@@ -20,6 +20,7 @@ import {
   type SitePermissionEntry,
 } from '../features/browser/shell'
 import { Heading } from '../Settings'
+import { useEscapeCloses } from './escape'
 import '../styles/features/browser-page.css'
 
 const KIND_WORDS = { camera: 'Camera', microphone: 'Microphone', notifications: 'Notifications' }
@@ -34,6 +35,7 @@ function ExtensionRow({
   const shell = browserShell()
   const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
+  useEscapeCloses(removing, () => setRemoving(false))
   const about = extension.error
     ? `Didn’t load: ${extension.error}`
     : [extension.version && `Version ${extension.version}`, extension.description]

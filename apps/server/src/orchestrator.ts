@@ -1668,10 +1668,13 @@ export class Orchestrator {
         resources: [],
         resourceTemplates: [],
       }
-      // TasteCode's entry decides it here, wherever the provider would load it from.
-      const { origin: _origin, ...own } = base
+      // TasteCode's entry decides it here, wherever the provider would load it from. One of
+      // the provider's own that is only turned off here keeps where it comes from, so it reads
+      // as the provider's server turned off, not as one added here.
+      const { origin, ...own } = base
       servers.set(config.id, {
         ...own,
+        ...(current && !config.enabled && origin ? { origin } : {}),
         scope: 'project',
         enabled: config.enabled,
         ...(!config.enabled
@@ -4384,7 +4387,23 @@ export class Orchestrator {
       })
     }
     const session = this.#get(threadId).session
-    if (!this.#activeTurns.has(threadId)) throw new Error('there is no running turn to steer')
+    // No turn runs and nothing holds the queue: it goes on by itself, in its order. "Send next
+    // now" then sends the picked prompt as a turn of its own. While a waiting prompt is on its
+    // way, or the agent still ends a stopped turn, the queue goes on once that is done; a
+    // prompt picked first before stays first. One that has gone already is not sent again.
+    if (!this.#activeTurns.has(threadId)) {
+      if (this.#drainingQueues.has(threadId)) return
+      if (!this.isTurnRunning(threadId)) {
+        if (!this.#queueEntries(threadId).some((item) => item.id === queuedTurnId)) return
+        const settling = this.#settlingStops.get(threadId)
+        if (settling) {
+          settling.sendFirst ??= queuedTurnId
+          return
+        }
+        return this.#drainQueueOnce(threadId, queuedTurnId)
+      }
+      throw new Error('there is no running turn to steer')
+    }
     if (!session.capabilities.steer || !session.steer) {
       throw new Error('this agent does not support steering a running turn')
     }

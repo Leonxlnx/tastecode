@@ -18,8 +18,8 @@ Two parts in `packages/default-skills/skills.json` do this:
   bundled skill holds no photograph or sample picture; its only pictures are the SVG worked examples
   its sub-skills draw in code (`subskills/*/example/`).
 - `patch` lists the upstream files that the files in this folder replace, each with the sha256 of the
-  upstream file it was written against (taste-skill v2.6, branch `v2.6` at ad608c002e, since
-  2026-12-17):
+  upstream file it was written against (taste-skill v2.6.0, the release on `main` at 7de35f0ae3,
+  since 2026-12-18):
   - `SKILL.md`: the upstream text plus a section, "In Syntax: no picture library". It says that
     `photos.mjs` deals no library frame and runs no live search, that the user's files are what
     `style.mjs --image`, `look.mjs --assets` and `ground.mjs --src` take, that a section without the

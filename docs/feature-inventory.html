@@ -410,7 +410,11 @@
                   the session; Stop uses the original thread and turn IDs; automatic review runs
                   without status or result cards in the chat; questions with blank headers, text or
                   option descriptions are filled from their other fields, and one that still cannot
-                  be shown is answered empty instead of blocking the turn</span
+                  be shown is answered empty instead of blocking the turn; an ask about one tool
+                  call (the app's Browser and computer tools, a skill, an MCP server's tool) says
+                  what the call does in the words of its row, not the raw tool id, in the chat and
+                  on the Waiting page; the app's Browser rows show the page they open, and only a
+                  page off this computer counts as going online</span
                 ></span
               ></label
             >
@@ -1054,7 +1058,9 @@
                 <span class="d"
                   >starts the installed pi command without requiring a custom harness; optional
                   custom commands retain launch validation and bounded startup; unreadable frames
-                  and throwing listeners are logged without ending the turn</span
+                  and throwing listeners are logged without ending the turn. Its sign-in reads as
+                  signed in when Pi keeps auth.json or models.json in its agent folder or a provider
+                  key is in the environment (existence only; it was always "Signed out")</span
                 ></span
               ></label
             >
@@ -1336,7 +1342,7 @@
                 >Expanded setup terminal card
                 <span
                   class="ui ui-part"
-                  title="Installs and updates show their last line in the agent’s sheet (#2723); CLI sign-in runs in a server terminal; no setup card."
+                  title="Installs and updates show their last line in the agent’s sheet (#2723). A sign-in through the agent’s own CLI (Grok, OpenCode, Antigravity, Pi, ACP agents) shows that server terminal under the account’s row while it runs, taking keys and sized to the row, with the code and the page it gave over it (settings2, 18 Dec); no workspace setup card."
                   >new UI: partial, gap 55</span
                 >
                 <span class="d"
@@ -1481,7 +1487,7 @@
                 >Multiple accounts per provider
                 <span
                   class="ui ui-part"
-                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); an account goes by the name its user gave it (0.5.1&#8217;s labels, or one given with Rename on its row in Settings &gt; Agents, where nothing typed takes the name away) in its row, the account chip and the limit notes, the e-mail then in its row&#8217;s detail (S07-01, S07-07); no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799)."
+                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); an account goes by the name its user gave it (0.5.1&#8217;s labels, or one given with Rename on its row in Settings &gt; Agents, where nothing typed takes the name away) in its row, the account chip and the limit notes, the e-mail then in its row&#8217;s detail (S07-01, S07-07); no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799). Remove keeps the account&#8217;s folder and sign-in on disk and its confirmation says so (settings2); no Delete folder."
                   >new UI: partial, gap 59</span
                 >
                 <span class="d"
@@ -1783,7 +1789,7 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. @ lists MCP servers only, not project files (after launch). Draft (feat/ui-file-mentions): the designer&#8217;s @ mentions, a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent as its path in the project in the words; MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752)."
+                  title='/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. @ lists MCP servers only, not project files (after launch). Draft (feat/ui-file-mentions): the designer&#8217;s @ mentions, a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent in the words as @ and its path in the chat&#8217;s folder (@"path" when the path holds a space; the file&#8217;s text is not put in); MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752).'
                   >new UI: partial, gap 19</span
                 >
                 <span class="d"
@@ -2005,7 +2011,7 @@
                 more than 20 models notes how many of them the model picker shows
                 <span
                   class="ui ui-yes"
-                  title="Settings › Models: a switch per model, Show all and Hide all per agent, how many show, kept on the server (#2723)."
+                  title="Settings › Models: a switch per model, Show all and Hide all per agent, how many show, kept on the server (#2723); an agent whose list failed to load says so with Try again (settings2)."
                   >new UI</span
                 ></span
               ></label
@@ -2595,6 +2601,36 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Ship: commit, push and open the pull request in one go
+                <span
+                  class="ui ui-new"
+                  title="A Ship button beside Commit in the foot of Changes runs commit, push and pull request as one chain."
+                  >new in his UI</span
+                >
+                <span class="d"
+                  >Ship beside Commit opens a form like the pull request's: the commit message
+                  (drafted at once when the box was empty; its first line is the pull request's
+                  title, the rest its description) and a Draft switch. On the repository's default
+                  branch (origin's HEAD, else main, master, trunk or develop) it first starts a new
+                  branch named from the chat's title, editable, never the default one
+                  (workspace.createBranch: git switch --create, keeps the uncommitted changes, never
+                  resets an existing branch). Then workspace.commit, workspace.push (never forced,
+                  hooks run) and pullRequests.create into the default branch, one after the other;
+                  the steps show as they run. The first step that fails stops the chain and says
+                  which, with git's or gh's own words (a hook's output included); what was done
+                  stays done. No remote: committed, "nowhere to push". gh missing, signed out or a
+                  remote off GitHub: committed and pushed, and says what to do. A branch with an
+                  open pull request: the push goes to it. The result stays in the chat's Changes
+                  (the PR chip, its checks and Fix CI); Show opens it on the Pull requests page.
+                  Waits while the chat's turn runs; the server does all the git work, any provider
+                  (<code>features/commit/ship.ts</code>)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Comment on lines in Changes and send them to the chat as one message
                 <span class="ui ui-new" title="#2827">new in his UI</span>
                 <span class="d"
@@ -2645,10 +2681,20 @@
             <label
               ><input type="checkbox" /><span
                 >Per-hunk and per-file accept or reject
-                <span class="ui ui-gap">UI removed, gap 33</span>
+                <span
+                  class="ui ui-yes"
+                  title="Changes: Keep and Undo on each hunk's header line, Keep file and Undo file over the diff, an undo said over the list with Put back (features/review/hunks.tsx)."
+                  >new UI</span
+                >
                 <span class="d"
-                  >isolated chats only; Review in a Local chat shows the turn's patch, since its
-                  edits share the user's own checkout</span
+                  >in every chat with a folder, Local ones included: against the folder's last
+                  commit, as Changes shows it, never outside the chat's folder. Undo reverses only
+                  that hunk's lines and refuses when the file changed so it no longer applies; Put
+                  back restores the bytes exactly, until the chat's next turn, and only if the files
+                  still stand as the undo left them. Keep writes nothing: the hunk folds to its
+                  header, marked Kept, and counts toward "n of m kept". A rename or a binary file is
+                  one action; a new or deleted file is one hunk. The actions wait while the agent
+                  works. Line endings stay as they were under core.autocrlf</span
                 ></span
               ></label
             >
@@ -2793,21 +2839,29 @@
             <label
               ><input type="checkbox" /><span
                 >Import chats from other apps
-                <span class="ui ui-gap">UI removed, gap 66</span>
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
-                  >Settings, Import chats lists what Codex, Claude Code, Grok, T3 Code and OpenCode
-                  saved on this computer, wherever it ran: an app filter with a count per app, one
-                  framed list of folders with a count and last use (each folder names its apps
-                  once), search over titles and paths, and a tick for a whole folder or a single
-                  chat, kept across filters, with the Import bar held at the foot of the pane.
-                  Archived chats stay out until asked for. Importing makes each chosen folder a
-                  project, brings in only what was chosen, keeps what was left out available for
-                  later, and reports progress and how many chats could not be read. A chat a
-                  provider can resume keeps its session, and one T3 Code ran on a provider session
-                  is listed once; any other chat is marked Copy and its next prompt hands the
-                  transcript to a new session. The other apps' stores are only read, and T3 Code
-                  pictures are copied into the app's data folder. Desktop only: phone links cannot
-                  call it</span
+                  >New UI (feat/offer-existing-sessions): on the first start of a profile with no
+                  chats, a card at the foot of the sidebar says how many Claude Code, Codex and
+                  other sessions it found in how many projects, with Bring in (opens Settings,
+                  Import chats) and Not now (kept; a profile that already had chats is never
+                  offered). Settings, Import chats lists each folder with its count per source and a
+                  switch (all on), All folders, Bring in N chats and Look again; a line per source
+                  says whether the next message goes on in the same session or starts a new one with
+                  a copy; progress shows while it runs, and the chats that could not be read are
+                  named. Archived chats stay out. The classic interface's page had: Settings, Import
+                  chats listed what Codex, Claude Code, Grok, T3 Code and OpenCode saved on this
+                  computer, wherever it ran: an app filter with a count per app, one framed list of
+                  folders with a count and last use (each folder names its apps once), search over
+                  titles and paths, and a tick for a whole folder or a single chat, kept across
+                  filters, with the Import bar held at the foot of the pane. Archived chats stay out
+                  until asked for. Importing makes each chosen folder a project, brings in only what
+                  was chosen, keeps what was left out available for later, and reports progress and
+                  how many chats could not be read. A chat a provider can resume keeps its session,
+                  and one T3 Code ran on a provider session is listed once; any other chat is marked
+                  Copy and its next prompt hands the transcript to a new session. The other apps'
+                  stores are only read, and T3 Code pictures are copied into the app's data folder.
+                  Desktop only: phone links cannot call it</span
                 ></span
               ></label
             >
@@ -3845,7 +3899,7 @@
                 inspect, per-project scope
                 <span
                   class="ui ui-yes"
-                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again."
+                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again. One of the agent’s own turned off here keeps its origin tag instead of reading Added here, and the ACP agents’ servers are offered under ACP’s own name (settings2)."
                   >new UI</span
                 >
                 <span class="d"
@@ -4039,19 +4093,21 @@
                   tells the agent to install when it is missing; all are pinned to exact upstream
                   commits in packages/default-skills/skills.json, fetched and hash-checked by its
                   sync script (the files are not in git) and packaged as real files in
-                  resources/default-skills; taste-skill (v2.6, branch v2.6) ships without any
-                  photograph or sample picture of its own (no photo library, no live photo search,
-                  no sample photographs, posters, films or product specs), with a local patch that
-                  points it at the user's own pictures (packages/default-skills/patches); the Skills
-                  page lists them read-only under Included with TasteCode, and $ offers them in the
-                  composer (where the provider loads them as a plugin, every command list carries
-                  the bare SKILL.md name with tastecode:&lt;folder&gt; as an alias, so / shows and
-                  inserts /&lt;name&gt; even before a chat runs; a live probe's qualified row
-                  collapses into that same row); chats get a short catalog (names, one line, folder)
-                  in their instructions and read SKILL.md only when needed, Side chats and
-                  background sessions do not; Claude Code loads the folder natively as the plugin
-                  tastecode (Agent SDK plugins option and claude -p --plugin-dir) and gets no
-                  catalog; a missing bundle lists nothing and adds no catalog</span
+                  resources/default-skills; taste-skill (v2.6.0, the release on its main) ships
+                  without any photograph or sample picture of its own (no photo library, no live
+                  photo search, no sample photographs, posters, films or product specs), with a
+                  local patch that points it at the user's own pictures
+                  (packages/default-skills/patches); the Skills page lists them read-only under
+                  Included with TasteCode (with No folder picked it reads the first project listed),
+                  and $ offers them in the composer (where the provider loads them as a plugin,
+                  every command list carries the bare SKILL.md name with tastecode:&lt;folder&gt; as
+                  an alias, so / shows and inserts /&lt;name&gt; even before a chat runs; a live
+                  probe's qualified row collapses into that same row); chats get a short catalog
+                  (names, one line, folder) in their instructions and read SKILL.md only when
+                  needed, Side chats and background sessions do not; Claude Code loads the folder
+                  natively as the plugin tastecode (Agent SDK plugins option and claude -p
+                  --plugin-dir) and gets no catalog; a missing bundle lists nothing and adds no
+                  catalog</span
                 ></span
               ></label
             >
@@ -4297,7 +4353,9 @@
                   OffscreenCanvas, holds still while the window is hidden or out of focus, its page
                   tab is in the background or the wide panel covers it, rests after 20 s without
                   input, is one still frame with reduced motion, and lowers its own quality when the
-                  machine is busy; the light can follow the pointer</span
+                  machine is busy; the light can follow the pointer. An Amount of 0 reads as the
+                  switch off: stepping Amount down to 0 turns it off and keeps the last strength,
+                  which turning it on brings back</span
                 ></span
               ></label
             >
@@ -5171,9 +5229,31 @@
             <label
               ><input type="checkbox" /><span
                 >Browser element annotations
-                <span class="ui ui-gap">UI removed, gap 83</span>
+                <span
+                  class="ui ui-part"
+                  title="Notes on the page (Leon's item 4, 18 Dec): the classic client's reading of the page and its limits, a smaller mode. Not here yet: editing or removing a saved note before it goes, the chip's hover card."
+                  >new UI: partial</span
+                >
                 <span class="d"
-                  >Desktop-only toolbar mode highlights elements and saves up to 20 numbered
+                  >New UI: Notes on the page, a tool in the Browser's toolbar (the panel's and a
+                  Browser tab's) while a page is up: moving over the page outlines the element under
+                  the pointer with its tag, drawn over the page by the app (nothing is put into the
+                  page, which gets no clicks while the mode is on; the wheel still scrolls it); a
+                  click pins it with its number and opens a note field; Enter adds the note (Shift
+                  Enter a new line, Escape closes the field), up to 20 a round, numbered on from one
+                  round to the next so one chat box never holds two of a number; a bar under the
+                  address says what to do or how many notes there are, with Add to chat (Done before
+                  the first). Add to chat, Escape, the tool again, or the page going to another
+                  document, failing or crashing ends the mode and puts the notes into the chat box
+                  (the panel's: the chat on screen, New chat's on New chat; a tab's: the chat last
+                  in front), each as a picture of the visible page with the element outlined (taken
+                  by the app, at most 1600 px wide), "Note N:" and the user's words, and a text file
+                  with what finds the element (address, title, tag, selector, text, size), headed as
+                  data read from the page, not instructions, cleaned of control characters and
+                  backticks and cut to length; nothing is sent by itself. A chat whose agent takes
+                  no pictures gets the words and the file and the bar says Text only. A frame of the
+                  same site is looked into; a frame of another site is noted as a whole and says so.
+                  Classic: desktop-only toolbar mode highlights elements and saves up to 20 numbered
                   comments per round. Pins follow scrolling and resizing; comments can be edited or
                   removed. Going to another page discards the round, while a reload of the same page
                   keeps it. Add to chat puts each comment in the composer as a compact chip, also
@@ -5192,6 +5272,25 @@
                   starting another every few seconds. Rectangle selection is not included.</span
                 >
               </span></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Critique a page with the taste skill
+                <span class="ui ui-yes" title="Leon's item 5, 18 Dec.">new UI</span>
+                <span class="d"
+                  >Critique, a tool in the Browser's toolbar (the panel's and a Browser tab's) while
+                  a page is up: it puts a picture of the visible page at its current width (taken by
+                  the app, at most 1600 px wide; not the full height) and a request into the same
+                  chat box as the notes on the page: "Critique this page with the
+                  design-taste-frontend skill. The picture shows (address) at (width) px wide. Say
+                  what looks off, then fix it in the code." Nothing is sent by itself. For a chat
+                  whose agent takes no pictures the tool is labelled, and the bar says, Critique
+                  needs an agent that takes pictures, and nothing is taken. A picture that can't be
+                  taken says so.</span
+                ></span
+              ></label
             >
           </li>
           <li>

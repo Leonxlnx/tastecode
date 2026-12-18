@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { WAITING_KEYS } from './features/waiting/keys'
 import { WAITING_WORDS } from './features/waiting/items'
 import type { Agent, AgentAccount, GitHubStatus } from '@yolren/contracts'
@@ -55,7 +55,7 @@ import {
   SettingsIcon,
   ToolIcon,
 } from './icons'
-import { projectOf, useWorkspace } from './workspace'
+import { settingsProjectOf, useWorkspace } from './workspace'
 import { panelTools } from './RightPanel'
 import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
@@ -73,12 +73,19 @@ import { AgentGroups } from './settings/AgentGroups'
 import { AgentRunRows } from './settings/InstallCard'
 import { Models, ModelsIcon } from './settings/Models'
 import { About } from './settings/About'
+import { ImportChats, ImportNavIcon } from './settings/ImportChats'
 import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { renameAccount } from './features/agentset/store'
+import { closeInnermost, useEscapeCloses } from './settings/escape'
+import { Looking } from './settings/Looking'
+import { limitsUnread } from './engine/agents/limits'
 
 const MAC = navigator.userAgent.includes('Mac')
+
+/** An agent's sign-in terminal: loaded only while one runs (it brings the terminal). */
+const SignInScreen = lazy(() => import('./settings/SignInScreen'))
 
 const HIGH = 80
 
@@ -106,6 +113,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState('')
   const editing = useRef(false)
+  useEscapeCloses(removing, () => setRemoving(false))
   const inUse = agent.active === account.id
   const state = standingText(account, now)
   const name = nameOf(agent, account)
@@ -127,15 +135,19 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
 
   // The one thing to do with it now, at the row's end (signing in only where the agent can
   // be signed in from here).
+  // TasteCode's: nothing while its sign-in is still being checked ("Checking"), where Sign in
+  // or Use would act on a state not known yet.
   const act = account.signingIn
     ? { label: 'Cancel', run: () => cancelSignIn(agent.id, account.id) }
-    : !account.signedIn
-      ? agent.login
-        ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
-        : null
-      : !inUse
-        ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
-        : null
+    : account.signedIn === null && !account.problem
+      ? null
+      : !account.signedIn
+        ? agent.login
+          ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
+          : null
+        : !inUse
+          ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
+          : null
 
   return (
     <div className="yl-set__account" data-open={open ? '' : undefined}>
@@ -192,6 +204,12 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
         )}
       </div>
 
+      {account.signingIn && account.signInTerminal && (
+        <Suspense fallback={null}>
+          <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
+        </Suspense>
+      )}
+
       <div className="yl-acc" data-open={open ? '' : undefined} inert={!open}>
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
@@ -243,7 +261,12 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
               </>
             ) : removing ? (
               <div className="yl-set__ask">
-                <span>Remove this account and its settings from {PRODUCT_NAME}?</span>
+                {/* TasteCode's: the server keeps the account's folder and its sign-in unless
+                    asked to delete them (`accounts.remove` deleteHome), which this never asks. */}
+                <span>
+                  Remove this account from {PRODUCT_NAME}? Its folder and sign-in stay on this
+                  computer.
+                </span>
                 <button className="yl-set__btn" onClick={() => setRemoving(false)}>
                   Cancel
                 </button>
@@ -357,6 +380,7 @@ export type SettingsSection =
   | 'general'
   | 'appearance'
   | 'agents'
+  | 'import'
   | 'models'
   | 'usage'
   | 'connections'
@@ -372,6 +396,9 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
   { id: 'appearance', label: 'Appearance', icon: <AppearanceNavIcon /> },
   { id: 'agents', label: 'Agents', icon: <AgentsIcon /> },
+  ...(host.engine
+    ? [{ id: 'import' as const, label: 'Import chats', icon: <ImportNavIcon /> }]
+    : []),
   { id: 'models', label: 'Models', icon: <ModelsIcon /> },
   ...(usageAvailable ? [{ id: 'usage' as const, label: 'Usage', icon: <UsageNavIcon /> }] : []),
   { id: 'connections', label: 'Connections', icon: <PlugIcon /> },
@@ -522,7 +549,8 @@ function General() {
           Send a test
           <span className="yl-set__end" key={tested ?? ''}>
             {tested === 'sent'
-              ? 'Sent: look at the top right of your screen'
+              ? // TasteCode's: Windows shows notifications at the bottom right.
+                `Sent: look at the ${WINDOWS ? 'bottom' : 'top'} right of your screen`
               : tested === 'blocked'
                 ? 'Your browser blocks them'
                 : ''}
@@ -588,8 +616,17 @@ function SendTestIcon() {
 }
 
 function Agents() {
-  const { known, agents } = useAgents()
+  const { known, complete, agents } = useAgents()
   const now = useNow()
+  // TasteCode's: a provider whose limits are read only for a view that shows them (Claude
+  // Code) read "Its limits haven't been read yet" until Read limits again was pressed. This
+  // page shows them, so it reads them once as it opens.
+  const readLimits = useRef(false)
+  useEffect(() => {
+    if (readLimits.current || !complete || !limitsUnread(agents)) return
+    readLimits.current = true
+    refreshAgents()
+  }, [complete, agents])
   return (
     <>
       <Heading title="Agents">
@@ -607,7 +644,7 @@ function Agents() {
       {known ? (
         agents.map((agent) => <AgentSheet key={agent.id} agent={agent} now={now} />)
       ) : (
-        <p className="yl-set__hint">Looking for your agents…</p>
+        <Looking />
       )}
       <AgentGroups />
     </>
@@ -704,8 +741,7 @@ export function Field({
 
 function useFolder() {
   const workspace = useWorkspace()
-  const project = projectOf(workspace)
-  const real = project.opened ? project : null
+  const real = settingsProjectOf(workspace)
   return { cwd: real?.id ?? '', name: real?.name ?? null }
 }
 
@@ -1001,6 +1037,8 @@ export function Settings({
         return
       }
       e.preventDefault()
+      // A confirmation or a form open in a page closes first.
+      if (closeInnermost()) return
       onClose()
     }
     document.addEventListener('keydown', onKey)
@@ -1034,6 +1072,7 @@ export function Settings({
           {section === 'general' && <General />}
           {section === 'appearance' && <Backdrop />}
           {section === 'agents' && <Agents />}
+          {section === 'import' && <ImportChats />}
           {section === 'models' && <Models />}
           {section === 'usage' && <Usage />}
           {section === 'connections' && <Connections />}

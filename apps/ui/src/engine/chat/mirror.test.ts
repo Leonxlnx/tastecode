@@ -320,6 +320,54 @@ describe('tools', () => {
     })
   })
 
+  it('counts a whole-file Write over a file that was there by the turn’s own diff', () => {
+    // The agent's Write carries the whole file and cannot say it was there; the server works
+    // the turn's change out from its checkpoint once the turn has ended, and that says.
+    const written = ['--- /dev/null', '+++ b/src/app.js', '@@ -0,0 +1,3 @@', '+a', '+B', '+c'].join(
+      '\n',
+    )
+    const checkpoint = [
+      'diff --git a/src/app.js b/src/app.js',
+      '--- a/src/app.js',
+      '+++ b/src/app.js',
+      '@@ -1,3 +1,3 @@',
+      ' a',
+      '-b',
+      '+B',
+      ' c',
+    ].join('\n')
+    const events: DomainEvent[] = [
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/app.js', text: written }),
+      completed(),
+      { type: 'diff.updated', turnId: 't1', diff: checkpoint },
+    ]
+    const live = run(events)
+    const turn = live.history().items.find((one) => one.kind === 'turn')
+    expect(turn).toMatchObject({ files: [{ path: 'src/app.js', added: 1, removed: 1 }] })
+    expect(live.info.files).toEqual([{ path: 'src/app.js', added: 1, removed: 1 }])
+    // Read again from the chat's log, the same.
+    const replayed = mirror()
+    replayed.replay(log(events))
+    expect(replayed.history().items.find((one) => one.kind === 'turn')).toMatchObject({
+      files: [{ path: 'src/app.js', added: 1, removed: 1 }],
+    })
+    expect(replayed.info.files).toEqual([{ path: 'src/app.js', added: 1, removed: 1 }])
+  })
+
+  it('keeps the card of an ended turn when its change is undone later', () => {
+    const diff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-old', '+new'].join('\n')
+    const chat = run([
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/a.ts', text: diff }),
+      completed(),
+      { type: 'diff.updated', turnId: 't1', diff: '' },
+    ])
+    expect(chat.history().items.find((one) => one.kind === 'turn')).toMatchObject({
+      files: [{ path: 'src/a.ts', added: 1, removed: 1 }],
+    })
+  })
+
   it('reads a tool call by its name and arguments', () => {
     const chat = run([
       started(),
@@ -347,16 +395,51 @@ describe('tools', () => {
     'mcp__tastecode__browser_read_text',
     'tastecode.browser_read_text',
     'tastecode_browser_read_text',
-  ])('names the app’s own tool server by the product: %s', (name) => {
+  ])('says what the app’s own Browser tool does, in each form engines name it: %s', (name) => {
     const chat = run([
       started(),
-      end({ id: 'x1', type: 'tool_call', text: `${name}\n{"url":"http://127.0.0.1"}\nok` }),
+      end({ id: 'x1', type: 'tool_call', text: `${name}\n{"selector":"#count"}\nok` }),
     ])
     expect(chat.history().items[0]).toMatchObject({
       name,
+      tool: 'other',
       title: 'Browser read text',
-      detail: PRODUCT_NAME,
+      detail: '#count',
     })
+  })
+
+  // D7 of the first real-agent run: every Browser row said "Syntax", and a page on 127.0.0.1
+  // counted as going online.
+  it('shows the page a Browser row opens, and calls only a page elsewhere going online', () => {
+    const chat = run([
+      started(),
+      end({
+        id: 'x1',
+        type: 'tool_call',
+        text: 'mcp__tastecode__browser_open\n{"url":"http://127.0.0.1:5102/"}\nok',
+      }),
+      end({
+        id: 'x2',
+        type: 'tool_call',
+        text: 'mcp__tastecode__browser_navigate\n{"url":"https://example.com/docs"}\nok',
+      }),
+      end({ id: 'x3', type: 'tool_call', text: 'mcp__tastecode__browser_click\n{"x":4,"y":9}' }),
+    ])
+    expect(chat.history().items.slice(0, 3)).toEqual([
+      expect.objectContaining({
+        tool: 'other',
+        title: 'Browser open',
+        detail: '127.0.0.1:5102',
+      }),
+      expect.objectContaining({
+        tool: 'web',
+        title: 'Browser navigate',
+        detail: 'example.com/docs',
+      }),
+      expect.objectContaining({ tool: 'other', title: 'Browser click', detail: '4, 9' }),
+    ])
+    for (const row of chat.history().items.slice(0, 3))
+      expect(row).not.toMatchObject({ detail: PRODUCT_NAME })
   })
 
   // The simulator's server is the app's too (id `tastecode-simulator`, kept for the same reason).
@@ -413,9 +496,54 @@ describe('tools', () => {
       completed('t1', 'interrupted'),
     ])
     const [command, text, turn] = chat.history().items
-    expect(command).toMatchObject({ state: 'failed' })
+    // Stopped, not failed: the step ends with no note, the turn's line says it was stopped.
+    expect(command).toMatchObject({ state: 'done' })
     expect(text).toEqual({ id: 'm1', kind: 'text', text: '' })
     expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('does not call the steps an agent ended as failed on a Stop failed', () => {
+    // As Claude Code's adapter ends what still runs when it is stopped: failed, then the
+    // turn's end, with nothing between.
+    const chat = run([
+      started(),
+      begin({ id: 'q1', type: 'tool_call', text: 'AskUserQuestion\n{}' }),
+      begin({ id: 'c1', type: 'command', command: 'sleep 99' }),
+      end({ id: 'q1', type: 'tool_call', text: 'AskUserQuestion\n{}', status: 'failed' }),
+      end({ id: 'c1', type: 'command', command: 'sleep 99', status: 'failed' }),
+      completed('t1', 'interrupted'),
+    ])
+    const [question, command, turn] = chat.history().items
+    expect(question).toMatchObject({ id: 'q1', state: 'done' })
+    expect(command).toMatchObject({ id: 'c1', state: 'done' })
+    expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('keeps Failed for a step that failed before the agent went on, and when not stopped', () => {
+    const stopped = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'false', status: 'failed', text: 'exit 1' }),
+      end({ id: 'm1', type: 'message', role: 'assistant', text: 'That failed, trying again.' }),
+      begin({ id: 'c2', type: 'command', command: 'sleep 99' }),
+      end({ id: 'c2', type: 'command', command: 'sleep 99', status: 'failed' }),
+      completed('t1', 'interrupted'),
+    ])
+    const rows = stopped.history().items
+    expect(rows.find((row) => row.id === 'c1')).toMatchObject({ state: 'failed' })
+    expect(rows.find((row) => row.id === 'c2')).toMatchObject({ state: 'done' })
+
+    const failed = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'false', status: 'failed' }),
+      completed('t1', 'failed'),
+    ])
+    expect(failed.history().items[0]).toMatchObject({ id: 'c1', state: 'failed' })
+    const finished = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'false', status: 'failed' }),
+      completed('t1', 'completed'),
+    ])
+    expect(finished.history().items[0]).toMatchObject({ id: 'c1', state: 'failed' })
   })
 })
 
@@ -458,6 +586,96 @@ describe('asks', () => {
     expect(chat.history().items).toEqual([
       expect.objectContaining({ id: 'ask:a1', state: 'done', output: 'ok', name: 'shell' }),
     ])
+  })
+
+  // F1 of the first real-agent run: Claude Code asks for a tool with its id on the first line,
+  // its own explanation, then the input; every such card read "Grant extra access
+  // mcp__tastecode__browser_open …".
+  const toolAsk = (id: string, name: string, input: object) => ({
+    id,
+    kind: 'permissions' as const,
+    reason: `${name}\nClaude wants to use ${name}\n${JSON.stringify(input)}`,
+    createdAt: 1,
+  })
+
+  it('names the app’s tool an ask is about in words, as the call’s row does', () => {
+    const chat = run([
+      started(),
+      {
+        type: 'approval.requested',
+        request: toolAsk('a2', 'mcp__tastecode__browser_open', { url: 'http://127.0.0.1:5102/' }),
+      },
+    ])
+    expect(chat.history().items).toEqual([
+      {
+        id: 'ask:a2',
+        kind: 'tool',
+        tool: 'other',
+        name: 'mcp__tastecode__browser_open',
+        title: 'Browser open',
+        detail: '127.0.0.1:5102',
+        state: 'asking',
+        always: ALWAYS,
+      },
+    ])
+    // The call that then starts takes the row over: one row, not two.
+    chat.settleApproval('ask:a2', true)
+    chat.apply({ type: 'approval.resolved', id: 'a2' }, 10)
+    chat.apply(
+      begin({
+        id: 'x1',
+        type: 'tool_call',
+        text: 'mcp__tastecode__browser_open\n{"url":"http://127.0.0.1:5102/"}',
+      }),
+      11,
+    )
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({
+        id: 'ask:a2',
+        state: 'running',
+        title: 'Browser open',
+      }),
+    ])
+  })
+
+  it('puts an ask about a tool on the row of the call it is about', () => {
+    const chat = run([
+      started(),
+      begin({ id: 'x1', type: 'tool_call', text: 'Skill\n{"skill":"design-taste-frontend"}' }),
+      {
+        type: 'approval.requested',
+        request: toolAsk('a3', 'Skill', { skill: 'design-taste-frontend' }),
+      },
+    ])
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({
+        id: 'x1',
+        title: 'Skill',
+        detail: 'design-taste-frontend',
+        state: 'asking',
+        always: ALWAYS,
+      }),
+    ])
+    expect(chat.approvalOf('x1')).toBe('a3')
+  })
+
+  it('keeps the old words for an ask that names no tool', () => {
+    const chat = run([
+      started(),
+      {
+        type: 'approval.requested',
+        request: {
+          id: 'a4',
+          kind: 'permissions',
+          reason: 'Requested access to the network',
+          createdAt: 1,
+        },
+      },
+    ])
+    expect(chat.history().items[0]).toMatchObject({
+      title: 'Grant extra access',
+      detail: 'Requested access to the network',
+    })
   })
 
   it('marks a refused ask denied', () => {
