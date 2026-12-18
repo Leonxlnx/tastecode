@@ -2617,8 +2617,10 @@
                   >Ship beside Commit opens a form like the pull request's: the commit message
                   (drafted at once when the box was empty; its first line is the pull request's
                   title, the rest its description) and a Draft switch. On the repository's default
-                  branch (origin's HEAD, else main, master, trunk or develop) it first starts a new
-                  branch named from the chat's title, editable, never the default one
+                  branch (origin's HEAD; without it, as after git init + remote add + push -u, the
+                  server asks the remote once by git ls-remote, else gh; still unknown on GitHub:
+                  any branch; with no GitHub remote: main, master, trunk or develop) it first starts
+                  a new branch named from the chat's title, editable, never the default one
                   (workspace.createBranch: git switch --create, keeps the uncommitted changes, never
                   resets an existing branch). Then workspace.commit, workspace.push (never forced,
                   hooks run) and pullRequests.create into the default branch, one after the other;

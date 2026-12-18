@@ -194,13 +194,18 @@ describe('ship: commit, push and open a pull request', () => {
 })
 
 describe('the default branch and the new branch’s name', () => {
-  it('knows the default branch from git, else by its usual names', () => {
+  it('knows the default branch from git, else leaves any branch first', () => {
     expect(onDefaultBranch('main', { defaultBranch: 'main' })).toBe('main')
     expect(onDefaultBranch('dev', { defaultBranch: 'dev' })).toBe('dev')
     expect(onDefaultBranch('main', { defaultBranch: 'dev' })).toBeUndefined()
     expect(onDefaultBranch('master', {})).toBe('master')
     expect(onDefaultBranch('main', null)).toBe('main')
-    expect(onDefaultBranch('fix-login', {})).toBeUndefined()
+    // Unknown on GitHub: never pushed straight, whatever its name; without a GitHub remote the
+    // usual names still count.
+    expect(onDefaultBranch('fix-login', { github: 'no-github' })).toBeUndefined()
+    expect(onDefaultBranch('main', { github: 'no-github' })).toBe('main')
+    expect(onDefaultBranch('dev', {})).toBe('dev')
+    expect(onDefaultBranch('fix-login', {})).toBe('fix-login')
     expect(onDefaultBranch(undefined, {})).toBeUndefined()
   })
 
