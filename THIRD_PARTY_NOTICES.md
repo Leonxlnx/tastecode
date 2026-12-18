@@ -26,6 +26,7 @@ The table below is generated from `licenses/direct-runtime-dependencies.json` an
 | `@fontsource-variable/inter` | Inter variable font | OFL-1.1 | [source](https://github.com/fontsource/font-files) |
 | `@lezer/highlight` | Code editor syntax highlighting | MIT | [source](https://code.haverbeke.berlin/lezer/highlight) |
 | `@napi-rs/keyring` | OS credential-store integration | MIT | [source](https://github.com/Brooooooklyn/keyring-node) |
+| `@noble/ciphers` | Phone link encryption (ChaCha20-Poly1305) | MIT | [source](https://github.com/paulmillr/noble-ciphers) |
 | `@opencode-ai/sdk` | OpenCode adapter client | MIT | [source](https://github.com/anomalyco/opencode) |
 | `@tabler/icons-react` | Interface icons | MIT | [source](https://github.com/tabler/tabler-icons) |
 | `@xterm/addon-fit` | Terminal sizing | MIT | [source](https://github.com/xtermjs/xterm.js) |

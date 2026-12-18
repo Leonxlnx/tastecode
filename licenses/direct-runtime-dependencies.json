@@ -96,6 +96,13 @@
       "source": "https://github.com/Brooooooklyn/keyring-node"
     },
     {
+      "name": "@noble/ciphers",
+      "use": "Phone link encryption (ChaCha20-Poly1305)",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/paulmillr/noble-ciphers"
+    },
+    {
       "name": "@opencode-ai/sdk",
       "use": "OpenCode adapter client",
       "license": "MIT",

@@ -1,5 +1,8 @@
+import { createCipheriv, randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
+  decryptWithKey,
+  encryptWithKey,
   generateNoiseKeyPair,
   NoiseError,
   NoiseInitiator,
@@ -125,5 +128,33 @@ describe('Noise IK', () => {
     const large = Buffer.alloc(3 * 1024 * 1024, 7)
     expect(client.receive.decrypt(server.send.encrypt(large)).equals(large)).toBe(true)
     expect(server.receive.decrypt(client.send.encrypt(large)).equals(large)).toBe(true)
+  })
+})
+
+describe('ChaCha20-Poly1305', () => {
+  // The server runs inside Electron, whose crypto has no ChaCha20-Poly1305; the phone link's
+  // cipher must still give the bytes Node's (and CryptoKit's) RFC 8439 AEAD gives.
+  it('writes what node:crypto writes, and reads it back', () => {
+    for (const size of [0, 1, 63, 64, 65, 1_000, 70_000]) {
+      const key = randomBytes(32)
+      const nonce = Buffer.alloc(12)
+      nonce.writeBigUInt64LE(7n, 4)
+      const aad = randomBytes(size % 50)
+      const plaintext = randomBytes(size)
+      const cipher = createCipheriv('chacha20-poly1305', key, nonce, { authTagLength: 16 })
+      cipher.setAAD(aad, { plaintextLength: plaintext.length })
+      const expected = Buffer.concat([
+        cipher.update(plaintext),
+        cipher.final(),
+        cipher.getAuthTag(),
+      ])
+      const written = encryptWithKey(key, 7n, aad, plaintext)
+      expect(written.equals(expected)).toBe(true)
+      expect(decryptWithKey(key, 7n, aad, written).equals(plaintext)).toBe(true)
+      const tampered = Buffer.from(written)
+      tampered[tampered.length - 1]! ^= 1
+      expect(() => decryptWithKey(key, 7n, aad, tampered)).toThrow(NoiseError)
+      expect(() => decryptWithKey(key, 8n, aad, written)).toThrow(NoiseError)
+    }
   })
 })
