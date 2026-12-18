@@ -32,6 +32,7 @@ import { FailedIcon, PlusIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading, Segments } from '../Settings'
 import { Tip } from '../Tip'
+import { useEscapeCloses } from './escape'
 import '../styles/features/mcp.css'
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
@@ -78,6 +79,7 @@ function ServerRow({
   const [busy, setBusy] = useState<AgentMcpAction | null>(null)
   const [error, setError] = useState('')
   const [said, setSaid] = useState('')
+  useEscapeCloses(removing, () => setRemoving(false))
   const signIn = state.signIn?.server === server.id ? state.signIn : undefined
   const waiting = signIn?.state === 'waiting'
   const end = stateOf(server, waiting)
@@ -302,6 +304,7 @@ function AddServer({
   const [form, setForm] = useState({ name: '', kind: 'http' as 'http' | 'stdio', target: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useEscapeCloses(adding, () => setAdding(false))
   const nameOk = /^[\w.-]{1,64}$/.test(form.name.trim())
   const targetOk =
     form.kind === 'http' ? /^https?:\/\/\S+$/.test(form.target.trim()) : !!form.target.trim()
@@ -408,6 +411,7 @@ function TurnOffByName({
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useEscapeCloses(open, () => setOpen(false))
   const ok = !!name.trim()
   const turnOff = async () => {
     if (!ok || busy) return

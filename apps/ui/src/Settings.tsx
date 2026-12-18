@@ -75,6 +75,7 @@ import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { renameAccount } from './features/agentset/store'
+import { closeInnermost, useEscapeCloses } from './settings/escape'
 import { limitsUnread } from './engine/agents/limits'
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -108,6 +109,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState('')
   const editing = useRef(false)
+  useEscapeCloses(removing, () => setRemoving(false))
   const inUse = agent.active === account.id
   const state = standingText(account, now)
   const name = nameOf(agent, account)
@@ -1020,6 +1022,8 @@ export function Settings({
         return
       }
       e.preventDefault()
+      // A confirmation or a form open in a page closes first.
+      if (closeInnermost()) return
       onClose()
     }
     document.addEventListener('keydown', onKey)
