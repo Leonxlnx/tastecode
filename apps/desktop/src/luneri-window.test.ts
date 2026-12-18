@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
+  LUNERI_HEAD_HEIGHT,
   LUNERI_MIN_SIZE,
   luneriInitialState,
   luneriTitleBarOptions,
@@ -13,9 +16,17 @@ describe('luneriTitleBarOptions', () => {
   it('keeps the macOS traffic lights inside the page top row', () => {
     expect(luneriTitleBarOptions('darwin')).toEqual({
       titleBarStyle: 'hiddenInset',
-      trafficLightPosition: { x: 16, y: 13 },
+      trafficLightPosition: { x: 16, y: 15 },
     })
-    expect(luneriTitleBarOptions('darwin', 14).trafficLightPosition).toEqual({ x: 14, y: 13 })
+    expect(luneriTitleBarOptions('darwin', 14).trafficLightPosition).toEqual({ x: 14, y: 15 })
+  })
+
+  it('uses the same top row height as the page', () => {
+    const css = readFileSync(
+      fileURLToPath(new URL('../../ui/src/styles/desktop.css', import.meta.url)),
+      'utf8',
+    )
+    expect(css).toMatch(new RegExp(`--nd-head-h: ${LUNERI_HEAD_HEIGHT}px;`))
   })
 
   it('has no native caption buttons or overlay on Windows and Linux', () => {

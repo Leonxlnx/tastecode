@@ -2027,6 +2027,11 @@ export function startServer(
         await (await usageHistoryService()).resetAndRefresh()
         return { started: true as const }
 
+      case 'profile.stats': {
+        const p = parseParams(method, params)
+        return store.profileStats(p.timeZone)
+      }
+
       case 'usage.consumeReset': {
         const p = parseParams(method, params)
         return orchestrator.consumeRateLimitReset(

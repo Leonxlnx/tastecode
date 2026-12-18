@@ -23,12 +23,15 @@ import {
 } from '../core/roster'
 import { parseSourceId, sourceId } from '../core/sources'
 import { rosterComplete } from './complete'
-import type { LimitSource } from './limits'
+import { resetsOf, rowsOf, type LimitSource } from './limits'
 import { accountLabel } from './words'
 import { accountKey, agentsOf, limitKey, type AuthRead, type SigningIn } from './state'
 
 /** Focus fires often: a refresh without `now` skips what was read this recently. */
 const QUIET_MS = 60_000
+/** The designer's words when a reset was asked for and none was spent. */
+export const NOTHING_TO_RESET = 'No limit was full, so no reset was spent'
+export const NO_RESETS_LEFT = 'No resets left on this account'
 /** The longest the first full roster is waited for: a sign-in or a list of models that never
     answers can't keep the chat box from sending for good. */
 const COMPLETE_WITHIN_MS = 20_000
@@ -69,6 +72,8 @@ export function createAgentsService(deps: {
   const signing = new Map<string, SigningIn>()
   const problems = new Map<string, string>()
   const limits = new Map<string, { source: LimitSource; readAt: number }>()
+  /** The accounts spending a limit reset now, by `accountKey`: one at a time each. */
+  const resetting = new Set<string>()
   /** When each account's sign-in was last asked, by `accountKey`. */
   const asked = new Map<string, number>()
   const limitsAsked = new Map<string, number>()
@@ -115,6 +120,7 @@ export function createAgentsService(deps: {
           signing,
           problems,
           limits,
+          resetting,
           now: Date.now(),
         }),
       })
@@ -300,6 +306,37 @@ export function createAgentsService(deps: {
     say()
   }
 
+  /**
+   * Spends ONE of an account's limit resets (the designer's `spendReset`): only when the window
+   * asks (the person's confirmed click), never while one is being spent for that account, and
+   * only when its readings say it has one. Each ask carries its own idempotency key, so a
+   * retry of the same request is never a second reset.
+   */
+  async function spendReset(source: Source, account: string, key: string) {
+    if (extra.detail(source.id)?.kind !== 'provider' || resetting.has(key)) return
+    const provider = source.ref.provider
+    if (!resetsOf(rowsOf(limits.get(limitKey(provider, account))?.source))) return
+    resetting.add(key)
+    problems.delete(key)
+    say()
+    let said = ''
+    try {
+      const { outcome } = await connection.request('usage.consumeReset', {
+        provider,
+        ...(account !== DEFAULT_ACCOUNT ? { accountId: account } : {}),
+        idempotencyKey: crypto.randomUUID(),
+      })
+      if (outcome === 'nothingToReset') said = NOTHING_TO_RESET
+      else if (outcome === 'noCredit') said = NO_RESETS_LEFT
+    } catch (error) {
+      said = message(error)
+    }
+    resetting.delete(key)
+    await readLimits(source, account, 'refresh')
+    if (said) problems.set(key, said)
+    say()
+  }
+
   function handle(incoming: AgentsClientMessage) {
     switch (incoming.type) {
       case 'agents.watch':
@@ -370,6 +407,11 @@ export function createAgentsService(deps: {
       case 'agents.cancelSignIn': {
         const found = find(incoming.agent, incoming.account)
         if (found) void cancel(found.source, found.account)
+        return
+      }
+      case 'agents.reset': {
+        const found = find(incoming.agent, incoming.account)
+        if (found) void spendReset(found.source, found.account, found.key)
         return
       }
       case 'agents.signOut': {
