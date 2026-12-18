@@ -2261,6 +2261,8 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__dlt .yl-vis__delta[data-bad] {
   color: var(--yl-warn-2);
+}
+
 .yl-vis__body {
   min-width: 0;
 }
