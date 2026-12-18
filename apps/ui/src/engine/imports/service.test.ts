@@ -173,4 +173,46 @@ describe('the imports half of the engine', () => {
     await settle()
     expect(t.last().failed).toBe('An import is already running.')
   })
+
+  it('sends one start for a double click, before the server has answered the first', async () => {
+    let answer: (() => void) | undefined
+    const t = setup((method) => {
+      if (method === 'chatImport.scan') return { sources: [], chats: [], folders: [] }
+      return new Promise((resolve) => {
+        answer = () =>
+          resolve({ state: 'running', done: 0, total: 1, imported: 0, failed: 0, projects: [] })
+      })
+    })
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    t.imports.handle({ type: 'imports.start', chats: ['codex:x'] })
+    t.imports.handle({ type: 'imports.start', chats: ['codex:x'] })
+    await settle()
+    answer?.()
+    await settle()
+    t.imports.handle({ type: 'imports.start', chats: ['codex:x'] })
+    await settle()
+    expect(t.methods().filter((method) => method === 'chatImport.start')).toHaveLength(1)
+    expect(t.last().failed).toBeUndefined()
+    expect(t.last().job).toMatchObject({ state: 'running' })
+  })
+
+  it('drops "already running" once the import under way has ended', async () => {
+    const t = setup((method) => {
+      if (method === 'chatImport.scan') return { sources: [], chats: [], folders: [] }
+      throw new Error('An import is already running.')
+    })
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    t.imports.handle({ type: 'imports.start', chats: ['codex:x'] })
+    await settle()
+    expect(t.last().failed).toBe('An import is already running.')
+    const job = { done: 0, total: 1, imported: 0, failed: 0, projects: [] }
+    t.transport.emit('chatImport.progress', { state: 'running', ...job })
+    await settle()
+    expect(t.last().failed).toBe('An import is already running.')
+    t.transport.emit('chatImport.progress', { ...job, state: 'finished', done: 1, imported: 1 })
+    await settle()
+    expect(t.last().failed).toBeUndefined()
+  })
 })
