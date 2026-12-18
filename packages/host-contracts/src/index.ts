@@ -31,10 +31,13 @@ import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
 import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
+import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
 import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
 import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
+import type { BackgroundClientMessage, BackgroundHostMessage } from './background-extra'
 
 export * from './agents-extra'
+export * from './background-extra'
 export * from './agentset-extra'
 export * from './answers-extra'
 export * from './browser-extra'
@@ -59,6 +62,7 @@ export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
 export * from './composer-extra'
+export * from './schedules-extra'
 export * from './profile-extra'
 
 /** Window → host. */
@@ -214,9 +218,11 @@ export type ClientMessage =
   | AgentBrowserClientMessage
   | DevicesClientMessage
   | ComputerClientMessage
+  | SchedulesClientMessage
   | ChangesClientMessage
   | ProfileClientMessage
   | ImportsClientMessage
+  | BackgroundClientMessage
 
 export type HostMessage =
   | { type: 'ready'; platform: string; shell: string }
@@ -333,8 +339,10 @@ export type HostMessage =
   | AgentBrowserHostMessage
   | DevicesHostMessage
   | ComputerHostMessage
+  | SchedulesHostMessage
   | ProfileHostMessage
   | ImportsHostMessage
+  | BackgroundHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
