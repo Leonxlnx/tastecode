@@ -9270,6 +9270,29 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     await orchestrator.disposeAll()
   })
 
+  it('undoes a hunk and a file in its own checkout, never in the project folder', async () => {
+    const { orchestrator, store } = harness(trees)
+    const owner = await orchestrator.startThread('codex', repo, { isolate: true })
+    const checkout = store.thread(owner.id)!.worktreePath!
+    // The project folder has work of its own in the same file, and a file the checkout lacks.
+    writeFileSync(path.join(repo, 'file.txt'), 'the project folder’s own work\n')
+    writeFileSync(path.join(repo, 'mine.txt'), 'untracked here\n')
+    const before = folderHash(repo)
+    writeFileSync(path.join(checkout, 'file.txt'), 'agent work\n')
+    writeFileSync(path.join(checkout, 'new.txt'), 'agent file\n')
+
+    const diff = await orchestrator.diff(owner.id)
+    const file = diff.files.find((one) => one.path === 'file.txt')!
+    await orchestrator.reviewHunk(owner.id, diff.version, file.path, file.hunks[0]!.id, 'reject')
+    expect(readFileSync(path.join(checkout, 'file.txt'), 'utf8')).toBe('original\n')
+    const again = await orchestrator.diff(owner.id)
+    await orchestrator.reviewFile(owner.id, again.version, 'new.txt', 'reject')
+    expect(existsSync(path.join(checkout, 'new.txt'))).toBe(false)
+
+    expect(folderHash(repo)).toBe(before)
+    await orchestrator.disposeAll()
+  })
+
   it('runs the agent in its own checkout, not in the project folder', async () => {
     const { startedIn, orchestrator } = harness(trees)
 
@@ -10708,3 +10731,26 @@ describe('a send right after a launch', () => {
     }
   })
 })
+
+/** A folder's files (not .git) with their contents, and git's view of it: what changes when
+    anything is written there, a commit, a branch switch or a reset included. */
+function folderHash(folder: string): string {
+  const files: string[] = []
+  const walk = (at: string) => {
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      if (entry.name === '.git') continue
+      const full = path.join(at, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else files.push(`${path.relative(folder, full)}\n${readFileSync(full, 'utf8')}`)
+    }
+  }
+  walk(folder)
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: folder, windowsHide: true, encoding: 'utf8' })
+  return JSON.stringify([
+    files.sort(),
+    git('rev-parse', 'HEAD'),
+    git('symbolic-ref', '-q', 'HEAD'),
+    git('status', '--porcelain', '--untracked-files=all'),
+  ])
+}
