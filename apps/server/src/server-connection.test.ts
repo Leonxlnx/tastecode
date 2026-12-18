@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -1217,6 +1217,63 @@ describe('git writes in a chat checkout', () => {
     expect(git(worktreePath, 'symbolic-ref', '--short', 'HEAD')).toBe('chat/two')
     expect(git(worktreePath, 'status', '--porcelain')).toBe('?? next.txt')
     expect(state.idleCheckouts).toEqual([worktreePath, worktreePath])
+  })
+
+  it('commits, branches and pushes a worktree chat in its checkout, never in the project folder', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'harness-workspace-git-own-'))
+    temporary.push(root)
+    vi.stubEnv('GIT_CEILING_DIRECTORIES', root)
+    const projectPath = path.join(root, 'project')
+    const worktreePath = path.join(root, 'trees', 'chat-one')
+    const remote = path.join(root, 'remote.git')
+    await mkdir(projectPath)
+    git(root, 'init', '-q', '--bare', remote)
+    git(projectPath, 'init', '-q', '-b', 'main')
+    git(projectPath, 'config', 'user.email', 'test@example.com')
+    git(projectPath, 'config', 'user.name', 'Test')
+    git(projectPath, 'config', 'commit.gpgsign', 'false')
+    git(projectPath, 'remote', 'add', 'origin', remote)
+    await writeFile(path.join(projectPath, 'file.txt'), 'first\n')
+    git(projectPath, 'add', '.')
+    git(projectPath, 'commit', '-q', '-m', 'first')
+    // A real private checkout of the project, as an isolated chat gets.
+    git(projectPath, 'worktree', 'add', '-q', '-b', 'chat/one', worktreePath)
+    // The project folder has uncommitted work of its own.
+    await writeFile(path.join(projectPath, 'file.txt'), 'the project folder’s own work\n')
+    await writeFile(path.join(projectPath, 'mine.txt'), 'untracked here\n')
+    const before = await folderHash(projectPath)
+    await writeFile(path.join(worktreePath, 'file.txt'), 'agent work\n')
+    await writeFile(path.join(worktreePath, 'new.txt'), 'agent file\n')
+    state.projects.push({ path: projectPath })
+    state.threads.set('own-thread', { projectPath, worktreePath })
+    const { port } = await listen()
+    const checkout = { projectPath, threadId: 'own-thread' }
+
+    const committed = await call(port, 'workspace.commit', {
+      ...checkout,
+      message: 'feat: in the checkout',
+      includeUntracked: true,
+    })
+    expect(committed).toEqual({
+      id: 'git',
+      result: { commit: git(worktreePath, 'rev-parse', 'HEAD'), branch: 'chat/one' },
+    })
+    expect(git(worktreePath, 'status', '--porcelain')).toBe('')
+    expect(await call(port, 'workspace.push', checkout)).toEqual({
+      id: 'git',
+      result: { branch: 'chat/one', remote: 'origin' },
+    })
+    expect(git(remote, 'rev-parse', 'refs/heads/chat/one')).toBe(
+      git(worktreePath, 'rev-parse', 'HEAD'),
+    )
+    expect(await call(port, 'workspace.createBranch', { ...checkout, branch: 'chat/two' })).toEqual(
+      { id: 'git', result: { branch: 'chat/two' } },
+    )
+    expect(git(worktreePath, 'symbolic-ref', '--short', 'HEAD')).toBe('chat/two')
+
+    // The project folder: the same files, the same branch and commit, the same status.
+    expect(await folderHash(projectPath)).toBe(before)
+    expect(git(projectPath, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
   })
   // Every step spawns git, which takes a while on a busy Windows machine.
 }, 60_000)
@@ -2875,3 +2932,26 @@ describe('phone links', () => {
     }
   })
 })
+
+/** A folder's files (not .git) with their contents, and git's view of it: what changes when
+    anything is written there, a commit, a branch switch or a reset included. */
+async function folderHash(folder: string): Promise<string> {
+  const files: string[] = []
+  const walk = async (at: string) => {
+    for (const entry of await readdir(at, { withFileTypes: true })) {
+      if (entry.name === '.git') continue
+      const full = path.join(at, entry.name)
+      if (entry.isDirectory()) await walk(full)
+      else files.push(`${path.relative(folder, full)}:${await readFile(full, 'utf8')}`)
+    }
+  }
+  await walk(folder)
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: folder, windowsHide: true, encoding: 'utf8' })
+  return JSON.stringify([
+    files.sort(),
+    git('rev-parse', 'HEAD'),
+    git('symbolic-ref', '-q', 'HEAD'),
+    git('status', '--porcelain', '--untracked-files=all'),
+  ])
+}

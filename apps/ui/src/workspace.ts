@@ -103,13 +103,18 @@ watchPlaces((places) => {
   for (const place of places) waiting.delete(place.path)
   set({ known: knownOf(places, state.known) })
   if (state.project === NO_FOLDER.id || host.demo) return
+  // A project whose folder is gone (moved or deleted) is listed, but a new chat there could
+  // not start: it is never the one New chat and Ctrl+T start in by themselves.
+  const gone = new Set(places.filter((place) => place.gone).map((place) => place.path))
   const all = allProjects(state.opened)
-  if (!all.some((one) => one.id === state.project)) {
-    // Removed (here, in another window, or before this launch): never a new chat's project
-    // or Settings' "here". The project you picked before it that's still there, else the
-    // folder opened here last that's still there, else No folder. Not kept as your pick.
+  if (!all.some((one) => one.id === state.project) || gone.has(state.project)) {
+    // Removed (here, in another window, or before this launch) or gone from the disk: never
+    // a new chat's project or Settings' "here". The project you picked before it that's still
+    // there, else the folder opened here last that's still there, else No folder. Not kept as
+    // your pick.
     const next =
       [...picked, ...state.opened.map((one) => one.id)]
+        .filter((id) => !gone.has(id))
         .map((id) => all.find((one) => one.id === id))
         .find((one) => one !== undefined) ?? NO_FOLDER
     set({ project: next.id, branch: next === NO_FOLDER ? state.branch : next.main })

@@ -1,6 +1,13 @@
 /** The one note the chat box shows above its card, if any. */
 export type ComposerNote =
-  'cant-run' | 'not-in-build' | 'no-agent' | 'example' | 'switch-failed' | 'cant-ask' | null
+  | 'cant-run'
+  | 'not-in-build'
+  | 'no-agent'
+  | 'example'
+  | 'switch-failed'
+  | 'folder-gone'
+  | 'cant-ask'
+  | null
 
 /**
  * Which note wins when more than one applies: the box has room for one. Git's reason for a
@@ -11,6 +18,8 @@ export type ComposerNote =
  * - `runner`: the agents have named the agent that would run the model.
  * - `example`: the project is an example, with nothing on disk.
  * - `switchFailed`: git refused the branch this new chat's folder was asked to switch to.
+ * - `gone`: the project's folder is gone (moved or deleted) as the server last looked: said
+ *   before a send, in the words the server answers a send with, over every note but git's.
  * - `cantAsk`: Ask first is chosen but the model's agent can't run it (`askLost`).
  * - `notInBuild`: the model's agent is one this build doesn't offer (a chat from an older
  *   profile): no model picked would make that agent run, so it says so instead.
@@ -26,8 +35,10 @@ export function composerNote(at: {
   cantAsk?: boolean
   noAgent?: boolean
   notInBuild?: boolean
+  gone?: boolean
 }): ComposerNote {
   if (at.switchFailed) return 'switch-failed'
+  if (at.gone) return 'folder-gone'
   if (!at.agent)
     return at.runner ? 'cant-run' : at.notInBuild ? 'not-in-build' : at.noAgent ? 'no-agent' : null
   if (at.example) return 'example'
@@ -44,3 +55,8 @@ export function composerNote(at: {
 export function askLost(chosen: string, shown: string, plan: boolean): boolean {
   return chosen === 'ask' && shown !== 'ask' && !plan
 }
+
+/** What the server answers a send in a project whose folder is gone (orchestrator.ts
+    goneFolderMessage), said before the send. */
+export const goneFolderNote = (folder: string) =>
+  `This chat's folder ${folder} is gone (moved or deleted). Put it back, or start a new chat in another project.`

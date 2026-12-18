@@ -48,6 +48,7 @@ import { ProviderAccounts } from './provider-accounts.js'
 import { providerOffered } from './provider-edition.js'
 import { DEFAULT_PORT } from './server-config.js'
 import { Store } from './store.js'
+import { createProjectFolderWatch } from './project-folders.js'
 import { createProjectListProjector, type ProjectListState } from './project-list.js'
 import { browseFolders } from './project-browser.js'
 import { createChatFolder, isChatFolder, repositoryCandidates } from './chat-folder.js'
@@ -567,7 +568,18 @@ export function startServer(
     isStopped: (threadId) => orchestrator.isStopped(threadId),
     revision: () => orchestrator.sidebarStatusRevision(),
     changesSince: (revision) => orchestrator.sidebarStatusChangesSince(revision),
+    missingFolders: () => projectFolders.missing(),
   }
+  /** Which project folders are gone, so the list says so before a chat is sent there. */
+  const projectFolders = createProjectFolderWatch({
+    folders: () =>
+      store
+        .projects()
+        // A chat's own folder is made again when its chat needs it (as a send does).
+        .filter((project) => !isChatFolder(chatFolders, project.path))
+        .map((project) => ({ path: project.path, folder: resolveWorkspacePath(project.path) })),
+    onChange: () => announceListChange(),
+  })
   /** Lets a client that holds the list apply what changed instead of reading it again. */
   const listRevisions = createProjectListRevisions({
     read: () =>
@@ -1059,6 +1071,8 @@ export function startServer(
       push.broadcast('projects.changed', listChangeData())
     }, 50)
   }
+
+  projectFolders.start()
 
   /** What changed in the list; a plain "read it again" when the list cannot be projected. */
   function listChangeData(): DataOf<'projects.changed'> {
@@ -2559,6 +2573,7 @@ export function startServer(
       chatImport.close()
       await providerHistory?.then((history) => history.close()).catch(() => undefined)
       lifecycleScheduler.dispose()
+      projectFolders.stop()
       usageHistoryClosing = true
       await usageHistory?.then((service) => service.dispose()).catch(() => undefined)
       const orchestratorClosed = orchestrator.disposeAll()
