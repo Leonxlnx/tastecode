@@ -463,19 +463,25 @@ export function NewDesign() {
   // The shown page's chat box; none while the first-run sheet is up on it (it keeps the focus).
   const focusBox = () =>
     requestAnimationFrame(() => shownChatBox(shell.current)?.focus({ preventScroll: true }))
-  // A new Browser tab takes typing in its address field, as a new chat takes it in its chat
-  // box. Its Browser can take a few frames to draw; the palette that opened it may still hold
-  // the focus while it slides away, so the focus moves unless the person already typed elsewhere.
-  const focusAddress = (frames = 12) =>
+  // What a page opened from the palette or as a new tab types into (a Browser tab's address
+  // field, a chat's box) takes the focus once it is drawn, which can take a few frames; the
+  // palette may still hold the focus while it slides away, so the focus moves unless the
+  // person already typed elsewhere.
+  const focusShown = (
+    find: (root: ParentNode | null | undefined) => HTMLElement | null,
+    frames = 12,
+  ): void => {
     requestAnimationFrame(() => {
-      const field = shownAddress(shell.current)
+      const field = find(shell.current)
       if (!field) {
-        if (frames > 0) focusAddress(frames - 1)
+        if (frames > 0) focusShown(find, frames - 1)
         return
       }
       if (mayMoveFocus(document, document.querySelector('.yl-pal')))
         field.focus({ preventScroll: true })
     })
+  }
+  const focusAddress = () => focusShown(shownAddress)
 
   const closePage = (id: string) => {
     const tab = pages.tabs.find((one) => one.id === id)
@@ -798,7 +804,10 @@ export function NewDesign() {
           label: one.title || 'New chat',
           detail: one.cwd ? folderOf(one.cwd) : 'No folder',
           icon: <ChatIcon />,
-          run: () => go(`chat:${one.id}`),
+          run: () => {
+            go(`chat:${one.id}`)
+            focusShown(shownChatBox)
+          },
         })),
       ...[NO_FOLDER, ...allProjects(workspace.opened)]
         .filter((project, at, all) => all.findIndex((one) => one.id === project.id) === at)
