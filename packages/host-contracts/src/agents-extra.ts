@@ -70,6 +70,24 @@ export type AgentAccountExtras = {
       Absent: it has none (the server's own "Default" and "Account <n>" don't count), and the
       account goes by its address or plan as before. */
   label?: string
+  /** A sign-in that runs in the agent's own command-line tool, while it runs: what that tool
+      shows, so the person can read and answer it (`agents.signInInput`). Absent: none runs, or
+      the agent signs in on a page. */
+  signInTerminal?: SignInTerminal
+}
+
+/** What an agent's command-line tool shows while it signs in. */
+export type SignInTerminal = {
+  /** Its latest output as it printed it, control sequences kept: the end of everything it
+      printed, cut to a bounded length. */
+  output: string
+  /** Where `output` starts in everything it printed, so a window that showed part of it
+      writes only what is new. */
+  offset: number
+  /** The code it asks the person to confirm on its page, when it shows one. */
+  code?: string
+  /** The page it opened for the sign-in. */
+  url?: string
 }
 
 /** What `agents.state` carries beyond the agents. */
