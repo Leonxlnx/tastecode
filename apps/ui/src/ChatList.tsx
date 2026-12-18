@@ -534,22 +534,26 @@ export function ChatList({
       archiveChat(menuOf.id, !menuOf.archived)
     } else if (choice === 'markdown') {
       const { id, title, project } = menuOf
-      void wholeChat(id).then((data) => {
-        if (!data) return
-        const agent = data.info
-          ? agents.find((one) => sameSource(one.id, data.info!.setup.agent))?.name
-          : undefined
-        const text = chatMarkdown(
-          {
-            title,
-            cwd: project,
-            ...(agent ? { agent } : {}),
-            ...(data.info?.model ? { model: data.info.model } : {}),
-          },
-          data.items,
-        )
-        return copyText(text)
-      })
+      void wholeChat(id)
+        .then((data) => {
+          if (!data) return
+          const agent = data.info
+            ? agents.find((one) => sameSource(one.id, data.info!.setup.agent))?.name
+            : undefined
+          const text = chatMarkdown(
+            {
+              title,
+              cwd: project,
+              ...(agent ? { agent } : {}),
+              ...(data.info?.model ? { model: data.info.model } : {}),
+            },
+            data.items,
+          )
+          return copyText(text)
+        })
+        // A refused write (the window not focused) is not left unhandled; like the other copy
+        // buttons, nothing then says it was copied.
+        .catch(() => {})
     }
   }
 

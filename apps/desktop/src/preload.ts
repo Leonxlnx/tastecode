@@ -9,7 +9,12 @@ import {
 } from './browser-download-message.js'
 import { agentActAnswer } from './agent-browser-answer.js'
 import { isBrowserPageStateMessage, type BrowserPageState } from './browser-page-state.js'
-import { isBrowserShortcutMessage, type BrowserShortcutAction } from './browser-shortcuts.js'
+import {
+  isBrowserShortcutMessage,
+  isWindowKeyMessage,
+  type BrowserShortcutAction,
+  type WindowKeyMessage,
+} from './browser-shortcuts.js'
 import { clipboardText } from './clipboard-text.js'
 import { isNativeMenuActionMessage, type NativeMenuActionSource } from './menu-contract.js'
 import { isLuneriArgument } from './interface-mode.js'
@@ -176,6 +181,16 @@ const api = {
     }
     ipcRenderer.on('harness:browserShortcut', handler)
     return () => ipcRenderer.removeListener('harness:browserShortcut', handler)
+  },
+  /** The window's own keys, which the shell then takes out of its Browser pages. */
+  setWindowKeys: (chords: unknown): void => ipcRenderer.send('harness:setWindowKeys', chords),
+  /** One of those keys, pressed inside a Browser page of this window. */
+  onWindowKey: (listener: (key: WindowKeyMessage) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, message: unknown) => {
+      if (isWindowKeyMessage(message)) listener(message)
+    }
+    ipcRenderer.on('harness:windowKey', handler)
+    return () => ipcRenderer.removeListener('harness:windowKey', handler)
   },
   /** An in-app Browser page stopped answering, or answers again, with the guest it is. */
   onBrowserPageState: (

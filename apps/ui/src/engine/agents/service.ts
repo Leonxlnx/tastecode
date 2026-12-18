@@ -30,6 +30,7 @@ import { rosterComplete } from './complete'
 import { resetsOf, rowsOf, type LimitSource } from './limits'
 import { freeAccountLabel } from './words'
 import { accountKey, agentsOf, limitKey, type AuthRead, type SigningIn } from './state'
+import { signInFailureLine } from './sign-in-line'
 
 /** Focus fires often: a refresh without `now` skips what was read this recently. */
 const QUIET_MS = 60_000
@@ -326,7 +327,9 @@ export function createAgentsService(deps: {
         continue
       }
       signing.delete(key)
-      if (run.phase === 'failed' && run.lastLine) problems.set(key, run.lastLine)
+      // Never a tool's raw JSON on the row: that one reads as signed out (sign-in-line.ts).
+      const said = run.phase === 'failed' ? signInFailureLine(run.lastLine) : undefined
+      if (said) problems.set(key, said)
       clearInstall(login)
       void readAuth(source, account)
     }

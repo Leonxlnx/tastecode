@@ -110,6 +110,21 @@ function parseDate(date: string) {
 }
 
 /** The first time the rule is due strictly after `after`; undefined when it never is again. */
+/**
+ * A repeating schedule's next time worked out again, when the stored one lies later than it: the
+ * clock went back (a wrong clock at boot, a manual change, a resumed VM) or the time zone changed
+ * since it was stored, and the stored time would skip days. A one-time schedule keeps its time.
+ */
+function soonerDue(
+  entry: { schedule: { rule: ScheduleRule }; dueAt?: number | undefined },
+  now: number,
+  zone: string,
+): number | undefined {
+  if (entry.schedule.rule.kind === 'once' || entry.dueAt === undefined) return undefined
+  const next = nextDueAfter(entry.schedule.rule, now, zone)
+  return next !== undefined && next < entry.dueAt ? next : undefined
+}
+
 export function nextDueAfter(rule: ScheduleRule, after: number, zone: string): number | undefined {
   const { hour, minute } = parseTime(rule.time)
   if (rule.kind === 'once') {
@@ -432,7 +447,15 @@ export class ScheduleBook {
     const due: { id: string; dueAt: number }[] = []
     let changed = false
     for (const entry of this.#entries.values()) {
-      if (entry.schedule.paused || entry.dueAt === undefined || entry.dueAt > now) continue
+      if (entry.schedule.paused || entry.dueAt === undefined) continue
+      if (entry.dueAt > now) {
+        const sooner = soonerDue(entry, now, zone)
+        if (sooner !== undefined) {
+          this.#entries.set(entry.schedule.id, { ...entry, dueAt: sooner })
+          changed = true
+        }
+        continue
+      }
       const newest = newestDue(entry.schedule.rule, entry.dueAt, now, zone)
       const nextDue = nextDueAfter(entry.schedule.rule, now, zone)
       const { dueAt: _dueAt, ...rest } = entry
@@ -558,8 +581,17 @@ export class ScheduleBook {
     }
     for (const value of book.entries) {
       const parsed = StoredEntrySchema.safeParse(value)
-      if (parsed.success) this.#entries.set(parsed.data.schedule.id, parsed.data)
-      else this.#host.log?.('[schedules] one saved schedule could not be read and was left out')
+      if (parsed.success) {
+        const entry = parsed.data
+        const sooner =
+          entry.schedule.paused || entry.dueAt === undefined
+            ? undefined
+            : soonerDue(entry, this.#host.now(), this.#host.timeZone())
+        this.#entries.set(
+          entry.schedule.id,
+          sooner === undefined ? entry : { ...entry, dueAt: sooner },
+        )
+      } else this.#host.log?.('[schedules] one saved schedule could not be read and was left out')
     }
   }
 

@@ -46,8 +46,21 @@ export type SitePermissionEntry = {
     so hard that the shell slowed it down or ended it (apps/desktop browser-console.ts). */
 export type BrowserPageState = 'unresponsive' | 'responsive' | 'flooded'
 
+/** One of the window's own keys, pressed inside a Browser page (apps/desktop browser-shortcuts.ts). */
+export type WindowKey = {
+  key: string
+  code: string
+  control: boolean
+  meta: boolean
+  alt: boolean
+  shift: boolean
+  repeat: boolean
+}
+
 type BrowserShell = {
   onBrowserShortcut?: (listener: (guestId: number, action: BrowserKey) => void) => () => void
+  setWindowKeys?: (chords: unknown) => void
+  onWindowKey?: (listener: (key: WindowKey) => void) => () => void
   onBrowserPageState?: (listener: (guestId: number, state: BrowserPageState) => void) => () => void
   restartBrowserPage?: (guestId: number) => Promise<boolean>
   onBrowserDownload?: (listener: (download: BrowserDownload) => void) => () => void
@@ -64,6 +77,34 @@ type BrowserShell = {
 export function browserShell(): BrowserShell {
   const bridge: unknown = (globalThis as { harness?: unknown }).harness
   return typeof bridge === 'object' && bridge !== null ? (bridge as BrowserShell) : {}
+}
+
+/**
+ * A focused Browser page gets every key itself, so the window never saw its own keys there
+ * (Ctrl+Tab, Ctrl+K, ...). This tells the shell which keys are the window's (`chords`, the list
+ * Settings › Keyboard shortcuts shows); the shell takes them out of the page and sends them
+ * back, and they are pressed again here, on the page's element, as if typed in the window.
+ */
+export function windowKeysFromPages(chords: unknown): () => void {
+  const shell = browserShell()
+  shell.setWindowKeys?.(chords)
+  const stop = shell.onWindowKey?.((key) => {
+    const at = document.activeElement ?? document.body
+    at.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: key.key,
+        code: key.code,
+        ctrlKey: key.control,
+        metaKey: key.meta,
+        altKey: key.alt,
+        shiftKey: key.shift,
+        repeat: key.repeat,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+  return () => stop?.()
 }
 
 /** The shell can manage the Browser's extensions and site permissions (the desktop app). */

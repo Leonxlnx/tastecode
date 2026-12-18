@@ -185,11 +185,34 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: min(720px, 100%);
 }
 
+/* The box's note (.yl-chat__note) hangs over the box out of its layout; the rows stacked over
+   the box (doing now, the goal, the tasks, carry the chat on, the queue) stood in the same
+   place and were drawn on top of it. --yl-note-room is how far the note reaches up (ChatView's
+   useNoteRoom): the dock makes that room over the box, so the box keeps its place and every
+   row stands above the note. It comes at once, so no row is ever drawn over a note that has
+   just come; when the note goes, the rows come down as they do after /status. */
+.yl-thread__dock > .yl-chat[data-docked] {
+  margin-top: var(--yl-note-room, 0px);
+}
+
+.yl-thread__dock > .yl-chat[data-docked]:has(.yl-chat__note) {
+  transition: none;
+}
+
+/* /status's band takes the 36 px over the box: the note stands above it, not on it. */
+.yl-thread__dock > .yl-chat[data-docked][data-status] {
+  margin-top: max(36px, var(--yl-note-room, 0px));
+}
+
+.yl-thread__dock > .yl-chat[data-docked][data-status] > .yl-chat__note {
+  bottom: calc(100% + 36px + 10px);
+}
+
 .yl-thread__jump {
   position: absolute;
   z-index: 2;
-  /* --yl-note-room: how far the box's note reaches up over the dock (ChatView's useNoteRoom). */
-  bottom: calc(100% + 10px + var(--yl-note-room, 0px));
+  /* Over the dock, which holds the box's note when one shows (--yl-note-room). */
+  bottom: calc(100% + 10px);
   left: 50%;
   display: inline-flex;
   align-items: center;

@@ -345,9 +345,14 @@ export function createChatService(deps: {
     // The server's list is newer than what was noted from events for chats at rest, unless
     // it came before their last event: a list announced while a turn ran still says it runs,
     // and nothing is announced when it ends.
+    // Per chat: a change about another chat says nothing new about this one.
     const shown = projects.shownHeard()
     for (const [id, live] of lives)
-      if (atRest(live) && (live.heard === undefined || live.heard < shown)) lives.delete(id)
+      if (
+        atRest(live) &&
+        (live.heard === undefined || live.heard < (projects.arrived(id) ?? shown))
+      )
+        lives.delete(id)
     for (const [threadId, chat] of accountOwed) {
       const entry = projects.session(threadId)
       if (!entry) continue
@@ -1238,7 +1243,10 @@ export function createChatService(deps: {
     }
     const threadId = chat?.thread ?? threadOf(ui)
     if (!threadId) return
-    if (chat) waitList.stopping(chat)
+    if (chat) {
+      waitList.stopping(chat)
+      chat.mirror.stopAsked()
+    }
     request('thread.interrupt', { threadId }).catch((error: unknown) => {
       if (!chat) return
       waitList.stopRefused(chat)

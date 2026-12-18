@@ -563,3 +563,43 @@ describe('starting a run', () => {
     }
   })
 })
+
+describe('a clock that went back', () => {
+  it('works a daily time out again when the clock went back, in a check and on load', async () => {
+    const host = new FakeHost()
+    const book = new ScheduleBook(host)
+    book.save({ setup })
+    // A wrong clock, a month ahead: the run then counts as missed and moves on to that month.
+    host.clock = berlin('2027-01-18', '12:00')
+    await book.check()
+    expect(only(book).nextRunAt).toBe(berlin('2027-01-19', '09:00'))
+    // The clock is put right.
+    host.clock = berlin('2026-12-18', '10:00')
+    expect(only(new ScheduleBook(host)).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    await book.check()
+    expect(only(book).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    host.clock = berlin('2026-12-19', '09:00')
+    const before = host.starts.length
+    await book.check()
+    expect(host.starts).toHaveLength(before + 1)
+  })
+
+  it('follows a change of time zone, and keeps a one-time run where it was', async () => {
+    const host = new FakeHost()
+    host.clock = berlin('2026-12-17', '23:00')
+    const book = new ScheduleBook(host)
+    book.save({ setup })
+    const once = { kind: 'once', date: '2026-12-20', time: '09:00' } as const
+    book.save({ setup: { ...setup, name: 'Once', rule: once } })
+    expect(only(book).nextRunAt).toBe(berlin('2026-12-18', '09:00'))
+    // The computer moves to Tokyo: 09:00 there is 01:00 in Berlin, eight hours sooner.
+    host.timeZone = () => 'Asia/Tokyo'
+    host.clock = berlin('2026-12-17', '23:30')
+    await book.check()
+    const daily = book.list().find((one) => one.name === setup.name)
+    expect(daily?.nextRunAt).toBe(berlin('2026-12-18', '01:00'))
+    expect(book.list().find((one) => one.name === 'Once')?.nextRunAt).toBe(
+      berlin('2026-12-20', '09:00'),
+    )
+  })
+})
