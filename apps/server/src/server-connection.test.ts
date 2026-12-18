@@ -2554,6 +2554,115 @@ describe('phone links', () => {
     expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([])
   })
 
+  it("lets only the app's own window make, change, run or remove a schedule", async () => {
+    vi.stubEnv('HARNESS_PHONE_PORT', '0')
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
+    const { port } = await listen(undefined, 'window-s')
+    const desktop = await desktopClient(port, 'window-s')
+    try {
+      desktop.client.send(JSON.stringify({ id: 'pair', method: 'phone.startPairing', params: {} }))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'pair')).toBeDefined(),
+      )
+      const reply = desktop.messages.find((message) => message['id'] === 'pair') as {
+        result: { status: { port: number }; pairing: { uri: string } }
+      }
+      const encoded = new URL(reply.result.pairing.uri).searchParams.get('p') ?? ''
+      const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString()) as {
+        key: string
+        secret: string
+      }
+      const phone = await phoneLink(reply.result.status.port, payload.key, {
+        v: 1,
+        name: 'iPhone',
+        pair: payload.secret,
+      })
+      await vi.waitFor(() => expect(phone.frames[0]).toMatchObject({ channel: 'server.welcome' }))
+
+      const setup = {
+        projectPath: '/p',
+        name: 'Nightly',
+        prompt: 'Run the tests.',
+        provider: 'codex',
+        approval: 'full',
+        rule: { kind: 'daily', time: '09:00' },
+      }
+      const writes = [
+        ['save', 'schedules.save', { setup, confirmFullAccess: true }],
+        ['pause', 'schedules.setPaused', { id: 's', paused: false }],
+        ['run', 'schedules.runNow', { id: 's' }],
+        ['remove', 'schedules.remove', { id: 's' }],
+        ['list', 'schedules.list', {}],
+      ] as const
+      for (const [id, method, params] of writes) send(phone, { id, method, params })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(5))
+      for (const frame of phone.frames.filter((one) => 'id' in one)) {
+        expect(frame).toMatchObject({ error: { code: 'forbidden' } })
+      }
+
+      // The window itself may.
+      desktop.client.send(
+        JSON.stringify({
+          id: 'desk-save',
+          method: 'schedules.save',
+          params: { setup, confirmFullAccess: true },
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'desk-save')).toMatchObject({
+          result: { name: 'Nightly', approval: 'full' },
+        }),
+      )
+      phone.socket.terminate()
+    } finally {
+      desktop.client.terminate()
+    }
+  })
+
+  it('refuses schedule changes from a local client without the window token', async () => {
+    // As under `pnpm dev`, a headless server, or a process on this computer (an agent's shell).
+    const { port } = await listen()
+    const local = await desktopClient(port)
+    try {
+      const setup = {
+        projectPath: '/p',
+        name: 'Nightly',
+        prompt: 'Run the tests.',
+        provider: 'codex',
+        approval: 'ask',
+        rule: { kind: 'daily', time: '09:00' },
+      }
+      const calls = [
+        ['save', 'schedules.save', { setup }],
+        ['pause', 'schedules.setPaused', { id: 's', paused: true }],
+        ['run', 'schedules.runNow', { id: 's' }],
+        ['remove', 'schedules.remove', { id: 's' }],
+        ['list', 'schedules.list', {}],
+      ] as const
+      for (const [id, method, params] of calls) {
+        local.client.send(JSON.stringify({ id, method, params }))
+      }
+      await vi.waitFor(() =>
+        expect(local.messages.filter((message) => 'id' in message)).toHaveLength(5),
+      )
+      const replies = Object.fromEntries(
+        local.messages.filter((message) => 'id' in message).map((m) => [m['id'], m]),
+      )
+      for (const id of ['save', 'pause', 'run', 'remove']) {
+        expect(replies[id]).toMatchObject({
+          error: {
+            code: 'forbidden',
+            message: 'Schedules can be made and changed only in the app’s own window.',
+          },
+        })
+      }
+      // Reading them is not a change.
+      expect(replies['list']).toMatchObject({ result: { schedules: [] } })
+    } finally {
+      local.client.terminate()
+    }
+  })
+
   it('stops computer use when the last proven window disconnects', async () => {
     const { port } = await listen(undefined, 'window-b')
     const first = await desktopClient(port, 'window-b')

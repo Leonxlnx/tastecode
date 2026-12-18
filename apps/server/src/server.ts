@@ -68,7 +68,14 @@ import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import { commitCheckout, createCheckoutBranch, pushCheckout } from './workspace-git.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
-import { localTimeZone, projectUnavailable, ScheduleBook, startScheduledRun } from './schedules.js'
+import {
+  localTimeZone,
+  projectUnavailable,
+  SCHEDULE_WRITES,
+  ScheduleBook,
+  ScheduleWindowOnlyError,
+  startScheduledRun,
+} from './schedules.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
 import { InvalidHistoryCursorError } from './history-page.js'
@@ -1149,6 +1156,12 @@ export function startServer(
     }
     if (phoneLinks.has(socket) && !PHONE_METHODS.has(method)) {
       respondError(socket, id, ErrorCode.FORBIDDEN, `${method} is not available from a phone`)
+      return
+    }
+    // A schedule starts an agent with nobody there: only the person at the computer, in the
+    // app's own window, makes or changes one. See SCHEDULE_WRITES.
+    if (SCHEDULE_WRITES.has(method) && clientKind(socket) !== 'desktop') {
+      respondError(socket, id, ErrorCode.FORBIDDEN, new ScheduleWindowOnlyError().message)
       return
     }
     // Whatever anything but the proven window does to a chat (a prompt, an answer to any

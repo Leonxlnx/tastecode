@@ -180,6 +180,27 @@ export interface ScheduleHost {
 export class ScheduleRefusedError extends Error {}
 
 /**
+ * The methods that make, change, pause, remove or run a schedule. Only the app's own window
+ * (the connection that proved the launch's window token) may call them: not a phone, not a
+ * page, not a local process such as an agent's shell. A schedule starts an agent with nobody
+ * there, so only the person at the computer decides what it starts.
+ */
+export const SCHEDULE_WRITES: ReadonlySet<string> = new Set([
+  'schedules.save',
+  'schedules.setPaused',
+  'schedules.remove',
+  'schedules.runNow',
+])
+
+/** A schedule change that came from anything but the app's own window. */
+export class ScheduleWindowOnlyError extends Error {
+  constructor() {
+    super('Schedules can be made and changed only in the app’s own window.')
+    this.name = 'ScheduleWindowOnlyError'
+  }
+}
+
+/**
  * Why a project cannot take a run, or undefined when it can: it must still be in the
  * project list (a project removed there takes its schedules' runs with it) and its folder
  * must still be there.
