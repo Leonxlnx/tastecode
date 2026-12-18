@@ -807,6 +807,22 @@ along its top and bottom.
   edge that reads as glass at 256 px and as a hard bright line along the top and bottom at the
   taskbar's size.
 
+### `apps/ui/src`: the top row's height (2026-12-18)
+
+Leon, 17 Dec: the top of the window has no spacing. His row is 40 px (`--nd-head-h` in
+`desktop.css`, the same in yolren `9898674`), which puts the sidebar's buttons, the tabs and
+the window buttons 6 px under the window's upper edge.
+
+- `styles/panel.css`: `.yl-on`, `.yl-ptab` and the strip's `+` / more button take their top
+  offset from `--nd-tab-top` (half the row less half a 28 px pill; 6 px in a 40 px row) instead
+  of a literal 6 px, and the side chat window's header (`.yl-sidewin > .yl-pane__head`) is
+  `--nd-head-h` high instead of 40 px. Same pixels at 40 px.
+- `styles/desktop.css`: `--nd-head-h` is 44 px (was 40), `--nd-tab-top` added beside it. Every
+  part of the row stays on its middle line; the tabs still rise into the card. Two other
+  heights were built for Leon to choose from: 40 px (his, unchanged) and 48 px (the lab's own
+  value in `new-design.css`). `apps/desktop/src/luneri-window.ts` moves the macOS traffic
+  lights with the row (`LUNERI_HEAD_HEIGHT`).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
