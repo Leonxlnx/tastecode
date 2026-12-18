@@ -22,6 +22,7 @@ export const CORE = [
 ] as const
 
 export const MORE_KINDS = [
+  'delta',
   'columns',
   'lines',
   'donut',
@@ -63,6 +64,10 @@ const ALIASES: Record<string, string> = {
   sparkline: 'line',
   area: 'line',
   options: 'choices',
+  change: 'delta',
+  changes: 'delta',
+  diffs: 'delta',
+  before: 'delta',
 }
 
 const FIELDS: Record<string, string[][]> = {
@@ -80,6 +85,7 @@ const FIELDS: Record<string, string[][]> = {
     ['label', 'name', 'title'],
     ['value', 'count'],
     ['change', 'delta', 'note'],
+    ['trend', 'history', 'spark'],
   ],
   files: [
     ['path', 'file', 'name'],
@@ -102,6 +108,11 @@ const FIELDS: Record<string, string[][]> = {
     ['note', 'detail'],
   ],
   matrix: [['label', 'name'], ['x'], ['y']],
+  delta: [
+    ['label', 'name'],
+    ['before', 'from', 'old', 'was'],
+    ['after', 'to', 'new', 'now'],
+  ],
   sequence: [['from'], ['to'], ['text', 'label', 'message']],
   palette: [
     ['name', 'label'],
@@ -123,6 +134,7 @@ const FIELDS: Record<string, string[][]> = {
 const TEXTS = [
   ['title', 'label', 'name', 'step', 'head', 'text'],
   ['detail', 'description', 'note'],
+  ['state', 'status'],
 ]
 const PAIRS = [
   ['label', 'name', 'key', 'x'],
@@ -267,6 +279,11 @@ export function visualLines(spec: Spec): string[] {
           label,
           total === undefined ? `${shown(done)}%` : `${shown(done)} of ${shown(total)}`,
         )
+      })
+    case 'delta':
+      return items.map((item) => {
+        const [label, a, b] = cells(item)
+        return said(label, `from ${shown(a, unit)} to ${shown(b, unit)}`)
       })
     case 'range':
       return items.map((item) => {
