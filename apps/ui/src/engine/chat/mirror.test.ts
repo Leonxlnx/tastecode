@@ -320,6 +320,54 @@ describe('tools', () => {
     })
   })
 
+  it('counts a whole-file Write over a file that was there by the turn’s own diff', () => {
+    // The agent's Write carries the whole file and cannot say it was there; the server works
+    // the turn's change out from its checkpoint once the turn has ended, and that says.
+    const written = ['--- /dev/null', '+++ b/src/app.js', '@@ -0,0 +1,3 @@', '+a', '+B', '+c'].join(
+      '\n',
+    )
+    const checkpoint = [
+      'diff --git a/src/app.js b/src/app.js',
+      '--- a/src/app.js',
+      '+++ b/src/app.js',
+      '@@ -1,3 +1,3 @@',
+      ' a',
+      '-b',
+      '+B',
+      ' c',
+    ].join('\n')
+    const events: DomainEvent[] = [
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/app.js', text: written }),
+      completed(),
+      { type: 'diff.updated', turnId: 't1', diff: checkpoint },
+    ]
+    const live = run(events)
+    const turn = live.history().items.find((one) => one.kind === 'turn')
+    expect(turn).toMatchObject({ files: [{ path: 'src/app.js', added: 1, removed: 1 }] })
+    expect(live.info.files).toEqual([{ path: 'src/app.js', added: 1, removed: 1 }])
+    // Read again from the chat's log, the same.
+    const replayed = mirror()
+    replayed.replay(log(events))
+    expect(replayed.history().items.find((one) => one.kind === 'turn')).toMatchObject({
+      files: [{ path: 'src/app.js', added: 1, removed: 1 }],
+    })
+    expect(replayed.info.files).toEqual([{ path: 'src/app.js', added: 1, removed: 1 }])
+  })
+
+  it('keeps the card of an ended turn when its change is undone later', () => {
+    const diff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-old', '+new'].join('\n')
+    const chat = run([
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/a.ts', text: diff }),
+      completed(),
+      { type: 'diff.updated', turnId: 't1', diff: '' },
+    ])
+    expect(chat.history().items.find((one) => one.kind === 'turn')).toMatchObject({
+      files: [{ path: 'src/a.ts', added: 1, removed: 1 }],
+    })
+  })
+
   it('reads a tool call by its name and arguments', () => {
     const chat = run([
       started(),

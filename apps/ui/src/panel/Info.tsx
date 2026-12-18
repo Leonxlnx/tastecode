@@ -86,6 +86,27 @@ export function usedTokens(tokens: { in: number; out: number; cached: number }):
   return { in: count(tokens.in + tokens.cached), out: count(tokens.out) }
 }
 
+/**
+ * The model Chat info names: the chat's own pick, else the model the agent says it runs on
+ * (`info.model`, while a turn runs), else the agent's default.
+ */
+export function modelShown(
+  setup: { agent: string; model: string },
+  reported: string | undefined,
+  pick: (agent: string, model: string) => string | null = pickerModel,
+  name: (key: string) => string = (key) => modelById(key).name,
+): string {
+  const picked = setup.model ? pick(setup.agent, setup.model) : null
+  if (picked) return name(picked)
+  // The agent names its model by its id: by the name its list gives it, as at rest.
+  const said = reported ? pick(setup.agent, reported) : null
+  if (said) return name(said)
+  if (reported !== undefined) return reported
+  if (setup.model) return setup.model
+  const fallback = pick(setup.agent, '')
+  return fallback ? name(fallback) : ''
+}
+
 export function InfoPane({ open }: PaneProps) {
   const id = useCurrentChat()
   const chat = useSummary(id)
@@ -110,11 +131,7 @@ export function InfoPane({ open }: PaneProps) {
   const account = agent && accountOf(agent, info.account ?? agent.active)
   const limit = account && tightest(account)
   // A chat that names no model runs on its agent's default.
-  const picked = info.setup.model ? pickerModel(info.setup.agent, info.setup.model) : null
-  const fallback = pickerModel(info.setup.agent, '')
-  const model = picked
-    ? modelById(picked).name
-    : (info.model ?? (info.setup.model || (fallback ? modelById(fallback).name : '')))
+  const model = modelShown(info.setup, info.model)
   const mode = PERMISSIONS.find((one) => one.id === info.setup.mode)
   const full = info.context ? Math.round((info.context.used / info.context.max) * 100) : 0
   const busy = chat.state === 'running' || chat.state === 'waiting'
