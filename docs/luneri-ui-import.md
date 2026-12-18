@@ -1018,6 +1018,15 @@ Leon, 17 Dec: "think through every thing in the settings make it work". The new 
 - `Terminal.tsx`: `THEMES` and the font are exported for the sign-in terminal. Same look.
 - `agents.ts`: `typeSignIn` and `sizeSignIn` send keys and size to that terminal.
 
+### `apps/ui/src`: All chats makes only the rows near the view (2026-12-18)
+
+- `ChatList.tsx` (qa2 F10): Organize › All chats draws its one flat list through `WindowedRows`
+  (ours): only the rows near the sidebar's visible part are made, a spacer keeps the place of the
+  others, and the focused, dragged, renamed and menu rows are always made. `moving()` adds the
+  places of the rows not made to the FLIP snapshot. Why: with 2,000 chats the list made 2,001
+  rows, took about 2 s to appear and froze the window for about 5 s on the way back to Projects.
+  Same rows, order, keys and look.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
