@@ -35,7 +35,8 @@ import { PictureChip } from './Lightbox'
 import { refill } from './refill'
 import { HelperMeta } from '../features/subagents/parts'
 import { CutCard, LimitCard } from './Cards'
-import { useAccountOut } from '../agents'
+import { useAccountOut, useAccountSignedOut } from '../agents'
+import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
 import {
@@ -1022,6 +1023,14 @@ export function Turn({
     account,
     last && !busy && item.state === 'failed' && !item.cut,
   )
+  // A turn that failed while its account is signed out (by the agents' readings) also offers
+  // the way to Settings › Agents, as the limit card does: the agent's own hint (/login) has no
+  // place here. The engine reads that account's sign-in again when a turn of it fails.
+  const signedOut = useAccountSignedOut(
+    agent,
+    account,
+    last && !busy && item.state === 'failed' && !item.cut,
+  )
   // A turn armed to carry on at the reset keeps its card, also before the limits are read again.
   const armedHere = useArmedTurn(chat, item.id)
   const limit = !!item.limit || atLimit || armedHere
@@ -1101,6 +1110,11 @@ export function Turn({
           <>
             <FailedIcon />
             <span className="yl-turn__error">{item.error ?? 'The turn ended on an error.'}</span>
+            {signedOut && (
+              <button className="yl-set__btn" onClick={() => askSettings('agents')}>
+                Accounts
+              </button>
+            )}
             {last && (
               <button
                 className="yl-set__btn"

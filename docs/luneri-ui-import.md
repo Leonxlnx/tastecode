@@ -1044,6 +1044,14 @@ Leon, 17 Dec: "think through every thing in the settings make it work". The new 
   tab and Close tab say "(not in a Terminal)" on Windows and Linux. Why: the list said
   "Everywhere", and a Terminal's shell takes those Ctrl keys.
 
+### `apps/ui/src`: a signed-out agent's failed turn (2026-12-18, fix4)
+
+- `chat/items.tsx` (`Turn`): a failed last turn whose account reads signed out
+  (`useAccountSignedOut`) shows Accounts beside Try again, opening Settings › Agents as the limit
+  card's Accounts does (the engine, ours, reads that account's sign-in again when a turn of it
+  fails). Why: the turn said "Please run /login" and offered only Try again (QA w15-qa2 F2).
+- `agents.ts`: `useAccountSignedOut` for that.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
