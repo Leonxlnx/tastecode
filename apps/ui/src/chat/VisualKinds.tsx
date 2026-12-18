@@ -995,7 +995,54 @@ export function Palette({ spec }: Props) {
   )
 }
 
+export function Delta({ spec }: Props) {
+  const lower = words(spec['better']).toLowerCase() === 'lower'
+  const higher = words(spec['better']).toLowerCase() === 'higher'
+  const items = list<unknown[]>(spec['items'], 12).flatMap((one): [string, number, number][] => {
+    if (!Array.isArray(one)) return []
+    const a = toNumber(one[1])
+    const b = toNumber(one[2])
+    return a === null || b === null ? [] : [[words(one[0]), a, b]]
+  })
+  return (
+    <>
+      <div className="yl-vis__deltas">
+        {items.map(([label, a, b], i) => {
+          const change = a ? ((b - a) / Math.abs(a)) * 100 : 0
+          const way = b > a ? 'up' : b < a ? 'down' : ''
+          const good = (lower && b < a) || (higher && b > a)
+          const bad = (lower && b > a) || (higher && b < a)
+          return (
+            <div key={i} className="yl-vis__dlt" style={lag(i, 45)}>
+              <span className="yl-vis__label">{label}</span>
+              <span className="yl-vis__was">{number(a, spec.unit)}</span>
+              <span className="yl-vis__to" aria-label="to">
+                →
+              </span>
+              <span className="yl-vis__value">{number(b, spec.unit)}</span>
+              <span
+                className="yl-vis__delta"
+                data-way={way || undefined}
+                data-good={good || undefined}
+                data-bad={bad || undefined}
+              >
+                {a && Math.round(change)
+                  ? `${change > 0 ? '+' : '−'}${number(Math.abs(Math.round(change)))}%`
+                  : b === a
+                    ? 'same'
+                    : ''}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+      <More items={spec['items']} most={12} />
+    </>
+  )
+}
+
 export const MORE = {
+  delta: Delta,
   columns: Columns,
   lines: Lines,
   donut: Donut,

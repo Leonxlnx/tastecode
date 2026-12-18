@@ -2171,6 +2171,94 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin-top: 8px;
 }
 
+.yl-vis__spark {
+  display: block;
+  width: 100%;
+  height: 22px;
+  margin: 2px 0;
+  overflow: visible;
+}
+
+.yl-vis__spark polyline {
+  fill: none;
+  stroke: var(--nd-text-3);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.yl-vis__steps[data-states] .yl-vis__step:last-child .yl-vis__num {
+  background: var(--yl-soft);
+  color: var(--nd-text);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='done'] .yl-vis__num {
+  color: var(--nd-text-2);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='now'] .yl-vis__num {
+  background: var(--nd-text);
+  color: var(--yl-on-ink);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step:is([data-state='next'], [data-state='skip']) .yl-vis__num {
+  color: var(--nd-text-3);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step:is([data-state='next'], [data-state='skip']) .yl-vis__head {
+  color: var(--nd-text-2);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='fail'] .yl-vis__num {
+  color: var(--yl-warn-2);
+}
+
+.yl-vis__deltas {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto auto auto 1fr;
+  gap: 8px 10px;
+}
+
+.yl-vis__dlt {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  animation: yl-vis-rise 360ms var(--nd-glide) backwards;
+  animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
+}
+
+.yl-vis__dlt .yl-vis__label {
+  max-width: 220px;
+}
+
+.yl-vis__was {
+  color: var(--nd-text-3);
+  font: 400 12.5px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.yl-vis__to {
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+}
+
+.yl-vis__dlt .yl-vis__delta {
+  justify-self: end;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-vis__dlt .yl-vis__delta[data-good] {
+  color: var(--nd-text);
+}
+
+.yl-vis__dlt .yl-vis__delta[data-bad] {
+  color: var(--yl-warn-2);
+}
+
 @keyframes yl-vis-rise {
   from {
     opacity: 0;

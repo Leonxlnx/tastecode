@@ -74,6 +74,7 @@ const HARD: Record<string, unknown> = {
   choices: { items: [[L80, { a: 1 }], 42, null] },
   checklist: { items: [[L80, 'yes'], 42, null] },
   table: { cols: [L80, 'B'], rows: [[L80, { a: 1 }], 'bad', { [L80]: 1, B: 2 }] },
+  delta: { better: 'lower', items: [[L80, 0, 5], ['same', 3, 3], ['text', '2,400', '1100'], 'bad'] },
   palette: { items: [[L80, 'not a colour'], ['x', 'rgb(0 0 0) url(https://x.invalid/a.png)'], 'bad'] },
 }
 
@@ -178,6 +179,44 @@ describe('Visual', () => {
     await draw(<Markdown text={fence({ type: 'palette', ...HARD['palette'] as object })} />)
     for (const chip of page.querySelectorAll<HTMLElement>('.yl-vis__color'))
       expect(chip.getAttribute('style') ?? '').not.toContain('url(')
+  })
+})
+
+describe('new kinds', () => {
+  it('draws a before and after with its change, the better way in ink', async () => {
+    await draw(
+      <Visual
+        source={JSON.stringify({ type: 'delta', unit: 'ms', better: 'lower', items: [['Start', 2400, 1100], ['Paint', 100, 150]] })}
+        open={false}
+      />,
+    )
+    const [start, paint] = page.querySelectorAll('.yl-vis__dlt .yl-vis__delta')
+    expect(start?.textContent).toBe('−54%')
+    expect(start?.hasAttribute('data-good')).toBe(true)
+    expect(paint?.textContent).toBe('+50%')
+    expect(paint?.hasAttribute('data-bad')).toBe(true)
+  })
+
+  it('marks steps by their state when an agent gives one', async () => {
+    await draw(
+      <Visual
+        source={JSON.stringify({ type: 'steps', items: [['Build', '', 'done'], ['Test', '', 'now'], ['Ship', '', 'next']] })}
+        open={false}
+      />,
+    )
+    const states = [...page.querySelectorAll('.yl-vis__step')].map((li) => li.getAttribute('data-state'))
+    expect(states).toEqual(['done', 'now', 'next'])
+    expect(page.querySelector('.yl-vis__steps')?.hasAttribute('data-states')).toBe(true)
+  })
+
+  it('draws a small trend under a stat', async () => {
+    await draw(
+      <Visual
+        source={JSON.stringify({ type: 'stats', items: [['Tests', 1204, '+12', [1100, 1150, 1204]], ['Flat', 3]] })}
+        open={false}
+      />,
+    )
+    expect(page.querySelectorAll('.yl-vis__spark')).toHaveLength(1)
   })
 })
 

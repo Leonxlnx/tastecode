@@ -48,17 +48,36 @@ function Bars({ spec }: Of<{ items: unknown }>) {
   )
 }
 
+function spark(trend: unknown) {
+  const values = (Array.isArray(trend) ? trend : [])
+    .map(toNumber)
+    .filter((n): n is number => n !== null)
+    .slice(-40)
+  if (values.length < 2) return ''
+  const low = Math.min(...values)
+  const span = Math.max(...values) - low || 1
+  return values
+    .map((n, i) => `${(i / (values.length - 1)) * 100},${22 - ((n - low) / span) * 20}`)
+    .join(' ')
+}
+
 function Stats({ spec }: Of<{ items: unknown[] }>) {
-  const items = spec.items.filter(Array.isArray) as [unknown, unknown, unknown?][]
+  const items = spec.items.filter(Array.isArray) as [unknown, unknown, unknown?, unknown?][]
   return (
     <div className="yl-vis__stats">
-      {items.slice(0, 8).map(([label, value, change], i) => {
+      {items.slice(0, 8).map(([label, value, change, trend], i) => {
         const note = words(change)
         const way = /^\s*[+↑]/.test(note) ? 'up' : /^\s*[-−↓]/.test(note) ? 'down' : ''
         const n = typeof value === 'number' ? toNumber(value) : null
+        const path = spark(trend)
         return (
           <div key={i} className="yl-vis__stat" style={lag(i, 50)}>
             <span className="yl-vis__big">{n === null ? words(value) || '–' : number(n)}</span>
+            {path && (
+              <svg className="yl-vis__spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden>
+                <polyline points={path} />
+              </svg>
+            )}
             <span className="yl-vis__label">{words(label)}</span>
             {note && (
               <span className="yl-vis__delta" data-way={way || undefined}>
@@ -72,15 +91,40 @@ function Stats({ spec }: Of<{ items: unknown[] }>) {
   )
 }
 
+const STEP: Record<string, string> = {
+  done: 'done',
+  pass: 'done',
+  passed: 'done',
+  now: 'now',
+  doing: 'now',
+  running: 'now',
+  current: 'now',
+  next: 'next',
+  todo: 'next',
+  pending: 'next',
+  fail: 'fail',
+  failed: 'fail',
+  blocked: 'fail',
+  skip: 'skip',
+  skipped: 'skip',
+}
+
 function Steps({ spec }: Of<{ items: unknown[] }>) {
+  const states = spec.items.map((item) =>
+    Array.isArray(item) ? STEP[words(item[2]).trim().toLowerCase()] : undefined,
+  )
+  const stated = states.some(Boolean)
   return (
     <>
-      <ol className="yl-vis__steps">
+      <ol className="yl-vis__steps" data-states={stated || undefined}>
         {spec.items.slice(0, 12).map((item, i) => {
           const [head, detail] = Array.isArray(item) ? item : [item, '']
+          const state = states[i]
           return (
-            <li key={i} className="yl-vis__step" style={lag(i, 60)}>
-              <span className="yl-vis__num">{i + 1}</span>
+            <li key={i} className="yl-vis__step" data-state={state} style={lag(i, 60)}>
+              <span className="yl-vis__num" role={state ? 'img' : undefined} aria-label={state}>
+                {state === 'done' ? <CheckIcon size={12} /> : i + 1}
+              </span>
               <span className="yl-vis__says">
                 <span className="yl-vis__head">{words(head)}</span>
                 {words(detail) && <span className="yl-vis__detail">{words(detail)}</span>}
