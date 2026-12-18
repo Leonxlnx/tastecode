@@ -69,7 +69,7 @@ vi.mock('../../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../../Tip', () => ({ Tip: () => null }))
 
 const { ChangesPane } = await import('../../panel/Changes')
-const { HUNK_WORDS, hunkSpan } = await import('./hunks')
+const { HUNK_WORDS, hunkSpan, hunkWhere } = await import('./hunks')
 
 let root: Root
 let place: HTMLDivElement
@@ -107,6 +107,9 @@ describe('keeping or undoing a hunk in Changes', () => {
     expect(hunkSpan('@@ -37 +37 @@')).toBe(hunkSpan('@@ -37,1 +37,1 @@'))
     expect(hunkSpan('@@ -0,0 +1,3 @@')).toBe('0,0,1,3')
     expect(hunkSpan('not a header')).toBeNull()
+    expect(hunkWhere('@@ -20,3 +20,3 @@ fn')).toBe('lines 20–22')
+    expect(hunkWhere('@@ -1,2 +0,0 @@')).toBe('lines 1–2')
+    expect(hunkWhere('@@ -0,0 +1 @@')).toBe('line 1')
   })
 
   it('gives each hunk Keep and Undo, and the file its own two', async () => {

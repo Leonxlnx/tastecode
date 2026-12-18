@@ -53,12 +53,12 @@ export function hunkSpan(header: string): string | null {
   return `${match[1]},${match[2] ?? 1},${match[3]},${match[4] ?? 1}`
 }
 
-/** "lines 20–22" for a hunk, by the lines it has now. */
+/** "lines 20–22" for a hunk: the lines it has now, or, when it only removed lines, the ones it removed. */
 export function hunkWhere(header: string): string {
-  const match = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(header)
-  const start = Number(match?.[1] ?? 0)
-  const span = Number(match?.[2] ?? 1)
-  if (span === 0) return `the lines removed after line ${start}`
+  const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(header)
+  const removedOnly = Number(match?.[4] ?? 1) === 0
+  const start = Number(match?.[removedOnly ? 1 : 3] ?? 0)
+  const span = Number(match?.[removedOnly ? 2 : 4] ?? 1)
   return span > 1 ? `lines ${start}–${start + span - 1}` : `line ${start}`
 }
 
