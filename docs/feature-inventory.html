@@ -1757,8 +1757,9 @@
                   the window: the title, agent, model and folder, then what you and the agent wrote,
                   its questions with your answers, notes, and per turn its commands, changed files
                   with line counts, helpers and the rest counted; a long chat's earlier turns are
-                  read first; thinking and tool output stay out
-                  (<code>chat/copy-markdown.ts</code>)</span
+                  read first; thinking and tool output stay out; a ```visual the chat draws is
+                  copied as a Markdown table (compare, table) or a list of its values, never as its
+                  JSON (<code>chat/copy-markdown.ts</code>, <code>chat/visualSpec.ts</code>)</span
                 ></span
               ></label
             >
@@ -2251,6 +2252,33 @@
                   choice; tables get the same header row (table label plus Copy, Download and
                   Fullscreen ghost actions) in a rounded card with inner lines, wide tables scroll
                   inside the card, and the copy and download menus use the app font</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Visual replies: an agent's ```visual drawn in the chat
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >one JSON object in a ```visual fence is drawn as one of 38 kinds (charts, tables,
+                  checks, steps, choices and more; <code>chat/Visual.tsx</code>,
+                  <code>chat/VisualKinds.tsx</code>), read by one parser
+                  (<code>chat/visualSpec.ts</code>) that refuses prototype names and takes fields
+                  agents get slightly wrong (objects for tuples, "data" for "items", numbers as
+                  strings, singular kind names); while it arrives a ghost card with its title and
+                  about as many lines as rows so far, then the drawing in the same card with its
+                  entrance once; drawn still from history and when the chat's windowing mounts it
+                  again; a visual that cannot be drawn (unknown kind, broken JSON, nothing to show,
+                  a field that would crash) is one quiet line, "This visual could not be drawn.",
+                  with its source behind Show source, never a crash of the window and never raw
+                  JSON; cut lists say how many rows were left out; chart kinds give screen readers
+                  their values as words; long labels show their full text on hover; a choices visual
+                  sends one answer, marks it and closes once you said anything after its reply; a
+                  before-and-after kind (delta: each row before to after with its change, in ink the
+                  better way and amber the worse when "better" says which), steps with an optional
+                  state (done, now, next, fail, skip) and a stat with an optional small trend</span
                 ></span
               ></label
             >
@@ -3637,7 +3665,7 @@
                 imported later from another provider slot in by date
                 <span
                   class="ui ui-part"
-                  title="Pins reorder. A project's chats reorder by drag or Alt+Up/Down in the Projects view (Escape or a drop outside the list changes nothing), kept on restart, 0.5.1's order read once (#2980). Projects reorder by drag or Alt+Up/Down within pinned / the rest, kept on restart, 0.5.1's project order read once (#2991). The rows make room under the held row instead of drawing a drop line. A chat is renamed by F2 or its menu, not by a double click."
+                  title="Pins reorder. A project's chats reorder by drag or Alt+Up/Down in the Projects view (Escape or a drop outside the list changes nothing), kept on restart, 0.5.1's order read once (#2980). Projects reorder by drag or Alt+Up/Down within pinned / the rest, kept on restart, 0.5.1's project order read once (#2991). The rows make room under the held row instead of drawing a drop line. A chat is renamed by F2 or its menu, not by a double click. In Organize › All chats, Arrow Up/Down, Home, End and Page Up/Down move the focus between rows, also to a row not drawn yet."
                   >new UI: partial, gap 48</span
                 >
                 <span class="d"
@@ -4087,12 +4115,13 @@
                 >Every provider is told the visual format
                 <span class="ui ui-na">server or adapter</span>
                 <span class="d"
-                  >chats, Side chats and resumed chats (not sub-agents) start with one short
-                  paragraph on the ```visual fence the chat draws: one JSON object, the eleven core
-                  kinds and their item shapes, and an example; an agent adds one when the user asks
-                  for a visual or chart, or when a few numbers, steps or a comparison read clearly
-                  better drawn. There is no Visuals setting yet, so every chat gets the same
-                  level</span
+                  >chats, Side chats and resumed chats (not sub-agents) start with one short note on
+                  the ```visual fence the chat draws: one JSON object, one example, the shape of
+                  every kind in a line (all 39, not only the eleven core ones), when to draw one (a
+                  result with a shape: several checks, options compared, figures, a before and
+                  after, steps, a choice for the user) and when not (a plain answer, a short list,
+                  code), at most two per reply; 1,743 characters (1,124 before). There is no Visuals
+                  setting yet, so every chat gets the same level</span
                 ></span
               ></label
             >
@@ -5714,15 +5743,20 @@
                   Open in Tab; a Browser tab is named by its page, a Terminal tab keeps its shell
                   while another tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9 switch tabs from
                   inside a Terminal too; its shell keeps Ctrl+K, B, N, T and W, and Settings ›
-                  Keyboard shortcuts says "not in a Terminal" beside those), and both come back
-                  after a restart in their order, a Browser tab on its address (one whose page
-                  flooded its console and was slowed down or ended shows that address over its start
-                  page and loads it only on Enter or Reload, and says why it waits); a chat tab
-                  further back than the one just left gives its rows back after a second and draws
-                  only what is on the screen when it comes back, at the same place; the window's top
-                  row is 44 px high (was 40), the tabs and the sidebar's and window's buttons 8 px
-                  under its upper edge (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>,
-                  <code>tabs.ts</code>, <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>)</span
+                  Keyboard shortcuts says "not in a Terminal" beside those; from inside a Browser
+                  page the tab keys of that list work (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Ctrl+T,
+                  Ctrl+N, Ctrl+W) and Ctrl+, , as a browser keeps them from its pages, read from the
+                  same list (<code>appKeys.ts</code>, its rows marked <code>fromPages</code>), while
+                  the page keeps every other key, Ctrl+K, Ctrl+B and Ctrl+J among them), and both
+                  come back after a restart in their order, a Browser tab on its address (one whose
+                  page flooded its console and was slowed down or ended shows that address over its
+                  start page and loads it only on Enter or Reload, and says why it waits); a chat
+                  tab further back than the one just left gives its rows back after a second and
+                  draws only what is on the screen when it comes back, at the same place; the
+                  window's top row is 44 px high (was 40), the tabs and the sidebar's and window's
+                  buttons 8 px under its upper edge (<code>PageTabs.tsx</code>,
+                  <code>pageKinds.tsx</code>, <code>tabs.ts</code>, <code>MoreTabs.tsx</code>,
+                  <code>pages/rest.ts</code>)</span
                 ></span
               ></label
             >

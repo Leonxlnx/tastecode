@@ -324,6 +324,23 @@ export const useFindAsk = (chat: string) =>
   )
 export const useChat = (id: string | null) =>
   useSyncExternalStore(subscribe, () => (id ? (state.open[id] ?? BLANK) : BLANK))
+/*
+ * Narrow reads of an open chat for components outside the chat view. `useChat` hands back a
+ * new object on every streamed batch; these return a value that only changes when the part
+ * read does (`info` keeps its identity across item-only batches), so a pane beside a working
+ * chat does not re-render per delta.
+ */
+export const useChatInfo = (id: string | null) =>
+  useSyncExternalStore(subscribe, () => (id ? (state.open[id]?.info ?? null) : null))
+/** Whether the chat's agent takes pictures (unknown counts as yes). */
+export const useChatTakesImages = (id: string | null) =>
+  useSyncExternalStore(subscribe, () => (id ? state.open[id]?.info?.can?.images : null) !== false)
+/** Whether the chat's history is here and the chat exists. */
+export const useChatReady = (id: string | null) =>
+  useSyncExternalStore(subscribe, () => {
+    const data = id ? state.open[id] : undefined
+    return !!data?.loaded && !data.missing
+  })
 /** A chat as this window holds it now, outside React (resume.ts looks at armed chats). */
 export const chatNow = (id: string) => ({
   summary: state.chats.find((chat) => chat.id === id),

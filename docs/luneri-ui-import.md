@@ -68,6 +68,30 @@ Each entry names the step of the base work that made the edit:
 - **base**: fixes made while integrating the steps.
 - **perf**: speed with long chats; nothing drawn differently.
 
+### `apps/ui/src`: visuals that never break (2026-12-18)
+
+- `chat/Visual.tsx`: `parseVisual` moved to `chat/visualSpec.ts` (ours; re-exported here), which
+  refuses prototype names and takes fields agents get slightly wrong; each drawing sits behind an
+  error boundary; a fence that cannot be drawn is one quiet line with Show source (`Broken`); the
+  ghost and the drawing share one `figure`, drawn still (`data-still`) unless it mounted while
+  arriving; cut lists say how many rows were left out; chart kinds carry their values in a
+  `.yl-sr` list; Line hides its change when the first value is 0; Checks counts every row.
+- `chat/VisualKinds.tsx`: numbers through `toNumber`, Range takes reversed ends, Funnel stays in
+  its column, Palette takes only a plain colour (`backgroundColor`), Table sorts numbers given as
+  text and says `aria-sort`, Choices close once you answered (`VisualAnswer`), cut lists say how
+  many rows were left out.
+- `chat/visualKit.ts`: `words` writes objects and lists as words, `toNumber`, `beyond`,
+  `VisualAnswer`. `chat/Markdown.tsx`: every `visual` fence goes to `Visual`.
+  `chat/ChatView.tsx`: a text row with a visual gets `VisualAnswer` (your next message).
+- `styles/chat.css`: `.yl-vis[data-still]`, the ghost rows, `.yl-vis__more`, `.yl-vis-broken`,
+  a negative bar, two-line bar labels.
+
+### `apps/ui/src`: three more visual shapes (2026-12-18)
+
+- `chat/VisualKinds.tsx`: `Delta` (kind `delta`, before and after with the change).
+  `chat/Visual.tsx`: Steps take an optional state per item (`data-state`, `data-states`), Stats an
+  optional trend (`.yl-vis__spark`). `styles/chat.css`: their rules.
+
 ### `apps/ui/src`: the profile menu's width (2026-12-18)
 
 - `ProfileMenu.tsx`: `menuWidth(mac)` replaces the constant 216 px: 232 px off the Mac, where "Ctrl /" is
@@ -1170,6 +1194,16 @@ place is ours (`settings/place.ts`).
 - `styles/desktop.css`: `.yl-set__find`, `.yl-set__search`, `.yl-set__found`, `.yl-set__group`
   and `[data-found]`, built from the existing tokens (`--yl-card-line`, `--yl-menu-tray`,
   `--yl-menu-hover`, the nav row's focus ring).
+
+### `apps/ui/src`: the window's keys from inside a Browser page (2026-12-18, keys2)
+
+- `Settings.tsx` (Keyboard shortcuts): the "Everywhere", "Tabs" and "Right panel" rows come from
+  `appKeys.ts` (ours), which holds each row with its key presses and whether a Browser page gives
+  it up (`fromPages`: only the tab keys and Settings). Same rows, same words.
+- `RightPanel.tsx`: `panelTools()` also gives each tool's press (`chord`).
+- `pages/NewDesign.tsx`: one effect hands those presses to the desktop shell
+  (`windowKeysFromPages`, `features/browser/shell.ts`). Why: a focused Browser page took every
+  key, so Ctrl+Tab, Ctrl+1-9, Ctrl+T, Ctrl+W and Ctrl+, did nothing there.
 
 ### Removed here (13)
 

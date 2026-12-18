@@ -18,7 +18,7 @@ import {
   type PointerEvent as Pressed,
   type ReactNode,
 } from 'react'
-import { sendMessage, useChat, useCurrentChat } from '../../chat/store'
+import { sendMessage, useChatInfo, useCurrentChat } from '../../chat/store'
 import '../../styles/features/review.css'
 import { Tip } from '../../Tip'
 import {
@@ -478,7 +478,7 @@ export function ReviewBar({
 }) {
   const chat = useCurrentChat()
   const review = useReview(chat)
-  const { info } = useChat(chat)
+  const info = useChatInfo(chat)
   const [asking, setAsking] = useState(false)
   const n = review.length
   useEffect(() => {

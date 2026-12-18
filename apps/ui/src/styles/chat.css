@@ -2099,10 +2099,9 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   font: 400 12px / 16px var(--font-ui);
 }
 
-.yl-vis--drawing .yl-vis__card {
+.yl-vis[data-drawing] .yl-vis__card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
 .yl-vis__ghost {
@@ -2118,12 +2117,233 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   animation: yl-sheen 1.6s linear infinite;
 }
 
-.yl-vis__ghost:nth-child(2) {
+.yl-vis__ghost:nth-child(3n + 2) {
   width: 72%;
 }
 
-.yl-vis__ghost:nth-child(3) {
+.yl-vis__ghost:nth-child(3n) {
   width: 48%;
+}
+
+.yl-vis__ghosts {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 0;
+}
+
+.yl-vis[data-still],
+.yl-vis[data-still] :not(.yl-vis__tabbody),
+.yl-vis[data-still] ::before,
+.yl-vis[data-still] ::after {
+  animation: none;
+}
+
+.yl-vis [tabindex]:focus-visible {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.yl-vis__more {
+  margin: 10px 0 0;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+}
+
+.yl-vis__fill[data-neg] {
+  background: var(--nd-text-3);
+}
+
+.yl-vis__bar .yl-vis__label {
+  display: -webkit-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.yl-vis-broken {
+  margin: 14px 0;
+}
+
+.yl-vis-broken__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0;
+  color: var(--nd-text-3);
+  font: 400 13px / 20px var(--font-ui);
+}
+
+.yl-vis-broken__show {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--nd-text-2);
+  font: inherit;
+  cursor: pointer;
+  transition: color var(--dur-fast) ease;
+}
+
+.yl-vis-broken__show:hover {
+  color: var(--nd-text);
+}
+
+.yl-vis-broken .yl-code,
+.yl-vis-broken pre {
+  margin-top: 8px;
+}
+
+.yl-vis__spark {
+  display: block;
+  width: 100%;
+  height: 22px;
+  margin: 2px 0;
+  overflow: visible;
+}
+
+.yl-vis__spark polyline {
+  fill: none;
+  stroke: var(--nd-text-3);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.yl-vis__steps[data-states] .yl-vis__step:last-child .yl-vis__num {
+  background: var(--yl-soft);
+  color: var(--nd-text);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='done'] .yl-vis__num {
+  color: var(--nd-text-2);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='now'] .yl-vis__num {
+  background: var(--nd-text);
+  color: var(--yl-on-ink);
+}
+
+.yl-vis__steps[data-states]
+  .yl-vis__step:is([data-state='next'], [data-state='skip'])
+  .yl-vis__num {
+  color: var(--nd-text-3);
+}
+
+.yl-vis__steps[data-states]
+  .yl-vis__step:is([data-state='next'], [data-state='skip'])
+  .yl-vis__head {
+  color: var(--nd-text-2);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='fail'] .yl-vis__num {
+  color: var(--yl-warn-2);
+}
+
+.yl-vis__deltas {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto auto auto 1fr;
+  gap: 8px 10px;
+}
+
+.yl-vis__dlt {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  animation: yl-vis-rise 360ms var(--nd-glide) backwards;
+  animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
+}
+
+.yl-vis__dlt .yl-vis__label {
+  max-width: 220px;
+}
+
+.yl-vis__was {
+  color: var(--nd-text-3);
+  font: 400 12.5px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.yl-vis__to {
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+}
+
+.yl-vis__dlt .yl-vis__delta {
+  justify-self: end;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-vis__dlt .yl-vis__delta[data-good] {
+  color: var(--nd-text);
+}
+
+.yl-vis__dlt .yl-vis__delta[data-bad] {
+  color: var(--yl-warn-2);
+}
+
+.yl-vis__body {
+  min-width: 0;
+}
+
+.yl-vis__table thead th,
+.yl-vis__table td {
+  white-space: nowrap;
+}
+
+.yl-vis__table tbody th {
+  min-width: 8em;
+  overflow-wrap: anywhere;
+}
+
+.yl-vis :is(.yl-vis__note, .yl-vis__key, .yl-vis__toggle) {
+  min-width: 0;
+}
+
+.yl-vis .yl-vis__note {
+  flex-shrink: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-vis__donut > .yl-vis__legend {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.yl-vis__ring {
+  max-width: 140px;
+}
+
+.yl-vis__ring .yl-vis__label,
+.yl-vis__gauge .yl-vis__label {
+  max-width: 100%;
+}
+
+.yl-vis__cmd code {
+  flex: 1 1 auto;
+}
+
+.yl-vis__tabrow {
+  overflow-x: auto;
+}
+
+.yl-vis__tabrow::-webkit-scrollbar {
+  display: none;
+}
+
+.yl-vis__tab {
+  flex: none;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @keyframes yl-vis-rise {
@@ -2992,7 +3212,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   font: 400 12px / 20px var(--font-mono, ui-monospace, monospace);
 }
 
-.yl-vis__title + .yl-vis__diff {
+.yl-vis__title + .yl-vis__body > .yl-vis__diff {
   margin-top: -4px;
 }
 

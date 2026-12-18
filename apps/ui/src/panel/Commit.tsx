@@ -17,7 +17,7 @@ import type {
   RepoState,
 } from '@yolren/contracts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { sendMessage, useChat, useCurrentChat, useSummary } from '../chat/store'
+import { sendMessage, useChatInfo, useCurrentChat, useSummary } from '../chat/store'
 import { chatFolder } from '../chat/folder'
 import { askPullRequest, type AskedPullRequest } from '../features/commit/ask'
 import {
@@ -666,7 +666,7 @@ function FixCi({
   failing: PullRequestCheck[]
   chat: string
 }) {
-  const setup = useChat(chat).info?.setup
+  const setup = useChatInfo(chat)?.setup
   const [busy, setBusy] = useState(false)
   const alive = useRef(true)
   useEffect(() => {

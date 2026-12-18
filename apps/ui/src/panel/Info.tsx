@@ -11,7 +11,7 @@ import {
   PULL_REQUEST,
   sendMessage,
   took,
-  useChat,
+  useChatInfo,
   useCurrentChat,
   useSummary,
 } from '../chat/store'
@@ -110,7 +110,7 @@ export function modelShown(
 export function InfoPane({ open }: PaneProps) {
   const id = useCurrentChat()
   const chat = useSummary(id)
-  const { info } = useChat(id)
+  const info = useChatInfo(id)
   const { agents } = useAgents()
   const now = useNow()
 

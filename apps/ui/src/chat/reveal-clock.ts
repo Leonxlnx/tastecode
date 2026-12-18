@@ -251,17 +251,24 @@ export interface RevealClock {
   enabled(): boolean
 }
 
+/** What the walks below are shown: text, and elements only so a label can be passed over. */
+const SHOW = NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT
+
+/** Text nodes, past the code blocks' labels: a label's element is skipped whole, so no text
+    node looks up its ancestors (a long code block has thousands, counted on every batch). */
 const SKIP_LABELS: NodeFilter = {
   acceptNode: (node) =>
-    node.parentElement?.closest(LABEL_SELECTOR)
-      ? NodeFilter.FILTER_REJECT
-      : NodeFilter.FILTER_ACCEPT,
+    node.nodeType === Node.TEXT_NODE
+      ? NodeFilter.FILTER_ACCEPT
+      : (node as Element).matches(LABEL_SELECTOR)
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_SKIP,
 }
 
 /** The characters of a root's text a reader is shown (not the code blocks' labels): what
     `appended` counts. */
 export function textLength(root: HTMLElement): number {
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT, SKIP_LABELS)
+  const walker = root.ownerDocument.createTreeWalker(root, SHOW, SKIP_LABELS)
   let count = 0
   for (let node = walker.nextNode(); node; node = walker.nextNode()) count += (node as Text).length
   return count
@@ -283,7 +290,7 @@ class TextPosition {
     /** Called for each text node the position moves into. */
     private readonly onEnter?: (node: Text) => void,
   ) {
-    this.walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT, SKIP_LABELS)
+    this.walker = root.ownerDocument.createTreeWalker(root, SHOW, SKIP_LABELS)
   }
 
   /** Moves forward to `target` characters, as far as the DOM goes. */

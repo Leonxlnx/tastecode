@@ -49,6 +49,8 @@ import {
   YouIcon,
 } from '../icons'
 import { isWaitingKey, WAITING_KEYS } from '../features/waiting/keys'
+import { windowChords } from '../appKeys'
+import { windowKeysFromPages } from '../features/browser/shell'
 import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
 import { MessageIndexHost } from '../chat/MessageIndex'
@@ -857,6 +859,9 @@ export function NewDesign() {
         .map((one) => ({ ...one, id: `action:${one.id}`, group: 'Actions' as const })),
     ]
   }
+
+  // The keys below also work while a Browser page has the focus.
+  useEffect(() => windowKeysFromPages(windowChords()), [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
