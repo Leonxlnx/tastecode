@@ -8,7 +8,7 @@ import type { Agent, AgentAccount, AgentModel, ChatMode } from '@yolren/contract
 import type { Capabilities, Model, ProviderId } from '../core/dev'
 import { DEFAULT_ACCOUNT, type ProviderAccount, type SourceDetail } from '../core/roster'
 import type { Source } from '../core/types'
-import { limitsOf, live, rowsOf, standingOf, type LimitSource } from './limits'
+import { limitsOf, live, resetsOf, rowsOf, standingOf, type LimitSource } from './limits'
 import { givenLabel, PROVIDER_DEFAULT } from './words'
 
 /** What `auth.status` said for one account, or why it could not say. */
@@ -25,6 +25,8 @@ export type AgentsInput = {
   /** By `accountKey(source, account)`. */
   auth: ReadonlyMap<string, AuthRead>
   signing: ReadonlyMap<string, SigningIn>
+  /** The accounts spending a limit reset now, by `accountKey`. Absent: none. */
+  resetting?: ReadonlySet<string>
   /** A sign-in or sign-out that failed, by `accountKey`. */
   problems: ReadonlyMap<string, string>
   /** By `limitKey(provider, account)`, with when they were read. */
@@ -99,6 +101,7 @@ function accountOf(
     signedIn && !metered
       ? limitsOf(rowsOf(held?.source)).map((limit) => live(limit, input.now))
       : []
+  const resets = signedIn && !metered ? resetsOf(rowsOf(held?.source)) : undefined
   const account: AgentAccount = {
     id,
     builtIn: id === DEFAULT_ACCOUNT,
@@ -112,6 +115,8 @@ function accountOf(
     standing: 'unknown',
     ...(signing ? { signingIn: signing.phase } : {}),
     ...(problem ? { problem } : {}),
+    ...(resets ? { resets } : {}),
+    ...(input.resetting?.has(key) ? { resetting: true } : {}),
   }
   const { standing, until } = standingOf(account, input.now)
   account.standing = standing

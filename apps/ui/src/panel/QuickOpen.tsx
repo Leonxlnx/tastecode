@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { listAllFiles } from '../host'
 import { FileIcon, SearchIcon } from '../icons'
 import { light } from '../menu'
@@ -15,6 +15,35 @@ export function preloadFiles(root: string) {
   if (lastRead.has(root)) return
   void listAllFiles(root).then((found) => lastRead.set(root, found))
 }
+
+const readers = new Set<() => void>()
+const reading = new Set<string>()
+
+/** Reads a folder's files again (the chat box's @ sheet, MentionMenu.tsx), and tells
+    `useFiles` once they're in. */
+export function readFiles(root: string) {
+  if (!root || reading.has(root)) return
+  reading.add(root)
+  void listAllFiles(root).then(
+    (found) => {
+      reading.delete(root)
+      lastRead.set(root, found)
+      for (const reader of readers) reader()
+    },
+    () => reading.delete(root),
+  )
+}
+
+const watchFiles = (reader: () => void) => {
+  readers.add(reader)
+  return () => {
+    readers.delete(reader)
+  }
+}
+
+/** A folder's files as last read (paths in it, with `/`); null before the first read. */
+export const useFiles = (root: string) =>
+  useSyncExternalStore(watchFiles, () => (root ? (lastRead.get(root)?.files ?? null) : null))
 
 function recentFiles(root: string): string[] {
   try {
@@ -35,7 +64,7 @@ export function noteOpened(root: string, relative: string) {
   localStorage.setItem(RECENT_KEY, JSON.stringify(all))
 }
 
-type Found = { path: string; score: number; marks: number[] }
+export type Found = { path: string; score: number; marks: number[] }
 
 const isStart = (text: string, i: number) => {
   if (i === 0) return true
@@ -103,7 +132,32 @@ export function score(path: string, query: string): Found | null {
   return { path, score: points - path.length * 0.5 - (marks.at(-1)! - marks[0]!), marks }
 }
 
-function Marked({ text, from, marks }: { text: string; from: number; marks: number[] }) {
+const shallow = new WeakMap<string[], string[]>()
+
+/** The files that fit what's typed after @, best first; nothing typed: the ones opened last,
+    else the ones nearest the top. */
+export function filesFor(files: string[], root: string, typed: string): Found[] {
+  const q = typed.trim().toLowerCase().replace(/\s+/g, '')
+  if (q)
+    return files
+      .map((path) => score(path, q))
+      .filter((one): one is Found => !!one)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, SHOWN)
+  const recent = recentFiles(root).filter((one) => files.includes(one))
+  let browse = recent
+  if (!browse.length) {
+    browse =
+      shallow.get(files) ??
+      files
+        .toSorted((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))
+        .slice(0, SHOWN)
+    shallow.set(files, browse)
+  }
+  return browse.map((path) => ({ path, score: 0, marks: [] }))
+}
+
+export function Marked({ text, from, marks }: { text: string; from: number; marks: number[] }) {
   const out = []
   let plain = ''
   for (let i = 0; i < text.length; i++) {

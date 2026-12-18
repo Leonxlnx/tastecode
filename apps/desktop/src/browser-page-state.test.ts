@@ -5,6 +5,7 @@ import {
   isBrowserPageStateMessage,
   restartBrowserPage,
   RESTART_WAIT_MS,
+  tellBrowserPageFlooded,
 } from './browser-page-state.js'
 
 describe('forwardBrowserPageState', () => {
@@ -30,12 +31,32 @@ describe('forwardBrowserPageState', () => {
     guest.emit('unresponsive')
     expect(embedder.send).not.toHaveBeenCalled()
   })
+
+  it('passes on only what Chromium says: a page event named flooded is not main’s word', () => {
+    const { guest, embedder } = setup()
+    guest.emit('flooded')
+    expect(embedder.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('tellBrowserPageFlooded', () => {
+  it('tells the window that its page flooded its console, unless the window is gone', () => {
+    const embedder = { isDestroyed: () => false, send: vi.fn() }
+    tellBrowserPageFlooded({ id: 4 }, embedder)
+    expect(embedder.send.mock.calls).toEqual([
+      ['harness:browserPageState', { guestId: 4, state: 'flooded' }],
+    ])
+    const gone = { isDestroyed: () => true, send: vi.fn() }
+    tellBrowserPageFlooded({ id: 4 }, gone)
+    expect(gone.send).not.toHaveBeenCalled()
+  })
 })
 
 describe('isBrowserPageStateMessage', () => {
   it('accepts exactly a guest id and a known state', () => {
     expect(isBrowserPageStateMessage({ guestId: 3, state: 'unresponsive' })).toBe(true)
     expect(isBrowserPageStateMessage({ guestId: 3, state: 'responsive' })).toBe(true)
+    expect(isBrowserPageStateMessage({ guestId: 3, state: 'flooded' })).toBe(true)
     expect(isBrowserPageStateMessage({ guestId: 3, state: 'crashed' })).toBe(false)
     expect(isBrowserPageStateMessage({ guestId: 0, state: 'responsive' })).toBe(false)
     expect(isBrowserPageStateMessage({ guestId: 1.5, state: 'responsive' })).toBe(false)
