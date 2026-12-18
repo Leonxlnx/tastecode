@@ -33,7 +33,10 @@ const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backd
  */
 export function Appearance() {
   const cfg = useBackdrop()
-  const on = cfg.source !== 'off'
+  // TasteCode's: an amount of 0 draws nothing (home.tsx), so the switch says off then. Taking
+  // the amount down to 0 turns it off and keeps the strength it had, which turning it on
+  // brings back; a 0 kept from before comes back at the default strength.
+  const on = cfg.source !== 'off' && cfg.amount > 0
   const custom = cfg.colour === 'custom'
   return (
     <>
@@ -52,7 +55,16 @@ export function Appearance() {
             label="Animated background"
             detail="A moving pattern behind New chat. It holds still while the window is in the background and comes to rest when you leave it alone."
             on={on}
-            onChange={(next) => setBackdrop({ source: next ? 'pattern' : 'off' })}
+            onChange={(next) =>
+              setBackdrop(
+                !next
+                  ? { source: 'off' }
+                  : {
+                      source: 'pattern',
+                      ...(cfg.amount > 0 ? {} : { amount: DEFAULT_BACKDROP.amount }),
+                    },
+              )
+            }
           />
         </div>
       </div>
@@ -136,7 +148,9 @@ export function Appearance() {
               <Stepper
                 label="Amount"
                 value={cfg.amount}
-                onChange={(amount) => setBackdrop({ amount })}
+                onChange={(amount) =>
+                  setBackdrop(amount > 0 ? { amount } : { source: 'off' })
+                }
               />
               <Stepper
                 label="Reach"
