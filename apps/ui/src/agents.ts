@@ -140,9 +140,6 @@ export function useAccountSignedOut(
   })
 }
 
-/** The sign-ins not read lately are read again (the engine keeps its quiet time). */
-export const checkAgents = () => send({ type: 'agents.refresh' })
-
 /** The agents as last heard, outside React (models.ts reads its models from them). */
 export const agentsNow = () => state
 

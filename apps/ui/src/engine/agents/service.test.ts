@@ -376,6 +376,23 @@ describe('agents service', () => {
     expect(asked(transport, 'auth.status').length).toBe(before)
   })
 
+  it('reads one account’s sign-in again at once when a turn of it failed', async () => {
+    // A signed-out agent's turn fails; the chat offers the way to sign in only when the
+    // reading says signed out, and the last reading may be from before the sign-out.
+    const { service, transport } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const before = asked(transport, 'auth.status')
+    service.check('codex', undefined)
+    await settle()
+    const after = asked(transport, 'auth.status')
+    expect(after.length).toBe(before.length + 1)
+    expect(after.at(-1)).toMatchObject({ provider: 'codex' })
+    service.check('no-such-agent', undefined)
+    await settle()
+    expect(asked(transport, 'auth.status').length).toBe(after.length)
+  })
+
   it('says the roster is complete only once every installed agent’s sign-in is in', async () => {
     let release: (() => void) | undefined
     const { service, complete, agent } = start(undefined, {

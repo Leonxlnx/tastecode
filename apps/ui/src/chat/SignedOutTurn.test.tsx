@@ -5,15 +5,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const agents = vi.hoisted(() => ({ signedOut: false, checks: 0 }))
+const agents = vi.hoisted(() => ({ signedOut: false }))
 vi.mock('../agents', async (actual) => ({
   ...(await actual<typeof import('../agents')>()),
   useAccountOut: () => false,
   useAccountSignedOut: (_agent: unknown, _account: unknown, ask: boolean) =>
     ask && agents.signedOut,
-  checkAgents: () => {
-    agents.checks += 1
-  },
 }))
 const askSettings = vi.hoisted(() => vi.fn())
 vi.mock('../settingsAsk', () => ({ askSettings }))
@@ -40,7 +37,6 @@ let root: Root
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   agents.signedOut = false
-  agents.checks = 0
   askSettings.mockReset()
   host = document.createElement('div')
   document.body.append(host)
@@ -90,20 +86,9 @@ describe('a failed turn of a signed-out agent', () => {
     expect(button('Try again')).toBeTruthy()
   })
 
-  it('reads the sign-ins again once for the failed turn, not on every render', () => {
-    render(FAILED)
-    render(FAILED)
-    render({ ...FAILED, ms: 1300 })
-    expect(agents.checks).toBe(1)
-    render({ ...FAILED, state: 'done' } as TurnItem)
-    render({ ...FAILED, id: 'turn-2' })
-    expect(agents.checks).toBe(2)
-  })
-
-  it('asks nothing for a turn that is not the last one', () => {
+  it('offers nothing on a turn that is not the last one', () => {
     agents.signedOut = true
     render(FAILED, false)
     expect(button('Accounts')).toBeUndefined()
-    expect(agents.checks).toBe(0)
   })
 })

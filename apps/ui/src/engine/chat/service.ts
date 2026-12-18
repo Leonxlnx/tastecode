@@ -184,6 +184,9 @@ export function createChatService(deps: {
   kept: Kept
   /** Which chats are put away (places.ts). */
   places?: Pick<PlacesService, 'archived' | 'subscribe'>
+  /** A turn of an open chat failed: its source and account, for the agents to read the sign-in
+      again (a signed-out agent's turn fails, and the chat then offers the way to sign in). */
+  onTurnFailed?: (source: SourceId, account: string | undefined) => void
 }): {
   handle(message: ChatClientMessage): void
   /** The server's id for a chat the window names, once the server has it. */
@@ -508,6 +511,8 @@ export function createChatService(deps: {
     else {
       chat.mirror.apply(event, seq)
       if (event.type === 'turn.completed' || event.type === 'thread.error') chat.elsewhere = false
+      if (event.type === 'turn.completed' && event.status === 'failed')
+        deps.onTurnFailed?.(chat.source, projects.session(threadId)?.session.accountId)
       schedule(chat)
     }
   })

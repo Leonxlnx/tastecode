@@ -1022,10 +1022,9 @@ Leon, 17 Dec: "think through every thing in the settings make it work". The new 
 
 - `chat/items.tsx` (`Turn`): a failed last turn whose account reads signed out
   (`useAccountSignedOut`) shows Accounts beside Try again, opening Settings › Agents as the limit
-  card's Accounts does; the failed turn asks the agents to read the sign-ins not read lately,
-  once (`checkAgents`). Why: the turn said "Please run /login" and offered only Try again (QA
-  w15-qa2 F2).
-- `agents.ts`: `useAccountSignedOut` and `checkAgents` for that.
+  card's Accounts does (the engine, ours, reads that account's sign-in again when a turn of it
+  fails). Why: the turn said "Please run /login" and offered only Try again (QA w15-qa2 F2).
+- `agents.ts`: `useAccountSignedOut` for that.
 
 ### Removed here (13)
 
