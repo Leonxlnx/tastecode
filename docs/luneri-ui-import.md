@@ -423,6 +423,11 @@ Not merged, because each needs a choice between his version and ours: #2786 (his
 against ours in `features/sidebar/ProjectMenu.tsx`) and #2793 (his agent browser against
 #2725's), with #2796 and #2798, which contain #2793.
 
+### `apps/ui/src`: possessives of agent names (2026-12-18)
+
+- `Settings.tsx`: `{possessive(agent.name)} own sign-in` (`possessive.ts`, ours) where it had
+  `{agent.name}’s`, so a name that ends in s ("ACP agents") reads right.
+
 ### `apps/ui/src`: the turn window (perf, 2026-12-10)
 
 A long chat keeps only the turns near the screen and its newest two in the page; the rest is an
