@@ -1027,6 +1027,13 @@ Leon, 17 Dec: "think through every thing in the settings make it work". The new 
   rows, took about 2 s to appear and froze the window for about 5 s on the way back to Projects.
   Same rows, order, keys and look.
 
+### `apps/ui/src`: the focus after Ctrl+W (2026-12-18)
+
+- `pages/NewDesign.tsx` (qa2 F6): Ctrl+W and the palette's Close tab go through `closeShown`,
+  which gives the tab that comes to the front the focus (`shownField`, `pages/focusReturn.ts`,
+  ours: its chat box, else its Browser's address field; a Terminal takes it itself). Why: the
+  focus fell to `<body>` and what was typed next went nowhere.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
