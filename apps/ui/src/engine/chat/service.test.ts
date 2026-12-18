@@ -1193,6 +1193,39 @@ describe('what else the window asks', () => {
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-2' }])
   })
 
+  it('keeps a step that failed before the Stop failed', async () => {
+    const { service, transport, of } = engine({ 'thread.interrupt': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const failed: DomainEvent = {
+      type: 'item.completed',
+      item: {
+        id: 'c1',
+        turnId: 't1',
+        type: 'command',
+        command: 'pnpm test',
+        status: 'failed',
+        text: 'exit 1',
+        createdAt: 1001,
+      },
+    }
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    transport.emit('thread.event', { threadId: 'th-1', event: failed, seq: 2 })
+    await wait(FLUSH_MS)
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'interrupted', completedAt: 4000 },
+      seq: 3,
+    })
+    await wait(FLUSH_MS)
+    const told = of('chat.events')
+      .flatMap((message) => message.events)
+      .flatMap((event) => ('item' in event && event.item.id === 'c1' ? [event.item] : []))
+    expect(told.at(-1)).toMatchObject({ id: 'c1', state: 'failed' })
+  })
   it('answers an ask: once, for good, or no', async () => {
     const { service, transport, asked } = engine({ 'thread.respondToApproval': () => ({}) })
     await wait()

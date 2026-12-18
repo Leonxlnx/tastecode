@@ -1238,7 +1238,10 @@ export function createChatService(deps: {
     }
     const threadId = chat?.thread ?? threadOf(ui)
     if (!threadId) return
-    if (chat) waitList.stopping(chat)
+    if (chat) {
+      waitList.stopping(chat)
+      chat.mirror.stopAsked()
+    }
     request('thread.interrupt', { threadId }).catch((error: unknown) => {
       if (!chat) return
       waitList.stopRefused(chat)
