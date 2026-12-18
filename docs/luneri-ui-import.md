@@ -914,6 +914,14 @@ the window buttons 6 px under the window's upper edge.
   value in `new-design.css`). `apps/desktop/src/luneri-window.ts` moves the macOS traffic
   lights with the row (`LUNERI_HEAD_HEIGHT`).
 
+### `apps/ui/src`: when the plan limits were read (2026-12-18, draft settings/1218-missing)
+
+- `Settings.tsx` (`AccountRow`): under an account's limit bars, when they were read
+  (`limitsReadAt`, engine words). Why: a figure read hours ago passed for a live one.
+- `Settings.tsx` (`Settings`): the nav's sections are wrapped in `SettingsSearch`
+  (`settings/SettingsSearch.tsx`, ours), a search field over them. Why: search across every
+  section (gap 74).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
