@@ -349,9 +349,9 @@
               ><input type="checkbox" /><span
                 >Live model list from the provider
                 <span
-                  class="ui ui-yes"
-                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731)."
-                  >new UI</span
+                  class="ui ui-part"
+                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731). Every listed model starts shown in this interface: the older generations the note hides by default stay on until switched off in Settings › Models (verify-c, 18 Dec)."
+                  >new UI: partial</span
                 >
                 <span class="d"
                   >only models the installed CLI still ships, newest generation of each tier first
@@ -566,9 +566,9 @@
                 >Versioned SDK models without the synthetic Default row, merged with the full
                 catalog
                 <span
-                  class="ui ui-yes"
-                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731)."
-                  >new UI</span
+                  class="ui ui-part"
+                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731). Every listed model starts shown in this interface: the older generations the note hides by default stay on until switched off in Settings › Models (verify-c, 18 Dec)."
+                  >new UI: partial</span
                 >
                 <span class="d"
                   >the current lineup leads in tier order: Fable 5.1, Opus 5.5 (default), Sonnet 5.5
@@ -1602,9 +1602,9 @@
               ><input type="checkbox" /><span
                 >Resume at usage reset
                 <span
-                  class="ui ui-gap"
-                  title="Draft feat/ui-limit-card-ways-forward: the designer&#8217;s newer limit card shows on the newest failed turn whose account is full by the readings, with Continue at &lt;reset time&gt; (the turn goes out once, on the same account, or is dropped), Continue on &lt;another account&gt; (one click, this chat), and Use a reset with a confirming click (Codex, usage.consumeReset). No account is ever switched by itself. On dev: after a failed turn it offers to carry the chat on in another agent, or on another account of it (#2756); a notification says when an account runs out of a limit (#2800)."
-                  >UI removed, gaps 11, 62</span
+                  class="ui ui-part"
+                  title="On dev (Leon&#8217;s item 2 of run 6; chat/Cards.tsx LimitCard, chat/resume.ts): the designer&#8217;s newer limit card shows on the newest failed turn whose account is full by the readings, with Continue at &lt;reset time&gt; (the turn goes out once, on the same account, or is dropped), Continue on &lt;another account&gt; (one click, this chat), and Use a reset with a confirming click (Codex, usage.consumeReset). No account is ever switched by itself. On dev: after a failed turn it offers to carry the chat on in another agent, or on another account of it (#2756); a notification says when an account runs out of a limit (#2800)."
+                  >new UI: partial, gaps 11, 62</span
                 >
                 <span class="d"
                   >In review,
@@ -3899,7 +3899,7 @@
                 inspect, per-project scope
                 <span
                   class="ui ui-yes"
-                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again. One of the agent’s own turned off here keeps its origin tag instead of reading Added here, and the ACP agents’ servers are offered under ACP’s own name (settings2)."
+                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again. One of the agent’s own turned off here keeps its origin tag instead of reading Added here, and the ACP agents’ servers are offered under ACP’s own name (settings2). A server removed here that a running chat still holds no longer reads as the agent’s own while that chat keeps it (verify-c)."
                   >new UI</span
                 >
                 <span class="d"
@@ -3980,7 +3980,7 @@
                 >Per-server MCP actions: sign in again, reconnect, sign out, remove
                 <span
                   class="ui ui-yes"
-                  title="Sign in again or out, reconnect, switch off and remove, where the agent can (#2721)."
+                  title="Sign in again or out, reconnect, switch off and remove, where the agent can (#2721): buttons in the server&#8217;s fold, not a … menu; Remove asks first."
                   >new UI</span
                 >
                 <span class="d"
@@ -5144,7 +5144,8 @@
                 <span class="ui ui-na">shell or server</span>
                 <span class="d"
                   >accepts no Origin, the packaged <code>file://</code> renderer, and one renderer
-                  origin (<code>http://127.0.0.1:5183</code> or
+                  origin (<code>http://127.0.0.1:5184</code> in development,
+                  <code>file://</code> for the packaged app, or
                   <code>HARNESS_RENDERER_ORIGIN</code>); other loopback ports are refused</span
                 ></span
               ></label
