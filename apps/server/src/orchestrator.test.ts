@@ -5025,6 +5025,51 @@ describe('MCP inventory', () => {
     await orchestrator.disposeAll()
   })
 
+  it('does not show a server removed here as the agent’s own while a running chat still holds it', async () => {
+    const { orchestrator, sessions } = harness()
+    orchestrator.addMcpServer('claude-code', '/repo', {
+      id: 'docs',
+      enabled: true,
+      transport: { type: 'stdio', command: 'node', args: ['docs.mjs'] },
+    })
+    await orchestrator.startThread('claude-code', '/repo')
+    // The chat was started with it: it reports the server without an origin of its own,
+    // as Claude Code reports the servers TasteCode passed it.
+    const held: McpServer = {
+      id: 'docs',
+      scope: 'global',
+      enabled: true,
+      auth: { status: 'not_required' },
+      startup: { state: 'ready' },
+      tools: [],
+      resources: [],
+      resourceTemplates: [],
+    }
+    const own: McpServer = { ...held, id: 'github', origin: 'user' }
+    sessions[0]!.mcpServers = [held, own]
+    try {
+      expect((await orchestrator.listMcpServers('claude-code', '/repo')).servers).toEqual([
+        expect.objectContaining({ id: 'docs', scope: 'project' }),
+        own,
+      ])
+      orchestrator.removeMcpServer('claude-code', '/repo', 'docs')
+      // Running chats keep it until they resume, but it is no longer one of the user's.
+      expect((await orchestrator.listMcpServers('claude-code', '/repo')).servers).toEqual([own])
+      // Added again, it is listed again with the chat's live state.
+      orchestrator.addMcpServer('claude-code', '/repo', {
+        id: 'docs',
+        enabled: true,
+        transport: { type: 'stdio', command: 'node', args: ['docs.mjs'] },
+      })
+      expect((await orchestrator.listMcpServers('claude-code', '/repo')).servers).toEqual([
+        expect.objectContaining({ id: 'docs', scope: 'project', startup: { state: 'ready' } }),
+        own,
+      ])
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it('reads live startup state from the project session', async () => {
     const { orchestrator, sessions } = harness()
     await orchestrator.startThread('codex', '/repo')
