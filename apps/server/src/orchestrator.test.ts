@@ -285,6 +285,12 @@ class FakeSession implements AgentSession {
     this.emitProviderSessionId = listener
   }
 
+  /** The agent refused a run as signed out. */
+  emitSignedOut: () => void = () => {}
+  onSignedOut(listener: () => void): void {
+    this.emitSignedOut = listener
+  }
+
   onMcpOAuth(listener: Parameters<NonNullable<AgentSession['onMcpOAuth']>>[0]): void {
     this.emitMcpOAuth = listener
   }
@@ -2068,6 +2074,27 @@ describe('structured user input', () => {
     expect(sessions[0]?.userInputs).toEqual([
       { requestId: 'brief-1', answers: { palette: ['Decide for me'] } },
     ])
+  })
+})
+
+describe('a run refused as signed out', () => {
+  it('reads the chat’s account sign-in again past the held answer', async () => {
+    const account = vi
+      .fn()
+      .mockResolvedValueOnce({ signedIn: true, email: 'a@example.com' })
+      .mockResolvedValue({ signedIn: false })
+    const { orchestrator, sessions } = harness(undefined, undefined, undefined, undefined, {
+      grok: { account },
+    })
+    const thread = await orchestrator.startThread('grok', process.cwd())
+    await expect(orchestrator.account('grok')).resolves.toMatchObject({ signedIn: true })
+    await expect(orchestrator.account('grok')).resolves.toMatchObject({ signedIn: true })
+    expect(account).toHaveBeenCalledTimes(1)
+    sessions[0]!.emitSignedOut()
+    await vi.waitFor(() => expect(account).toHaveBeenCalledTimes(2))
+    await expect(orchestrator.account('grok')).resolves.toEqual({ signedIn: false })
+    expect(thread.id).toBeTruthy()
+    await orchestrator.disposeAll()
   })
 })
 
