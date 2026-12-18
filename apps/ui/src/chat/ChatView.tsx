@@ -791,7 +791,7 @@ export function ChatView({
 
   // A reply's choices answer only until you say something after it (Visual.tsx).
   const answerTo = (item: ChatItem) => {
-    if (item.kind !== 'text' || !item.text.includes('`isual')) return undefined
+    if (item.kind !== 'text' || !item.text.includes('```visual')) return undefined
     const at = placeOf(item)
     if (at < 0 || at > lastUserAt) return undefined
     const next = data.items.slice(at + 1).find((one) => one.kind === 'user')
