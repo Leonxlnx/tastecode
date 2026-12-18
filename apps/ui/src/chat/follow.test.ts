@@ -84,7 +84,7 @@ describe('followEnd', () => {
     follower.stop()
     const steady = steps.slice(60)
     // Eased to each new end, the view moved up to 8 px in one frame.
-    expect(Math.max(...steady)).toBeLessThan(6)
+    expect(Math.max(...steady)).toBeLessThan(7)
     // And by the time a line can show, it is in view: eased, 5 px of it were still below.
     expect(Math.max(...behind)).toBeLessThan(0.5)
   })

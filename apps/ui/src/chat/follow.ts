@@ -12,7 +12,7 @@ const FOLLOW_MS = 70
  * always in view, and content that shows at once (a table's lines, a visual, a tool row) is
  * reached as fast as it appears, in proportion to its height.
  */
-const CLOSE_MS = 70
+const CLOSE_MS = 55
 /** A distance this many views long is not a line arriving: it is caught up as a jump. */
 const FAR_VIEWS = 1.5
 const NEAR = 48
@@ -50,9 +50,9 @@ export function followEnd(
     put = Math.round(top)
     box.scrollTop = top
   }
-  /** The glide covers what is left within CLOSE_MS, never slower than it already goes. */
+  /** On every growth: the glide covers what is left within CLOSE_MS, at an even speed. */
   const aim = () => {
-    speed = Math.max(speed, (end - at) / CLOSE_MS)
+    speed = (end - at) / CLOSE_MS
   }
   const tick = (now: number) => {
     frame = 0
@@ -68,7 +68,7 @@ export function followEnd(
     if (jump || gap > box.clientHeight * FAR_VIEWS) {
       place(at + gap * (1 - Math.exp(-passed / FOLLOW_MS)))
     } else {
-      aim()
+      if (speed <= 0) aim()
       place(at + Math.min(gap, speed * passed))
     }
     frame = requestAnimationFrame(tick)
