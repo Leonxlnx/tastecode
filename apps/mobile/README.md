@@ -199,3 +199,68 @@ npm test
 On macOS, run `pnpm --filter @harness/server exec vitest run src/phone-access.test.ts src/phone-native.test.ts`
 from the repository root to test the real Swift client against a local server. The tests
 use temporary keys and include large messages, key rotation, compression, replay and reconnection.
+## TestFlight
+
+Three things are decided before the first upload, because they can't be changed afterwards
+without losing testers or pairings: the app's name on the App Store (it must be unused there),
+its bundle ID (`expo.ios.bundleIdentifier`, today `dev.tastecode.mobile`), and the Apple
+developer team that publishes it (`expo.ios.appleTeamId`). Changing the bundle ID later starts
+a new app: its Keychain is empty, so every phone pairs again.
+
+Once per app, in a browser, by an Account Holder or Admin of that team:
+
+1. developer.apple.com › Certificates, Identifiers & Profiles › Identifiers › **+** › App IDs ›
+   App: an explicit bundle ID equal to `expo.ios.bundleIdentifier`. No capabilities: the app
+   uses the Keychain without access groups and has no entitlements.
+2. App Store Connect › Apps › **+** › New App: iOS, the name, English, that bundle ID, any SKU.
+3. The app › App Privacy: answer the data questions. The app sends nothing to us; it talks only
+   to the user's own computer.
+4. The app › TestFlight › Internal Testing: create a group and add the testers' Apple IDs. They
+   must be users of the team's App Store Connect. External testers need Beta App Review first.
+
+Each build, on a Mac with the team's Apple Distribution certificate and Xcode signed in to an
+Apple ID of the team (Xcode › Settings › Accounts):
+
+1. Raise `expo.ios.buildNumber` in `app.json`. Every upload needs a higher one; `expo.version`
+   changes only for a new version.
+2. Generate `ios/` and archive (`LANG` keeps CocoaPods from failing on a non-UTF-8 shell):
+
+   ```bash
+   cd apps/mobile
+   npm ci
+   LANG=en_US.UTF-8 npx expo prebuild --platform ios --clean
+   cd ios
+   xcodebuild -workspace TasteCode.xcworkspace -scheme TasteCode -configuration Release \
+     -destination generic/platform=iOS -archivePath ../build/TasteCode.xcarchive \
+     -allowProvisioningUpdates archive
+   ```
+
+   The workspace and scheme carry `expo.name`; rename them with it.
+
+3. Upload. `-allowProvisioningUpdates` creates the App Store profile the first time:
+
+   ```bash
+   xcodebuild -exportArchive -archivePath ../build/TasteCode.xcarchive \
+     -exportOptionsPlist ExportOptions.plist -exportPath ../build/export -allowProvisioningUpdates
+   ```
+
+   with this `ExportOptions.plist` next to it (the team ID from `app.json`):
+
+   ```xml
+   <?xml version="1.0" encoding="UTF-8"?>
+   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+   <plist version="1.0">
+   <dict>
+     <key>method</key><string>app-store-connect</string>
+     <key>destination</key><string>upload</string>
+     <key>teamID</key><string>28726K5AS9</string>
+   </dict>
+   </plist>
+   ```
+
+4. App Store Connect processes the build in a few minutes. Before testers can install it, its
+   page in TestFlight asks about encryption: the app encrypts its own link with standard
+   algorithms (X25519, AES-256-GCM and SHA-256 from CryptoKit). Once that answer is settled,
+   `expo.ios.infoPlist.ITSAppUsesNonExemptEncryption` in `app.json` records it and the
+   question stops coming back.
+5. Testers install it from the TestFlight app.
