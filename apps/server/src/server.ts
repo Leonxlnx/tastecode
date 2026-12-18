@@ -566,6 +566,8 @@ export function startServer(
     folders: () =>
       store
         .projects()
+        // A chat's own folder is made again when its chat needs it (as a send does).
+        .filter((project) => !isChatFolder(chatFolders, project.path))
         .map((project) => ({ path: project.path, folder: resolveWorkspacePath(project.path) })),
     onChange: () => announceListChange(),
   })
