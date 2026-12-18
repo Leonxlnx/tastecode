@@ -14,6 +14,9 @@ export type Place = {
   pinned: boolean
   /** Epoch ms. */
   created: number
+  /** The folder isn't there (moved, renamed or deleted) as the server last looked: its chats
+      can't start or carry on until it's back. Absent while it is there. */
+  gone?: boolean
 }
 
 /**
