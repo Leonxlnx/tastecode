@@ -7,7 +7,17 @@
  */
 const API_ERROR = /^API Error: (\d{3})\b\s*([\s\S]*)$/u
 
+/**
+ * A run refused because the account is signed out or its sign-in ran out: the CLI says
+ * "Invalid API key · Please run /login", or a 401 with its "Please run /login" hint. There is
+ * no /login here; the way back in is the agent's Sign in.
+ */
+const SIGNED_OUT = /(?:^|\s)\/login\b|^API Error: 401\b/u
+export const SIGNED_OUT_TEXT = 'Claude Code is signed out. Sign in again in Settings › Agents.'
+
 export function readableApiError(text: string): string {
+  const first = text.trim().split('\n', 1)[0]!.trim()
+  if (SIGNED_OUT.test(first)) return SIGNED_OUT_TEXT
   const match = API_ERROR.exec(text.trim())
   if (!match) return text
   const status = Number(match[1])

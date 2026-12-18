@@ -123,6 +123,26 @@ export function useAccountOut(
   })
 }
 
+/**
+ * Whether the agent's account (none: the one in use) says it is signed out, asked only where
+ * `ask` holds. A yes/no, as `useAccountOut`.
+ */
+export function useAccountSignedOut(
+  agent: AgentId | undefined,
+  account: string | undefined,
+  ask: boolean,
+) {
+  return useSyncExternalStore(subscribe, () => {
+    if (!ask || !agent) return false
+    const found = state.agents.find((one) => one.id === agent)
+    const own = found?.accounts.find((one) => one.id === (account ?? found.active))
+    return own?.signedIn === false
+  })
+}
+
+/** The sign-ins not read lately are read again (the engine keeps its quiet time). */
+export const checkAgents = () => send({ type: 'agents.refresh' })
+
 /** The agents as last heard, outside React (models.ts reads its models from them). */
 export const agentsNow = () => state
 

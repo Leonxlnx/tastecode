@@ -1018,6 +1018,15 @@ Leon, 17 Dec: "think through every thing in the settings make it work". The new 
 - `Terminal.tsx`: `THEMES` and the font are exported for the sign-in terminal. Same look.
 - `agents.ts`: `typeSignIn` and `sizeSignIn` send keys and size to that terminal.
 
+### `apps/ui/src`: a signed-out agent's failed turn (2026-12-18, fix4)
+
+- `chat/items.tsx` (`Turn`): a failed last turn whose account reads signed out
+  (`useAccountSignedOut`) shows Accounts beside Try again, opening Settings › Agents as the limit
+  card's Accounts does; the failed turn asks the agents to read the sign-ins not read lately,
+  once (`checkAgents`). Why: the turn said "Please run /login" and offered only Try again (QA
+  w15-qa2 F2).
+- `agents.ts`: `useAccountSignedOut` and `checkAgents` for that.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
