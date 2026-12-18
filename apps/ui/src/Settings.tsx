@@ -82,6 +82,7 @@ import { closeInnermost, useEscapeCloses } from './settings/escape'
 import { Looking } from './settings/Looking'
 import { limitsUnread } from './engine/agents/limits'
 import { keepSettingsScroll, settingsScrollFor } from './settings/place'
+import { possessive } from './possessive'
 import { isRawProblem, plainProblem } from './settings/problem'
 
 const MAC = navigator.userAgent.includes('Mac')
@@ -254,7 +255,8 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             {account.builtIn ? (
               <>
                 <p className="yl-set__note">
-                  {agent.name}’s own sign-in on this computer. Sign it out in {agent.name}.
+                  {possessive(agent.name)} own sign-in on this computer. Sign it out in {agent.name}
+                  .
                 </p>
                 {canRename && (
                   <div className="yl-set__ask">

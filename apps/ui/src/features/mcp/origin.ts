@@ -7,6 +7,7 @@
  */
 import type { AgentMcpServer } from '@yolren/contracts'
 import { PRODUCT_NAME } from '../../product'
+import { possessive } from '../../possessive'
 
 type Origin = AgentMcpServer['origin']
 
@@ -20,12 +21,12 @@ const TAGS: Partial<Record<NonNullable<Origin>, string>> = {
 
 /** The tag beside one of the agent's own servers. */
 export const originTag = (origin: Origin, agentName: string) =>
-  (origin && TAGS[origin]) ?? `${agentName}’s own`
+  (origin && TAGS[origin]) ?? `${possessive(agentName)} own`
 
 /** Where it is set, when what it runs or calls can't be shown. */
 export const setText = (origin: Origin, agentName: string) =>
   !origin || origin === 'user'
-    ? `Set in ${agentName}’s own settings.`
+    ? `Set in ${possessive(agentName)} own settings.`
     : `Set outside ${PRODUCT_NAME}.`
 
 /** Where it comes from, and so where it applies. */
@@ -40,7 +41,7 @@ export function fromText(origin: Origin, agentName: string): string {
     case 'managed':
       return 'Set where it came from, so it’s changed there.'
     default:
-      return `From ${agentName}’s own settings, so every project gets it.`
+      return `From ${possessive(agentName)} own settings, so every project gets it.`
   }
 }
 
@@ -49,5 +50,5 @@ export function removeText(origin: Origin, name: string, agentName: string): str
   if (origin === 'project')
     return `Remove ${name} from the project’s files? Everyone who opens the project loses it.`
   if (origin === 'local') return `Remove ${name} from your settings for this project?`
-  return `Remove ${name} from ${agentName}’s settings? Every project loses it, and ${agentName} outside ${PRODUCT_NAME} too.`
+  return `Remove ${name} from ${possessive(agentName)} settings? Every project loses it, and ${agentName} outside ${PRODUCT_NAME} too.`
 }
