@@ -23,7 +23,13 @@ import type {
   ChatWhere,
 } from '@yolren/contracts'
 import { CREATIFY_PATH } from '@yolren/contracts'
-import { isIndeterminate, type ApprovalMode, type ResultOf, type ThreadSettings } from '../core/dev'
+import {
+  isIndeterminate,
+  type ApprovalMode,
+  type ProviderId,
+  type ResultOf,
+  type ThreadSettings,
+} from '../core/dev'
 import { isLegacySource, parseSourceId, sourceId } from '../core/sources'
 import type {
   ChatClientMessage,
@@ -193,6 +199,9 @@ export function createChatService(deps: {
   threadOf(ui: string): string | undefined
   /** Told when a chat the window started gets the server's id. */
   onThread(listener: (ui: string, thread: string) => void): () => void
+  /** What the server starts a chat with for a window's setup, as `thread.start` gets it
+      here; undefined when no agent is set up to run it. */
+  serverSetup(setup: ChatSetup): ServerChatSetup | undefined
 } {
   const { connection, projects, roster, emit } = deps
   const places = deps.places ?? ARCHIVED_BY_YOU
@@ -1624,8 +1633,36 @@ export function createChatService(deps: {
       started.add(listener)
       return () => void started.delete(listener)
     },
+    serverSetup(setup) {
+      const source = sourceFor(setup)
+      const ref = source ? parseSourceId(source) : undefined
+      if (!source || !ref) return undefined
+      return {
+        provider: ref.provider,
+        ...(ref.agent ? { agent: ref.agent } : {}),
+        ...(ref.connectionId ? { connectionId: ref.connectionId } : {}),
+        ...(setup.account ? { accountId: setup.account } : {}),
+        approval: MODES[setup.mode] ?? 'ask',
+        ...choice(setup, source),
+      }
+    },
   }
 }
+
+/** A chat's setup as the server takes it (`thread.start`, `schedules.save`). */
+export type ServerChatSetup = {
+  provider: ProviderId
+  agent?: string
+  connectionId?: string
+  accountId?: string
+  approval: ApprovalMode
+  model?: string
+  effort?: string
+  serviceTier?: string
+}
+
+/** The window's access level for the server's. */
+export const chatModeOf = (approval: ApprovalMode): ChatMode => modeOf(approval)
 
 /**
  * What was picked for a question, as the server takes it: one string per pick. The window

@@ -54,6 +54,7 @@ import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
 import { QueueRowActs, useQueue, waitsForYou, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
+import { chatFolder } from './folder'
 import {
   folderOf,
   doneFind,
@@ -911,7 +912,7 @@ export function ChatView({
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>
           <Folds value={folds}>
-            <FilesRoot value={summary?.cwd || summary?.work || null}>
+            <FilesRoot value={summary ? chatFolder(summary) : null}>
               {rested ? (
                 <div aria-hidden data-space="rest" style={{ height: rest }} />
               ) : (

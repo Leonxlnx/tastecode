@@ -444,6 +444,10 @@ export type ChatSummary = {
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
   work?: string
+  /** The chat's own checkout (a private git worktree of its project, on `branch`): the
+      folder its agent works in, and the one its files, changes, terminals and commits are
+      in. Absent when it works in `cwd` itself (or in `work`). */
+  checkout?: string
   /** What in it waits for you, oldest first: open asks, open questions, a plan waiting for a go.
       Absent when nothing does, and from a host that doesn't say. */
   waiting?: ChatWaiting[]

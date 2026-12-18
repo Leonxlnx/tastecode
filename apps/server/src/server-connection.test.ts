@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect, createServer, Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -102,6 +102,10 @@ vi.mock('./store.js', () => ({
     providerExecutablePaths() {
       return {}
     }
+    schedulesSnapshot() {
+      return undefined
+    }
+    setSchedulesSnapshot() {}
     projects() {
       state.handled.push('projects.list')
       return state.projects
@@ -1213,6 +1217,63 @@ describe('git writes in a chat checkout', () => {
     expect(git(worktreePath, 'symbolic-ref', '--short', 'HEAD')).toBe('chat/two')
     expect(git(worktreePath, 'status', '--porcelain')).toBe('?? next.txt')
     expect(state.idleCheckouts).toEqual([worktreePath, worktreePath])
+  })
+
+  it('commits, branches and pushes a worktree chat in its checkout, never in the project folder', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'harness-workspace-git-own-'))
+    temporary.push(root)
+    vi.stubEnv('GIT_CEILING_DIRECTORIES', root)
+    const projectPath = path.join(root, 'project')
+    const worktreePath = path.join(root, 'trees', 'chat-one')
+    const remote = path.join(root, 'remote.git')
+    await mkdir(projectPath)
+    git(root, 'init', '-q', '--bare', remote)
+    git(projectPath, 'init', '-q', '-b', 'main')
+    git(projectPath, 'config', 'user.email', 'test@example.com')
+    git(projectPath, 'config', 'user.name', 'Test')
+    git(projectPath, 'config', 'commit.gpgsign', 'false')
+    git(projectPath, 'remote', 'add', 'origin', remote)
+    await writeFile(path.join(projectPath, 'file.txt'), 'first\n')
+    git(projectPath, 'add', '.')
+    git(projectPath, 'commit', '-q', '-m', 'first')
+    // A real private checkout of the project, as an isolated chat gets.
+    git(projectPath, 'worktree', 'add', '-q', '-b', 'chat/one', worktreePath)
+    // The project folder has uncommitted work of its own.
+    await writeFile(path.join(projectPath, 'file.txt'), 'the project folder’s own work\n')
+    await writeFile(path.join(projectPath, 'mine.txt'), 'untracked here\n')
+    const before = await folderHash(projectPath)
+    await writeFile(path.join(worktreePath, 'file.txt'), 'agent work\n')
+    await writeFile(path.join(worktreePath, 'new.txt'), 'agent file\n')
+    state.projects.push({ path: projectPath })
+    state.threads.set('own-thread', { projectPath, worktreePath })
+    const { port } = await listen()
+    const checkout = { projectPath, threadId: 'own-thread' }
+
+    const committed = await call(port, 'workspace.commit', {
+      ...checkout,
+      message: 'feat: in the checkout',
+      includeUntracked: true,
+    })
+    expect(committed).toEqual({
+      id: 'git',
+      result: { commit: git(worktreePath, 'rev-parse', 'HEAD'), branch: 'chat/one' },
+    })
+    expect(git(worktreePath, 'status', '--porcelain')).toBe('')
+    expect(await call(port, 'workspace.push', checkout)).toEqual({
+      id: 'git',
+      result: { branch: 'chat/one', remote: 'origin' },
+    })
+    expect(git(remote, 'rev-parse', 'refs/heads/chat/one')).toBe(
+      git(worktreePath, 'rev-parse', 'HEAD'),
+    )
+    expect(await call(port, 'workspace.createBranch', { ...checkout, branch: 'chat/two' })).toEqual(
+      { id: 'git', result: { branch: 'chat/two' } },
+    )
+    expect(git(worktreePath, 'symbolic-ref', '--short', 'HEAD')).toBe('chat/two')
+
+    // The project folder: the same files, the same branch and commit, the same status.
+    expect(await folderHash(projectPath)).toBe(before)
+    expect(git(projectPath, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
   })
   // Every step spawns git, which takes a while on a busy Windows machine.
 }, 60_000)
@@ -2566,6 +2627,115 @@ describe('phone links', () => {
     expect(state.handled.filter((line) => line.startsWith('stopComputerUse'))).toEqual([])
   })
 
+  it("lets only the app's own window make, change, run or remove a schedule", async () => {
+    vi.stubEnv('HARNESS_PHONE_PORT', '0')
+    vi.stubEnv('HARNESS_PHONE_ACCESS', '1')
+    const { port } = await listen(undefined, 'window-s')
+    const desktop = await desktopClient(port, 'window-s')
+    try {
+      desktop.client.send(JSON.stringify({ id: 'pair', method: 'phone.startPairing', params: {} }))
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'pair')).toBeDefined(),
+      )
+      const reply = desktop.messages.find((message) => message['id'] === 'pair') as {
+        result: { status: { port: number }; pairing: { uri: string } }
+      }
+      const encoded = new URL(reply.result.pairing.uri).searchParams.get('p') ?? ''
+      const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString()) as {
+        key: string
+        secret: string
+      }
+      const phone = await phoneLink(reply.result.status.port, payload.key, {
+        v: 1,
+        name: 'iPhone',
+        pair: payload.secret,
+      })
+      await vi.waitFor(() => expect(phone.frames[0]).toMatchObject({ channel: 'server.welcome' }))
+
+      const setup = {
+        projectPath: '/p',
+        name: 'Nightly',
+        prompt: 'Run the tests.',
+        provider: 'codex',
+        approval: 'full',
+        rule: { kind: 'daily', time: '09:00' },
+      }
+      const writes = [
+        ['save', 'schedules.save', { setup, confirmFullAccess: true }],
+        ['pause', 'schedules.setPaused', { id: 's', paused: false }],
+        ['run', 'schedules.runNow', { id: 's' }],
+        ['remove', 'schedules.remove', { id: 's' }],
+        ['list', 'schedules.list', {}],
+      ] as const
+      for (const [id, method, params] of writes) send(phone, { id, method, params })
+      await vi.waitFor(() => expect(phone.frames.filter((frame) => 'id' in frame)).toHaveLength(5))
+      for (const frame of phone.frames.filter((one) => 'id' in one)) {
+        expect(frame).toMatchObject({ error: { code: 'forbidden' } })
+      }
+
+      // The window itself may.
+      desktop.client.send(
+        JSON.stringify({
+          id: 'desk-save',
+          method: 'schedules.save',
+          params: { setup, confirmFullAccess: true },
+        }),
+      )
+      await vi.waitFor(() =>
+        expect(desktop.messages.find((message) => message['id'] === 'desk-save')).toMatchObject({
+          result: { name: 'Nightly', approval: 'full' },
+        }),
+      )
+      phone.socket.terminate()
+    } finally {
+      desktop.client.terminate()
+    }
+  })
+
+  it('refuses schedule changes from a local client without the window token', async () => {
+    // As under `pnpm dev`, a headless server, or a process on this computer (an agent's shell).
+    const { port } = await listen()
+    const local = await desktopClient(port)
+    try {
+      const setup = {
+        projectPath: '/p',
+        name: 'Nightly',
+        prompt: 'Run the tests.',
+        provider: 'codex',
+        approval: 'ask',
+        rule: { kind: 'daily', time: '09:00' },
+      }
+      const calls = [
+        ['save', 'schedules.save', { setup }],
+        ['pause', 'schedules.setPaused', { id: 's', paused: true }],
+        ['run', 'schedules.runNow', { id: 's' }],
+        ['remove', 'schedules.remove', { id: 's' }],
+        ['list', 'schedules.list', {}],
+      ] as const
+      for (const [id, method, params] of calls) {
+        local.client.send(JSON.stringify({ id, method, params }))
+      }
+      await vi.waitFor(() =>
+        expect(local.messages.filter((message) => 'id' in message)).toHaveLength(5),
+      )
+      const replies = Object.fromEntries(
+        local.messages.filter((message) => 'id' in message).map((m) => [m['id'], m]),
+      )
+      for (const id of ['save', 'pause', 'run', 'remove']) {
+        expect(replies[id]).toMatchObject({
+          error: {
+            code: 'forbidden',
+            message: 'Schedules can be made and changed only in the app’s own window.',
+          },
+        })
+      }
+      // Reading them is not a change.
+      expect(replies['list']).toMatchObject({ result: { schedules: [] } })
+    } finally {
+      local.client.terminate()
+    }
+  })
+
   it('stops computer use when the last proven window disconnects', async () => {
     const { port } = await listen(undefined, 'window-b')
     const first = await desktopClient(port, 'window-b')
@@ -2762,3 +2932,26 @@ describe('phone links', () => {
     }
   })
 })
+
+/** A folder's files (not .git) with their contents, and git's view of it: what changes when
+    anything is written there, a commit, a branch switch or a reset included. */
+async function folderHash(folder: string): Promise<string> {
+  const files: string[] = []
+  const walk = async (at: string) => {
+    for (const entry of await readdir(at, { withFileTypes: true })) {
+      if (entry.name === '.git') continue
+      const full = path.join(at, entry.name)
+      if (entry.isDirectory()) await walk(full)
+      else files.push(`${path.relative(folder, full)}:${await readFile(full, 'utf8')}`)
+    }
+  }
+  await walk(folder)
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: folder, windowsHide: true, encoding: 'utf8' })
+  return JSON.stringify([
+    files.sort(),
+    git('rev-parse', 'HEAD'),
+    git('symbolic-ref', '-q', 'HEAD'),
+    git('status', '--porcelain', '--untracked-files=all'),
+  ])
+}

@@ -26,6 +26,7 @@ export type {
   ProviderStatus,
   QueuedTurn,
   ResultOf,
+  Schedule,
   SessionSearchResult,
   Subagent,
   ThreadInboxStatus,

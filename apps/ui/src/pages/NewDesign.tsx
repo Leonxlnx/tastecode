@@ -72,6 +72,7 @@ import {
   moveTab,
   goTo,
   loadPages,
+  NEW_CHAT_KEYS,
   NEW_TAB_KEYS,
   openTab,
   pageOn,
@@ -718,7 +719,7 @@ export function NewDesign() {
       {
         id: 'new-tab',
         label: 'New tab',
-        keys: NEW_TAB_KEYS,
+        keys: `${NEW_TAB_KEYS}  or  ${NEW_CHAT_KEYS}`,
         icon: <NewTabIcon />,
         run: () => newTab(),
       },
@@ -878,7 +879,8 @@ export function NewDesign() {
       if ((MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey) && !e.shiftKey && !e.altKey) {
         const key = e.key.toLowerCase()
         const place = /^Digit[1-9]$/.test(e.code) ? Number(e.code.slice(5)) : 0
-        if (key === 't') {
+        // New tab's key, and New chat's: most chat and editor apps use it for a new chat.
+        if (key === 't' || key === 'n') {
           e.preventDefault()
           newTab()
           return

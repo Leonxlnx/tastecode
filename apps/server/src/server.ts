@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -47,6 +48,7 @@ import { ProviderAccounts } from './provider-accounts.js'
 import { providerOffered } from './provider-edition.js'
 import { DEFAULT_PORT } from './server-config.js'
 import { Store } from './store.js'
+import { createProjectFolderWatch } from './project-folders.js'
 import { createProjectListProjector, type ProjectListState } from './project-list.js'
 import { browseFolders } from './project-browser.js'
 import { createChatFolder, isChatFolder, repositoryCandidates } from './chat-folder.js'
@@ -67,6 +69,14 @@ import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import { commitCheckout, createCheckoutBranch, pushCheckout } from './workspace-git.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
+import {
+  localTimeZone,
+  projectUnavailable,
+  SCHEDULE_WRITES,
+  ScheduleBook,
+  ScheduleWindowOnlyError,
+  startScheduledRun,
+} from './schedules.js'
 import { parseFrequentMethodParams, parseRequestEnvelope } from './request-envelope.js'
 import { createHistoryResponseProjector } from './history-response.js'
 import { InvalidHistoryCursorError } from './history-page.js'
@@ -558,7 +568,18 @@ export function startServer(
     isStopped: (threadId) => orchestrator.isStopped(threadId),
     revision: () => orchestrator.sidebarStatusRevision(),
     changesSince: (revision) => orchestrator.sidebarStatusChangesSince(revision),
+    missingFolders: () => projectFolders.missing(),
   }
+  /** Which project folders are gone, so the list says so before a chat is sent there. */
+  const projectFolders = createProjectFolderWatch({
+    folders: () =>
+      store
+        .projects()
+        // A chat's own folder is made again when its chat needs it (as a send does).
+        .filter((project) => !isChatFolder(chatFolders, project.path))
+        .map((project) => ({ path: project.path, folder: resolveWorkspacePath(project.path) })),
+    onChange: () => announceListChange(),
+  })
   /** Lets a client that holds the list apply what changed instead of reading it again. */
   const listRevisions = createProjectListRevisions({
     read: () =>
@@ -579,6 +600,67 @@ export function startServer(
     else lifecycleScheduler.changed()
   }
   lifecycleScheduler.refreshNow()
+  // Scheduled chats: each run is a new chat started here, as `thread.start` and
+  // `thread.sendTurn` would, with nobody at the window.
+  let schedulesClosed = false
+  const schedules = new ScheduleBook({
+    now: () => Date.now(),
+    timeZone: localTimeZone,
+    read: () => store.schedulesSnapshot(),
+    write: (value) => store.setSchedulesSnapshot(value),
+    changed: (list) => push.broadcast('schedules.changed', { schedules: list }),
+    projectMissing: (projectPath) =>
+      projectUnavailable(projectPath, {
+        projects: store.projects(),
+        resolve: resolveWorkspacePath,
+        isDirectory: (resolved) => fs.statSync(resolved).isDirectory(),
+      }),
+    atLimit: (setup) => {
+      try {
+        const accountId = setup.accountId ?? accounts.active(setup.provider)
+        return orchestrator
+          .accountPool(setup.provider)
+          .accounts.some((entry) => entry.accountId === accountId && entry.atLimit)
+      } catch {
+        // No held reading says the account is at a limit.
+        return false
+      }
+    },
+    busy: (threadId) => {
+      if (orchestrator.isTurnRunning(threadId)) return true
+      try {
+        return orchestrator.queue(threadId).items.length > 0
+      } catch {
+        return false
+      }
+    },
+    start: (schedule, title) =>
+      startScheduledRun(
+        {
+          closing: () => schedulesClosed,
+          startThread: (one, options) =>
+            orchestrator.startThread(one.provider, one.projectPath, options),
+          prepare: (threadId, options, name) => {
+            store.markThreadThisRun(threadId, 'started')
+            store.setThreadSettings(threadId, options)
+            store.renameThread(threadId, name)
+            announceListChange()
+          },
+          loadHistory: (threadId) => loadProviderHistory(threadId),
+          trackSubmission: (threadId, submit) => orchestrator.trackSubmission(threadId, submit),
+          // Nobody sent it from this computer's window: computer use is not carried over.
+          submitTurn: (...args) => orchestrator.submitTurn(...args),
+          retitle: (threadId, name) => {
+            store.renameThread(threadId, name)
+            announceListChange()
+          },
+        },
+        schedule,
+        title,
+      ),
+    log: (line) => console.log(line),
+  })
+  schedules.start()
   let historyClosing = false
   let historySessionStarts = 0
   // Each provider's saved chats load on their own: an adapter that cannot be
@@ -990,6 +1072,8 @@ export function startServer(
     }, 50)
   }
 
+  projectFolders.start()
+
   /** What changed in the list; a plain "read it again" when the list cannot be projected. */
   function listChangeData(): DataOf<'projects.changed'> {
     try {
@@ -1086,6 +1170,12 @@ export function startServer(
     }
     if (phoneLinks.has(socket) && !PHONE_METHODS.has(method)) {
       respondError(socket, id, ErrorCode.FORBIDDEN, `${method} is not available from a phone`)
+      return
+    }
+    // A schedule starts an agent with nobody there: only the person at the computer, in the
+    // app's own window, makes or changes one. See SCHEDULE_WRITES.
+    if (SCHEDULE_WRITES.has(method) && clientKind(socket) !== 'desktop') {
+      respondError(socket, id, ErrorCode.FORBIDDEN, new ScheduleWindowOnlyError().message)
       return
     }
     // Whatever anything but the proven window does to a chat (a prompt, an answer to any
@@ -2363,6 +2453,24 @@ export function startServer(
         return settings
       }
 
+      case 'schedules.list':
+        return { schedules: schedules.list() }
+
+      case 'schedules.save':
+        return schedules.save(parseParams(method, params))
+
+      case 'schedules.setPaused': {
+        const p = parseParams(method, params)
+        return schedules.setPaused(p.id, p.paused)
+      }
+
+      case 'schedules.remove':
+        schedules.remove(parseParams(method, params).id)
+        return {}
+
+      case 'schedules.runNow':
+        return { threadId: await schedules.runNow(parseParams(method, params).id) }
+
       case 'simulator.state':
         return simulator.state()
 
@@ -2451,6 +2559,9 @@ export function startServer(
       computerIndicator?.confirm(seq, shown)
     },
     close: async () => {
+      // First: no scheduled run may start or prompt an agent while the app quits.
+      schedulesClosed = true
+      schedules.dispose()
       historyClosing = true
       clearTimeout(backgroundTimer)
       historySchedule.stop()
@@ -2462,6 +2573,7 @@ export function startServer(
       chatImport.close()
       await providerHistory?.then((history) => history.close()).catch(() => undefined)
       lifecycleScheduler.dispose()
+      projectFolders.stop()
       usageHistoryClosing = true
       await usageHistory?.then((service) => service.dispose()).catch(() => undefined)
       const orchestratorClosed = orchestrator.disposeAll()

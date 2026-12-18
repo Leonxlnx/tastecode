@@ -162,6 +162,21 @@ describe('the project a new chat starts in (QA bugs 42 and 44)', () => {
     expect(first.store.projectOf(first.seen.now!).id).toBe('')
   })
 
+  it('never starts a new chat in a project whose folder is gone, and keeps it listed', async () => {
+    const { store, seen, menu, tell } = await workspace([R5, SITE])
+    tell([place(R5, 'r5'), place(SITE, 'site')])
+    expect(store.projectOf(seen.now!).id).toBe(R5)
+    tell([{ ...place(R5, 'r5'), gone: true }, place(SITE, 'site')])
+    expect(menu().map((one) => one.id)).toEqual([R5, SITE])
+    expect(store.projectOf(seen.now!).id).toBe(SITE)
+    // Every project gone: No folder.
+    tell([
+      { ...place(R5, 'r5'), gone: true },
+      { ...place(SITE, 'site'), gone: true },
+    ])
+    expect(store.projectOf(seen.now!).id).toBe('')
+  })
+
   it('starts a relaunch on the project you picked last', async () => {
     const first = await workspace([R5, SITE])
     first.tell([place(R5, 'r5'), place(SITE, 'site'), place(APP, 'The app')])

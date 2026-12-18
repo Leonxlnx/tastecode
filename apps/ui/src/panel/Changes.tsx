@@ -187,6 +187,11 @@ export function ChangesPane({ active }: PaneProps) {
         />
         {!folder.path ? (
           <NoFolder what="changes" />
+        ) : folder.gone ? (
+          <Empty
+            title="This folder is gone"
+            detail={`${folder.display} was moved or deleted. Put it back, or start a new chat in another project.`}
+          />
         ) : !data ? (
           <Skeleton />
         ) : data.git === 'missing' ? (

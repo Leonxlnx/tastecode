@@ -45,6 +45,7 @@ import {
   AgentsIcon,
   BrowserIcon,
   GitHubIcon,
+  HistoryIcon,
   InfoIcon,
   KeyboardIcon,
   PlugIcon,
@@ -60,6 +61,7 @@ import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Phone, PhoneNavIcon } from './settings/Phone'
+import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
@@ -80,6 +82,8 @@ import { closeInnermost, useEscapeCloses } from './settings/escape'
 import { Looking } from './settings/Looking'
 import { limitsUnread } from './engine/agents/limits'
 import { keepSettingsScroll, settingsScrollFor } from './settings/place'
+import { possessive } from './possessive'
+import { isRawProblem, plainProblem } from './settings/problem'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -91,7 +95,7 @@ const HIGH = 80
 function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Starting' }
-  if (account.problem) return { text: account.problem, high: true }
+  if (account.problem) return { text: plainProblem(account.problem), high: true }
   if (account.signedIn === null) return { text: 'Checking' }
   if (!account.signedIn) return { text: 'Signed out' }
   if (account.metered) return { text: 'Billed by use' }
@@ -166,7 +170,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           <span
             className="yl-set__state"
             data-high={state.high ? '' : undefined}
-            title={state.text}
+            title={account.problem && isRawProblem(account.problem) ? account.problem : state.text}
           >
             {account.signingIn && <RunningIcon kind="chase" />}
             <span className="yl-set__state-text">{state.text}</span>
@@ -244,11 +248,15 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             )}
             {account.label && account.email && <p className="yl-set__note">{account.email}</p>}
             {account.org && <p className="yl-set__note">{account.org}</p>}
+            {account.problem && isRawProblem(account.problem) && (
+              <p className="yl-set__note">{account.problem}</p>
+            )}
             {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
             {account.builtIn ? (
               <>
                 <p className="yl-set__note">
-                  {agent.name}’s own sign-in on this computer. Sign it out in {agent.name}.
+                  {possessive(agent.name)} own sign-in on this computer. Sign it out in {agent.name}
+                  .
                 </p>
                 {canRename && (
                   <div className="yl-set__ask">
@@ -386,6 +394,7 @@ export type SettingsSection =
   | 'github'
   | 'phone'
   | 'skills'
+  | 'schedules'
   | 'browser'
   | 'shortcuts'
   | 'about'
@@ -403,6 +412,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
+  { id: 'schedules', label: 'Schedules', icon: <HistoryIcon /> },
   ...(browserProfileAvailable()
     ? [{ id: 'browser' as const, label: 'Browser', icon: <BrowserIcon /> }]
     : []),
@@ -934,7 +944,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
     {
       name: 'Tabs',
       keys: [
-        [notInTerminal('New tab'), mod('T')],
+        [notInTerminal('New tab'), `${mod('T')}  or  ${mod('N')}`],
         [notInTerminal('Close tab'), mod('W')],
         ['Go to a tab', MAC ? '⌘1 – ⌘9' : 'Ctrl 1 – 9'],
         ['Next tab', MAC ? '⌃Tab' : 'Ctrl Tab'],
@@ -1146,6 +1156,7 @@ export function Settings({
           {section === 'github' && <GitHub />}
           {section === 'phone' && <Phone />}
           {section === 'skills' && <Skills />}
+          {section === 'schedules' && <Schedules />}
           {section === 'browser' && <BrowserSettings />}
           {section === 'shortcuts' && <Shortcuts />}
           {section === 'about' && <About />}

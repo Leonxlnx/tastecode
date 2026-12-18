@@ -68,6 +68,11 @@ Each entry names the step of the base work that made the edit:
 - **base**: fixes made while integrating the steps.
 - **perf**: speed with long chats; nothing drawn differently.
 
+### `apps/ui/src`: the profile menu's width (2026-12-18)
+
+- `ProfileMenu.tsx`: `menuWidth(mac)` replaces the constant 216 px: 232 px off the Mac, where "Ctrl /" is
+  wider than "⌘/" and cut "Keyboard shortcuts". The Mac's menu is as it was.
+
 ### Workspace and config (6)
 
 - `apps/ui/package.json` (scaffold, engine, clean): name `@harness/ui` (was `@yolren/web`),
@@ -113,6 +118,13 @@ Each entry names the step of the base work that made the edit:
   - answers: `ChatQuestion` is `{…} & ChatQuestionExtras` (`other`, `secret`);
     `| ChatDraftMessage` (`chat.draft`) in `HostMessage`. Why: typed answers; a refused message
     goes back into its box.
+
+### `apps/ui/src`: a failed sign-in check on Settings > Agents (2026-12-18)
+
+- `Settings.tsx`: `standingText` headlines an account whose sign-in check failed with one sentence
+  (`settings/problem.ts`, ours) when the server passed a raw command failure on ("… exited with
+  code 1"); the raw text stays as the status's hover text and as a note in the account's opened
+  detail.
 
 ### Desktop host (4)
 
@@ -230,6 +242,12 @@ Each entry names the step of the base work that made the edit:
   one-question card once its own words are chosen. Why: questions that take typed words (and
   secrets) can be answered in the card.
 
+### `apps/ui/src`: the Pull requests error card (2026-12-18)
+
+- `PullRequests.tsx`, `styles/desktop.css`: the error card's "Try again" (or the sign-in button)
+  moves inside `.yl-prs__askcard`, under the text, as the other error cards have theirs; the tray
+  under the card (`.yl-prs__asktray`) is gone.
+
 ### `apps/ui/src`: example data, product name, desktop menu (7)
 
 - `ChatList.tsx` (panels): `EXAMPLES = host.demo` (was `!host.available`); the desktop menu's
@@ -254,6 +272,12 @@ Each entry names the step of the base work that made the edit:
   `host.demo`. Why: the server reports no background tasks; examples only in the demo.
 - `workspace.ts` (panels): the example projects (start project and project list) only when
   `host.demo`. Why: examples only in the demo.
+
+### `apps/ui/src`: Ctrl+N for a new chat (2026-12-18)
+
+- `pages/NewDesign.tsx`, `PageTabs.tsx`, `Settings.tsx`: Ctrl+N (Cmd+N) opens the same new chat tab
+  as Ctrl+T (`NEW_CHAT_KEYS`), listed beside New tab in the palette and in Settings > Keyboard
+  shortcuts.
 
 ### `apps/ui/src`: fixes (4)
 
@@ -371,6 +395,11 @@ null, parts, setParts)`, after the block that puts a fork's message in the box
   across opening another chat and a restart; the box lost it when its tab turned to another
   chat. No visual change.
 
+### `apps/ui/src`: one note for a cut turn (2026-12-18)
+
+- `chat/items.tsx`: `Turn` leaves out the line "Cut off after 7s when Syntax closed" when the cut card
+  with Continue is shown (`cutCard`); the line stays on earlier turns, which have no card.
+
 ### Accounts: carrying a chat on as another account (2026-12-09)
 
 Files already counted above.
@@ -423,6 +452,11 @@ Not merged, because each needs a choice between his version and ours: #2786 (his
 against ours in `features/sidebar/ProjectMenu.tsx`) and #2793 (his agent browser against
 #2725's), with #2796 and #2798, which contain #2793.
 
+### `apps/ui/src`: possessives of agent names (2026-12-18)
+
+- `Settings.tsx`: `{possessive(agent.name)} own sign-in` (`possessive.ts`, ours) where it had
+  `{agent.name}’s`, so a name that ends in s ("ACP agents") reads right.
+
 ### `apps/ui/src`: the turn window (perf, 2026-12-10)
 
 A long chat keeps only the turns near the screen and its newest two in the page; the rest is an
@@ -439,6 +473,11 @@ empty space as tall as those turns were when last drawn (`chat/window.ts`, ours,
   and the column by its class, and the space under a message from the next row with
   `rowsAfter`. Why: a turn's rows are no longer all siblings in the column.
 - `chat/rows.ts` (ours): `rowsOf` also says where each turn's rows start (`starts`).
+
+### `apps/ui/src`: why a held-back Browser tab waits (2026-12-18)
+
+- `panel/Browser.tsx`: `StartPage` takes `waiting` and, for a tab held back because its page froze
+  the window, says why under "Open a page" (`WAITING_DETAIL`). Nothing else changes.
 
 ### Pull request status and Fix CI (2026-12-11)
 
@@ -970,6 +1009,21 @@ the window buttons 6 px under the window's upper edge.
   value in `new-design.css`). `apps/desktop/src/luneri-window.ts` moves the macOS traffic
   lights with the row (`LUNERI_HEAD_HEIGHT`).
 
+### Scheduled chats (2026-12-18)
+
+Leon's item 8 of the last-day plan: a chat that starts by itself at a set time.
+
+- `Settings.tsx`: a `schedules` section between Skills and Browser (`SettingsSection`,
+  `SECTIONS` with `HistoryIcon`, and the section's line in the content). The section itself is
+  ours (`settings/Schedules.tsx`, `features/schedules/schedules.ts`), built from his sheets,
+  rows, forms, `Segments`, `Field` and the chat box's `ModelPicker`.
+- `packages/host-contracts`: `schedules-extra.ts` (ours) and its two lines in `index.ts`.
+- `engine/chat/service.ts` (ours): `serverSetup`, so a schedule's setup reaches the server as a
+  new chat's does; `engine/schedules/service.ts` (ours) answers `schedules.*`.
+- A project's menu (`features/sidebar/ProjectMenu.tsx`, ours) has Schedules…, which opens that
+  section with the project's schedules alone. The narrow-form rules are ours too
+  (`styles/features/schedules.css`, `f-sched-*`); none of his rules changed.
+
 ### Ship in the foot of Changes (2026-12-18)
 
 None of his files changed. Ship (commit, push and open the pull request in one go) lives in
@@ -1070,6 +1124,23 @@ place is ours (`settings/place.ts`).
 - `host.ts`: `background.watch` is sent again after a host restart, as `profile.watch` is. The
   picture itself (`features/backdrop/picture.ts`, `PictureBackdrop.tsx`), its Settings section and
   `apps/desktop/src/host/background.ts` are ours.
+
+### `apps/ui/src`: a chat's own checkout, and a project folder that is gone (2026-12-18, folders)
+
+- `panel/parts.tsx` (`useFolder`): a chat's folder is `chatFolder(summary)` (`chat/folder.ts`,
+  ours): its own checkout (`ChatSummary.checkout`) before its project folder; `display` names the
+  checkout; `gone` says the folder is a project folder the server lists as gone. Why: a chat in a
+  private worktree showed the project folder in Changes, Files and the terminal.
+- `chat/ChatView.tsx`: `FilesRoot` is `chatFolder(summary)`, so links to files resolve in the
+  checkout. `panel/Commit.tsx` (ours) matches its chat by the same folder.
+- `Composer.tsx`: @ mentions, commands and skills read the chat's checkout; the project chip's
+  tooltip names it; a project whose folder is gone gets the note `folder-gone`
+  (`chat/composerNote.ts`, `goneFolderNote`: the server's own sentence) before a send.
+- `panel/Changes.tsx`: a gone project folder says "This folder is gone" instead of "Not a git
+  repository".
+- `ChatList.tsx`: a gone project's name says so on hover (`title`); no new look on the row.
+- `workspace.ts`: New chat and Ctrl+T move off a project whose folder is gone, as off a removed
+  one.
 
 ### Removed here (13)
 

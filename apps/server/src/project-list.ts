@@ -14,6 +14,11 @@ export type ProjectListState = {
   isStopped?: ((threadId: string) => boolean) | undefined
   revision: () => number
   changesSince?: ((revision: number) => readonly string[] | undefined) | undefined
+  /**
+   * The project folders found missing when they were last looked at: a new set when that
+   * changes and the same one otherwise, so an unchanged set keeps the list as it was.
+   */
+  missingFolders?: (() => ReadonlySet<string>) | undefined
 }
 
 type SessionProjection = {
@@ -53,6 +58,7 @@ const sameState = (cached: SessionProjection | undefined, now: Omit<SessionProje
 type ProjectProjection = {
   source: StoredProject
   sessions: SessionResult[]
+  missing: boolean
   value: ProjectResult
 }
 
@@ -84,6 +90,7 @@ export function createProjectListProjector(
   let previousThreadSource: readonly StoredSidebarThread[] | undefined
   let previousQueueSource: ReadonlySet<string> | undefined
   let previousStatusRevision = -1
+  let previousMissing: ReadonlySet<string> | undefined
   let previousThreadLocations = new Map<string, ThreadProjectionLocation>()
 
   return (
@@ -93,9 +100,11 @@ export function createProjectListProjector(
     state: ProjectListState,
   ): ProjectList => {
     const statusRevision = state.revision()
+    const missing = state.missingFolders?.()
     const sameProjectSources =
       projects === previousProjectSource && threads === previousThreadSource
-    const sameSources = sameProjectSources && queuedThreadIds === previousQueueSource
+    const sameSources =
+      sameProjectSources && queuedThreadIds === previousQueueSource && missing === previousMissing
     if (previousResult && sameSources) {
       if (statusRevision === previousStatusRevision) return previousResult
 
@@ -150,6 +159,7 @@ export function createProjectListProjector(
             nextProjects.set(projectPath, {
               source: change.previous.source,
               sessions: change.sessions,
+              missing: change.previous.missing,
               value,
             })
             projected[change.projectIndex] = value
@@ -221,13 +231,17 @@ export function createProjectListProjector(
         group.unchanged && previous?.sessions.length === group.sessions.length
           ? previous.sessions
           : group.sessions
+      const gone = missing?.has(project.path) === true
       const value =
-        previous?.source === project && previous.sessions === sessions
+        previous?.source === project && previous.sessions === sessions && previous.missing === gone
           ? previous.value
-          : options.isChatFolder?.(project.path)
-            ? { ...project, chat: true, sessions }
-            : { ...project, sessions }
-      const projection = { source: project, sessions, value }
+          : {
+              ...project,
+              ...(options.isChatFolder?.(project.path) ? { chat: true } : {}),
+              ...(gone ? { missing: true } : {}),
+              sessions,
+            }
+      const projection = { source: project, sessions, missing: gone, value }
       nextProjects.set(project.path, projection)
       projected.push(value)
       unchanged &&= previousResult?.projects[index] === value
@@ -238,6 +252,7 @@ export function createProjectListProjector(
     previousThreadSource = threads
     previousQueueSource = queuedThreadIds
     previousStatusRevision = statusRevision
+    previousMissing = missing
     previousThreadLocations = threadLocations
     if (unchanged && previousResult) return previousResult
     previousResult = { projects: projected }
@@ -275,6 +290,7 @@ function projectSession(
     session.lifecycle = thread.lifecycle
   }
   if (thread.worktreeBranch !== undefined) session.worktreeBranch = thread.worktreeBranch
+  if (thread.worktreePath) session.worktreePath = thread.worktreePath
   if (thread.closedAt !== undefined) session.closedAt = thread.closedAt
   if (thread.model !== undefined) session.model = thread.model
   session.lastActiveAt = thread.lastActiveAt

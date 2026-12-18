@@ -165,20 +165,29 @@ export function createRepoService(deps: {
 
   /**
    * The server's place for a folder: a project it knows (told about it now if it doesn't),
-   * and the chat only when the chat works in that folder itself. A chat in a checkout of its
-   * own would be committed there, and Changes lists the folder.
+   * and the chat when the chat works in that folder. A chat in a checkout of its own works in
+   * that checkout: the server commits, pushes and ships there, never in the project folder.
+   * A chat's checkout is never told to the server as a project of its own.
    */
   async function placeOf(
     path: string,
     chat: string | undefined,
   ): Promise<{ projectPath: string; threadId?: string }> {
     if (!projects.known) await projects.refresh()
+    const thread = chat ? threadOf(chat) : undefined
+    const entry = thread ? projects.session(thread) : undefined
+    if (entry?.session.worktreePath !== undefined && same(entry.session.worktreePath, path))
+      return { projectPath: entry.project.path, threadId: entry.session.id }
+    // A checkout named without its chat (or for another chat): its own chat's, so a write
+    // there stays in it and the checkout is not added as a project.
+    for (const project of projects.projects())
+      for (const session of project.sessions)
+        if (session.worktreePath !== undefined && same(session.worktreePath, path))
+          return { projectPath: project.path, threadId: session.id }
     const known = projects.projects().find((project) => same(project.path, path))
     const projectPath = known
       ? known.path
       : (await connection.request('projects.add', { path })).path
-    const thread = chat ? threadOf(chat) : undefined
-    const entry = thread ? projects.session(thread) : undefined
     const inFolder =
       entry !== undefined && same(entry.project.path, projectPath) && !entry.session.worktreeBranch
     return { projectPath, ...(inFolder && thread ? { threadId: thread } : {}) }
