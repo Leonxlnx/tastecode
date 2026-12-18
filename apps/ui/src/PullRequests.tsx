@@ -978,8 +978,7 @@ export function PullRequests({
               <h2>{problem.title}</h2>
               <p>{problem.detail}</p>
               {'code' in problem && problem.code && <code>{problem.code}</code>}
-            </div>
-            <div className="yl-prs__asktray">
+              <div className="yl-prs__askact">
               {state === 'signed-out' ? (
                 <GitHubSignIn look="button" />
               ) : (
@@ -993,6 +992,7 @@ export function PullRequests({
                   {state === 'no-gh' ? 'Check again' : 'Try again'}
                 </button>
               )}
+              </div>
             </div>
           </div>
         </div>
