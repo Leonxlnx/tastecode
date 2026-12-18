@@ -6,7 +6,7 @@
  * the list, `models.setHidden`, so the phone offers the same); a chat already on it keeps it.
  */
 import type { Agent } from '@yolren/contracts'
-import { logoFor, useAgents } from '../agents'
+import { logoFor, refreshAgents, useAgents } from '../agents'
 import { modelKey } from '../models'
 import { ProviderLogo } from '../ProviderLogo'
 import { Heading, Toggle } from '../Settings'
@@ -77,9 +77,35 @@ function AgentModels({ agent }: { agent: Agent }) {
   )
 }
 
+/** An agent whose models couldn't be read: said so, with the page's way to read them again. */
+function FailedModels({ agent }: { agent: Agent }) {
+  return (
+    <div className="yl-set__sheet">
+      <div className="yl-set__card">
+        <div className="yl-set__agent">
+          <span className="yl-set__icon">
+            <ProviderLogo src={logoFor(agent)} />
+          </span>
+          <span className="yl-set__agent-name">{agent.name}</span>
+          <span className="yl-set__version">Its models didn’t load</span>
+          <span className="f-agentset-bulk">
+            <button className="yl-set__btn" onClick={refreshAgents}>
+              Try again
+            </button>
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function Models() {
   const { known, agents } = useAgents()
   const listed = agents.filter((agent) => (agent.models?.length ?? 0) > 0)
+  // TasteCode's: "No models yet. Sign in" was also said when the lists failed to load.
+  const failed = agents.filter(
+    (agent) => agent.modelsState === 'failed' && (agent.models?.length ?? 0) === 0,
+  )
   return (
     <>
       <Heading title="Model picker" />
@@ -89,14 +115,21 @@ export function Models() {
       </p>
       {!canSetUp() ? null : !known ? (
         <Looking />
-      ) : listed.length === 0 ? (
+      ) : listed.length === 0 && failed.length === 0 ? (
         <div className="yl-set__sheet">
           <div className="yl-set__card">
             <p className="yl-set__loading">No models yet. Sign in to an agent to see its models.</p>
           </div>
         </div>
       ) : (
-        listed.map((agent) => <AgentModels key={agent.id} agent={agent} />)
+        <>
+          {listed.map((agent) => (
+            <AgentModels key={agent.id} agent={agent} />
+          ))}
+          {failed.map((agent) => (
+            <FailedModels key={agent.id} agent={agent} />
+          ))}
+        </>
       )}
     </>
   )
