@@ -3932,6 +3932,13 @@ export class Store {
       .run(threadId, targetId, decision)
   }
 
+  /** Forgets one decision, as when the reject it recorded was undone. */
+  clearDiffDecision(threadId: string, targetId: string): void {
+    this.#db
+      .prepare(`DELETE FROM diff_decisions WHERE thread_id = ? AND target_id = ?`)
+      .run(threadId, targetId)
+  }
+
   diffDecision(threadId: string, targetId: string): DiffDecision | undefined {
     if (this.#deleting(threadId)) return undefined
     const row = sqliteRow<DiffDecisionRow>(
