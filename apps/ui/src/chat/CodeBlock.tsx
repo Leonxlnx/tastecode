@@ -10,7 +10,8 @@
  * Wrap is one choice for every block, kept. Download saves the block as a file named for its
  * language (`code.ts`). Styles: his chat.css (`.yl-md__code`), styles/features/code.css.
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { GROUP_LINES, mergePaint, splitLines, type Coloured, type Line } from './code-lines'
 import {
   fileOf,
   keptPaint,
@@ -20,7 +21,6 @@ import {
   readWrap,
   setWrap,
   whenSeen,
-  type Painted,
   type Piece,
 } from './highlight'
 import '../styles/features/code.css'
@@ -39,6 +39,50 @@ function Pieces({ pieces }: { pieces: readonly Piece[] }) {
   )
 }
 
+/** A line: its pieces once coloured, its text while plain. */
+type Row = Line | string
+
+/**
+ * Up to GROUP_LINES lines of a block, a box of their own (code.css `.f-code-g`): a line that
+ * streams in lays out and paints only its own group, and a group whose lines didn't change
+ * isn't drawn again (its lines are the same objects, or the same plain text). Every line but
+ * the block's very last ends with its newline, so the text, a selection and Copy stay as they
+ * were.
+ */
+const Group = memo(
+  function Group({ rows, last }: { rows: readonly Row[]; last: boolean }) {
+    return (
+      <span className="f-code-g">
+        {rows.map((row, i) => (
+          <Fragment key={i}>
+            {typeof row === 'string' ? row : <Pieces pieces={row} />}
+            {last && i === rows.length - 1 ? '' : '\n'}
+          </Fragment>
+        ))}
+      </span>
+    )
+  },
+  (a, b) =>
+    a.last === b.last &&
+    a.rows.length === b.rows.length &&
+    a.rows.every((row, i) => row === b.rows[i]),
+)
+
+/** A block's lines in groups: coloured ones from `coloured`, the rest (the unfinished last
+    line among them) plain. */
+function groupsOf(text: string, coloured: Coloured | null): Row[][] {
+  const plain = text.split('\n')
+  const lines = coloured?.lines ?? []
+  const groups: Row[][] = []
+  for (let at = 0; at < plain.length; at += GROUP_LINES) {
+    const group: Row[] = []
+    for (let i = at; i < Math.min(plain.length, at + GROUP_LINES); i++)
+      group.push(i < lines.length ? lines[i]! : plain[i]!)
+    groups.push(group)
+  }
+  return groups
+}
+
 /** Saves text as a file, through the browser's own download. */
 function download(text: string, file: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
@@ -53,16 +97,16 @@ export function CodeBlock({ lang, text, closed }: { lang: string; text: string; 
   const root = useRef<HTMLDivElement>(null)
   const painter = useRef<Painter | null>(null)
   // A block painted before (the chat opened again) has its colours at once.
-  const [painted, setPainted] = useState<Painted | null>(() => {
+  const [coloured, setColoured] = useState<Coloured | null>(() => {
     const pieces = keptPaint(lang, text)
-    return pieces ? { lang, text, pieces } : null
+    return pieces ? { lang, text, lines: splitLines(pieces) } : null
   })
   const [copied, setCopied] = useState(false)
   const wrap = useSyncExternalStore(onWrap, readWrap)
 
   useEffect(() => {
     const el = root.current
-    const made = new Painter(setPainted)
+    const made = new Painter((painted) => setColoured((prev) => mergePaint(prev, painted)))
     painter.current = made
     const stop = el ? whenSeen(el, () => made.see(true)) : () => {}
     return () => {
@@ -82,20 +126,16 @@ export function CodeBlock({ lang, text, closed }: { lang: string; text: string; 
     return () => clearTimeout(timer)
   }, [copied])
 
-  // The painted part, if it's still the start of the text (it is, as a block streams).
-  const fits = painted !== null && painted.lang === lang && text.startsWith(painted.text)
+  // The coloured lines, if they're still the start of the text (they are, as a block streams).
+  const fits = coloured !== null && coloured.lang === lang && text.startsWith(coloured.text)
+  const groups = groupsOf(text, fits ? coloured : null)
   return (
     <div className="yl-md__code" ref={root} data-wrap={wrap || undefined}>
       <pre style={wrap ? { whiteSpace: 'pre-wrap' } : undefined}>
         <code>
-          {fits ? (
-            <>
-              <Pieces pieces={painted.pieces} />
-              {text.slice(painted.text.length)}
-            </>
-          ) : (
-            text
-          )}
+          {groups.map((rows, i) => (
+            <Group key={i} rows={rows} last={i === groups.length - 1} />
+          ))}
         </code>
       </pre>
       <span className="f-code-bar">
