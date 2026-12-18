@@ -49,6 +49,7 @@ const loadGrok = retryableLazy(() => import('@harness/adapter-grok'))
 const loadAcp = retryableLazy(() => import('@harness/adapter-acp'))
 const loadAntigravity = retryableLazy(() => import('@harness/adapter-antigravity'))
 const loadOpenCode = retryableLazy(() => import('@harness/adapter-opencode'))
+const loadPi = retryableLazy(() => import('@harness/adapter-pi'))
 
 export type ProviderLoginResult = {
   loginId: string | null
@@ -510,7 +511,10 @@ const defaultServices = {
       throw new Error('To remove an OpenCode sign-in, run "opencode auth logout" in a terminal.')
     },
   },
-  pi: {},
+  pi: {
+    // Pi has no status command; it signs in per model provider (see the adapter).
+    account: async () => (await loadPi()).piAccount(),
+  },
   'claude-code': {
     validateMcpServer: validateClaudeMcpServer,
     // Claude reports its commands and servers only from a running agent. A

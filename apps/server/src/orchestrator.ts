@@ -1668,10 +1668,13 @@ export class Orchestrator {
         resources: [],
         resourceTemplates: [],
       }
-      // TasteCode's entry decides it here, wherever the provider would load it from.
-      const { origin: _origin, ...own } = base
+      // TasteCode's entry decides it here, wherever the provider would load it from. One of
+      // the provider's own that is only turned off here keeps where it comes from, so it reads
+      // as the provider's server turned off, not as one added here.
+      const { origin, ...own } = base
       servers.set(config.id, {
         ...own,
+        ...(current && !config.enabled && origin ? { origin } : {}),
         scope: 'project',
         enabled: config.enabled,
         ...(!config.enabled

@@ -145,6 +145,10 @@ export const signIn = (agent: AgentId, account: string) =>
   send({ type: 'agents.signIn', agent, account })
 export const cancelSignIn = (agent: AgentId, account: string) =>
   send({ type: 'agents.cancelSignIn', agent, account })
+export const typeSignIn = (agent: AgentId, account: string, data: string) =>
+  send({ type: 'agents.signInInput', agent, account, data })
+export const sizeSignIn = (agent: AgentId, account: string, cols: number, rows: number) =>
+  send({ type: 'agents.signInResize', agent, account, cols, rows })
 export const signOut = (agent: AgentId, account: string) =>
   send({ type: 'agents.signOut', agent, account })
 /** Spends one of the account's limit resets: only from ResetButton's confirmed click. */

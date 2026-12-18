@@ -57,7 +57,8 @@ const DARK: ITheme = {
   brightWhite: '#f4f4f5',
 }
 
-const THEMES: Record<Look, ITheme> = { light: LIGHT, dark: DARK }
+export const THEMES: Record<Look, ITheme> = { light: LIGHT, dark: DARK }
+export const TERMINAL_FONT = FONT
 
 export function Terminal({
   cwd,
