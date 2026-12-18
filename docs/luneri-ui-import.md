@@ -230,6 +230,12 @@ Each entry names the step of the base work that made the edit:
   one-question card once its own words are chosen. Why: questions that take typed words (and
   secrets) can be answered in the card.
 
+### `apps/ui/src`: the Pull requests error card (2026-12-18)
+
+- `PullRequests.tsx`, `styles/desktop.css`: the error card's "Try again" (or the sign-in button)
+  moves inside `.yl-prs__askcard`, under the text, as the other error cards have theirs; the tray
+  under the card (`.yl-prs__asktray`) is gone.
+
 ### `apps/ui/src`: example data, product name, desktop menu (7)
 
 - `ChatList.tsx` (panels): `EXAMPLES = host.demo` (was `!host.available`); the desktop menu's
