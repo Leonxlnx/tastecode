@@ -2690,6 +2690,23 @@ describe('Claude Agent SDK session', () => {
     expect(models.some((model) => model.id === 'default')).toBe(false)
     expect(models.filter((model) => model.displayName.includes('1M context'))).toEqual([])
     expect(models.filter((model) => model.isDefault)).toHaveLength(1)
+    // Live alias rows declare the tier and generation they resolved to, so a client can
+    // tell the newest generation of each tier from the ones it replaced.
+    expect(models.map((model) => [model.id, model.family, model.generation])).toEqual([
+      ['claude-fable-5-1[1m]', 'claude-fable', '5.1'],
+      ['claude-opus-5-5', 'claude-opus', '5.5'],
+      ['claude-sonnet-5-5', 'claude-sonnet', '5.5'],
+      ['claude-haiku-5-5', 'claude-haiku', '5.5'],
+      ['claude-fable-5[1m]', 'claude-fable', '5'],
+      ['opus[1m]', 'claude-opus', '5'],
+      ['sonnet', 'claude-sonnet', '5'],
+      ['claude-opus-4-8', 'claude-opus', '4.8'],
+      ['claude-opus-4-7', 'claude-opus', '4.7'],
+      ['claude-opus-4-6', 'claude-opus', '4.6'],
+      ['claude-sonnet-4-6', 'claude-sonnet', '4.6'],
+      ['claude-opus-4-5', 'claude-opus', '4.5'],
+      ['haiku', 'claude-haiku', '4.5'],
+    ])
     expect(fake.inputs[0]!.options.persistSession).toBe(false)
     adapter.dispose()
   })
@@ -3007,6 +3024,18 @@ describe('Claude static model catalog', () => {
     expect(CLAUDE_MODELS.filter((model) => model.isDefault).map((model) => model.id)).toEqual([
       'claude-opus-5-5',
     ])
+  })
+
+  it('declares each model’s tier and generation', () => {
+    expect(CLAUDE_MODELS.every((model) => model.family && model.generation)).toBe(true)
+    expect(CLAUDE_MODELS.find((model) => model.id === 'claude-opus-4-7')).toMatchObject({
+      family: 'claude-opus',
+      generation: '4.7',
+    })
+    expect(CLAUDE_MODELS.find((model) => model.id === 'claude-fable-5')).toMatchObject({
+      family: 'claude-fable',
+      generation: '5',
+    })
   })
 
   it('offers the efforts each model accepts', () => {

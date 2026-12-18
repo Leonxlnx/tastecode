@@ -429,6 +429,8 @@ type ToolInput = z.infer<typeof ToolInputSchema>
  * one generation.
  */
 const FULL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+/** Declared before the catalog below, which reads it while the module loads. */
+const CLAUDE_VERSIONED_ID = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d+))?$/
 const CURRENT_CLAUDE_MODELS: Model[] = [
   claudeModel('claude-fable-5-1', 'Fable 5.1', 'Long-horizon reasoning and coding', FULL_EFFORTS),
   claudeModel('claude-opus-5-5', 'Opus 5.5', 'Deep reasoning', FULL_EFFORTS, true),
@@ -501,6 +503,7 @@ function claudeModel(
     reasoningEfforts,
     serviceTiers: [],
     ...(reasoningEfforts.length > 0 ? { defaultReasoningEffort } : {}),
+    ...claudeLineage(id),
   }
 }
 
@@ -2814,6 +2817,7 @@ function mapSdkModel(model: ModelInfo, id = model.value): DiscoveredClaudeModel 
       reasoningEfforts,
       ...(reasoningEfforts.length > 0 ? { defaultReasoningEffort: 'high' } : {}),
       serviceTiers: [],
+      ...claudeLineage(resolvedId),
     },
   }
 }
@@ -2827,7 +2831,6 @@ function claudeModelFamily(id: string): string {
   return id.replace(/\[1m\]$/, '').replace(/-\d{8}$/, '')
 }
 
-const CLAUDE_VERSIONED_ID = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d+))?$/
 const CLAUDE_TIERS = ['fable', 'opus', 'sonnet', 'haiku']
 
 type ClaudeRelease = { tier: number; major: number; minor: number }
@@ -2876,6 +2879,21 @@ function claudeRelease(id: string): ClaudeRelease | undefined {
     tier: CLAUDE_TIERS.indexOf(match[1]!),
     major: Number(match[2]),
     minor: Number(match[3] ?? 0),
+  }
+}
+
+/**
+ * The tier a versioned Claude id belongs to and its generation there, such as
+ * `claude-opus` and "5.5" for `claude-opus-5-5`, so a client can tell the
+ * newest generation of each tier from the ones it replaced. An alias the
+ * runtime did not resolve to a versioned id declares none.
+ */
+function claudeLineage(id: string): Pick<Model, 'family' | 'generation'> {
+  const match = claudeModelFamily(id).match(CLAUDE_VERSIONED_ID)
+  if (!match) return {}
+  return {
+    family: `claude-${match[1]!}`,
+    generation: match[3] ? `${match[2]!}.${match[3]}` : match[2]!,
   }
 }
 

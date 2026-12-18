@@ -68,6 +68,29 @@ describe('Codex models', () => {
     expect(models.find((model) => model.isDefault)?.id).toBe('gpt-6.1-sol')
   })
 
+  it('declares the line and generation of each codex-cli 0.163 model', async () => {
+    const models = await listedModels(modelList163.data)
+    expect(models.map((model) => [model.id, model.family, model.generation])).toEqual([
+      ['gpt-6-astra', 'gpt-astra', '6'],
+      ['gpt-6.1-sol', 'gpt-sol', '6.1'],
+      ['gpt-5.6-terra', 'gpt-terra', '5.6'],
+      ['gpt-6-luna', 'gpt-luna', '6'],
+      ['gpt-6-sol', 'gpt-sol', '6'],
+      ['gpt-5.6-sol', 'gpt-sol', '5.6'],
+      ['gpt-5.6-luna', 'gpt-luna', '5.6'],
+    ])
+    const untiered = await listedModels([
+      { ...providerModel, id: 'gpt-5.5', displayName: 'GPT-5.5' },
+      { ...providerModel, id: 'gpt-5.4-mini', displayName: 'GPT-5.4-Mini', isDefault: false },
+      { ...providerModel, id: 'codex-auto', displayName: 'Codex Auto', isDefault: false },
+    ])
+    expect(untiered.map((model) => [model.id, model.family, model.generation])).toEqual([
+      ['gpt-5.5', 'gpt', '5.5'],
+      ['gpt-5.4-mini', 'gpt-mini', '5.4'],
+      ['codex-auto', undefined, undefined],
+    ])
+  })
+
   it('places a new generation of a tier without being told about it', async () => {
     const models = await listedModels([
       ...modelList163.data,
