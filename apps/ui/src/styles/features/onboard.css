@@ -1,0 +1,300 @@
+/* ---------- The first start's four steps (features/onboard/Onboarding.tsx) ----------
+   The same steps in two shells for the owner to compare: `--page`, a sheet on New chat where
+   the old welcome sheet sat (its layout from agentset.css' .f-agentset-welcome), and
+   `--window`, a modal layer over the whole window on New chat's own backdrop. Only the
+   designer's tokens; with reduced motion nothing moves. */
+
+.f-onboard__step {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  animation: f-onboard-in var(--nd-glide-dur) var(--nd-glide) both;
+}
+
+@keyframes f-onboard-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+.f-onboard__title {
+  margin: 0;
+  padding: 0 14px;
+  color: var(--nd-text);
+  font: 600 20px / 24px var(--font-ui);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+.f-onboard__lead {
+  margin: 0 0 4px;
+  padding: 0 14px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.f-onboard__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.f-onboard__list {
+  display: flex;
+  flex-direction: column;
+}
+
+.f-onboard__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: calc(var(--yl-r-panel) - 4px);
+  corner-shape: squircle;
+  color: var(--nd-text);
+  text-align: left;
+}
+
+.f-onboard__row > .yl-set__words {
+  flex: 1;
+  min-width: 0;
+}
+
+button.f-onboard__row {
+  width: 100%;
+  transition: background-color var(--dur-hover) ease;
+}
+
+button.f-onboard__row:hover {
+  background: var(--yl-menu-hover);
+}
+
+.f-onboard__row:focus-visible,
+.f-onboard__go:focus-visible,
+.f-onboard__skip:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.f-onboard__fold .yl-set__icon {
+  color: var(--nd-text-3);
+  rotate: -90deg;
+  transition: rotate var(--nd-glide-dur) var(--nd-glide);
+}
+
+.f-onboard__fold[aria-expanded='true'] .yl-set__icon {
+  rotate: 0deg;
+}
+
+.f-onboard__install {
+  margin: -2px 0 6px;
+  padding: 0 10px 0 36px;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.f-onboard__install code {
+  font: 400 11.5px / 16px var(--font-mono);
+  color: var(--nd-text);
+}
+
+.f-onboard__looking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.f-onboard__picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.f-onboard__total {
+  margin: 0;
+  padding: 4px 10px 6px;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.f-onboard__foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 14px;
+}
+
+.f-onboard__dots {
+  display: flex;
+  gap: 5px;
+  margin-right: auto;
+}
+
+.f-onboard__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgb(var(--yl-fg) / 16%);
+  transition:
+    width var(--nd-glide-dur) var(--nd-glide),
+    background-color var(--nd-glide-dur) var(--nd-glide);
+}
+
+.f-onboard__dot[data-on] {
+  width: 14px;
+  border-radius: 3px;
+  background: var(--nd-text);
+}
+
+.f-onboard__skip,
+.f-onboard__go {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  font: 500 12.5px / 1 var(--font-ui);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.f-onboard__skip {
+  color: var(--nd-text-2);
+}
+
+.f-onboard__skip:hover {
+  color: var(--nd-text);
+}
+
+.f-onboard__go {
+  background: var(--nd-text);
+  color: var(--yl-on-ink);
+}
+
+.f-onboard__go:hover {
+  background: var(--yl-ink-hover);
+}
+
+.f-onboard__skip:disabled,
+.f-onboard__go:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* ---------- (A) the sheet on New chat ---------- */
+
+.f-onboard--page {
+  gap: 0;
+}
+
+.f-onboard--page .f-onboard__body {
+  margin-bottom: 4px;
+}
+
+/* ---------- (B) the whole window ---------- */
+
+.f-onboard--window {
+  position: fixed;
+  inset: 0;
+  isolation: isolate;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--nd-main-bg);
+  color: var(--nd-text);
+  overflow: hidden;
+}
+
+.f-onboard--window::backdrop {
+  background: transparent;
+}
+
+.f-onboard--window:not([open]) {
+  display: none;
+}
+
+.f-onboard__drag {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--nd-head-h);
+  -webkit-app-region: drag;
+}
+
+.f-onboard__stage {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: calc(var(--nd-head-h) + 24px) 32px 48px;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+}
+
+.f-onboard--window .f-onboard__step {
+  gap: 0;
+  width: min(100%, 520px);
+}
+
+.f-onboard--window .f-onboard__title {
+  padding: 0;
+  font: 600 30px / 36px var(--font-ui);
+  letter-spacing: -0.022em;
+}
+
+.f-onboard--window .f-onboard__lead {
+  margin: 10px 0 0;
+  padding: 0;
+  font: 400 15px / 22px var(--font-ui);
+}
+
+.f-onboard--window .f-onboard__body {
+  margin-top: 28px;
+  padding: 4px;
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  background: color-mix(in srgb, var(--yl-paper) 94%, transparent);
+}
+
+.f-onboard--window .f-onboard__foot {
+  margin-top: 28px;
+  padding: 0;
+}
+
+.f-onboard--window .f-onboard__go,
+.f-onboard--window .f-onboard__skip {
+  height: 32px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-onboard__step {
+    animation: none;
+  }
+
+  .f-onboard__dot,
+  .f-onboard__fold .yl-set__icon,
+  button.f-onboard__row {
+    transition: none;
+  }
+}

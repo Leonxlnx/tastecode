@@ -75,7 +75,8 @@ import { ImportChats, ImportNavIcon } from './settings/ImportChats'
 import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
-import { renameAccount } from './features/agentset/store'
+import { canSetUp, renameAccount } from './features/agentset/store'
+import { showOnboardAgain } from './features/onboard/state'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
 import { SettingsSearch } from './settings/SettingsSearch'
 import { Looking } from './settings/Looking'
@@ -613,6 +614,27 @@ function General() {
           ))}
         </div>
       </div>
+
+      {canSetUp() && (
+        <>
+          <Heading title="First start" />
+          <div className="yl-set__sheet">
+            <div className="yl-set__card">
+              <div className="f-agentset-pick">
+                <span className="yl-set__words">
+                  <span className="yl-set__label">Welcome steps</span>
+                  <span className="yl-set__about">
+                    Agents, earlier chats and a first project, as on the first start
+                  </span>
+                </span>
+                <button className="yl-set__btn" onClick={showOnboardAgain}>
+                  Show again
+                </button>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
     </>
   )
 }
