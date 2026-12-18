@@ -996,6 +996,20 @@ it with a picture"). The mode itself is ours (`features/browser/PageNotes.tsx`, 
   the bundled taste skill into the same chat box (`features/browser/critique.ts`, ours); for a
   chat whose agent takes no pictures its label and the notes' bar say so instead.
 
+### `apps/ui/src`: Settings that did not work (2026-12-18, settings2)
+
+Leon, 17 Dec: "think through every thing in the settings make it work". The new parts are ours
+(`settings/SignInScreen.tsx`, `settings/Looking.tsx`, `settings/escape.ts`).
+
+- `Settings.tsx`: an account whose agent signs in through its own CLI shows that terminal under
+  its row while it runs (`SignInScreen`, loaded only then); Escape closes an open Remove
+  confirmation or form before Settings (`closeInnermost`); Remove's sentence says the folder and
+  sign-in stay on the computer (it said "and its settings"); Agents says why the agents never
+  come when the server isn't reached (`Looking`) instead of "Looking for your agents…" for good.
+  Why: each said or did something untrue.
+- `Terminal.tsx`: `THEMES` and the font are exported for the sign-in terminal. Same look.
+- `agents.ts`: `typeSignIn` and `sizeSignIn` send keys and size to that terminal.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

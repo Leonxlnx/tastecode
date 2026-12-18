@@ -1054,7 +1054,9 @@
                 <span class="d"
                   >starts the installed pi command without requiring a custom harness; optional
                   custom commands retain launch validation and bounded startup; unreadable frames
-                  and throwing listeners are logged without ending the turn</span
+                  and throwing listeners are logged without ending the turn. Its sign-in reads as
+                  signed in when Pi keeps auth.json or models.json in its agent folder or a provider
+                  key is in the environment (existence only; it was always "Signed out")</span
                 ></span
               ></label
             >
@@ -1336,7 +1338,7 @@
                 >Expanded setup terminal card
                 <span
                   class="ui ui-part"
-                  title="Installs and updates show their last line in the agent’s sheet (#2723); CLI sign-in runs in a server terminal; no setup card."
+                  title="Installs and updates show their last line in the agent’s sheet (#2723). A sign-in through the agent’s own CLI (Grok, OpenCode, Antigravity, Pi, ACP agents) shows that server terminal under the account’s row while it runs, taking keys and sized to the row, with the code and the page it gave over it (settings2, 18 Dec); no workspace setup card."
                   >new UI: partial, gap 55</span
                 >
                 <span class="d"
@@ -1481,7 +1483,7 @@
                 >Multiple accounts per provider
                 <span
                   class="ui ui-part"
-                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); an account goes by the name its user gave it (0.5.1&#8217;s labels, or one given with Rename on its row in Settings &gt; Agents, where nothing typed takes the name away) in its row, the account chip and the limit notes, the e-mail then in its row&#8217;s detail (S07-01, S07-07); no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799)."
+                  title="Add, use, remove, sign in and out; folders another tool signed in from are offered under Found on this computer (#2723); an account goes by the name its user gave it (0.5.1&#8217;s labels, or one given with Rename on its row in Settings &gt; Agents, where nothing typed takes the name away) in its row, the account chip and the limit notes, the e-mail then in its row&#8217;s detail (S07-01, S07-07); no recommended account. Continue on another account in the failed-turn row (#2756): offered only when the held limits say the chat&#8217;s account is full and another signed-in account of the agent has room. A chat&#8217;s account is picked on the chat box, and Use this account in the profile menu sets the account in use (#2799). Remove keeps the account&#8217;s folder and sign-in on disk and its confirmation says so (settings2); no Delete folder."
                   >new UI: partial, gap 59</span
                 >
                 <span class="d"
@@ -2005,7 +2007,7 @@
                 more than 20 models notes how many of them the model picker shows
                 <span
                   class="ui ui-yes"
-                  title="Settings › Models: a switch per model, Show all and Hide all per agent, how many show, kept on the server (#2723)."
+                  title="Settings › Models: a switch per model, Show all and Hide all per agent, how many show, kept on the server (#2723); an agent whose list failed to load says so with Try again (settings2)."
                   >new UI</span
                 ></span
               ></label
@@ -3893,7 +3895,7 @@
                 inspect, per-project scope
                 <span
                   class="ui ui-yes"
-                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again."
+                  title="Every agent’s MCP servers for the project, added here or loaded from its own settings, switched on or off (#2721); an added server cannot be edited, only removed and added again. One of the agent’s own turned off here keeps its origin tag instead of reading Added here, and the ACP agents’ servers are offered under ACP’s own name (settings2)."
                   >new UI</span
                 >
                 <span class="d"
@@ -4347,7 +4349,9 @@
                   OffscreenCanvas, holds still while the window is hidden or out of focus, its page
                   tab is in the background or the wide panel covers it, rests after 20 s without
                   input, is one still frame with reduced motion, and lowers its own quality when the
-                  machine is busy; the light can follow the pointer</span
+                  machine is busy; the light can follow the pointer. An Amount of 0 reads as the
+                  switch off: stepping Amount down to 0 turns it off and keeps the last strength,
+                  which turning it on brings back</span
                 ></span
               ></label
             >
