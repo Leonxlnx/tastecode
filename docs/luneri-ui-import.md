@@ -1027,6 +1027,12 @@ Leon, 17 Dec: "think through every thing in the settings make it work". The new 
   rows, took about 2 s to appear and froze the window for about 5 s on the way back to Projects.
   Same rows, order, keys and look.
 
+### `apps/ui/src`: a picture as the New chat background (2026-12-18)
+
+- `host.ts`: `background.watch` is sent again after a host restart, as `profile.watch` is. The
+  picture itself (`features/backdrop/picture.ts`, `PictureBackdrop.tsx`), its Settings section and
+  `apps/desktop/src/host/background.ts` are ours.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
