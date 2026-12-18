@@ -975,6 +975,21 @@ the window buttons 6 px under the window's upper edge.
   value in `new-design.css`). `apps/desktop/src/luneri-window.ts` moves the macOS traffic
   lights with the row (`LUNERI_HEAD_HEIGHT`).
 
+### Scheduled chats (2026-12-18)
+
+Leon's item 8 of the last-day plan: a chat that starts by itself at a set time.
+
+- `Settings.tsx`: a `schedules` section between Skills and Browser (`SettingsSection`,
+  `SECTIONS` with `HistoryIcon`, and the section's line in the content). The section itself is
+  ours (`settings/Schedules.tsx`, `features/schedules/schedules.ts`), built from his sheets,
+  rows, forms, `Segments`, `Field` and the chat box's `ModelPicker`.
+- `packages/host-contracts`: `schedules-extra.ts` (ours) and its two lines in `index.ts`.
+- `engine/chat/service.ts` (ours): `serverSetup`, so a schedule's setup reaches the server as a
+  new chat's does; `engine/schedules/service.ts` (ours) answers `schedules.*`.
+- A project's menu (`features/sidebar/ProjectMenu.tsx`, ours) has Schedules…, which opens that
+  section with the project's schedules alone. The narrow-form rules are ours too
+  (`styles/features/schedules.css`, `f-sched-*`); none of his rules changed.
+
 ### Ship in the foot of Changes (2026-12-18)
 
 None of his files changed. Ship (commit, push and open the pull request in one go) lives in
