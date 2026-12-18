@@ -495,6 +495,96 @@ describe('asks', () => {
     ])
   })
 
+  // F1 of the first real-agent run: Claude Code asks for a tool with its id on the first line,
+  // its own explanation, then the input; every such card read "Grant extra access
+  // mcp__tastecode__browser_open …".
+  const toolAsk = (id: string, name: string, input: object) => ({
+    id,
+    kind: 'permissions' as const,
+    reason: `${name}\nClaude wants to use ${name}\n${JSON.stringify(input)}`,
+    createdAt: 1,
+  })
+
+  it('names the app’s tool an ask is about in words, as the call’s row does', () => {
+    const chat = run([
+      started(),
+      {
+        type: 'approval.requested',
+        request: toolAsk('a2', 'mcp__tastecode__browser_open', { url: 'http://127.0.0.1:5102/' }),
+      },
+    ])
+    expect(chat.history().items).toEqual([
+      {
+        id: 'ask:a2',
+        kind: 'tool',
+        tool: 'other',
+        name: 'mcp__tastecode__browser_open',
+        title: 'Open a page in the Browser',
+        detail: '127.0.0.1:5102',
+        state: 'asking',
+        always: ALWAYS,
+      },
+    ])
+    // The call that then starts takes the row over: one row, not two.
+    chat.settleApproval('ask:a2', true)
+    chat.apply({ type: 'approval.resolved', id: 'a2' }, 10)
+    chat.apply(
+      begin({
+        id: 'x1',
+        type: 'tool_call',
+        text: 'mcp__tastecode__browser_open\n{"url":"http://127.0.0.1:5102/"}',
+      }),
+      11,
+    )
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({
+        id: 'ask:a2',
+        state: 'running',
+        title: 'Open a page in the Browser',
+      }),
+    ])
+  })
+
+  it('puts an ask about a tool on the row of the call it is about', () => {
+    const chat = run([
+      started(),
+      begin({ id: 'x1', type: 'tool_call', text: 'Skill\n{"skill":"design-taste-frontend"}' }),
+      {
+        type: 'approval.requested',
+        request: toolAsk('a3', 'Skill', { skill: 'design-taste-frontend' }),
+      },
+    ])
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({
+        id: 'x1',
+        title: 'Skill',
+        detail: 'design-taste-frontend',
+        state: 'asking',
+        always: ALWAYS,
+      }),
+    ])
+    expect(chat.approvalOf('x1')).toBe('a3')
+  })
+
+  it('keeps the old words for an ask that names no tool', () => {
+    const chat = run([
+      started(),
+      {
+        type: 'approval.requested',
+        request: {
+          id: 'a4',
+          kind: 'permissions',
+          reason: 'Requested access to the network',
+          createdAt: 1,
+        },
+      },
+    ])
+    expect(chat.history().items[0]).toMatchObject({
+      title: 'Grant extra access',
+      detail: 'Requested access to the network',
+    })
+  })
+
   it('marks a refused ask denied', () => {
     const chat = run([started(), { type: 'approval.requested', request }])
     chat.settleApproval('ask:a1', false)

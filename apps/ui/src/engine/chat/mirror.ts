@@ -39,8 +39,11 @@ import { PRODUCT_NAME } from '../../product'
 import { filesOf, mergeFiles } from './diff'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
+import { parseToolCall } from '../core/dev'
 import {
+  askedTool,
   clip,
+  describe,
   oneLine,
   samePath,
   shown,
@@ -54,6 +57,19 @@ import {
 import { ALWAYS, EXTRA_ACCESS, risk, TOOL } from './words'
 
 export type Entry = { seq?: number | undefined; event: DomainEvent }
+
+/** The tool call a request for access is about, when its words name one (items.ts). */
+const askedCall = (request: ApprovalRequest) =>
+  request.kind === 'permissions' ? askedTool(request.reason) : undefined
+
+/** Whether a tool call is the one an ask names: the same tool, and the same input when both
+    carry it (a streamed call starts with none). */
+function sameCall(item: Item, call: NonNullable<ReturnType<typeof askedTool>>): boolean {
+  if (item.type !== 'tool_call' || item.subagent) return false
+  const own = parseToolCall(item.text)
+  if (own.name !== call.name) return false
+  return !own.args || !call.args || JSON.stringify(own.args) === JSON.stringify(call.args)
+}
 
 /** A file path still absolute once shown: outside the chat's folder (items.ts, `shown`). */
 const OUTSIDE = /^(?:[a-zA-Z]:[\\/]|[\\/])/
@@ -675,6 +691,7 @@ export class ChatMirror {
 
   /** The running step an ask is about, if it shows as an item already. */
   private stepOf(request: ApprovalRequest): string | undefined {
+    const call = askedCall(request)
     for (const [row, id] of this.open) {
       const item = id === undefined ? undefined : this.devs.get(id)?.item
       if (!item || this.askRows.has(row)) continue
@@ -682,26 +699,30 @@ export class ChatMirror {
         if (request.command && item.command?.trim() === request.command.trim()) return row
       } else if (request.kind === 'file_change' && item.type === 'file_change') {
         if (request.path && item.path && samePath(item.path, request.path)) return row
-      }
+      } else if (call && sameCall(item, call)) return row
     }
     return undefined
   }
 
   /** An ask's own row that a step now starting is about: the step takes the row over. */
   private rowOfAsk(item: Item): string | undefined {
-    if (item.type !== 'command' && item.type !== 'file_change') return undefined
+    if (item.type !== 'command' && item.type !== 'file_change' && item.type !== 'tool_call')
+      return undefined
     for (const ask of this.asks.values()) {
       if (!ask.own || !ask.row || ask.state === 'denied') continue
       const { request } = ask
+      const call = item.type === 'tool_call' ? askedCall(request) : undefined
       const same =
         item.type === 'command'
           ? request.kind === 'command' &&
             !!request.command &&
             item.command?.trim() === request.command.trim()
-          : request.kind === 'file_change' &&
-            !!request.path &&
-            !!item.path &&
-            samePath(item.path, request.path)
+          : item.type === 'file_change'
+            ? request.kind === 'file_change' &&
+              !!request.path &&
+              !!item.path &&
+              samePath(item.path, request.path)
+            : !!call && sameCall(item, call)
       if (!same) continue
       ask.own = false
       return ask.row
@@ -710,6 +731,12 @@ export class ChatMirror {
   }
 
   private ownRow(id: string, request: ApprovalRequest): ToolRow {
+    // An ask about one tool call reads as that call's row will: what it does, to what.
+    const call = askedCall(request)
+    if (call) {
+      const said = describe(call.name, call.args, this.cwd)
+      return { id, kind: 'tool', name: call.name, ...said, state: 'asking', always: ALWAYS }
+    }
     const detail =
       request.kind === 'command'
         ? oneLine(request.command ?? '')

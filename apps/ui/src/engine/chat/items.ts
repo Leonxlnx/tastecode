@@ -151,6 +151,26 @@ function ownToolWords(
   return undefined
 }
 
+/**
+ * The tool call an ask is about, when its words name one the way a tool call's own text does
+ * (items' convention, lib/tool-call-text.ts): the tool's id alone on the first line, its input
+ * as a JSON line after it. Any provider whose ask is written so reads like the call's row.
+ */
+export function askedTool(
+  text: string | undefined,
+): { name: string; args: Record<string, unknown> | undefined } | undefined {
+  const lines = (text ?? '').split('\n')
+  const name = lines[0]?.trim() ?? ''
+  if (!/^[\w.:-]+$/.test(name)) return undefined
+  for (let index = lines.length - 1; index > 0; index -= 1) {
+    const line = lines[index]!.trim()
+    if (!line.startsWith('{')) continue
+    const { args } = parseToolCall(`${name}\n${line}`)
+    if (args && !Array.isArray(args)) return { name, args }
+  }
+  return { name, args: undefined }
+}
+
 /** A tool's name for people when nothing better is known: "mcp__github__list_issues" is
     "List issues". */
 function plain(name: string): string {
