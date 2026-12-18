@@ -375,7 +375,6 @@ export function sendMessage(
   account?: string,
 ): string {
   const id = chat ?? crypto.randomUUID()
-  sentHere.set(id, Date.now())
   if (chat) disarmResume(chat)
   const quiet = kind ?? state.chats.find((one) => one.id === chat)?.kind
   if (!quiet && parts.every((part) => 'text' in part))
@@ -437,23 +436,6 @@ export function sendMessage(
     send({ type: 'chat.open', chat: id })
   }
   return id
-}
-
-/**
- * TasteCode's: when the person last sent something to a chat from this window (a message, an
- * edit, a waiting one with Send now). Its message coming in takes the chat to its end
- * (ChatView); one that comes without them (a waiting message going out by itself as the turn
- * ends, one sent from another window or the phone) leaves the place they are reading at.
- */
-const sentHere = new Map<string, number>()
-/** How long after a send its message counts as the one just sent. */
-const SENT_HERE_MS = 15_000
-
-/** Whether the person sent to `chat` from here just now; it counts once. */
-export function tookSendHere(chat: string, now = Date.now()): boolean {
-  const at = sentHere.get(chat)
-  sentHere.delete(chat)
-  return at !== undefined && now - at < SENT_HERE_MS
 }
 
 type Said = Extract<ChatItem, { kind: 'user' }>
@@ -564,7 +546,6 @@ export function stopChat(chat: string) {
   send({ type: 'chat.stop', chat })
 }
 export function sendQueuedNow(chat: string, item: string) {
-  sentHere.set(chat, Date.now())
   disarmResume(chat)
   send({ type: 'chat.queued', chat, item })
 }

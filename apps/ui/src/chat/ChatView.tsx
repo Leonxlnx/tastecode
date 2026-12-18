@@ -64,7 +64,6 @@ import {
   sendQueuedNow,
   stopChat,
   took,
-  tookSendHere,
   useChat,
   useChatsKnown,
   useFindAsk,
@@ -469,11 +468,8 @@ export function ChatView({
       follower.current = null
     }
   }, [id, data.loaded])
-  // A message the person just sent from here takes the chat to its end; one that came by itself
-  // (a waiting message going out as the turn ends, one from another window) follows only if the
-  // chat was at its end, and leaves them where they are reading otherwise (TasteCode's).
   useLayoutEffect(() => {
-    if (lastUser) follower.current?.toEnd(tookSendHere(id))
+    if (lastUser) follower.current?.toEnd(true)
   }, [lastUser])
   // The box's notes reach up over the column's end: it keeps that much more room while one
   // shows, and stays at its end if it was there.
