@@ -285,6 +285,34 @@ describe('agents service', () => {
     })
   })
 
+  it('says an account is back once its window resets, with nothing new from the server', async () => {
+    const { service, transport, agent } = start()
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    transport.emit('usage.limits', {
+      source: {
+        provider: 'codex',
+        status: 'ready',
+        limits: [
+          {
+            id: 'five_hour',
+            label: '5-hour limit',
+            usedPercent: 100,
+            windowMinutes: 300,
+            resetsAt: Date.now() + 300,
+          },
+        ],
+      },
+    })
+    await settle()
+    expect(agent('codex')?.accounts[0]).toMatchObject({ standing: 'held' })
+    await new Promise((done) => setTimeout(done, 700))
+    await settle()
+    const account = agent('codex')?.accounts[0]
+    expect(account).toMatchObject({ standing: 'ready', limits: [{ percent: 0, kind: 'session' }] })
+    expect(account?.limits[0]?.resetsAt).toBeUndefined()
+  })
+
   it('asks a source again on focus only after a quiet minute', async () => {
     const { service, transport } = start()
     service.handle({ type: 'agents.watch' })

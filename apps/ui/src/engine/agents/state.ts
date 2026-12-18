@@ -8,7 +8,7 @@ import type { Agent, AgentAccount, AgentModel, ChatMode } from '@yolren/contract
 import type { Capabilities, Model, ProviderId } from '../core/dev'
 import { DEFAULT_ACCOUNT, type ProviderAccount, type SourceDetail } from '../core/roster'
 import type { Source } from '../core/types'
-import { limitsOf, resetsOf, rowsOf, standingOf, type LimitSource } from './limits'
+import { limitsOf, live, resetsOf, rowsOf, standingOf, type LimitSource } from './limits'
 import { givenLabel, PROVIDER_DEFAULT } from './words'
 
 /** What `auth.status` said for one account, or why it could not say. */
@@ -96,7 +96,11 @@ function accountOf(
   const label = givenLabel(id, listed?.label)
   const held =
     detail.kind === 'provider' ? input.limits.get(limitKey(source.ref.provider, id)) : undefined
-  const limits = signedIn && !metered ? limitsOf(rowsOf(held?.source)) : []
+  // As they stand now: a window whose reset has passed shows as started over, not as it was read.
+  const limits =
+    signedIn && !metered
+      ? limitsOf(rowsOf(held?.source)).map((limit) => live(limit, input.now))
+      : []
   const resets = signedIn && !metered ? resetsOf(rowsOf(held?.source)) : undefined
   const account: AgentAccount = {
     id,

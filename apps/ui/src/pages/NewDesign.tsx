@@ -123,6 +123,7 @@ import { HomeBackdrop } from '../features/backdrop/home'
 import { HomeLine } from '../features/home/HomeLine'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
+import { settingsSectionFor, typesCharacter } from '../engine/lib/shortcut-keys'
 import { faceOf, shownName, useMe } from '../me'
 
 const easeDrawer = bezier(0.35, 0, 0.65, 1)
@@ -493,7 +494,10 @@ export function NewDesign() {
     run: 0,
   })
   const openSettings = (section?: SettingsSection) => {
-    if (section) setSettingsAt((was) => ({ section, run: was.run + 1 }))
+    // TasteCode's: opened anew without a section (the key, the profile menu), it starts on
+    // General, not on the section another place last asked for.
+    const to = settingsSectionFor<SettingsSection>(section, active === 'settings', 'general')
+    if (to) setSettingsAt((was) => ({ section: to, run: was.run + 1 }))
     if (active === 'settings') return
     if (panel.open && panel.wide) setWide(false)
     settingsOpener.current = document.activeElement
@@ -872,6 +876,8 @@ export function NewDesign() {
       }
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey) return
       if (e.altKey) {
+        // TasteCode's: AltGr arrives as Ctrl+Alt on Windows; AltGr+E types €, it hides nothing.
+        if (typesCharacter(e, MAC)) return
         if (e.code === 'KeyB') {
           e.preventDefault()
           toggleRightPanel()

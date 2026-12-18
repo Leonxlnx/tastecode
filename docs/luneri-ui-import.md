@@ -835,6 +835,23 @@ along its top and bottom.
   edge that reads as glass at 256 px and as a hard bright line along the top and bottom at the
   taskbar's size.
 
+### `apps/ui/src`: Settings fixes (2026-12-18, settings/1218)
+
+- `Settings.tsx` (`AccountRow`): no Sign in or Use while the account's sign-in is still being
+  checked (`signedIn === null` without a problem). Why: both acted on a state not known yet.
+- `Settings.tsx` (`Agents`): reads the limits once as the page opens when a signed-in account on
+  a plan shows none (`limitsUnread`, engine). Why: Claude Code's limits are read only for a view
+  that shows them, so the page said "Its limits haven't been read yet" until refreshed.
+- `Settings.tsx` (`General`): Send a test names the bottom right on Windows. Why: Windows shows
+  its notifications there.
+- `pages/NewDesign.tsx` (`openSettings`): opened anew without a section, Settings starts on
+  General (`settingsSectionFor`, engine). Why: it reopened on the section another place last
+  asked for. And the Ctrl+Alt keys skip a press that types a character (`typesCharacter`). Why:
+  AltGr+E (€) hid the chat on Windows.
+- `GitHubSignIn.tsx` and `connect.ts`: the sign-in under way lives in `connect.ts`
+  (`startGitHubSignIn`, `cancelGitHubSignIn`, `useGitHubSignIn`), not in the button. Why:
+  unmounting the button (leaving Settings, its section or its tab) cancelled the sign-in.
+
 ### The designer's profile page (yolren `551b32f`, 2026-12-17)
 
 His page as he built it, on this app's data: the name and picture kept by the desktop shell, the
