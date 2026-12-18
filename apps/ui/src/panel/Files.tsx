@@ -29,8 +29,10 @@ import {
 } from '../host'
 import {
   ArrowIcon,
+  BrowserIcon,
   CollapseIcon,
   DuplicateIcon,
+  ExternalIcon,
   FileIcon,
   FilePlusIcon,
   FolderPlusIcon,
@@ -48,7 +50,16 @@ import { ChevronIcon, FolderIcon, FolderOpenIcon, NewProjectIcon } from '../page
 import type { PaneProps } from '../RightPanel'
 import { Skeleton } from './Changes'
 import type { EditorAgent, EditorHandle } from './CodeEditor'
-import { takeAsk, usePanelAsk } from '../features/links/open'
+import {
+  openFile,
+  opensInBrowser,
+  TARGET_KEYS,
+  takeAsk,
+  targetOf,
+  usePanelAsk,
+  type OpenFile,
+  type OpenTarget,
+} from '../features/links/open'
 import { bytes, Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 import { noteOpened, preloadFiles, QuickOpen } from './QuickOpen'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
@@ -507,7 +518,13 @@ export function FilesPane({ active }: PaneProps) {
   const menuChoices = (path: string, dir: boolean): Choice[] => {
     const top = path === root
     const all: (Choice | false)[] = [
-      !dir && { id: 'open', label: 'Open', icon: <FileIcon /> },
+      !dir && { id: 'open', label: 'Open', icon: <FileIcon />, end: TARGET_KEYS.files },
+      opensInBrowser({ path, dir }) && {
+        id: 'browser',
+        label: 'Open in Browser',
+        icon: <BrowserIcon />,
+        end: TARGET_KEYS.browser,
+      },
       dir && { id: 'new-file', label: 'New file', icon: <NewFileIcon /> },
       dir && { id: 'new-folder', label: 'New folder', icon: <NewProjectIcon /> },
       !top && { id: 'rename', label: 'Rename', icon: <PencilIcon />, end: 'F2' },
@@ -518,6 +535,13 @@ export function FilesPane({ active }: PaneProps) {
         id: 'reveal',
         label: REVEAL,
         icon: <FolderOpenIcon />,
+        ...(top ? {} : { end: TARGET_KEYS.reveal }),
+      },
+      {
+        id: 'system',
+        label: dir ? 'Open folder' : 'Open with default app',
+        icon: <ExternalIcon />,
+        ...(top ? {} : { end: TARGET_KEYS.system }),
       },
     ]
     return all.filter((one): one is Choice => !!one)
@@ -534,6 +558,23 @@ export function FilesPane({ active }: PaneProps) {
     else if (id === 'copy-path') void copyText(path).catch(() => {})
     else if (id === 'copy-relative') void copyText(path.slice(root.length + 1)).catch(() => {})
     else if (id === 'reveal') revealEntry(path)
+    else if (id === 'browser' || id === 'system') openOther(path, dir, id)
+  }
+
+  /** The chat folder's file, the way the links open it (features/links/open.ts). */
+  const asFile = (path: string, dir: boolean): OpenFile | null =>
+    root && inside(path, root) && path !== root ? { root, path: relativeTo(path, root), dir } : null
+
+  const openOther = (path: string, dir: boolean, target: OpenTarget) => {
+    const named = asFile(path, dir)
+    if (!named) return target === 'system' || target === 'reveal' ? revealEntry(path) : undefined
+    void openFile(named, target).then((opened) => {
+      if (opened === 'runs') {
+        // A program or script isn't run from here: its folder shows it instead.
+        say('It runs when opened: shown in its folder instead.')
+        revealEntry(path)
+      } else if (opened) say("Couldn't open it.")
+    })
   }
 
   const openMenu = (
@@ -726,8 +767,11 @@ export function FilesPane({ active }: PaneProps) {
               data-flip={path}
               aria-expanded={entry.dir ? openDirs.includes(path) : undefined}
               style={indent}
-              onClick={() => {
+              onClick={(e) => {
                 setSelected(path)
+                // Ctrl, Shift or both open it elsewhere, as a file named in a chat does.
+                const target = targetOf(e)
+                if (target !== 'files') return openOther(path, entry.dir, target)
                 void (entry.dir ? toggle(path) : show(path))
               }}
               onFocus={() => setSelected(path)}

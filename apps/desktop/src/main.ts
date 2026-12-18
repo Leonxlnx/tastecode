@@ -107,7 +107,7 @@ import {
   type BuildEdition,
 } from './owned-server-env.js'
 import { revealablePath } from './reveal-path.js'
-import { projectFilePath } from './project-file-path.js'
+import { projectFilePath, runsWhenOpened } from './project-file-path.js'
 import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
 import { configureRendererLifecycle } from './renderer-lifecycle.js'
@@ -1818,6 +1818,19 @@ ipcMain.handle(
     // checkout). Explorer then opens nothing, so the chat says it could not show the file.
     await stat(file)
     shell.showItemInFolder(file)
+  },
+)
+
+// "Open with the default app" for a file or folder in the chat's folder (features/links/open.ts).
+// A program or script is refused: a click there is for looking at a file, never for running one.
+ipcMain.handle(
+  'harness:openProjectFile',
+  async (event, value: unknown, projectRootValue: unknown): Promise<string> => {
+    requireOwnRenderer(event.sender)
+    const file = await projectFilePath(value, projectRootValue)
+    const found = await stat(file)
+    if (!found.isDirectory() && runsWhenOpened(file)) return 'runs'
+    return (await shell.openPath(file)) === '' ? '' : 'failed'
   },
 )
 

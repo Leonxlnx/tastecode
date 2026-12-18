@@ -4,6 +4,8 @@ import { play, snapshot, type Snapshot } from '../flip'
 import { readChanges, readPatch, startRepository, type Changes } from '../host'
 import { CollapseIcon, RefreshIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
+import { useFileMenu } from '../features/links/FileMenu'
+import type { OpenFile } from '../features/links/open'
 import type { PaneProps } from '../RightPanel'
 import { LeftComments, ReviewBar, useLineComments } from '../features/review/Review'
 import {
@@ -250,6 +252,11 @@ export function ChangesPane({ active }: PaneProps) {
                 open={openFiles.includes(change.file)}
                 patch={patches[keyOf(change)]}
                 review={hunks.review(change.file)}
+                named={
+                  change.status === 'deleted' || !data.root
+                    ? null
+                    : { root: data.root, path: change.file }
+                }
                 onToggle={() => toggle(change.file)}
               />
             ))}
@@ -300,14 +307,18 @@ function ChangeRow({
   open,
   patch,
   review,
+  named,
   onToggle,
 }: {
   change: Change
   open: boolean
   patch: Patch | undefined
   review: FileReview | undefined
+  /** The file in the repository, for the four ways to open it (features/links); null when gone. */
+  named: OpenFile | null
   onToggle: () => void
 }) {
+  const { menuOn, keyedClick, menu } = useFileMenu()
   const { dir, name } = split(change.file)
   const [drawn, setDrawn] = useState(open)
   if (open && !drawn) setDrawn(true)
@@ -322,7 +333,11 @@ function ChangeRow({
         className="yl-row yl-chg__row"
         aria-expanded={open}
         title={change.from ? `${change.from} → ${change.file}` : change.file}
-        onClick={onToggle}
+        onClick={(e) => {
+          if (named && keyedClick(named, e)) return
+          onToggle()
+        }}
+        {...(named ? menuOn(named) : {})}
       >
         <span className="yl-row__icon">
           <ChevronIcon size={14} className="yl-row__chevron" />
@@ -346,6 +361,7 @@ function ChangeRow({
           </span>
         </span>
       </button>
+      {menu}
       <div className="yl-acc" data-open={open || undefined}>
         <div className="yl-acc__inner">
           {drawn && <Diff file={change.file} patch={patch} review={review} />}

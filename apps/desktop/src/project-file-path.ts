@@ -68,3 +68,55 @@ function windowsPath(value: string): boolean {
 function networkPath(value: string): boolean {
   return value.startsWith('\\\\') || value.startsWith('//')
 }
+
+/**
+ * Files that run when the system opens them: a program, a script, a shortcut or an installer.
+ * "Open with the default app" refuses them, so a file an agent wrote and named in a reply never
+ * runs from a click that meant to look at it; Explorer or Finder can still show it.
+ */
+const RUNS_WHEN_OPENED = new Set([
+  '.app',
+  '.appref-ms',
+  '.application',
+  '.bat',
+  '.cmd',
+  '.com',
+  '.command',
+  '.cpl',
+  '.exe',
+  '.gadget',
+  '.hta',
+  '.inf',
+  '.ins',
+  '.jar',
+  '.js',
+  '.jse',
+  '.lnk',
+  '.msc',
+  '.msi',
+  '.msix',
+  '.msp',
+  '.pif',
+  '.pkg',
+  '.ps1',
+  '.psm1',
+  '.reg',
+  '.scf',
+  '.scr',
+  '.sh',
+  '.url',
+  '.vb',
+  '.vbe',
+  '.vbs',
+  '.ws',
+  '.wsc',
+  '.wsf',
+  '.wsh',
+])
+
+export function runsWhenOpened(file: string): boolean {
+  const name = file.replace(/[\\/]+$/, '')
+  const dot = name.lastIndexOf('.')
+  const sep = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'))
+  return dot > sep + 1 && RUNS_WHEN_OPENED.has(name.slice(dot).toLowerCase())
+}

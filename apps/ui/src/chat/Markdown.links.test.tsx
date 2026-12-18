@@ -27,7 +27,14 @@ vi.mock('../host', () => ({
     return { entries: [], error: 'ENOENT' }
   },
 }))
-vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
+vi.mock('../icons', () => ({
+  PlusIcon: () => null,
+  RunningIcon: () => null,
+  BrowserIcon: () => null,
+  ExternalIcon: () => null,
+  FileIcon: () => null,
+  PathIcon: () => null,
+}))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 const { FilesRoot } = await import('../features/links/ChatLinks')
@@ -42,6 +49,8 @@ const MAC = /Mac|iP/.test(navigator.platform)
 const shell = {
   openExternal: vi.fn(async (_url: string) => undefined),
   revealProjectFile: vi.fn(async (_path: string, _root: string) => undefined),
+  openProjectFile: vi.fn(async (_path: string, _root: string) => ''),
+  browserShowsFiles: true,
 }
 
 /** A right panel: the tools it was asked to bring up, and the asks waiting for a pane. */
@@ -98,6 +107,8 @@ beforeEach(() => {
   panel.opened = []
   shell.openExternal.mockClear()
   shell.revealProjectFile.mockClear()
+  shell.openProjectFile.mockClear()
+  shell.openProjectFile.mockImplementation(async () => '')
 })
 
 afterEach(() => {
@@ -209,6 +220,93 @@ describe('files named in a reply', () => {
       link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     })
     expect(panel.files).toMatchObject({ path: 'README.md' })
+  })
+})
+
+describe('the four ways to open a named file', () => {
+  const PAGES = 'See `site/index.html`, `src/a.ts` and `tools/run.cmd`.'
+  const link = (name: string) =>
+    [...page.querySelectorAll<HTMLElement>('a[data-file]')].find((a) => a.dataset['file'] === name)!
+  const ctrl = MAC ? { metaKey: true } : { ctrlKey: true }
+
+  beforeEach(() => {
+    host.files = ['site/index.html', 'src/a.ts', 'tools/run.cmd']
+  })
+
+  it('Ctrl+click opens it with the default app, inside the project only', async () => {
+    await draw(reply(PAGES))
+    await settle()
+    click(link('src/a.ts'), ctrl)
+    await settle()
+    expect(shell.openProjectFile).toHaveBeenCalledWith(`${ROOT}/src/a.ts`, ROOT)
+    expect(panel.opened).toEqual([])
+    expect(shell.revealProjectFile).not.toHaveBeenCalled()
+  })
+
+  it('a program the default app would run is shown in its folder instead', async () => {
+    shell.openProjectFile.mockImplementation(async () => 'runs')
+    await draw(reply(PAGES))
+    await settle()
+    click(link('tools/run.cmd'), ctrl)
+    await settle()
+    expect(shell.revealProjectFile).toHaveBeenCalledWith(`${ROOT}/tools/run.cmd`, ROOT)
+  })
+
+  it('Ctrl+Shift+click opens a page in the app’s Browser as a file address', async () => {
+    await draw(reply(PAGES))
+    await settle()
+    click(link('site/index.html'), { ...ctrl, shiftKey: true })
+    await settle()
+    expect(panel.opened).toEqual(['browser'])
+    expect(panel.browser).toMatchObject({
+      tool: 'browser',
+      url: 'file:///work/site/site/index.html',
+    })
+    expect(shell.openProjectFile).not.toHaveBeenCalled()
+  })
+
+  it('where the app’s Browser can’t load files, Ctrl+Shift+click gives a page to the default app', async () => {
+    shell.browserShowsFiles = false
+    try {
+      await draw(reply(PAGES))
+      await settle()
+      click(link('site/index.html'), { ...ctrl, shiftKey: true })
+      await settle()
+      expect(panel.opened).toEqual([])
+      expect(shell.openProjectFile).toHaveBeenCalledWith(`${ROOT}/site/index.html`, ROOT)
+    } finally {
+      shell.browserShowsFiles = true
+    }
+  })
+
+  it('Ctrl+Shift+click on a source file opens it in Files: a browser has nothing to show', async () => {
+    await draw(reply(PAGES))
+    await settle()
+    click(link('src/a.ts'), { ...ctrl, shiftKey: true })
+    await settle()
+    expect(panel.opened).toEqual(['files'])
+    expect(panel.files).toMatchObject({ root: ROOT, path: 'src/a.ts' })
+  })
+
+  it('the right button lists the ways that fit, each with its keys, and Copy path', async () => {
+    // A menu opens inside the app's frame (.nd), as everywhere in the app.
+    await draw(<div className="nd">{reply(PAGES)}</div>)
+    await settle()
+    act(() => {
+      link('site/index.html').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }),
+      )
+    })
+    await settle()
+    const rows = [...document.querySelectorAll('[role="menuitem"], [role="option"]')].map(
+      (row) => row.textContent,
+    )
+    expect(rows.join('|')).toMatch(/Open.*Click/)
+    expect(rows.join('|')).toMatch(/Open in Browser/)
+    expect(rows.join('|')).toMatch(/Open with default app/)
+    expect(rows.join('|')).toMatch(/Copy path/)
+    expect(shell.openProjectFile).not.toHaveBeenCalled()
+    expect(panel.opened).toEqual([])
   })
 })
 
