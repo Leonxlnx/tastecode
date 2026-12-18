@@ -4,6 +4,7 @@ import {
   type MainWindowState,
   type RestoredMainWindowState,
 } from './window-state.js'
+import { DEFAULT_ZOOM_FACTOR } from './zoom-shortcuts.js'
 
 /**
  * Window geometry and title bar of the designer's interface (luneri-dev
@@ -25,14 +26,31 @@ export const SIDE_CHAT_MIN_SIZE = { width: 320, height: 400 }
  * the traffic lights (14px tall) sit on the row's middle line.
  */
 export const LUNERI_HEAD_HEIGHT = 44
-const TRAFFIC_LIGHTS_Y = (LUNERI_HEAD_HEIGHT - 14) / 2
+const TRAFFIC_LIGHTS_HEIGHT = 14
 
+/**
+ * The traffic lights' top, in window points, for a page zoom. The top row is 44 CSS pixels,
+ * so it is 44 × zoom points tall and its middle line moves with the zoom; the lights do not
+ * scale, so they move to stay on it.
+ */
+export function trafficLightsY(zoom: number): number {
+  const factor = Number.isFinite(zoom) && zoom > 0 ? zoom : 1
+  return Math.max(0, Math.round((LUNERI_HEAD_HEIGHT * factor - TRAFFIC_LIGHTS_HEIGHT) / 2))
+}
+
+/**
+ * The window opens with the lights where the page's default zoom puts the row; the page
+ * reports the zoom it actually applies (LUNERI_CHANNELS.zoom) and main moves them from there.
+ */
 export function luneriTitleBarOptions(
   platform: NodeJS.Platform,
   buttonsX = 16,
 ): BrowserWindowConstructorOptions {
   return platform === 'darwin'
-    ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: buttonsX, y: TRAFFIC_LIGHTS_Y } }
+    ? {
+        titleBarStyle: 'hiddenInset',
+        trafficLightPosition: { x: buttonsX, y: trafficLightsY(DEFAULT_ZOOM_FACTOR) },
+      }
     : { titleBarStyle: 'hidden' }
 }
 
