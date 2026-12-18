@@ -38,7 +38,7 @@ export function splitLines(pieces: readonly Piece[]): Piece[][] {
 }
 
 const sameLine = (a: Line, b: Line) =>
-  a.length === b.length && a.every((piece, i) => piece[0] === b[i][0] && piece[1] === b[i][1])
+  a.length === b.length && a.every((piece, i) => piece[0] === b[i]![0] && piece[1] === b[i]![1])
 
 /** Where the colouring of a block that's still arriving starts again: the start of the line
     `RECOLOUR_TAIL` lines before its unfinished last one (0 for a short block). */

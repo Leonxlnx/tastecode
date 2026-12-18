@@ -54,7 +54,7 @@ describe('code lines', () => {
     shown = mergePaint(shown, { lang: 'ts', text, pieces: paintOf(text, from, 'x'), from })
     expect(shown!.lines).toHaveLength(50)
     for (let i = 0; i < 40 - RECOLOUR_TAIL; i++) expect(shown!.lines[i]).toBe(first[i])
-    for (let i = 40 - RECOLOUR_TAIL; i < 50; i++) expect(shown!.lines[i][0][1]).toBe('x')
+    for (let i = 40 - RECOLOUR_TAIL; i < 50; i++) expect(shown!.lines[i]![0]![1]).toBe('x')
   })
 
   it('colours the last line once the block has closed', () => {
