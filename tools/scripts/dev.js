@@ -288,7 +288,7 @@ await writeFile(ownerFile, JSON.stringify(ownRecord), { mode: 0o600 })
 
 run('server', 'apps/server', ['run', 'dev'], {
   HARNESS_RENDERER_ORIGIN: new URL(VITE_URL).origin,
-  // Phone access is a dev-only feature for now; builds started any other way leave it off.
+  // Every build offers phone access now (off until turned on in Settings); '0' would remove it.
   HARNESS_PHONE_ACCESS: '1',
 })
 run('ui', RENDERER.dir, ['run', 'dev'])

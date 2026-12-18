@@ -43,12 +43,14 @@ type StoredValue = { value: string | undefined }
 
 const opened: PhoneAccess[] = []
 
-function harness(options: { available?: boolean; stored?: string } = {}): Harness {
+function harness(
+  options: { available?: boolean; stored?: string; key?: string | undefined } = {},
+): Harness {
   const links: PhoneLinkSocket[] = []
   const changes: PhoneAccessStatus[] = []
   const state: StoredValue = { value: options.stored }
   const keyWrites: string[] = []
-  let key: string | undefined
+  let key: string | undefined = options.key
   const access = new PhoneAccess({
     available: options.available ?? true,
     store: {
@@ -79,6 +81,18 @@ afterEach(async () => {
   vi.restoreAllMocks()
   await Promise.all(opened.splice(0).map((access) => access.close()))
 })
+
+/** Whether anything accepts a TCP connection on this loopback port. */
+function accepts(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1')
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once('error', () => resolve(false))
+  })
+}
 
 function payloadOf(uri: string) {
   const encoded = new URL(uri).searchParams.get('p') ?? ''
@@ -189,6 +203,18 @@ describe('phone access', () => {
     expect(await afterSimulator).toBe(
       '{"channel":"skills.changed","sequence":2,"data":{"provider":"codex","projectPath":"/repo"}}',
     )
+    // The desktop's terminals stay on the desktop: their output can hold anything typed there.
+    const afterTerminal = nextFrame(linked)
+    bus.broadcast('terminal.output', { terminalId: 'term', data: 'export TOKEN=secret\r\n' })
+    bus.broadcast('terminal.exit', { terminalId: 'term', exitCode: 0 })
+    bus.broadcast('skills.changed', { provider: 'codex', projectPath: '/repo' })
+    expect(await afterTerminal).toBe(
+      '{"channel":"skills.changed","sequence":3,"data":{"provider":"codex","projectPath":"/repo"}}',
+    )
+    const direct = nextFrame(linked)
+    server!.send('{"channel":"terminal.output","sequence":4,"data":{}}')
+    server!.send('{"channel":"thread.event","sequence":4,"data":{}}')
+    expect(await direct).toBe('{"channel":"thread.event","sequence":4,"data":{}}')
     linked.socket.close()
   })
 
@@ -299,6 +325,124 @@ describe('phone access', () => {
     expect(off.devices).toEqual([expect.objectContaining({ name: 'iPhone', connected: false })])
   })
 
+  it('opens no socket until turned on, and none is left once turned off again', async () => {
+    const listen = vi.spyOn(Server.prototype, 'listen')
+    const { access } = harness()
+    await access.resume()
+    expect(listen).not.toHaveBeenCalled()
+    expect(access.status()).toMatchObject({ enabled: false, listening: false })
+
+    const on = await access.setEnabled(true)
+    expect(on).toMatchObject({ enabled: true, listening: true })
+    expect(listen).toHaveBeenCalledTimes(1)
+    expect(await accepts(on.port)).toBe(true)
+
+    const off = await access.setEnabled(false)
+    expect(off).toMatchObject({ enabled: false, listening: false })
+    expect(await accepts(on.port)).toBe(false)
+  })
+
+  it('closes a half-open connection when turned off instead of waiting for it', async () => {
+    const { access } = harness()
+    const on = await access.setEnabled(true)
+    const idle = connect(on.port, '127.0.0.1')
+    // The server resets it, which is the point.
+    idle.on('error', () => undefined)
+    const ended = new Promise<void>((resolve) => idle.once('close', () => resolve()))
+    await new Promise<void>((resolve) => idle.once('connect', () => resolve()))
+    idle.write('GET /link HTTP/1.1\r\nHost: 127.0.0.1\r\n')
+    let off = false
+    const turnedOff = access.setEnabled(false).then(() => (off = true))
+    await ended
+    await turnedOff
+    expect(off).toBe(true)
+  }, 5_000)
+
+  it('refuses a wrong code and an expired one, and pairs nobody with them', async () => {
+    const { access, links } = harness()
+    const { pairing, status } = await access.startPairing()
+    const payload = payloadOf(pairing.uri)
+    const wrong = await link(status.port, payload.key, generateNoiseKeyPair(), {
+      v: 1,
+      name: 'Guess',
+      pair: 'A'.repeat(43),
+    })
+    expect(wrong.answer).toEqual({ v: 1, ok: false, error: 'pairing_expired' })
+    expect(await wrong.closed).toBe(1008)
+
+    const later = Date.now() + 10 * 60 * 1_000 + 1
+    vi.spyOn(Date, 'now').mockReturnValue(later)
+    const expired = await link(status.port, payload.key, generateNoiseKeyPair(), {
+      v: 1,
+      name: 'Late',
+      pair: payload.secret,
+    })
+    expect(expired.answer).toEqual({ v: 1, ok: false, error: 'pairing_expired' })
+    expect(links).toEqual([])
+    expect(access.status().devices).toEqual([])
+  })
+
+  it('stops answering an address after 30 failed handshakes in a minute', async () => {
+    const { access } = harness()
+    const { pairing, status } = await access.startPairing()
+    const payload = payloadOf(pairing.uri)
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const guess = await link(status.port, payload.key, generateNoiseKeyPair(), {
+        v: 1,
+        name: 'Guess',
+        pair: `guess-${attempt}`,
+      })
+      await guess.closed
+    }
+    await expect(
+      link(status.port, payload.key, generateNoiseKeyPair(), {
+        v: 1,
+        name: 'Phone',
+        pair: payload.secret,
+      }),
+    ).rejects.toThrow(/429/)
+  })
+
+  it('comes back on after a restart when the user left it on, with its phones', async () => {
+    const first = harness()
+    const { pairing, status } = await first.access.startPairing()
+    const payload = payloadOf(pairing.uri)
+    const phone = generateNoiseKeyPair()
+    const paired = await link(status.port, payload.key, phone, {
+      v: 1,
+      name: 'iPhone',
+      pair: payload.secret,
+    })
+    expect(paired.answer).toMatchObject({ ok: true })
+    await first.access.close()
+
+    const again = harness({ stored: first.state.value, key: first.keyWrites.at(-1) })
+    await again.access.resume()
+    const restarted = again.access.status()
+    expect(restarted).toMatchObject({ enabled: true, listening: true })
+    const back = await link(restarted.port, payload.key, phone, { v: 1, name: 'iPhone' })
+    expect(back.answer).toMatchObject({ ok: true, deviceId: paired.answer['deviceId'] })
+    back.socket.close()
+  })
+
+  it('does not reopen for an "on" an earlier build stored, and keeps its phones', async () => {
+    const listen = vi.spyOn(Server.prototype, 'listen')
+    const leftOn = JSON.stringify({
+      enabled: true,
+      devices: [{ id: 'd1', name: 'iPhone', publicKey: 'A'.repeat(43), pairedAt: 1 }],
+    })
+    const { access, state } = harness({ stored: leftOn })
+    await access.resume()
+    expect(listen).not.toHaveBeenCalled()
+    expect(access.status()).toMatchObject({
+      available: true,
+      enabled: false,
+      listening: false,
+      devices: [expect.objectContaining({ id: 'd1' })],
+    })
+    expect(state.value).toBe(leftOn)
+  })
+
   it('drops a link whose frame fails authentication', async () => {
     const { access, links } = harness()
     const { pairing, status } = await access.startPairing()
@@ -317,18 +461,19 @@ describe('phone access', () => {
 })
 
 describe('phone access in a build without it', () => {
-  // What an earlier dev build left behind: access on and one paired phone.
+  // What a build with phone access left behind: access on and one paired phone.
   const leftOn = JSON.stringify({
+    version: 2,
     enabled: true,
     devices: [{ id: 'd1', name: 'iPhone', publicKey: 'A'.repeat(43), pairedAt: 1 }],
   })
 
-  it('is offered only when HARNESS_PHONE_ACCESS is exactly 1', () => {
+  it('is offered in every build unless HARNESS_PHONE_ACCESS is exactly 0', () => {
+    expect(phoneAccessAvailable({})).toBe(true)
     expect(phoneAccessAvailable({ HARNESS_PHONE_ACCESS: '1' })).toBe(true)
-    expect(phoneAccessAvailable({})).toBe(false)
-    expect(phoneAccessAvailable({ HARNESS_PHONE_ACCESS: '' })).toBe(false)
+    expect(phoneAccessAvailable({ HARNESS_PHONE_ACCESS: '' })).toBe(true)
+    expect(phoneAccessAvailable({ HARNESS_PHONE_ACCESS: 'true' })).toBe(true)
     expect(phoneAccessAvailable({ HARNESS_PHONE_ACCESS: '0' })).toBe(false)
-    expect(phoneAccessAvailable({ HARNESS_PHONE_ACCESS: 'true' })).toBe(false)
   })
 
   it('never opens the listener, even when an earlier build left access on', async () => {
@@ -363,7 +508,7 @@ describe('phone access in a build without it', () => {
     expect(access.removeDevice('d1').devices).toEqual([])
     const off = await access.setEnabled(false)
     expect(off).toMatchObject({ available: false, enabled: false, listening: false })
-    expect(JSON.parse(state.value ?? '')).toEqual({ enabled: false, devices: [] })
+    expect(JSON.parse(state.value ?? '')).toEqual({ version: 2, enabled: false, devices: [] })
     expect(changes.every((status) => status.available === false && !status.listening)).toBe(true)
     expect(listen).not.toHaveBeenCalled()
   })

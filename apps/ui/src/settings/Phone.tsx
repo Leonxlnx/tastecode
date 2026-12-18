@@ -134,7 +134,7 @@ function Access({ phone }: { phone: PhoneState }) {
         <div className="yl-set__card">
           <Toggle
             label="Phone access"
-            detail="Phones reach this computer over Wi-Fi or Tailscale, end-to-end encrypted, never through a server"
+            detail={`Turning it on opens port ${phone.port} on this computer to your Wi-Fi and Tailscale; only phones you pair get in, end-to-end encrypted, never through a server`}
             on={on}
             onChange={setPhoneAccess}
           />

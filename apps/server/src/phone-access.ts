@@ -28,16 +28,24 @@ import type { PushSocket } from './push-bus.js'
 
 export const DEFAULT_PHONE_PORT = 4317
 /**
- * Phone access is a dev-only feature for now: a build offers it only when this
- * variable is exactly `1`. `pnpm dev` sets it; a tester of a dev installer sets
- * it as a user environment variable before starting the app.
+ * Every build offers phone access (off until the user turns it on in Settings ›
+ * Phone). This variable set to exactly `0` takes it out of a build, as builds
+ * without it were before; `1` (what `pnpm dev` sets) and anything else offer it.
  */
 export const PHONE_ACCESS_ENV = 'HARNESS_PHONE_ACCESS'
 export const PHONE_ACCESS_UNAVAILABLE = 'Phone access is not part of this build.'
 
 export function phoneAccessAvailable(env: NodeJS.ProcessEnv): boolean {
-  return env[PHONE_ACCESS_ENV] === '1'
+  return env[PHONE_ACCESS_ENV] !== '0'
 }
+
+/**
+ * The stored state's version. Version 2 is written by builds that offer phone
+ * access in Settings to everyone; an "on" stored without it was written by a dev
+ * build or a build from before phone access was dev-only, so an update never
+ * opens the listener for a user who did not turn it on in this build.
+ */
+const STATE_VERSION = 2
 
 const PAIRING_TTL_MS = 10 * 60 * 1_000
 const HANDSHAKE_TIMEOUT_MS = 10_000
@@ -99,12 +107,12 @@ export const PHONE_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
 ])
 
 /**
- * Pushes a phone never receives: its own pairing state and desktop-only previews, simulators
- * and computer use.
+ * Pushes a phone never receives: its own pairing state and desktop-only previews, simulators,
+ * computer use and terminals (whatever the user types or prints in a terminal stays here).
  */
-const PHONE_HIDDEN_PUSH = /^\{"channel":"(?:phone|preview|simulator|computerUse)\./
+const PHONE_HIDDEN_PUSH = /^\{"channel":"(?:phone|preview|simulator|computerUse|terminal)\./
 /** The same rule by channel name, asked by the push bus before it numbers a push. */
-const PHONE_HIDDEN_CHANNEL = /^(?:phone|preview|simulator|computerUse)\./
+const PHONE_HIDDEN_CHANNEL = /^(?:phone|preview|simulator|computerUse|terminal)\./
 
 const StoredDeviceSchema = z.object({
   id: z.string().min(1),
@@ -116,6 +124,7 @@ const StoredDeviceSchema = z.object({
 type StoredDevice = z.infer<typeof StoredDeviceSchema>
 
 const StoredStateSchema = z.object({
+  version: z.number().int().optional(),
   enabled: z.boolean(),
   devices: z.array(StoredDeviceSchema),
 })
@@ -417,6 +426,7 @@ export class PhoneAccess {
   }
 
   #save(): void {
+    this.#state = { ...this.#state, version: STATE_VERSION }
     this.#store.setPhoneAccessState(JSON.stringify(this.#state))
   }
 
@@ -498,7 +508,12 @@ export class PhoneAccess {
     for (const socket of wss?.clients ?? []) socket.terminate()
     for (const links of this.#links.values()) for (const link of links) link.terminate()
     this.#links.clear()
-    if (server) await new Promise<void>((resolve) => server.close(() => resolve()))
+    if (server) {
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+      // A connection that never finished its request would hold close() until it times out.
+      server.closeAllConnections()
+      await closed
+    }
   }
 
   #ping(): void {
@@ -680,7 +695,9 @@ export class PhoneAccess {
 function readState(value: string | undefined): StoredState {
   if (value === undefined) return { enabled: false, devices: [] }
   try {
-    return StoredStateSchema.parse(JSON.parse(value))
+    const state = StoredStateSchema.parse(JSON.parse(value))
+    // An "on" from an earlier build reads as off; its phones stay paired.
+    return state.version === STATE_VERSION ? state : { ...state, enabled: false }
   } catch {
     return { enabled: false, devices: [] }
   }
