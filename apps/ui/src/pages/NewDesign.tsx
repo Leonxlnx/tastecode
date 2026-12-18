@@ -765,7 +765,7 @@ export function NewDesign() {
         id: 'pull-requests',
         label: 'Pull requests',
         icon: <PullRequestIcon />,
-        run: () => go('pull-requests'),
+        run: () => inTab('pull-requests'),
       },
       {
         id: 'waiting',
@@ -962,7 +962,7 @@ export function NewDesign() {
   useEffect(() =>
     onMenuCommand((command) => {
       if (command === 'focusComposer') focusBox()
-      else if (command === 'openPullRequests') go('pull-requests')
+      else if (command === 'openPullRequests') inTab('pull-requests')
       else if (command === 'toggleFastMode') toggleFast()
       else if (command === 'toggleDesignMode') {
         const box = creatifyBoxOf(active, chat, panel.open && panel.wide)
@@ -1080,8 +1080,9 @@ export function NewDesign() {
           <ModuleNav
             active={active}
             onSelect={(page) => {
-              // The overview of what waits comes up beside the page that's up, not in its place.
-              if (page === 'waiting') inTab(page)
+              // The overview of what waits and the pull requests come up beside the page that's
+              // up, not in its place.
+              if (page === 'waiting' || page === 'pull-requests') inTab(page)
               else go(page)
               if (page === 'new-chat') focusBox()
             }}

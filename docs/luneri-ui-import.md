@@ -361,6 +361,12 @@ said so (it is one more edited file).
   Settings (Connections, Skills) stayed on the removed folder over a relaunch, the folder menu
   still offered it, and a turn sent from there put it back.
 
+### `apps/ui/src`: Pull requests in a tab of its own (2026-12-18)
+
+- `pages/NewDesign.tsx`: the sidebar's Pull requests row, its palette item and the File menu's item
+  open `inTab('pull-requests')`, as Waiting does, instead of replacing the page in the tab that
+  is up.
+
 ### `apps/ui/src`: gaps closed after the upgrade check of 2026-12-09
 
 Files already counted above; each entry names what a 0.5.1 user lost.

@@ -189,6 +189,13 @@ describe('the strip’s +', () => {
     expect(stubs()).toHaveLength(0)
   })
 
+  it('opens Pull requests in a tab of its own, beside the chat, as Waiting does', async () => {
+    await start()
+    await fromPalette('Pull requests')
+    expect(labels()).toEqual(['New chat', 'Pull requests'])
+    expect(onLabel()).toBe('Pull requests')
+  })
+
   it('leaves a Browser tab and a Terminal tab to the palette', async () => {
     await start()
     await press('k')
