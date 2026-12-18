@@ -245,11 +245,27 @@ describe('the box’s lists in the engine', () => {
     ])
   })
 
-  it('has none for no folder, an API connection or an agent’s servers, without asking', async () => {
+  it('reads the skills that come with the app for no folder, as the chat’s agent or a new chat’s', async () => {
     const t = setup((method) => {
+      if (method === 'skills.list') return SKILLS
       throw new Error(`unexpected ${method}`)
     })
     t.service.handle({ type: 'resources.read', cwd: '', kind: 'skills', agent: 'codex' })
+    t.service.handle({ type: 'resources.read', cwd: '', kind: 'skills' })
+    await settle()
+    // No project path: the server answers with the bundled skills only.
+    expect(t.requests().map((one) => one.params)).toEqual([
+      { provider: 'codex' },
+      { provider: 'claude-code' },
+    ])
+    expect(t.lists.map((list) => list.items.length)).toEqual([3, 3])
+  })
+
+  it('has none for no folder’s servers, an API connection or an agent’s servers, without asking', async () => {
+    const t = setup((method) => {
+      throw new Error(`unexpected ${method}`)
+    })
+    t.service.handle({ type: 'resources.read', cwd: '', kind: 'servers', agent: 'codex' })
     t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'skills', agent: 'api:work' })
     t.service.handle({ type: 'resources.read', cwd: CWD, kind: 'servers', agent: 'api:work' })
     t.service.handle({

@@ -133,7 +133,9 @@ describe('what the sheet says with nothing to list', () => {
     ...over,
   })
   it('says why, in order', () => {
-    expect(noneText('$', '', null, null)).toBe('Pick a project to see its skills')
+    expect(noneText('@', '', null, null)).toBe('Pick a project to see its MCP servers')
+    // The skills that come with the app need no folder.
+    expect(noneText('$', '', null, null)).toBe('Looking for skills…')
     expect(noneText('$', '', 'E:/p', null)).toBe('Looking for skills…')
     expect(noneText('@', '', 'E:/p', list({ loading: true }))).toBe('Looking for MCP servers…')
     expect(noneText('$', '', 'E:/p', list({ failed: true }))).toBe('Couldn’t read the skills')
