@@ -931,6 +931,14 @@ the window buttons 6 px under the window's upper edge.
   value in `new-design.css`). `apps/desktop/src/luneri-window.ts` moves the macOS traffic
   lights with the row (`LUNERI_HEAD_HEIGHT`).
 
+### Ship in the foot of Changes (2026-12-18)
+
+None of his files changed. Ship (commit, push and open the pull request in one go) lives in
+the foot of Changes, which is ours: `panel/Commit.tsx` (a Ship button beside Commit), the form
+`panel/Ship.tsx`, the chain `features/commit/ship.ts` and its rules in
+`styles/features/commit.css` (`f-ship-*`), all ours. The window message `repo.branch` and
+`RepoState.defaultBranch` are in `packages/host-contracts/src/git-extra.ts` (ours).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,

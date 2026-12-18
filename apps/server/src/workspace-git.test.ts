@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DubiousOwnership } from './git-ownership.js'
-import { commitCheckout, gitError, pushCheckout } from './workspace-git.js'
+import { commitCheckout, createCheckoutBranch, gitError, pushCheckout } from './workspace-git.js'
 
 const temporary: string[] = []
 
@@ -261,6 +261,53 @@ describe('pushing a checkout', () => {
   })
   // Every step spawns git, which takes a while on a busy Windows machine.
 }, 120_000)
+
+describe('starting a branch', () => {
+  it('switches to a new branch at HEAD and keeps the uncommitted changes', async () => {
+    const { work } = await checkout()
+    await writeFile(path.join(work, 'tracked.txt'), 'two\n')
+    await writeFile(path.join(work, 'new.txt'), 'new\n')
+    const before = git(work, 'rev-parse', 'HEAD')
+
+    expect(await createCheckoutBranch(work, 'fix-the-login')).toEqual({ branch: 'fix-the-login' })
+
+    expect(git(work, 'symbolic-ref', '--short', 'HEAD')).toBe('fix-the-login')
+    expect(git(work, 'rev-parse', 'HEAD')).toBe(before)
+    expect(
+      git(work, 'status', '--porcelain')
+        .split('\n')
+        .map((line) => line.trim())
+        .sort(),
+    ).toEqual(['?? new.txt', 'M tracked.txt'])
+    // main is where it was: nothing was committed there.
+    expect(git(work, 'rev-parse', 'main')).toBe(before)
+  })
+
+  it('never resets a branch that already exists', async () => {
+    const { work } = await checkout()
+    git(work, 'branch', 'taken')
+    await expect(createCheckoutBranch(work, 'taken')).rejects.toThrow(
+      'A branch named taken already exists.',
+    )
+    expect(git(work, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+  })
+
+  it.each(['-f', '--orphan', 'has space', 'a..b', 'end.lock', 'x~1', '@', 'HEAD', ''])(
+    'refuses %j as a branch name',
+    async (name) => {
+      const { work } = await checkout()
+      await expect(createCheckoutBranch(work, name)).rejects.toThrow('can’t be a branch name')
+      expect(git(work, 'symbolic-ref', '--short', 'HEAD')).toBe('main')
+    },
+  )
+
+  it('refuses a folder that is not a checkout', async () => {
+    const root = await folder()
+    await expect(createCheckoutBranch(root, 'feature')).rejects.toThrow(
+      'This folder is not a git checkout.',
+    )
+  })
+})
 
 describe('git error text', () => {
   it('keeps git explaining itself without hints or credentials', () => {

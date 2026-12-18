@@ -1,6 +1,7 @@
 /**
  * The `repo.*` messages: commit, push and open a pull request from the right panel's
- * Changes, answered by TasteCode's server (`workspace.commit`, `workspace.push`,
+ * Changes, answered by TasteCode's server (`workspace.commit`, `workspace.createBranch`,
+ * `workspace.push`,
  * `backgroundModel.generateCommitMessage`, `pullRequests.forCheckout`,
  * `pullRequests.create`), which owns the git and gh command lines. The desktop host only
  * reads git; it writes nothing.
@@ -27,6 +28,7 @@ export const REPO_WORDS = {
   unsupported: `${PRODUCT_NAME}’s server can’t do this yet.`,
   draft: 'The message couldn’t be drafted.',
   commit: 'It couldn’t be committed.',
+  branch: 'The branch couldn’t be started.',
   push: 'It couldn’t be pushed.',
   pr: 'The pull request couldn’t be opened.',
   read: 'The branch couldn’t be read.',
@@ -127,6 +129,7 @@ export function stateOf(checkout: CheckoutPullRequestResult | undefined): RepoSt
     ...(canCreate ? { create: { branch, ...(defaultBranch ? { base: defaultBranch } : {}) } } : {}),
     ...(pr ? { pr: pullRequestOf(pr) } : {}),
     ...(github ? { github } : {}),
+    ...(defaultBranch ? { defaultBranch } : {}),
   }
 }
 
@@ -235,6 +238,19 @@ export function createRepoService(deps: {
     }
   }
 
+  async function branch(message: Extract<RepoClientMessage, { type: 'repo.branch' }>) {
+    try {
+      const place = await placeOf(message.path, message.inChat)
+      const done = await connection.request('workspace.createBranch', {
+        ...place,
+        branch: message.branch,
+      })
+      answer({ type: 'repo.branched', id: message.id, branch: done.branch })
+    } catch (error) {
+      answer({ type: 'repo.branched', id: message.id, error: said(error, REPO_WORDS.branch) })
+    }
+  }
+
   async function push(message: Extract<RepoClientMessage, { type: 'repo.push' }>) {
     try {
       const place = await placeOf(message.path, message.inChat)
@@ -274,6 +290,8 @@ export function createRepoService(deps: {
           return void draft(message)
         case 'repo.commit':
           return void commit(message)
+        case 'repo.branch':
+          return void branch(message)
         case 'repo.push':
           return void push(message)
         case 'repo.pr':
