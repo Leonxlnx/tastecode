@@ -12,6 +12,7 @@ import { useState } from 'react'
 import { HistoryIcon, RunningIcon } from '../icons'
 import { PRODUCT_NAME } from '../product'
 import { Heading, Toggle } from '../Settings'
+import { possessive } from '../possessive'
 import {
   countsOf,
   offerOf,
@@ -85,7 +86,7 @@ export function ImportChats() {
       )}
       {failedSources.map((source) => (
         <p key={source.id} className="yl-set__note yl-set__note--error">
-          {source.name}’s chats could not be read.
+          {possessive(source.name)} chats could not be read.
         </p>
       ))}
       {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}

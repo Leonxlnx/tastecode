@@ -31,6 +31,7 @@ import { Field, Heading } from '../Settings'
 import { Tip } from '../Tip'
 import { Looking } from './Looking'
 import '../styles/features/mcp.css'
+import { possessive } from '../possessive'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -144,7 +145,7 @@ function Install({ state, onDone }: { state: AgentSkillsState; onDone: (text: st
     if (!done.name) return
     setTyping(false)
     setFolder('')
-    onDone(`Installed ${done.name}. ${agentName}’s chats in this project can use it.`)
+    onDone(`Installed ${done.name}. ${possessive(agentName)} chats in this project can use it.`)
   }
   return (
     <>
@@ -243,7 +244,7 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
       </Heading>
       <p className="yl-set__hint">
         {agentName
-          ? `The skills ${agentName} finds${project ? ` in ${project}` : ''}. One that’s off stays in its folder, but ${agentName}’s chats don’t use it.`
+          ? `The skills ${agentName} finds${project ? ` in ${project}` : ''}. One that’s off stays in its folder, but ${possessive(agentName)} chats don’t use it.`
           : `Each agent’s skills, as ${PRODUCT_NAME} finds them.`}
       </p>
       <div className="yl-set__sheet">
@@ -265,7 +266,7 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
             )
           ) : !current.listed ? (
             <p className="yl-set__loading">
-              {agentName}’s own skills load in its chats, but can’t be shown here.
+              {possessive(agentName)} own skills load in its chats, but can’t be shown here.
             </p>
           ) : current.skills.length === 0 ? (
             <p className="yl-set__loading">{current.error || 'No skills in this project yet.'}</p>
