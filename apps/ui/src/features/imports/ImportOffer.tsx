@@ -67,7 +67,15 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
   const offer = offerOf(imports)
   // The Welcome sheet comes up while no agent is signed in (Welcome.tsx): wait until it can't.
   const welcomeMay = canSetUp() && !welcomeDone && !connected(agents.agents)
-  const open = imports.known && offer.total > 0 && agents.known && !welcomeUp && !welcomeMay
+  // Only once every source has listed: a large history still listing would be left out of the
+  // counts, and of a Bring in all.
+  const open =
+    imports.known &&
+    !imports.scanning &&
+    offer.total > 0 &&
+    agents.known &&
+    !welcomeUp &&
+    !welcomeMay
 
   const answer = (bring: boolean) => {
     keep('done')

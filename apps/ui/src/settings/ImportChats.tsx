@@ -132,7 +132,7 @@ export function ImportChats() {
             <button
               className="yl-set__btn"
               data-ink=""
-              disabled={running || count === 0}
+              disabled={running || looking || count === 0}
               onClick={() => startImport(chosen.flatMap(({ chats }) => chats.map(({ id }) => id)))}
             >
               Bring in {plural(count, 'chat')}

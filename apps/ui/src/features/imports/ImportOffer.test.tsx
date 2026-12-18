@@ -140,6 +140,15 @@ describe('the first-start offer', () => {
     expect(localStorage.getItem(OFFER_KEY)).toBeNull()
   })
 
+  it('waits until every source has listed, so the counts are whole', async () => {
+    fake.imports = { ...SCANNED, scanning: true }
+    await draw()
+    expect(open()).toBe(false)
+    fake.imports = SCANNED
+    await draw()
+    expect(open()).toBe(true)
+  })
+
   it('stays shut while nothing can be brought in', async () => {
     fake.imports = { ...SCANNED, chats: [] }
     await draw()
