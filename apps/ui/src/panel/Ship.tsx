@@ -60,7 +60,7 @@ export function ShipForm({
   // form must keep showing the plan it runs.
   const [frozen, setFrozen] = useState<{ base?: string; into?: string } | null>(null)
   const base = frozen ? frozen.base : onDefaultBranch(branch, state)
-  const into = frozen ? frozen.into : (state?.defaultBranch ?? base)
+  const into = frozen ? frozen.into : state?.defaultBranch
   const [name, setName] = useState(() => (base ? branchFrom(title) : ''))
   const [message, setMessage] = useState(typed)
   const [draft, setDraft] = useState(false)
@@ -164,7 +164,9 @@ export function ShipForm({
           </>
         )}
       </div>
-      {base && <p className="f-ship-hint">{problem ?? SHIP_WORDS.branchHint(base)}</p>}
+      {base && (problem || base === into) && (
+        <p className="f-ship-hint">{problem ?? SHIP_WORDS.branchHint(base)}</p>
+      )}
       <textarea
         ref={field}
         className="yl-side__field"

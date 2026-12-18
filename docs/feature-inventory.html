@@ -1687,7 +1687,7 @@
                 dismissal preserves the draft and send guards, and new failures appear again
                 <span
                   class="ui ui-part"
-                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); an Enter pressed before the agents have all answered is held and sent once the box can send, unless the words changed, with nothing shown while it waits (#2867); once all agents have answered and none can take a chat, the box&#8217;s note says &#8220;No agent is set up yet. Add one in Settings › Agents.&#8221; (QA round 10, bug 2); a send whose agent&#8217;s program is there but exits before it has started says &#8220;&lt;Agent&gt; couldn&#8217;t start (it exited with code &lt;n&gt;). Check it in Settings › Agents.&#8221; with the chat&#8217;s agent name, and with the last line the program wrote, when it wrote one, after the code (&#8220;…code 1): Invalid API key. Check it…&#8221;), while a refusal Codex words itself stays (QA round 10, qa10r bug 1); no red shelf with a dismiss button."
+                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); an Enter pressed before the agents have all answered is held and sent once the box can send, unless the words changed, with nothing shown while it waits (#2867); once all agents have answered and none can take a chat, the box&#8217;s note says &#8220;No agent is set up yet. Add one in Settings › Agents.&#8221; (QA round 10, bug 2), and when the model&#8217;s agent is named but nobody is signed in to any agent its note ends &#8220;Sign in to it in Settings › Agents to send.&#8221; instead of &#8220;Pick another model to send.&#8221; (w17-firstrun); a send whose agent&#8217;s program is there but exits before it has started says &#8220;&lt;Agent&gt; couldn&#8217;t start (it exited with code &lt;n&gt;). Check it in Settings › Agents.&#8221; with the chat&#8217;s agent name, and with the last line the program wrote, when it wrote one, after the code (&#8220;…code 1): Invalid API key. Check it…&#8221;), while a refusal Codex words itself stays (QA round 10, qa10r bug 1); no red shelf with a dismiss button."
                   >new UI: partial, gap 11</span
                 >
                 <span class="d"
@@ -2617,8 +2617,10 @@
                   >Ship beside Commit opens a form like the pull request's: the commit message
                   (drafted at once when the box was empty; its first line is the pull request's
                   title, the rest its description) and a Draft switch. On the repository's default
-                  branch (origin's HEAD, else main, master, trunk or develop) it first starts a new
-                  branch named from the chat's title, editable, never the default one
+                  branch (origin's HEAD; without it, as after git init + remote add + push -u, the
+                  server asks the remote once by git ls-remote, else gh; still unknown on GitHub:
+                  any branch; with no GitHub remote: main, master, trunk or develop) it first starts
+                  a new branch named from the chat's title, editable, never the default one
                   (workspace.createBranch: git switch --create, keeps the uncommitted changes, never
                   resets an existing branch). Then workspace.commit, workspace.push (never forced,
                   hooks run) and pullRequests.create into the default branch, one after the other;

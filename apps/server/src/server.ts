@@ -613,7 +613,9 @@ export function startServer(
       projectUnavailable(projectPath, {
         projects: store.projects(),
         resolve: resolveWorkspacePath,
-        isDirectory: (resolved) => fs.statSync(resolved).isDirectory(),
+        // The folder watch's last answer, never a stat here: a folder on an unreachable network
+        // share would hold the whole server inside this timer until the share timed out.
+        isDirectory: (resolved) => !projectFolders.folderMissing(resolved),
       }),
     atLimit: (setup) => {
       try {
