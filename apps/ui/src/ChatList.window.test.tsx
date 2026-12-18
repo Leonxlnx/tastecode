@@ -59,6 +59,8 @@ beforeEach(() => {
   scrolled = 0
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
     if (this.classList.contains('yl-chats')) return new DOMRect(0, 0, 240, VIEW)
+    // Drop to pin, open at the list's top while a chat is held.
+    if (this.classList.contains('yl-chats__dropwrap')) return new DOMRect(0, 0, 240, ROW)
     if (this.parentElement?.classList.contains('yl-chats__group') && !this.dataset['flip'])
       return new DOMRect(0, -scrolled, 240, 0)
     return realRect.call(this)
@@ -129,6 +131,27 @@ describe('All chats with 2,000 chats', () => {
     const above = host.querySelector<HTMLElement>('.yl-chats__group > div[aria-hidden][style]')
     expect(parseFloat(above!.style.height)).toBe(first * ROW)
     expect(height()).toBe(MANY * ROW)
+  })
+
+  it('pins a row dragged from far down the list', async () => {
+    await show()
+    await scrollTo(1000 * ROW)
+    const main = rows()
+      .find((one) => one.querySelector('.yl-crow__text')?.textContent === 'Chat 1005')!
+      .querySelector<HTMLButtonElement>('.yl-crow__main')!
+    const pointer = (type: string, y: number) =>
+      new PointerEvent(type, { clientX: 100, clientY: y, button: 0, buttons: 1, bubbles: true })
+    await act(async () => main.dispatchEvent(pointer('pointerdown', 300)))
+    await act(async () => window.dispatchEvent(pointer('pointermove', 290)))
+    await act(async () => window.dispatchEvent(pointer('pointermove', 15)))
+    await act(async () => {
+      window.dispatchEvent(pointer('pointerup', 15))
+      main.click()
+    })
+    const pinned = [...host.querySelectorAll('.yl-chats__pins .yl-crow__text')].map(
+      (one) => one.textContent,
+    )
+    expect(pinned).toEqual(['Chat 1005'])
   })
 
   it('keeps the focused row while the list scrolls away from it', async () => {
