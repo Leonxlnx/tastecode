@@ -475,6 +475,72 @@ describe('chat.watch', () => {
     await wait(1000)
     expect(state()).toMatchObject({ state: 'idle' })
   })
+
+  it('keeps a chat at rest when a later change is about another chat', async () => {
+    const { service, of, transport } = engine({
+      'projects.list': () => ({ projects: PROJECTS, revision: 7 }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const state = () =>
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    // The scheduled chat is renamed while its turn runs: its record says it works.
+    transport.emit('projects.changed', {
+      revision: 8,
+      sessions: [
+        {
+          path: 'E:/work/app',
+          update: [
+            session({
+              id: 'th-1',
+              title: 'Renamed',
+              lastActiveAt: 300,
+              status: 'working',
+              running: true,
+            }),
+          ],
+        },
+      ],
+    })
+    await wait(1000)
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait()
+    expect(state()).toMatchObject({ state: 'idle' })
+    // Then another chat changes (renamed here): nothing new about th-1.
+    transport.emit('projects.changed', {
+      revision: 9,
+      sessions: [
+        {
+          path: 'E:/work/app',
+          update: [
+            session({
+              id: 'th-2',
+              title: 'Second, renamed',
+              lastActiveAt: 200,
+              status: 'working',
+              running: true,
+            }),
+          ],
+        },
+      ],
+    })
+    await wait(1000)
+    expect(
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-2')?.title,
+    ).toBe('Second, renamed')
+    expect(state()).toMatchObject({ state: 'idle' })
+    expect(state()?.activity).toBeUndefined()
+  })
 })
 
 describe('chat.open', () => {
