@@ -691,7 +691,12 @@ export class ChatMirror {
       const { created: _created, ...was } = row.file
       this.put({
         ...row,
-        file: { ...was, added: file.added, removed: file.removed, ...(file.created ? { created: true } : {}) },
+        file: {
+          ...was,
+          added: file.added,
+          removed: file.removed,
+          ...(file.created ? { created: true } : {}),
+        },
       })
     }
   }

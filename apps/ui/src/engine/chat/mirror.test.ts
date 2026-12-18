@@ -358,8 +358,7 @@ describe('tools', () => {
 
   it('shows the turn’s real change on the Write row and in the Markdown copy', () => {
     const lines = Array.from({ length: 40 }, (_, i) => `+line ${i}`)
-    const written = ['--- /dev/null', '+++ b/src/app.js', '@@ -0,0 +1,40 @@', ...lines].join('
-')
+    const written = ['--- /dev/null', '+++ b/src/app.js', '@@ -0,0 +1,40 @@', ...lines].join('\n')
     const checkpoint = [
       'diff --git a/src/app.js b/src/app.js',
       '--- a/src/app.js',
@@ -370,8 +369,7 @@ describe('tools', () => {
       '-c',
       '+B',
       '+C',
-    ].join('
-')
+    ].join('\n')
     const events: DomainEvent[] = [
       started(),
       end({ id: 'f1', type: 'file_change', path: 'src/app.js', text: written }),
