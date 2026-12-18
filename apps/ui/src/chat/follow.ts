@@ -5,6 +5,9 @@ const NEAR = 48
 
 export type Follower = {
   toEnd: (anyway?: boolean) => void
+  /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
+      scroll away from it does. */
+  hold: () => void
   stop: () => void
 }
 
@@ -62,6 +65,11 @@ export function followEnd(
   place(end())
   return {
     toEnd,
+    hold: () => {
+      stuck = false
+      cancelAnimationFrame(frame)
+      frame = 0
+    },
     stop: () => {
       watch.disconnect()
       box.removeEventListener('scroll', onScroll)
