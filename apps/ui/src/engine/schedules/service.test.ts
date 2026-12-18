@@ -141,6 +141,49 @@ describe('the schedules half of the engine', () => {
     expect(t.last().failed).toEqual({ action: 'save', error: NO_AGENT })
   })
 
+  it('keeps a slow save waited for and its reason when a row is run or paused meanwhile', async () => {
+    let refuse = (_error: Error) => {}
+    const t = setup((method) => {
+      if (method === 'schedules.list') return { schedules: [SCHEDULE] }
+      if (method === 'schedules.save')
+        return new Promise((_resolve, reject) => {
+          refuse = reject
+        })
+      if (method === 'schedules.runNow') return { threadId: 't9' }
+      if (method === 'schedules.setPaused') return { ...SCHEDULE, paused: true }
+      throw new Error(`unexpected ${method}`)
+    })
+    t.schedules.handle({ type: 'schedules.watch' })
+    await settle()
+    t.schedules.handle({
+      type: 'schedules.save',
+      draft: {
+        name: 'Nightly',
+        prompt: 'Run the tests.',
+        cwd: 'C:\\work\\app',
+        setup: SETUP,
+        when: { kind: 'daily', time: '22:00' },
+      },
+    })
+    await settle()
+    expect(t.last().busy).toEqual({ action: 'save' })
+    // Rows stay usable while a new schedule is saved.
+    t.schedules.handle({ type: 'schedules.run', id: 's1' })
+    t.schedules.handle({ type: 'schedules.pause', id: 's1', paused: true })
+    await settle()
+    // The form still waits for its save.
+    expect(t.last().busy).toEqual({ action: 'save' })
+    expect(t.last().started).toEqual({ id: 's1', chat: 't9' })
+    refuse(new Error('The project folder is gone.'))
+    await settle()
+    expect(t.last().busy).toBeUndefined()
+    expect(t.last().failed).toEqual({ action: 'save', error: 'The project folder is gone.' })
+    // Another action does not wipe the save's reason.
+    t.schedules.handle({ type: 'schedules.pause', id: 's1', paused: false })
+    await settle()
+    expect(t.last().failed).toEqual({ action: 'save', error: 'The project folder is gone.' })
+  })
+
   it('pauses, runs now and removes, and follows the server’s pushes', async () => {
     const t = setup((method) => {
       if (method === 'schedules.list') return { schedules: [SCHEDULE] }
