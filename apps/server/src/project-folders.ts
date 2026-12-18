@@ -49,7 +49,8 @@ export function createProjectFolderWatch(options: {
     check,
     start(): void {
       if (timer) return
-      void check()
+      // The first look waits a round too: a start is busy enough, and every folder is
+      // taken as there until then, as the list said before this watch.
       timer = setInterval(() => void check(), options.intervalMs ?? PROJECT_FOLDER_CHECK_MS)
       timer.unref?.()
     },
