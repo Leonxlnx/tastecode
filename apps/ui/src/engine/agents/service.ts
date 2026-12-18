@@ -185,7 +185,11 @@ export function createAgentsService(deps: {
         (summary.limits.length
           ? { provider, status: 'ready', limits: summary.limits }
           : { provider, status: 'unavailable' })
-      limits.set(key, { source, readAt: Date.now() })
+      // When the server read them, not when it answered: a cached answer is as old as its read.
+      limits.set(key, {
+        source,
+        readAt: source.status === 'ready' ? (source.checkedAt ?? Date.now()) : Date.now(),
+      })
       say()
     } catch {
       // Not read: the account keeps what it showed.
