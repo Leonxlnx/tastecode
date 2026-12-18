@@ -14,7 +14,7 @@ import {
   deleteChat,
   markChat,
   renameChat,
-  useChat,
+  useChatReady,
   useChats,
   useChatsKnown,
   wholeChat,
@@ -472,7 +472,7 @@ export function ChatList({
   // TasteCode's: a chat whose private checkout holds uncommitted work asks before it goes.
   const discard = useDiscard(menu === 'chat' && menuOf?.real ? menuOf.id : null)
   // TasteCode's: Copy as Markdown, for a chat whose messages are open here.
-  const menuData = useChat(menu === 'chat' && menuOf?.real ? menuOf.id : null)
+  const menuReady = useChatReady(menu === 'chat' && menuOf?.real ? menuOf.id : null)
   const { agents } = useAgents()
   const chatChoices: Choice[] = menuOf
     ? [
@@ -494,9 +494,7 @@ export function ChatList({
               },
             ]
           : []),
-        ...(menuData.loaded && !menuData.missing
-          ? [{ id: 'markdown', label: 'Copy as Markdown', icon: <CopyIcon /> }]
-          : []),
+        ...(menuReady ? [{ id: 'markdown', label: 'Copy as Markdown', icon: <CopyIcon /> }] : []),
         // Archive: where the server keeps it, and not a chat that's pinned, working or
         // waiting for you (the classic client's rule; the server turns those down).
         ...(menuOf.archived === undefined
