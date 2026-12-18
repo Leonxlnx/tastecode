@@ -11,7 +11,7 @@ vi.mock('../host', () => ({
   host: { available: true, engine: true, send: () => undefined, on: () => () => undefined },
   listPorts: async () => [],
 }))
-vi.mock('../chat/store', () => ({ useCurrentChat: () => null }))
+vi.mock('../chat/store', () => ({ useCurrentChat: () => null, useChat: () => ({ info: null }) }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 // The panel's Tool button and empty state, without the rest of the panel module (which starts
 // the window's demo engine and leaves its timers running after the test).

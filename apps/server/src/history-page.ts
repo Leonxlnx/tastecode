@@ -1,4 +1,4 @@
-import { carriesContextWindow } from './history-replay.js'
+import { carriesContextWindow, countsTokens } from './history-replay.js'
 import { createHash } from 'node:crypto'
 import type { DomainEvent } from '@harness/contracts'
 
@@ -145,12 +145,23 @@ export function readNewestHistoryPageFromTail(
   if (first <= 0) return undefined
   const block = blocks[first]!
   const snapshotSeq = tail.at(-1)!.seq
-  // Compaction keeps only the latest usage report, and the latest with a context
-  // window; an older one counts only while the tail has none of its kind.
+  // Compaction keeps every report of a turn's own token counts, the latest usage
+  // report and the latest with a context window; any other older one counts only
+  // while the tail has none of its kind.
   const carry = prior()
+  const tailUsage = tail.some(({ event }) => event.type === 'usage.updated')
+  const keptBefore = (entry: HistoryEntry | undefined) => !entry || countsTokens(entry.event)
+  // The rows before the tail may still hold a turn's counts the carry does not name: only
+  // a report in the tail before the page tells which one the page carries.
+  if (
+    tailUsage &&
+    !keptBefore(carry.usage) &&
+    !tail.slice(0, block.start).some(({ event }) => event.type === 'usage.updated')
+  )
+    return undefined
   const earlier = {
     ...carry,
-    ...(tail.some(({ event }) => event.type === 'usage.updated') ? { usage: undefined } : {}),
+    ...(tailUsage && !keptBefore(carry.usage) ? { usage: undefined } : {}),
     ...(tail.some(({ event }) => carriesContextWindow(event)) ? { contextUsage: undefined } : {}),
   }
   return {

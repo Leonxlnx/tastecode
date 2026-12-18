@@ -13,6 +13,15 @@ import { DEFAULT_ACCOUNT } from '../core/roster'
     one. */
 export const accountLabel = (n: number) => `Account ${n}`
 
+/** The first `accountLabel` from "Account 2" on that none of `taken` has: the server refuses
+    a label another account of the provider has, and after a removal the count of accounts
+    names one still in use (with Default, Account 2 and Account 3, removing Account 2 made the
+    next one "Account 3" again). */
+export function freeAccountLabel(taken: readonly (string | undefined)[]): string {
+  const used = new Set(taken.map((label) => label?.trim().toLowerCase()))
+  for (let n = 2; ; n += 1) if (!used.has(accountLabel(n).toLowerCase())) return accountLabel(n)
+}
+
 /** The label the server gives the default account (orchestrator.ts). */
 export const DEFAULT_LABEL = 'Default'
 

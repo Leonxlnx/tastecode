@@ -849,6 +849,23 @@ server's `chatImport.*`), `packages/host-contracts/src/imports-extra.ts`.
   after Agents with `ImportNavIcon`, only with the engine; one render line; the import). Why:
   the place the offer leads to, and the way back to it later.
 
+### `apps/ui/src`: Settings fixes (2026-12-18, settings/1218)
+
+- `Settings.tsx` (`AccountRow`): no Sign in or Use while the account's sign-in is still being
+  checked (`signedIn === null` without a problem). Why: both acted on a state not known yet.
+- `Settings.tsx` (`Agents`): reads the limits once as the page opens when a signed-in account on
+  a plan shows none (`limitsUnread`, engine). Why: Claude Code's limits are read only for a view
+  that shows them, so the page said "Its limits haven't been read yet" until refreshed.
+- `Settings.tsx` (`General`): Send a test names the bottom right on Windows. Why: Windows shows
+  its notifications there.
+- `pages/NewDesign.tsx` (`openSettings`): opened anew without a section, Settings starts on
+  General (`settingsSectionFor`, engine). Why: it reopened on the section another place last
+  asked for. And the Ctrl+Alt keys skip a press that types a character (`typesCharacter`). Why:
+  AltGr+E (€) hid the chat on Windows.
+- `GitHubSignIn.tsx` and `connect.ts`: the sign-in under way lives in `connect.ts`
+  (`startGitHubSignIn`, `cancelGitHubSignIn`, `useGitHubSignIn`), not in the button. Why:
+  unmounting the button (leaving Settings, its section or its tab) cancelled the sign-in.
+
 ### The designer's profile page (yolren `551b32f`, 2026-12-17)
 
 His page as he built it, on this app's data: the name and picture kept by the desktop shell, the
@@ -927,6 +944,32 @@ the window buttons 6 px under the window's upper edge.
   heights were built for Leon to choose from: 40 px (his, unchanged) and 48 px (the lab's own
   value in `new-design.css`). `apps/desktop/src/luneri-window.ts` moves the macOS traffic
   lights with the row (`LUNERI_HEAD_HEIGHT`).
+
+### Ship in the foot of Changes (2026-12-18)
+
+None of his files changed. Ship (commit, push and open the pull request in one go) lives in
+the foot of Changes, which is ours: `panel/Commit.tsx` (a Ship button beside Commit), the form
+`panel/Ship.tsx`, the chain `features/commit/ship.ts` and its rules in
+`styles/features/commit.css` (`f-ship-*`), all ours. The window message `repo.branch` and
+`RepoState.defaultBranch` are in `packages/host-contracts/src/git-extra.ts` (ours).
+
+### `apps/ui/src`: notes on the page in the Browser (2026-12-18)
+
+Leon's item 4 of 17 December ("click an element in the preview, write a note, and the agent gets
+it with a picture"). The mode itself is ours (`features/browser/PageNotes.tsx`, `notes.ts`).
+
+- `panel/Browser.tsx`: one more tool in the toolbar, Notes on the page (`PencilIcon`, in the same
+  folding slot as Open in a tab and Close page, shown while a page is up and answering); the
+  notes' bar (`NotesBar`) under the agent's bar; the notes' layer over the page; `endNotes`
+  called when an address is opened, the page is closed, navigates to another document, fails
+  or crashes; `BrowserTab` gains `chat`, the chat a tab's notes go to. Why: the notes are about
+  one page and go into one chat's box.
+- `pages/NewDesign.tsx`: a Browser tab is given `chat: lastChat`, the chat of the card tab last
+  in front. Why: a top Browser tab belongs to no chat of its own.
+- `panel/Browser.tsx` (Leon's item 5, Critique): one more tool after Notes on the page, Critique
+  (`ReviewIcon`, same folding slot), which puts the visible page's picture and a request naming
+  the bundled taste skill into the same chat box (`features/browser/critique.ts`, ours); for a
+  chat whose agent takes no pictures its label and the notes' bar say so instead.
 
 ### Removed here (13)
 

@@ -305,3 +305,68 @@
   flex: none;
   color: var(--nd-text-3);
 }
+
+/* ---------- Ship (panel/Ship.tsx) ----------
+   The pull request's form above, with a new branch's name in the route row when the folder
+   is on its default branch, and the steps in the box's row while the chain runs: the Pull
+   requests list's own marks, quiet words, the one under way in full ink. */
+.f-ship-branch {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 6ch;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgb(var(--yl-fg) / 5%);
+  color: var(--nd-text);
+  font: 400 11.5px / 16px var(--font-mono);
+  field-sizing: content;
+}
+
+.f-ship-hint {
+  margin: 0 0 2px;
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.f-ship-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 26px;
+  margin: 0;
+  padding: 4px 0 0;
+  list-style: none;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.f-ship-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.f-ship-steps li[data-state='run'] {
+  color: var(--nd-text);
+}
+
+.f-ship-steps li[data-state='done'] {
+  color: var(--nd-text-2);
+}
+
+.f-ship-steps .yl-run,
+.f-ship-steps svg {
+  width: 12px;
+  height: 12px;
+}
+
+.f-ship-dot {
+  width: 5px;
+  height: 5px;
+  margin: 0 3.5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+}

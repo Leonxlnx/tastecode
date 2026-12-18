@@ -106,6 +106,7 @@ describe('stateOf: what the branch can do next', () => {
     expect(stateOf(checkout({ ahead: 2 }))).toEqual({
       branch: 'feature',
       push: { ahead: 2, upstream: 'origin/feature' },
+      defaultBranch: 'main',
     })
   })
 
@@ -114,7 +115,11 @@ describe('stateOf: what the branch can do next', () => {
     expect(stateOf(unpushed).push).toEqual({ ahead: 0 })
     const elsewhere = { ...unpushed, available: false, reason: 'no_remote' as const }
     delete (elsewhere as { repository?: string }).repository
-    expect(stateOf(elsewhere)).toEqual({ branch: 'feature', github: 'no-github' })
+    expect(stateOf(elsewhere)).toEqual({
+      branch: 'feature',
+      github: 'no-github',
+      defaultBranch: 'main',
+    })
   })
 
   it('still pushes to a remote that isn’t GitHub, but opens no pull request there', () => {
@@ -146,6 +151,7 @@ describe('stateOf: what the branch can do next', () => {
       branch: 'feature',
       push: { ahead: 1, upstream: 'origin/feature' },
       github: 'no-gh',
+      defaultBranch: 'main',
     })
     const out = stateOf(checkout({ available: false, reason: 'signed_out' }))
     expect(out.create).toBeUndefined()
@@ -312,7 +318,11 @@ describe('the repo.* messages against the server', () => {
     expect(answer).toEqual({
       type: 'repo.state',
       id: 'r1',
-      state: { branch: 'feature', push: { ahead: 3, upstream: 'origin/feature' } },
+      state: {
+        branch: 'feature',
+        push: { ahead: 3, upstream: 'origin/feature' },
+        defaultBranch: 'main',
+      },
     })
     expect(calls('pullRequests.forCheckout')).toEqual([
       { projectPath: 'E:/work/app', refresh: true },
@@ -374,6 +384,31 @@ describe('the repo.* messages against the server', () => {
       type: 'repo.drafted',
       id: 'd1',
       message: 'fix: keep the thing',
+    })
+  })
+
+  it('starts a new branch in the folder, or says why it couldn’t', async () => {
+    let taken = false
+    const { ask, calls } = engine({
+      'workspace.createBranch': (params: { branch: string }) => {
+        if (taken) throw new Error(`A branch named ${params.branch} already exists.`)
+        taken = true
+        return { branch: params.branch }
+      },
+    })
+    const message = { path: 'E:/work/app', inChat: 'th-1', branch: 'fix-login' }
+    expect(await ask({ type: 'repo.branch', id: 'b1', ...message })).toEqual({
+      type: 'repo.branched',
+      id: 'b1',
+      branch: 'fix-login',
+    })
+    expect(calls('workspace.createBranch')).toEqual([
+      { projectPath: 'E:/work/app', threadId: 'th-1', branch: 'fix-login' },
+    ])
+    expect(await ask({ type: 'repo.branch', id: 'b2', ...message })).toEqual({
+      type: 'repo.branched',
+      id: 'b2',
+      error: 'A branch named fix-login already exists.',
     })
   })
 
