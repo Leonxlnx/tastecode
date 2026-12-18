@@ -507,12 +507,13 @@ export function createChatService(deps: {
       tellList()
     }
     if (!chat) return
+    // Also while its history is still read: a new chat's first turn can fail that soon.
+    if (event.type === 'turn.completed' && event.status === 'failed')
+      deps.onTurnFailed?.(chat.source, projects.session(threadId)?.session.accountId)
     if (chat.loading) chat.buffer.push({ seq, event })
     else {
       chat.mirror.apply(event, seq)
       if (event.type === 'turn.completed' || event.type === 'thread.error') chat.elsewhere = false
-      if (event.type === 'turn.completed' && event.status === 'failed')
-        deps.onTurnFailed?.(chat.source, projects.session(threadId)?.session.accountId)
       schedule(chat)
     }
   })
