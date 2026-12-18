@@ -9,7 +9,7 @@ import {
 import { FailedIcon, FileIcon, RunningIcon, SkippedIcon, TaskDoneIcon } from '../icons'
 import { CheckIcon, FolderIcon } from '../pages/NavIcons'
 import { CodeBlock } from './CodeBlock'
-import { beyond, lag, number, pairs, SHADES, toNumber, words } from './visualKit'
+import { beyond, lag, lookup, number, pairs, SHADES, toNumber, words } from './visualKit'
 import { MORE } from './VisualKinds'
 import { parseVisual, visualLines, type Spec } from './visualSpec'
 
@@ -111,7 +111,7 @@ const STEP: Record<string, string> = {
 
 function Steps({ spec }: Of<{ items: unknown[] }>) {
   const states = spec.items.map((item) =>
-    Array.isArray(item) ? STEP[words(item[2]).trim().toLowerCase()] : undefined,
+    Array.isArray(item) ? lookup(STEP, item[2]) : undefined,
   )
   const stated = states.some(Boolean)
   return (
@@ -340,14 +340,14 @@ const SAID: Record<string, string> = {
 
 function Checks({ spec }: Of<{ items: unknown[] }>) {
   const all = spec.items.filter(Array.isArray) as [unknown, unknown, unknown?][]
-  const passed = all.filter(([, state]) => STATES[words(state).toLowerCase()] === 'pass').length
+  const passed = all.filter(([, state]) => lookup(STATES, state) === 'pass').length
   return (
     <div className="yl-vis__checks">
       <span className="yl-vis__tally">
         {passed} of {all.length} passed
       </span>
       {all.slice(0, 16).map(([name, state, detail], i) => {
-        const look = STATES[words(state).toLowerCase()] ?? 'skip'
+        const look = lookup(STATES, state) ?? 'skip'
         return (
           <div key={i} className="yl-vis__check" data-state={look} style={lag(i, 40)}>
             <span className="yl-vis__mark" role="img" aria-label={SAID[look]}>

@@ -1,4 +1,4 @@
-import { number, pairs, toNumber, words } from './visualKit'
+import { lookup, number, pairs, toNumber, words } from './visualKit'
 
 export type Spec = Record<string, unknown> & {
   type: string
@@ -174,7 +174,7 @@ export function parseVisual(source: string): Spec | null {
   const spec = { ...(raw as Record<string, unknown>) }
   if (typeof spec['type'] !== 'string') return null
   let type = spec['type'].trim().toLowerCase()
-  if (!ALL.has(type)) type = ALIASES[type] ?? (ALL.has(`${type}s`) ? `${type}s` : type)
+  if (!ALL.has(type)) type = lookup(ALIASES, type) ?? (ALL.has(`${type}s`) ? `${type}s` : type)
   if (!ALL.has(type)) return null
   spec['type'] = type
   if (spec['items'] === undefined)
@@ -249,7 +249,7 @@ export function visualLines(spec: Spec): string[] {
     case 'checks':
       return items.map((item) => {
         const [name, state, detail] = cells(item)
-        return said(name, joined(STATE[words(state).toLowerCase()] ?? state, detail))
+        return said(name, joined(lookup(STATE, state) ?? state, detail))
       })
     case 'timeline':
       return items.map((item) => {
