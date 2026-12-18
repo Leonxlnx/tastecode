@@ -93,7 +93,12 @@ export function ImportChats() {
 
       {imports.known && offer.total === 0 && !running && (
         <p className="yl-set__note">
-          {imports.scanning ? 'None found yet.' : 'No chats left to bring in.'}
+          {imports.scanning
+            ? 'None found yet.'
+            : // "Left" only once something was brought in; on a first start nothing ever was.
+              imports.job || imports.chats.some((one) => one.imported)
+              ? 'No chats left to bring in.'
+              : 'No chats found on this computer.'}
         </p>
       )}
 
