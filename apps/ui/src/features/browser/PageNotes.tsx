@@ -57,6 +57,17 @@ function withinTime<T>(answer: Promise<T>, limit: number): Promise<T> {
 /** Reads the page hasn't answered yet: a hung page keeps them, and no more are started. */
 const unanswered = new WeakMap<NoteView, number>()
 
+/**
+ * The last note's number in this window. Notes are numbered on from round to round, so two
+ * rounds in one chat box never both have a Note 1 (or two files named page-note-1.txt in one
+ * message, which the agent couldn't tell apart).
+ */
+let lastNumber = 0
+/** For the tests: numbering starts at 1 again. */
+export const resetNoteNumbers = () => {
+  lastNumber = 0
+}
+
 async function readPage(view: NoteView, request: ProbeRequest) {
   unanswered.set(view, (unanswered.get(view) ?? 0) + 1)
   const answer = view.executeJavaScript(probeScript(request))
@@ -348,7 +359,6 @@ export function PageNotes({
     setWriting(undefined)
     overlay.current?.focus({ preventScroll: true })
   }
-  const nextNumber = () => Math.max(0, ...notes.map((note) => note.number)) + 1
 
   const pin = async (x: number, y: number) => {
     if (busy || notes.length >= MOST_NOTES) return
@@ -364,7 +374,7 @@ export function PageNotes({
         selector: pageText(hit.selector, 2048),
         ...(hit.otherSite !== undefined ? { otherSite: pageText(hit.otherSite, 300) } : {}),
       }
-      const number = nextNumber()
+      const number = ++lastNumber
       const shot = { width: data.width, height: data.height }
       setPage(shot)
       // The field opens at once; the picture follows (a capture is slower than a click should
