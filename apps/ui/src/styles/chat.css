@@ -2269,6 +2269,16 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   min-width: 0;
 }
 
+.yl-vis__table thead th,
+.yl-vis__table td {
+  white-space: nowrap;
+}
+
+.yl-vis__table tbody th {
+  min-width: 8em;
+  overflow-wrap: anywhere;
+}
+
 .yl-vis :is(.yl-vis__note, .yl-vis__key, .yl-vis__toggle) {
   min-width: 0;
 }
