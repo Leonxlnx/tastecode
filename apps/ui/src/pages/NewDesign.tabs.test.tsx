@@ -200,7 +200,9 @@ describe('the strip’s +', () => {
     await start()
     await press('k')
     const item = palette.open!.itemsOf().find((one) => one.label === 'New tab')
-    expect(item?.keys).toBe(MAC ? '⌘T  or  ⌘N' : 'Ctrl T  or  Ctrl N')
+    expect((item as { keys?: string } | undefined)?.keys).toBe(
+      MAC ? '⌘T  or  ⌘N' : 'Ctrl T  or  Ctrl N',
+    )
   })
 
   it('leaves a Browser tab and a Terminal tab to the palette', async () => {
