@@ -68,6 +68,9 @@ type Dependencies = {
 /** How often a running import reports. Each report repaints a progress bar. */
 const REPORT_EVERY_MS = 120
 
+/** How many chats that could not be imported a job names; `failed` counts them all. */
+const FAILED_NAMED = 50
+
 export function importedThreadId(sourceId: string, chatId: string): string {
   return `imported:${sourceId}:${chatId}`
 }
@@ -233,6 +236,9 @@ export class ChatImportService {
           }
         } catch (error) {
           job.failed += 1
+          // Named, so a person can tell which ones stayed out; the count goes on past the list.
+          if ((job.failedChats ??= []).length < FAILED_NAMED)
+            job.failedChats.push({ id: listed.chat.id, title: listed.chat.title })
           this.deps.log(`a ${listed.chat.source} chat could not be imported: ${describe(error)}`)
         }
         job.done += 1

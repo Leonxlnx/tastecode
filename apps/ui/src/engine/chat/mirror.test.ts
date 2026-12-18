@@ -448,9 +448,54 @@ describe('tools', () => {
       completed('t1', 'interrupted'),
     ])
     const [command, text, turn] = chat.history().items
-    expect(command).toMatchObject({ state: 'failed' })
+    // Stopped, not failed: the step ends with no note, the turn's line says it was stopped.
+    expect(command).toMatchObject({ state: 'done' })
     expect(text).toEqual({ id: 'm1', kind: 'text', text: '' })
     expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('does not call the steps an agent ended as failed on a Stop failed', () => {
+    // As Claude Code's adapter ends what still runs when it is stopped: failed, then the
+    // turn's end, with nothing between.
+    const chat = run([
+      started(),
+      begin({ id: 'q1', type: 'tool_call', text: 'AskUserQuestion\n{}' }),
+      begin({ id: 'c1', type: 'command', command: 'sleep 99' }),
+      end({ id: 'q1', type: 'tool_call', text: 'AskUserQuestion\n{}', status: 'failed' }),
+      end({ id: 'c1', type: 'command', command: 'sleep 99', status: 'failed' }),
+      completed('t1', 'interrupted'),
+    ])
+    const [question, command, turn] = chat.history().items
+    expect(question).toMatchObject({ id: 'q1', state: 'done' })
+    expect(command).toMatchObject({ id: 'c1', state: 'done' })
+    expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('keeps Failed for a step that failed before the agent went on, and when not stopped', () => {
+    const stopped = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'false', status: 'failed', text: 'exit 1' }),
+      end({ id: 'm1', type: 'message', role: 'assistant', text: 'That failed, trying again.' }),
+      begin({ id: 'c2', type: 'command', command: 'sleep 99' }),
+      end({ id: 'c2', type: 'command', command: 'sleep 99', status: 'failed' }),
+      completed('t1', 'interrupted'),
+    ])
+    const rows = stopped.history().items
+    expect(rows.find((row) => row.id === 'c1')).toMatchObject({ state: 'failed' })
+    expect(rows.find((row) => row.id === 'c2')).toMatchObject({ state: 'done' })
+
+    const failed = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'false', status: 'failed' }),
+      completed('t1', 'failed'),
+    ])
+    expect(failed.history().items[0]).toMatchObject({ id: 'c1', state: 'failed' })
+    const finished = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'false', status: 'failed' }),
+      completed('t1', 'completed'),
+    ])
+    expect(finished.history().items[0]).toMatchObject({ id: 'c1', state: 'failed' })
   })
 })
 

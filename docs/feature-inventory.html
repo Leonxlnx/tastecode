@@ -1787,7 +1787,7 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title="/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. @ lists MCP servers only, not project files (after launch). Draft (feat/ui-file-mentions): the designer&#8217;s @ mentions, a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent as its path in the project in the words; MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752)."
+                  title='/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. @ lists MCP servers only, not project files (after launch). Draft (feat/ui-file-mentions): the designer&#8217;s @ mentions, a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent in the words as @ and its path in the chat&#8217;s folder (@"path" when the path holds a space; the file&#8217;s text is not put in); MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752).'
                   >new UI: partial, gap 19</span
                 >
                 <span class="d"
@@ -2837,21 +2837,29 @@
             <label
               ><input type="checkbox" /><span
                 >Import chats from other apps
-                <span class="ui ui-gap">UI removed, gap 66</span>
+                <span class="ui ui-yes">new UI</span>
                 <span class="d"
-                  >Settings, Import chats lists what Codex, Claude Code, Grok, T3 Code and OpenCode
-                  saved on this computer, wherever it ran: an app filter with a count per app, one
-                  framed list of folders with a count and last use (each folder names its apps
-                  once), search over titles and paths, and a tick for a whole folder or a single
-                  chat, kept across filters, with the Import bar held at the foot of the pane.
-                  Archived chats stay out until asked for. Importing makes each chosen folder a
-                  project, brings in only what was chosen, keeps what was left out available for
-                  later, and reports progress and how many chats could not be read. A chat a
-                  provider can resume keeps its session, and one T3 Code ran on a provider session
-                  is listed once; any other chat is marked Copy and its next prompt hands the
-                  transcript to a new session. The other apps' stores are only read, and T3 Code
-                  pictures are copied into the app's data folder. Desktop only: phone links cannot
-                  call it</span
+                  >New UI (feat/offer-existing-sessions): on the first start of a profile with no
+                  chats, a card at the foot of the sidebar says how many Claude Code, Codex and
+                  other sessions it found in how many projects, with Bring in (opens Settings,
+                  Import chats) and Not now (kept; a profile that already had chats is never
+                  offered). Settings, Import chats lists each folder with its count per source and a
+                  switch (all on), All folders, Bring in N chats and Look again; a line per source
+                  says whether the next message goes on in the same session or starts a new one with
+                  a copy; progress shows while it runs, and the chats that could not be read are
+                  named. Archived chats stay out. The classic interface's page had: Settings, Import
+                  chats listed what Codex, Claude Code, Grok, T3 Code and OpenCode saved on this
+                  computer, wherever it ran: an app filter with a count per app, one framed list of
+                  folders with a count and last use (each folder names its apps once), search over
+                  titles and paths, and a tick for a whole folder or a single chat, kept across
+                  filters, with the Import bar held at the foot of the pane. Archived chats stay out
+                  until asked for. Importing makes each chosen folder a project, brings in only what
+                  was chosen, keeps what was left out available for later, and reports progress and
+                  how many chats could not be read. A chat a provider can resume keeps its session,
+                  and one T3 Code ran on a provider session is listed once; any other chat is marked
+                  Copy and its next prompt hands the transcript to a new session. The other apps'
+                  stores are only read, and T3 Code pictures are copied into the app's data folder.
+                  Desktop only: phone links cannot call it</span
                 ></span
               ></label
             >

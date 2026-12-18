@@ -71,6 +71,7 @@ import { AgentGroups } from './settings/AgentGroups'
 import { AgentRunRows } from './settings/InstallCard'
 import { Models, ModelsIcon } from './settings/Models'
 import { About } from './settings/About'
+import { ImportChats, ImportNavIcon } from './settings/ImportChats'
 import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
@@ -360,6 +361,7 @@ export type SettingsSection =
   | 'general'
   | 'appearance'
   | 'agents'
+  | 'import'
   | 'models'
   | 'usage'
   | 'connections'
@@ -374,6 +376,9 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
   { id: 'appearance', label: 'Appearance', icon: <AppearanceNavIcon /> },
   { id: 'agents', label: 'Agents', icon: <AgentsIcon /> },
+  ...(host.engine
+    ? [{ id: 'import' as const, label: 'Import chats', icon: <ImportNavIcon /> }]
+    : []),
   { id: 'models', label: 'Models', icon: <ModelsIcon /> },
   ...(usageAvailable ? [{ id: 'usage' as const, label: 'Usage', icon: <UsageNavIcon /> }] : []),
   { id: 'connections', label: 'Connections', icon: <PlugIcon /> },
@@ -1044,6 +1049,7 @@ export function Settings({
           {section === 'general' && <General />}
           {section === 'appearance' && <Backdrop />}
           {section === 'agents' && <Agents />}
+          {section === 'import' && <ImportChats />}
           {section === 'models' && <Models />}
           {section === 'usage' && <Usage />}
           {section === 'connections' && <Connections />}

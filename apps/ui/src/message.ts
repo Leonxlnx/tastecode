@@ -34,9 +34,11 @@ export function mentionFor(path: string, name: string): Attachment {
   return { id: nextId++, kind: 'mention', name, size: '', path }
 }
 
-/** A mentioned file as it goes in the message's words (as Yolren's host puts it there): its
-    path in the project, in backticks when it holds a space. */
-export const mentionWords = (name: string) => (/\s/.test(name) ? `\`${name}\`` : name)
+/** A mentioned file as it goes in the message's words: `@` and its path in the chat's folder,
+    the path in double quotes when it holds a space. That is the file reference Claude Code's
+    own box writes and agents read; a bare path at the top of the folder is only a word (a
+    real agent took "numbers.txt" for text, 18 Dec). */
+export const mentionWords = (name: string) => (/\s/.test(name) ? `@"${name}"` : `@${name}`)
 
 /** What's typed after an @ at a word's start, up to the caret (`line`: the line before it);
     null: no @ there. As Yolren's box reads it: an address (a@b.com) has its @ inside a word. */
