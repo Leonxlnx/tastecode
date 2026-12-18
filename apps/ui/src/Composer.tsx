@@ -349,6 +349,8 @@ export function Composer({
   const listed = useCommands(cwd)
   const [slash, setSlash] = useState<{ typed: string; active: number; mid?: boolean } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
+  // The last prompt Arrow Up put back, so Escape can take it out again while it is unchanged.
+  const recalled = useRef<string | null>(null)
   // Yolren's own commands as the chat and the agent in use allow (commands.ts).
   const context: CommandContext = {
     ...(info?.can?.fork === false ? { fork: false } : {}),
@@ -965,6 +967,19 @@ export function Composer({
                   return
                 }
               }
+              if (e.key === 'Escape' && recalled.current !== null) {
+                const box = e.currentTarget
+                const same =
+                  box.textContent === recalled.current && !box.querySelector('.yl-inline')
+                recalled.current = null
+                if (same) {
+                  // Taken out again: the Escape is spent here, so it stops no turn.
+                  e.preventDefault()
+                  box.replaceChildren()
+                  sync()
+                  return
+                }
+              }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 steering.current = /Mac/.test(navigator.userAgent) ? e.metaKey : e.ctrlKey
@@ -985,6 +1000,7 @@ export function Composer({
                 if (last) {
                   e.preventDefault()
                   document.execCommand('insertText', false, last)
+                  recalled.current = box.textContent
                   return
                 }
               }
