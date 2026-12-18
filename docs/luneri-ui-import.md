@@ -1142,6 +1142,13 @@ place is ours (`settings/place.ts`).
 - `workspace.ts`: New chat and Ctrl+T move off a project whose folder is gone, as off a removed
   one.
 
+### `apps/ui/src`: the box with no agent signed in points at Settings (2026-12-18, firstrun)
+
+- `Composer.tsx`: `noAgent` is computed once before `composerNote(...)` and also handed to
+  `cantRun(...)` (`engine/agents/words.ts`, ours) as `alone`. Why: on a first start with every
+  agent signed out the note said "… which you're not signed in to. Pick another model to send."
+  while the model picker had no model to pick; with `alone` it says where to sign in instead.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
