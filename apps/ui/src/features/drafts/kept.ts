@@ -3,7 +3,7 @@
  * come back to that chat (in the same tab or another) and after a restart, as TasteCode's
  * classic client kept its composer drafts (apps/web composer-drafts.ts, key
  * `harness.composerDrafts.v1`). Only the words are kept; attachments are not, but a file
- * mentioned with @ is kept as the words it would go as (its path in the project).
+ * mentioned with @ is kept as the words it would go as (@ and its path in the chat's folder).
  *
  * Kept in the window's storage under `yolren.drafts`: `{ [chat]: { text, at } }`, New chat's
  * box under the key ''. The classic client's drafts are taken over once (read only: its key

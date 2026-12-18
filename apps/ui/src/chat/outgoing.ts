@@ -52,8 +52,8 @@ export async function outgoing(
     }
     const item = attachments.get(part.attachment)
     if (!item) continue
-    // A file mentioned with @ goes as its path in the project, in the words, as Yolren's host
-    // puts it there: every agent reads it the same way.
+    // A file mentioned with @ goes in the words as @ and its path in the chat's folder
+    // (mentionWords): every agent reads it the same way, and its text is not put in.
     if (item.kind === 'mention') {
       say(mentionWords(item.name))
       continue
