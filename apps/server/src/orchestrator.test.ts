@@ -55,7 +55,7 @@ import { CREATIFY_ATTACHMENT, CREATIFY_NOTE_CLOSE, CREATIFY_NOTE_OPEN } from './
 import { writeDefaultSkillsFixture } from './default-skills.test-support.js'
 import { serializeLimitSnapshot } from './limit-snapshot.js'
 import { McpConfigStore } from './mcp-config.js'
-import { Orchestrator } from './orchestrator.js'
+import { Orchestrator, REVIEW_UNDO_LIMITS } from './orchestrator.js'
 import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
 import type {
   CodexControlAdapter,
@@ -9472,6 +9472,54 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
       'can’t be put back any more',
     )
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(original)
+    await orchestrator.disposeAll()
+  })
+
+  it('keeps a chat’s undos within its limit, oldest out first, and forgets them with the chat', async () => {
+    const { orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo)
+    const original = readFileSync(path.join(repo, 'file.txt'), 'utf8')
+    const undoOnce = async (text: string) => {
+      writeFileSync(path.join(repo, 'file.txt'), text)
+      const diff = await orchestrator.diff(thread.id)
+      return (await orchestrator.reviewFile(thread.id, diff.version, 'file.txt', 'reject')).undo!
+    }
+    const limit = REVIEW_UNDO_LIMITS.bytesPerChat
+    // Room for one undo of this small file, not two.
+    REVIEW_UNDO_LIMITS.bytesPerChat = 2 * Buffer.byteLength(original) + 20
+    try {
+      const older = await undoOnce('agent work 1\n')
+      const newer = await undoOnce('agent work 2\n')
+      await expect(orchestrator.undoReview(thread.id, older)).rejects.toThrow(
+        'can’t be put back any more',
+      )
+      expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(original)
+      await orchestrator.undoReview(thread.id, newer)
+      expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('agent work 2\n')
+
+      // Deleting the chat forgets what it kept.
+      const kept = await undoOnce('agent work 3\n')
+      orchestrator.forgetDeletedThread(thread.id)
+      await expect(orchestrator.undoReview(thread.id, kept)).rejects.toThrow(
+        'can’t be put back any more',
+      )
+    } finally {
+      REVIEW_UNDO_LIMITS.bytesPerChat = limit
+    }
+    await orchestrator.disposeAll()
+  })
+
+  it('forgets a chat’s undos when the chat is archived', async () => {
+    const { orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo)
+    writeFileSync(path.join(repo, 'file.txt'), 'agent work\n')
+    const diff = await orchestrator.diff(thread.id)
+    const { undo } = await orchestrator.reviewFile(thread.id, diff.version, 'file.txt', 'reject')
+    expect(undo).toEqual(expect.any(String))
+    await orchestrator.close(thread.id)
+    await expect(orchestrator.undoReview(thread.id, undo!)).rejects.toThrow(
+      'can’t be put back any more',
+    )
     await orchestrator.disposeAll()
   })
 
