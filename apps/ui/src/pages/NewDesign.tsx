@@ -206,6 +206,12 @@ export function NewDesign() {
   const mainCard = useRef<HTMLElement>(null)
   const chat = chatOf(active)
   useEffect(() => setCurrentChat(chat), [chat])
+  // The chat last in front in a card tab: a Browser tab's notes go to its box.
+  const lastChat =
+    recent
+      .map((id) => pages.tabs.find((one) => one.id === id))
+      .map((one) => (one ? chatOf(one.page) : null))
+      .find((id) => id !== null) ?? null
   const [profileOpen, setProfileOpen] = useState(false)
   const me = useMe()
   const switcher = useRef<HTMLButtonElement>(null)
@@ -1110,6 +1116,7 @@ export function NewDesign() {
                       close={() => closePage(tab.id)}
                       tab={{
                         start: browserStateOf(tab.state),
+                        chat: lastChat,
                         onPage: (page) =>
                           setPages((was) => withState(was, tab.id, page.url ? page : undefined)),
                       }}

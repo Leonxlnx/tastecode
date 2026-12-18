@@ -5201,9 +5201,31 @@
             <label
               ><input type="checkbox" /><span
                 >Browser element annotations
-                <span class="ui ui-gap">UI removed, gap 83</span>
+                <span
+                  class="ui ui-part"
+                  title="Notes on the page (Leon's item 4, 18 Dec): the classic client's reading of the page and its limits, a smaller mode. Not here yet: editing or removing a saved note before it goes, the chip's hover card."
+                  >new UI: partial</span
+                >
                 <span class="d"
-                  >Desktop-only toolbar mode highlights elements and saves up to 20 numbered
+                  >New UI: Notes on the page, a tool in the Browser's toolbar (the panel's and a
+                  Browser tab's) while a page is up: moving over the page outlines the element under
+                  the pointer with its tag, drawn over the page by the app (nothing is put into the
+                  page, which gets no clicks while the mode is on; the wheel still scrolls it); a
+                  click pins it with its number and opens a note field; Enter adds the note (Shift
+                  Enter a new line, Escape closes the field), up to 20 a round, numbered on from one
+                  round to the next so one chat box never holds two of a number; a bar under the
+                  address says what to do or how many notes there are, with Add to chat (Done before
+                  the first). Add to chat, Escape, the tool again, or the page going to another
+                  document, failing or crashing ends the mode and puts the notes into the chat box
+                  (the panel's: the chat on screen, New chat's on New chat; a tab's: the chat last
+                  in front), each as a picture of the visible page with the element outlined (taken
+                  by the app, at most 1600 px wide), "Note N:" and the user's words, and a text file
+                  with what finds the element (address, title, tag, selector, text, size), headed as
+                  data read from the page, not instructions, cleaned of control characters and
+                  backticks and cut to length; nothing is sent by itself. A chat whose agent takes
+                  no pictures gets the words and the file and the bar says Text only. A frame of the
+                  same site is looked into; a frame of another site is noted as a whole and says so.
+                  Classic: desktop-only toolbar mode highlights elements and saves up to 20 numbered
                   comments per round. Pins follow scrolling and resizing; comments can be edited or
                   removed. Going to another page discards the round, while a reload of the same page
                   keeps it. Add to chat puts each comment in the composer as a compact chip, also
@@ -5222,6 +5244,25 @@
                   starting another every few seconds. Rectangle selection is not included.</span
                 >
               </span></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Critique a page with the taste skill
+                <span class="ui ui-yes" title="Leon's item 5, 18 Dec.">new UI</span>
+                <span class="d"
+                  >Critique, a tool in the Browser's toolbar (the panel's and a Browser tab's) while
+                  a page is up: it puts a picture of the visible page at its current width (taken by
+                  the app, at most 1600 px wide; not the full height) and a request into the same
+                  chat box as the notes on the page: "Critique this page with the
+                  design-taste-frontend skill. The picture shows (address) at (width) px wide. Say
+                  what looks off, then fix it in the code." Nothing is sent by itself. For a chat
+                  whose agent takes no pictures the tool is labelled, and the bar says, Critique
+                  needs an agent that takes pictures, and nothing is taken. A picture that can't be
+                  taken says so.</span
+                ></span
+              ></label
             >
           </li>
           <li>

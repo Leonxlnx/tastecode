@@ -42,6 +42,22 @@ host.on((message) => {
   if (message.type === 'chat.draft') handedBack(message)
 })
 
+/**
+ * Parts put into a chat's box from elsewhere in the window (the Browser's notes and Critique):
+ * they wait for the box as a message handed back does, and the box sets them in after anything
+ * typed there, also while its tab is out of sight (`chat`: the chat's box; none: New chat's,
+ * taken by the New chat box in view). Nothing is sent: the user sends as usual.
+ */
+export function handToBox(chat: string | null, parts: ChatPart[]) {
+  if (parts.length === 0) return
+  const key = chat ?? NEW_CHAT
+  const message: ChatDraftMessage = { type: 'chat.draft', chat: key, parts, why: '' }
+  const was = waiting.get(key)
+  // After a refused message still waiting there, which keeps what it says about itself.
+  waiting.set(key, was ? { ...was, parts: [...was.parts, { text: '\n\n' }, ...parts] } : message)
+  for (const listener of listeners) listener()
+}
+
 /** The message waiting for a box (`chat`: the chat's; none: New chat's), taken: once. */
 export function takeBack(chat: string | null): ChatDraftMessage | undefined {
   const key = chat ?? NEW_CHAT
