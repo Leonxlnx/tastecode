@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { captureCli, spawnCli } from '@harness/proc/cli'
 import { realpathSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
@@ -48,14 +48,17 @@ export async function reviewDiffHunk(
   hunkId: string,
   decision: DiffDecision,
   store: Store,
+  onReject?: (rejected: RejectedFiles) => void,
 ): Promise<SessionDiff> {
   const diff = await currentDiff(repoPath, threadId, version, store)
   const file = diff.files.find((entry) => entry.value.path === filePath)
   const hunk = file?.hunks.find((entry) => entry.value.id === hunkId)
   if (!file || !hunk) throw new Error('diff hunk not found')
 
-  if (decision === 'reject') await reverseUnifiedDiff(repoPath, hunk.patch)
-  store.setDiffDecision(threadId, hunkTarget(hunkId), decision)
+  const target = hunkTarget(hunkId)
+  if (decision === 'reject')
+    await reject(repoPath, threadId, file, hunk.patch, target, store, onReject)
+  store.setDiffDecision(threadId, target, decision)
   return readSessionDiff(repoPath, threadId, store)
 }
 
@@ -66,16 +69,101 @@ export async function reviewDiffFile(
   filePath: string,
   decision: DiffDecision,
   store: Store,
+  onReject?: (rejected: RejectedFiles) => void,
 ): Promise<SessionDiff> {
   const diff = await currentDiff(repoPath, threadId, version, store)
   const file = diff.files.find((entry) => entry.value.path === filePath)
   if (!file) throw new Error('diff file not found')
 
-  if (decision === 'reject') await reverseUnifiedDiff(repoPath, file.patch)
-  store.setDiffDecision(threadId, fileTarget(file.targetId), decision)
+  const target = fileTarget(file.targetId)
+  if (decision === 'reject')
+    await reject(repoPath, threadId, file, file.patch, target, store, onReject)
+  store.setDiffDecision(threadId, target, decision)
   return readSessionDiff(repoPath, threadId, store)
 }
 
+/** One file a reject wrote: its bytes before and after (null: there was no file). */
+type FileBytes = { path: string; before: Buffer | null; after: Buffer | null }
+
+/** What one reject took out: the files it wrote, as they were, and the decision it replaced. */
+export type RejectedFiles = {
+  target: string
+  previous: DiffDecision | undefined
+  files: FileBytes[]
+}
+
+/** Above this, a reject is not kept to be put back: it would sit in memory until the next turn. */
+const UNDO_BYTES = 32 * 1024 * 1024
+
+/** The files changed since a reject, so it can't be put back: nothing was written. */
+export class StaleRejectError extends Error {
+  constructor() {
+    super('These lines changed since the undo, so it can’t be put back.')
+    this.name = 'StaleRejectError'
+  }
+}
+
+async function reject(
+  repoPath: string,
+  threadId: string,
+  file: ParsedFile,
+  patch: string,
+  target: string,
+  store: Store,
+  onReject: ((rejected: RejectedFiles) => void) | undefined,
+): Promise<void> {
+  // A rename writes both names. Paths are from the repository's top, inside the chat's folder.
+  const root = canonicalCheckoutRoot(repoPath)
+  const paths = [file.value.path, ...(file.value.previousPath ? [file.value.previousPath] : [])]
+  const absolute = paths.map((one) => path.join(root, ...one.split('/')))
+  const before = onReject ? await Promise.all(absolute.map(readBytes)) : []
+  await applyUnifiedDiff(repoPath, patch, { reverse: true, keepEndings: true })
+  if (!onReject) return
+  const after = await Promise.all(absolute.map(readBytes))
+  const files = absolute.map((one, i) => ({ path: one, before: before[i]!, after: after[i]! }))
+  const size = files.reduce(
+    (sum, one) => sum + (one.before?.length ?? 0) + (one.after?.length ?? 0),
+    0,
+  )
+  if (size <= UNDO_BYTES)
+    onReject({ target, previous: store.diffDecision(threadId, target), files })
+}
+
+async function readBytes(file: string): Promise<Buffer | null> {
+  try {
+    return await readFile(file)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/**
+ * Puts back what one reject took out, byte for byte, as long as every file it wrote still
+ * stands exactly as the reject left it; otherwise writes nothing. Forgets that reject's
+ * decision (the one before it comes back).
+ */
+export async function restoreRejectedFiles(
+  repoPath: string,
+  threadId: string,
+  rejected: RejectedFiles,
+  store: Store,
+): Promise<SessionDiff> {
+  const now = await Promise.all(rejected.files.map((one) => readBytes(one.path)))
+  const same = (a: Buffer | null, b: Buffer | null) =>
+    a === null || b === null ? a === b : a.equals(b)
+  if (rejected.files.some((one, i) => !same(one.after, now[i]!))) throw new StaleRejectError()
+  for (const one of rejected.files) {
+    if (one.before === null) await rm(one.path, { force: true })
+    else {
+      await mkdir(path.dirname(one.path), { recursive: true })
+      await writeFile(one.path, one.before)
+    }
+  }
+  if (rejected.previous) store.setDiffDecision(threadId, rejected.target, rejected.previous)
+  else store.clearDiffDecision(threadId, rejected.target)
+  return readSessionDiff(repoPath, threadId, store)
+}
 async function currentDiff(
   repoPath: string,
   threadId: string,
@@ -284,6 +372,15 @@ function parseHunks(filePath: string, patch: string, renamed: boolean): ParsedHu
 
 /** Reverse one provider or Git-generated patch without touching unrelated work. */
 export async function reverseUnifiedDiff(repoPath: string, patch: string): Promise<void> {
+  return applyUnifiedDiff(repoPath, patch, { reverse: true })
+}
+
+/** Apply one provider or Git-generated patch, or reverse it, without touching unrelated work. */
+async function applyUnifiedDiff(
+  repoPath: string,
+  patch: string,
+  { reverse, keepEndings = false }: { reverse: boolean; keepEndings?: boolean },
+): Promise<void> {
   const roots = new Set([gitPath(path.resolve(repoPath)), gitPath(await realpath(repoPath))])
   let insideContent = false
   let binary = false
@@ -353,10 +450,25 @@ export async function reverseUnifiedDiff(repoPath: string, patch: string): Promi
     })
     .join('\n')
 
+  // Git's own line-ending settings first turn the file into the repository's form and then write
+  // it out in the checkout's: with Git for Windows' default (core.autocrlf true) every line of
+  // a file an agent wrote with LF came back as CRLF. Tried first without that conversion, so
+  // what was not undone stays byte for byte; a checkout that needs it (CRLF on disk, LF in the
+  // repository) does not apply that way and is tried again as Git would by default.
+  let config: string[] = []
   const apply = (extra: readonly string[]) => {
     const child = spawnCli(
       'git',
-      ['apply', '--reverse', '--binary', '--recount', '--whitespace=nowarn', ...extra, '-'],
+      [
+        ...config,
+        'apply',
+        ...(reverse ? ['--reverse'] : []),
+        '--binary',
+        '--recount',
+        '--whitespace=nowarn',
+        ...extra,
+        '-',
+      ],
       // Untranslated, so the checks below can read Git's verbose lines.
       { cwd: repoPath, env: gitEnvironment({ LC_ALL: 'C' }) },
     )
@@ -394,6 +506,12 @@ export async function reverseUnifiedDiff(repoPath: string, patch: string): Promi
       else if (fromRoot.code !== 0 || !/^Checking patch /m.test(fromRoot.stderr))
         throw failure(fromRoot)
     }
+  }
+  if (keepEndings) {
+    config = ['-c', 'core.autocrlf=false']
+    const kept = await apply(extra)
+    config = []
+    if (kept.code === 0) return
   }
   const result = await apply(extra)
   if (result.code !== 0) throw failure(result)
