@@ -1152,6 +1152,13 @@ place is ours (`settings/place.ts`).
   and `[data-found]`, built from the existing tokens (`--yl-card-line`, `--yl-menu-tray`,
   `--yl-menu-hover`, the nav row's focus ring).
 
+### `apps/ui/src`: arrow keys in All chats (2026-12-18, keys2)
+
+- `ChatList.tsx`: the All chats list (`WindowedRows`) takes Arrow Up/Down, Home, End and Page
+  Up/Down on its rows (`onListKey`); the row gone to stays made (`aim` in `keep`), is focused
+  and scrolled into view. No new look: the row's own focus ring. Why: only Tab reached the rows,
+  three stops each, through up to thousands of rows (walk w16, #3084).
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
