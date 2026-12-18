@@ -47,6 +47,12 @@ export function shownAddress(root: ParentNode | null | undefined): HTMLInputElem
   )
 }
 
+/** What the shown page types into: its chat box, else its Browser's address field. (A
+    Terminal tab's prompt takes the focus itself when its tab comes up: Terminal.tsx.) */
+export function shownField(root: ParentNode | null | undefined): HTMLElement | null {
+  return shownChatBox(root) ?? shownAddress(root)
+}
+
 /** Where the focus goes back to when Settings closes: what opened it while it is still there
     and can take it, else the shown page's chat box. */
 export function afterSettings(

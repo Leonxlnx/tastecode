@@ -1368,7 +1368,7 @@
                 bar above the composer; contextual dialogs retain their local feedback
                 <span
                   class="ui ui-part"
-                  title="Errors show as notices in the chat; the error a turn ended on shows once, on the failed turn&#8217;s line with Try again; after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
+                  title="Errors show as notices in the chat; the error a turn ended on shows once, on the failed turn&#8217;s line with Try again (and Accounts, to Settings › Agents, when the chat&#8217;s account reads signed out; Claude Code&#8217;s &#8220;Please run /login&#8221; reads &#8220;Claude Code is signed out. Sign in again in Settings › Agents.&#8221;, fix4); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
                   >new UI: partial, gap 11</span
                 ></span
               ></label
@@ -5630,14 +5630,17 @@
                   or Terminal tab opens from the palette (New Browser tab, New Terminal tab), the
                   Browser pane's Open in a tab moves its page up, and a link's menu has Open in Tab;
                   a Browser tab is named by its page, a Terminal tab keeps its shell while another
-                  tab is up, and both come back after a restart in their order, a Browser tab on its
-                  address (one whose page flooded its console and was slowed down or ended shows
-                  that address over its start page and loads it only on Enter or Reload); a chat tab
-                  further back than the one just left gives its rows back after a second and draws
-                  only what is on the screen when it comes back, at the same place; the window's top
-                  row is 44 px high (was 40), the tabs and the sidebar's and window's buttons 8 px
-                  under its upper edge (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>,
-                  <code>tabs.ts</code>, <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>)</span
+                  tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9 switch tabs from inside a
+                  Terminal too; its shell keeps Ctrl+K, B, T and W, and Settings › Keyboard
+                  shortcuts says "not in a Terminal" beside those), and both come back after a
+                  restart in their order, a Browser tab on its address (one whose page flooded its
+                  console and was slowed down or ended shows that address over its start page and
+                  loads it only on Enter or Reload); a chat tab further back than the one just left
+                  gives its rows back after a second and draws only what is on the screen when it
+                  comes back, at the same place; the window's top row is 44 px high (was 40), the
+                  tabs and the sidebar's and window's buttons 8 px under its upper edge
+                  (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>, <code>tabs.ts</code>,
+                  <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>)</span
                 ></span
               ></label
             >
