@@ -61,7 +61,7 @@ import {
   type ClaudeSpawn,
 } from './sdk-runtime.js'
 import { mapClaudeRateLimitEvent, type ProviderLimit } from './limits.js'
-import { PERMISSION_MODE } from './permission-mode.js'
+import { asksIn, PERMISSION_MODE } from './permission-mode.js'
 import { ClaudeSubagents } from './subagents.js'
 import { nextCronFire, parseCron, type CronMatch } from './cron.js'
 
@@ -735,7 +735,8 @@ class PromptQueue implements AsyncIterable<SDKUserMessage> {
 }
 
 type PendingApproval = {
-  finish(result: PermissionResult): void
+  /** `by` is set when the access mode answered it rather than the person. */
+  finish(result: PermissionResult, by?: 'mode'): void
   input: ToolInput
   suggestions: NonNullable<Parameters<CanUseTool>[2]['suggestions']>
   toolUseId: string
@@ -1214,7 +1215,28 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       }
       this.#assertThread(this.#threadId)
       this.#options = { ...this.#options, approval }
+      this.#allowWhatNoLongerAsks(approval)
     })
+  }
+
+  /**
+   * Requests that already wait and that the new mode would not have asked about are allowed
+   * now, as that mode would have allowed them; the rest keep waiting for the person. A
+   * question to the person is not an approval and is never answered here.
+   */
+  #allowWhatNoLongerAsks(approval: ApprovalMode): void {
+    if (asksIn(approval)) return
+    for (const pending of [...this.#pendingApprovals.values()]) {
+      pending.finish(
+        {
+          behavior: 'allow',
+          updatedInput: pending.input,
+          toolUseID: pending.toolUseId,
+          decisionClassification: 'user_temporary',
+        },
+        'mode',
+      )
+    }
   }
 
   #configure<T>(operation: () => Promise<T>): Promise<T> {
@@ -2428,7 +2450,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#handPlanOver(options.toolUseID, parsedInput['plan'])
       return { behavior: 'deny', message: PLAN_HANDED_OVER, toolUseID: options.toolUseID }
     }
-    if ((this.#options.approval ?? 'ask') === 'full') {
+    if (!asksIn(this.#options.approval)) {
       return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
     }
     // No turn needs to run: a background agent asks after the turn that started it ended.
@@ -2436,12 +2458,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const request = approvalRequest(id, toolName, parsedInput, options)
     return new Promise<PermissionResult>((resolve) => {
       let finished = false
-      const finish = (result: PermissionResult) => {
+      const finish = (result: PermissionResult, by?: 'mode') => {
         if (finished) return
         finished = true
         this.#pendingApprovals.delete(id)
         options.signal.removeEventListener('abort', onAbort)
-        this.emit('event', { type: 'approval.resolved', id })
+        this.emit('event', { type: 'approval.resolved', id, ...(by ? { by } : {}) })
         resolve(result)
       }
       const onAbort = () =>
