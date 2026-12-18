@@ -3,16 +3,16 @@ import { reducedMotion } from '../pages/motion'
 /** A jump asked for (your message sent, a note under the box): the end is reached this quickly. */
 const FOLLOW_MS = 70
 /**
- * While an answer streams the column grows a line at a time, ahead of the text the reader is
- * shown (smooth.tsx lays it out as it lands and reveals it later). Easing to each new end made
- * the view move most of a line in a few frames and then stand still until the next one: steps
- * of up to a line and a half a frame where the text itself moves evenly. Instead the view moves
- * at a speed that follows how fast the end runs away (about the end's distance over GROW_MS, so it keeps a few pixels behind it),
- * and that speed changes smoothly (SPEED_MS), so a steady stream scrolls by a pixel or two
- * every frame and a pause eases to a stop.
+ * While an answer streams the column grows a line at a time, laid out as it lands and shown
+ * by the reveal clock (reveal-clock.ts) at least LAG_MIN_MS (100 ms) later. Easing to each new
+ * end moved most of a line in a few frames, then crept (steps up to a line and a half a frame);
+ * a slower glide kept the view so far behind that the newest shown words sat under the chat
+ * box. So the follower starts the moment the column grows and glides at an even speed that
+ * closes the new distance within CLOSE_MS, before the reveal gets there: what is shown is
+ * always in view, and content that shows at once (a table's lines, a visual, a tool row) is
+ * reached as fast as it appears, in proportion to its height.
  */
-const GROW_MS = 150
-const SPEED_MS = 140
+const CLOSE_MS = 70
 /** A distance this many views long is not a line arriving: it is caught up as a jump. */
 const FAR_VIEWS = 1.5
 const NEAR = 48
@@ -35,7 +35,7 @@ export function followEnd(
   let at = 0
   let last = 0
   let put = -1
-  /** px per ms, while following a stream. */
+  /** px per ms of the glide under way. */
   let speed = 0
   /** Following a jump asked for, not a stream: eased as before. */
   let jump = false
@@ -50,6 +50,10 @@ export function followEnd(
     put = Math.round(top)
     box.scrollTop = top
   }
+  /** The glide covers what is left within CLOSE_MS, never slower than it already goes. */
+  const aim = () => {
+    speed = Math.max(speed, (end - at) / CLOSE_MS)
+  }
   const tick = (now: number) => {
     frame = 0
     if (!stuck) return
@@ -58,23 +62,24 @@ export function followEnd(
     last = now
     if (gap < 0.5) {
       jump = false
+      speed = 0
       return place(end)
     }
     if (jump || gap > box.clientHeight * FAR_VIEWS) {
       place(at + gap * (1 - Math.exp(-passed / FOLLOW_MS)))
     } else {
-      speed += (gap / GROW_MS - speed) * (1 - Math.exp(-passed / SPEED_MS))
-      place(at + Math.min(gap, Math.max(speed * passed, 0.05)))
+      aim()
+      place(at + Math.min(gap, speed * passed))
     }
     frame = requestAnimationFrame(tick)
   }
   const start = () => {
     if (frame) return
-    const now = performance.now()
-    // A stream that carries on keeps its speed; one that starts again after a pause starts slow.
-    if (now - last > 250) speed = 0
     at = box.scrollTop
-    last = now - 16
+    // The column grew in this frame: the first step is the next frame's.
+    last = performance.now()
+    speed = 0
+    aim()
     frame = requestAnimationFrame(tick)
   }
   const toEnd = (anyway = false) => {
@@ -85,7 +90,8 @@ export function followEnd(
     if (!stuck) return
     measure()
     if (reducedMotion()) return place(end)
-    start()
+    if (frame) aim()
+    else start()
   }
   const onScroll = () => {
     if (frame) {
