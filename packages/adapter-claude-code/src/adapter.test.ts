@@ -2004,6 +2004,30 @@ describe('Claude Agent SDK session', () => {
     },
   )
 
+  it('says the account is signed out when a turn ends on a sign-in error, and only then', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    let signedOut = 0
+    adapter.on('signedOut', () => (signedOut += 1))
+    const thread = await adapter.startThread('/repo')
+    try {
+      await adapter.sendTurn(thread.id, 'Hello')
+      const other = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+      fake.queries[0]!.emitMessage(apiErrorMessage(other, 'overloaded'))
+      fake.queries[0]!.emitMessage(apiErrorResult(other))
+      await tick()
+      expect(signedOut).toBe(0)
+      await adapter.sendTurn(thread.id, 'Again')
+      const text = 'Invalid API key · Please run /login'
+      fake.queries[0]!.emitMessage(apiErrorMessage(text, 'authentication_failed'))
+      fake.queries[0]!.emitMessage(apiErrorResult(text))
+      await tick()
+      expect(signedOut).toBe(1)
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
   it('shows a turn that ended on an API error as its saved transcript does', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })

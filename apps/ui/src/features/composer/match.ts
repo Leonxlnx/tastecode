@@ -103,7 +103,7 @@ export function noneText(
   list: ResourceList | null,
 ): string {
   const noun = NOUNS[marker]
-  if (!cwd) return `Pick a project to see its ${noun.many}`
+  if (!cwd && marker !== '$') return `Pick a project to see its ${noun.many}`
   if (!list || (list.loading && list.items.length === 0)) return `Looking for ${noun.many}…`
   if (list.failed && list.items.length === 0) return `Couldn’t read the ${noun.many}`
   if (query) return `No ${noun.one} by that name`

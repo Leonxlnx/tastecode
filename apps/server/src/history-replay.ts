@@ -26,18 +26,18 @@ export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryE
   // A report without a context window leaves the meter on the last one that had it, as the
   // renderer's reducer does, so that one stays too.
   let lastContextUsage = -1
-  let lastDiff = -1
+  /** Each turn's last change: the card of an ended turn reads its own (the window's mirror). */
+  const lastDiffs = new Map<string, number>()
   let lastPlan = -1
 
   for (let index = 0; index < entries.length; index += 1) {
     const event = entries[index]!.event
     if (event.type === 'turn.started') {
-      lastDiff = -1
       lastPlan = -1
     } else if (event.type === 'usage.updated') {
       lastUsage = index
       if (carriesContextWindow(event)) lastContextUsage = index
-    } else if (event.type === 'diff.updated') lastDiff = index
+    } else if (event.type === 'diff.updated') lastDiffs.set(event.turnId, index)
     else if (event.type === 'plan.updated') lastPlan = index
 
     const itemId = historyItemId(event)
@@ -46,7 +46,7 @@ export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryE
     }
   }
 
-  const retainedState = new Set([lastUsage, lastContextUsage, lastDiff, lastPlan])
+  const retainedState = new Set([lastUsage, lastContextUsage, ...lastDiffs.values(), lastPlan])
   const compacted: HistoryEntry[] = []
   for (let index = 0; index < entries.length; index += 1) {
     const entry = entries[index]!

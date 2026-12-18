@@ -93,6 +93,7 @@ import {
   usePlaces,
   useWishes,
 } from './features/sidebar/store'
+import { copyText } from './clipboard'
 
 const ORGANIZE: (Choice & { id: Organize })[] = [
   { id: 'project', label: 'Projects', detail: 'Each project’s chats', icon: <FolderIcon /> },
@@ -544,7 +545,7 @@ export function ChatList({
           },
           data.items,
         )
-        return navigator.clipboard?.writeText(text)
+        return copyText(text)
       })
     }
   }

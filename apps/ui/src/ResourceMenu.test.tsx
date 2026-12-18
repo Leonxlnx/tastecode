@@ -13,8 +13,9 @@ vi.mock('./SlashMenu', () => ({
   SlashMenu: ({ open, kind }: { open: boolean; kind?: { label: string } }) =>
     open ? <div className="sheet">{kind?.label}</div> : null,
 }))
+const asked = vi.hoisted(() => vi.fn())
 vi.mock('./features/composer/resources', () => ({
-  askResources: () => {},
+  askResources: asked,
   useResources: () => ({
     items: [
       { token: '@github', name: 'github', description: 'GitHub', scope: 'Project' },
@@ -28,6 +29,8 @@ const { useResourceMenu } = await import('./ResourceMenu')
 
 let start: (to: '$' | '@') => void = () => {}
 let serving: () => boolean = () => false
+// The folder the chat works in; null: a "No folder" chat.
+let folder: string | null = 'E:/p'
 
 function Box() {
   const field = useRef<HTMLDivElement>(null)
@@ -35,7 +38,7 @@ function Box() {
   const menu = useResourceMenu({
     field,
     form,
-    cwd: 'E:/p',
+    cwd: folder,
     agent: 'claude',
     place: () => {
       const range = document.createRange()
@@ -60,6 +63,8 @@ const field = () => shell.querySelector<HTMLElement>('[contenteditable]')!
 const sheet = () => shell.querySelector('.sheet')?.textContent ?? null
 
 beforeEach(async () => {
+  folder = 'E:/p'
+  asked.mockClear()
   shell = document.createElement('div')
   document.body.append(shell)
   root = createRoot(shell)
@@ -107,6 +112,16 @@ describe('the $ and @ sheet beside the @ mentions', () => {
   it('still lists skills for a typed $', async () => {
     await type('use $ti')
     expect(sheet()).toBe('Skills')
+  })
+
+  it('lists the skills for a typed $ in a chat with no folder, and asks for them', async () => {
+    folder = null
+    await act(async () => root.render(<Box />))
+    await type('use $ti')
+    expect(sheet()).toBe('Skills')
+    expect(asked).toHaveBeenCalledWith('skills', '', 'claude', '')
+    await type('look at @git')
+    expect(sheet()).toBeNull()
   })
 
   it("lists MCP servers for the + menu's @, until it is gone", async () => {

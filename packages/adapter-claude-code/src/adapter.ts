@@ -30,7 +30,7 @@ import { JsonRpcValueSchema, killTree, spawnCli } from '@harness/proc'
 import { z } from 'zod'
 import { PRODUCT_NAME } from '@harness/contracts'
 import { CLAUDE_ACCOUNT_HOME, withClaudeAccount } from './account-home.js'
-import { readableApiError } from './api-error.js'
+import { readableApiError, signedOutError } from './api-error.js'
 import { withAttachedFilePaths } from './attached-files.js'
 import { CLAUDE_CAPABILITIES, type ClaudeRuntime } from './capabilities.js'
 import { createClaudeCliQuery } from './cli-runtime.js'
@@ -557,6 +557,8 @@ export type ClaudeAdapterEvents = {
   backgroundWorkChanged: []
   /** The process ended before its last reported tasks delivered their results. */
   backgroundTasksLost: [readonly string[]]
+  /** A run was refused because the account is signed out or its sign-in ran out. */
+  signedOut: []
 }
 
 const CLAUDE_MCP_CONTROL_UNSUPPORTED = `This Claude Code version cannot manage MCP servers from ${PRODUCT_NAME}. Update Claude Code.`
@@ -2081,12 +2083,15 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
               threadId: this.#threadId,
               message: 'Claude Code ended the turn without an answer.',
             })
-        } else
+        } else {
           this.emit('event', {
             type: 'thread.error',
             threadId: this.#threadId,
             message: this.#redactor.redact(shown.join('\n')),
           })
+          if (shown.some((error) => typeof error === 'string' && signedOutError(error)))
+            this.emit('signedOut')
+        }
       }
       const status =
         this.#interruptRequested || cutShort
@@ -2368,10 +2373,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const held = this.#heldApiError
     if (!held) return
     this.#heldApiError = undefined
+    let signedOut = false
     this.#emitDomainEvents(
       held.map((event) => {
         if (event.type !== 'item.completed' || event.item.type !== 'message') return event
         if (event.item.text) this.#log(`Claude API error: ${event.item.text}`)
+        if (event.item.text && signedOutError(event.item.text)) signedOut = true
         return {
           ...event,
           item: {
@@ -2382,6 +2389,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         }
       }),
     )
+    if (signedOut) this.emit('signedOut')
   }
 
   /** Takes the text of a held API error message, leaving anything else it held to settle. */
@@ -2608,6 +2616,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#interruptRequested = false
     this.#settlePending(message)
     this.#clearStreamingState()
+    if (apiError && signedOutError(apiError)) this.emit('signedOut')
   }
 
   #clearStreamingState(): void {
