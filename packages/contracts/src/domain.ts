@@ -367,7 +367,16 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('diff.updated'), turnId: z.string(), diff: z.string() }),
   z.object({ type: z.literal('approval.requested'), request: ApprovalRequestSchema }),
   /** Resolved — by the user, or because the turn ended without an answer. */
-  z.object({ type: z.literal('approval.resolved'), id: z.string() }),
+  z.object({
+    type: z.literal('approval.resolved'),
+    id: z.string(),
+    /**
+     * Set when nobody answered the card: the person moved the chat to an access mode that
+     * would not have asked, and the app allowed the waiting request for them. Absent for
+     * every other way a request ends.
+     */
+    by: z.literal('mode').optional(),
+  }),
   z.object({ type: z.literal('user_input.requested'), request: UserInputRequestSchema }),
   z.object({ type: z.literal('user_input.resolved'), id: z.string() }),
   z.object({ type: z.literal('approval.review.started'), review: ApprovalReviewSchema }),

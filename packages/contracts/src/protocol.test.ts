@@ -178,6 +178,19 @@ describe('domain events', () => {
     expect(DomainEventSchema.parse(event)).toEqual(event)
   })
 
+  it('says when the access mode answered a waiting approval, and only that', () => {
+    const byMode = { type: 'approval.resolved', id: 'a1', by: 'mode' }
+    expect(DomainEventSchema.parse(byMode)).toEqual(byMode)
+    // Older servers and every other ending send no `by`.
+    expect(DomainEventSchema.parse({ type: 'approval.resolved', id: 'a1' })).toEqual({
+      type: 'approval.resolved',
+      id: 'a1',
+    })
+    expect(
+      DomainEventSchema.safeParse({ type: 'approval.resolved', id: 'a1', by: 'agent' }).success,
+    ).toBe(false)
+  })
+
   it('says when a chat continued in a new session because the saved one was missing', () => {
     const item = {
       id: 'notice-1',
