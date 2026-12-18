@@ -99,12 +99,12 @@ export function wallTimeInstant(
   return wall - zoneOffset(zone, guess)
 }
 
-function parseTime(time: string): { hour: number; minute: number } {
+function parseTime(time: string) {
   const [hour = 0, minute = 0] = time.split(':').map(Number)
   return { hour, minute }
 }
 
-function parseDate(date: string): { year: number; month: number; day: number } {
+function parseDate(date: string) {
   const [year = 1970, month = 1, day = 1] = date.split('-').map(Number)
   return { year, month, day }
 }
@@ -189,13 +189,13 @@ const StoredEntrySchema = z.object({
 type Entry = z.infer<typeof StoredEntrySchema>
 const StoredBookSchema = z.object({ version: z.literal(1), entries: z.array(z.unknown()) })
 
-const SKIP_TEXT: Record<ScheduleSkipReason, string> = {
+const SKIP_TEXT = {
   late: 'It was due while the app was closed and is now too late to run.',
   limit: "The schedule's account is at its plan limit.",
   folderMissing: "The project's folder is gone.",
   running: "The previous run's chat is still working.",
   error: 'The chat could not start.',
-}
+} satisfies Record<ScheduleSkipReason, string>
 
 export class ScheduleBook {
   readonly #host: ScheduleHost
@@ -310,7 +310,7 @@ export class ScheduleBook {
     const zone = this.#host.timeZone()
     const due: { id: string; dueAt: number }[] = []
     let changed = false
-    for (const entry of [...this.#entries.values()]) {
+    for (const entry of this.#entries.values()) {
       if (entry.schedule.paused || entry.dueAt === undefined || entry.dueAt > now) continue
       const newest = newestDue(entry.schedule.rule, entry.dueAt, now, zone)
       const nextDue = nextDueAfter(entry.schedule.rule, now, zone)
