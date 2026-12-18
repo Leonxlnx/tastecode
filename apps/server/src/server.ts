@@ -1984,16 +1984,17 @@ export function startServer(
 
       case 'thread.reviewHunk': {
         const p = parseParams(method, params)
-        return {
-          diff: await orchestrator.reviewHunk(p.threadId, p.version, p.path, p.hunkId, p.decision),
-        }
+        return orchestrator.reviewHunk(p.threadId, p.version, p.path, p.hunkId, p.decision)
       }
 
       case 'thread.reviewFile': {
         const p = parseParams(method, params)
-        return {
-          diff: await orchestrator.reviewFile(p.threadId, p.version, p.path, p.decision),
-        }
+        return orchestrator.reviewFile(p.threadId, p.version, p.path, p.decision)
+      }
+
+      case 'thread.undoReview': {
+        const p = parseParams(method, params)
+        return { diff: await orchestrator.undoReview(p.threadId, p.undo) }
       }
 
       case 'usage.summary': {
