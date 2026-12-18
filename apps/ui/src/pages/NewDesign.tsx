@@ -1,6 +1,7 @@
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -124,7 +125,7 @@ import { HomeBackdrop } from '../features/backdrop/home'
 import { HomeLine } from '../features/home/HomeLine'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
-import { settingsSectionFor, typesCharacter } from '../engine/lib/shortcut-keys'
+import { typesCharacter } from '../engine/lib/shortcut-keys'
 import { faceOf, shownName, useMe } from '../me'
 
 const easeDrawer = bezier(0.35, 0, 0.65, 1)
@@ -525,15 +526,21 @@ export function NewDesign() {
     if (!settings) focusShown(shownField)
   }
 
+  // TasteCode's: the section Settings shows, kept while the app runs. Settings is drawn afresh
+  // each time it comes up (pageKinds.tsx), so the section the user picked lives here: back by
+  // its tab, the key or the profile menu, it is where they left it. A place that names a
+  // section (`run` goes up) goes there; a new start opens General.
   const [settingsAt, setSettingsAt] = useState<{ section: SettingsSection; run: number }>({
     section: 'general',
     run: 0,
   })
+  const keepSettingsSection = useCallback(
+    (section: SettingsSection) =>
+      setSettingsAt((was) => (was.section === section ? was : { ...was, section })),
+    [],
+  )
   const openSettings = (section?: SettingsSection) => {
-    // TasteCode's: opened anew without a section (the key, the profile menu), it starts on
-    // General, not on the section another place last asked for.
-    const to = settingsSectionFor<SettingsSection>(section, active === 'settings', 'general')
-    if (to) setSettingsAt((was) => ({ section: to, run: was.run + 1 }))
+    if (section) setSettingsAt((was) => ({ section, run: was.run + 1 }))
     if (active === 'settings') return
     if (panel.open && panel.wide) setWide(false)
     settingsOpener.current = document.activeElement
@@ -1097,7 +1104,8 @@ export function NewDesign() {
           {/* Once, on a first start: the chats other agents saved here (features/imports). */}
           <ImportOffer />
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
-          <AgentsCard onOpen={openSettings} />
+          {/* Its Accounts button: the agents' accounts (Settings › Agents). */}
+          <AgentsCard onOpen={() => openSettings('agents')} />
         </div>
       </aside>
       <main className="nd-main" ref={mainCard} inert={panel.open && panel.wide}>
@@ -1141,6 +1149,7 @@ export function NewDesign() {
                     onClose={closeSettings}
                     section={settingsAt.section}
                     run={settingsAt.run}
+                    onSection={keepSettingsSection}
                   />
                 </Suspense>
               )}
@@ -1226,7 +1235,9 @@ export function NewDesign() {
           setProfileOpen(false)
           if (returnFocus) switcher.current?.focus({ preventScroll: true })
         }}
-        onSettings={(section) => openSettings(section === 'shortcuts' ? 'shortcuts' : undefined)}
+        onSettings={(section) =>
+          openSettings(section === 'shortcuts' || section === 'agents' ? section : undefined)
+        }
         onProfile={openProfile}
       />
       <RightPanel
