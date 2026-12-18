@@ -16,6 +16,7 @@ import type { ChecksClientMessage, ChecksHostMessage } from './checks-extra'
 import type { ChatWhere, WorkspaceClientMessage, WorkspaceHostMessage } from './workspace-extra'
 import type { QueueClientMessage, QueueHostMessage } from './queue-extra'
 import type { RestoreClientMessage, RestoreHostMessage } from './restore-extra'
+import type { ReviewClientMessage, ReviewHostMessage } from './review-extra'
 import type {
   ChatPlacesClientMessage,
   ChatSummaryPlaces,
@@ -50,6 +51,7 @@ export * from './checks-extra'
 export * from './workspace-extra'
 export * from './queue-extra'
 export * from './restore-extra'
+export * from './review-extra'
 export * from './places-extra'
 export * from './devices-extra'
 export * from './shell-extra'
@@ -190,6 +192,7 @@ export type ClientMessage =
   | ChecksClientMessage
   | QueueClientMessage
   | RestoreClientMessage
+  | ReviewClientMessage
   | PlacesClientMessage
   | ChatPlacesClientMessage
   | ShellClientMessage
@@ -308,6 +311,7 @@ export type HostMessage =
   | ChecksHostMessage
   | QueueHostMessage
   | RestoreHostMessage
+  | ReviewHostMessage
   | PlacesHostMessage
   | ShellHostMessage
   | HelpersHostMessage
