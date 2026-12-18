@@ -1018,6 +1018,19 @@ Leon, 17 Dec: "think through every thing in the settings make it work". The new 
 - `Terminal.tsx`: `THEMES` and the font are exported for the sign-in terminal. Same look.
 - `agents.ts`: `typeSignIn` and `sizeSignIn` send keys and size to that terminal.
 
+### `apps/ui/src`: the app leaves you where you were (2026-12-18, stay)
+
+Leon, 18 Dec: "if you leave settings for a moment it doesnt switch to another tab". The scroll
+place is ours (`settings/place.ts`).
+
+- `Settings.tsx`: `onSection` tells the shell the section the user picks; drawn afresh, it is put
+  back where it was scrolled (`putBack`, until the rows are there or the user scrolls). Why: its
+  tab's page is not kept while another is up, so coming back showed another section at its top.
+- `pages/NewDesign.tsx`: `settingsAt` keeps the section Settings shows (it held only the last one
+  asked for); Ctrl+, and the profile menu no longer start on General; the limit card's Accounts
+  opens Agents. Why: the same.
+- `ProfileMenu.tsx`: Connect your agents opens Agents. Why: it opened whatever was last shown.
+
 ### `apps/ui/src`: All chats makes only the rows near the view (2026-12-18)
 
 - `ChatList.tsx` (qa2 F10): Organize › All chats draws its one flat list through `WindowedRows`
@@ -1051,6 +1064,12 @@ Leon, 17 Dec: "think through every thing in the settings make it work". The new 
   card's Accounts does (the engine, ours, reads that account's sign-in again when a turn of it
   fails). Why: the turn said "Please run /login" and offered only Try again (QA w15-qa2 F2).
 - `agents.ts`: `useAccountSignedOut` for that.
+
+### `apps/ui/src`: a picture as the New chat background (2026-12-18)
+
+- `host.ts`: `background.watch` is sent again after a host restart, as `profile.watch` is. The
+  picture itself (`features/backdrop/picture.ts`, `PictureBackdrop.tsx`), its Settings section and
+  `apps/desktop/src/host/background.ts` are ours.
 
 ### Removed here (13)
 
