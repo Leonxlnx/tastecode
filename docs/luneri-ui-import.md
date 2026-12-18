@@ -1030,9 +1030,6 @@ place is ours (`settings/place.ts`).
   asked for); Ctrl+, and the profile menu no longer start on General; the limit card's Accounts
   opens Agents. Why: the same.
 - `ProfileMenu.tsx`: Connect your agents opens Agents. Why: it opened whatever was last shown.
-- `chat/ChatView.tsx`: a new message of yours forces the chat's end only when it was sent from
-  this window just now (`tookSendHere` in `chat/store.ts`). Why: a waiting message going out by
-  itself took a reader of older messages to the end.
 
 ### `apps/ui/src`: All chats makes only the rows near the view (2026-12-18)
 
