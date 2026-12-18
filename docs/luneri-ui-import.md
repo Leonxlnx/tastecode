@@ -68,6 +68,11 @@ Each entry names the step of the base work that made the edit:
 - **base**: fixes made while integrating the steps.
 - **perf**: speed with long chats; nothing drawn differently.
 
+### `apps/ui/src`: the profile menu's width (2026-12-18)
+
+- `ProfileMenu.tsx`: `menuWidth(mac)` replaces the constant 216 px: 232 px off the Mac, where "Ctrl /" is
+  wider than "⌘/" and cut "Keyboard shortcuts". The Mac's menu is as it was.
+
 ### Workspace and config (6)
 
 - `apps/ui/package.json` (scaffold, engine, clean): name `@harness/ui` (was `@yolren/web`),
@@ -113,6 +118,13 @@ Each entry names the step of the base work that made the edit:
   - answers: `ChatQuestion` is `{…} & ChatQuestionExtras` (`other`, `secret`);
     `| ChatDraftMessage` (`chat.draft`) in `HostMessage`. Why: typed answers; a refused message
     goes back into its box.
+
+### `apps/ui/src`: a failed sign-in check on Settings > Agents (2026-12-18)
+
+- `Settings.tsx`: `standingText` headlines an account whose sign-in check failed with one sentence
+  (`settings/problem.ts`, ours) when the server passed a raw command failure on ("… exited with
+  code 1"); the raw text stays as the status's hover text and as a note in the account's opened
+  detail.
 
 ### Desktop host (4)
 
@@ -229,6 +241,12 @@ Each entry names the step of the base work that made the edit:
   `other`; the tray hint comes from `trayWords(...)`; the Answer button also shows on a
   one-question card once its own words are chosen. Why: questions that take typed words (and
   secrets) can be answered in the card.
+
+### `apps/ui/src`: the Pull requests error card (2026-12-18)
+
+- `PullRequests.tsx`, `styles/desktop.css`: the error card's "Try again" (or the sign-in button)
+  moves inside `.yl-prs__askcard`, under the text, as the other error cards have theirs; the tray
+  under the card (`.yl-prs__asktray`) is gone.
 
 ### `apps/ui/src`: example data, product name, desktop menu (7)
 
@@ -371,6 +389,11 @@ null, parts, setParts)`, after the block that puts a fork's message in the box
   across opening another chat and a restart; the box lost it when its tab turned to another
   chat. No visual change.
 
+### `apps/ui/src`: one note for a cut turn (2026-12-18)
+
+- `chat/items.tsx`: `Turn` leaves out the line "Cut off after 7s when Syntax closed" when the cut card
+  with Continue is shown (`cutCard`); the line stays on earlier turns, which have no card.
+
 ### Accounts: carrying a chat on as another account (2026-12-09)
 
 Files already counted above.
@@ -444,6 +467,11 @@ empty space as tall as those turns were when last drawn (`chat/window.ts`, ours,
   and the column by its class, and the space under a message from the next row with
   `rowsAfter`. Why: a turn's rows are no longer all siblings in the column.
 - `chat/rows.ts` (ours): `rowsOf` also says where each turn's rows start (`starts`).
+
+### `apps/ui/src`: why a held-back Browser tab waits (2026-12-18)
+
+- `panel/Browser.tsx`: `StartPage` takes `waiting` and, for a tab held back because its page froze
+  the window, says why under "Open a page" (`WAITING_DETAIL`). Nothing else changes.
 
 ### Pull request status and Fix CI (2026-12-11)
 
