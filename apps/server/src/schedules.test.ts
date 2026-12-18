@@ -499,18 +499,22 @@ describe('starting a run', () => {
     createdAt: 0,
   }
 
-  function server() {
+  function server(closingAt?: 'start' | 'prepared' | 'history') {
     const calls: string[] = []
+    let closing = closingAt === 'start'
     const fake: ScheduledRunServer = {
+      closing: () => closing,
       startThread: async (one, options) => {
         calls.push(`start ${one.provider} ${one.projectPath} ${JSON.stringify(options)}`)
         return { id: 't1' }
       },
       prepare: (threadId, _options, title) => {
         calls.push(`prepare ${threadId} ${title}`)
+        if (closingAt === 'prepared') closing = true
       },
       loadHistory: async (threadId) => {
         calls.push(`history ${threadId}`)
+        if (closingAt === 'history') closing = true
       },
       trackSubmission: (_threadId, submit) => submit(),
       submitTurn: async (threadId, text, attachments, options, clientId, origin) => {
@@ -536,5 +540,14 @@ describe('starting a run', () => {
       'retitle t1 Morning review · Dec 18',
     ])
     expect(scheduledRunOptions(schedule)).not.toHaveProperty('computerUse')
+  })
+
+  it('starts nothing, and prompts nothing, once the server is closing', async () => {
+    for (const at of ['start', 'prepared', 'history'] as const) {
+      const { fake, calls } = server(at)
+      await expect(startScheduledRun(fake, schedule, 'x')).rejects.toThrow('quitting')
+      expect(calls.some((call) => call.startsWith('submit'))).toBe(false)
+      if (at === 'start') expect(calls).toEqual([])
+    }
   })
 })

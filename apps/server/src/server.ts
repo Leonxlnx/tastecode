@@ -583,6 +583,7 @@ export function startServer(
   lifecycleScheduler.refreshNow()
   // Scheduled chats: each run is a new chat started here, as `thread.start` and
   // `thread.sendTurn` would, with nobody at the window.
+  let schedulesClosed = false
   const schedules = new ScheduleBook({
     now: () => Date.now(),
     timeZone: localTimeZone,
@@ -617,6 +618,7 @@ export function startServer(
     start: (schedule, title) =>
       startScheduledRun(
         {
+          closing: () => schedulesClosed,
           startThread: (one, options) =>
             orchestrator.startThread(one.provider, one.projectPath, options),
           prepare: (threadId, options, name) => {
@@ -2530,7 +2532,8 @@ export function startServer(
       computerIndicator?.confirm(seq, shown)
     },
     close: async () => {
-      // First: no scheduled run may start an agent while the app quits.
+      // First: no scheduled run may start or prompt an agent while the app quits.
+      schedulesClosed = true
       schedules.dispose()
       historyClosing = true
       clearTimeout(backgroundTimer)

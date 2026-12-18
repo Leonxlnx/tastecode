@@ -219,6 +219,8 @@ export type ScheduledRunOptions = ReturnType<typeof scheduledRunOptions>
 
 /** What starting a run needs from the server; a test gives it fakes. */
 export interface ScheduledRunServer {
+  /** The server is shutting down: no agent may be started or prompted any more. */
+  closing(): boolean
   startThread(schedule: Schedule, options: ScheduledRunOptions): Promise<{ id: string }>
   /** Store the chat's settings and title and tell the windows. */
   prepare(threadId: string, options: ScheduledRunOptions, title: string): void
@@ -250,11 +252,18 @@ export async function startScheduledRun(
   schedule: Schedule,
   title: string,
 ): Promise<string> {
+  const quitting = () => {
+    if (server.closing()) throw new Error('The app is quitting.')
+  }
+  quitting()
   const options = scheduledRunOptions(schedule)
   const thread = await server.startThread(schedule, options)
   server.prepare(thread.id, options, title)
+  // The chat may stay, empty; its agent is never prompted while the app quits.
+  quitting()
   await server.trackSubmission(thread.id, async () => {
     await server.loadHistory(thread.id)
+    quitting()
     return server.submitTurn(
       thread.id,
       schedule.prompt,
