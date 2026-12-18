@@ -87,6 +87,7 @@ import {
 } from './navigator'
 import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
+import { VisualAnswer } from './visualKit'
 import { phaseOf, useThinkingWord } from './words'
 import { REVEAL } from '../system'
 
@@ -283,6 +284,7 @@ const ChatRow = memo(function ChatRow({
   patches,
   said,
   early,
+  answer,
 }: {
   row: Row
   id: string
@@ -307,6 +309,8 @@ const ChatRow = memo(function ChatRow({
   said: string | undefined
   /** A wrap-up box: you've said something since. A plan: not the one to build now. */
   early: boolean
+  /** A reply with visuals: your next message after it (undefined: none yet). */
+  answer: string | undefined
 }) {
   const flow = chatflow({ chat: id, working, queue, points })
   if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
@@ -331,7 +335,11 @@ const ChatRow = memo(function ChatRow({
       // TasteCode's: a plan from plan mode, to build or change (PlanCard.tsx).
       if (item.plan)
         return <PlanCard chat={id} item={item} info={info} ready={!early && !working} />
-      return <SayRow item={item} chat={id} />
+      return (
+        <VisualAnswer value={answer}>
+          <SayRow item={item} chat={id} />
+        </VisualAnswer>
+      )
     case 'question':
       return <Question chat={id} item={item} />
     case 'notice':
@@ -781,6 +789,16 @@ export function ChatView({
     }
   }
 
+  // A reply's choices answer only until you say something after it (Visual.tsx).
+  const answerTo = (item: ChatItem) => {
+    if (item.kind !== 'text' || !item.text.includes('`isual')) return undefined
+    const at = placeOf(item)
+    if (at < 0 || at > lastUserAt) return undefined
+    const next = data.items.slice(at + 1).find((one) => one.kind === 'user')
+    return next?.kind === 'user'
+      ? next.parts.map((part) => ('text' in part ? part.text : '')).join('')
+      : undefined
+  }
   const drawRow = (row: Row) => {
     const item = row.kind === 'item' ? row.item : undefined
     const drawn = (
@@ -808,6 +826,7 @@ export function ChatView({
             ? data.items.indexOf(item) < lastUserAt
             : item?.kind === 'text' && !!item.plan && item.id !== readyPlan
         }
+        answer={item?.kind === 'text' ? answerTo(item) : undefined}
       />
     )
     // Restore's card goes under a message of yours or a turn's line.
