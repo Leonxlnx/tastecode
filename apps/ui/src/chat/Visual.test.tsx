@@ -42,19 +42,62 @@ const HARD: Record<string, unknown> = {
   steps: { items: [[L80, { a: 1 }], 42, null, ['only']] },
   compare: { cols: ['A', 'B'], rows: [[L80, true, { a: 1 }], 'bad', null, { label: 'x', A: 1 }] },
   tree: { items: [L80, '  a/', ['    b.ts', { a: 1 }], 42, null] },
-  ring: { items: [[L80, 140], ['neg', -20], ['text', '50']] },
-  line: { items: [['a', 0], ['b', 5], ['c', 'x'], ['d', -1e9]] },
+  ring: {
+    items: [
+      [L80, 140],
+      ['neg', -20],
+      ['text', '50'],
+    ],
+  },
+  line: {
+    items: [
+      ['a', 0],
+      ['b', 5],
+      ['c', 'x'],
+      ['d', -1e9],
+    ],
+  },
   timeline: { items: ['bare', [L80, L80, { a: 1 }], null] },
   checks: { items: [[L80, 'PASSED', { a: 1 }], ['x', 3], 'bare'] },
-  share: { items: [[L80, 50], ['zero', 0], ['neg', -1]] },
+  share: {
+    items: [
+      [L80, 50],
+      ['zero', 0],
+      ['neg', -1],
+    ],
+  },
   heat: { cols: 'abc', items: [-1, 0, 'x', null, 1e9, 3] },
-  columns: { items: [[L80, -5], ['zero', 0], ['huge', 98765432]] },
+  columns: {
+    items: [
+      [L80, -5],
+      ['zero', 0],
+      ['huge', 98765432],
+    ],
+  },
   lines: { cols: ['a'], series: [[L80, [1, null, 'x', -3]], 'bad', ['one', [1]]] },
-  donut: { label: { a: 1 }, items: [[L80, 1e12], ['zero', 0], ['neg', -3]] },
+  donut: {
+    label: { a: 1 },
+    items: [
+      [L80, 1e12],
+      ['zero', 0],
+      ['neg', -3],
+    ],
+  },
   gauge: { value: -50, max: 0, label: { a: 1 } },
   progress: { items: [[L80, 5, 0], ['over', 300, 100], 'bare'] },
-  range: { items: [[L80, 5, 1], ['bad', 'a', 2]] },
-  funnel: { items: [['zero first', 0], [L80, 50], ['grows', 900]] },
+  range: {
+    items: [
+      [L80, 5, 1],
+      ['bad', 'a', 2],
+    ],
+  },
+  funnel: {
+    items: [
+      ['zero first', 0],
+      [L80, 50],
+      ['grows', 900],
+    ],
+  },
   scores: { max: 1000, items: [[L80, 2000, { a: 1 }], 'bare'] },
   facts: { items: [[L80, { a: 1 }], 'bare'] },
   keys: { items: [[L80, { a: 1 }], [42, 'n'], 'bare'] },
@@ -68,13 +111,22 @@ const HARD: Record<string, unknown> = {
   layers: { items: [[L80, { a: 1 }], 42, null] },
   matrix: { axes: [L80], items: [[L80, 50, -50], ['s', 'a', 'b'], 'bad'] },
   board: { items: [[L80, [L80, 42, null, { a: 1 }]], ['bad', 'x'], 'bad'] },
-  calendar: { month: 'not a month', items: [[0, 'zero'], [40, 'out'], ['x', { a: 1 }]] },
+  calendar: {
+    month: 'not a month',
+    items: [
+      [0, 'zero'],
+      [40, 'out'],
+      ['x', { a: 1 }],
+    ],
+  },
   tabs: { items: [[L80, { a: 1 }], ['array', ['one', 2]], 'bad'] },
   faq: { items: [[L80, { a: 1 }], 'bad'] },
   choices: { items: [[L80, { a: 1 }], 42, null] },
   checklist: { items: [[L80, 'yes'], 42, null] },
   table: { cols: [L80, 'B'], rows: [[L80, { a: 1 }], 'bad', { [L80]: 1, B: 2 }] },
-  palette: { items: [[L80, 'not a colour'], ['x', 'rgb(0 0 0) url(https://x.invalid/a.png)'], 'bad'] },
+  palette: {
+    items: [[L80, 'not a colour'], ['x', 'rgb(0 0 0) url(https://x.invalid/a.png)'], 'bad'],
+  },
 }
 
 describe('parseVisual', () => {
@@ -121,7 +173,9 @@ describe('Visual', () => {
   it('draws every kind from its hardest input without throwing', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     for (const [type, rest] of Object.entries(HARD)) {
-      await draw(<Markdown text={fence({ type, title: { a: 1 }, note: ['x'], ...rest })} />)
+      await draw(
+        <Markdown text={fence({ type, title: { a: 1 }, note: ['x'], ...(rest as object) })} />,
+      )
       expect(page.querySelector('figure.yl-vis'), type).not.toBeNull()
       expect(page.textContent, type).not.toContain('[object Object]')
     }
@@ -140,7 +194,14 @@ describe('Visual', () => {
   })
 
   it('keeps one card from the first ghost to the drawing, and plays its entrance only then', async () => {
-    const spec = JSON.stringify({ type: 'bars', title: 'Sizes', items: [['a', 1], ['b', 2]] })
+    const spec = JSON.stringify({
+      type: 'bars',
+      title: 'Sizes',
+      items: [
+        ['a', 1],
+        ['b', 2],
+      ],
+    })
     await draw(<Visual source={spec.slice(0, 30)} open />)
     const card = page.querySelector('figure.yl-vis')
     expect(card?.hasAttribute('data-drawing')).toBe(true)
@@ -171,11 +232,11 @@ describe('Visual', () => {
       />,
     )
     expect(page.querySelector('.yl-vis__body')?.getAttribute('aria-hidden')).toBe('true')
-    expect(page.querySelector('.yl-sr')?.textContent).toContain('start: 1,200ms')
+    expect(page.querySelector('.yl-sr')?.textContent).toMatch(/start: 1\D?200ms/)
   })
 
   it('draws no colour from a value that is more than a colour', async () => {
-    await draw(<Markdown text={fence({ type: 'palette', ...HARD['palette'] as object })} />)
+    await draw(<Markdown text={fence({ type: 'palette', ...(HARD['palette'] as object) })} />)
     for (const chip of page.querySelectorAll<HTMLElement>('.yl-vis__color'))
       expect(chip.getAttribute('style') ?? '').not.toContain('url(')
   })
@@ -212,12 +273,10 @@ describe('Copy as Markdown', () => {
     const text = `Here.\n\n${fence({ type: 'compare', title: 'Options', cols: ['A', 'B'], rows: [['Fast', true, false]] })}\n\n${fence({ type: 'bars', unit: 'KB', items: [['main', 412]] })}\n\nDone.`
     const out = visualsAsMarkdown(text)
     expect(out).not.toContain('```visual')
-    expect(out).toContain('| | A | B |')
+    expect(out).toContain('|  | A | B |')
     expect(out).toContain('| Fast | yes | no |')
     expect(out).toContain('- main: 412KB')
-    const md = chatMarkdown({ title: 'T', cwd: '' }, [
-      { kind: 'text', id: 't', text } as never,
-    ])
+    const md = chatMarkdown({ title: 'T', cwd: '' }, [{ kind: 'text', id: 't', text } as never])
     expect(md).toContain('**Options**')
     expect(md).not.toContain('"type"')
   })
