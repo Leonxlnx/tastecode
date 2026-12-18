@@ -1,0 +1,317 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  readSessionDiff,
+  restoreRejectedFiles,
+  reviewDiffFile,
+  reviewDiffHunk,
+  StaleRejectError,
+  type RejectedFiles,
+} from './diff-review.js'
+import { gitRepositoryTemplate, removeTestFolder } from './git-fixture.test-support.js'
+import { Store } from './store.js'
+
+// Undoing one hunk or file in Changes, and putting that undo back (`restoreRejectedFiles`).
+
+let repo: string
+let store: Store
+
+const numbered = (count: number, edits: Record<number, string> = {}, eol = '\n') =>
+  Array.from({ length: count }, (_, i) => edits[i + 1] ?? `line ${i + 1}`).join(eol) + eol
+
+const git = (...args: string[]) =>
+  execFileSync('git', args, { cwd: repo, encoding: 'utf8', windowsHide: true })
+
+const template = gitRepositoryTemplate('harness-diff-undo-', {
+  'three.txt': numbered(40),
+  'crlf.txt': numbered(40, {}, '\r\n'),
+  'open-end.txt': 'first\nsecond\nlast line',
+  'gone.txt': 'deleted soon\nsecond line\n',
+  'old-name.txt': numbered(20),
+  'picture.bin': '\u0000\u0001\u0002\u0003',
+})
+
+beforeAll(() => {
+  template.build()
+}, 30_000)
+afterAll(() => template.dispose())
+
+beforeEach(() => {
+  repo = template.create()
+  store = new Store(':memory:')
+  store.addProject(repo)
+  store.addThread({ id: 'chat', projectPath: repo, provider: 'codex', title: 'Undo' })
+})
+
+afterEach(() => {
+  store.close()
+  removeTestFolder(repo)
+})
+
+const read = (file: string) => readFileSync(path.join(repo, file), 'utf8')
+
+/** Undoes hunk `index` of `file` and answers what puts it back. */
+async function undoHunk(file: string, index: number): Promise<RejectedFiles> {
+  const diff = await readSessionDiff(repo, 'chat', store)
+  const entry = diff.files.find((one) => one.path === file)!
+  let rejected: RejectedFiles | undefined
+  await reviewDiffHunk(
+    repo,
+    'chat',
+    diff.version,
+    file,
+    entry.hunks[index]!.id,
+    'reject',
+    store,
+    (patch) => (rejected = patch),
+  )
+  return rejected!
+}
+
+async function undoFile(file: string): Promise<RejectedFiles> {
+  const diff = await readSessionDiff(repo, 'chat', store)
+  let rejected: RejectedFiles | undefined
+  await reviewDiffFile(repo, 'chat', diff.version, file, 'reject', store, (patch) => {
+    rejected = patch
+  })
+  return rejected!
+}
+
+describe('undoing one hunk in Changes, and putting it back', () => {
+  it('undoes the second of three hunks, keeps the others, and puts it back', async () => {
+    const edited = numbered(40, { 3: 'first edit', 20: 'second edit', 37: 'third edit' })
+    writeFileSync(path.join(repo, 'three.txt'), edited)
+    const before = await readSessionDiff(repo, 'chat', store)
+    expect(before.files.find((one) => one.path === 'three.txt')?.hunks).toHaveLength(3)
+
+    const rejected = await undoHunk('three.txt', 1)
+
+    expect(read('three.txt')).toBe(numbered(40, { 3: 'first edit', 37: 'third edit' }))
+    const after = await readSessionDiff(repo, 'chat', store)
+    expect(after.files.find((one) => one.path === 'three.txt')?.hunks).toHaveLength(2)
+
+    const back = await restoreRejectedFiles(repo, 'chat', rejected, store)
+
+    expect(read('three.txt')).toBe(edited)
+    const hunks = back.files.find((one) => one.path === 'three.txt')!.hunks
+    expect(hunks).toHaveLength(3)
+    // Put back, it is undecided again rather than shown as undone.
+    expect(hunks.map((hunk) => hunk.decision)).toEqual([undefined, undefined, undefined])
+  }, 30_000)
+
+  it('gives a kept hunk its keep back when its undo is put back', async () => {
+    writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 20: 'kept, then undone' }))
+    const diff = await readSessionDiff(repo, 'chat', store)
+    const hunk = diff.files[0]!.hunks[0]!
+    await reviewDiffHunk(repo, 'chat', diff.version, 'three.txt', hunk.id, 'accept', store)
+
+    const rejected = await undoHunk('three.txt', 0)
+    const back = await restoreRejectedFiles(repo, 'chat', rejected, store)
+
+    expect(back.files[0]!.hunks[0]).toMatchObject({ id: hunk.id, decision: 'accept' })
+  }, 30_000)
+
+  it('refuses to put an undo back over lines changed since, and writes nothing', async () => {
+    writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 3: 'keep', 20: 'undo me' }))
+    const rejected = await undoHunk('three.txt', 1)
+    // Someone (the user, another chat) edits the same lines after the undo.
+    const meanwhile = numbered(40, { 3: 'keep', 20: 'written meanwhile' })
+    writeFileSync(path.join(repo, 'three.txt'), meanwhile)
+
+    await expect(restoreRejectedFiles(repo, 'chat', rejected, store)).rejects.toBeInstanceOf(
+      StaleRejectError,
+    )
+    expect(read('three.txt')).toBe(meanwhile)
+  }, 30_000)
+
+  it('refuses to put an undo back once anything in the file changed, and writes nothing', async () => {
+    writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 20: 'undo me' }))
+    const rejected = await undoHunk('three.txt', 0)
+    const meanwhile = numbered(40, { 2: 'edited far away' })
+    writeFileSync(path.join(repo, 'three.txt'), meanwhile)
+
+    await expect(restoreRejectedFiles(repo, 'chat', rejected, store)).rejects.toBeInstanceOf(
+      StaleRejectError,
+    )
+    expect(read('three.txt')).toBe(meanwhile)
+  }, 30_000)
+
+  it('keeps an LF file LF where Git would write CRLF (core.autocrlf true)', async () => {
+    git('config', 'core.autocrlf', 'true')
+    const edited = numbered(40, { 3: 'one', 20: 'two', 37: 'three' })
+    writeFileSync(path.join(repo, 'three.txt'), edited)
+
+    const rejected = await undoHunk('three.txt', 1)
+    expect(read('three.txt')).toBe(numbered(40, { 3: 'one', 37: 'three' }))
+    await restoreRejectedFiles(repo, 'chat', rejected, store)
+
+    expect(read('three.txt')).toBe(edited)
+  }, 30_000)
+
+  it('keeps a CRLF checkout CRLF when the repository keeps LF (core.autocrlf true)', async () => {
+    git('config', 'core.autocrlf', 'true')
+    const edited = numbered(40, { 3: 'one', 20: 'two', 37: 'three' }, '\r\n')
+    writeFileSync(path.join(repo, 'three.txt'), edited)
+
+    const rejected = await undoHunk('three.txt', 1)
+    expect(read('three.txt')).toBe(numbered(40, { 3: 'one', 37: 'three' }, '\r\n'))
+    await restoreRejectedFiles(repo, 'chat', rejected, store)
+
+    expect(read('three.txt')).toBe(edited)
+  }, 30_000)
+
+  it('undoes a hunk when nobody asks to put it back', async () => {
+    writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 20: 'undo me' }))
+    const diff = await readSessionDiff(repo, 'chat', store)
+    const hunk = diff.files[0]!.hunks[0]!
+
+    // No listener: the reject still happens, nothing is read to keep.
+    await reviewDiffHunk(repo, 'chat', diff.version, 'three.txt', hunk.id, 'reject', store)
+
+    expect(read('three.txt')).toBe(numbered(40))
+  }, 30_000)
+
+  it('writes nothing outside the chat folder when the chat works in a subfolder', async () => {
+    const nested = path.join(repo, 'app')
+    mkdirSync(nested)
+    writeFileSync(path.join(nested, 'inside.txt'), 'inside\n')
+    git('add', '.')
+    git('commit', '-qm', 'nested')
+    writeFileSync(path.join(nested, 'inside.txt'), 'inside, edited\n')
+    writeFileSync(path.join(repo, 'three.txt'), numbered(40, { 20: 'outside the chat folder' }))
+
+    const diff = await readSessionDiff(nested, 'chat', store)
+    expect(diff.files.map((one) => one.path)).toEqual(['app/inside.txt'])
+    let rejected: RejectedFiles | undefined
+    await reviewDiffFile(nested, 'chat', diff.version, 'app/inside.txt', 'reject', store, (r) => {
+      rejected = r
+    })
+    expect(read('app/inside.txt')).toBe('inside\n')
+    await restoreRejectedFiles(nested, 'chat', rejected!, store)
+
+    expect(read('app/inside.txt')).toBe('inside, edited\n')
+    expect(rejected!.files).toHaveLength(1)
+    expect(path.basename(rejected!.files[0]!.path)).toBe('inside.txt')
+    expect(read('three.txt')).toBe(numbered(40, { 20: 'outside the chat folder' }))
+  }, 30_000)
+
+  it('keeps CRLF line endings through an undo and its putting back', async () => {
+    const edited = numbered(40, { 3: 'one', 20: 'two', 37: 'three' }, '\r\n')
+    writeFileSync(path.join(repo, 'crlf.txt'), edited)
+
+    const rejected = await undoHunk('crlf.txt', 1)
+    expect(read('crlf.txt')).toBe(numbered(40, { 3: 'one', 37: 'three' }, '\r\n'))
+    await restoreRejectedFiles(repo, 'chat', rejected, store)
+
+    expect(read('crlf.txt')).toBe(edited)
+  }, 30_000)
+
+  it('keeps a file without a final newline exactly as it was', async () => {
+    writeFileSync(path.join(repo, 'open-end.txt'), 'first\nsecond\nchanged last line')
+
+    const rejected = await undoHunk('open-end.txt', 0)
+    expect(read('open-end.txt')).toBe('first\nsecond\nlast line')
+    await restoreRejectedFiles(repo, 'chat', rejected, store)
+
+    expect(read('open-end.txt')).toBe('first\nsecond\nchanged last line')
+  }, 30_000)
+
+  it('undoes a new file as one hunk and puts it back', async () => {
+    writeFileSync(path.join(repo, 'made.txt'), 'made by the agent\nsecond\n')
+    const diff = await readSessionDiff(repo, 'chat', store)
+    expect(diff.files.find((one) => one.path === 'made.txt')).toMatchObject({
+      status: 'added',
+      hunks: [expect.anything()],
+    })
+
+    const rejected = await undoHunk('made.txt', 0)
+    expect(existsSync(path.join(repo, 'made.txt'))).toBe(false)
+    await restoreRejectedFiles(repo, 'chat', rejected, store)
+
+    expect(read('made.txt')).toBe('made by the agent\nsecond\n')
+  }, 30_000)
+
+  it('undoes a deleted file as one hunk and deletes it again when put back', async () => {
+    rmSync(path.join(repo, 'gone.txt'))
+    const diff = await readSessionDiff(repo, 'chat', store)
+    expect(diff.files.find((one) => one.path === 'gone.txt')).toMatchObject({
+      status: 'deleted',
+      hunks: [expect.anything()],
+    })
+
+    const rejected = await undoHunk('gone.txt', 0)
+    expect(read('gone.txt')).toBe('deleted soon\nsecond line\n')
+    await restoreRejectedFiles(repo, 'chat', rejected, store)
+
+    expect(existsSync(path.join(repo, 'gone.txt'))).toBe(false)
+  }, 30_000)
+
+  it('undoes a rename with its edit as one action and puts both back', async () => {
+    renameSync(path.join(repo, 'old-name.txt'), path.join(repo, 'new-name.txt'))
+    writeFileSync(path.join(repo, 'new-name.txt'), numbered(20, { 10: 'renamed edit' }))
+    const diff = await readSessionDiff(repo, 'chat', store)
+    expect(diff.files.find((one) => one.path === 'new-name.txt')).toMatchObject({
+      status: 'renamed',
+      previousPath: 'old-name.txt',
+    })
+
+    const rejected = await undoFile('new-name.txt')
+    expect(read('old-name.txt')).toBe(numbered(20))
+    expect(existsSync(path.join(repo, 'new-name.txt'))).toBe(false)
+    await restoreRejectedFiles(repo, 'chat', rejected, store)
+
+    expect(existsSync(path.join(repo, 'old-name.txt'))).toBe(false)
+    expect(read('new-name.txt')).toBe(numbered(20, { 10: 'renamed edit' }))
+  }, 30_000)
+
+  it('undoes a binary file whole, with no hunks, and puts it back', async () => {
+    const changed = Buffer.from([0, 9, 9, 3, 0])
+    writeFileSync(path.join(repo, 'picture.bin'), changed)
+    const diff = await readSessionDiff(repo, 'chat', store)
+    expect(diff.files.find((one) => one.path === 'picture.bin')).toMatchObject({
+      binary: true,
+      hunks: [],
+    })
+
+    const rejected = await undoFile('picture.bin')
+    expect(readFileSync(path.join(repo, 'picture.bin'))).toEqual(Buffer.from([0, 1, 2, 3]))
+    await restoreRejectedFiles(repo, 'chat', rejected, store)
+
+    expect(readFileSync(path.join(repo, 'picture.bin'))).toEqual(changed)
+  }, 30_000)
+
+  it('undoes one of 300 hunks in a 20,000-line file and puts it back', async ({ annotate }) => {
+    const big = (edits: Record<number, string>) => numbered(20_000, edits)
+    writeFileSync(path.join(repo, 'big.txt'), big({}))
+    git('add', 'big.txt')
+    git('commit', '-qm', 'big')
+    const edits: Record<number, string> = {}
+    for (let hunk = 0; hunk < 300; hunk++) edits[hunk * 66 + 10] = `edit ${hunk}`
+    writeFileSync(path.join(repo, 'big.txt'), big(edits))
+
+    const started = performance.now()
+    const diff = await readSessionDiff(repo, 'chat', store)
+    const readMs = performance.now() - started
+    const file = diff.files.find((one) => one.path === 'big.txt')!
+    expect(file.hunks).toHaveLength(300)
+
+    const rejectStarted = performance.now()
+    const rejected = await undoHunk('big.txt', 150)
+    const rejectMs = performance.now() - rejectStarted
+    const { [150 * 66 + 10]: _undone, ...rest } = edits
+    expect(read('big.txt')).toBe(big(rest))
+
+    const restoreStarted = performance.now()
+    await restoreRejectedFiles(repo, 'chat', rejected, store)
+    const restoreMs = performance.now() - restoreStarted
+    expect(read('big.txt')).toBe(big(edits))
+    // Shown with the test's result (vitest annotations), so a slow runner's numbers are on record.
+    await annotate(
+      `20,000 lines, 300 hunks: read ${readMs.toFixed(0)} ms, ` +
+        `undo one hunk ${rejectMs.toFixed(0)} ms (read again included), ` +
+        `put back ${restoreMs.toFixed(0)} ms (read again included)`,
+    )
+  }, 60_000)
+})
