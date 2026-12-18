@@ -164,10 +164,6 @@ export async function restoreRejectedFiles(
   else store.clearDiffDecision(threadId, rejected.target)
   return readSessionDiff(repoPath, threadId, store)
 }
-/**
- * The folder's changes as `version` saw them, for one action on `onlyPath`: only that file's
- * patch is read (a reject needs no other), the rest of the list is read once, after the write.
- */
 async function currentDiff(
   repoPath: string,
   threadId: string,
@@ -175,6 +171,8 @@ async function currentDiff(
   store: Store,
   onlyPath: string,
 ): Promise<ParsedDiff> {
+  // The folder's changes as `version` saw them, for one action on `onlyPath`: only that file's
+  // patch is read (a reject needs no other); the whole list is read once, after the write.
   const diff = await parseDiff(repoPath, threadId, store, onlyPath)
   if (diff.value.version !== version) throw new StaleDiffSnapshotError()
   return diff
