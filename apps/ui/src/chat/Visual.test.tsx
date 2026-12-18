@@ -242,6 +242,15 @@ describe('Visual', () => {
   })
 })
 
+describe('numbers', () => {
+  it('keeps a unit apart from a shortened number', async () => {
+    const { number } = await import('./visualKit')
+    expect(number(1_234_567, 'ms')).toMatch(/^1[.,]2\D* ms$/)
+    expect(number(420, 'ms')).toBe('420ms')
+    expect(number(81, '%')).toBe('81%')
+  })
+})
+
 describe('choices', () => {
   const choices = JSON.stringify({ type: 'choices', items: ['Fix it', 'Leave it'] })
   it('sends one answer, shows it, and cannot be pressed again', async () => {
