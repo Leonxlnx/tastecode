@@ -684,6 +684,7 @@ describe('importing chosen chats', () => {
       done: 2,
       imported: 1,
       failed: 1,
+      failedChats: [{ id: 'codex:bad', title: 'bad' }],
     })
     expect(store.thread('external:codex:bad')).toBeUndefined()
     expect(store.thread('external:codex:good')).toBeDefined()
