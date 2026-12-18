@@ -53,12 +53,14 @@ const Group = memo(
   function Group({ rows, last }: { rows: readonly Row[]; last: boolean }) {
     return (
       <span className="f-code-g">
-        {rows.map((row, i) => (
-          <Fragment key={i}>
-            {typeof row === 'string' ? row : <Pieces pieces={row} />}
-            {last && i === rows.length - 1 ? '' : '\n'}
-          </Fragment>
-        ))}
+        <span className="f-code-l">
+          {rows.map((row, i) => (
+            <Fragment key={i}>
+              {typeof row === 'string' ? row : <Pieces pieces={row} />}
+              {last && i === rows.length - 1 ? '' : '\n'}
+            </Fragment>
+          ))}
+        </span>
       </span>
     )
   },
