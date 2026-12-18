@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from 'react'
+import type { Chord } from './appKeys'
 import { ChoiceMenu } from './ChoiceMenu'
 import { usePanelAsks } from './features/links/open'
 import { HelpersIcon } from './features/subagents/icons'
@@ -216,7 +217,15 @@ export const panelTools = () =>
     label: tool.label,
     icon: tool.icon,
     keys: keysLabel(tool.keys),
+    chord: chordOf(tool.keys),
   }))
+
+/** The key press `paneForKey` answers to, for appKeys.ts. */
+function chordOf(keys: Keys): Chord {
+  return 'code' in keys
+    ? { mod: 'primary', code: keys.code }
+    : { mod: 'primary', key: keys.key, shift: 'shift' in keys && keys.shift === true }
+}
 
 function keysAria(keys: Keys) {
   const shift = 'shift' in keys && keys.shift ? 'Shift+' : ''
