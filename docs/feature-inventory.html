@@ -2989,7 +2989,10 @@
                   only the missing durable event suffix, while checkpoint restore and undo reload an
                   atomic file-and-transcript state; a chat whose project folder was moved or deleted
                   fails to start or resume with a sentence that names the folder, not as a program
-                  that could not be started</span
+                  that could not be started; the server looks at project folders every five seconds
+                  and the list marks one that is gone, so the chat box says it before a send,
+                  Changes says the folder is gone, New chat and Ctrl+T move off it, and the folder
+                  coming back clears it</span
                 ></span
               ></label
             >
@@ -3005,7 +3008,10 @@
                 >
                 <span class="d"
                   >when a chat's nested project folder is deleted, uncommitted work at the checkout
-                  root still asks before discard, and the checkout is not dropped</span
+                  root still asks before discard, and the checkout is not dropped; the list names
+                  the checkout folder, so a worktree chat's Changes, hunks, Files, terminal, @
+                  mentions, file links, Commit and Ship all use its checkout, never the project
+                  folder</span
                 ></span
               ></label
             >

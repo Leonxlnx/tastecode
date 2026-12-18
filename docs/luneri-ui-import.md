@@ -1071,6 +1071,23 @@ place is ours (`settings/place.ts`).
   picture itself (`features/backdrop/picture.ts`, `PictureBackdrop.tsx`), its Settings section and
   `apps/desktop/src/host/background.ts` are ours.
 
+### `apps/ui/src`: a chat's own checkout, and a project folder that is gone (2026-12-18, folders)
+
+- `panel/parts.tsx` (`useFolder`): a chat's folder is `chatFolder(summary)` (`chat/folder.ts`,
+  ours): its own checkout (`ChatSummary.checkout`) before its project folder; `display` names the
+  checkout; `gone` says the folder is a project folder the server lists as gone. Why: a chat in a
+  private worktree showed the project folder in Changes, Files and the terminal.
+- `chat/ChatView.tsx`: `FilesRoot` is `chatFolder(summary)`, so links to files resolve in the
+  checkout. `panel/Commit.tsx` (ours) matches its chat by the same folder.
+- `Composer.tsx`: @ mentions, commands and skills read the chat's checkout; the project chip's
+  tooltip names it; a project whose folder is gone gets the note `folder-gone`
+  (`chat/composerNote.ts`, `goneFolderNote`: the server's own sentence) before a send.
+- `panel/Changes.tsx`: a gone project folder says "This folder is gone" instead of "Not a git
+  repository".
+- `ChatList.tsx`: a gone project's name says so on hover (`title`); no new look on the row.
+- `workspace.ts`: New chat and Ctrl+T move off a project whose folder is gone, as off a removed
+  one.
+
 ### Removed here (13)
 
 - `apps/desktop/src/host/chat/**` (6 files: `describe`, `index`, `reader`, `session`, `store`,
