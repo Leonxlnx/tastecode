@@ -13,7 +13,9 @@ const TAB_GAP = 12
 const TAB_MS = 320
 const TAB_EASE = 'cubic-bezier(0.25, 1, 0.5, 1)'
 const TAB_NARROW = 56
-const TAB_MIN = 34
+/** The least room a tab that is not up keeps before it folds into "N more" (panel.css: .yl-ptab
+    min-width and the folding max-width say the same): an icon and the start of its title. */
+export const TAB_MIN = 96
 const TAB_FOOT = 8
 const ROW_GAP = 4
 const UP_BASE = 43

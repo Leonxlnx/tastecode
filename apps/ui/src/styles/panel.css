@@ -317,7 +317,7 @@
   display: flex;
   flex: 0 1 auto;
   width: 176px;
-  min-width: 34px;
+  min-width: 96px;
   height: calc(var(--nd-head-h) - var(--nd-tab-top));
   margin-top: var(--nd-tab-top);
   overflow: hidden;
@@ -462,7 +462,7 @@
 }
 
 .yl-ptabs__list[data-folding] .yl-ptab:not([data-on]) {
-  max-width: 34px;
+  max-width: 96px;
 }
 
 .yl-ptabs__list[data-folding] .yl-ptab[data-on] {
