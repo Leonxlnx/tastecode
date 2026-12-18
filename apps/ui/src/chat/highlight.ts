@@ -24,6 +24,15 @@ export type Painted = { lang: string; text: string; pieces: readonly Piece[] }
 /** How long a block that's still arriving waits between two paintings. */
 export const STREAM_MS = 400
 
+/**
+ * A painting reads the whole block and draws all its pieces again, so its cost grows with the
+ * block: a 250-line block cost about 10 ms of script a painting, every 400 ms, and each
+ * painting changed the colours of lines already shown. A longer block waits longer: this many
+ * milliseconds per character, from STREAM_MS up to STREAM_MAX_MS.
+ */
+export const STREAM_MS_PER_CHAR = 0.1
+export const STREAM_MAX_MS = 2500
+
 /** Longer than this, a block stays plain: reading it would hold the window up. */
 export const MAX_PAINT = 200_000
 
@@ -329,10 +338,11 @@ export class Painter {
       this.timer = undefined
       return void this.start()
     }
+    const wait = Math.max(this.wait, Math.min(STREAM_MAX_MS, this.text.length * STREAM_MS_PER_CHAR))
     this.timer ??= setTimeout(() => {
       this.timer = undefined
       void this.start()
-    }, this.wait)
+    }, wait)
   }
 
   private async start() {

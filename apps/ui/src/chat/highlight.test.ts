@@ -124,6 +124,23 @@ describe('Painter: when a block is painted', () => {
     expect(runs.at(-1)!.length).toBeGreaterThan(runs[0]!.length)
   })
 
+  it('paints a long streaming block less often, as its painting costs more', async () => {
+    const { painter, runs } = make()
+    painter.see(true)
+    // A 250-line block (about 18,000 characters) still arriving, a piece every 50 ms for 6 s.
+    let text = 'x'.repeat(18_000)
+    for (let i = 0; i < 120; i++) {
+      text += `line ${i}\n`
+      painter.want('ts', text, false)
+      await vi.advanceTimersByTimeAsync(50)
+    }
+    // Every 400 ms it was painted 15 times; at about 1.8 s apart, three or four.
+    expect(runs.length).toBeGreaterThan(0)
+    expect(runs.length).toBeLessThanOrEqual(4)
+    // A short one keeps its pace.
+    expect(STREAM_MS).toBe(400)
+  })
+
   it('paints a block at once when its fence closes, and only once', async () => {
     const { painter, runs, shown } = make()
     painter.see(true)
