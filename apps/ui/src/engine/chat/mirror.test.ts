@@ -355,7 +355,7 @@ describe('tools', () => {
     expect(chat.history().items[0]).toMatchObject({
       name,
       tool: 'other',
-      title: 'Read the page in the Browser',
+      title: 'Browser read text',
       detail: '#count',
     })
   })
@@ -380,15 +380,15 @@ describe('tools', () => {
     expect(chat.history().items.slice(0, 3)).toEqual([
       expect.objectContaining({
         tool: 'other',
-        title: 'Open a page in the Browser',
+        title: 'Browser open',
         detail: '127.0.0.1:5102',
       }),
       expect.objectContaining({
         tool: 'web',
-        title: 'Open a page in the Browser',
+        title: 'Browser navigate',
         detail: 'example.com/docs',
       }),
-      expect.objectContaining({ tool: 'other', title: 'Click in the Browser', detail: '4, 9' }),
+      expect.objectContaining({ tool: 'other', title: 'Browser click', detail: '4, 9' }),
     ])
     for (const row of chat.history().items.slice(0, 3))
       expect(row).not.toMatchObject({ detail: PRODUCT_NAME })
@@ -564,7 +564,7 @@ describe('asks', () => {
         kind: 'tool',
         tool: 'other',
         name: 'mcp__tastecode__browser_open',
-        title: 'Open a page in the Browser',
+        title: 'Browser open',
         detail: '127.0.0.1:5102',
         state: 'asking',
         always: ALWAYS,
@@ -585,7 +585,7 @@ describe('asks', () => {
       expect.objectContaining({
         id: 'ask:a2',
         state: 'running',
-        title: 'Open a page in the Browser',
+        title: 'Browser open',
       }),
     ])
   })

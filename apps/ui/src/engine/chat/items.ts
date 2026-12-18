@@ -107,6 +107,8 @@ function ownToolWords(
   tool: string,
   fields: Record<string, unknown>,
 ): { tool: ChatToolKind; title: string; detail?: string } | undefined {
+  // The row's name made from the tool's id, as every tool without words of its own has it.
+  const named = plain(tool) || tool
   const url = str(fields['url'])
   const selector = oneLine(str(fields['selector']), 120)
   const point =
@@ -124,29 +126,29 @@ function ownToolWords(
   switch (tool) {
     case 'browser_open':
     case 'browser_navigate':
-      return words(opens, TOOL.browserOpen, site(url))
+      return words(opens, named, site(url))
     case 'browser_click':
-      return words('other', TOOL.browserClick, selector || point)
+      return words('other', named, selector || point)
     case 'browser_type':
-      return words('other', TOOL.browserType, selector)
+      return words('other', named, selector)
     case 'browser_scroll':
-      return words('other', TOOL.browserScroll)
+      return words('other', named)
     case 'browser_read_text':
-      return words('other', TOOL.browserRead, selector)
+      return words('other', named, selector)
     case 'browser_screenshot':
-      return words('other', TOOL.browserLook)
+      return words('other', named)
     case 'browser_console':
-      return words('other', TOOL.browserConsole)
+      return words('other', named)
     case 'computer_screenshot':
-      return words('other', TOOL.computerLook)
+      return words('other', named)
     case 'computer_click':
-      return words('other', TOOL.computerClick, point)
+      return words('other', named, point)
     case 'computer_type':
-      return words('other', TOOL.computerType)
+      return words('other', named)
     case 'computer_key':
-      return words('other', TOOL.computerKey, oneLine(str(fields['keys']), 60))
+      return words('other', named, oneLine(str(fields['keys']), 60))
     case 'computer_scroll':
-      return words('other', TOOL.computerScroll, point)
+      return words('other', named, point)
   }
   return undefined
 }

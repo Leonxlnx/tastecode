@@ -20,20 +20,6 @@ export const TOOL = {
   webSearch: 'Search the web',
   skill: 'Skill',
   findTools: 'Find tools',
-  /** The app's own Browser and computer tools, in what they do. New (they read "Browser open"
-      and the like before, after the tool's id). */
-  browserOpen: 'Open a page in the Browser',
-  browserClick: 'Click in the Browser',
-  browserType: 'Type in the Browser',
-  browserScroll: 'Scroll in the Browser',
-  browserRead: 'Read the page in the Browser',
-  browserLook: 'Look at the page in the Browser',
-  browserConsole: "Read the Browser's console",
-  computerLook: 'Look at the screen',
-  computerClick: 'Click on the computer',
-  computerType: 'Type on the computer',
-  computerKey: 'Press keys on the computer',
-  computerScroll: 'Scroll on the computer',
   plan: 'Plan',
   /** An automatic reviewer deciding on a risky step. Classic client: "Auto-review" (ui/approval-modes.ts). */
   review: 'Auto-review',
