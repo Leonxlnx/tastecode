@@ -1,0 +1,160 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('../host', () => ({
+  host: { available: true, engine: true, demo: false, send: () => {}, on: () => () => {} },
+  shellName: () => 'Explorer',
+  request: () => new Promise(() => {}),
+  revealEntry: () => {},
+}))
+vi.mock('../running', () => ({ drawRunning: () => () => {} }))
+vi.mock('../system', () => ({ WINDOWS: true }))
+vi.mock('../features/sidebar/ArchiveSetting', () => ({ ArchiveSetting: () => null }))
+vi.mock('./McpServers', () => ({ McpServers: () => null }))
+vi.mock('./SkillList', () => ({ SkillList: () => null }))
+
+const { Settings, SETTINGS_SECTION_IDS } = await import('../Settings')
+const { searchSettings, SEARCH_INDEX } = await import('./SettingsSearch')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+HTMLElement.prototype.showPopover ??= () => {}
+HTMLElement.prototype.hidePopover ??= () => {}
+Element.prototype.scrollIntoView ??= () => {}
+
+let root: Root
+let page: HTMLElement
+let closed = 0
+let picked: string[] = []
+beforeEach(() => {
+  closed = 0
+  picked = []
+  page = document.createElement('div')
+  document.body.append(page)
+  root = createRoot(page)
+  act(() =>
+    root.render(
+      <Settings
+        section="about"
+        onClose={() => (closed += 1)}
+        onSection={(section) => picked.push(section)}
+      />,
+    ),
+  )
+})
+afterEach(() => {
+  act(() => root.unmount())
+  page.remove()
+})
+
+const field = () => page.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')!
+const focus = () => act(() => field().focus())
+const type = (value: string) => {
+  focus()
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), value)
+    field().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+const press = (key: string) =>
+  act(() => {
+    field().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+const found = () =>
+  [...page.querySelectorAll('.yl-set__found [role="option"]')].map((o) => o.textContent)
+const shown = () => page.querySelector('.yl-set__nav [aria-current="page"]')?.textContent
+const pages = SETTINGS_SECTION_IDS.map((id) => ({ id, label: id }))
+
+describe('Settings search index', () => {
+  it('has entries for every Settings page, and for nothing that is not one', () => {
+    expect(Object.keys(SEARCH_INDEX).sort()).toEqual([...SETTINGS_SECTION_IDS].sort())
+    for (const id of SETTINGS_SECTION_IDS) expect(SEARCH_INDEX[id].length, id).toBeGreaterThan(0)
+  })
+
+  it('finds a page by its name, even with no entry of its own', () => {
+    expect(searchSettings('schedules', pages).map((hit) => hit.section)).toContain('schedules')
+  })
+
+  it('finds a setting by the words a person would type', () => {
+    const where = (query: string) =>
+      searchSettings(query, pages).map((hit) => `${hit.section}:${hit.label}`)
+    expect(where('dark')).toContain('general:Appearance')
+    expect(where('wallpaper')).toContain('appearance:Picture background')
+    expect(where('mcp')).toContain('connections:Every agent’s servers')
+    expect(where('sign in')[0]).toMatch(/^(agents:Add account|github:GitHub)/)
+    expect(where('xyzzy')).toEqual([])
+    expect(where('   ')).toEqual([])
+  })
+
+  it('leaves out a page the app does not show', () => {
+    const hits = searchSettings(
+      'cookies',
+      pages.filter((one) => one.id !== 'browser'),
+    )
+    expect(hits).toEqual([])
+  })
+})
+
+describe('Settings search field', () => {
+  it('lists matches grouped by page and never moves the page by typing', () => {
+    type('theme')
+    expect(found()).toContain('Appearance')
+    expect(page.querySelector('.yl-set__group')?.textContent).toBe('General')
+    expect(shown()).toBe('About')
+    expect(picked).toEqual([])
+  })
+
+  it('says so in one line when nothing matches', () => {
+    type('xyzzy')
+    expect(page.querySelector('.yl-set__found')?.textContent).toBe('Nothing in Settings matches.')
+  })
+
+  it('opens the page on Enter and again on a press, and clears the field', () => {
+    type('theme')
+    press('Enter')
+    expect(shown()).toBe('General')
+    expect(picked).toEqual(['general'])
+    expect(field().value).toBe('')
+    type('wallpaper')
+    act(() => page.querySelector<HTMLElement>('.yl-set__found [role="option"]')!.click())
+    expect(shown()).toBe('Appearance')
+  })
+
+  it('moves with the arrow keys', () => {
+    type('sign in')
+    expect(found().length).toBeGreaterThan(1)
+    press('ArrowDown')
+    press('Enter')
+    expect(picked.length).toBe(1)
+  })
+
+  it('clears on Escape first and only then lets Escape do its old work', () => {
+    type('theme')
+    press('Escape')
+    expect(field().value).toBe('')
+    expect(closed).toBe(0)
+    expect(page.querySelector('.yl-set__found')).toBeNull()
+    act(() => {
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.activeElement).not.toBe(field())
+  })
+
+  it('brings the setting up with the found ring', async () => {
+    vi.useFakeTimers()
+    try {
+      type('picture background')
+      press('Enter')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(900)
+      })
+      const marked = page.querySelector<HTMLElement>('[data-found]')
+      expect(marked).not.toBeNull()
+      expect(marked?.classList.contains('yl-set')).toBe(false)
+      expect(marked?.textContent).toContain('Picture background')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

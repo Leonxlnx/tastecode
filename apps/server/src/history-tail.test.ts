@@ -464,8 +464,8 @@ describe('the indexed newest history page', () => {
     const store = newStore()
     const append = (events: DomainEvent[]) =>
       store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
-    // The first turn repeats an item, so the whole log compacts and keeps only
-    // the newest turn's diff; no later turn repeats anything.
+    // The first turn repeats an item, so the whole log compacts; it keeps each
+    // turn's own diff (an ended turn's card reads it); no later turn repeats anything.
     append(plainTurn(0))
     for (let index = 1; index < 30; index += 1) {
       const turnId = `turn-${index}`
@@ -479,7 +479,7 @@ describe('the indexed newest history page', () => {
     }
 
     const expected = expectedPage(store, 3)
-    expect(expected.events.filter(({ event }) => event.type === 'diff.updated')).toHaveLength(1)
+    expect(expected.events.filter(({ event }) => event.type === 'diff.updated')).toHaveLength(3)
     for (const firstReadRows of [1, 4, 16]) {
       const page = readIndexedNewestHistoryPage(store, THREAD, 3, firstReadRows)
       if (page) expect(page).toEqual(expected)
