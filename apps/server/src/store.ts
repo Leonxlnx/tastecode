@@ -328,6 +328,8 @@ const TURN_DIFF_INDEX_VERSION = 'turn_diff_events_v1'
 const RECOVERY_STATE_VERSION = 'recovery_lifecycles_v3'
 const BOUNDED_REPLAY_SNAPSHOTS_VERSION = 'bounded_replay_snapshots_v1'
 const CHRONOLOGICAL_REPLAY_SNAPSHOTS_VERSION = 'chronological_replay_snapshots_v1'
+/** Replays saved before compaction kept each turn's own token counts lacked them. */
+const TOKEN_COUNT_REPLAY_SNAPSHOTS_VERSION = 'token_count_replay_snapshots_v1'
 // Every row this build writes lands in the history index in the same step. A
 // row above this sequence was written by another build, or by this one just
 // before a crash, and may be missing from the index.
@@ -1627,6 +1629,14 @@ export class Store {
         this.#db
           .prepare('INSERT INTO schema_migrations (name) VALUES (?)')
           .run(CHRONOLOGICAL_REPLAY_SNAPSHOTS_VERSION)
+      })
+    }
+    if (!completedMigrations.has(TOKEN_COUNT_REPLAY_SNAPSHOTS_VERSION)) {
+      this.#transaction(() => {
+        this.#db.exec('DELETE FROM thread_replay_snapshots')
+        this.#db
+          .prepare('INSERT OR REPLACE INTO schema_migrations (name) VALUES (?)')
+          .run(TOKEN_COUNT_REPLAY_SNAPSHOTS_VERSION)
       })
     }
     if (!completedMigrations.has(BOUNDED_REPLAY_SNAPSHOTS_VERSION)) {
