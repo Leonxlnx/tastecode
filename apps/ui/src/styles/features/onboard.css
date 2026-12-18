@@ -273,6 +273,8 @@ button.f-onboard__row:hover {
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
   background: color-mix(in srgb, var(--yl-paper) 94%, transparent);
+  max-height: max(220px, calc(100vh - var(--nd-head-h) - 300px));
+  overflow-y: auto;
 }
 
 .f-onboard--window .f-onboard__foot {

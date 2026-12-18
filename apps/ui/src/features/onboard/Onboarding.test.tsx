@@ -59,6 +59,10 @@ vi.mock('../backdrop/home', () => ({ HomeBackdrop: () => null }))
 vi.mock('../../WindowControls', () => ({ WindowControls: () => null }))
 vi.mock('../../ProviderLogo', () => ({ ProviderLogo: () => null }))
 vi.mock('../../settings/SignInScreen', () => ({ default: () => null }))
+vi.mock('../../icons', async (real) => ({
+  ...(await real<typeof import('../../icons')>()),
+  RunningIcon: () => null,
+}))
 
 const { Onboarding } = await import('./Onboarding')
 const state = await import('./state')
