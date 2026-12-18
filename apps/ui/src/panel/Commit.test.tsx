@@ -33,9 +33,9 @@ const chats = {
 vi.mock('../chat/store', () => ({
   useCurrentChat: () => chats.current,
   useSummary: () => chats.summary,
-  useChat: () => {
+  useChatInfo: () => {
     chats.reads++
-    return { info: chats.info }
+    return chats.info
   },
   sendMessage: (...args: unknown[]) => {
     chats.said.push(args)

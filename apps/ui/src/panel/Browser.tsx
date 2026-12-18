@@ -21,7 +21,7 @@ import {
 import { critiqueParts, pageWidth } from '../features/browser/critique'
 import { handToBox } from '../features/answers/drafts'
 import { takeAsk, usePanelAsk } from '../features/links/open'
-import { useChat, useCurrentChat } from '../chat/store'
+import { useChatTakesImages, useCurrentChat } from '../chat/store'
 import { host, listPorts } from '../host'
 import {
   ArrowIcon,
@@ -309,7 +309,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   // New chat), a tab's to the chat its tab names.
   const shownChat = useCurrentChat()
   const boxChat = tab ? (tab.chat ?? null) : shownChat
-  const images = useChat(boxChat).info?.can?.images !== false
+  const images = useChatTakesImages(boxChat)
   const [notesOn, setNotesOn] = useState(false)
   const [round, setRound] = useState<NotesState>({ notes: [], status: 'empty' })
   const [said, setSaid] = useState<string | null>(null)

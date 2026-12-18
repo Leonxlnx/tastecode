@@ -51,7 +51,7 @@ vi.mock('../../chat/store', async () => {
     useCurrentChat: () => useSyncExternalStore(follow, () => chat.current),
     useSummary: (id: string | null) =>
       id ? { id, cwd: folder.cwd, title: 'A chat', state: 'idle' } : null,
-    useChat: (id: string | null) => ({ info: id ? { setup: SETUP } : null }),
+    useChatInfo: (id: string | null) => (id ? { setup: SETUP } : null),
     sendMessage: (to: string | null, parts: unknown, setup: unknown) => {
       sent.push({ chat: to, parts, setup })
       return to ?? 'new'
