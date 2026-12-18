@@ -1035,6 +1035,8 @@ export function Turn({
   const armedHere = useArmedTurn(chat, item.id)
   const limit = !!item.limit || atLimit || armedHere
   const card = last && !busy && (!!item.cut || limit)
+  // The cut card says it all (and has Continue): the line under it would say the same again.
+  const cutCard = card && !!item.cut
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
   return (
@@ -1097,8 +1099,9 @@ export function Turn({
           onSay={onSay}
         />
       )}
+      {(!cutCard || said || onFork || more) && (
       <p className="yl-turn" data-state={item.state} hidden={card || undefined} {...on}>
-        {item.cut ? (
+        {cutCard ? null : item.cut ? (
           item.ms >= 1000 ? (
             `Cut off after ${took(item.ms)} when ${PRODUCT_NAME} closed`
           ) : (
@@ -1142,6 +1145,7 @@ export function Turn({
           </span>
         )}
       </p>
+      )}
     </>
   )
 }
