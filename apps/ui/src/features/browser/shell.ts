@@ -42,8 +42,9 @@ export type SitePermissionEntry = {
   permissions: Partial<Record<'camera' | 'microphone' | 'notifications', 'allow' | 'block'>>
 }
 
-/** A Browser page stopped answering (a busy loop), or answers again. */
-export type BrowserPageState = 'unresponsive' | 'responsive'
+/** A Browser page stopped answering (a busy loop), or answers again; or it flooded its console
+    so hard that the shell slowed it down or ended it (apps/desktop browser-console.ts). */
+export type BrowserPageState = 'unresponsive' | 'responsive' | 'flooded'
 
 type BrowserShell = {
   onBrowserShortcut?: (listener: (guestId: number, action: BrowserKey) => void) => () => void

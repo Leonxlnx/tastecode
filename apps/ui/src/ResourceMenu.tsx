@@ -12,11 +12,12 @@
  * The behaviour is the classic client's (apps/web `ComposerResourcePicker.tsx` and its
  * trigger in `Composer.tsx`); the lists come from TasteCode's server through the engine
  * (features/composer/resources.ts). The + menu's Skills and MCP servers rows start the same
- * way: a `$` or `@` where you were typing.
+ * way: a `$` or `@` where you were typing. A typed `@` lists the project's files instead
+ * (Yolren's mentions, MentionMenu.tsx); only the + menu's MCP servers row lists servers.
  *
  * It listens to the box itself (its input, keys and blur), so the box only mounts it.
  */
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { ChatCommand, ResourceItem } from '@yolren/contracts'
 import { SlashMenu, type MenuKind } from './SlashMenu'
 import { askResources, useResources } from './features/composer/resources'
@@ -60,6 +61,9 @@ export function useResourceMenu({
   // The last marker typed, so a closing sheet keeps its words.
   const [marker, setMarker] = useState<Marker>('$')
   const [lit, setLit] = useState<string | null>(null)
+  // A typed @ lists the project's files (MentionMenu.tsx); servers are listed for the @ the
+  // + menu's MCP servers row puts in, until that @ is gone.
+  const servers = useRef(false)
   const [shut, setShut] = useState<string | null>(null)
   const list = useResources(KINDS[marker], cwd ?? '', agent, account)
   const items = typing && cwd ? ranked(list?.items ?? [], typing.query, typing.taken) : []
@@ -87,8 +91,10 @@ export function useResourceMenu({
   const read = () => {
     const box = field.current
     const range = box && selectionIn(box)
-    const found = range?.collapsed ? triggerAt(range.startContainer, range.startOffset) : null
+    const at = range?.collapsed ? triggerAt(range.startContainer, range.startOffset) : null
+    const found = at?.marker === '@' && !servers.current ? null : at
     if (!found || !box) {
+      servers.current = false
       setTyping(null)
       setShut(null)
       return
@@ -116,6 +122,7 @@ export function useResourceMenu({
     caretAt(span)
     const after = found.node.data.slice(found.end)
     document.execCommand('insertText', false, `${item.token}${/^\s/.test(after) ? '' : ' '}`)
+    servers.current = false
     setTyping(null)
   }
 
@@ -167,6 +174,7 @@ export function useResourceMenu({
     const box = field.current
     if (!box) return
     box.focus({ preventScroll: true })
+    servers.current = to === '@'
     const at = place()
     caretAt(at)
     const before =
@@ -187,5 +195,10 @@ export function useResourceMenu({
       kind={kind}
     />
   )
-  return { menu, start }
+  return {
+    menu,
+    start,
+    /** The @ at the caret lists MCP servers (put in by the + menu), not files. */
+    serving: () => servers.current,
+  }
 }

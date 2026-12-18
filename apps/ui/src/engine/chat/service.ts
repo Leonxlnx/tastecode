@@ -46,6 +46,7 @@ import { createQueue } from './queue'
 import { createReview } from './review'
 import type { PlacesService } from './places'
 import { atRest, sending, stopping, summaryOf, track, type Live } from './summary'
+import { createWaiting } from './waiting'
 import {
   ACCOUNT_LATER,
   FILE_NOT_ATTACHED,
@@ -219,21 +220,90 @@ export function createChatService(deps: {
   let watching = false
   let listOwed = false
 
+  /** What waits for you in each chat (waiting.ts), for the overview of all of them. */
+  const waiting = createWaiting({
+    kept: deps.kept,
+    cwdOf: (threadId) => {
+      const entry = projects.session(threadId)
+      return entry && !entry.project.chat ? entry.project.path : ''
+    },
+  })
+  /** Chats whose newest page is being read for what waits in them. `ended`: asks and
+      questions that ended meanwhile; `stale`: a turn began or ended meanwhile (read again). */
+  const reading = new Map<string, { ended: Set<string>; stale: boolean }>()
+  /** Chats read for the ask or question the server lists them waiting on, while it does. */
+  const readForStatus = new Set<string>()
+
+  function readWaiting(threadId: string) {
+    if (reading.has(threadId)) return
+    const run = { ended: new Set<string>(), stale: false }
+    reading.set(threadId, run)
+    request('thread.history', { threadId, peek: true, page: { turnLimit: 1 } })
+      .then((history) => {
+        reading.delete(threadId)
+        if (run.stale) return readWaiting(threadId)
+        if (
+          waiting.read(
+            threadId,
+            history.events.map((entry) => entry.event),
+            run.ended,
+          )
+        )
+          tellList()
+      })
+      .catch(() => {
+        // Not read (the line went, or the chat did): the next list or reconnect asks again.
+        reading.delete(threadId)
+        readForStatus.delete(threadId)
+      })
+  }
+
+  /** Reads what waits in the chats the list says wait on you and nothing here explains, and
+      in those last seen with a plan waiting; forgets what waited in chats that are gone. */
+  function readWaitingAll() {
+    if (!projects.known) return
+    const listed = new Set<string>()
+    for (const project of projects.projects())
+      for (const session of project.sessions) {
+        listed.add(session.id)
+        const asks = session.status === 'approval' || session.status === 'input'
+        if (!asks) {
+          readForStatus.delete(session.id)
+          continue
+        }
+        if (readForStatus.has(session.id)) continue
+        if (waiting.of(session.id)?.some((one) => one.kind !== 'plan')) continue
+        readForStatus.add(session.id)
+        readWaiting(session.id)
+      }
+    for (const id of waiting.keptPlans())
+      if (listed.has(id)) readWaiting(id)
+      else waiting.forget(id)
+    let gone = false
+    for (const id of waiting.ids()) if (!listed.has(id) && waiting.forget(id)) gone = true
+    if (gone) tellList()
+  }
+
   /* ---------- The list ---------- */
 
   function summaries(): ChatSummary[] {
     const list: ChatSummary[] = []
     for (const project of projects.projects())
-      for (const session of project.sessions)
+      for (const session of project.sessions) {
+        const kind = local.kind(session.id)
+        // A side chat's or the editor's asks are answered where they were asked.
+        const waits = kind ? undefined : waiting.of(session.id)
         list.push(
           summaryOf(project, session, {
             id: local.uiId(session.id),
             live: lives.get(session.id),
             unread: local.unread(session.id),
-            kind: local.kind(session.id),
+            kind,
             archived: places.archived(session),
+            ...(waits ? { waiting: waits } : {}),
           }),
         )
+      }
     for (const [ui, row] of fresh) {
       if (row.thread && projects.session(row.thread)) fresh.delete(ui)
       else list.push(row.summary)
@@ -268,6 +338,7 @@ export function createChatService(deps: {
       accountOwed.delete(threadId)
       chat.mirror.patchInfo({ account: entry.session.accountId ?? 'default' })
     }
+    readWaitingAll()
     tellList()
     if (projects.known && wanted.size > 0) {
       const asked = [...wanted]
@@ -413,7 +484,20 @@ export function createChatService(deps: {
       }
       return
     }
+    const read = reading.get(threadId)
+    if (read) {
+      if (event.type === 'approval.resolved' || event.type === 'user_input.resolved')
+        read.ended.add(event.id)
+      else if (
+        event.type === 'turn.started' ||
+        event.type === 'turn.completed' ||
+        event.type === 'thread.error'
+      )
+        read.stale = true
+    }
+    const waited = waiting.heard(threadId, event)
     const changed = track(lives, threadId, event)
+    if (waited && !changed) tellList()
     if (changed) {
       // Finished while nobody may have been looking: unread, until the window says it's seen.
       if (changed.ended && !local.kind(threadId)) local.setUnread(threadId, true)
@@ -471,6 +555,12 @@ export function createChatService(deps: {
   connection.onResync(() => {
     // What was noted from events may have missed some: the list (read again) says.
     lives.clear()
+    // So may what waits: it is read again with the list.
+    waiting.clear()
+    readForStatus.clear()
+    for (const run of reading.values()) run.stale = true
+    readWaitingAll()
+    tellList()
     for (const chat of chats.values()) if (chat.thread) void recover(chat)
   })
 
