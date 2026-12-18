@@ -32,7 +32,10 @@ import { FailedIcon, PlusIcon, RefreshIcon, RunningIcon } from '../icons'
 import { ChevronIcon } from '../pages/NavIcons'
 import { Field, Heading, Segments } from '../Settings'
 import { Tip } from '../Tip'
+import { useEscapeCloses } from './escape'
+import { Looking } from './Looking'
 import '../styles/features/mcp.css'
+import { possessive } from '../possessive'
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
 
@@ -78,6 +81,7 @@ function ServerRow({
   const [busy, setBusy] = useState<AgentMcpAction | null>(null)
   const [error, setError] = useState('')
   const [said, setSaid] = useState('')
+  useEscapeCloses(removing, () => setRemoving(false))
   const signIn = state.signIn?.server === server.id ? state.signIn : undefined
   const waiting = signIn?.state === 'waiting'
   const end = stateOf(server, waiting)
@@ -196,7 +200,7 @@ function ServerRow({
                 : fromText(server.origin, agentName)}
             </p>
             {open && server.tools.length > 0 && (
-              <ul className="f-mcp-tools" aria-label={`${server.name}’s tools`}>
+              <ul className="f-mcp-tools" aria-label={`${possessive(server.name)} tools`}>
                 {server.tools.map((tool) => (
                   <li key={tool.name} className="f-mcp-tool">
                     <span className="f-mcp-tool__name">{tool.name}</span>
@@ -302,6 +306,7 @@ function AddServer({
   const [form, setForm] = useState({ name: '', kind: 'http' as 'http' | 'stdio', target: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useEscapeCloses(adding, () => setAdding(false))
   const nameOk = /^[\w.-]{1,64}$/.test(form.name.trim())
   const targetOk =
     form.kind === 'http' ? /^https?:\/\/\S+$/.test(form.target.trim()) : !!form.target.trim()
@@ -408,6 +413,7 @@ function TurnOffByName({
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  useEscapeCloses(open, () => setOpen(false))
   const ok = !!name.trim()
   const turnOff = async () => {
     if (!ok || busy) return
@@ -417,7 +423,9 @@ function TurnOffByName({
     setBusy(false)
     if (!done.ok) return setError(done.error ?? 'It couldn’t be turned off.')
     setOpen(false)
-    onDone(`${name.trim()} is off in this project. ${agentName}’s own settings stay as they are.`)
+    onDone(
+      `${name.trim()} is off in this project. ${possessive(agentName)} own settings stay as they are.`,
+    )
     setName('')
   }
   return (
@@ -433,7 +441,7 @@ function TurnOffByName({
         <span className="yl-set__icon yl-set__plus" data-open={open || undefined}>
           <PlusIcon />
         </span>
-        Turn off one of {agentName}’s own…
+        Turn off one of {possessive(agentName)} own…
       </button>
       <div className="yl-acc" data-open={open || undefined} inert={!open}>
         <div className="yl-acc__inner">
@@ -445,7 +453,7 @@ function TurnOffByName({
             }}
           >
             <Field
-              label={`Its name in ${agentName}’s settings`}
+              label={`Its name in ${possessive(agentName)} settings`}
               value={name}
               placeholder="github"
               focus={open}
@@ -515,16 +523,13 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
       </Heading>
       <p className="yl-set__hint">
         {agentName
-          ? `What ${agentName}’s chats load${project ? ` in ${project}` : ''}: the servers added here, and the ones in ${agentName}’s own settings.`
+          ? `What ${possessive(agentName)} chats load${project ? ` in ${project}` : ''}: the servers added here, and the ones in ${possessive(agentName)} own settings.`
           : `Each agent’s servers, as ${PRODUCT_NAME} gives them to its chats.`}
       </p>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
           {!state.agentsKnown ? (
-            <p className="yl-set__loading">
-              <RunningIcon kind="chase" />
-              Looking for your agents…
-            </p>
+            <Looking className="yl-set__loading" running />
           ) : !state.agent ? (
             <p className="yl-set__loading">No agent is installed yet.</p>
           ) : !cwd ? (
@@ -590,7 +595,8 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
       )}
       {current?.known && !current.listed && !noMcp && (
         <p className="yl-set__hint yl-set__hint--after">
-          Servers in {agentName}’s own settings load in its chats, but can’t be shown here.
+          Servers in {possessive(agentName)} own settings load in its chats, but can’t be shown
+          here.
         </p>
       )}
     </>

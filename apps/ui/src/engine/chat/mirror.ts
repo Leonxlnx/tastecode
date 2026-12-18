@@ -36,7 +36,7 @@ import type {
   UserInputRequest,
 } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
-import { filesOf, mergeFiles } from './diff'
+import { dropFiles, filesOf, mergeFiles } from './diff'
 import { withPaths } from './images'
 import { endedWithTurn } from './helpers'
 import { parseToolCall } from '../core/dev'
@@ -112,6 +112,9 @@ type Turn = {
   /** The steps that ended failed with nothing heard after them: on a Stop, an agent ends
       what still runs as failed just before the turn's end, so these were stopped. */
   lastFailed?: string[]
+  /** The steps that had already failed when the user pressed Stop in this window: real
+      failures (a command that exited 1 before a silent model call), not cut off by it. */
+  failedBeforeStop?: string[]
 }
 
 type Ask = {
@@ -345,6 +348,7 @@ export class ChatMirror {
         // A turn that has ended (its changes undone since) isn't under way again.
         if (this.turn?.id === event.turnId || !this.at.has(`turn:${event.turnId}`))
           this.turnFor(event.turnId).diff = event.diff
+        else this.diffAfterEnd(event.turnId, event.diff)
         break
       case 'approval.requested':
         this.asked(event.request)
@@ -583,6 +587,7 @@ export class ChatMirror {
     // was stopped. A row has no stopped state of its own (host-contracts ChatItem).
     if (state === 'stopped') {
       for (const row of turn.lastFailed ?? []) {
+        if (turn.failedBeforeStop?.includes(row)) continue
         const item = this.rowAt(row)
         if (item?.kind !== 'tool' || item.state !== 'failed') continue
         const helper = item.helper ? { helper: endedWithTurn(item.helper, 'stopped') } : {}
@@ -649,6 +654,55 @@ export class ChatMirror {
     }
     this.asks.clear()
     this.askRows.clear()
+  }
+
+  /**
+   * A turn's change that came after its end: the server works it out from the turn's
+   * checkpoint then, for an agent that reports none of its own. It knows which files were
+   * there before, which the agent's own items may not (a whole-file Write reads as a new
+   * file), so the turn's card and the chat's count go by it. An empty one (the change was
+   * undone since) leaves the card as it was.
+   */
+  private diffAfterEnd(turnId: string, diff: string): void {
+    const rowId = `turn:${turnId}`
+    const row = this.rowAt(rowId)
+    if (row?.kind !== 'turn' || !diff) return
+    const files = this.shownFiles(filesOf(diff))
+    if (files.length === 0) return
+    this.put({ ...row, files })
+    this.tell({ files: mergeFiles(dropFiles(this.info.files, row.files), files) })
+    this.countRows(turnId, files)
+  }
+
+  /**
+   * The turn's file rows say the same as its card once the checkpoint's change is known.
+   * Only a file with one row in the turn: with several, the checkpoint's counts belong to
+   * all of them together and no one row can take them.
+   */
+  private countRows(turnId: string, files: ChatFile[]): void {
+    const rows = new Map<string, string[]>()
+    for (const dev of this.devs.values()) {
+      if (dev.item.turnId !== turnId || dev.item.type !== 'file_change') continue
+      const row = this.rowAt(dev.row)
+      if (row?.kind !== 'tool' || !row.file) continue
+      const at = files.find((file) => samePath(file.path, row.file!.path))
+      if (at) rows.set(at.path, [...(rows.get(at.path) ?? []), dev.row])
+    }
+    for (const [path, ids] of rows) {
+      const file = files.find((one) => one.path === path)
+      const row = ids.length === 1 ? this.rowAt(ids[0]!) : undefined
+      if (!file || row?.kind !== 'tool' || !row.file) continue
+      const { created: _created, ...was } = row.file
+      this.put({
+        ...row,
+        file: {
+          ...was,
+          added: file.added,
+          removed: file.removed,
+          ...(file.created ? { created: true } : {}),
+        },
+      })
+    }
   }
 
   private shownFiles(files: ChatFile[]): ChatFile[] {
@@ -1080,6 +1134,17 @@ export class ChatMirror {
   /** Whether a turn is under way, as far as the events say. */
   get running(): boolean {
     return this.turn !== undefined
+  }
+
+  /**
+   * The user pressed Stop in this window. What had failed by then failed on its own and keeps
+   * saying so when the turn ends stopped; only what fails from now on was cut off by the Stop.
+   * A turn stopped elsewhere, or read back from its log, has no such mark and is judged by
+   * what came after each failure alone.
+   */
+  stopAsked(): void {
+    if (this.turn && !this.turn.failedBeforeStop)
+      this.turn.failedBeforeStop = [...(this.turn.lastFailed ?? [])]
   }
 
   /** Nothing is under way after all (the server says so), though the log ends mid-turn. */

@@ -60,6 +60,42 @@ describe('CodeBlock', () => {
     expect(keptPaint('ts', text)).toBeDefined()
   })
 
+  it('draws a long block in groups of lines and leaves finished groups alone as it grows', async () => {
+    vi.useFakeTimers()
+    const line = (i: number) => `const v${i} = "s${i}" // ${i}\n`
+    let text = ''
+    for (let i = 0; i < 45; i++) text += line(i)
+    await draw(<CodeBlock lang="ts" text={text} closed={false} />)
+    await act(() => vi.advanceTimersByTimeAsync(STREAM_MS + 50))
+    const groups = () => [...page.querySelectorAll('pre > code > .f-code-g')]
+    expect(groups()).toHaveLength(3)
+    const [first, second] = groups()
+    const firstHtml = first!.innerHTML
+    const firstNodes = [...first!.querySelectorAll('span')]
+    expect(firstNodes.length).toBeGreaterThan(0)
+    // 30 more lines, in pieces, painted on the way.
+    for (let i = 45; i < 75; i++) {
+      text += line(i)
+      await draw(<CodeBlock lang="ts" text={text} closed={false} />)
+      await act(() => vi.advanceTimersByTimeAsync(100))
+    }
+    await act(() => vi.advanceTimersByTimeAsync(STREAM_MS + 50))
+    expect(groups()).toHaveLength(4)
+    // The first groups are the same elements, with the same spans and the same colours.
+    expect(groups()[0]).toBe(first)
+    expect(groups()[1]).toBe(second)
+    expect(first!.innerHTML).toBe(firstHtml)
+    expect([...first!.querySelectorAll('span')].every((span, i) => span === firstNodes[i])).toBe(
+      true,
+    )
+    // The text is the block's, newlines and all: what a selection or Copy reads.
+    expect(page.querySelector('code')!.textContent).toBe(text)
+    await draw(<CodeBlock lang="ts" text={text + 'end'} closed />)
+    await act(() => vi.advanceTimersByTimeAsync(STREAM_MS))
+    expect(page.querySelector('code')!.textContent).toBe(text + 'end')
+    expect(groups()[0]).toBe(first)
+  })
+
   it('keeps his block and Copy, and adds the language, Wrap and Download beside it', async () => {
     const written: string[] = []
     Object.defineProperty(navigator, 'clipboard', {
@@ -75,6 +111,23 @@ describe('CodeBlock', () => {
     await act(async () => page.querySelectorAll('button')[2]!.click())
     expect(written).toEqual(['print("hi")'])
     expect(page.querySelectorAll('button')[2]!.textContent).toBe('Copied')
+  })
+
+  it('says Copied only when the clipboard took it', async () => {
+    // A window without the focus: the browser refuses the write.
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async () => {
+          throw new DOMException('Document is not focused.', 'NotAllowedError')
+        },
+      },
+    })
+    await draw(<CodeBlock lang="py" text={'print("hi")'} closed />)
+    const copy = () => page.querySelectorAll('button')[2]!
+    await act(async () => copy().click())
+    expect(copy().textContent).toBe('Copy')
+    expect(copy().getAttribute('aria-label')).toBe('Copy py code')
   })
 
   it('wraps every block at once, and keeps the choice', async () => {

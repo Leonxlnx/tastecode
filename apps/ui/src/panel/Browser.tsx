@@ -13,15 +13,17 @@ import { browserShell, type BrowserKey } from '../features/browser/shell'
 import { notesToParts, type PageNote } from '../features/browser/notes'
 import {
   NotesBar,
+  PAGE_ANSWER_MS,
   pagePicture,
   PageNotes,
+  withinTime,
   type NotesState,
   type NoteView,
 } from '../features/browser/PageNotes'
 import { critiqueParts, pageWidth } from '../features/browser/critique'
 import { handToBox } from '../features/answers/drafts'
 import { takeAsk, usePanelAsk } from '../features/links/open'
-import { useChat, useCurrentChat } from '../chat/store'
+import { useChatTakesImages, useCurrentChat } from '../chat/store'
 import { host, listPorts } from '../host'
 import {
   ArrowIcon,
@@ -309,7 +311,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   // New chat), a tab's to the chat its tab names.
   const shownChat = useCurrentChat()
   const boxChat = tab ? (tab.chat ?? null) : shownChat
-  const images = useChat(boxChat).info?.can?.images !== false
+  const images = useChatTakesImages(boxChat)
   const [notesOn, setNotesOn] = useState(false)
   const [round, setRound] = useState<NotesState>({ notes: [], status: 'empty' })
   const [said, setSaid] = useState<string | null>(null)
@@ -717,7 +719,11 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     endNotes()
     setCritiquing(true)
     try {
-      const width = pageWidth(await el.executeJavaScript('innerWidth').catch(() => undefined))
+      // A page can make innerWidth a promise that never settles: past the time a healthy page
+      // takes, the width is not known (as when the read fails) and Critique goes on without it.
+      const width = pageWidth(
+        await withinTime(el.executeJavaScript('innerWidth'), PAGE_ANSWER_MS).catch(() => undefined),
+      )
       const picture = await pagePicture(el, { width: width ?? 1, height: 1 })
       handToBox(boxChat, critiqueParts(picture, el.getURL(), width))
       setSaid('Critique added to the chat box')
@@ -901,7 +907,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
             />
           </div>
         )}
-        {!first && <StartPage ports={ports} onOpen={go} />}
+        {!first && <StartPage ports={ports} onOpen={go} waiting={waiting} />}
       </div>
       {real && <Downloads />}
     </>
@@ -922,18 +928,26 @@ function ServerIcon({ port }: { port: number }) {
   )
 }
 
+/** Said under "Open a page" for a tab held back because its page froze the window last time. */
+export const WAITING_DETAIL =
+  'This page froze the window last time, so it waits. Press Enter in the address or Reload to load it.'
+
 function StartPage({
   ports,
   onOpen,
+  waiting,
 }: {
   ports: { port: number; command: string }[] | null
   onOpen: (url: string) => void
+  waiting: boolean
 }) {
   return (
     <div className="yl-start">
       <div className="yl-start__intro">
         <p className="yl-empty__title">Open a page</p>
-        <p className="yl-empty__detail">Type an address above, or open a server on this machine.</p>
+        <p className="yl-empty__detail">
+          {waiting ? WAITING_DETAIL : 'Type an address above, or open a server on this machine.'}
+        </p>
       </div>
       <h3 className="yl-start__heading">Running here</h3>
       {ports === null ? null : ports.length === 0 ? (

@@ -3,7 +3,11 @@ import {
   browserShortcut,
   forwardBrowserShortcuts,
   isBrowserShortcutMessage,
+  isWindowKey,
+  isWindowKeyMessage,
+  parseWindowChords,
   type BrowserShortcutInput,
+  type WindowChord,
 } from './browser-shortcuts.js'
 
 const key = (
@@ -111,7 +115,7 @@ describe('forwarding guest keys to the window', () => {
       }),
     }
     const embedder = { isDestroyed: () => destroyed, send: vi.fn() }
-    forwardBrowserShortcuts(guest, embedder, 'win32')
+    forwardBrowserShortcuts(guest, embedder, 'win32', () => APP_KEYS)
     const press = (input: BrowserShortcutInput) => {
       const event = { preventDefault: vi.fn() }
       listener!(event, input)
@@ -146,5 +150,118 @@ describe('forwarding guest keys to the window', () => {
     const { embedder, press } = setup(true)
     expect(press(key('F5'))).toHaveBeenCalledOnce()
     expect(embedder.send).not.toHaveBeenCalled()
+  })
+
+  it("takes the window's own keys from the page and sends them back to the window", () => {
+    const { embedder, press } = setup()
+    expect(press(key('Tab', { control: true, code: 'Tab' }))).toHaveBeenCalledOnce()
+    expect(press(key('t', { control: true, code: 'KeyT' }))).toHaveBeenCalledOnce()
+    expect(embedder.send).toHaveBeenNthCalledWith(1, 'harness:windowKey', {
+      key: 'Tab',
+      code: 'Tab',
+      control: true,
+      meta: false,
+      alt: false,
+      shift: false,
+      repeat: false,
+    })
+    expect(embedder.send).toHaveBeenLastCalledWith(
+      'harness:windowKey',
+      expect.objectContaining({ key: 't', control: true }),
+    )
+  })
+
+  it('keeps the Browser key where a window key is the same press', () => {
+    const { embedder, press } = setup()
+    press(key('w', { control: true }))
+    expect(embedder.send).toHaveBeenCalledOnce()
+    expect(embedder.send).toHaveBeenCalledWith('harness:browserShortcut', {
+      guestId: 42,
+      action: 'close',
+    })
+  })
+
+  it("leaves the page every key that is not the window's", () => {
+    const { embedder, press } = setup()
+    expect(press(key('c', { control: true }))).not.toHaveBeenCalled()
+    // Not the window's from a page: an editor's bold and italic, a site's command palette.
+    for (const letter of ['k', 'b', 'i', 'j'])
+      expect(press(key(letter, { control: true }))).not.toHaveBeenCalled()
+    expect(press(key('k'))).not.toHaveBeenCalled()
+    expect(press(key('Tab'))).not.toHaveBeenCalled()
+    expect(embedder.send).not.toHaveBeenCalled()
+  })
+})
+
+// What the window sends (apps/ui appKeys.ts windowChords) plus one Alt chord for the matching.
+const APP_KEYS: WindowChord[] = [
+  { mod: 'primary', key: 't' },
+  { mod: 'primary', key: 'n' },
+  { mod: 'primary', key: ',' },
+  { mod: 'primary', key: 'w' },
+  { mod: 'primary', code: 'Digit1' },
+  { mod: 'primary', key: 'b', alt: true },
+  { mod: 'control', key: 'tab' },
+  { mod: 'control', key: 'tab', shift: true },
+]
+
+describe("the window's own keys", () => {
+  it('match the press exactly, with Shift and Alt as given', () => {
+    expect(isWindowKey(key('T', { control: true }), APP_KEYS, 'win32')).toBe(true)
+    expect(isWindowKey(key('t', { control: true, shift: true }), APP_KEYS, 'win32')).toBe(false)
+    expect(isWindowKey(key('t', { control: true, alt: true }), APP_KEYS, 'win32')).toBe(false)
+    expect(isWindowKey(key('Tab', { control: true, shift: true }), APP_KEYS, 'win32')).toBe(true)
+    expect(isWindowKey(key('b', { control: true, alt: true }), APP_KEYS, 'win32')).toBe(true)
+  })
+
+  it('match a physical key by its code, whatever the layout types there', () => {
+    expect(isWindowKey(key('&', { control: true, code: 'Digit1' }), APP_KEYS, 'win32')).toBe(true)
+    expect(isWindowKey(key('1', { control: true, code: 'Numpad1' }), APP_KEYS, 'win32')).toBe(false)
+  })
+
+  it('leave AltGr characters to the page (AltGr is Ctrl+Alt on Windows)', () => {
+    expect(
+      isWindowKey(key('{', { control: true, alt: true, code: 'KeyB' }), APP_KEYS, 'win32'),
+    ).toBe(false)
+  })
+
+  it('use Cmd on macOS, but Ctrl for the tab keys there too', () => {
+    expect(isWindowKey(key('t', { meta: true }), APP_KEYS, 'darwin')).toBe(true)
+    expect(isWindowKey(key('t', { control: true }), APP_KEYS, 'darwin')).toBe(false)
+    expect(isWindowKey(key('Tab', { control: true }), APP_KEYS, 'darwin')).toBe(true)
+    expect(isWindowKey(key('Tab', { meta: true }), APP_KEYS, 'darwin')).toBe(false)
+  })
+
+  it('are read only from a well-formed list', () => {
+    expect(parseWindowChords([{ mod: 'primary', key: 'K' }])).toEqual([
+      { mod: 'primary', key: 'k', shift: false, alt: false },
+    ])
+    expect(parseWindowChords([{ mod: 'primary', code: 'Digit1', shift: true }])).toEqual([
+      { mod: 'primary', code: 'Digit1', shift: true, alt: false },
+    ])
+    expect(parseWindowChords([{ mod: 'primary' }])).toBeUndefined()
+    expect(parseWindowChords([{ mod: 'super', key: 'k' }])).toBeUndefined()
+    expect(parseWindowChords([{ mod: 'primary', key: 'k', run: 'x' }])).toBeUndefined()
+    expect(parseWindowChords([{ mod: 'primary', key: 'k', shift: 'yes' }])).toBeUndefined()
+    expect(parseWindowChords({ mod: 'primary', key: 'k' })).toBeUndefined()
+    expect(
+      parseWindowChords(Array.from({ length: 201 }, () => ({ mod: 'primary', key: 'k' }))),
+    ).toBeUndefined()
+  })
+
+  it('come back to the window only as a well-formed key', () => {
+    const sent = {
+      key: 'k',
+      code: 'KeyK',
+      control: true,
+      meta: false,
+      alt: false,
+      shift: false,
+      repeat: false,
+    }
+    expect(isWindowKeyMessage(sent)).toBe(true)
+    expect(isWindowKeyMessage({ ...sent, extra: 1 })).toBe(false)
+    expect(isWindowKeyMessage({ ...sent, control: 'yes' })).toBe(false)
+    expect(isWindowKeyMessage({ ...sent, key: '' })).toBe(false)
   })
 })

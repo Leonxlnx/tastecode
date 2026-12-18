@@ -565,6 +565,16 @@ const BACKGROUND_PROVIDERS = [
 const EMPTY_QUEUE_CACHE_LIMIT = 128
 
 /**
+ * At most this much of a chat's undone files (their bytes before and after) is kept for Put
+ * back until its next turn; past it the oldest undo goes first. Each undo is also capped
+ * (diff-review.ts), so a chat's newest undo is always kept.
+ */
+export const REVIEW_UNDO_LIMITS = { bytesPerChat: 64 * 1024 * 1024 }
+
+const undoBytes = (rejected: RejectedFiles) =>
+  rejected.files.reduce((sum, one) => sum + (one.before?.length ?? 0) + (one.after?.length ?? 0), 0)
+
+/**
  * Owns every live agent session.
  *
  * Sessions are independent: each has its own adapter and child process, and a
@@ -767,6 +777,11 @@ export class Orchestrator {
   #sidebarStatusRevision = 0
   #sidebarStatusChanges: Array<{ revision: number; threadId: string }> = []
   #mcpConfig: McpConfigStore
+  /**
+   * Servers removed here, by provider and project, that a running chat may still hold until
+   * it resumes (`listMcpServers`). Kept only while some chat still reports one.
+   */
+  #removedMcp = new Map<string, Set<string>>()
   #customHarnesses: CustomHarnessStore
   /** Keyed by source id. */
   #backgroundSources = new Map<string, BackgroundSourceEntry>()
@@ -1653,8 +1668,22 @@ export class Orchestrator {
             : undefined,
         )
       : { capabilities: PROJECT_MCP_MANAGEMENT_CAPABILITIES, servers: [] }
-    // TasteCode's own agent tools are not one of the user's servers.
-    const inherited = inventory.servers.filter((server) => server.id !== AGENT_TOOLS_SERVER_ID)
+    // TasteCode's own agent tools are not one of the user's servers, and neither is one removed
+    // here that a running chat still holds until it resumes: it names no origin of its own, so
+    // it would read as the agent's own settings. One that names an origin is the agent's own.
+    const removedKey = `${provider}\0${projectPath}`
+    const removed = this.#removedMcp.get(removedKey)
+    const inherited = inventory.servers.filter(
+      (server) =>
+        server.id !== AGENT_TOOLS_SERVER_ID &&
+        !(server.origin === undefined && removed?.has(server.id)),
+    )
+    if (removed && !inventory.loading) {
+      // Gone from every running chat: nothing is left to keep out.
+      for (const id of removed)
+        if (!inventory.servers.some((server) => server.id === id)) removed.delete(id)
+      if (removed.size === 0) this.#removedMcp.delete(removedKey)
+    }
     const servers = new Map(inherited.map((server) => [server.id, server]))
     for (const config of this.#mcpConfig.list(provider, projectPath)) {
       const current = servers.get(config.id)
@@ -1668,10 +1697,13 @@ export class Orchestrator {
         resources: [],
         resourceTemplates: [],
       }
-      // TasteCode's entry decides it here, wherever the provider would load it from.
-      const { origin: _origin, ...own } = base
+      // TasteCode's entry decides it here, wherever the provider would load it from. One of
+      // the provider's own that is only turned off here keeps where it comes from, so it reads
+      // as the provider's server turned off, not as one added here.
+      const { origin, ...own } = base
       servers.set(config.id, {
         ...own,
+        ...(current && !config.enabled && origin ? { origin } : {}),
         scope: 'project',
         enabled: config.enabled,
         ...(!config.enabled
@@ -1758,7 +1790,7 @@ export class Orchestrator {
   /** The skills a project's chats on one account can use; absent names the default account. */
   async listSkills(
     provider: ProviderId,
-    projectPath: string,
+    projectPath: string | undefined,
     accountId?: AccountId,
   ): Promise<{
     capabilities: SkillCapabilities
@@ -1766,6 +1798,13 @@ export class Orchestrator {
     errors: SkillDiscoveryError[]
   }> {
     const control = this.#scope(provider, accountId).controls.forProvider(provider)
+    // No project named (a chat with no folder): the bundled skills only, never a project's.
+    if (!projectPath)
+      return {
+        capabilities: NO_SKILL_CAPABILITIES,
+        skills: this.#bundledSkills().skills,
+        errors: [],
+      }
     // `.agents/skills` is Codex's folder. Listing it for a CLI that never loads
     // it offered skills that did nothing when picked.
     const local = control.capabilities.agentsSkillsDir
@@ -1882,6 +1921,7 @@ export class Orchestrator {
     assertUserMcpServerId(server.id)
     this.#controls.forProvider(provider).validateMcpServer?.(server)
     this.#mcpConfig.add(provider, projectPath, server)
+    this.#removedMcp.get(`${provider}\0${projectPath}`)?.delete(server.id)
     this.#projectMcpConfigChanged(provider, projectPath)
   }
 
@@ -1895,7 +1935,16 @@ export class Orchestrator {
 
   removeMcpServer(provider: ProviderId, projectPath: string, serverId: string): void {
     this.#requireMcpManagement(provider)
+    const removed = this.#mcpConfig
+      .list(provider, projectPath)
+      .some((server) => server.id === serverId)
     this.#mcpConfig.remove(provider, projectPath, serverId)
+    if (removed) {
+      const key = `${provider}\0${projectPath}`
+      const ids = this.#removedMcp.get(key) ?? new Set<string>()
+      ids.add(serverId)
+      this.#removedMcp.set(key, ids)
+    }
     this.#projectMcpConfigChanged(provider, projectPath)
   }
 
@@ -2429,6 +2478,22 @@ export class Orchestrator {
       if (switched) scope.modelLists.invalidate(provider)
     }
     return account
+  }
+
+  /**
+   * A chat's agent refused a run because its account is signed out: that account's sign-in
+   * is read again once, so Settings › Agents and the chat's note show it without waiting for
+   * the held answer to run out.
+   */
+  #signInRefused(threadId: string): void {
+    const thread = this.#store.thread(threadId)
+    if (!thread) return
+    const { controls } = this.#scope(thread.provider, sourceAccount(thread.agent, thread.accountId))
+    void controls
+      .recheckAccount(thread.provider, thread.agent)
+      .catch((error: unknown) =>
+        this.#onLog(`Could not read the sign-in again: ${errorMessage(error)}`),
+      )
   }
 
   /** Spends a reset the account earned, in its own folder; absent, the default account's. */
@@ -4384,7 +4449,23 @@ export class Orchestrator {
       })
     }
     const session = this.#get(threadId).session
-    if (!this.#activeTurns.has(threadId)) throw new Error('there is no running turn to steer')
+    // No turn runs and nothing holds the queue: it goes on by itself, in its order. "Send next
+    // now" then sends the picked prompt as a turn of its own. While a waiting prompt is on its
+    // way, or the agent still ends a stopped turn, the queue goes on once that is done; a
+    // prompt picked first before stays first. One that has gone already is not sent again.
+    if (!this.#activeTurns.has(threadId)) {
+      if (this.#drainingQueues.has(threadId)) return
+      if (!this.isTurnRunning(threadId)) {
+        if (!this.#queueEntries(threadId).some((item) => item.id === queuedTurnId)) return
+        const settling = this.#settlingStops.get(threadId)
+        if (settling) {
+          settling.sendFirst ??= queuedTurnId
+          return
+        }
+        return this.#drainQueueOnce(threadId, queuedTurnId)
+      }
+      throw new Error('there is no running turn to steer')
+    }
     if (!session.capabilities.steer || !session.steer) {
       throw new Error('this agent does not support steering a running turn')
     }
@@ -4971,6 +5052,15 @@ export class Orchestrator {
     let undos = this.#reviewUndos.get(threadId)
     if (!undos) this.#reviewUndos.set(threadId, (undos = new Map()))
     undos.set(token, rejected)
+    // Each undo holds its files' bytes in memory until the chat's next turn: past the chat's
+    // limit the oldest go first, and their rows say what an expired undo says.
+    let total = 0
+    for (const one of undos.values()) total += undoBytes(one)
+    for (const [oldest, one] of undos) {
+      if (total <= REVIEW_UNDO_LIMITS.bytesPerChat || undos.size <= 1) break
+      undos.delete(oldest)
+      total -= undoBytes(one)
+    }
     return token
   }
 
@@ -5070,6 +5160,7 @@ export class Orchestrator {
 
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
+    this.#reviewUndos.delete(threadId)
     this.#lostBackgroundTasks.delete(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#wrappedPrompts.delete(threadId)
@@ -5082,6 +5173,7 @@ export class Orchestrator {
     for (const [childId, parentId] of this.#subagentParents) {
       if (parentId === threadId || childId === threadId) {
         this.#forgetDeletedTurnPaths(childId)
+        this.#reviewUndos.delete(childId)
         this.#subagentParents.delete(childId)
         this.#lostBackgroundTasks.delete(childId)
       }
@@ -6524,6 +6616,7 @@ export class Orchestrator {
     // Recorded before waiting for the Side chat to stop, so a replacement Side
     // chat that starts meanwhile sees the closed parent and refuses to attach.
     this.#store.closeThread(threadId)
+    this.#reviewUndos.delete(threadId)
     this.#revokeAgentTools(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)
     this.#onLifecycleScheduleChanged()
@@ -7722,6 +7815,9 @@ export class Orchestrator {
         else if (this.#subagentParents.has(thread.id))
           this.#saveSubagentHistoryRecord(thread, providerSessionId)
       }
+    })
+    session.onSignedOut?.(() => {
+      if (this.#threads.get(thread.id)?.session === session) this.#signInRefused(thread.id)
     })
     session.on('event', (event) => {
       if (this.#threads.get(thread.id)?.session === session && this.#store.thread(thread.id)) {

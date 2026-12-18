@@ -56,6 +56,7 @@ import {
   type AppUpdateState,
 } from './app-updater.js'
 import type { UpdateProgressWindowController, UpdateWindowState } from './update-window.js'
+import { UtilityPipes } from './utility-pipes.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
 import { noticesFile, openNotices } from './licence-notices.js'
 import { badgeBitmap, badgeDescription } from './attention-badge.js'
@@ -66,7 +67,11 @@ import { handleAgentBrowserIpc } from './agent-browser-access.js'
 import { createBrowserPopupWindows } from './browser-popup-windows.js'
 import { createBrowserProfile } from './browser-profile.js'
 import { forwardBrowserPageState } from './browser-page-state.js'
-import { forwardBrowserShortcuts } from './browser-shortcuts.js'
+import {
+  forwardBrowserShortcuts,
+  parseWindowChords,
+  type WindowChord,
+} from './browser-shortcuts.js'
 import { configureEmbeddedBrowser } from './embedded-browser.js'
 import { configureImageContextMenu } from './image-context-menu.js'
 import { createKeepAwake } from './keep-awake.js'
@@ -507,6 +512,14 @@ const computerUseOverlay = new ComputerUseOverlay({
 app.once('will-quit', () => computerUseOverlay.dispose())
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
+/** The server's and host's output pipes, closed before the app ends. */
+const utilityPipes = new UtilityPipes()
+/**
+ * How long the quit waits for those pipes to close once the server and host have stopped.
+ * They close in milliseconds; a pipe whose 'close' never comes must not keep the app (and
+ * its single-instance lock) alive in the background, so the quit goes on after this.
+ */
+const UTILITY_PIPES_CLOSE_LIMIT_MS = 1_500
 let mainWindowStatePersistence: MainWindowStatePersistence | undefined
 let waitingForHostShutdown = false
 /** The interface's side chat, popped out of its right panel. One at a time. */
@@ -637,6 +650,8 @@ if (Number.isFinite(startupStartedAt) && startupStartedAt > 0) {
   })
 }
 let nativeMenuShortcuts: NativeMenuShortcuts = {}
+/** Each window's own keys by its webContents id, for its Browser pages (setWindowKeys). */
+const windowChords = new Map<number, readonly WindowChord[]>()
 const macOSHaptics = new MacOSHaptics()
 
 protocol.registerSchemesAsPrivileged([
@@ -763,6 +778,8 @@ function launchUtilityServer(
     serviceName: `${PRODUCT_OS_NAME} Core Server`,
     stdio: 'pipe',
   })
+  utilityPipes.track(child.stdout)
+  utilityPipes.track(child.stderr)
   // What killTree needs to know about the server: its pid, whether it is gone.
   const server = {
     // Known once the process has started.
@@ -852,7 +869,12 @@ function createWindow(): void {
   )
   window.webContents.on('did-attach-webview', (_event, guest) => {
     configureImageContextMenu(guest, window)
-    forwardBrowserShortcuts(guest, window.webContents)
+    forwardBrowserShortcuts(
+      guest,
+      window.webContents,
+      process.platform,
+      () => windowChords.get(window.webContents.id) ?? [],
+    )
     forwardBrowserPageState(guest, window.webContents)
   })
   restoreMainWindowPresence(process.platform, app, window)
@@ -1132,6 +1154,8 @@ function launchLuneriHost() {
     serviceName: `${PRODUCT_OS_NAME} Host`,
     stdio: 'pipe',
   })
+  utilityPipes.track(child.stdout)
+  utilityPipes.track(child.stderr)
   const killable = {
     get pid() {
       return child.pid
@@ -1455,6 +1479,16 @@ ipcMain.on('harness:setMenuShortcuts', (event, value: unknown) => {
   if (!shortcuts) return
   nativeMenuShortcuts = shortcuts
   installApplicationMenu()
+})
+
+// The window's own keys (Settings › Keyboard shortcuts), taken out of its Browser pages.
+ipcMain.on('harness:setWindowKeys', (event, value: unknown) => {
+  if (!isOwnRenderer(event.sender)) return
+  const chords = parseWindowChords(value)
+  if (!chords) return
+  const id = event.sender.id
+  if (!windowChords.has(id)) event.sender.once('destroyed', () => windowChords.delete(id))
+  windowChords.set(id, chords)
 })
 
 ipcMain.on('harness:reportRendererError', (event, value: unknown) => {
@@ -1832,10 +1866,16 @@ if (ownsSingleInstance) {
       const supervisor = serverSupervisor
       serverSupervisor = undefined
       const host = luneriHost
-      const finishQuit = () => {
+      const quitNow = () => {
         waitingForServerShutdown = false
         app.quit()
       }
+      // The server's and host's output pipes close before the app ends (see
+      // utility-pipes.ts), within UTILITY_PIPES_CLOSE_LIMIT_MS; a failure still quits.
+      const finishQuit = () =>
+        void Promise.resolve()
+          .then(() => utilityPipes.closeAll(UTILITY_PIPES_CLOSE_LIMIT_MS))
+          .then(quitNow, quitNow)
       // The host's terminals end while the server stops.
       void Promise.all([
         Promise.resolve().then(() => supervisor.stop()),
@@ -1866,11 +1906,15 @@ if (ownsSingleInstance) {
       waitingForHostShutdown = true
       appIsQuitting = true
       previewCaptures.cancelAll()
-      const finishQuit = () => {
+      const quitNow = () => {
         waitingForHostShutdown = false
         luneriHost = undefined
         app.quit()
       }
+      const finishQuit = () =>
+        void Promise.resolve()
+          .then(() => utilityPipes.closeAll(UTILITY_PIPES_CLOSE_LIMIT_MS))
+          .then(quitNow, quitNow)
       void Promise.resolve()
         .then(() => host.stop())
         .then(finishQuit, finishQuit)

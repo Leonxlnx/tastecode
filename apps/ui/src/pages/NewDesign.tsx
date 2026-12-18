@@ -1,6 +1,7 @@
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -15,7 +16,7 @@ import { NewLook } from '../features/upgrade/NewLook'
 import { ImportOffer } from '../features/imports/ImportOffer'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { Welcome } from '../Welcome'
-import { afterSettings, mayMoveFocus, shownAddress, shownChatBox } from './focusReturn'
+import { afterSettings, mayMoveFocus, shownAddress, shownChatBox, shownField } from './focusReturn'
 import { recentFirst, rests } from './rest'
 import { ChatView } from '../chat/ChatView'
 import {
@@ -48,6 +49,8 @@ import {
   YouIcon,
 } from '../icons'
 import { isWaitingKey, WAITING_KEYS } from '../features/waiting/keys'
+import { windowChords } from '../appKeys'
+import { windowKeysFromPages } from '../features/browser/shell'
 import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
 import { MessageIndexHost } from '../chat/MessageIndex'
@@ -71,6 +74,7 @@ import {
   moveTab,
   goTo,
   loadPages,
+  NEW_CHAT_KEYS,
   NEW_TAB_KEYS,
   openTab,
   pageOn,
@@ -124,7 +128,7 @@ import { HomeBackdrop } from '../features/backdrop/home'
 import { HomeLine } from '../features/home/HomeLine'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
-import { settingsSectionFor, typesCharacter } from '../engine/lib/shortcut-keys'
+import { typesCharacter } from '../engine/lib/shortcut-keys'
 import { faceOf, shownName, useMe } from '../me'
 
 const easeDrawer = bezier(0.35, 0, 0.65, 1)
@@ -515,15 +519,31 @@ export function NewDesign() {
     setPages(next)
   }
 
+  // Ctrl+W and the palette's Close tab: the tab that comes to the front takes the typing (its
+  // chat box, its address field; a Terminal's prompt takes it itself), as a new tab does.
+  // Without it the focus fell to <body> and what was typed next went nowhere. Settings puts
+  // the focus back on what opened it (closePage).
+  const closeShown = () => {
+    const settings = active === 'settings'
+    closePage(pages.on)
+    if (!settings) focusShown(shownField)
+  }
+
+  // TasteCode's: the section Settings shows, kept while the app runs. Settings is drawn afresh
+  // each time it comes up (pageKinds.tsx), so the section the user picked lives here: back by
+  // its tab, the key or the profile menu, it is where they left it. A place that names a
+  // section (`run` goes up) goes there; a new start opens General.
   const [settingsAt, setSettingsAt] = useState<{ section: SettingsSection; run: number }>({
     section: 'general',
     run: 0,
   })
+  const keepSettingsSection = useCallback(
+    (section: SettingsSection) =>
+      setSettingsAt((was) => (was.section === section ? was : { ...was, section })),
+    [],
+  )
   const openSettings = (section?: SettingsSection) => {
-    // TasteCode's: opened anew without a section (the key, the profile menu), it starts on
-    // General, not on the section another place last asked for.
-    const to = settingsSectionFor<SettingsSection>(section, active === 'settings', 'general')
-    if (to) setSettingsAt((was) => ({ section: to, run: was.run + 1 }))
+    if (section) setSettingsAt((was) => ({ section, run: was.run + 1 }))
     if (active === 'settings') return
     if (panel.open && panel.wide) setWide(false)
     settingsOpener.current = document.activeElement
@@ -701,7 +721,7 @@ export function NewDesign() {
       {
         id: 'new-tab',
         label: 'New tab',
-        keys: NEW_TAB_KEYS,
+        keys: `${NEW_TAB_KEYS}  or  ${NEW_CHAT_KEYS}`,
         icon: <NewTabIcon />,
         run: () => newTab(),
       },
@@ -722,7 +742,7 @@ export function NewDesign() {
         label: 'Close tab',
         keys: MAC ? '⌘W' : 'Ctrl W',
         icon: <CloseIcon />,
-        run: () => closePage(pages.on),
+        run: closeShown,
       },
       here !== undefined && {
         id: 'message-index',
@@ -840,6 +860,9 @@ export function NewDesign() {
     ]
   }
 
+  // The keys below also work while a Browser page has the focus.
+  useEffect(() => windowKeysFromPages(windowChords()), [])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
@@ -861,7 +884,8 @@ export function NewDesign() {
       if ((MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey) && !e.shiftKey && !e.altKey) {
         const key = e.key.toLowerCase()
         const place = /^Digit[1-9]$/.test(e.code) ? Number(e.code.slice(5)) : 0
-        if (key === 't') {
+        // New tab's key, and New chat's: most chat and editor apps use it for a new chat.
+        if (key === 't' || key === 'n') {
           e.preventDefault()
           newTab()
           return
@@ -879,7 +903,7 @@ export function NewDesign() {
             closeTool(panel.pane)
           } else if (pages.tabs.length > 1 || active !== 'new-chat') {
             e.preventDefault()
-            closePage(pages.on)
+            closeShown()
           }
           return
         }
@@ -1087,7 +1111,8 @@ export function NewDesign() {
           {/* Once, on a first start: the chats other agents saved here (features/imports). */}
           <ImportOffer />
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
-          <AgentsCard onOpen={openSettings} />
+          {/* Its Accounts button: the agents' accounts (Settings › Agents). */}
+          <AgentsCard onOpen={() => openSettings('agents')} />
         </div>
       </aside>
       <main className="nd-main" ref={mainCard} inert={panel.open && panel.wide}>
@@ -1131,6 +1156,7 @@ export function NewDesign() {
                     onClose={closeSettings}
                     section={settingsAt.section}
                     run={settingsAt.run}
+                    onSection={keepSettingsSection}
                   />
                 </Suspense>
               )}
@@ -1216,7 +1242,9 @@ export function NewDesign() {
           setProfileOpen(false)
           if (returnFocus) switcher.current?.focus({ preventScroll: true })
         }}
-        onSettings={(section) => openSettings(section === 'shortcuts' ? 'shortcuts' : undefined)}
+        onSettings={(section) =>
+          openSettings(section === 'shortcuts' || section === 'agents' ? section : undefined)
+        }
         onProfile={openProfile}
       />
       <RightPanel

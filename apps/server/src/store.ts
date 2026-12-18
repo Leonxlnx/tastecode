@@ -89,6 +89,8 @@ const SIMULATOR_SETTINGS_SETTING = 'simulator-settings'
 const HIDDEN_MODELS_SETTING = 'hidden-models'
 const PROVIDER_ROSTER_SETTING = 'provider-roster'
 const COMPOSER_DEFAULTS_SETTING = 'composer-defaults'
+/** Scheduled chats, as `ScheduleBook` serialized them. */
+const SCHEDULES_SETTING = 'schedules'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
 const COMPUTER_USE_SETTING = 'computer-use'
@@ -200,6 +202,8 @@ export type StoredSidebarThread = {
   pinned: boolean
   createdAt: number
   closedAt?: number | undefined
+  /** The private checkout folder this chat works in, when it is isolated. */
+  worktreePath?: string | undefined
   worktreeBranch?: string | undefined
   lifecycle: ThreadLifecycle
   unread: boolean
@@ -824,6 +828,7 @@ type SidebarThreadRow = Pick<
   | 'pinned'
   | 'created_at'
   | 'closed_at'
+  | 'worktree_path'
   | 'worktree_branch'
   | 'lifecycle_state'
   | 'lifecycle_at'
@@ -1426,7 +1431,7 @@ export class Store {
     this.#listSidebarThreads = this.#db.prepare(
       `SELECT t.id, t.project_path, t.provider, t.agent, t.connection_id, t.account_id, t.title,
               t.pinned, t.created_at, t.closed_at,
-              t.worktree_branch, t.lifecycle_state, t.lifecycle_at, t.lifecycle_reason, t.wake_at,
+              t.worktree_path, t.worktree_branch, t.lifecycle_state, t.lifecycle_at, t.lifecycle_reason, t.wake_at,
               t.keep_active, t.woke_at, t.unread, t.continued_from, t.last_active_at,
               s.model AS settings_model
        FROM threads t LEFT JOIN thread_settings s ON s.thread_id = t.id
@@ -2005,8 +2010,8 @@ export class Store {
       return updated
     })
     this.#updateSidebarThread(threadId, (thread) => {
-      if (thread.worktreeBranch === undefined) return thread
-      const { worktreeBranch: _worktreeBranch, ...updated } = thread
+      if (thread.worktreePath === undefined && thread.worktreeBranch === undefined) return thread
+      const { worktreePath: _worktreePath, worktreeBranch: _worktreeBranch, ...updated } = thread
       return updated
     })
   }
@@ -3044,6 +3049,15 @@ export class Store {
 
   setComposerDefaults(defaults: ComposerDefaults): void {
     this.#writeAppSetting.run(COMPOSER_DEFAULTS_SETTING, JSON.stringify(defaults))
+  }
+
+  /** Scheduled chats, as `ScheduleBook` serialized them. */
+  schedulesSnapshot(): string | undefined {
+    return sqliteRow<StringValueRow>(this.#readAppSetting, SCHEDULES_SETTING)?.value
+  }
+
+  setSchedulesSnapshot(value: string): void {
+    this.#writeAppSetting.run(SCHEDULES_SETTING, value)
   }
 
   /** The last good model list per source, as `ModelListCache` serialized it. */
@@ -6583,6 +6597,7 @@ function toSidebarThread(row: SidebarThreadRow): StoredSidebarThread | undefined
     pinned: row.pinned === 1,
     createdAt: Number(row.created_at),
     ...(row.closed_at === null ? {} : { closedAt: Number(row.closed_at) }),
+    ...(row.worktree_path === null ? {} : { worktreePath: row.worktree_path }),
     ...(row.worktree_branch === null ? {} : { worktreeBranch: row.worktree_branch }),
     lifecycle: toThreadLifecycle(row),
     unread: row.unread === 1,

@@ -788,13 +788,14 @@ describe("a chat's account's skills and MCP servers", () => {
       enabled: true,
       transport: { type: 'stdio', command: 'node', args: ['team.js'] },
     })
-    // Turned off here: TasteCode's entry decides it, wherever Codex would load it from.
+    // Turned off here: TasteCode's entry decides it, wherever Codex would load it from. It
+    // keeps where it comes from, so it isn't taken for a server added here.
     orchestrator.addMcpServer('codex', root, { id: 'shared', enabled: false })
 
     const work = await orchestrator.listMcpServers('codex', root, 'work')
     expect(work.servers.map((server) => [server.id, server.scope, server.origin])).toEqual([
       ['work-docs', 'global', 'user'],
-      ['shared', 'project', undefined],
+      ['shared', 'project', 'user'],
       ['team', 'project', undefined],
     ])
     expect(made).toEqual([workHome])

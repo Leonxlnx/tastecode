@@ -83,18 +83,22 @@ export const SHIP_WORDS = {
   fallback: 'That didn’t work.',
 } as const
 
-/** Branches nobody should ship to straight. A default branch git knows wins; without one (no
-    origin HEAD, as in a repository that was never cloned), the usual names count. */
+/** The usual names of a default branch, for a folder with no GitHub remote whose default
+    nobody can tell (no remote at all, say, where nothing is pushed anyway). */
 const USUAL_DEFAULTS = ['main', 'master', 'trunk', 'develop']
 
-/** Whether `branch` is the repository's default branch, as far as anyone can tell. */
+/** Whether `branch` has to be left before Ship commits: the repository's default branch, or
+    any branch of a GitHub repository whose default nobody can tell. The server asks the remote
+    when git has no origin HEAD (a repository that was never cloned), and that can fail; Ship
+    then never pushes straight to a branch that may be the default one. */
 export function onDefaultBranch(
   branch: string | undefined,
   state: RepoState | null,
 ): string | undefined {
   if (!branch) return undefined
   if (state?.defaultBranch) return state.defaultBranch === branch ? branch : undefined
-  return USUAL_DEFAULTS.includes(branch) ? branch : undefined
+  if (state?.github === 'no-github') return USUAL_DEFAULTS.includes(branch) ? branch : undefined
+  return branch
 }
 
 /** A branch name from a chat's title: lower case, words joined by dashes, at most 48 letters,

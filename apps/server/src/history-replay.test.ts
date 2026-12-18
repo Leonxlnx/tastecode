@@ -1,7 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
+import { ChatMirror } from '../../ui/src/engine/chat/mirror.js'
 import { emptyThread, reduceEventLog, threadItems } from '../../ui/src/engine/lib/thread-store.js'
 import { compactHistoryReplay } from './history-replay.js'
+import { Store } from './store.js'
 
 const item = (id: string, text: string, status: Item['status'] = 'started'): Item => ({
   id,
@@ -16,6 +21,81 @@ const item = (id: string, text: string, status: Item['status'] = 'started'): Ite
 function entries(events: DomainEvent[]): Array<{ seq: number; event: DomainEvent }> {
   return events.map((event, index) => ({ seq: index + 1, event }))
 }
+
+describe('a turn’s change after a restart', () => {
+  it('keeps each ended turn’s own change, so its card reads the same from a reloaded store', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'history-replay-diff-'))
+    const file = path.join(dir, 'events.db')
+    const edit = ['--- a/src/app.js', '+++ b/src/app.js', '@@ -2 +2 @@', '-b', '+B'].join('\n')
+    // What the turn really changed, as the server works it out from its checkpoint after the
+    // turn ended: more than the one call the agent reported.
+    const checkpoint = [
+      'diff --git a/src/app.js b/src/app.js',
+      '--- a/src/app.js',
+      '+++ b/src/app.js',
+      '@@ -1,3 +1,3 @@',
+      '-a',
+      '-b',
+      '-c',
+      '+A',
+      '+B',
+      '+C',
+    ].join('\n')
+    const turn = (id: string, createdAt: number): DomainEvent => ({
+      type: 'turn.started',
+      turn: { id, threadId: 'thread-1', status: 'running', createdAt },
+    })
+    try {
+      const store = new Store(file)
+      store.addProject('/repo')
+      store.addThread({ id: 'thread-1', projectPath: '/repo', provider: 'codex', title: 'T' })
+      for (const event of [
+        turn('t1', 1),
+        {
+          type: 'item.completed',
+          item: {
+            id: 'f1',
+            turnId: 't1',
+            type: 'file_change',
+            status: 'completed',
+            path: 'src/app.js',
+            text: edit,
+            createdAt: 2,
+          },
+        },
+        { type: 'turn.completed', turnId: 't1', status: 'completed', completedAt: 3 },
+        { type: 'diff.updated', turnId: 't1', diff: checkpoint },
+        turn('t2', 4),
+        // A streamed answer: its start and end are one item, which the replay folds.
+        { type: 'item.started', item: { ...item('m2', ''), turnId: 't2' } },
+        { type: 'item.delta', turnId: 't2', itemId: 'm2', textDelta: 'Done' },
+        {
+          type: 'item.completed',
+          item: { ...item('m2', 'Done', 'completed'), turnId: 't2' },
+        },
+        { type: 'turn.completed', turnId: 't2', status: 'completed', completedAt: 5 },
+      ] satisfies DomainEvent[])
+        store.append('thread-1', event)
+      store.close()
+
+      const reloaded = new Store(file)
+      const replay = compactHistoryReplay(reloaded.history('thread-1'))
+      reloaded.close()
+      const chat = new ChatMirror({
+        cwd: '/repo',
+        setup: { agent: 'codex', model: '', effort: '', mode: 'ask' },
+        now: () => 10,
+      })
+      chat.replay(replay)
+      const card = chat.history().items.find((one) => one.kind === 'turn' && one.id === 'turn:t1')
+      expect(card).toMatchObject({ files: [{ path: 'src/app.js', added: 3, removed: 3 }] })
+      const row = chat.history().items.find((one) => one.kind === 'tool')
+      expect(row).toMatchObject({ file: { path: 'src/app.js', added: 3, removed: 3 } })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('history replay compaction', () => {
   it('orders late-imported old turns before retaining the latest plan and diff', () => {

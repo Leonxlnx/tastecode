@@ -59,6 +59,15 @@
   background-size: var(--cell) var(--cell);
 }
 
+/* The user's picture (PictureBackdrop): a plain bitmap covering the page; any blur is baked in. */
+.yl-backdrop--picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+
 /* The New chat page holds the field under its content: its own stacking context, so the field's
    z-index -1 stays above the card and below the headline and the chat box. */
 .nd-body:has(> .yl-backdrop) {
@@ -115,6 +124,13 @@
   gap: 4px;
 }
 
+/* Choose and Remove at the end of the picture's row. */
+.yl-bg__actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
 /* The New chat page in miniature over the real field. */
 .yl-bg__preview {
   position: relative;
@@ -125,8 +141,8 @@
   overflow: hidden;
   border-radius: calc(var(--yl-r-panel) - 4px);
   corner-shape: squircle;
+  border: 0.5px solid rgb(var(--yl-fg) / 6%);
   background: var(--nd-main-bg);
-  box-shadow: inset 0 0 0 0.5px rgb(var(--yl-fg) / 6%);
 }
 
 .yl-bg__preview[data-focusable] {
@@ -159,8 +175,10 @@
   height: 34px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
+  border: 0.5px solid var(--yl-card-line);
   background: var(--nd-main-bg);
-  box-shadow: var(--yl-card-edge);
+  background-clip: padding-box;
+  box-shadow: var(--yl-card-float);
 }
 
 .yl-bg__focus {

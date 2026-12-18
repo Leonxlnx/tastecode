@@ -223,6 +223,13 @@ export function testServer(
       }
       case 'auth.startLogin':
         return { loginId: 'login-1', authUrl: 'https://example.com/sign-in' }
+      case 'providers.launch':
+        return { terminalId: 'login-term' }
+      case 'terminal.status':
+        return { status: 'running', output: '', outputOffset: 0, exitCode: null }
+      case 'terminal.input':
+      case 'terminal.resize':
+      case 'terminal.close':
       case 'auth.cancelLogin':
       case 'auth.signOut':
       case 'accounts.remove':

@@ -293,17 +293,19 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-17 dev 05b8a72ca; the designer's dark mode, his new app icon and the bundled
-          skills cinetic v3, taste-skill v2.6 and cook have landed (#3028, #3029, #3030, #3036),
-          waiting messages are held when a turn stops at a plan limit (#3040), the product's logo
-          sits at the app's top left with an app icon free of the bright edge line (#3042), and the
-          Windows tray icon comes from the .ico (#3044); the developer edition of dev 05b8a72ca is
-          installed on Leon's machine since 17 December, 21:40 (seven new drafts wait for Leon:
-          #3031, #3032, #3033, #3034, #3035, #3037, #3038; six from the night before are brought up
-          to dev; six more wait for a run with a real agent), on dev since 3317d2ad6 the luneri-ui
-          landing (PR #2712, base 26f261e61) · the launch is delayed (Leon, 15 December, about
-          00:30) · parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f · main
-          dd8f4264</span
+          >2026-12-18 dev 34d762802, tonight's build for Leon's machine; run 6 landed Leon's items 2
+          to 8 (the six drafts, Ship, notes on a page, Critique, bringing in existing sessions,
+          keeping or undoing single hunks, scheduled chats), every Settings control working,
+          Settings search, a picture background, visuals in replies that never break the chat, long
+          code blocks that stream in line groups, and the testers' and reviewers' fixes (100 pull
+          requests merged into dev from 05b8a72ca to 34d762802); a real Claude Code ran 26 turns in
+          test copies; phone pairing, the smoother follow of a streaming answer, the quit fix and
+          six more drafts wait (#3057, #3066, #3119, #3124, #3065, #3074, #3102, #3103, #3104); the
+          installed build is dev 34d762802 once tonight's install is done (until then 05b8a72ca,
+          since 17 December, 21:40), and this docs commit makes dev one commit newer than it, on dev
+          since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) · the launch is delayed
+          (Leon, 15 December, about 00:30) · parallel runs #2806, #2808, #2809 after the launch ·
+          nightly 8a60342f · main dd8f4264</span
         >
       </div>
     </div>
@@ -1164,6 +1166,166 @@
           registry were for test copies of the runs, and the 467 whose exe no longer exists were
           removed after an export of the key. Nothing was released or published; main and nightly
           were not touched.
+        </p>
+        <p class="sub">
+          The last day, 18 December (run 6), dev 34d762802, the commit of tonight's build. On 17
+          December at about 23:00 Leon gave the run one last day and said yes to nine items; on 18
+          December he added a picture background, Settings that stays where you were, every feature
+          checked, and at 10:39 message streaming much smoother, visuals in replies in the brand's
+          style and the first start from nothing. 100 pull requests were merged into dev from
+          05b8a72ca to 34d762802 (counted on GitHub; three of them carry others together). Leon's
+          nine items: 1, a run with his real Claude Code in isolated copies (26 turns on the account
+          he allowed, never the default home; approvals, questions, plans, queue, steer, stop,
+          restart, helpers, skills, visuals and the Browser all worked; its eight defects led to
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3058">#3058</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3068">#3068</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3069">#3069</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3070">#3070</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3072">#3072</a>; Codex was not run, at
+          his wish to spare his ChatGPT subscription); 2, the six drafts (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3060"
+            >#3060</a
+          >: Waiting, the message navigator and rail, @ files, the limit card, the profile page, the
+          flooded tab); 3, Ship (<a href="https://github.com/Leonxlnx/tastecode/pull/3047">#3047</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3048">#3048</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3064">#3064</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3133">#3133</a>); 4, notes on a page
+          (<a href="https://github.com/Leonxlnx/tastecode/pull/3049">#3049</a>); 5, Critique (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3055"
+            >#3055</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3132">#3132</a>); 6, bringing in
+          existing Claude Code and Codex sessions (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3052"
+            >#3052</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3053">#3053</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3138">#3138</a>); 7, keeping or
+          undoing single hunks (<a href="https://github.com/Leonxlnx/tastecode/pull/3056">#3056</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3059">#3059</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3063">#3063</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3111">#3111</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3114">#3114</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3134">#3134</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3142">#3142</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3144">#3144</a>; an Undo still takes
+          about 3 s to show); 8, scheduled chats (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3046"
+            >#3046</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3051">#3051</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3054">#3054</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3110">#3110</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3112">#3112</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3136">#3136</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3139">#3139</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3140">#3140</a>); 9, phone pairing
+          stays a draft (<a href="https://github.com/Leonxlnx/tastecode/pull/3057">#3057</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3066">#3066</a>): it never worked in a
+          packaged build, because Electron's crypto has no chacha20-poly1305, and the fix adds a
+          dependency that needs review. The three things he named on Friday: streaming, where a
+          streaming table's words stay whole (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3121"
+            >#3121</a
+          >), a long code block arrives in groups of 20 lines coloured only where it grows (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3143"
+            >#3143</a
+          >; frame p95 91.7 to 45.2 ms and frames over 50 ms 195 to 89 in a 60-second answer, 107.4
+          to 61.1 ms and 203 to 150 with Changes open in a 400-message chat; a four times slowed
+          processor unchanged; it replaces
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3120">#3120</a>) and the Browser and
+          four other panels no longer re-render on every batch (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3130"
+            >#3130</a
+          >), while the follow of the answer stays as it was (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3119"
+            >#3119</a
+          >
+          is Leon's choice: its smooth version let the newest line slip up to 21 px under the chat
+          box, its safe version is steppier than today) and text still shows 100 to 270 ms after it
+          arrives; visuals in replies, where a visual never takes the window down, agents are told
+          all 39 kinds, and three new kinds came (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3116"
+            >#3116</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3117">#3117</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3118">#3118</a>); the first start from
+          nothing, walked screen by screen with no data and no agent signed in, with New chat
+          pointing at Settings when no agent can take a first chat (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3122"
+            >#3122</a
+          >). Also landed: taste-skill 2.6.0 from main (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3050"
+            >#3050</a
+          >); the window's top row 44 px (<a href="https://github.com/Leonxlnx/tastecode/pull/3061"
+            >#3061</a
+          >; 40 and 48 px stay as branches); Settings, 88 controls checked and 20 fixed (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3062"
+            >#3062</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3071">#3071</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3073">#3073</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3131">#3131</a>), it stays where you
+          were (<a href="https://github.com/Leonxlnx/tastecode/pull/3087">#3087</a>), search across
+          it (<a href="https://github.com/Leonxlnx/tastecode/pull/3105">#3105</a>) and a design pass
+          (<a href="https://github.com/Leonxlnx/tastecode/pull/3126">#3126</a>); a picture as the
+          New chat page's background (<a href="https://github.com/Leonxlnx/tastecode/pull/3086"
+            >#3086</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3088">#3088</a>); a chat with its
+          own checkout uses that checkout in every panel and a gone project folder says so before a
+          send (<a href="https://github.com/Leonxlnx/tastecode/pull/3099">#3099</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3100">#3100</a>); bundled skills in a
+          chat with no folder (<a href="https://github.com/Leonxlnx/tastecode/pull/3106">#3106</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3107">#3107</a>); the app's tab
+          shortcuts from inside a Browser page (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3125"
+            >#3125</a
+          >) and the arrow keys in All chats (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3128"
+            >#3128</a
+          >), both seen working in the app. Found and fixed: three testers (7, 10 and 7 findings),
+          three feature checks (8, 0 and 4), a walk of what nobody had walked (2), three code
+          reviews (13 findings: 11 fixed and landed, 1 not a defect, a refused copy of a path in
+          Files left silent as a choice), none blocking; the fixes a user would have hit: every Copy
+          button dead in the packaged app since
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3082">#3082</a> (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3109"
+            >#3109</a
+          >), Ship pushing straight to a default branch git did not know (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3133"
+            >#3133</a
+          >), a scheduled chat's row stuck on Running (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3110"
+            >#3110</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3136">#3136</a>), two lines
+          overlapping above the chat box (<a href="https://github.com/Leonxlnx/tastecode/pull/3127"
+            >#3127</a
+          >), the testers' fixes
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3075">#3075</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3076">#3076</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3077">#3077</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3078">#3078</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3080">#3080</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3081">#3081</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3083">#3083</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3084">#3084</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3089">#3089</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3090">#3090</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3101">#3101</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3108">#3108</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3113">#3113</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3115">#3115</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3141">#3141</a>. Not in tonight's
+          build: the quit fix (<a href="https://github.com/Leonxlnx/tastecode/pull/3124">#3124</a>:
+          the crash code never came back in 40 quits; it closes pipes left open at every quit, now
+          within 1.5 s, and lands after, because its last version never reached the desktop tests on
+          Windows CI); drafts for Leon
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3119">#3119</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3057">#3057</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3066">#3066</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3065">#3065</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3074">#3074</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3102">#3102</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3103">#3103</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3104">#3104</a>. Not done: Codex with
+          a real account, dropping a folder to add a project, a real agent drawing visuals before
+          the build, macOS and Linux beyond the hosted tests. Nothing was released or published;
+          main and nightly were not touched.
         </p>
         <p class="sub">
           The night to December 15, dev d2dd694e9: Leon delayed the launch (15 December, about

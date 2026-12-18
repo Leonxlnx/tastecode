@@ -2,6 +2,7 @@ import type { ChatEvent, ChatItem } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '../core/dev'
 import { PRODUCT_NAME } from '../../product'
+import { chatMarkdown } from '../../chat/copy-markdown'
 import { ChatMirror, type Entry } from './mirror'
 import { ALWAYS } from './words'
 
@@ -320,6 +321,86 @@ describe('tools', () => {
     })
   })
 
+  it('counts a whole-file Write over a file that was there by the turn’s own diff', () => {
+    // The agent's Write carries the whole file and cannot say it was there; the server works
+    // the turn's change out from its checkpoint once the turn has ended, and that says.
+    const written = ['--- /dev/null', '+++ b/src/app.js', '@@ -0,0 +1,3 @@', '+a', '+B', '+c'].join(
+      '\n',
+    )
+    const checkpoint = [
+      'diff --git a/src/app.js b/src/app.js',
+      '--- a/src/app.js',
+      '+++ b/src/app.js',
+      '@@ -1,3 +1,3 @@',
+      ' a',
+      '-b',
+      '+B',
+      ' c',
+    ].join('\n')
+    const events: DomainEvent[] = [
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/app.js', text: written }),
+      completed(),
+      { type: 'diff.updated', turnId: 't1', diff: checkpoint },
+    ]
+    const live = run(events)
+    const turn = live.history().items.find((one) => one.kind === 'turn')
+    expect(turn).toMatchObject({ files: [{ path: 'src/app.js', added: 1, removed: 1 }] })
+    expect(live.info.files).toEqual([{ path: 'src/app.js', added: 1, removed: 1 }])
+    // Read again from the chat's log, the same.
+    const replayed = mirror()
+    replayed.replay(log(events))
+    expect(replayed.history().items.find((one) => one.kind === 'turn')).toMatchObject({
+      files: [{ path: 'src/app.js', added: 1, removed: 1 }],
+    })
+    expect(replayed.info.files).toEqual([{ path: 'src/app.js', added: 1, removed: 1 }])
+  })
+
+  it('shows the turn’s real change on the Write row and in the Markdown copy', () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `+line ${i}`)
+    const written = ['--- /dev/null', '+++ b/src/app.js', '@@ -0,0 +1,40 @@', ...lines].join('\n')
+    const checkpoint = [
+      'diff --git a/src/app.js b/src/app.js',
+      '--- a/src/app.js',
+      '+++ b/src/app.js',
+      '@@ -1,3 +1,3 @@',
+      ' a',
+      '-b',
+      '-c',
+      '+B',
+      '+C',
+    ].join('\n')
+    const events: DomainEvent[] = [
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/app.js', text: written }),
+      completed(),
+    ]
+    const live = run(events)
+    const tool = () => live.history().items.find((one) => one.kind === 'tool')
+    // Until the change is known: what the agent's own item says.
+    expect(tool()).toMatchObject({ file: { path: 'src/app.js', added: 40, removed: 0 } })
+    const after = run([...events, { type: 'diff.updated', turnId: 't1', diff: checkpoint }])
+    const row = after.history().items.find((one) => one.kind === 'tool')
+    expect(row).toMatchObject({ file: { path: 'src/app.js', added: 2, removed: 2 } })
+    expect((row as { file: { created?: boolean } }).file.created).toBeUndefined()
+    const markdown = chatMarkdown({ title: 'T', cwd: '' }, after.history().items)
+    expect(markdown).toContain('+2 −2')
+    expect(markdown).not.toContain('+40')
+  })
+
+  it('keeps the card of an ended turn when its change is undone later', () => {
+    const diff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-old', '+new'].join('\n')
+    const chat = run([
+      started(),
+      end({ id: 'f1', type: 'file_change', path: 'src/a.ts', text: diff }),
+      completed(),
+      { type: 'diff.updated', turnId: 't1', diff: '' },
+    ])
+    expect(chat.history().items.find((one) => one.kind === 'turn')).toMatchObject({
+      files: [{ path: 'src/a.ts', added: 1, removed: 1 }],
+    })
+  })
+
   it('reads a tool call by its name and arguments', () => {
     const chat = run([
       started(),
@@ -496,6 +577,46 @@ describe('tools', () => {
       completed('t1', 'completed'),
     ])
     expect(finished.history().items[0]).toMatchObject({ id: 'c1', state: 'failed' })
+  })
+
+  it('keeps Failed for a step that failed before Stop was pressed, with nothing heard between', () => {
+    // A test command exits 1, the agent's next model call says nothing yet, the user stops.
+    const chat = mirror()
+    const before: DomainEvent[] = [
+      started(),
+      end({ id: 'c1', type: 'command', command: 'pnpm test', status: 'failed', text: 'exit 1' }),
+    ]
+    for (const [index, event] of before.entries()) chat.apply(event, index + 1)
+    chat.stopAsked()
+    chat.apply(completed('t1', 'interrupted'), 3)
+    const [command, turn] = chat.history().items
+    expect(command).toMatchObject({ id: 'c1', state: 'failed' })
+    expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('still calls a step the agent ended as failed after Stop was pressed stopped', () => {
+    const chat = mirror()
+    chat.apply(started(), 1)
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'sleep 99' }), 2)
+    chat.stopAsked()
+    chat.apply(end({ id: 'c1', type: 'command', command: 'sleep 99', status: 'failed' }), 3)
+    chat.apply(completed('t1', 'interrupted'), 4)
+    const [command, turn] = chat.history().items
+    expect(command).toMatchObject({ id: 'c1', state: 'done' })
+    expect(turn).toMatchObject({ state: 'stopped' })
+  })
+
+  it('tells the two apart in one turn: failed before the Stop, cut off after it', () => {
+    const chat = mirror()
+    chat.apply(started(), 1)
+    chat.apply(end({ id: 'c1', type: 'command', command: 'false', status: 'failed' }), 2)
+    chat.apply(begin({ id: 'c2', type: 'command', command: 'sleep 99' }), 3)
+    chat.stopAsked()
+    chat.apply(end({ id: 'c2', type: 'command', command: 'sleep 99', status: 'failed' }), 4)
+    chat.apply(completed('t1', 'interrupted'), 5)
+    const rows = chat.history().items
+    expect(rows.find((row) => row.id === 'c1')).toMatchObject({ state: 'failed' })
+    expect(rows.find((row) => row.id === 'c2')).toMatchObject({ state: 'done' })
   })
 })
 

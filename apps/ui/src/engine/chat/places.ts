@@ -59,6 +59,7 @@ export function placesOf(projects: readonly ServerProject[]): Place[] {
       name: project.name,
       pinned: project.pinned,
       created: project.createdAt,
+      ...(project.missing ? { gone: true } : {}),
     }),
   )
 }

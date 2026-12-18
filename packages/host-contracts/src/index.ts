@@ -31,10 +31,13 @@ import type { UsageClientMessage, UsageHostMessage } from './usage-extra'
 import type { ComposerClientMessage, ComposerHostMessage } from './composer-extra'
 import type { ComputerClientMessage, ComputerHostMessage } from './computer-extra'
 import type { ChangesClientMessage, ChangesExtras } from './changes-extra'
+import type { SchedulesClientMessage, SchedulesHostMessage } from './schedules-extra'
 import type { ProfileClientMessage, ProfileHostMessage } from './profile-extra'
 import type { ImportsClientMessage, ImportsHostMessage } from './imports-extra'
+import type { BackgroundClientMessage, BackgroundHostMessage } from './background-extra'
 
 export * from './agents-extra'
+export * from './background-extra'
 export * from './agentset-extra'
 export * from './answers-extra'
 export * from './browser-extra'
@@ -59,6 +62,7 @@ export * from './shell-extra'
 export * from './feedback-extra'
 export * from './usage-extra'
 export * from './composer-extra'
+export * from './schedules-extra'
 export * from './profile-extra'
 
 /** Window → host. */
@@ -93,6 +97,11 @@ export type ClientMessage =
   | { type: 'agents.use'; agent: AgentId; account: string }
   | { type: 'agents.signIn'; agent: AgentId; account: string }
   | { type: 'agents.cancelSignIn'; agent: AgentId; account: string }
+  /** Keys typed into an account's sign-in terminal (`AgentAccount.signInTerminal`), as a
+      terminal sends them. */
+  | { type: 'agents.signInInput'; agent: AgentId; account: string; data: string }
+  /** The size the window shows an account's sign-in terminal at. */
+  | { type: 'agents.signInResize'; agent: AgentId; account: string; cols: number; rows: number }
   | { type: 'agents.signOut'; agent: AgentId; account: string }
   /** Spends one of an account's limit resets (`AgentAccount.resets`): only on the person's
       confirmed click, once per click. */
@@ -209,9 +218,11 @@ export type ClientMessage =
   | AgentBrowserClientMessage
   | DevicesClientMessage
   | ComputerClientMessage
+  | SchedulesClientMessage
   | ChangesClientMessage
   | ProfileClientMessage
   | ImportsClientMessage
+  | BackgroundClientMessage
 
 export type HostMessage =
   | { type: 'ready'; platform: string; shell: string }
@@ -328,8 +339,10 @@ export type HostMessage =
   | AgentBrowserHostMessage
   | DevicesHostMessage
   | ComputerHostMessage
+  | SchedulesHostMessage
   | ProfileHostMessage
   | ImportsHostMessage
+  | BackgroundHostMessage
 
 /** The coding agents Yolren connects: each is a command-line tool with its own sign-in. On
     TasteCode's server it names a source: a provider (`codex`, `claude-code`), one of a
@@ -431,6 +444,10 @@ export type ChatSummary = {
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
   work?: string
+  /** The chat's own checkout (a private git worktree of its project, on `branch`): the
+      folder its agent works in, and the one its files, changes, terminals and commits are
+      in. Absent when it works in `cwd` itself (or in `work`). */
+  checkout?: string
   /** What in it waits for you, oldest first: open asks, open questions, a plan waiting for a go.
       Absent when nothing does, and from a host that doesn't say. */
   waiting?: ChatWaiting[]

@@ -17,6 +17,7 @@ function fixture(
   mainWindow?: { isDestroyed: () => boolean; hide: () => void; isFullScreen?: () => boolean },
   platform: NodeJS.Platform = 'win32',
   luneriHost?: { running: boolean; stop: () => Promise<void> },
+  closePipes: () => Promise<void> = () => Promise.resolve(),
 ) {
   const events: Array<{ preventDefault: ReturnType<typeof vi.fn> }> = []
   const app = Object.assign(new EventEmitter(), {
@@ -44,6 +45,8 @@ function fixture(
     browserPopups: { closeAll: vi.fn() },
     mainWindowStatePersistence: { saveAndStop: vi.fn() },
     mainWindow,
+    utilityPipes: { closeAll: vi.fn((_limitMs: number) => closePipes()) },
+    UTILITY_PIPES_CLOSE_LIMIT_MS: 1_500,
     console: { warn: vi.fn() },
     process: { platform },
     Promise,
@@ -373,6 +376,81 @@ describe('quit with the interface host running', () => {
     expect(host.stop).toHaveBeenCalledOnce()
     await flush()
     expect(events.at(-1)!.preventDefault).not.toHaveBeenCalled()
+  })
+})
+
+describe("the utility processes' output pipes", () => {
+  it.each([
+    ['the owned server', true],
+    ['only the host', false],
+  ])('closes them after %s stopped and quits only once they are closed', async (_, owned) => {
+    let closed!: () => void
+    const pipesClosed = new Promise<void>((resolve) => (closed = resolve))
+    const order: string[] = []
+    const host = {
+      running: true,
+      stop: vi.fn(async () => {
+        order.push('host stop')
+        host.running = false
+      }),
+    }
+    const server = owned
+      ? {
+          stop: vi.fn(async () => {
+            order.push('server stop')
+          }),
+        }
+      : undefined
+    const { app, utilityPipes } = fixture(
+      () => {},
+      'idle',
+      server,
+      0,
+      undefined,
+      'win32',
+      host,
+      () => {
+        order.push('pipes')
+        return pipesClosed
+      },
+    )
+    app.quit()
+    await flush()
+    await flush()
+    expect(utilityPipes.closeAll).toHaveBeenCalledOnce()
+    expect(order.at(-1)).toBe('pipes')
+    expect(app.quit).toHaveBeenCalledTimes(1)
+    closed()
+    await flush()
+    expect(app.quit).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['the owned server', true],
+    ['only the host', false],
+  ])('passes the limit and still quits after %s when closing them fails', async (_, owned) => {
+    const host = {
+      running: true,
+      stop: vi.fn(async () => {
+        host.running = false
+      }),
+    }
+    const server = owned ? { stop: vi.fn(async () => {}) } : undefined
+    const { app, utilityPipes } = fixture(
+      () => {},
+      'idle',
+      server,
+      0,
+      undefined,
+      'win32',
+      host,
+      () => Promise.reject(new Error('pipes failed')),
+    )
+    app.quit()
+    await flush()
+    await flush()
+    expect(utilityPipes.closeAll).toHaveBeenCalledWith(1_500)
+    expect(app.quit).toHaveBeenCalledTimes(2)
   })
 })
 

@@ -22,6 +22,9 @@ export type Live = {
   /** Asks and questions waiting for you. */
   approvals: Set<string>
   inputs: Set<string>
+  /** How many lists the server had sent (`ProjectsStore.heard`) when an event last changed
+      this: a list shown that came after it is newer, one that came before is not. */
+  heard?: number
 }
 
 const blank = (): Live => ({
@@ -170,6 +173,8 @@ export function summaryOf(
     title: session.title,
     cwd: alone ? '' : project.path,
     ...(session.worktreeBranch ? { branch: session.worktreeBranch } : {}),
+    // Its own checkout: where its files, changes and terminals are, not the project folder.
+    ...(session.worktreeBranch && session.worktreePath ? { checkout: session.worktreePath } : {}),
     agent: sourceId(session),
     created: session.createdAt,
     updated: session.lastActiveAt ?? session.createdAt,

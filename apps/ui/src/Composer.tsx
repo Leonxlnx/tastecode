@@ -81,7 +81,8 @@ import {
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
-import { askLost, composerNote } from './chat/composerNote'
+import { askLost, composerNote, goneFolderNote } from './chat/composerNote'
+import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { useKeptDraft } from './features/drafts/kept'
@@ -331,6 +332,13 @@ export function Composer({
   // The model's agent isn't offered by this build (a chat from an older profile): its name.
   const withheld = roster.complete ? notInBuild(inUse.provider.id, roster.offered) : undefined
   // Why this can't be sent as it is, or git's reason a branch pick failed (chat/composerNote).
+  // The project's folder is gone as the server last looked: said now, not after a send.
+  const goneFolders = useGoneFolders()
+  const goneFolder = chat ? chat.cwd : here.opened ? here.id : ''
+  const gone = goneFolder !== '' && goneFolders.has(goneFolder)
+  // No agent can take a chat (none that can run lists a model): said rather than leaving Enter
+  // doing nothing, and a named agent's note then points at Settings, not at another model.
+  const noAgent = roster.known && roster.complete && usable(agents, true).length === 0
   const note = composerNote({
     agent: !!agent,
     runner: !!runner,
@@ -338,17 +346,19 @@ export function Composer({
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
     // The agent can't ask first: say so rather than only showing another chip.
     cantAsk: !!runner && askLost(permission, mode.id, plan),
-    // No agent can take a chat (none that can run lists a model): say so rather than leave
-    // Enter doing nothing.
-    noAgent: roster.known && roster.complete && usable(agents, true).length === 0,
+    noAgent,
     notInBuild: !runner && !!withheld,
+    gone,
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
-  const cwd = chat ? chat.cwd : folder
+  // A chat in its own checkout reads its files, commands and skills there.
+  const cwd = chat ? chat.checkout || chat.cwd : folder
   const listed = useCommands(cwd)
   const [slash, setSlash] = useState<{ typed: string; active: number; mid?: boolean } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
+  // The last prompt Arrow Up put back, so Escape can take it out again while it is unchanged.
+  const recalled = useRef<string | null>(null)
   // Yolren's own commands as the chat and the agent in use allow (commands.ts).
   const context: CommandContext = {
     ...(info?.can?.fork === false ? { fork: false } : {}),
@@ -540,6 +550,9 @@ export function Composer({
       choose({ plan: !plan })
     } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
+    } else if (name === 'model' && !rest.trim()) {
+      // No model named: the picker, as the slash menu promises ("/model opens the model picker").
+      setPicker({ fromKeys: true })
     } else if (name === 'model') {
       // One of the agent in use's models, by its id, its name or a part of its name.
       const named = runner ? findModel(runner, rest) : undefined
@@ -842,9 +855,13 @@ export function Composer({
         <p className="yl-chat__note" role="alert">
           This message wasn’t sent: {PRODUCT_NAME}’s server isn’t running.
         </p>
+      ) : note === 'folder-gone' ? (
+        <p className="yl-chat__note" role="alert">
+          {goneFolderNote(goneFolder)}
+        </p>
       ) : note === 'cant-run' && runner ? (
         <p className="yl-chat__note">
-          {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner)}
+          {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner, noAgent)}
         </p>
       ) : note === 'example' ? (
         <p className="yl-chat__note">
@@ -965,6 +982,19 @@ export function Composer({
                   return
                 }
               }
+              if (e.key === 'Escape' && recalled.current !== null) {
+                const box = e.currentTarget
+                const same =
+                  box.textContent === recalled.current && !box.querySelector('.yl-inline')
+                recalled.current = null
+                if (same) {
+                  // Taken out again: the Escape is spent here, so it stops no turn.
+                  e.preventDefault()
+                  box.replaceChildren()
+                  sync()
+                  return
+                }
+              }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 steering.current = /Mac/.test(navigator.userAgent) ? e.metaKey : e.ctrlKey
@@ -985,6 +1015,7 @@ export function Composer({
                 if (last) {
                   e.preventDefault()
                   document.execCommand('insertText', false, last)
+                  recalled.current = box.textContent
                   return
                 }
               }
@@ -1118,7 +1149,7 @@ export function Composer({
             aria-haspopup="dialog"
             aria-expanded={tray?.which === 'project' || undefined}
             disabled={!!chat}
-            title={chat?.cwd || place}
+            title={chat?.checkout || chat?.cwd || place}
             onClick={openTray('project')}
           >
             <span

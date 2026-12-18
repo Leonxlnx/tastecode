@@ -33,9 +33,9 @@ const chats = {
 vi.mock('../chat/store', () => ({
   useCurrentChat: () => chats.current,
   useSummary: () => chats.summary,
-  useChat: () => {
+  useChatInfo: () => {
     chats.reads++
-    return { info: chats.info }
+    return chats.info
   },
   sendMessage: (...args: unknown[]) => {
     chats.said.push(args)
@@ -603,6 +603,38 @@ describe('Ship: commit, push and open the pull request in one go', () => {
     expect($('.f-commit-done')?.textContent).toBe('Shipped: pull request #12 is open.Show')
   })
 
+  it('starts a branch first when nobody can tell the default branch', async () => {
+    // A repository made by init + remote add + push -u whose default is dev: no origin HEAD,
+    // and the remote did not answer either.
+    happy()
+    chats.current = 'th-1'
+    chats.summary = { id: 'th-1', cwd: 'E:/work/app', state: 'idle', title: 'Fix the login bug' }
+    engine.answers['repo.branch'] = (m) => ({ branch: (m as { branch: string }).branch })
+    let reads = 0
+    engine.answers['repo.read'] = () => (++reads > 1 ? pushed() : { state: { branch: 'dev' } })
+    await draw({ ...changes(), branch: 'dev' })
+    await settle()
+    await type($<HTMLTextAreaElement>('.f-commit-box textarea')!, 'fix: keep the login')
+    await click(button('Ship'))
+    const form = $('form[aria-label="Commit, push and open a pull request"]')!
+    expect(form.querySelector<HTMLInputElement>('.f-ship-branch')!.value).toBe('fix-the-login-bug')
+    // It does not claim dev is the default, nor name a base it does not know.
+    expect(form.querySelector('.f-ship-hint')).toBeNull()
+    expect(form.querySelector('.f-commit-route')!.textContent).not.toContain('into')
+    await click(form.querySelector('button[aria-label="Commit, push and open a pull request"]'))
+    await settle()
+    await settle()
+    expect(engine.sent.map((one) => one.type).filter((one) => one !== 'repo.read')).toEqual([
+      'repo.branch',
+      'repo.commit',
+      'repo.push',
+      'repo.pr',
+    ])
+    expect(engine.sent.find((one) => one.type === 'repo.branch')).toMatchObject({
+      branch: 'fix-the-login-bug',
+    })
+  })
+
   it('keeps showing its plan while it runs, though the folder has left the default branch', async () => {
     happy()
     engine.answers['repo.branch'] = (m) => ({ branch: (m as { branch: string }).branch })
@@ -658,7 +690,8 @@ describe('Ship: commit, push and open the pull request in one go', () => {
 
   it('without a remote it commits and says there is nowhere to push', async () => {
     happy()
-    engine.answers['repo.read'] = state({ branch: 'feature' })
+    // A folder without a remote: the server says no GitHub, and no default branch.
+    engine.answers['repo.read'] = state({ branch: 'feature', github: 'no-github' })
     engine.answers['repo.push'] = () => ({ error: 'This checkout has no remote to push to.' })
     await draw(changes())
     await settle()

@@ -22,7 +22,7 @@ import {
 import { parseFileRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
 import { PictureChat, ReplyPictures } from './ReplyPicture'
-import { parseVisual, Visual } from './Visual'
+import { Visual } from './Visual'
 
 type Item = { blocks: Block[]; task: boolean | null }
 
@@ -219,8 +219,7 @@ function BlockView({ block }: { block: Block }): ReactNode {
       return <Tag data-level={block.level}>{inline(block.text, '', root)}</Tag>
     }
     case 'code':
-      if (block.lang === 'visual' && (!block.closed || parseVisual(block.text)))
-        return <Visual source={block.text} open={!block.closed} />
+      if (block.lang === 'visual') return <Visual source={block.text} open={!block.closed} />
       return <CodeBlock lang={block.lang} text={block.text} closed={block.closed} />
     case 'quote':
       return (

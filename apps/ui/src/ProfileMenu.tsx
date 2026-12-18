@@ -45,7 +45,9 @@ const HELP = HELP_LINKS.map((link) => link.label)
 const MAC = navigator.userAgent.includes('Mac')
 const EXIT_MS = 100
 const HIGH = 80
-const WIDTH = 216
+/** "Ctrl /" is wider than "⌘/", so the Windows and Linux menu is a little wider to fit the row. */
+export const menuWidth = (mac: boolean) => (mac ? 216 : 232)
+const WIDTH = menuWidth(MAC)
 const ICON_MID = 4 + 10 + 8
 
 function Logo({ src }: { src: string }) {
@@ -177,7 +179,9 @@ export function ProfileMenu({
       if (opens) toggle(active)
       else if (active === 'settings' || active === 'connect' || active === 'shortcuts') {
         onClose(false)
-        onSettings(active === 'shortcuts' ? 'shortcuts' : undefined)
+        onSettings(
+          active === 'shortcuts' ? 'shortcuts' : active === 'connect' ? 'agents' : undefined,
+        )
       } else if (active === 'me' || active === 'profile') {
         onClose(false)
         onProfile()
@@ -307,7 +311,8 @@ export function ProfileMenu({
             onPointerEnter={() => setActive('connect')}
             onClick={() => {
               onClose(false)
-              onSettings()
+              // TasteCode's: where the agents are connected, not the section last shown.
+              onSettings('agents')
             }}
           >
             <span className="yl-dd__icon">

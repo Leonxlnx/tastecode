@@ -1,6 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { WAITING_KEYS } from './features/waiting/keys'
-import { WAITING_WORDS } from './features/waiting/items'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
 import type { Agent, AgentAccount, GitHubStatus } from '@yolren/contracts'
 import {
   addAccount,
@@ -45,6 +44,7 @@ import {
   AgentsIcon,
   BrowserIcon,
   GitHubIcon,
+  HistoryIcon,
   InfoIcon,
   KeyboardIcon,
   PlugIcon,
@@ -55,11 +55,11 @@ import {
   ToolIcon,
 } from './icons'
 import { settingsProjectOf, useWorkspace } from './workspace'
-import { panelTools } from './RightPanel'
 import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
 import { Phone, PhoneNavIcon } from './settings/Phone'
+import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
@@ -76,16 +76,25 @@ import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { renameAccount } from './features/agentset/store'
+import { closeInnermost, useEscapeCloses } from './settings/escape'
+import { SettingsSearch } from './settings/SettingsSearch'
+import { Looking } from './settings/Looking'
 import { limitsUnread } from './engine/agents/limits'
+import { keepSettingsScroll, settingsScrollFor } from './settings/place'
+import { possessive } from './possessive'
+import { isRawProblem, plainProblem } from './settings/problem'
 
 const MAC = navigator.userAgent.includes('Mac')
+
+/** An agent's sign-in terminal: loaded only while one runs (it brings the terminal). */
+const SignInScreen = lazy(() => import('./settings/SignInScreen'))
 
 const HIGH = 80
 
 function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Starting' }
-  if (account.problem) return { text: account.problem, high: true }
+  if (account.problem) return { text: plainProblem(account.problem), high: true }
   if (account.signedIn === null) return { text: 'Checking' }
   if (!account.signedIn) return { text: 'Signed out' }
   if (account.metered) return { text: 'Billed by use' }
@@ -106,6 +115,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
   const [renaming, setRenaming] = useState(false)
   const [renameError, setRenameError] = useState('')
   const editing = useRef(false)
+  useEscapeCloses(removing, () => setRemoving(false))
   const inUse = agent.active === account.id
   const state = standingText(account, now)
   const name = nameOf(agent, account)
@@ -159,7 +169,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           <span
             className="yl-set__state"
             data-high={state.high ? '' : undefined}
-            title={state.text}
+            title={account.problem && isRawProblem(account.problem) ? account.problem : state.text}
           >
             {account.signingIn && <RunningIcon kind="chase" />}
             <span className="yl-set__state-text">{state.text}</span>
@@ -196,6 +206,12 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
         )}
       </div>
 
+      {account.signingIn && account.signInTerminal && (
+        <Suspense fallback={null}>
+          <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
+        </Suspense>
+      )}
+
       <div className="yl-acc" data-open={open ? '' : undefined} inert={!open}>
         <div className="yl-acc__inner">
           <div className="yl-set__detail">
@@ -231,11 +247,15 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             )}
             {account.label && account.email && <p className="yl-set__note">{account.email}</p>}
             {account.org && <p className="yl-set__note">{account.org}</p>}
+            {account.problem && isRawProblem(account.problem) && (
+              <p className="yl-set__note">{account.problem}</p>
+            )}
             {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
             {account.builtIn ? (
               <>
                 <p className="yl-set__note">
-                  {agent.name}’s own sign-in on this computer. Sign it out in {agent.name}.
+                  {possessive(agent.name)} own sign-in on this computer. Sign it out in {agent.name}
+                  .
                 </p>
                 {canRename && (
                   <div className="yl-set__ask">
@@ -247,7 +267,12 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
               </>
             ) : removing ? (
               <div className="yl-set__ask">
-                <span>Remove this account and its settings from {PRODUCT_NAME}?</span>
+                {/* TasteCode's: the server keeps the account's folder and its sign-in unless
+                    asked to delete them (`accounts.remove` deleteHome), which this never asks. */}
+                <span>
+                  Remove this account from {PRODUCT_NAME}? Its folder and sign-in stay on this
+                  computer.
+                </span>
                 <button className="yl-set__btn" onClick={() => setRemoving(false)}>
                   Cancel
                 </button>
@@ -357,20 +382,25 @@ export function Toggle({
   )
 }
 
-export type SettingsSection =
-  | 'general'
-  | 'appearance'
-  | 'agents'
-  | 'import'
-  | 'models'
-  | 'usage'
-  | 'connections'
-  | 'github'
-  | 'phone'
-  | 'skills'
-  | 'browser'
-  | 'shortcuts'
-  | 'about'
+/** Every page Settings has; the search index (settings/SettingsSearch.tsx) must know each one. */
+export const SETTINGS_SECTION_IDS = [
+  'general',
+  'appearance',
+  'agents',
+  'import',
+  'models',
+  'usage',
+  'connections',
+  'github',
+  'phone',
+  'skills',
+  'schedules',
+  'browser',
+  'shortcuts',
+  'about',
+] as const
+
+export type SettingsSection = (typeof SETTINGS_SECTION_IDS)[number]
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
@@ -385,6 +415,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'github', label: 'GitHub', icon: <GitHubIcon /> },
   { id: 'phone', label: 'Phone', icon: <PhoneNavIcon /> },
   { id: 'skills', label: 'Skills', icon: <ToolIcon /> },
+  { id: 'schedules', label: 'Schedules', icon: <HistoryIcon /> },
   ...(browserProfileAvailable()
     ? [{ id: 'browser' as const, label: 'Browser', icon: <BrowserIcon /> }]
     : []),
@@ -623,7 +654,7 @@ function Agents() {
       {known ? (
         agents.map((agent) => <AgentSheet key={agent.id} agent={agent} now={now} />)
       ) : (
-        <p className="yl-set__hint">Looking for your agents…</p>
+        <Looking />
       )}
       <AgentGroups />
     </>
@@ -891,35 +922,11 @@ function GitHub() {
 }
 
 const mod = (key: string) => (MAC ? `⌘${key}` : `Ctrl ${key}`)
-const alt = (key: string) => (MAC ? `⌥⌘${key}` : `Ctrl Alt ${key}`)
+const pairs = (rows: KeyRow[]) => rows.map((row) => [row.label, row.keys] as [string, string])
 
 function shortcutGroups(): { name: string; keys: [string, string][] }[] {
   return [
-    {
-      name: 'Everywhere',
-      keys: [
-        ['Search', mod('K')],
-        [WAITING_WORDS.title, WAITING_KEYS],
-        ['Settings', mod(',')],
-        ['Keyboard shortcuts', mod('/')],
-        ['Open or close the sidebar', mod('B')],
-        ['Open or close the right panel', alt('B')],
-        ['Hide the chat', alt('E')],
-        ['Zoom in', mod('+')],
-        ['Zoom out', mod('-')],
-        ['Actual size', mod('0')],
-      ],
-    },
-    {
-      name: 'Tabs',
-      keys: [
-        ['New tab', mod('T')],
-        ['Close tab', mod('W')],
-        ['Go to a tab', MAC ? '⌘1 – ⌘9' : 'Ctrl 1 – 9'],
-        ['Next tab', MAC ? '⌃Tab' : 'Ctrl Tab'],
-        ['Previous tab', MAC ? '⌃⇧Tab' : 'Ctrl Shift Tab'],
-      ],
-    },
+    ...windowKeyGroups().map((group) => ({ name: group.name, keys: pairs(group.rows) })),
     {
       name: 'Chat',
       keys: [
@@ -936,7 +943,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
     },
     {
       name: 'Right panel',
-      keys: panelTools().map((tool) => [tool.label, tool.keys] as [string, string]),
+      keys: pairs(panelKeyRows()),
     },
     {
       name: 'Files',
@@ -981,14 +988,47 @@ function Shortcuts() {
   )
 }
 
+/** What the user does that ends putting Settings back where it was scrolled. */
+const TAKES_OVER = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const
+
+/**
+ * TasteCode's: scrolls `body` back to `top`. A section's rows can come a little later (the
+ * agents, the models), so it tries again until the page is tall enough, for about a second and
+ * a half, or until the user scrolls or clicks. Timers, not frames: they run in a window that
+ * is not in front too. Returns the stop; `done` is called once it stops.
+ */
+function putBack(body: HTMLElement, top: number, done: () => void): () => void {
+  let timer = 0
+  let tries = 0
+  let over = false
+  const stop = () => {
+    if (over) return
+    over = true
+    window.clearTimeout(timer)
+    for (const name of TAKES_OVER) body.removeEventListener(name, stop)
+    done()
+  }
+  const step = () => {
+    body.scrollTop = top
+    if (Math.abs(body.scrollTop - top) < 1 || ++tries > 60) return stop()
+    timer = window.setTimeout(step, 25)
+  }
+  for (const name of TAKES_OVER) body.addEventListener(name, stop, { passive: true })
+  step()
+  return stop
+}
+
 export function Settings({
   onClose,
   section: askedIn,
   run: runIn,
+  onSection,
 }: {
   onClose: () => void
   section?: SettingsSection
   run?: number
+  /** TasteCode's: the section the user picked here, for the shell to keep while the app runs. */
+  onSection?: (section: SettingsSection) => void
 }) {
   const asked = askedIn ?? 'general'
   const run = runIn ?? 0
@@ -998,13 +1038,47 @@ export function Settings({
     setTaken(run)
     setSection(asked)
   }
+  const pick = (id: SettingsSection) => {
+    setSection(id)
+    onSection?.(id)
+  }
   const page = useRef<HTMLDivElement>(null)
 
   useEffect(() => page.current?.focus({ preventScroll: true }), [])
 
+  // TasteCode's: drawn afresh when it comes back, it is put back where it was scrolled
+  // (settings/place.ts); another section starts at its top.
+  const place = useRef({ section, run })
+  place.current = { section, run }
+  const puttingBack = useRef<(() => void) | null>(null)
+  const drawn = useRef(false)
   useLayoutEffect(() => {
-    page.current?.closest('.nd-body')?.scrollTo({ top: 0 })
+    const body = page.current?.closest<HTMLElement>('.nd-body')
+    if (!body) return
+    puttingBack.current?.()
+    const top = drawn.current ? 0 : settingsScrollFor(section, run)
+    drawn.current = true
+    if (top <= 0) {
+      body.scrollTo({ top: 0 })
+      return
+    }
+    let stop = () => {}
+    puttingBack.current = () => stop()
+    stop = putBack(body, top, () => (puttingBack.current = null))
   }, [section])
+  useEffect(() => {
+    const body = page.current?.closest<HTMLElement>('.nd-body')
+    if (!body) return
+    const keep = () => {
+      if (!puttingBack.current)
+        keepSettingsScroll(place.current.section, place.current.run, body.scrollTop)
+    }
+    body.addEventListener('scroll', keep, { passive: true })
+    return () => {
+      body.removeEventListener('scroll', keep)
+      puttingBack.current?.()
+    }
+  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1016,6 +1090,8 @@ export function Settings({
         return
       }
       e.preventDefault()
+      // A confirmation or a form open in a page closes first.
+      if (closeInnermost()) return
       onClose()
     }
     document.addEventListener('keydown', onKey)
@@ -1027,6 +1103,8 @@ export function Settings({
       <div className="yl-edge" aria-hidden />
       <header className="yl-set__head">
         <h1 className="yl-set__title">Settings</h1>
+        {/* TasteCode's: search across every section (settings/SettingsSearch.tsx). */}
+        <SettingsSearch sections={SECTIONS} onGo={pick} />
         <button className="yl-set__btn" onClick={onClose}>
           Done
         </button>
@@ -1038,7 +1116,7 @@ export function Settings({
               key={one.id}
               className="yl-set__navrow yl-hov"
               aria-current={section === one.id ? 'page' : undefined}
-              onClick={() => setSection(one.id)}
+              onClick={() => pick(one.id)}
             >
               <span className="yl-set__icon">{one.icon}</span>
               {one.label}
@@ -1056,6 +1134,7 @@ export function Settings({
           {section === 'github' && <GitHub />}
           {section === 'phone' && <Phone />}
           {section === 'skills' && <Skills />}
+          {section === 'schedules' && <Schedules />}
           {section === 'browser' && <BrowserSettings />}
           {section === 'shortcuts' && <Shortcuts />}
           {section === 'about' && <About />}

@@ -61,6 +61,45 @@
   margin-left: 2px;
 }
 
+/* ---------- A sign-in in the agent's own terminal (settings/SignInScreen.tsx) ----------
+   Under its account's row while it runs: the code and the page it gave, then its terminal,
+   in the workspace terminal's frame. */
+.f-agentset-signin {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 4px 8px 30px;
+}
+
+.f-agentset-signin__step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.f-agentset-signin__code {
+  color: var(--nd-text);
+  font: 500 12.5px / 18px var(--font-mono);
+  letter-spacing: 0.04em;
+  user-select: all;
+}
+
+.f-agentset-signin__screen {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 8px 10px;
+  overflow: hidden;
+  border: 1px solid var(--nd-line);
+  border-radius: 8px;
+}
+
+/* On the card's own colour, as the workspace terminal sits on its panel's. */
+.f-agentset-signin__screen .xterm-viewport {
+  background: transparent !important;
+}
+
 /* ---------- The first run (Welcome.tsx) ----------
    On New chat, the page grid's first cell, hung from its top: a page title, a line, then
    Settings' sheets. While it's up the chat box takes the next cell, under it. */
