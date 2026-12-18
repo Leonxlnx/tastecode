@@ -86,7 +86,9 @@ describe('Settings › Agents: what each account offers', () => {
     const state = page.querySelectorAll('.yl-set__account')[2]!.querySelector('.yl-set__state')!
     expect(state.textContent).toBe('Couldn’t check sign-in')
     expect(state.getAttribute('title')).toBe('auth.status failed')
-    const notes = [...page.querySelectorAll('.yl-set__account')[2]!.querySelectorAll('.yl-set__note')]
+    const notes = [
+      ...page.querySelectorAll('.yl-set__account')[2]!.querySelectorAll('.yl-set__note'),
+    ]
     expect(notes.map((note) => note.textContent)).toContain('auth.status failed')
   })
 
