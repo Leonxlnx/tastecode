@@ -101,8 +101,11 @@ private struct SymmetricState {
 
   init(prologue: Data) {
     let name = Data(noiseProtocolName.utf8)
-    // Exactly HASHLEN bytes, so the name itself is the initial hash.
-    hash = name.count == keyBytes ? name : Data(SHA256.hash(data: name))
+    // Noise §5.2: a name of at most HASHLEN bytes is the initial hash, zero-padded; a longer
+    // one is hashed.
+    hash =
+      name.count <= keyBytes
+      ? name + Data(count: keyBytes - name.count) : Data(SHA256.hash(data: name))
     chainingKey = hash
     mixHash(prologue)
   }
