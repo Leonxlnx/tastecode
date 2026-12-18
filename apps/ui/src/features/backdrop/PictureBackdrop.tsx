@@ -1,5 +1,8 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { displayUrl, useKeptPicture, usePictureLook } from './picture'
+// `.yl-backdrop` and Settings' `.yl-bg__*` rules. DitherField brings them only with the animation's
+// lazy chunk, which never loads when the app starts with the picture.
+import '../../styles/features/backdrop.css'
 
 /**
  * The user's picture where the animated background sits (`.yl-backdrop`: behind the New chat
