@@ -6,8 +6,7 @@
  *
  * The pill never takes a click or the keyboard focus (the agent's clicks land in the app under
  * it, as on the picture it saw) and is left out of screen captures, so the agent's screenshots
- * show the desktop as it is. While the pill is up the app's own windows are left out of
- * captures too, so those screenshots never carry the person's other chats. The key works while any chat uses the computer and is given back
+ * show the desktop as it is. The key works while any chat uses the computer and is given back
  * when none does. The server tells this process directly when the computer comes into use and
  * when it is free again (server-supervisor.ts), not the window's page, and acts only once this
  * process answers that the pill is up.
@@ -70,12 +69,6 @@ export type ComputerUseOverlayDeps = {
   /** The pill's words, naming the key. */
   words: string
   log(line: string): void
-  /**
-   * Leaves the app's own windows out of screen captures (true) or puts them back (false). The
-   * agent cannot act on them anyway, and its screenshots go to its provider: they must not
-   * carry the person's other chats.
-   */
-  shieldWindows?(shielded: boolean): void
 }
 
 /**
@@ -134,8 +127,6 @@ export class ComputerUseOverlay {
       }
       const words = this.#deps.words
       try {
-        // Before the pill says yes: the server's first action may be a screenshot.
-        this.#shield(true)
         const bounds = overlayBounds(this.#deps.workArea())
         if (this.#window && !this.#window.isDestroyed() && this.#shownWords !== words) {
           this.#window.destroy()
@@ -149,14 +140,12 @@ export class ComputerUseOverlay {
         this.#window.showInactive()
       } catch (error) {
         this.#deps.log(`could not show the computer-use pill: ${String(error)}`)
-        this.#shield(false)
         return false
       }
       return this.#pillUp()
     }
     if (this.#window && !this.#window.isDestroyed()) this.#window.hide()
     this.#releaseKey()
-    this.#shield(false)
     return false
   }
 
@@ -169,19 +158,6 @@ export class ComputerUseOverlay {
     this.#releaseKey()
     if (this.#window && !this.#window.isDestroyed()) this.#window.destroy()
     this.#window = undefined
-    this.#shield(false)
-  }
-
-  /** A window that cannot be shielded must not keep the pill (and so the agent) waiting. */
-  #shield(shielded: boolean): void {
-    if (!this.#deps.shieldWindows) return
-    try {
-      this.#deps.shieldWindows(shielded)
-    } catch (error) {
-      this.#deps.log(
-        `could not ${shielded ? 'hide' : 'show'} the app's windows in captures: ${String(error)}`,
-      )
-    }
   }
 
   #releaseKey(): void {
