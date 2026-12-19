@@ -1,7 +1,9 @@
 import {
+  BackgroundTaskSchema,
   PreviewCaptureRequestSchema,
   channels,
   methods,
+  type BackgroundTask,
   type ChannelName,
   type DataOf,
   type DomainEvent,
@@ -33,8 +35,29 @@ export function parseChannelData<C extends ChannelName>(channel: C, value: unkno
     const output = parseTerminalOutputData(value)
     if (output) return output as DataOf<C>
   }
+  if (channel === 'backgroundTasks.changed') {
+    const list = parseBackgroundTasks(value)
+    if (list) return list as DataOf<C>
+  }
   // SAFETY: The schema indexed by this same channel validates the value before it is returned.
   return channels[channel].parse(value) as DataOf<C>
+}
+
+/**
+ * A list of background tasks with every row the contract accepts. A row it refuses (a text
+ * past its bound, say) is left out alone: refusing the whole list for it would show no task
+ * of any chat, or keep an ended one as running.
+ */
+function parseBackgroundTasks(value: unknown): { tasks: BackgroundTask[] } | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const rows = (value as Record<string, unknown>)['tasks']
+  if (!Array.isArray(rows)) return undefined
+  return {
+    tasks: rows.flatMap((row: unknown) => {
+      const parsed = BackgroundTaskSchema.safeParse(row)
+      return parsed.success ? [parsed.data] : []
+    }),
+  }
 }
 
 function parseTerminalOutputData(value: unknown): DataOf<'terminal.output'> | undefined {
@@ -128,6 +151,10 @@ function parseSubagentDeltaData(value: unknown): DataOf<'subagent.event'> | unde
 export function parseMethodResult<M extends MethodName>(method: M, value: unknown): ResultOf<M> {
   const startupResult = parseStartupMethodResult(method, value)
   if (startupResult !== undefined) return startupResult
+  if (method === 'backgroundTasks.list') {
+    const list = parseBackgroundTasks(value)
+    if (list) return list as ResultOf<M>
+  }
   // SAFETY: The result schema indexed by this same method validates the value before it is returned.
   return methods[method].result.parse(value) as ResultOf<M>
 }
