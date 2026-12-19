@@ -336,7 +336,11 @@ async function parseDiff(
   const scope = path.relative(root, realpathSync(repoPath)).split(path.sep).join('/') || '.'
   // Before the first commit, changes are shown against the empty tree.
   // Both only read HEAD; one after the other they cost a read a few git runs more.
-  const [snapshotFrom, snapshot] = await Promise.all([snapshotBase(root), takeSnapshot(repoPath)])
+  const [snapshotFrom, snapshot] = await Promise.all([
+    snapshotBase(root),
+    takeSnapshot(repoPath),
+    store && onlyPath === undefined ? findGitDirs(root) : undefined,
+  ])
   const base = snapshotFrom.head ?? snapshotFrom.tree
   repoPath = root
   const tree = (await git(repoPath, ['rev-parse', `${snapshot.commit}^{tree}`])).trim()
@@ -410,7 +414,58 @@ async function lastRead(
   return read
 }
 
+/** Each checkout's own Git folder and the shared one (they differ in a linked worktree). */
+const gitDirs = new Map<string, { own: string; common: string }>()
+
+async function findGitDirs(root: string): Promise<void> {
+  if (gitDirs.has(root)) return
+  try {
+    const [own, common] = (
+      await git(root, ['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'])
+    )
+      .split(/\r?\n/)
+      .filter(Boolean)
+    if (own && common) gitDirs.set(root, { own, common })
+  } catch {
+    // HEAD is then asked of Git each time.
+  }
+}
+
+/**
+ * HEAD's commit, read from the Git folder's files (a click must not wait for a Git run): a
+ * detached HEAD, or a branch in its own file or in packed-refs. Anything else asks Git.
+ */
 async function headOf(root: string): Promise<string | undefined> {
+  const dirs = gitDirs.get(root)
+  if (dirs) {
+    try {
+      const head = (await readFile(path.join(dirs.own, 'HEAD'), 'utf8')).trim()
+      if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head)) return head
+      const ref = /^ref: (refs\/heads\/\S+)$/.exec(head)?.[1]
+      if (ref && !ref.split('/').includes('..')) {
+        const loose = await readFile(path.join(dirs.common, ...ref.split('/')), 'utf8').catch(
+          () => undefined,
+        )
+        if (loose !== undefined) {
+          const sha = loose.trim()
+          if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha)) return sha
+        } else {
+          const packed = await readFile(path.join(dirs.common, 'packed-refs'), 'utf8').catch(
+            () => '',
+          )
+          const line = packed.split(/\r?\n/).find((one) => one.endsWith(` ${ref}`))
+          const sha = line?.split(' ')[0]
+          if (sha && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha)) return sha
+        }
+      }
+    } catch {
+      // Asked of Git below.
+    }
+  }
+  return headFromGit(root)
+}
+
+async function headFromGit(root: string): Promise<string | undefined> {
   try {
     return (await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).trim()
   } catch {

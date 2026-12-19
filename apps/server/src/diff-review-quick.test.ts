@@ -229,6 +229,25 @@ describe('quick review on the last read', () => {
     expect(full.files.flatMap((one) => one.hunks).some((one) => one.decision)).toBe(false)
   })
 
+  it('finds HEAD in packed-refs too', async () => {
+    execFileSync('git', ['pack-refs', '--all'], { cwd: repo, windowsHide: true })
+    const diff = await readSessionDiff(repo, current, store)
+    snapshots.count = 0
+    const hunk = diff.files.find((one) => one.path === 'three.txt')!.hunks[0]!
+    const answer = await reviewDiffHunk(
+      repo,
+      current,
+      diff.version,
+      'three.txt',
+      hunk.id,
+      'reject',
+      store,
+      () => {},
+    )
+    expect(snapshots.count).toBe(0)
+    await expectOnDisk(answer)
+  })
+
   it('takes the full way once HEAD moved since the read', async () => {
     const diff = await readSessionDiff(repo, current, store)
     execFileSync('git', ['commit', '-q', '-am', 'moved', '--no-verify'], {
