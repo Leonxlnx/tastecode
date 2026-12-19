@@ -1,5 +1,5 @@
-// Shared between the parts of the macOS computer-use helper: computer-helper.m answers requests
-// and reads the screen.
+// Shared between the two parts of the macOS computer-use helper: computer-helper.m (requests,
+// the screen and its pictures) and computer-input.m (pointer and keyboard input).
 
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/Foundation.h>
@@ -23,3 +23,7 @@ BOOL isPill(NSDictionary *window);
 long number(NSDictionary *request, NSString *name);
 NSString *string(NSDictionary *request, NSString *name);
 
+// computer-input.m
+void requireInputAccess(void);
+// Sends a click, scroll, type or key request; the caller has checked the lock and the list.
+void input(NSString *op, NSDictionary *request);
