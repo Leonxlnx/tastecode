@@ -11,7 +11,7 @@ import { copyText } from '../clipboard'
 import { onLook, shownLook } from '../theme'
 import { CodeBlock } from './CodeBlock'
 import { labelOf } from './highlight'
-import { drawDiagram, keptDiagram, type Inks } from './mermaid-engine'
+import { drawDiagram, keptDiagram, shadesOf, type Inks } from './mermaid-engine'
 
 /** A colour token as a plain rgb()/rgba() Mermaid can compute with. */
 function resolve(
@@ -28,15 +28,6 @@ function resolve(
   paint.fillRect(0, 0, 1, 1)
   const [r = 0, g = 0, b = 0, a = 255] = paint.getImageData(0, 0, 1, 1).data
   return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`
-}
-
-/** The text over the ground at `share`, as one opaque colour. */
-function mix(text: string, ground: string, share: number) {
-  const parts = (colour: string) => colour.match(/[\d.]+/g)!.map(Number)
-  const [tr = 0, tg = 0, tb = 0] = parts(text)
-  const [gr = 0, gg = 0, gb = 0] = parts(ground)
-  const at = (t: number, g: number) => Math.round(g + (t - g) * share)
-  return `rgb(${at(tr, gr)}, ${at(tg, gg)}, ${at(tb, gb)})`
 }
 
 /** The app's inks where the block sits. */
@@ -60,14 +51,11 @@ function inksAt(where: HTMLElement): Inks {
     ground,
     warn: ink('--yl-warn', '#b77f00'),
     font: getComputedStyle(where).getPropertyValue('--font-ui').trim() || 'system-ui',
-    shades: SHARES.map((share) => mix(text, ground, share)),
+    shades: shadesOf(text, ground),
   }
   probe.remove()
   return inks
 }
-
-/** Pie slices and the like: the text over the ground, light enough that the text reads on each. */
-const SHARES = [0.42, 0.32, 0.24, 0.17, 0.12, 0.08]
 
 type Drawn = SVGSVGElement | 'failed' | null
 

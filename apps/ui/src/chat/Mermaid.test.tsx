@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Markdown } from './Markdown'
 import { loadMath } from './MathFormula'
-import { clean, configFor, protectLabels, type Inks } from './mermaid-engine'
+import { clean, configFor, lightness, protectLabels, shadesOf, type Inks } from './mermaid-engine'
 
 vi.mock('./store', () => ({ openLink: () => {} }))
 vi.mock('../host', () => ({
@@ -125,6 +125,30 @@ describe('configFor', () => {
       primaryTextColor: 'rgb(1, 1, 1)',
       pie1: 'rgb(8, 8, 8)',
     })
+  })
+
+  it('keeps a gap of the ground between pie slices', () => {
+    const vars = configFor('dark', inks, 600).themeVariables as Record<string, string>
+    expect(vars['pieStrokeColor']).toBe(inks.ground)
+    expect(vars['pieStrokeWidth']).toBe('2px')
+  })
+})
+
+describe('shades', () => {
+  const looks = {
+    dark: ['rgb(230, 230, 231)', 'rgb(23, 23, 24)'],
+    light: ['rgb(31, 31, 34)', 'rgb(250, 250, 251)'],
+  } as const
+
+  it('spaces pie slices evenly by how light they look, at least 6 L* apart, in both looks', () => {
+    for (const [text, ground] of Object.values(looks)) {
+      const steps = shadesOf(text, ground).map(lightness)
+      expect(steps).toHaveLength(6)
+      for (let i = 1; i < steps.length; i++)
+        expect(Math.abs(steps[i - 1]! - steps[i]!)).toBeGreaterThan(6)
+      // The strongest slice stays far enough from the text that its label reads on it.
+      expect(Math.abs(lightness(text) - steps[0]!)).toBeGreaterThan(38)
+    }
   })
 })
 
