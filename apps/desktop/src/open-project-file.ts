@@ -13,7 +13,7 @@ import { projectFilePath } from './project-file-path.js'
  * folder instead, so a file an agent wrote never runs from a click that meant to look at it.
  */
 
-/** What people open to look at: pictures, PDF, pages, office documents without macros, media. */
+/** What people open to look at: pictures, PDF, pages, audio and video. */
 const FOR_LOOKING = new Set([
   // pictures
   '.png',
@@ -33,12 +33,8 @@ const FOR_LOOKING = new Set([
   '.pdf',
   '.html',
   '.htm',
-  '.docx',
-  '.xlsx',
-  '.pptx',
-  '.odt',
-  '.ods',
-  '.odp',
+  // Office documents stay off for now: files an agent writes carry no mark of the web, so they
+  // would open without Protected View (an external template or link reaches the network).
   // audio
   '.mp3',
   '.wav',
@@ -74,15 +70,22 @@ export type OpenFileDeps = {
   homedir?: () => string
 }
 
-/** A chat folder that is the home folder or a drive's root holds everything: nothing opens. */
-function tooWide(root: string, home: string): boolean {
+/**
+ * A chat folder that holds a whole home folder (the home folder itself, or a folder above it such
+ * as C:\Users, /Users or /home) or is a drive's root: nothing opens from it.
+ */
+export function tooWide(root: string, home: string): boolean {
   const resolved = path.resolve(root.startsWith('~') ? path.join(home, root.slice(1)) : root)
   if (resolved === path.parse(resolved).root) return true
-  const same = (a: string, b: string) =>
-    process.platform === 'win32' || process.platform === 'darwin'
-      ? a.toLowerCase() === b.toLowerCase()
-      : a === b
-  return same(resolved.replace(/[\\/]+$/, ''), path.resolve(home).replace(/[\\/]+$/, ''))
+  const fold = (value: string) => {
+    const plain = path.resolve(value).replace(/[\\/]+$/, '')
+    return process.platform === 'win32' || process.platform === 'darwin'
+      ? plain.toLowerCase()
+      : plain
+  }
+  const top = fold(resolved)
+  const mine = fold(home)
+  return mine === top || mine.startsWith(`${top}${path.sep}`)
 }
 
 export async function openProjectFile(

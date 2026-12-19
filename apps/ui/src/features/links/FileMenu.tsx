@@ -14,6 +14,7 @@ import { REVEAL, WINDOWS } from '../../system'
 import {
   openFile,
   opensInBrowser,
+  opensWithApp,
   TARGET_KEYS,
   targetOf,
   type OpenFile,
@@ -26,7 +27,7 @@ type Shown = { file: OpenFile; point: { x: number; y: number }; open: boolean }
 const TARGETS: OpenTarget[] = ['files', 'browser', 'reveal', 'system']
 
 /** The menu's rows for one file: only the ways that fit it. */
-export function fileChoices(file: OpenFile): Choice[] {
+export function fileChoices(file: OpenFile, clickOpens = true): Choice[] {
   const rows: Record<OpenTarget, Choice | null> = {
     files: file.dir ? null : { id: 'files', label: 'Open', icon: <FileIcon /> },
     browser:
@@ -36,14 +37,16 @@ export function fileChoices(file: OpenFile): Choice[] {
     reveal: { id: 'reveal', label: REVEAL, icon: <FolderOpenIcon /> },
     // A folder is never opened by its app (on macOS an app is a folder): only shown. Words that
     // name another file (`masked`) open nothing outside the app either.
-    system:
-      file.dir || file.masked
-        ? null
-        : { id: 'system', label: 'Open with default app', icon: <ExternalIcon /> },
+    // Only what the desktop will open: for any other file Ctrl+click shows it in its folder.
+    system: opensWithApp(file)
+      ? { id: 'system', label: 'Open with default app', icon: <ExternalIcon /> }
+      : null,
   }
   const ways = TARGETS.flatMap((target) => {
     const row = rows[target]
-    return row ? [{ ...row, end: TARGET_KEYS[target] }] : []
+    if (!row) return []
+    // Where a plain click unfolds the row (a patch, a tool's output), Open has no key of its own.
+    return [target === 'files' && !clickOpens ? row : { ...row, end: TARGET_KEYS[target] }]
   })
   return [...ways, { id: 'copy-path', label: 'Copy path', icon: <PathIcon /> }]
 }
@@ -52,7 +55,10 @@ export function fileChoices(file: OpenFile): Choice[] {
  * Clicks and the right button for the files a place names. `onOpened` hears what went wrong
  * (a program the default app won't run, a file that's gone), where the place can say so.
  */
-export function useFileMenu(onOpened?: (opened: Opened, file: OpenFile) => void) {
+export function useFileMenu(
+  onOpened?: (opened: Opened, file: OpenFile) => void,
+  clickOpens = true,
+) {
   const [shown, setShown] = useState<Shown | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
 
@@ -88,7 +94,7 @@ export function useFileMenu(onOpened?: (opened: Opened, file: OpenFile) => void)
       point={shown.point}
       label={shown.file.path.split('/').pop() || 'File'}
       width={WINDOWS ? 300 : 260}
-      choices={fileChoices(shown.file)}
+      choices={fileChoices(shown.file, clickOpens)}
       value=""
       onPick={(id) => {
         const file = shown.file
