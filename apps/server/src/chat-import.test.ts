@@ -338,6 +338,9 @@ describe('stopping a chat import', () => {
     expect(scanner.stop()).toMatchObject({ state: 'running', total: 3 })
     const stopped = await stopping
     expect(stopped).toMatchObject({ state: 'finished', stopped: true, imported: 0, total: 3 })
+    // The folder it made a project up front got no chat: no empty project stays behind.
+    expect(stopped.projects).toEqual([])
+    expect(store.projects().map((one) => one.path)).not.toContain(site)
     const again = await scanner.scan()
     expect(again.chats.filter((chat) => !chat.imported)).toHaveLength(3)
     const rest = await run(ids)
