@@ -73,6 +73,18 @@ $$\int_0^1 x\,dx$$`)
     expect(sources()).toEqual([])
   })
 
+  it('draws a bare number between dollars, and still leaves prices alone', () => {
+    show(
+      'The partial sums level off near $1.6449$. Stopping early gives an error of about $0.095$.\n\n' +
+        'It costs $5 and $10, or $5-$10, cost $3 today; US$5; $3,$4. Set $HOME.',
+    )
+    expect(drawn().map(tex)).toEqual(['1.6449', '0.095'])
+    expect(box.textContent).not.toContain('$1.6449$')
+    expect(box.textContent).toContain(
+      'It costs $5 and $10, or $5-$10, cost $3 today; US$5; $3,$4. Set $HOME.',
+    )
+  })
+
   it('leaves prices, variables and code alone', () => {
     show(
       'It costs $5 and $10, or US$5; cost $3 today. Set $HOME and $PATH.\n\n' +
