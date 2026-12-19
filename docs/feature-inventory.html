@@ -491,6 +491,29 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Reset in Claude Code for a full account
+                <span
+                  class="ui ui-part"
+                  title="Draft (#3195, #3196, #3201); a security reviewer reads it first."
+                  >new UI: draft</span
+                >
+                <span class="d"
+                  >while a limit window of a Claude Code account is full (the raw share at 100 % or
+                  more, its reset still ahead), the limit card (beside Use a reset) and the
+                  account's row in Settings &gt; Agents offer &quot;Reset in Claude Code&quot;: it
+                  opens that account's own Claude Code at /limit-reset in a terminal shown in the
+                  account row, one at a time per account; the app types nothing and opens no link it
+                  prints, and the account's limits are read again when the terminal closes; only an
+                  engine that declares its own limit-reset dialog offers it (Claude Code; Codex
+                  keeps its reset credits), only the app's own window can start it, and no agent
+                  tool opens or spends a reset</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Subagents report their progress
                 <span
                   class="ui ui-yes"
@@ -651,7 +674,9 @@
                 <span class="d"
                   >ask, accept edits, automatic review, bypass, and AskUserQuestion, including
                   multi-select questions; MCP and other tool cards name the tool and show its
-                  arguments</span
+                  arguments; an answered question stands on its own line in the secondary text
+                  colour with its answer under it as a chip with a check (draft, #3185), and a
+                  skipped one still reads Question skipped</span
                 ></span
               ></label
             >
@@ -1407,7 +1432,12 @@
                 <span class="d"
                   >canonical source names and marks across the picker, inbox, search, Profile, and
                   Usage; the shared source label keeps the edges of its first and last letter at
-                  fractional display scaling; only Codex, Claude Code and Grok exist on main</span
+                  fractional display scaling; only Codex, Claude Code and Grok exist on main; each
+                  bundled agent's mark is drawn in a quiet tone of its own, a share of its maker's
+                  colour mixed into the text colour around it (--yl-tone-mix, 55 %), in the model
+                  picker, Settings rows, the account chip of the chat box and its menu and the
+                  status line of a chat, while marks the app does not bundle keep the text colour
+                  (draft, #3191)</span
                 ></span
               ></label
             >
@@ -1751,7 +1781,11 @@
                   prompt sent in the chat back to edit, and Escape clears it again; each newly
                   submitted queued turn gets a stable transcript anchor; the prompt takes focus only
                   for a new focus request, so a finished Stop no longer pulls focus back from the
-                  terminal, a rename field or find</span
+                  terminal, a rename field or find; in a chat (draft, #3176) the box has no second
+                  line (the chat's header names folder and branch): the account chip (two or more
+                  signed-in accounts) and a Worktree chip for a chat that runs in a worktree sit on
+                  its first line, the text is a step smaller (14 px) and send sits inside the card
+                  at the end of the first line; the New chat page keeps its second line</span
                 ></span
               ></label
             >
@@ -2007,8 +2041,10 @@
                   Engines that declare no plan capability do not offer it, and the server refuses a
                   plan turn for them. Build it leaves plan mode and tells the agent to go ahead;
                   Revise keeps plan mode on and focuses the chat box. A chat whose newest turn
-                  planned opens in plan mode; a waiting prompt keeps its mode and is never handed
-                  into a running turn of the other kind.</span
+                  planned opens in plan mode, unless plan mode was turned on or off in the window
+                  after that turn started: a chat read anew (a reconnect, a rested tab opened again)
+                  keeps that choice until the next turn starts (#3199); a waiting prompt keeps its
+                  mode and is never handed into a running turn of the other kind.</span
                 ></span
               ></label
             >
@@ -2301,7 +2337,11 @@
                   quiet grid lines and labels that never collide
                   (<code>chat/visualChart.tsx</code>), with a readout that follows the pointer or
                   the arrow keys; bars are soft fills behind their labels; table columns of figures
-                  are right-aligned; choices use the app's radio and a checklist its checkbox</span
+                  are right-aligned; choices use the app's radio and a checklist its checkbox; a
+                  form kind asks a few questions at once (each field a short text box or one pick of
+                  up to six options), and Send puts &quot;Label: answer&quot; lines into the chat as
+                  the person's own reply, closing after sending or once anything was said after it
+                  (#3186)</span
                 ></span
               ></label
             >
@@ -2432,7 +2472,13 @@
                   reasoning summary; a turn the user stopped settles as Stopped after with its work
                   summary and ends with a Stopped by you marker; every turn, Design turns included,
                   shows one breathing dot while it works (compositor-only, static under reduced
-                  motion), and live tool labels keep their shimmer</span
+                  motion), and live tool labels keep their shimmer; the line over the chat box names
+                  the step that started last and still runs (&quot;Editing index.html&quot;,
+                  &quot;Running npm test&quot;) and clears it when that step ends, and between steps
+                  says Writing while the agent's words arrive and Thinking otherwise (#3178); in
+                  Claude Code a file being written is named while its input still streams, and the
+                  row reads Write (line Writing) for a new file from its first moment and Edit for
+                  one that exists (#3170)</span
                 ></span
               ></label
             >
@@ -2456,7 +2502,13 @@
                   whole thought; a lone call is its own row; Design turns keep their phases and
                   notes in view with the same batches between them; an arrow beside the label opens
                   aligned steps with quiet output surfaces, elapsed times, and visible failure marks
-                  in both themes</span
+                  in both themes; an opened step row shows no text meant only for the model (Claude
+                  Code's &quot;Your questions have been answered…&quot; echo and a leading
+                  &quot;Launching skill: …&quot; line, live and in saved history; a failed call
+                  keeps its words), so a row left with nothing does not open (#3169); a step row
+                  names a file outside the chat's folder by its name alone and still opens it,
+                  ToolSearch with select: reads as the tools' names (&quot;Find tools Exit plan
+                  mode&quot;) and AskUserQuestion rows say &quot;Ask a question&quot; (#3198)</span
                 ></span
               ></label
             >
@@ -2850,7 +2902,12 @@
             <label
               ><input type="checkbox" /><span
                 >Permission mode visible at all times in the composer
-                <span class="ui ui-yes">new UI</span></span
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >Full access, which asks before nothing, draws its icon in the error tone on the
+                  mode chip and in the mode menu (draft, #3180); its word keeps the row's own tone,
+                  and Ask first, Auto-approve, Auto-review and Plan stay neutral</span
+                ></span
               ></label
             >
           </li>
