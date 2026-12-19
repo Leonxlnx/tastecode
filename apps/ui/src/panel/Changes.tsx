@@ -78,6 +78,7 @@ export function ChangesPane({ active }: PaneProps) {
     summary?.state === 'running' || summary?.state === 'waiting',
     () => setSpins((n) => n + 1),
   )
+  const settle = hunks.settle
   // Each look at the folder (poll, focus, refresh, an action) is one round; an open file's diff
   // is read again once per round, because the list's counts can't tell that its lines changed.
   const [round, setRound] = useState(0)
@@ -141,8 +142,10 @@ export function ChangesPane({ active }: PaneProps) {
       // A diff read before stays drawn while it's read again; a new one shows the wait.
       setPatches((all) => (key in all ? all : { ...all, [key]: { patch: '' } }))
       const place = shownPath.current
+      const askedAt = performance.now()
       void readPatch(root, change).then((patch) => {
         if (shownPath.current !== place) return
+        settle(change.file, askedAt)
         const before = shownPatches.current[key]
         if (before?.patch === patch.patch && before.truncated === patch.truncated) return
         setPatches((all) => ({ ...all, [key]: patch }))
@@ -151,7 +154,14 @@ export function ChangesPane({ active }: PaneProps) {
           setData((now) => (now && now.root === root ? { ...now } : now))
       })
     }
-  }, [data, openFiles, round])
+  }, [data, openFiles, round, settle])
+
+  // An action's answer carries the lines of the file it changed, read from disk after the
+  // write: they show at once, until this panel's own read of that file arrives.
+  const freshPatch = (file: string): Patch | undefined => {
+    const patch = hunks.fresh(file)
+    return patch === undefined ? undefined : { patch }
+  }
 
   const toggle = (file: string) =>
     setOpenFiles((all) => (all.includes(file) ? all.filter((one) => one !== file) : [...all, file]))
@@ -250,7 +260,7 @@ export function ChangesPane({ active }: PaneProps) {
                 key={change.file}
                 change={change}
                 open={openFiles.includes(change.file)}
-                patch={patches[keyOf(change)]}
+                patch={freshPatch(change.file) ?? patches[keyOf(change)]}
                 review={hunks.review(change.file)}
                 named={
                   change.status === 'deleted' || !data.root

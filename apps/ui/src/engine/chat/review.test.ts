@@ -269,4 +269,45 @@ describe('keeping or undoing a hunk, through the server', () => {
     expect(asked).toEqual([])
     expect(told).toMatchObject([{ type: 'chat.review', id: 'd1', error: 'No reason' }])
   })
+
+  it('brings the lines of the file an undo changed, and none for a keep', async () => {
+    const line = (kind: 'context' | 'addition' | 'deletion', text: string) => ({ kind, text })
+    const after = {
+      ...hunk('h1', '@@ -1,2 +1,2 @@'),
+      lines: [line('deletion', 'old'), line('addition', 'new'), line('context', 'same')],
+    }
+    const { review, told, settle } = setup({
+      'thread.diff': () => diffOf('v1'),
+      'thread.reviewHunk': (params) =>
+        params.decision === 'reject'
+          ? { diff: diffOf('v2', [after as never]), undo: 'u-1' }
+          : { diff: diffOf('v2', [after as never]) },
+    })
+    review.handle({ type: 'chat.diff', id: 'd1', chat: 'c1' })
+    await settle()
+    review.handle({
+      type: 'chat.reviewHunk',
+      id: 'r1',
+      chat: 'c1',
+      path: 'src/a.ts',
+      hunk: 'h2',
+      decision: 'reject',
+    })
+    await settle()
+    expect(told.at(-1)).toMatchObject({
+      ok: true,
+      patches: { 'src/a.ts': '@@ -1,2 +1,2 @@\n-old\n+new\n same\n' },
+    })
+    review.handle({
+      type: 'chat.reviewHunk',
+      id: 'r2',
+      chat: 'c1',
+      path: 'src/a.ts',
+      hunk: 'h1',
+      decision: 'accept',
+    })
+    await settle()
+    expect(told.at(-1)).toMatchObject({ ok: true })
+    expect(told.at(-1)).not.toHaveProperty('patches')
+  })
 })

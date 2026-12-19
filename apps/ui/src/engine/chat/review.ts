@@ -31,11 +31,63 @@ export function reviewFiles(diff: Pick<SessionDiff, 'files'>): ReviewFile[] {
   }))
 }
 
+/** Above this a changed file's lines are not sent along: Changes reads them itself. */
+const PATCH_CHARS = 256 * 1024
+
+/** One file's lines as Changes draws a patch: from the first `@@`. */
+function patchOf(file: SessionDiff['files'][number]): string {
+  const out: string[] = []
+  for (const hunk of file.hunks) {
+    out.push(hunk.header)
+    for (const line of hunk.lines) {
+      out.push(
+        `${line.kind === 'addition' ? '+' : line.kind === 'deletion' ? '-' : ' '}${line.text}`,
+      )
+      if (line.noNewlineAtEnd) out.push('\\ No newline at end of file')
+    }
+  }
+  return out.length ? `${out.join('\n')}\n` : ''
+}
+
+/**
+ * The lines of each file whose hunks an action changed (`before`: the read it was taken on),
+ * so Changes shows them at once: '' for a file that no longer differs. A binary or very large
+ * file is left out (Changes reads it itself).
+ */
+export function changedPatches(
+  before: Read | undefined,
+  after: Pick<SessionDiff, 'files'>,
+): Record<string, string> | undefined {
+  if (!before) return undefined
+  const patches: Record<string, string> = {}
+  const was = new Map(before.files.map((file) => [file.path, file.hunks.map((h) => h.id).join()]))
+  for (const file of after.files) {
+    const ids = file.hunks.map((hunk) => hunk.id).join()
+    if (was.get(file.path) === ids || file.binary) continue
+    const patch = patchOf(file)
+    if (patch.length <= PATCH_CHARS) patches[file.path] = patch
+  }
+  const now = new Set(after.files.map((file) => file.path))
+  for (const file of before.files) if (!now.has(file.path)) patches[file.path] = ''
+  return Object.keys(patches).length ? patches : undefined
+}
+
 /** Said when the hunk or file isn't in the folder's changes any more. */
 export const GONE = 'This change isn’t there any more. Changes shows the file as it is now.'
 
 /** Said when the server refused because the folder changed between reading and acting. */
 const STALE = /Refresh the diff and try again/
+
+/** What an action needs of a read: its version and its hunks' ids, not its lines. */
+function readOf(diff: Pick<SessionDiff, 'version' | 'files'>): Read {
+  return {
+    version: diff.version,
+    files: diff.files.map((file) => ({
+      path: file.path,
+      hunks: file.hunks.map((hunk) => ({ id: hunk.id })),
+    })),
+  }
+}
 
 export function createReview(deps: {
   request: Connection['request']
@@ -56,16 +108,7 @@ export function createReview(deps: {
     threadId: string,
     diff: T,
   ) => {
-    known = {
-      threadId,
-      read: {
-        version: diff.version,
-        files: diff.files.map((file) => ({
-          path: file.path,
-          hunks: file.hunks.map((hunk) => ({ id: hunk.id })),
-        })),
-      },
-    }
+    known = { threadId, read: readOf(diff) }
     return diff
   }
 
@@ -113,12 +156,14 @@ export function createReview(deps: {
             error: GONE,
           })
         }
+        const patches = changedPatches(fresh ? readOf(fresh) : known?.read, done.diff)
         remember(threadId, done.diff)
         return emit({
           type: 'chat.reviewed',
           id,
           ok: true,
           files: reviewFiles(done.diff),
+          ...(patches ? { patches } : {}),
           ...(done.undo ? { undo: done.undo } : {}),
         })
       } catch (error) {
@@ -164,8 +209,16 @@ export function createReview(deps: {
             return emit({ type: 'chat.reviewed', id: message.id, ok: false, error: why(undefined) })
           try {
             const { diff } = await request('thread.undoReview', { threadId, undo: message.undo })
+            const before = known?.threadId === threadId ? known.read : undefined
+            const patches = changedPatches(before, diff)
             remember(threadId, diff)
-            emit({ type: 'chat.reviewed', id: message.id, ok: true, files: reviewFiles(diff) })
+            emit({
+              type: 'chat.reviewed',
+              id: message.id,
+              ok: true,
+              files: reviewFiles(diff),
+              ...(patches ? { patches } : {}),
+            })
           } catch (error) {
             emit({ type: 'chat.reviewed', id: message.id, ok: false, error: why(error) })
           }

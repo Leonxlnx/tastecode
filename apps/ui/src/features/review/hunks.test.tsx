@@ -42,6 +42,14 @@ const server = {
   }),
   second: {} as { decision?: 'accept' },
   answer: { ok: true, undo: 'u-1' } as { ok: boolean; undo?: string; error?: string },
+  /** The lines of the files an action changed, as the answer brings them. */
+  patches: undefined as Record<string, string> | undefined,
+}
+/** Holds the host's reads of a file's diff until released (a slow Git on the host). */
+const hostGate = { hold: false, waiting: [] as Array<() => void> }
+const release = () => {
+  hostGate.hold = false
+  for (const go of hostGate.waiting.splice(0)) go()
 }
 const sent: ClientMessage[] = []
 const chat = { state: 'idle' }
@@ -56,6 +64,7 @@ vi.mock('../../host', () => ({
   },
   readPatch: async () => {
     hostReads.patch++
+    if (hostGate.hold) await new Promise<void>((go) => hostGate.waiting.push(go))
     return { patch: patchNow() }
   },
   request: async (make: (id: string) => ClientMessage, reply: string) => {
@@ -65,7 +74,8 @@ vi.mock('../../host', () => ({
     if (server.answer.ok && message.type === 'chat.reviewHunk' && message.decision === 'reject')
       folder.undone = message.hunk as 'h1' | 'h2' | 'h3'
     if (server.answer.ok && message.type === 'chat.undoReview') folder.undone = null
-    return { type: reply, id: 'ask-1', files: [server.file()], ...server.answer }
+    const patches = server.patches && server.answer.ok ? { patches: server.patches } : {}
+    return { type: reply, id: 'ask-1', files: [server.file()], ...server.answer, ...patches }
   },
 }))
 vi.mock('../../chat/store', () => ({
@@ -110,6 +120,8 @@ beforeEach(() => {
   sent.length = 0
   server.second = {}
   server.answer = { ok: true, undo: 'u-1' }
+  server.patches = undefined
+  release()
   folder.undone = null
   chat.state = 'idle'
 })
@@ -182,6 +194,33 @@ describe('keeping or undoing a hunk in Changes', () => {
     expect(buttons(HUNK_WORDS.undo)).toHaveLength(3)
     expect(sent.map((one) => one.type)).toEqual(['chat.reviewHunk', 'chat.undoReview'])
     expect(hostReads.changes).toBe(2)
+  })
+
+  it('shows the lines an answer brings at once, before the host has read the file again', async () => {
+    await draw()
+    hostGate.hold = true
+    server.patches = { 'src/app.ts': [...HUNKS.h1, ...HUNKS.h3].join('\n') + '\n' }
+    await click(buttons(HUNK_WORDS.undo)[1])
+    await settle()
+    expect(hostGate.waiting.length).toBeGreaterThan(0)
+    expect(place.textContent).not.toContain('second edit')
+    expect(place.textContent).toContain('first edit')
+    expect(buttons(HUNK_WORDS.undo)).toHaveLength(2)
+
+    server.patches = {
+      'src/app.ts': [...HUNKS.h1, ...HUNKS.h2, ...HUNKS.h3].join('\n') + '\n',
+    }
+    await click(buttons(HUNK_WORDS.putBack)[0])
+    await settle()
+    expect(place.textContent).toContain('second edit')
+    expect(buttons(HUNK_WORDS.undo)).toHaveLength(3)
+
+    // The host's own read, asked after the answer, takes over when it arrives.
+    release()
+    await settle()
+    await settle()
+    expect(place.textContent).toContain('second edit')
+    expect(buttons(HUNK_WORDS.undo)).toHaveLength(3)
   })
 
   it('still reads the server’s list when the folder changes later, not by an action', async () => {

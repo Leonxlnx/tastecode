@@ -98,6 +98,11 @@ export function useHunkReview(
   const [files, setFiles] = useState<Map<string, ReviewFile>>(new Map())
   const [busy, setBusy] = useState<string | null>(null)
   const [notes, setNotes] = useState<HunkNote[]>([])
+  /**
+   * The lines of files an action changed, as the server read them after writing, with when
+   * they came: Changes draws them until its own read of that file, asked after them, arrives.
+   */
+  const [fresh, setFresh] = useState<ReadonlyMap<string, { patch: string; at: number }>>(new Map())
   const noteId = useRef(0)
   const latest = useRef(0)
   /** When an action that wrote files was answered (its answer carries the list), or 0. */
@@ -112,6 +117,7 @@ export function useHunkReview(
   useEffect(() => {
     setFiles(new Map())
     setNotes([])
+    setFresh(new Map())
   }, [chat])
 
   // Read with the folder's changes, while a file is open to draw them in. An action's answer
@@ -148,6 +154,15 @@ export function useHunkReview(
       const answer = await request(make, 'chat.reviewed')
       latest.current++
       take(answer.files)
+      const patches = answer.patches
+      if (answer.ok && patches) {
+        const at = performance.now()
+        setFresh((all) => {
+          const next = new Map(all)
+          for (const [path, patch] of Object.entries(patches)) next.set(path, { patch, at })
+          return next
+        })
+      }
       if (answer.ok) done(answer)
       else note(answer.error ?? 'Nothing was changed.', { tone: 'warn' })
       ownWrite.current = answer.ok && writes && answer.files ? performance.now() : 0
@@ -201,6 +216,17 @@ export function useHunkReview(
 
   const dismiss = (target: HunkNote) => setNotes((all) => all.filter((one) => one.id !== target.id))
 
+  /** Changes read `path` itself, asked at `askedAt`: lines an action sent before that give way. */
+  const settle = useCallback((path: string, askedAt: number) => {
+    setFresh((all) => {
+      const one = all.get(path)
+      if (!one || one.at > askedAt) return all
+      const next = new Map(all)
+      next.delete(path)
+      return next
+    })
+  }, [])
+
   return {
     /** The server's changed files, by path, as last read. */
     files,
@@ -208,6 +234,9 @@ export function useHunkReview(
     notes,
     putBack,
     dismiss,
+    /** The lines an action's answer gave for `path`, while Changes hasn't read them since. */
+    fresh: (path: string) => fresh.get(path)?.patch,
+    settle,
     busy: busy !== null,
     running,
   }
