@@ -4351,6 +4351,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   min-width: 0;
 }
 
+/* A line that must be read whole ("At its limit, back 1:57 PM"): it keeps its width and the
+   name gives way (cut with an ellipsis) instead. */
+.yl-set__state[data-whole] {
+  flex: none;
+}
+
 .yl-set__state-text {
   min-width: 0;
   overflow: hidden;
