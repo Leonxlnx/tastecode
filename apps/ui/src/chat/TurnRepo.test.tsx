@@ -1,0 +1,95 @@
+// @vitest-environment happy-dom
+// The last turn's card of changed files offers Commit and Create PR only where the chat's folder
+// is a Git repository (a chat with no folder of its own, a plain folder: nothing to commit to).
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const git = vi.hoisted(() => ({ repo: false, asked: [] as (string | null)[] }))
+vi.mock('../agents', async (actual) => ({
+  ...(await actual<typeof import('../agents')>()),
+  useAccountOut: () => false,
+  useAccountSignedOut: () => false,
+}))
+vi.mock('../icons', async (actual) => ({
+  ...(await actual<typeof import('../icons')>()),
+  RunningIcon: () => null,
+}))
+vi.mock('../features/git/where', async (actual) => ({
+  ...(await actual<typeof import('../features/git/where')>()),
+  useRepo: (path: string | null) => {
+    git.asked.push(path)
+    return path
+      ? { path, repo: git.repo, branch: null, changed: { files: 0, added: 0, removed: 0 } }
+      : null
+  },
+}))
+
+const { Turn } = await import('./items')
+const { FilesRoot } = await import('../features/links/ChatLinks')
+
+type TurnItem = Parameters<typeof Turn>[0]['item']
+const DONE = {
+  id: 'turn-1',
+  kind: 'turn',
+  state: 'done',
+  ms: 7000,
+  files: [{ path: 'page.html', added: 2, removed: 0, created: true }],
+} as unknown as TurnItem
+
+let host: HTMLDivElement
+let root: Root
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  git.asked = []
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const buttons = () => [...host.querySelectorAll('button')].map((b) => b.textContent)
+
+function render() {
+  act(() =>
+    root.render(
+      <FilesRoot value="/work/chat">
+        <Turn
+          chat="chat-1"
+          agent="claude-code"
+          account="default"
+          item={DONE}
+          patches={new Map()}
+          last
+          busy={false}
+          pr={undefined}
+          said=""
+          onFork={null}
+          onChanges={() => {}}
+          onSay={() => {}}
+        />
+      </FilesRoot>,
+    ),
+  )
+}
+
+describe('the card of changed files', () => {
+  it('offers no Commit and no Create PR where the chat folder is no repository', () => {
+    git.repo = false
+    render()
+    expect(git.asked).toContain('/work/chat')
+    expect(buttons()).toContain('Review changes')
+    expect(buttons()).not.toContain('Commit')
+    expect(buttons()).not.toContain('Create PR')
+  })
+
+  it('offers both in a repository', () => {
+    git.repo = true
+    render()
+    expect(buttons()).toContain('Commit')
+    expect(buttons()).toContain('Create PR')
+  })
+})
