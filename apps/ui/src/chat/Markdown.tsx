@@ -21,6 +21,7 @@ import {
 } from '../features/links/ChatLinks'
 import { parseFileRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
+import { MermaidBlock } from './Mermaid'
 import { PictureChat, ReplyPictures } from './ReplyPicture'
 import { Visual } from './Visual'
 
@@ -220,6 +221,8 @@ function BlockView({ block }: { block: Block }): ReactNode {
     }
     case 'code':
       if (block.lang === 'visual') return <Visual source={block.text} open={!block.closed} />
+      if (block.lang.toLowerCase() === 'mermaid')
+        return <MermaidBlock text={block.text} closed={block.closed} />
       return <CodeBlock lang={block.lang} text={block.text} closed={block.closed} />
     case 'quote':
       return (
