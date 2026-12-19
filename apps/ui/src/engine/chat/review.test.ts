@@ -270,6 +270,23 @@ describe('keeping or undoing a hunk, through the server', () => {
     expect(told).toMatchObject([{ type: 'chat.review', id: 'd1', error: 'No reason' }])
   })
 
+  it('leaves out lines past the total cap: Changes reads those files itself', async () => {
+    const { changedPatches } = await import('./review')
+    const line = { kind: 'addition' as const, text: 'x'.repeat(200 * 1024) }
+    const file = (path: string) => ({
+      path,
+      status: 'modified' as const,
+      binary: false,
+      hunks: [{ ...hunk(`${path}-new`, '@@ -1 +1 @@'), lines: [line] }],
+    })
+    const paths = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((one) => `src/${one}.ts`)
+    const before = { version: 'v1', files: paths.map((path) => ({ path, hunks: [{ id: 'old' }] })) }
+    const patches = changedPatches(before, { files: paths.map(file) as never })!
+    const sent = Object.values(patches).reduce((sum, one) => sum + one.length, 0)
+    expect(Object.keys(patches).length).toBe(5)
+    expect(sent).toBeLessThanOrEqual(1024 * 1024)
+  })
+
   it('brings the lines of the file an undo changed, and none for a keep', async () => {
     const line = (kind: 'context' | 'addition' | 'deletion', text: string) => ({ kind, text })
     const after = {

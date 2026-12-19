@@ -33,6 +33,8 @@ export function reviewFiles(diff: Pick<SessionDiff, 'files'>): ReviewFile[] {
 
 /** Above this a changed file's lines are not sent along: Changes reads them itself. */
 const PATCH_CHARS = 256 * 1024
+/** Above this in all, the files past it are left out too: Changes reads them itself. */
+const PATCHES_CHARS = 1024 * 1024
 
 /** One file's lines as Changes draws a patch: from the first `@@`. */
 function patchOf(file: SessionDiff['files'][number]): string {
@@ -52,7 +54,8 @@ function patchOf(file: SessionDiff['files'][number]): string {
 /**
  * The lines of each file whose hunks an action changed (`before`: the read it was taken on),
  * so Changes shows them at once: '' for a file that no longer differs. A binary or very large
- * file is left out (Changes reads it itself).
+ * file, and the files past PATCHES_CHARS in all, are left out: Changes reads those itself, as it
+ * did before an answer carried any lines.
  */
 export function changedPatches(
   before: Read | undefined,
@@ -60,12 +63,15 @@ export function changedPatches(
 ): Record<string, string> | undefined {
   if (!before) return undefined
   const patches: Record<string, string> = {}
+  let total = 0
   const was = new Map(before.files.map((file) => [file.path, file.hunks.map((h) => h.id).join()]))
   for (const file of after.files) {
     const ids = file.hunks.map((hunk) => hunk.id).join()
     if (was.get(file.path) === ids || file.binary) continue
     const patch = patchOf(file)
-    if (patch.length <= PATCH_CHARS) patches[file.path] = patch
+    if (patch.length > PATCH_CHARS || total + patch.length > PATCHES_CHARS) continue
+    total += patch.length
+    patches[file.path] = patch
   }
   const now = new Set(after.files.map((file) => file.path))
   for (const file of before.files) if (!now.has(file.path)) patches[file.path] = ''

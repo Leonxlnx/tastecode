@@ -46,7 +46,7 @@ const server = {
   patches: undefined as Record<string, string> | undefined,
 }
 /** Holds the host's reads of a file's diff until released (a slow Git on the host). */
-const hostGate = { hold: false, waiting: [] as Array<() => void> }
+const hostGate = { hold: false, fail: false, waiting: [] as Array<() => void> }
 const release = () => {
   hostGate.hold = false
   for (const go of hostGate.waiting.splice(0)) go()
@@ -65,6 +65,7 @@ vi.mock('../../host', () => ({
   readPatch: async () => {
     hostReads.patch++
     if (hostGate.hold) await new Promise<void>((go) => hostGate.waiting.push(go))
+    if (hostGate.fail) throw new Error('git failed')
     return { patch: patchNow() }
   },
   request: async (make: (id: string) => ClientMessage, reply: string) => {
@@ -122,6 +123,7 @@ beforeEach(() => {
   server.answer = { ok: true, undo: 'u-1' }
   server.patches = undefined
   release()
+  hostGate.fail = false
   folder.undone = null
   chat.state = 'idle'
 })
@@ -194,6 +196,22 @@ describe('keeping or undoing a hunk in Changes', () => {
     expect(buttons(HUNK_WORDS.undo)).toHaveLength(3)
     expect(sent.map((one) => one.type)).toEqual(['chat.reviewHunk', 'chat.undoReview'])
     expect(hostReads.changes).toBe(2)
+  })
+
+  it('drops the lines an answer brought when the panel’s own read of the file fails', async () => {
+    await draw()
+    hostGate.hold = true
+    server.patches = { 'src/app.ts': [...HUNKS.h1, ...HUNKS.h3].join('\n') + '\n' }
+    await click(buttons(HUNK_WORDS.undo)[1])
+    await settle()
+    expect(place.textContent).toContain('first edit')
+    hostGate.fail = true
+    release()
+    await settle()
+    await settle()
+    // Neither those lines nor the older read stand unchecked: the row waits.
+    expect(place.textContent).not.toContain('first edit')
+    expect(place.querySelector('.yl-diff--wait')).not.toBeNull()
   })
 
   it('shows the lines an answer brings at once, before the host has read the file again', async () => {

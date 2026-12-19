@@ -79,6 +79,7 @@ export function ChangesPane({ active }: PaneProps) {
     () => setSpins((n) => n + 1),
   )
   const settle = hunks.settle
+  const forgetFresh = hunks.forget
   // Each look at the folder (poll, focus, refresh, an action) is one round; an open file's diff
   // is read again once per round, because the list's counts can't tell that its lines changed.
   const [round, setRound] = useState(0)
@@ -97,10 +98,11 @@ export function ChangesPane({ active }: PaneProps) {
     setOpenFiles([])
     setPatches({})
     asked.current.clear()
+    forgetFresh()
     setStartError(null)
     last.current = ''
     shownPath.current = folder.path
-  }, [folder.path])
+  }, [folder.path, forgetFresh])
 
   useEffect(() => {
     const path = folder.path
@@ -143,16 +145,25 @@ export function ChangesPane({ active }: PaneProps) {
       setPatches((all) => (key in all ? all : { ...all, [key]: { patch: '' } }))
       const place = shownPath.current
       const askedAt = performance.now()
-      void readPatch(root, change).then((patch) => {
-        if (shownPath.current !== place) return
-        settle(change.file, askedAt)
-        const before = shownPatches.current[key]
-        if (before?.patch === patch.patch && before.truncated === patch.truncated) return
-        setPatches((all) => ({ ...all, [key]: patch }))
-        // Its lines changed while the list stayed the same: the chat's hunks are read again too.
-        if (before?.patch && listRound.current !== round)
-          setData((now) => (now && now.root === root ? { ...now } : now))
-      })
+      void readPatch(root, change).then(
+        (patch) => {
+          if (shownPath.current !== place) return
+          settle(change.file, askedAt)
+          const before = shownPatches.current[key]
+          if (before?.patch === patch.patch && before.truncated === patch.truncated) return
+          setPatches((all) => ({ ...all, [key]: patch }))
+          // Its lines changed while the list stayed the same: the chat's hunks are read again too.
+          if (before?.patch && listRound.current !== round)
+            setData((now) => (now && now.root === root ? { ...now } : now))
+        },
+        () => {
+          // Not read: neither lines an action sent nor an older read stand unchecked; the row
+          // waits for the next look at the folder.
+          if (shownPath.current !== place) return
+          settle(change.file, askedAt)
+          setPatches((all) => ({ ...all, [key]: { patch: '' } }))
+        },
+      )
     }
   }, [data, openFiles, round, settle])
 
