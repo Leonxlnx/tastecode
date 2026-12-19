@@ -11,7 +11,7 @@ const id = '00000000-0000-4000-8000-000000000001'
 
 describe('app settings an agent may change', () => {
   it('lists exactly the look and comfort settings', () => {
-    expect(APP_SETTING_KEYS).toEqual(['theme', 'notifications', 'bulletLists', 'whileWorking'])
+    expect(APP_SETTING_KEYS).toEqual(['theme', 'bulletLists'])
   })
 
   it('takes each one with its own values only', () => {
@@ -23,8 +23,12 @@ describe('app settings an agent may change', () => {
     expect(AppSettingChangeSchema.safeParse({ key: 'bulletLists', value: 'yes' }).success).toBe(
       false,
     )
+    // Read only since the review: they could silence notices or stop a turn by themselves.
     expect(AppSettingChangeSchema.safeParse({ key: 'notifications', value: 'off' }).success).toBe(
-      true,
+      false,
+    )
+    expect(AppSettingChangeSchema.safeParse({ key: 'whileWorking', value: 'now' }).success).toBe(
+      false,
     )
   })
 
