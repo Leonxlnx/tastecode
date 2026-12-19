@@ -263,7 +263,7 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
       }
       expect(free).toBe(true)
       expect(lines.some((line) => /^RUNNING \d+ \S+ .*standin-a\.exe$/i.test(line))).toBe(true)
-      expect(lines.some((line) => /^HANDLES \d+ found \d+$/.test(line))).toBe(true)
+      expect(lines.some((line) => /^HANDLES \d+@\d+ found \d+$/.test(line))).toBe(true)
       expect(ends.map((end) => end.reason)).toEqual(['starter'])
     } finally {
       office.kill()
@@ -286,7 +286,7 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
       hold?.opened()
       await sleep(5000)
       expect(await held()).toBe(true)
-      expect(lines.some((line) => /^HANDLES \d+ notfound \d+$/.test(line))).toBe(true)
+      expect(lines.some((line) => /^HANDLES \d+@\d+ notfound \d+$/.test(line))).toBe(true)
       await sleep(4500)
       expect(ends).toHaveLength(1)
       expect(ends[0]).toMatchObject({
@@ -320,6 +320,65 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
       piper.kill()
     }
   }, 60000)
+  it('starts no second handle check while the last one still runs (a check that hangs)', async () => {
+    const lines: string[] = []
+    const hold = await holdForOffice(file, script, never, 60000, {
+      isStarter: (program) => /standin-d\.exe$/i.test(program),
+      watch: ['standin-d.exe'],
+      // Each check sleeps 4 s inside, the loop waits 0.5 s for it.
+      helperArgs: ['-CheckLimitMs', '500', '-CheckDelayMs', '4000'],
+      onEvent: (event) => ('end' in event ? undefined : lines.push(event.line)),
+    })
+    const office = await standIn('standin-d.exe', OPEN_AND_WAIT, file)
+    try {
+      hold?.opened()
+      const checks = () => lines.filter((line) => /^HANDLES \d+@\d+ /.test(line))
+      for (let tries = 0; tries < 60 && !checks().some((line) => line.endsWith(' busy')); tries++)
+        await sleep(250)
+      await sleep(2500)
+      expect(checks().some((line) => line.endsWith(' busy'))).toBe(true)
+      // Said once while it stays busy, not every second; one timeout per hanging check.
+      expect(checks().filter((line) => line.endsWith(' error timeout')).length).toBeLessThanOrEqual(
+        2,
+      )
+      expect(checks().filter((line) => line.endsWith(' busy')).length).toBeLessThanOrEqual(2)
+      expect(await held()).toBe(true)
+      hold?.release()
+    } finally {
+      office.kill()
+    }
+  }, 60000)
+
+  it('never takes a found for a reused id, and names a refusal in the ceiling line', async () => {
+    // A stand-in helper that reports an accepted Starter 77 started at 1000, then a "found" for a
+    // process 77 started at 2000 (the id reused), then that its own 77 refused handle access.
+    const fake = path.join(dir, 'fake-reuse.ps1')
+    const image = Buffer.from('Q:\\Office14\\WINWORDC.EXE', 'utf8').toString('base64')
+    await writeFile(
+      fake,
+      [
+        'param([string]$Path)',
+        "[Console]::Out.WriteLine('HELD'); [Console]::Out.Flush()",
+        '$null = [Console]::In.ReadLine()',
+        `[Console]::Out.WriteLine('RUNNING 77 77@1000@${image} Q:\\Office14\\WINWORDC.EXE')`,
+        "[Console]::Out.WriteLine('HANDLES 77@2000 found 3')",
+        "[Console]::Out.WriteLine('HANDLES 77@1000 refused 5'); [Console]::Out.Flush()",
+        'while ($null -ne [Console]::In.ReadLine()) { }',
+        '',
+      ].join('\n'),
+    )
+    const ends: HoldEnd[] = []
+    const hold = await holdForOffice(file, fake, never, 3000, {
+      isStarter: (program) => /WINWORDC\.EXE$/i.test(program),
+      onEvent: (event) => ('end' in event ? ends.push(event.end) : undefined),
+    })
+    hold?.opened()
+    for (let tries = 0; tries < 40 && ends.length === 0; tries++) await sleep(250)
+    expect(ends).toEqual([{ reason: 'ceiling', handles: 'WINWORDC.EXE refused 5' }])
+    expect(holdEndText('.docx', ends[0] ?? { reason: 'ceiling' })).toContain(
+      'handle check: WINWORDC.EXE refused 5',
+    )
+  }, 30000)
   it('says ceiling when no Office program ever takes the file, and released when the app lets go', async () => {
     const ends: HoldEnd[] = []
     const first = await holdForOffice(file, script, never, 2000, {

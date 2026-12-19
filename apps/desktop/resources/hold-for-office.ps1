@@ -10,7 +10,13 @@
 # program (office-launcher.ts) and says RELEASE once Office's own program holds the document: it
 # was read with the mark in place. It lets go at once when its input closes (the app quit or
 # gave up), after fifteen minutes at the latest, and Windows closes both handles if it is killed.
-param([Parameter(Mandatory = $true)][string]$Path, [string[]]$Watch = @())
+param(
+  [Parameter(Mandatory = $true)][string]$Path,
+  [string[]]$Watch = @(),
+  # Tests only: the time limit of one handle check, and a delay inside it that simulates a hang.
+  [int]$CheckLimitMs = 3000,
+  [int]$CheckDelayMs = 0
+)
 
 $ErrorActionPreference = 'Stop'
 foreach ($module in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility', 'CimCmdlets') {
@@ -82,11 +88,19 @@ public static class OfficeHold {
    * type of this process's own handle `own` on the document) are duplicated, only disk files are
    * asked for their identity (never a name), and every duplicate is closed at once.
    */
-  public static string HasFileOpen(int pid, IntPtr own, string identity) {
-    IntPtr process = OpenProcess(0x0040 /* PROCESS_DUP_HANDLE */, false, pid);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+
+  public static string HasFileOpen(int pid, long startedMs, IntPtr own, string identity, int delayMs) {
+    IntPtr process = OpenProcess(0x0040 /* PROCESS_DUP_HANDLE */ | 0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid);
     if (process == IntPtr.Zero) return "refused " + Marshal.GetLastWin32Error();
     IntPtr buffer = IntPtr.Zero;
     try {
+      // The process this handle opened must be the one reported (same start time): a reused id is not.
+      long creation, exit, kernel, user;
+      if (!GetProcessTimes(process, out creation, out exit, out kernel, out user)) return "error times-" + Marshal.GetLastWin32Error();
+      long openedMs = new DateTimeOffset(DateTime.FromFileTimeUtc(creation)).ToUnixTimeMilliseconds();
+      if (Math.Abs(openedMs - startedMs) > 1) return "reused " + openedMs;
+      if (delayMs > 0) Thread.Sleep(delayMs); // tests only: a check that hangs
       int size = 1 << 20, needed, status;
       while (true) {
         buffer = Marshal.AllocHGlobal(size);
@@ -112,7 +126,8 @@ public static class OfficeHold {
         var entry = (HANDLE_ENTRY)Marshal.PtrToStructure(new IntPtr(first.ToInt64() + i * entrySize), typeof(HANDLE_ENTRY));
         if (entry.UniqueProcessId.ToInt64() != pid || entry.ObjectTypeIndex != fileType) continue;
         IntPtr dup;
-        if (!DuplicateHandle(process, entry.HandleValue, GetCurrentProcess(), out dup, 0, false, 2 /* SAME_ACCESS */)) continue;
+        // Only what the identity read needs: FILE_READ_ATTRIBUTES.
+        if (!DuplicateHandle(process, entry.HandleValue, GetCurrentProcess(), out dup, 0x0080, false, 0)) continue;
         try {
           if (GetFileType(dup) != 1 /* FILE_TYPE_DISK */) continue;
           checkedCount++;
@@ -126,11 +141,21 @@ public static class OfficeHold {
     }
   }
 
-  /** HasFileOpen on a worker thread with a time limit: a stuck handle can never stop the hold's loop. */
-  public static string HasFileOpenWithin(int pid, IntPtr own, string identity, int milliseconds) {
+  static readonly Dictionary<string, Thread> Checks = new Dictionary<string, Thread>();
+
+  /**
+   * HasFileOpen on a worker thread with a time limit: a stuck handle can never stop the hold's loop.
+   * While the last check of a process still runs, no new one starts ("busy"): a check that hangs for
+   * good leaves one thread behind, not one a second.
+   */
+  public static string HasFileOpenWithin(int pid, long startedMs, IntPtr own, string identity, int milliseconds, int delayMs) {
+    string key = pid + "@" + startedMs;
+    Thread last;
+    if (Checks.TryGetValue(key, out last) && last.IsAlive) return "busy";
     string result = "error timeout";
-    var thread = new Thread(() => { try { result = HasFileOpen(pid, own, identity); } catch (Exception e) { result = "error " + e.GetType().Name; } });
+    var thread = new Thread(() => { try { result = HasFileOpen(pid, startedMs, own, identity, delayMs); } catch (Exception e) { result = "error " + e.GetType().Name; } });
     thread.IsBackground = true;
+    Checks[key] = thread;
     thread.Start();
     if (!thread.Join(milliseconds)) return "error timeout";
     return result;
@@ -199,8 +224,7 @@ try {
     $id = $start
     $childStart = [DateTime]::MaxValue
     for ($step = 0; $step -lt 8 -and $id -gt 0; $step++) {
-      $proc = $null
-      try { $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$id" } catch { }
+      $proc = $script:table[$id]
       if (-not $proc -or $proc.CreationDate -gt $childStart) { break }
       $image = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$proc.ExecutablePath))
       $chain += "$id@$([DateTimeOffset]::new($proc.CreationDate).ToUnixTimeMilliseconds())@$image"
@@ -223,6 +247,9 @@ try {
     } elseif ([OfficeHold]::Lines.IsCompleted) {
       exit 0
     }
+    # One snapshot of the process table per pass: ancestry and names are read from it.
+    $script:table = @{}
+    try { foreach ($p in Get-CimInstance Win32_Process) { $script:table[[int]$p.ProcessId] = $p } } catch { }
     $holders = [OfficeHold]::Holders($Path)
     # What the Restart Manager answered (0 nobody else, 234 someone, else an error), when it changes.
     $rm = "RM $([OfficeHold]::LastResult) $($holders.Count)"
@@ -238,24 +265,27 @@ try {
     if ([DateTime]::UtcNow -ge $nextScan) {
       $nextScan = [DateTime]::UtcNow.AddSeconds(1)
       foreach ($name in $Watch) {
-        $found = @()
-        try { $found = @(Get-CimInstance Win32_Process -Filter "Name='$($name.Replace("'", ''))'") } catch { }
+        $found = @($script:table.Values | Where-Object { $_.Name -eq $name })
         foreach ($proc in $found) {
           $id = [int]$proc.ProcessId
           if ($id -eq $PID) { continue }
-          if (-not $running.ContainsKey($id)) {
-            $running[$id] = ''
+          # A process is its id AND its start time: a reused id is another process.
+          $started = [DateTimeOffset]::new($proc.CreationDate).ToUnixTimeMilliseconds()
+          $key = "$id@$started"
+          if (-not $running.ContainsKey($key)) {
+            $running[$key] = ''
             Say "RUNNING $id $(Chain $id) $($proc.ExecutablePath)"
           }
-          if ($running[$id] -like 'found*') { continue }
-          $answer = [OfficeHold]::HasFileOpenWithin($id, $file.SafeFileHandle.DangerousGetHandle(), $identity, 3000)
+          if ($running[$key] -like 'found*') { continue }
+          $answer = [OfficeHold]::HasFileOpenWithin($id, $started, $file.SafeFileHandle.DangerousGetHandle(), $identity, $CheckLimitMs, $CheckDelayMs)
           $kind = ($answer -split ' ')[0]
-          if ($kind -ne (($running[$id] -split ' ')[0])) { Say "HANDLES $id $answer" }
-          $running[$id] = $answer
+          if ($kind -ne (($running[$key] -split ' ')[0])) { Say "HANDLES $key $answer" }
+          $running[$key] = $answer
         }
       }
     }
-  }  exit 0
+  }
+  exit 0
 } finally {
   if ($mark) { $mark.Dispose() }
   if ($file) { $file.Dispose() }
