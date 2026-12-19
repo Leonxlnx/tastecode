@@ -1819,6 +1819,10 @@ export function startServer(
         return chatImport.start(p.chats)
       }
 
+      case 'chatImport.stop':
+        parseParams(method, params)
+        return chatImport.stop()
+
       case 'projects.add': {
         const p = parseParams(method, params)
         const project = addProjectFolder(store, p.path, p.name)

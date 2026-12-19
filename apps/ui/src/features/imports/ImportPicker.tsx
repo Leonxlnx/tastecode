@@ -22,7 +22,7 @@ import { possessive } from '../../possessive'
 import { PRODUCT_NAME } from '../../product'
 import { ProviderLogo } from '../../ProviderLogo'
 import { Segments } from '../../Settings'
-import { scanImports, startImport, useImports } from './imports'
+import { scanImports, startImport, stopImport, useImports } from './imports'
 import {
   dayOf,
   firstBelow,
@@ -130,11 +130,14 @@ export function ImportPicker({
     onFinished?.(finished)
   }, [finished, onFinished])
 
-  const bring = () => {
-    if (!listing.chosen.length) return
+  // What the last Bring in sent, so a stopped import can bring in the rest (the server skips what came in).
+  const sent = useRef<string[]>([])
+  const bring = (ids = listing.chosen) => {
+    if (!ids.length) return
     setStarted(true)
     told.current = undefined
-    startImport(listing.chosen)
+    sent.current = ids
+    startImport(ids)
   }
   const more = () => {
     setStarted(false)
@@ -149,6 +152,7 @@ export function ImportPicker({
     return (
       <div className="yl-ip" data-state="done">
         <p className="yl-ip__done" aria-live="polite">
+          {finished.stopped ? 'Stopped. ' : ''}
           Brought in {plural(finished.imported, 'chat')}
           {finished.projects.length > 0
             ? `, with ${plural(finished.projects.length, 'new project')}`
@@ -169,6 +173,20 @@ export function ImportPicker({
           {onSkip && (
             <button className="yl-set__btn" onClick={onSkip}>
               {skipLabel}
+            </button>
+          )}
+          {finished.stopped && (
+            <button
+              className="yl-set__btn"
+              data-ink=""
+              onClick={() => {
+                const left = new Set(
+                  imports.chats.filter((chat) => !chat.imported).map((chat) => chat.id),
+                )
+                bring(sent.current.filter((id) => left.has(id)))
+              }}
+            >
+              Bring in the rest
             </button>
           )}
           <button className="yl-set__btn" onClick={more}>
@@ -260,6 +278,12 @@ export function ImportPicker({
               />
             </span>
           </div>
+          <div className="yl-ip__foot">
+            <span className="yl-ip__total">You can stop and bring in the rest later.</span>
+            <button className="yl-set__btn" onClick={stopImport}>
+              Stop
+            </button>
+          </div>
         </div>
       ) : (
         <div className="yl-ip__foot">
@@ -283,7 +307,7 @@ export function ImportPicker({
             className="yl-set__btn"
             data-ink=""
             disabled={looking || running || listing.chosen.length === 0}
-            onClick={bring}
+            onClick={() => bring()}
           >
             {listing.chosen.length
               ? `Bring in ${plural(listing.chosen.length, 'chat')}`

@@ -8,6 +8,7 @@ const fake = vi.hoisted(() => ({
   imports: undefined as unknown,
   started: [] as string[][],
   scans: 0,
+  stops: 0,
   listeners: new Set<() => void>(),
 }))
 
@@ -31,6 +32,7 @@ vi.mock('../features/imports/imports', async (real) => {
       ),
     startImport: (chats: string[]) => fake.started.push(chats),
     scanImports: () => (fake.scans += 1),
+    stopImport: () => (fake.stops += 1),
   }
 })
 
@@ -238,6 +240,40 @@ describe('Settings › Import chats', () => {
     await click(button('Bring in more'))
     expect(fake.scans).toBe(scans + 1)
     expect(text()).toContain('No chats left to bring in.')
+  })
+
+  it('stops a running import and brings in the rest when asked', async () => {
+    await draw()
+    await click(button('Bring in 4 chats'))
+    await act(async () =>
+      setImports({
+        ...SCANNED,
+        job: { state: 'running', done: 1, total: 4, imported: 1, failed: 0, projects: [] },
+      }),
+    )
+    await click(button('Stop'))
+    expect(fake.stops).toBe(1)
+    const left = SCANNED.chats.map((one) =>
+      one.id === 'claude-code:a' ? { ...one, imported: true } : one,
+    )
+    await act(async () =>
+      setImports({
+        ...SCANNED,
+        chats: left,
+        job: {
+          state: 'finished',
+          done: 1,
+          total: 4,
+          imported: 1,
+          failed: 0,
+          projects: [],
+          stopped: true,
+        },
+      }),
+    )
+    expect(text()).toContain('Stopped. Brought in 1 chat.')
+    await click(button('Bring in the rest'))
+    expect(fake.started.at(-1)).toEqual(['claude-code:c', 'codex:d', 't3-code:t'])
   })
 
   it('never shows a part count as final while it is still looking', async () => {

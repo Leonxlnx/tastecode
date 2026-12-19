@@ -62,6 +62,8 @@ export type ImportJob = {
   chat?: string
   /** The chats it could not read, by title (at most the first 50). */
   failedChats?: { id: string; title: string }[]
+  /** Stopped before every chosen chat was handled; the rest stay listed. */
+  stopped?: boolean
 }
 
 /** What can be brought in, told whole on every change (`imports.state`). */
@@ -89,6 +91,8 @@ export type ImportsClientMessage =
   /** Bring these chats in (ids from `ImportsState.chats`). Progress arrives as
       `imports.state` with its `job`. */
   | { type: 'imports.start'; chats: string[] }
+  /** Stop the import under way after the chat it is on. */
+  | { type: 'imports.stop' }
 
 /** Engine → window. */
 export type ImportsHostMessage = { type: 'imports.state'; imports: ImportsState }
