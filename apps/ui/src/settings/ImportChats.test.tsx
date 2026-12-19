@@ -104,6 +104,16 @@ const row = (name: string) =>
   [...el.querySelectorAll<HTMLElement>('.yl-ip__row')].find(
     (one) => one.querySelector('.yl-ip__name')!.textContent === name,
   )!
+const pick = (label: string) =>
+  [...el.querySelectorAll('.yl-ip__pick')].find((one) => one.textContent === label)!
+const search = async (words: string) => {
+  const field = el.querySelector<HTMLInputElement>('.yl-ip__query')!
+  await act(async () => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    set.call(field, words)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
 const click = async (target: Element) => {
   await act(async () => (target as HTMLElement).click())
 }
@@ -122,32 +132,46 @@ afterEach(() => {
 })
 
 describe('Settings › Import chats', () => {
-  it('groups by agent, then folder, and starts on the last 30 days, all ticked', async () => {
+  it('opens with nothing ticked, and a quick pick ticks the last 30 days with one click', async () => {
     await draw()
     expect(rows()).toEqual([
-      ['agent', 'Claude Code', 'true'],
-      ['project', 'site', 'true'],
-      ['project', 'api', 'true'],
-      ['agent', 'Codex', 'true'],
-      ['project', 'api', 'true'],
-      ['agent', 'T3 Code', 'true'],
-      ['project', 'api', 'true'],
+      ['agent', 'Claude Code', 'false'],
+      ['project', 'site', 'false'],
+      ['project', 'api', 'false'],
+      ['agent', 'Codex', 'false'],
+      ['project', 'api', 'false'],
+      ['agent', 'T3 Code', 'false'],
+      ['project', 'api', 'false'],
     ])
+    expect(text()).toContain('Nothing chosen')
+    expect(button('Bring in').hasAttribute('disabled')).toBe(true)
+    await click(pick('Last 30 days'))
     expect(text()).toContain('4 chats from 2 projects')
     await click(button('Bring in 4 chats'))
     expect(fake.started).toEqual([['claude-code:a', 'claude-code:c', 'codex:d', 't3-code:t']])
   })
 
+  it('ticks an agent or the newest folder with one click, and clears', async () => {
+    await draw()
+    await click(pick('Codex'))
+    expect(text()).toContain('1 chat from 1 project')
+    await click(pick('api'))
+    expect(text()).toContain('3 chats from 1 project')
+    await click(pick('Clear'))
+    expect(text()).toContain('Nothing chosen')
+  })
+
   it('takes the time window as part of the choice', async () => {
     await draw()
-    await click(button('Everything'))
-    expect(text()).toContain('5 chats from 2 projects')
+    await click(row('Claude Code').querySelector('[role="checkbox"]')!)
+    expect(text()).toContain('3 chats from 2 projects')
     await click(button('Last 7 days'))
-    expect(text()).toContain('4 chats from 2 projects')
+    expect(text()).toContain('2 chats from 2 projects')
   })
 
   it('leaves out an agent, a folder or one chat', async () => {
     await draw()
+    await click(pick('Last 30 days'))
     await click(row('Codex').querySelector('[role="checkbox"]')!)
     expect(text()).toContain('3 chats from 2 projects')
     // Open api under Claude Code and untick its one chat: the folder's tick follows.
@@ -159,25 +183,28 @@ describe('Settings › Import chats', () => {
     expect(fake.started).toEqual([['claude-code:a', 't3-code:t']])
   })
 
-  it('finds a chat by its title and opens its folder on it', async () => {
-    await draw()
-    await click(button('Everything'))
-    const field = el.querySelector<HTMLInputElement>('.yl-ip__query')!
-    await act(async () => {
-      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-      set.call(field, 'login')
-      field.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+  it('brings in only what the search shows, and nothing when nothing matches', async () => {
+    const { ImportPicker } = await import('../features/imports/ImportPicker')
+    await act(async () => root.render(<ImportPicker preset="all" />))
+    expect(text()).toContain('5 chats from 2 projects')
+    await search('login')
     expect(rows()).toEqual([
       ['agent', 'Claude Code', 'true'],
       ['project', 'site', 'true'],
       ['chat', 'Old login fix', 'true'],
     ])
-    // Search narrows what shows, never what is chosen.
-    expect(text()).toContain('5 chats from 2 projects')
+    expect(text()).toContain('1 chat from 1 project')
+    await search('zzqq')
+    expect(text()).toContain('Nothing matches the search.')
+    expect(text()).toContain('Nothing chosen')
+    expect(button('Bring in').hasAttribute('disabled')).toBe(true)
+    await search('login')
+    await click(button('Bring in 1 chat'))
+    expect(fake.started).toEqual([['claude-code:b']])
   })
 
   it('names a source it could not read yet, and ticks its chats once they come', async () => {
+    const { ImportPicker } = await import('../features/imports/ImportPicker')
     const failed = SCANNED.sources.map((source) =>
       source.id === 'codex' ? { ...source, state: 'failed' as const } : source,
     )
@@ -186,21 +213,13 @@ describe('Settings › Import chats', () => {
       sources: failed,
       chats: SCANNED.chats.filter((one) => one.source !== 'codex'),
     })
-    await draw()
+    await act(async () => root.render(<ImportPicker preset="recent" />))
     expect(text()).toContain('Couldn’t read Codex’s chats yet. Trying again.')
     expect(text()).toContain('3 chats from 2 projects')
     await act(async () => setImports(SCANNED))
     expect(text()).not.toContain('Couldn’t read')
     expect(text()).toContain('4 chats from 2 projects')
   })
-
-  it('starts with nothing ticked when told to', async () => {
-    const { ImportPicker } = await import('../features/imports/ImportPicker')
-    await act(async () => root.render(<ImportPicker preset="none" />))
-    expect(text()).toContain('Nothing chosen')
-    expect(button('Bring in').hasAttribute('disabled')).toBe(true)
-  })
-
   it('says per source what carries over, and that the originals stay as they are', async () => {
     await draw()
     expect(text()).toContain('only reads the originals; nothing changes where they are.')
@@ -244,6 +263,7 @@ describe('Settings › Import chats', () => {
 
   it('stops a running import and brings in the rest when asked', async () => {
     await draw()
+    await click(pick('Last 30 days'))
     await click(button('Bring in 4 chats'))
     await act(async () =>
       setImports({
@@ -272,6 +292,8 @@ describe('Settings › Import chats', () => {
       }),
     )
     expect(text()).toContain('Stopped. Brought in 1 chat.')
+    // One way on after a stop.
+    expect(button('Bring in more')).toBeUndefined()
     await click(button('Bring in the rest'))
     expect(fake.started.at(-1)).toEqual(['claude-code:c', 'codex:d', 't3-code:t'])
   })

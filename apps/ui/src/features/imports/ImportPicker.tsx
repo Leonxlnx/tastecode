@@ -29,13 +29,13 @@ import {
   flipped,
   groupsOf,
   idsIn,
-  idsOf,
   listingOf,
   offsetsOf,
   ROW_HEIGHT,
   sinceOf,
   SPANS,
   type Mark,
+  type PickProject,
   type Row,
   type Span,
 } from './picker'
@@ -43,12 +43,13 @@ import '../../styles/features/import-picker.css'
 
 /**
  * What is ticked when the list first opens. The owner's call (see the report):
- * `recent` the last 30 days of every agent, `none` nothing, `all` everything.
+ * `none` nothing (the default: the owner did not want everything brought in; the quick picks tick
+ * with one click), `recent` the last 30 days of every agent, `all` everything.
  */
 export type ImportPreset = 'recent' | 'none' | 'all'
 
 export type ImportPickerProps = {
-  /** What is ticked at first. Default `recent`. */
+  /** What is ticked at first. Default `none`. */
   preset?: ImportPreset
   /** A second button beside Bring in, such as the first-start flow's "Skip". */
   onSkip?: () => void
@@ -58,12 +59,27 @@ export type ImportPickerProps = {
   onFinished?: (job: ImportJob) => void
   /** The list's height in pixels. Default 360. */
   listHeight?: number
+  /** For a host that draws the main action itself (the first-start flow): the picker leaves
+      out its own buttons and tells the host what Bring in would do, whenever that changes. */
+  onActions?: (actions: PickerActions) => void
+}
+
+export type PickerActions = {
+  /** The main action's words: "Bring in 12 chats", or "Bring in" with nothing chosen. */
+  label: string
+  /** Off while it looks, while it runs and with nothing chosen. */
+  disabled: boolean
+  bring: () => void
+  /** An import this picker started (or found running) has finished. */
+  done: boolean
 }
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`
 
 const OVERSCAN = 6
+
+const QUICK_SPANS = SPANS.filter((one) => one.id === 'week' || one.id === 'month')
 
 /** "Couldn’t read Claude Code’s chats yet. Trying again." The engine asks again by itself. */
 export function unreadLine(names: readonly string[]): string {
@@ -74,11 +90,12 @@ export function unreadLine(names: readonly string[]): string {
   return `Couldn’t read ${whose} yet. Trying again.`
 }
 export function ImportPicker({
-  preset = 'recent',
+  preset = 'none',
   onSkip,
   skipLabel = 'Not now',
   onFinished,
   listHeight = 360,
+  onActions,
 }: ImportPickerProps) {
   const imports = useImports()
   const groups = useMemo(() => groupsOf(imports), [imports])
@@ -112,6 +129,14 @@ export function ImportPicker({
   }, [imports.known, imports.scanning])
 
   const since = sinceOf(span, now)
+  // The folder with the newest chat (its chats of every agent): one of the quick picks.
+  const newest = useMemo(() => {
+    let best: PickProject | undefined
+    for (const agent of groups)
+      for (const project of agent.projects)
+        if (!best || project.updatedAt > best.updatedAt) best = project
+    return best
+  }, [groups])
   const listing = useMemo(
     () => listingOf(groups, { since, query, chosen, open }),
     [groups, since, query, chosen, open],
@@ -145,6 +170,26 @@ export function ImportPicker({
     scanImports()
   }
 
+  const bringLabel = listing.chosen.length
+    ? `Bring in ${plural(listing.chosen.length, 'chat')}`
+    : 'Bring in'
+  const bringOff = looking || running || listing.chosen.length === 0
+  const bringNow = useRef(bring)
+  bringNow.current = bring
+  const toldActions = useRef('')
+  useEffect(() => {
+    if (!onActions) return
+    const key = `${bringLabel}|${bringOff}|${!!finished}`
+    if (toldActions.current === key) return
+    toldActions.current = key
+    onActions({
+      label: bringLabel,
+      disabled: bringOff,
+      bring: () => bringNow.current(),
+      done: !!finished,
+    })
+  })
+
   const total = groups.reduce((sum, agent) => sum + agent.chats, 0)
   const found = `${plural(total, 'chat')} found`
 
@@ -168,31 +213,35 @@ export function ImportPicker({
             .
           </p>
         )}
-        <div className="yl-ip__foot">
-          <span className="yl-ip__total" />
-          {onSkip && (
-            <button className="yl-set__btn" onClick={onSkip}>
-              {skipLabel}
-            </button>
-          )}
-          {finished.stopped && (
-            <button
-              className="yl-set__btn"
-              data-ink=""
-              onClick={() => {
-                const left = new Set(
-                  imports.chats.filter((chat) => !chat.imported).map((chat) => chat.id),
-                )
-                bring(sent.current.filter((id) => left.has(id)))
-              }}
-            >
-              Bring in the rest
-            </button>
-          )}
-          <button className="yl-set__btn" onClick={more}>
-            Bring in more
-          </button>
-        </div>
+        {!onActions && (
+          <div className="yl-ip__foot">
+            <span className="yl-ip__total" />
+            {onSkip && (
+              <button className="yl-set__btn" onClick={onSkip}>
+                {skipLabel}
+              </button>
+            )}
+            {finished.stopped ? (
+              // One way on after a stop: the chats it did not reach, still listed.
+              <button
+                className="yl-set__btn"
+                data-ink=""
+                onClick={() => {
+                  const left = new Set(
+                    imports.chats.filter((chat) => !chat.imported).map((chat) => chat.id),
+                  )
+                  bring(sent.current.filter((id) => left.has(id)))
+                }}
+              >
+                Bring in the rest
+              </button>
+            ) : (
+              <button className="yl-set__btn" onClick={more}>
+                Bring in more
+              </button>
+            )}
+          </div>
+        )}
       </div>
     )
   }
@@ -219,7 +268,58 @@ export function ImportPicker({
         </label>
         <Segments value={span} options={SPANS} onChange={setSpan} label="Time" />
       </div>
-
+      {groups.length > 0 && !looking && (
+        <div className="yl-ip__picks" role="group" aria-label="Quick picks" inert={running}>
+          <span className="yl-ip__picks-label">Tick</span>
+          {QUICK_SPANS.map((one) => (
+            <button
+              key={one.id}
+              className="yl-ip__pick yl-hov"
+              onClick={() => {
+                setSpan(one.id)
+                setChosen((was) => flipped(was, idsIn(groups, sinceOf(one.id, now)), true))
+              }}
+            >
+              {one.label}
+            </button>
+          ))}
+          {groups.length > 1 &&
+            groups.map((agent) => (
+              <button
+                key={agent.source.id}
+                className="yl-ip__pick yl-hov"
+                onClick={() => setChosen((was) => flipped(was, idsIn([agent], -Infinity), true))}
+              >
+                {agent.source.name}
+              </button>
+            ))}
+          {newest && (
+            <button
+              className="yl-ip__pick yl-hov"
+              onClick={() =>
+                setChosen((was) =>
+                  flipped(
+                    was,
+                    groups.flatMap((agent) =>
+                      agent.projects
+                        .filter((project) => project.folder.path === newest.folder.path)
+                        .flatMap((project) => project.chats.map((chat) => chat.id)),
+                    ),
+                    true,
+                  ),
+                )
+              }
+            >
+              {newest.folder.name}
+            </button>
+          )}
+          {chosen.size > 0 && (
+            <button className="yl-ip__pick yl-hov" onClick={() => setChosen(new Set())}>
+              Clear
+            </button>
+          )}
+        </div>
+      )}
       <VirtualRows
         rows={listing.rows}
         height={listHeight}
@@ -234,10 +334,8 @@ export function ImportPicker({
                 ? 'Nothing matches the search.'
                 : 'No chats in this time.'
         }
-        onAgent={(row, on) =>
-          setChosen((was) => flipped(was, idsOf(row.agent.projects, since), on))
-        }
-        onProject={(row, on) => setChosen((was) => flipped(was, idsOf([row.project], since), on))}
+        onAgent={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
+        onProject={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
         onChat={(id, on) => setChosen((was) => flipped(was, [id], on))}
         onOpen={(key) =>
           setOpen((was) => {
@@ -298,21 +396,23 @@ export function ImportPicker({
               'Nothing chosen'
             )}
           </span>
-          {onSkip && (
+          {!onActions && onSkip && (
             <button className="yl-set__btn" onClick={onSkip}>
               {skipLabel}
             </button>
           )}
-          <button
-            className="yl-set__btn"
-            data-ink=""
-            disabled={looking || running || listing.chosen.length === 0}
-            onClick={() => bring()}
-          >
-            {listing.chosen.length
-              ? `Bring in ${plural(listing.chosen.length, 'chat')}`
-              : 'Bring in'}
-          </button>
+          {!onActions && (
+            <button
+              className="yl-set__btn"
+              data-ink=""
+              disabled={looking || running || listing.chosen.length === 0}
+              onClick={() => bring()}
+            >
+              {listing.chosen.length
+                ? `Bring in ${plural(listing.chosen.length, 'chat')}`
+                : 'Bring in'}
+            </button>
+          )}
         </div>
       )}
     </div>

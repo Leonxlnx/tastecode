@@ -1,5 +1,15 @@
 import type { ChatSetup } from '@yolren/contracts'
-import { accountOf, nameOf, resets, resetsLeft, tightest, useAgents, useNow, when } from '../agents'
+import {
+  accountOf,
+  limitName,
+  nameOf,
+  resets,
+  resetsLeft,
+  tightest,
+  useAgents,
+  useNow,
+  when,
+} from '../agents'
 import { LimitIcon } from '../icons'
 import { ResetButton } from '../ResetButton'
 import { PRODUCT_NAME } from '../product'
@@ -9,9 +19,6 @@ import { roomElsewhere } from './accountRoom'
 import { setChatSetup, took } from './store'
 
 export { CONTINUE }
-
-const limitName = (label: string | undefined) =>
-  label ? (/limit/i.test(label) ? label : `${label} limit`).toLowerCase() : 'usage limit'
 
 export function CutCard({
   ms,

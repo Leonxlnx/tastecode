@@ -112,13 +112,22 @@ const markOf = (chosen: number, total: number): Mark =>
   chosen === 0 ? 'none' : chosen === total ? 'all' : 'some'
 
 export type Row =
-  | { kind: 'agent'; key: string; agent: PickAgent; shown: number; mark: Mark }
+  | {
+      kind: 'agent'
+      key: string
+      agent: PickAgent
+      /** The chats its rows stand for: inside the window and matching the search. */
+      ids: string[]
+      shown: number
+      mark: Mark
+    }
   | {
       kind: 'project'
       key: string
       agent: PickAgent
       project: PickProject
-      /** Chats inside the window. */
+      /** The chats this row stands for: inside the window and matching the search. */
+      ids: string[]
       shown: number
       chosen: number
       mark: Mark
@@ -130,20 +139,21 @@ export const ROW_HEIGHT: Record<Row['kind'], number> = { agent: 40, project: 44,
 
 export type Listing = {
   rows: Row[]
-  /** Chosen chats inside the window: what Bring in sends. */
+  /** Chosen chats the list shows (inside the window, matching the search): what Bring in sends. */
   chosen: string[]
   /** Folders those chats are in (one per folder, whichever agent). */
   folders: number
-  /** Chats inside the window, chosen or not. */
+  /** Chats the list shows, chosen or not. */
   inWindow: number
 }
 
 const matches = (text: string, query: string) => text.toLowerCase().includes(query)
 
 /**
- * The rows to draw and what is chosen. A folder whose name or path matches the search shows
- * whole; one where only some chats' titles match opens on those chats. A folder is open when
- * `open` holds its key.
+ * The rows to draw and what is chosen. The time window and the search both narrow what is
+ * brought in: only chosen chats the list shows count. A folder whose name or path matches the
+ * search stands for all its chats in the window; one where only some chats' titles match opens
+ * on those chats and stands for them alone. A folder is open when `open` holds its key.
  */
 export function listingOf(
   groups: readonly PickAgent[],
@@ -163,21 +173,11 @@ export function listingOf(
   for (const agent of groups) {
     const agentMatch = query !== '' && matches(agent.source.name, query)
     const projectRows: Row[] = []
-    let agentShown = 0
+    const agentIds: string[] = []
     let agentChosen = 0
     for (const project of agent.projects) {
       const inside = project.chats.filter((chat) => chat.updatedAt >= since)
       if (!inside.length) continue
-      let chosenHere = 0
-      for (const chat of inside) {
-        if (!chosen.has(chat.id)) continue
-        chosenHere += 1
-        picked.push(chat.id)
-        folders.add(project.folder.path)
-      }
-      inWindow += inside.length
-      agentShown += inside.length
-      agentChosen += chosenHere
       const folderMatch =
         query === '' ||
         agentMatch ||
@@ -185,34 +185,46 @@ export function listingOf(
         matches(project.folder.label, query)
       const titled = folderMatch ? inside : inside.filter((chat) => matches(chat.title, query))
       if (!titled.length) continue
+      const ids = titled.map((chat) => chat.id)
+      let chosenHere = 0
+      for (const id of ids) {
+        if (!chosen.has(id)) continue
+        chosenHere += 1
+        picked.push(id)
+        folders.add(project.folder.path)
+      }
+      inWindow += ids.length
+      agentIds.push(...ids)
+      agentChosen += chosenHere
       const isOpen = open.has(project.key) || (!folderMatch && query !== '')
       projectRows.push({
         kind: 'project',
         key: project.key,
         agent,
         project,
-        shown: inside.length,
+        ids,
+        shown: ids.length,
         chosen: chosenHere,
-        mark: markOf(chosenHere, inside.length),
+        mark: markOf(chosenHere, ids.length),
         open: isOpen,
       })
       if (isOpen)
         for (const chat of titled)
           projectRows.push({ kind: 'chat', key: chat.id, chat, chosen: chosen.has(chat.id) })
     }
-    if (!agentShown || !projectRows.length) continue
+    if (!projectRows.length) continue
     rows.push({
       kind: 'agent',
       key: agent.source.id,
       agent,
-      shown: agentShown,
-      mark: markOf(agentChosen, agentShown),
+      ids: agentIds,
+      shown: agentIds.length,
+      mark: markOf(agentChosen, agentIds.length),
     })
     rows.push(...projectRows)
   }
   return { rows, chosen: picked, folders: folders.size, inWindow }
 }
-
 /** The chosen set with these ids all in (`on`) or all out. */
 export function flipped(chosen: ReadonlySet<string>, ids: readonly string[], on: boolean) {
   const next = new Set(chosen)
