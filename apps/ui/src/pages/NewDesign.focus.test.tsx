@@ -30,9 +30,9 @@ vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))
 vi.mock('../Welcome', async () => {
   const { useState } = await import('react')
   return {
-    Welcome: ({ onDone }: { onDone?: () => void }) => {
+    Welcome: ({ onDone, where }: { onDone?: () => void; where?: string }) => {
       const [gone, setGone] = useState(!welcome.up)
-      if (gone) return null
+      if (gone || (where ?? 'page') !== 'page') return null
       return (
         <section className="f-agentset-welcome">
           <button
