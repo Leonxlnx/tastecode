@@ -870,11 +870,22 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
         {item.state === 'skipped' ? (
           <span className="yl-q__line">Question skipped</span>
         ) : (
-          item.questions.map((one) => (
-            <span key={one.question} className="yl-q__line">
-              {one.question} <b>{item.answers?.[one.question] ?? ''}</b>
-            </span>
-          ))
+          // The question on its own line, quiet; the answer under it as a chip with a check,
+          // as Sable shows an answered question (it read as one grey paragraph before).
+          item.questions.map((one) => {
+            const answer = item.answers?.[one.question] ?? ''
+            return (
+              <span key={one.question} className="yl-q__line">
+                <span className="yl-q__asked">{one.question}</span>
+                {answer && (
+                  <span className="yl-q__answer">
+                    <CheckIcon size={12} />
+                    {answer}
+                  </span>
+                )}
+              </span>
+            )
+          })
         )}
       </section>
     )
