@@ -175,6 +175,9 @@ let sentFrom: { rect: DOMRect; at: number } | null = null
 
 const kept = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>()
 
+/** Whether a folder is a git repository, as git last said (the branch chip of a new chat). */
+const repoSeen = new Map<string, boolean>()
+
 export function Composer({
   chat: chatIn,
   info: infoIn,
@@ -326,7 +329,13 @@ export function Composer({
   const place = chat ? folderOf(chat.cwd) : here.name
   const glyph = chat ? projects.find((one) => one.id === chat.cwd)?.icon : here.icon
   const hue = chat ? projects.find((one) => one.id === chat.cwd)?.color : here.color
-  const branched = chat ? !!chat.branch : !none
+  // A new chat's folder shows a branch only once git has said it's a repository (a folder with
+  // no git has no branch to show); what git said is kept per folder, so a switch back shows it
+  // at once. The designer's demo and the example projects have their made-up branches.
+  if (repo) repoSeen.set(repo.path, repo.repo)
+  const branched = chat
+    ? !!chat.branch
+    : !none && (!real() || !here.opened || (repo?.repo ?? repoSeen.get(here.id)) === true)
   // What sending needs: an agent that runs the model, and a real folder to work in or none
   // at all (in a plain browser the stand-in agent needs neither).
   const agent = chat ? ownRuns(model) : runs(model)

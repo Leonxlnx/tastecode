@@ -40,6 +40,8 @@ type List = {
   folded: Map<string, string>
   /** A file's name (lower-cased where caseless) to the paths that end in it. */
   named: Map<string, string[]>
+  /** The folders the listed files are in (lower-cased where caseless) to their spelling. */
+  dirs: Map<string, string>
 }
 
 const lists = new Map<string, Promise<List>>()
@@ -47,7 +49,7 @@ const lists = new Map<string, Promise<List>>()
 const listedAt = new Map<string, number>()
 const folders = new Map<string, { at: number; entries: Promise<Map<string, boolean> | null> }>()
 
-/** A name's answer: the file's path in the folder, or null (not a file there). */
+/** A name's answer: the file's path in the folder (a folder's ends in `/`), or null (not there). */
 const found = new Map<string, { file: string | null; at: number }>()
 const waiting = new Map<string, Set<string>>()
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -60,9 +62,20 @@ function readList(root: string): Promise<List> {
   const made = listAllFiles(root)
     .catch(() => ({ files: [] as string[] }))
     .then(({ files }) => {
-      const list: List = { files: new Set(files), folded: new Map(), named: new Map() }
+      const list: List = {
+        files: new Set(files),
+        folded: new Map(),
+        named: new Map(),
+        dirs: new Map(),
+      }
       for (const file of files) {
         if (fold) list.folded.set(file.toLowerCase(), file)
+        for (let cut = file.lastIndexOf('/'); cut > 0; cut = file.lastIndexOf('/', cut - 1)) {
+          const dir = file.slice(0, cut)
+          const by = fold ? dir.toLowerCase() : dir
+          if (list.dirs.has(by)) break
+          list.dirs.set(by, dir)
+        }
         const name = file.slice(file.lastIndexOf('/') + 1)
         const by = fold ? name.toLowerCase() : name
         const all = list.named.get(by)
@@ -87,7 +100,10 @@ function inList(list: List, path: string, fold: boolean): string | null {
   const ends = (list.named.get(fold ? name.toLowerCase() : name) ?? []).filter((one) =>
     (fold ? one.toLowerCase() : one).endsWith(tail),
   )
-  return ends.length === 1 ? ends[0]! : null
+  if (ends.length === 1) return ends[0]!
+  // A folder the listed files are in, by its whole path only: `docs/` (a folder's answer ends in /).
+  const dir = list.dirs.get(fold ? path.toLowerCase() : path)
+  return dir ? `${dir}/` : null
 }
 
 function entriesOf(dir: string, budget: { left: number }) {
@@ -123,7 +139,7 @@ async function onDisk(
     if (name === undefined) return null
     const isDir = entries.get(name)!
     spelled.push(name)
-    if (i === parts.length - 1) return isDir ? null : spelled.join('/')
+    if (i === parts.length - 1) return spelled.join('/') + (isDir ? '/' : '')
     if (!isDir) return null
     dir = joinPath(dir, name)
   }

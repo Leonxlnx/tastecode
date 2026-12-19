@@ -21,7 +21,7 @@ import {
   useSettledReply,
   WebLink,
 } from '../features/links/ChatLinks'
-import { parseFileRef, webLinkKind } from '../features/links/refs'
+import { parseFileRef, parseFolderRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
 import { MermaidBlock } from './Mermaid'
 import {
@@ -206,7 +206,7 @@ function inline(text: string, key = '', root: string | null = null): ReactNode[]
       else words(whole, at)
     } else if (code !== undefined) {
       const shown = code.trim() || code
-      const file = root ? parseFileRef(shown) : null
+      const file = root ? (parseFileRef(shown) ?? parseFolderRef(shown)) : null
       // Right before a comma, a colon or a full stop the pill's own padding read as a space.
       const tight = TIGHT_AFTER.test(text.charAt(at + whole.length)) || undefined
       out.push(
@@ -221,7 +221,8 @@ function inline(text: string, key = '', root: string | null = null): ReactNode[]
         ),
       )
     } else if (label !== undefined && url !== undefined) {
-      const file = root && !webLinkKind(url) ? parseFileRef(url, true) : null
+      const file =
+        root && !webLinkKind(url) ? (parseFileRef(url, true) ?? parseFolderRef(url, true)) : null
       out.push(
         root && file ? (
           <FileLink key={k} root={root} file={file}>

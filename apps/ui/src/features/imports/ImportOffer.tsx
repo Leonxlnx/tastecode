@@ -102,7 +102,7 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
             <div className="yl-agents__title">Chats on this computer</div>
             <div className="yl-agents__line">
               Found {countsOf(offer.sources)} {offer.total === 1 ? 'session' : 'sessions'} in{' '}
-              {projects} {projects === 1 ? 'project' : 'projects'}.
+              {projects.toLocaleString('en-US')} {projects === 1 ? 'project' : 'projects'}.
             </div>
             {/* A tool whose listing failed is not in the count: said, as Import chats says it,
                 while the window keeps asking until it is read (engine/imports). */}

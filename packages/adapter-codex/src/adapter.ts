@@ -2445,8 +2445,9 @@ export function codexVersionOf(initialized: unknown): readonly number[] | undefi
  * reads none, minimal, low, medium, high, xhigh, max, ultra, persistent): "persistent mode",
  * in which the agent keeps doing useful follow-up work until nothing is left. Its bundled
  * model catalog lists `ultra` as a level but not `persistent`, so a model that offers `ultra`
- * gets `persistent` after it on 0.166 or later. Unproven against the service: no Codex turn
- * on `persistent` has been run (the owner's rule for his plan).
+ * gets `persistent` after it on 0.166 or later. Run once against the service (19 Dec, Codex
+ * 0.166.0, `model_reasoning_effort="persistent"`, the default model gpt-6.3-astra): accepted,
+ * the header read "reasoning effort: persistent" and the turn answered.
  */
 export function withPersistent(
   efforts: string[],

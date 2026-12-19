@@ -113,6 +113,16 @@ describe('what can be brought in', () => {
     expect(offer.archived).toBe(1)
     expect(countsOf(offer.sources)).toBe('2 Claude Code and 1 Codex')
   })
+
+  it('groups thousands as the picker does', () => {
+    const source = { id: 'claude-code', name: 'Claude Code', state: 'ready' as const }
+    expect(
+      countsOf([
+        { source, count: 1524 },
+        { source: { ...source, id: 'codex', name: 'Codex' }, count: 16 },
+      ]),
+    ).toBe('1,524 Claude Code and 16 Codex')
+  })
 })
 
 describe('the first-start offer', () => {
