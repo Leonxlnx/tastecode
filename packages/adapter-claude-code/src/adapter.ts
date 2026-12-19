@@ -1225,7 +1225,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * question to the person is not an approval and is never answered here.
    */
   #allowWhatNoLongerAsks(approval: ApprovalMode): void {
-    if (asksIn(approval)) return
+    // A plan turn stays read-only: its access level waits until a turn leaves plan mode.
+    if (this.#planMode || asksIn(approval)) return
     for (const pending of [...this.#pendingApprovals.values()]) {
       pending.finish(
         {
@@ -2450,7 +2451,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#handPlanOver(options.toolUseID, parsedInput['plan'])
       return { behavior: 'deny', message: PLAN_HANDED_OVER, toolUseID: options.toolUseID }
     }
-    if (!asksIn(this.#options.approval)) {
+    // A plan turn asks whatever the access level; it applies again once a turn leaves plan mode.
+    if (!this.#planMode && !asksIn(this.#options.approval)) {
       return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
     }
     // No turn needs to run: a background agent asks after the turn that started it ended.

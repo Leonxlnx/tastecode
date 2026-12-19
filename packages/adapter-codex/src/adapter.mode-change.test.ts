@@ -131,6 +131,29 @@ describe('Codex: a mode change while the turn runs', () => {
     expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
   })
 
+  it('keeps a plan turn read-only: Full access allows nothing waiting or later', async () => {
+    const rpc = new FakeCodexRpc((method) => {
+      if (method === 'thread/start') return { thread: { id: THREAD }, model: 'fake-model' }
+      if (method === 'turn/start') return { turn: { id: TURN } }
+      return {}
+    })
+    proc.rpc = rpc
+    const adapter = new CodexAdapter()
+    adapters.push(adapter)
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    await adapter.start()
+    const thread = await adapter.startThread('C:\\project', { approval: 'ask' })
+    await adapter.sendTurn(thread.id, 'Plan it', [], { plan: true })
+    const waiting = command(rpc, 'exec-1')
+    await adapter.setApproval('full')
+    const later = command(rpc, 'exec-2')
+    expect(await settled(waiting)).toBe(false)
+    expect(await settled(later)).toBe(false)
+    expect(events.filter((event) => event.type === 'approval.requested')).toHaveLength(2)
+    expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
+  })
+
   it('asks again after a stricter mode is chosen', async () => {
     const { adapter, rpc, events } = await runningTurn('ask')
     await adapter.setApproval('full')

@@ -220,4 +220,18 @@ describe('Claude Code plan mode', () => {
     expect(query.permissionModes).toEqual(['plan', 'acceptEdits'])
     await adapter.dispose()
   })
+
+  it('keeps a plan turn read-only when Full access is chosen: nothing waiting or later is allowed', async () => {
+    const { adapter, thread, events, ask } = await session('ask')
+    await adapter.sendTurn(thread.id, 'Plan it', [], { plan: true })
+    let settled = false
+    void ask('Bash', { command: 'rm -rf dist' }, 'tool-1').then(() => (settled = true))
+    await adapter.setApproval('full')
+    void ask('Bash', { command: 'npm publish' }, 'tool-2')
+    await tick()
+    expect(settled).toBe(false)
+    expect(events.filter((event) => event.type === 'approval.requested')).toHaveLength(2)
+    expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
+    await adapter.dispose()
+  })
 })

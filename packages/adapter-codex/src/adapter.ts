@@ -1603,10 +1603,10 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
    * Whether this thread's mode puts the request to the person. Full access never asks about
    * a command, a file change or more access (Codex runs it with approval policy `never` and
    * no sandbox). A tool call of an MCP server asks by that server's own settings, so it is
-   * always put to the person here.
+   * always put to the person here. A plan turn stays read-only: the person answers there.
    */
   #asksIn(threadId: string, pending: PendingApproval): boolean {
-    if (pending.mcpTool) return true
+    if (pending.mcpTool || this.#planThreads.has(threadId)) return true
     return this.#threadApprovals.get(threadId) !== 'full'
   }
 
