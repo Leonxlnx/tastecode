@@ -9,10 +9,12 @@ import type { Agent, SignInTerminal } from '@yolren/contracts'
 import type { AgentsClientMessage, Connection, Emit, RosterStore, Source } from '../core/types'
 import type { ProviderId } from '../core/dev'
 import {
+  beginLimitReset,
   beginLogin,
   cancelInstall,
   clearInstall,
   installState,
+  limitResetKey,
   loginKey,
   resizeSession,
   signInCode,
@@ -27,7 +29,7 @@ import {
 } from '../core/roster'
 import { parseSourceId, sourceId } from '../core/sources'
 import { rosterComplete } from './complete'
-import { resetsOf, rowsOf, type LimitSource } from './limits'
+import { resetsOf, rowsOf, windowFull, type LimitSource } from './limits'
 import { freeAccountLabel } from './words'
 import { accountKey, agentsOf, limitKey, type AuthRead, type SigningIn } from './state'
 import { signInFailureLine } from './sign-in-line'
@@ -86,6 +88,8 @@ export function createAgentsService(deps: {
   const limits = new Map<string, { source: LimitSource; readAt: number }>()
   /** The accounts spending a limit reset now, by `accountKey`: one at a time each. */
   const resetting = new Set<string>()
+  /** The accounts whose agent is open at its own limit-reset dialog, by `accountKey`. */
+  const resetOpen = new Set<string>()
   /** When each account's sign-in was last asked, by `accountKey`. */
   const asked = new Map<string, number>()
   const limitsAsked = new Map<string, number>()
@@ -131,6 +135,7 @@ export function createAgentsService(deps: {
         problems,
         limits,
         resetting,
+        resetTerminals: resetTerminals(),
         now,
       })
       emit({
@@ -333,6 +338,17 @@ export function createAgentsService(deps: {
       clearInstall(login)
       void readAuth(source, account)
     }
+    // A limit-reset dialog that ended: the person may have spent a reset there.
+    for (const key of resetOpen) {
+      const found = loginOf(key)
+      if (!found) continue
+      const reset = resetKeyOf(found.source, found.account)
+      const run = installState(reset)
+      if (!run || run.phase === 'running') continue
+      resetOpen.delete(key)
+      clearInstall(reset)
+      void readLimits(found.source, found.account, 'refresh')
+    }
     say()
   }
 
@@ -395,6 +411,55 @@ export function createAgentsService(deps: {
     await readLimits(source, account, 'refresh')
     if (said) problems.set(key, said)
     say()
+  }
+
+  /** Where an account's limit-reset dialog runs in the install store. */
+  const resetKeyOf = (source: Source, account: string) =>
+    limitResetKey({
+      provider: source.ref.provider,
+      ...(account !== DEFAULT_ACCOUNT ? { accountId: account } : {}),
+    })
+
+  /**
+   * Opens the account's own agent at its limit-reset dialog (`Capabilities.limitResetCommand`)
+   * in a terminal on the server, the way a CLI sign-in runs, for the person to read and confirm
+   * there. Only when the window asks (the person's click), only where the agent declares such a
+   * dialog, only while a window of the account is full, and one at a time per account. Nothing
+   * is typed into it and no link it prints is opened; its limits are read again when it ends.
+   */
+  async function openReset(source: Source, account: string, key: string) {
+    if (extra.detail(source.id)?.kind !== 'provider' || resetOpen.has(key)) return
+    if (!source.capabilities?.limitResetCommand) return
+    const provider = source.ref.provider
+    if (!windowFull(rowsOf(limits.get(limitKey(provider, account))?.source), Date.now())) return
+    resetOpen.add(key)
+    problems.delete(key)
+    say()
+    try {
+      await beginLimitReset(connection.transport, {
+        provider,
+        ...(account !== DEFAULT_ACCOUNT ? { accountId: account } : {}),
+      })
+    } catch (error) {
+      resetOpen.delete(key)
+      clearInstall(resetKeyOf(source, account))
+      problems.set(key, message(error))
+    }
+    watchCli()
+    say()
+  }
+
+  /** What each open limit-reset dialog shows: its terminal's latest output. */
+  function resetTerminals() {
+    const shown = new Map<string, SignInTerminal>()
+    for (const key of resetOpen) {
+      const found = loginOf(key)
+      const run = found ? installState(resetKeyOf(found.source, found.account)) : undefined
+      if (run?.phase !== 'running') continue
+      const output = run.log.slice(-TERMINAL_CHARS)
+      shown.set(key, { output, offset: run.logOffset + run.log.length - output.length })
+    }
+    return shown
   }
 
   function handle(incoming: AgentsClientMessage) {
@@ -472,8 +537,14 @@ export function createAgentsService(deps: {
       case 'agents.signInInput':
       case 'agents.signInResize': {
         const found = find(incoming.agent, incoming.account)
-        if (!found || !signing.get(found.key)?.cli) return
-        const login = loginKey(target(found.source, found.account))
+        if (!found) return
+        // The person's own keys, into the sign-in or the limit-reset dialog that runs.
+        const login = signing.get(found.key)?.cli
+          ? loginKey(target(found.source, found.account))
+          : resetOpen.has(found.key)
+            ? resetKeyOf(found.source, found.account)
+            : undefined
+        if (!login) return
         const sent =
           incoming.type === 'agents.signInInput'
             ? typeInto(connection.transport, login, incoming.data)
@@ -485,6 +556,11 @@ export function createAgentsService(deps: {
       case 'agents.reset': {
         const found = find(incoming.agent, incoming.account)
         if (found) void spendReset(found.source, found.account, found.key)
+        return
+      }
+      case 'agents.openReset': {
+        const found = find(incoming.agent, incoming.account)
+        if (found) void openReset(found.source, found.account, found.key)
         return
       }
       case 'agents.signOut': {

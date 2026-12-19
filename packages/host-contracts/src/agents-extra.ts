@@ -74,6 +74,9 @@ export type AgentAccountExtras = {
       shows, so the person can read and answer it (`agents.signInInput`). Absent: none runs, or
       the agent signs in on a page. */
   signInTerminal?: SignInTerminal
+  /** The account's agent open at its limit-reset dialog (`agents.openReset`), while it runs:
+      its keys and size go through `agents.signInInput` / `agents.signInResize`. */
+  resetTerminal?: SignInTerminal
 }
 
 /** What an agent's command-line tool shows while it signs in. */

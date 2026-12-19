@@ -55,6 +55,13 @@ export function loginKey(target: LoginTarget): string {
 /** A sign-in may run as one of the provider's further accounts; absent means its default. */
 export type LoginTarget = InstallTarget & { accountId?: AccountId }
 
+/** A provider account's own limit-reset dialog (`usage.openLimitReset`): its own entry. */
+export function limitResetKey(target: { provider: ProviderId; accountId?: AccountId }): string {
+  const account =
+    target.accountId && target.accountId !== DEFAULT_ACCOUNT_ID ? `@${target.accountId}` : ''
+  return `reset:${target.provider}${account}`
+}
+
 export function updateKey(provider: ProviderId): string {
   return `update:${provider}`
 }
@@ -185,6 +192,27 @@ export async function beginLogin(
         rows: 30,
       }),
     openUrl,
+  )
+}
+
+/**
+ * Opens (or reattaches to) a provider account's own limit-reset dialog in a server-side
+ * terminal, the path sign-in takes. Nothing is typed into it and no link it prints is opened:
+ * the person reads and confirms there.
+ */
+export async function beginLimitReset(
+  transport: Transport,
+  target: { provider: ProviderId; accountId?: AccountId },
+): Promise<void> {
+  return begin(transport, limitResetKey(target), () =>
+    transport.request('usage.openLimitReset', {
+      provider: target.provider,
+      ...(target.accountId && target.accountId !== DEFAULT_ACCOUNT_ID
+        ? { accountId: target.accountId }
+        : {}),
+      columns: 100,
+      rows: 30,
+    }),
   )
 }
 

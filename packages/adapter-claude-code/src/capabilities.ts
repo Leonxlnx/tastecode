@@ -90,6 +90,10 @@ export const CLAUDE_CAPABILITIES: Capabilities = {
   // Its own plan permission mode: it may write only its plan file, and hands the plan over
   // through ExitPlanMode (fixtures/plan-mode-claude-2.1.332.jsonl).
   plan: 'native',
+  // Claude Code spends a plan's limit reset only in its own interactive dialog, which
+  // `claude "/limit-reset"` opens as its first prompt (Sable's providers/claude.ts does the
+  // same; not captured from a real CLI here: no real account may run in a test).
+  limitResetCommand: { args: ['/limit-reset'] },
   // Claude Code compacts about 13K tokens short of a 200K window by default,
   // and ignores an override later than that. 1M applies only where the model
   // offers it.

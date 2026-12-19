@@ -427,6 +427,19 @@ export async function launchCommandFor(
   return entry.loginCommand
 }
 
+/**
+ * The command line that opens a provider's own limit-reset dialog, from what its adapter
+ * declares (`Capabilities.limitResetCommand`); refused for a provider that declares none.
+ */
+export function limitResetCommandFor(provider: ProviderStatus['id']): string {
+  assertProviderOffered(provider)
+  const entry = PROBES.find((candidate) => candidate.id === provider)
+  const reset = entry?.capabilities?.limitResetCommand
+  if (!entry?.command || !reset)
+    throw new Error(`${entry?.displayName ?? provider} has no limit reset of its own.`)
+  return [entry.command, ...reset.args].join(' ')
+}
+
 const providerDetections = new WeakMap<SystemProbe, Promise<ProviderStatus[]>>()
 /** Systems that answered their first listing, the one the app makes at launch. */
 const launchListed = new WeakSet<SystemProbe>()
