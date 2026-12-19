@@ -294,6 +294,7 @@ export type PermissionsRequestApprovalParams = z.infer<
 export const McpToolApprovalParamsSchema = z.object({
   threadId: z.string(),
   turnId: z.string().nullish(),
+  serverName: z.string().nullish(),
   mode: z.literal('form'),
   message: z.string(),
   _meta: z.object({

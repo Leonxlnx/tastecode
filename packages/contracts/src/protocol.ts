@@ -9,6 +9,7 @@ import {
 import {
   AccountIdSchema,
   AccountSchema,
+  AgentNoteSettingsSchema,
   ApprovalDecisionSchema,
   ApprovalModeSchema,
   BackgroundModelPreferenceSchema,
@@ -2821,6 +2822,16 @@ export const methods = {
       accounts: SubagentAccountsSchema.optional(),
     }),
     result: SubagentSettingsSchema,
+  },
+  /** What the app adds to the instructions of every chat's agent (see `AgentNoteSettingsSchema`). */
+  'agentNotes.settings': {
+    params: z.object({}),
+    result: AgentNoteSettingsSchema,
+  },
+  /** An absent field leaves that note as it was. */
+  'agentNotes.updateSettings': {
+    params: AgentNoteSettingsSchema.partial(),
+    result: AgentNoteSettingsSchema,
   },
   /** Current local simulator hub status, platform availability, devices and open sessions. */
   'simulator.state': {

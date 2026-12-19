@@ -414,7 +414,9 @@
                   call (the app's Browser and computer tools, a skill, an MCP server's tool) says
                   what the call does in the words of its row, not the raw tool id, in the chat and
                   on the Waiting page; the app's Browser rows show the page they open, and only a
-                  page off this computer counts as going online</span
+                  page off this computer counts as going online; the app's Browser and computer
+                  tools are named by what they do (&quot;Open a page in the Browser&quot;,
+                  &quot;Click in the Browser&quot;)</span
                 ></span
               ></label
             >
@@ -2173,7 +2175,7 @@
                 >Streaming markdown with syntax highlighting
                 <span
                   class="ui ui-part"
-                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are not drawn: the new interface has no KaTeX, so $$E=mc^2$$ stays as written and \( \) loses its backslashes (checked by verify-a)."
+                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are drawn again (math/katex): \( \), \[ \], $x$ and $$ $$, also with $$ alone on its own lines, render with KaTeX loaded as its own chunk the first time a reply may hold a formula, fonts bundled, CSP unchanged; prices, $HOME and code stay text; a formula still arriving stays text until it closes; one KaTeX cannot read shows its source; a screen reader gets its MathML; a wide display formula scrolls inside itself."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -2880,25 +2882,27 @@
                 <span class="d"
                   >New UI (feat/offer-existing-sessions): on the first start of a profile with no
                   chats, a card at the foot of the sidebar says how many Claude Code, Codex and
-                  other sessions it found in how many projects, with Bring in (opens Settings,
-                  Import chats) and Not now (kept; a profile that already had chats is never
-                  offered). Settings, Import chats lists each folder with its count per source and a
-                  switch (all on), All folders, Bring in N chats and Look again; a line per source
-                  says whether the next message goes on in the same session or starts a new one with
-                  a copy; progress shows while it runs, and the chats that could not be read are
-                  named. Archived chats stay out. The classic interface's page had: Settings, Import
-                  chats listed what Codex, Claude Code, Grok, T3 Code and OpenCode saved on this
-                  computer, wherever it ran: an app filter with a count per app, one framed list of
-                  folders with a count and last use (each folder names its apps once), search over
-                  titles and paths, and a tick for a whole folder or a single chat, kept across
-                  filters, with the Import bar held at the foot of the pane. Archived chats stay out
-                  until asked for. Importing makes each chosen folder a project, brings in only what
-                  was chosen, keeps what was left out available for later, and reports progress and
-                  how many chats could not be read. A chat a provider can resume keeps its session,
-                  and one T3 Code ran on a provider session is listed once; any other chat is marked
-                  Copy and its next prompt hands the transcript to a new session. The other apps'
-                  stores are only read, and T3 Code pictures are copied into the app's data folder.
-                  Desktop only: phone links cannot call it</span
+                  other sessions it found in how many projects (a tool whose listing failed is named
+                  under it, and the list is asked again every 10 s until it is read), with Bring in
+                  (opens Settings, Import chats) and Not now (kept; a profile that already had chats
+                  is never offered). Settings, Import chats lists each folder with its count per
+                  source and a switch (all on), All folders, Bring in N chats and Look again; a line
+                  per source says whether the next message goes on in the same session or starts a
+                  new one with a copy; progress shows while it runs, and the chats that could not be
+                  read are named. Archived chats stay out. The classic interface's page had:
+                  Settings, Import chats listed what Codex, Claude Code, Grok, T3 Code and OpenCode
+                  saved on this computer, wherever it ran: an app filter with a count per app, one
+                  framed list of folders with a count and last use (each folder names its apps
+                  once), search over titles and paths, and a tick for a whole folder or a single
+                  chat, kept across filters, with the Import bar held at the foot of the pane.
+                  Archived chats stay out until asked for. Importing makes each chosen folder a
+                  project, brings in only what was chosen, keeps what was left out available for
+                  later, and reports progress and how many chats could not be read. A chat a
+                  provider can resume keeps its session, and one T3 Code ran on a provider session
+                  is listed once; any other chat is marked Copy and its next prompt hands the
+                  transcript to a new session. The other apps' stores are only read, and T3 Code
+                  pictures are copied into the app's data folder. Desktop only: phone links cannot
+                  call it</span
                 ></span
               ></label
             >
@@ -2960,7 +2964,9 @@
             <label
               ><input type="checkbox" /><span
                 >Add project by folder, multiple projects at once
-                <span class="ui ui-part" title="Open folder and New project; no folder drop."
+                <span
+                  class="ui ui-part"
+                  title="Open folder, New project, and folders dropped on the sidebar (each becomes a project, one already listed is chosen, then New chat in the first; typed files only are refused; files dropped anywhere on a chat page attach to its box)."
                   >new UI: partial, gap 47</span
                 >
                 <span class="d"
@@ -4105,6 +4111,21 @@
                   kept; a finished task ends with a few plain sentences on what was done and what is
                   left, without file-by-file inventories or pasted logs unless the user asked, and
                   with short lists</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Reply before working
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >on by default: every chat and Side chat is told to answer first, in one or two
+                  short plain sentences, what it understood and what it will do, then work (not for
+                  a one-line answer or a slash command; side work nobody writes to leaves it out);
+                  Settings › Agents › Replies turns it off for sessions that start afterwards
+                  (agentNotes.updateSettings, kept by the server)</span
                 ></span
               ></label
             >
