@@ -122,6 +122,7 @@ const HARD: Record<string, unknown> = {
   tabs: { items: [[L80, { a: 1 }], ['array', ['one', 2]], 'bad'] },
   faq: { items: [[L80, { a: 1 }], 'bad'] },
   choices: { items: [[L80, { a: 1 }], 42, null] },
+  form: { items: [[L80, { a: 1 }], [L80, [L80, { a: 1 }, null]], 42, null, ['only']] },
   checklist: { items: [[L80, 'yes'], 42, null] },
   table: { cols: [L80, 'B'], rows: [[L80, { a: 1 }], 'bad', { [L80]: 1, B: 2 }] },
   delta: {
@@ -271,11 +272,89 @@ describe('new kinds', () => {
         open={false}
       />,
     )
-    const [start, paint] = page.querySelectorAll('.yl-vis__dlt .yl-vis__delta')
-    expect(start?.textContent).toBe('−54%')
+    const [start, paint] = page.querySelectorAll('.yl-vis__dlt .yl-vis__change')
+    expect(start?.textContent).toBe('down 54%')
     expect(start?.hasAttribute('data-good')).toBe(true)
-    expect(paint?.textContent).toBe('+50%')
+    expect(paint?.textContent).toBe('up 50%')
     expect(paint?.hasAttribute('data-bad')).toBe(true)
+  })
+
+  it('takes a unit per row of a before and after', async () => {
+    await draw(
+      <Visual
+        source={JSON.stringify({
+          type: 'delta',
+          items: [
+            ['Cold start', 950, 420, 'ms'],
+            ['Memory', 480, 352, 'MB'],
+          ],
+        })}
+        open={false}
+      />,
+    )
+    const values = [...page.querySelectorAll('.yl-vis__dlt .yl-vis__value')].map(
+      (v) => v.textContent,
+    )
+    expect(values).toEqual(['420ms', '352MB'])
+  })
+
+  it('colours a stat change only when the visual says which way is better', async () => {
+    await draw(
+      <Visual
+        source={JSON.stringify({
+          type: 'stats',
+          items: [
+            ['Latency', '182 ms', '-9%', [], 'lower'],
+            ['Errors', 4, '+2'],
+          ],
+        })}
+        open={false}
+      />,
+    )
+    const [latency, errors] = page.querySelectorAll('.yl-vis__stat .yl-vis__change')
+    expect(latency?.hasAttribute('data-good')).toBe(true)
+    expect(errors?.hasAttribute('data-good') || errors?.hasAttribute('data-bad')).toBe(false)
+    expect(errors?.getAttribute('data-way')).toBe('up')
+  })
+
+  it('draws a line on a value axis of round numbers', async () => {
+    await draw(
+      <Visual
+        source={JSON.stringify({
+          type: 'line',
+          unit: 'MB',
+          items: [
+            ['0', 212],
+            ['10', 251],
+            ['20', 259],
+            ['30', 268],
+          ],
+        })}
+        open={false}
+      />,
+    )
+    const ticks = [...page.querySelectorAll('.yl-vis__grid text')].map((t) => t.textContent)
+    expect(ticks.length).toBeGreaterThanOrEqual(3)
+    expect(ticks.every((t) => /^\d+MB$/.test(t ?? ''))).toBe(true)
+    expect(page.querySelector('.yl-vis__stroke')?.getAttribute('d')).toMatch(/^M[\d.]+,[\d.]+ C/)
+  })
+
+  it('sets a table column of figures right-aligned', async () => {
+    await draw(
+      <Visual
+        source={JSON.stringify({
+          type: 'table',
+          cols: ['Test', 'Time'],
+          rows: [
+            ['renders', '4.2 s'],
+            ['syncs', '3.1 s'],
+          ],
+        })}
+        open={false}
+      />,
+    )
+    const heads = [...page.querySelectorAll('.yl-vis__table thead th')]
+    expect(heads.map((th) => th.hasAttribute('data-num'))).toEqual([false, true])
   })
 
   it('marks steps by their state when an agent gives one', async () => {
@@ -368,5 +447,77 @@ describe('Copy as Markdown', () => {
       expect(out, type).not.toContain('[object Object]')
       expect(out.trim().length, type).toBeGreaterThan(0)
     }
+  })
+})
+
+describe('form', () => {
+  const form = JSON.stringify({
+    type: 'form',
+    title: 'Before I start',
+    items: [
+      ['Project name', 'e.g. atlas'],
+      ['Database', ['Postgres', 'SQLite']],
+    ],
+  })
+  it('sends the answers as one reply and closes', async () => {
+    const sent: string[] = []
+    page.addEventListener('yl-visual-reply', (e) => sent.push((e as CustomEvent<string>).detail))
+    await draw(<Visual source={form} open={false} />)
+    const input = page.querySelector<HTMLInputElement>('.yl-vis__input')!
+    const send = page.querySelector<HTMLButtonElement>('.yl-vis__send')!
+    expect(send.disabled).toBe(true)
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      set.call(input, 'atlas')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const [, sqlite] = page.querySelectorAll<HTMLButtonElement>('.yl-vis__opt')
+    await act(async () => sqlite!.click())
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-vis__send')!.click())
+    expect(sent).toEqual(['Project name: atlas\nDatabase: SQLite'])
+    expect(page.querySelector('.yl-vis__send')).toBeNull()
+    expect(page.querySelector<HTMLInputElement>('.yl-vis__input')!.disabled).toBe(true)
+  })
+
+  it('is closed once you said something after it', async () => {
+    await draw(
+      <VisualAnswer value="anything">
+        <Visual source={form} open={false} />
+      </VisualAnswer>,
+    )
+    expect(page.querySelector('.yl-vis__send')).toBeNull()
+    expect(
+      [...page.querySelectorAll<HTMLButtonElement>('.yl-vis__opt')].every((b) => b.disabled),
+    ).toBe(true)
+  })
+})
+describe('line headline', () => {
+  const line = (extra: object) =>
+    JSON.stringify({
+      type: 'line',
+      items: [
+        ['1', 1],
+        ['2', 1.4],
+        ['3', 1.55],
+      ],
+      ...extra,
+    })
+  it('shows no latest value or change when the visual does not say which way is better', async () => {
+    await draw(<Visual source={line({})} open={false} />)
+    expect(page.querySelector('.yl-vis__line-head')).toBeNull()
+  })
+
+  it('shows the latest value and its change when it does', async () => {
+    await draw(<Visual source={line({ better: 'higher' })} open={false} />)
+    expect(
+      page.querySelector('.yl-vis__line-head .yl-vis__change')?.hasAttribute('data-good'),
+    ).toBe(true)
+  })
+})
+
+describe('ghost', () => {
+  it('keeps a chart its height while it arrives', async () => {
+    await draw(<Visual source={'{"type":"line","title":"Memory","items":[["a",1],'} open />)
+    expect((page.querySelector('.yl-vis__card') as HTMLElement).style.minHeight).toBe('244px')
   })
 })

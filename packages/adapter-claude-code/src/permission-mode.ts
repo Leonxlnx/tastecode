@@ -17,3 +17,12 @@ const APPROVAL = new Map<unknown, ApprovalMode>(
 export function approvalFor(mode: unknown): ApprovalMode | undefined {
   return APPROVAL.get(mode)
 }
+
+/**
+ * Whether this access level puts a tool request to the person at all. Full access never
+ * does: Claude runs with bypassPermissions, and whatever it still hands over is allowed.
+ * Every other level leaves the decision to Claude, which asks only where its own mode does.
+ */
+export function asksIn(approval: ApprovalMode | undefined): boolean {
+  return (approval ?? 'ask') !== 'full'
+}

@@ -35,7 +35,9 @@ import { FeedbackService, providerVersionLabel } from './feedback.js'
 import { PushBus } from './push-bus.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
+import { AppCommandCoordinator } from './app-commands.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
+import { limitWindowFull } from './limit-reset.js'
 import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
 import { chatChangedBy } from './computer-use/chat-changes.js'
 import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
@@ -179,6 +181,18 @@ function reportStartupMilestone(name: string): void {
  * it reaches any logic, and the failure is reported as structured data rather
  * than a stack trace — "invalid message" in a log tells you nothing at 2am.
  */
+export const LIMIT_RESET_WINDOW_ONLY =
+  'A limit reset can be opened and answered only in the app’s own window.'
+
+/** The terminal a `terminal.input` request names, before its parameters are checked. */
+function terminalIdOf(params: unknown): string {
+  const value =
+    typeof params === 'object' && params !== null
+      ? (params as { terminalId?: unknown }).terminalId
+      : undefined
+  return typeof value === 'string' ? value : ''
+}
+
 export function startServer(
   options: {
     port?: number
@@ -335,6 +349,10 @@ export function startServer(
     (socket, command) => push.send(socket, 'browser.command', command),
     (socket, commandId) => push.send(socket, 'browser.commandCancelled', { commandId }),
   )
+  // The agent tools app_read and app_change: the window that shows the chat, else any window.
+  const appCommands = new AppCommandCoordinator<ClientSocket>((socket, command) =>
+    push.send(socket, 'app.command', command),
+  )
 
   // A port clash is the most likely startup failure — a previous run that did
   // not shut down cleanly. An unhandled 'error' event crashes the process with
@@ -446,6 +464,10 @@ export function startServer(
     agentTools: true,
     browserTools: {
       run: (caller, request, signal) => browserCommands.run(caller.threadId, request, signal),
+    },
+    appTools: {
+      read: (caller, signal) => appCommands.read(caller.threadId, signal),
+      change: (caller, change, signal) => appCommands.change(caller.threadId, change, signal),
     },
     // Computer use drives this machine's screen: Windows for now (macOS needs its own driver).
     // Only the desktop app's own server has it: without the window token (`pnpm dev`,
@@ -1011,6 +1033,8 @@ export function startServer(
   const phoneLinks = new WeakSet<ClientSocket>()
   /** Connections that proved they are this launch's own app window (the instance token). */
   const provenWindows = new WeakSet<ClientSocket>()
+  /** Terminals open at an engine's own limit-reset dialog (`usage.openLimitReset`). */
+  const limitResetTerminals = new Set<string>()
   let provenWindowCount = 0
   /**
    * Where a request came from, for computer use: only a proven window is the desktop. A
@@ -1135,6 +1159,7 @@ export function startServer(
       }
       previewCapture.remove(socket)
       browserCommands.remove(socket)
+      appCommands.remove(socket)
       orchestrator.disconnectSideChatViews(socket)
       push.remove(socket)
     }
@@ -1178,6 +1203,16 @@ export function startServer(
     // app's own window, makes or changes one. See SCHEDULE_WRITES.
     if (SCHEDULE_WRITES.has(method) && clientKind(socket) !== 'desktop') {
       respondError(socket, id, ErrorCode.FORBIDDEN, new ScheduleWindowOnlyError().message)
+      return
+    }
+    // A limit reset spends something of the person's plan: only the app's own window opens
+    // that dialog or types into it, never another program on this computer.
+    if (
+      clientKind(socket) !== 'desktop' &&
+      (method === 'usage.openLimitReset' ||
+        (method === 'terminal.input' && limitResetTerminals.has(terminalIdOf(params))))
+    ) {
+      respondError(socket, id, ErrorCode.FORBIDDEN, LIMIT_RESET_WINDOW_ONLY)
       return
     }
     // Whatever anything but the proven window does to a chat (a prompt, an answer to any
@@ -1243,8 +1278,13 @@ export function startServer(
           capabilities.browserTools,
           capabilities.browserThreads,
         )
+        appCommands.setCapability(socket, capabilities.appTools, capabilities.browserThreads)
         return {}
       }
+
+      case 'app.result':
+        appCommands.complete(socket, parseParams(method, params))
+        return {}
 
       case 'browser.result':
         browserCommands.complete(socket, parseParams(method, params))
@@ -1819,6 +1859,10 @@ export function startServer(
         return chatImport.start(p.chats)
       }
 
+      case 'chatImport.stop':
+        parseParams(method, params)
+        return chatImport.stop()
+
       case 'projects.add': {
         const p = parseParams(method, params)
         const project = addProjectFolder(store, p.path, p.name)
@@ -2136,6 +2180,42 @@ export function startServer(
       case 'profile.stats': {
         const p = parseParams(method, params)
         return store.profileStats(p.timeZone)
+      }
+
+      case 'usage.openLimitReset': {
+        const p = parseParams(method, params)
+        const { limitResetCommandFor } = await import('./providers.js')
+        // Refused for an engine that declares no dialog of its own.
+        const command = limitResetCommandFor(p.provider)
+        const accountId =
+          p.accountId === undefined || p.accountId === DEFAULT_ACCOUNT_ID ? undefined : p.accountId
+        if (
+          !limitWindowFull(
+            orchestrator.heldLimitSource(p.provider, 'background', accountId),
+            Date.now(),
+          )
+        )
+          throw new Error('No limit of this account is full, so there is nothing to reset.')
+        const environment =
+          accountId === undefined ? undefined : accounts.environment(p.provider, accountId)
+        const resetTerminal = {
+          terminalId: setupTerminal(
+            orchestrator.launchLimitReset(
+              `${p.provider}@${accountId ?? DEFAULT_ACCOUNT_ID}`,
+              selectedProviderShellCommand(p.provider, command),
+              p.columns,
+              p.rows,
+              environment,
+              // The person may have confirmed a reset there: read the account's limits again.
+              () =>
+                void orchestrator
+                  .usageLimitSource(p.provider, 'refresh', accountId)
+                  .catch(() => undefined),
+            ),
+          ),
+        }
+        limitResetTerminals.add(resetTerminal.terminalId)
+        return resetTerminal
       }
 
       case 'usage.consumeReset': {

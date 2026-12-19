@@ -141,6 +141,9 @@ type Open = {
   mirror: ChatMirror
   /** The folder it works in as the window names it ('' for none). */
   cwd: string
+  /** The folder its agent works in, also for a chat with no project; its rows read paths
+      from it ("in src", "outside the chat's folder"). */
+  folder: string
   /** Its log is being read: live events wait in `buffer`. */
   loading: boolean
   /** That read, while it's under way: a read that has to come after it waits for it. */
@@ -420,12 +423,21 @@ export function createChatService(deps: {
     return notice.reason === 'session_missing' ? newSession(where) : switchedTo(where)
   }
 
-  function make(ui: string, thread: string | undefined, cwd: string, setup: ChatSetup): Open {
+  /** `folder`: the folder the chat's agent works in, when `cwd` (a chat with no project: '')
+      does not name it; the chat's rows read paths from it. */
+  function make(
+    ui: string,
+    thread: string | undefined,
+    cwd: string,
+    setup: ChatSetup,
+    folder = cwd,
+  ): Open {
     const chat: Open = {
       ui,
       thread,
-      mirror: new ChatMirror({ cwd, setup, noticeText }),
+      mirror: new ChatMirror({ cwd: folder, setup, noticeText }),
       cwd,
+      folder,
       loading: false,
       buffer: [],
       sent: false,
@@ -653,11 +665,13 @@ export function createChatService(deps: {
         })
       return
     }
-    const chat = make(ui, entry.session.id, entry.project.chat ? '' : entry.project.path, {
-      ...DEFAULT_SETUP,
-      agent: sourceId(entry.session),
-      model: entry.session.model ?? '',
-    })
+    const chat = make(
+      ui,
+      entry.session.id,
+      entry.project.chat ? '' : entry.project.path,
+      { ...DEFAULT_SETUP, agent: sourceId(entry.session), model: entry.session.model ?? '' },
+      entry.project.path,
+    )
     chat.wanted = true
     void load(chat)
   }
@@ -731,10 +745,14 @@ export function createChatService(deps: {
       const queue = newestQueue(chat, asked)
       // Read anew: what was here (a reload after a reconnect) is replaced.
       const mirror = new ChatMirror({
-        cwd: chat.cwd,
+        cwd: chat.folder,
         setup: chat.mirror.info.setup,
         noticeText,
       })
+      // Plan mode switched off (or on) in this window since the last turn stays as picked:
+      // the newest turn's plan doesn't turn it back on (the tester saw the chip go back to
+      // Plan after a switch to Full access in a plan turn).
+      if (chat.mirror.planWasChosen) mirror.keepPlanChoice()
       mirror.replay(history.events)
       if (history.page) mirror.cursor = Math.max(mirror.cursor ?? 0, history.page.snapshotSeq)
       // What happened while the log was read: only what's after it counts.
@@ -834,7 +852,7 @@ export function createChatService(deps: {
         // The conversation changed under the paging: read it again from its end.
         if (page.reset) return void load(chat)
         // A page holds whole turns, so it reads on its own.
-        const part = new ChatMirror({ cwd: chat.cwd, setup: chat.mirror.info.setup, noticeText })
+        const part = new ChatMirror({ cwd: chat.folder, setup: chat.mirror.info.setup, noticeText })
         part.replay(page.events)
         chat.older = page.page?.olderCursor ?? null
         chat.mirror.prepend(part.history().items, part.info)
@@ -948,7 +966,10 @@ export function createChatService(deps: {
     chat.source = source
     let workspacePath = chat.cwd
     if (chat.cwd === '') workspacePath = (await request('projects.createChatFolder', {})).path
-    else if (!projects.projects().some((project) => project.path === chat.cwd))
+    if (!chat.folder) {
+      chat.folder = workspacePath
+      chat.mirror.useFolder(workspacePath)
+    } else if (!projects.projects().some((project) => project.path === chat.cwd))
       workspacePath = (await request('projects.add', { path: chat.cwd })).path
     const merged = { ...setup, ...chat.later }
     chat.later = undefined
@@ -1174,10 +1195,13 @@ export function createChatService(deps: {
       const entry = thread ? projects.session(thread) : undefined
       if (entry) {
         // Sent to a chat that isn't open here yet: read it, then send.
-        chat = make(message.chat, entry.session.id, entry.project.chat ? '' : entry.project.path, {
-          ...DEFAULT_SETUP,
-          agent: sourceId(entry.session),
-        })
+        chat = make(
+          message.chat,
+          entry.session.id,
+          entry.project.chat ? '' : entry.project.path,
+          { ...DEFAULT_SETUP, agent: sourceId(entry.session) },
+          entry.project.path,
+        )
         void load(chat)
       } else {
         // A new chat says where it works: a folder, or (empty) none of its own.

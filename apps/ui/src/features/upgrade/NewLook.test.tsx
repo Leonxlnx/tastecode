@@ -37,18 +37,33 @@ vi.mock('../../agents', () => {
   }
 })
 vi.mock('../agentset/store', () => ({ canSetUp: () => fake.engine }))
-vi.mock('../agentset/WelcomeSheet', () => ({
-  WelcomeSheet: ({ onDone }: { onDone: () => void }) => (
-    <button className="welcome-done" onClick={onDone}>
-      Done
-    </button>
-  ),
+vi.mock('../onboard/Onboarding', async () => {
+  const { finishOnboard } = await import('../onboard/state')
+  return {
+    Onboarding: ({ onDone }: { onDone?: () => void }) => (
+      <button
+        className="welcome-done"
+        onClick={() => {
+          finishOnboard()
+          onDone?.()
+        }}
+      >
+        Done
+      </button>
+    ),
+  }
+})
+vi.mock('../../chat/store', () => ({
+  openLink: (url: string) => fake.opened.push(url),
+  useChats: () => [],
+  useChatsKnown: () => true,
 }))
-vi.mock('../../chat/store', () => ({ openLink: (url: string) => fake.opened.push(url) }))
+vi.mock('../sidebar/store', () => ({ usePlaces: () => [] }))
 
 const { NewLook, CLOSED_KEY, ranClassic } = await import('./NewLook')
 const { Welcome } = await import('../../Welcome')
 const { HELP_LINKS } = await import('../../help')
+const { resetOnboardForTests } = await import('../onboard/state')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -77,6 +92,7 @@ const restart = async (withWelcome = false) => {
 
 beforeEach(() => {
   localStorage.clear()
+  resetOnboardForTests()
   Object.assign(fake, { known: true, signedIn: true, engine: true, opened: [] })
   host = document.createElement('div')
   document.body.append(host)

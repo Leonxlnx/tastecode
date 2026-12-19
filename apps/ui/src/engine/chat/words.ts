@@ -6,6 +6,7 @@
  * used (the file and what it's for is named at each); otherwise the desktop host's
  * (apps/desktop/src/host/chat). The few that neither had are marked "new".
  */
+import type { ApprovalMode } from '../core/dev'
 
 /** What a tool row is called. The host's words (host/chat/describe.ts). A tool with none of
     these names is called by its own, made readable ("list_issues" is "List issues"). */
@@ -20,6 +21,8 @@ export const TOOL = {
   webSearch: 'Search the web',
   skill: 'Skill',
   findTools: 'Find tools',
+  /** The agent asking you something (its question card follows). Sable's words. */
+  question: 'Ask a question',
   /** The app's own Browser and computer tools, in what they do. New (they read "Browser open"
       and the like before, after the tool's id). */
   browserOpen: 'Open a page in the Browser',
@@ -34,12 +37,42 @@ export const TOOL = {
   computerType: 'Type on the computer',
   computerKey: 'Press keys on the computer',
   computerScroll: 'Scroll on the computer',
+  /** The app's own tools app_read and app_change (features/appctl). */
+  appRead: 'Read the app',
+  appChange: 'Changed a setting',
   plan: 'Plan',
   /** An automatic reviewer deciding on a risky step. Classic client: "Auto-review" (ui/approval-modes.ts). */
   review: 'Auto-review',
   /** Something the agent reported that has no row of its own. New. */
   event: 'Event',
 } as const
+
+/** What the line over the chat box says while a step runs, by the step's name: the verb in
+    the designer's own demo words ("Reading src/sidebar.ts", "Editing src/sidebar.ts",
+    "Running the typecheck", chat/demo.ts). A step with none of these names says its own name
+    and what it's on. New. */
+const DOING: Record<string, string> = {
+  [TOOL.run]: 'Running',
+  [TOOL.edit]: 'Editing',
+  [TOOL.write]: 'Writing',
+  [TOOL.read]: 'Reading',
+  [TOOL.search]: 'Searching for',
+  [TOOL.fetch]: 'Fetching',
+  [TOOL.webSearch]: 'Searching the web for',
+  [TOOL.skill]: 'Using the skill',
+  [TOOL.agent]: 'Helper:',
+}
+
+/** The line's words for a running step: "Editing index.html", "Running npm test". A file
+    is named by its last part; the line ends in an ellipsis when it runs long. */
+export function doingOf(step: { tool: string; title: string; detail?: string }): string {
+  const on =
+    step.detail && (step.tool === 'edit' || step.tool === 'read')
+      ? (step.detail.split(/[\\/]/).pop() ?? step.detail)
+      : step.detail
+  const verb = DOING[step.title] ?? step.title
+  return on ? `${verb} ${on}` : verb
+}
 
 /** How risky the automatic reviewer found a step, over its reasons. New. */
 export const risk = (level: string) => `Risk: ${level}`
@@ -50,6 +83,35 @@ export const EXTRA_ACCESS = 'Grant extra access'
 
 /** The "don't ask again" button on an ask. Classic client (ui/Approval.tsx). */
 export const ALWAYS = 'Always this session'
+/** The yes on a card about a step of the app's Browser whose yes the server extends to the
+    turn's further looking steps on that site (the server's browser-turn-grant.ts). New. */
+export const ALLOW_TURN = 'Allow this turn'
+/** The server's mark for that site, on the ask's very last line (BROWSER_TURN_SITE). Read only
+    on an ask about one of the app's own Browser tools: any other text (a provider's title, an
+    MCP server's description) can't relabel a card, and the mark counts only as the last line. */
+const TURN_SITE = '@turn-site '
+const BROWSER_ASK =
+  /^(?:mcp__tastecode__|tastecode[._])browser_(?:open|navigate|click|type|scroll|read_text|screenshot|console)$/
+export function turnSiteOf(reason: string | undefined): string | undefined {
+  const lines = (reason ?? '').split('\n')
+  if (lines.length < 2 || !BROWSER_ASK.test(lines[0]!.trim())) return undefined
+  const last = lines[lines.length - 1]!
+  return last.startsWith(TURN_SITE) ? last.slice(TURN_SITE.length).trim() || undefined : undefined
+}
+/** The rows whose waiting card a yes extends to the turn: only those say "Allow this turn". */
+export const turnScoped = new Set<string>()
+
+/** A waiting ask the app allowed because the chat moved to a mode that wouldn't have asked,
+    named as the mode menu names it (places.ts). New; the words are the owner's call (report
+    w19-modes). A server that doesn't say which mode: the plain form. */
+const MODE_NAMES: Record<ApprovalMode, string> = {
+  ask: 'Ask first',
+  auto: 'Auto-approve',
+  'auto-review': 'Auto-review',
+  full: 'Full access',
+}
+export const allowedBy = (mode: ApprovalMode | undefined) =>
+  mode ? `Allowed by ${MODE_NAMES[mode]}` : 'Allowed by the chosen mode'
 
 /** A chat moved to another provider, agent or model. Classic client (ui/Thread.tsx,
     providerNoticeLabel). `where`: the names, joined with " · ". */

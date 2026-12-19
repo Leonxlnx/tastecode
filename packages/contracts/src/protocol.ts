@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { AppCommandSchema, AppResultSchema } from './app-control.js'
 import { ChatImportJobSchema, ChatImportScanSchema } from './chat-import.js'
 import { ComputerUseStatusSchema } from './computer.js'
 import {
@@ -1278,7 +1279,13 @@ export const methods = {
        * again whenever that changes, so a command for a chat no window shows fails at once.
        */
       browserThreads: z.array(z.string().min(1)).max(16).optional(),
+      /** The client answers `app.command`: it reads and changes its look and comfort settings. */
+      appTools: z.boolean().optional(),
     }),
+    result: z.object({}),
+  },
+  'app.result': {
+    params: AppResultSchema,
     result: z.object({}),
   },
   'preview.captureResult': {
@@ -2133,6 +2140,14 @@ export const methods = {
     result: ChatImportJobSchema,
   },
   /**
+   * Stops the import under way after the chat it is on; what it brought in stays. The
+   * finished job (with `stopped`) arrives on `chatImport.progress`. No import running: null.
+   */
+  'chatImport.stop': {
+    params: z.object({}),
+    result: ChatImportJobSchema.nullable(),
+  },
+  /**
    * Projects and sessions the server knows about. These replace what the
    * renderer used to keep in localStorage, where a reload could destroy it.
    */
@@ -2479,6 +2494,21 @@ export const methods = {
   'usage.resetHistory': {
     params: z.object({}),
     result: z.object({ started: z.literal(true) }),
+  },
+  /**
+   * Open the account's own CLI at its limit-reset dialog (`Capabilities.limitResetCommand`)
+   * in a terminal, for the person to read and confirm there. Refused unless a limit window
+   * of that account is full, and while one is already open for it. The app spends nothing:
+   * it reads the account's limits again when the terminal closes.
+   */
+  'usage.openLimitReset': {
+    params: z.object({
+      provider: ProviderIdSchema,
+      /** Absent means the default account. */
+      accountId: AccountIdSchema.optional(),
+      ...TerminalSizeSchema['shape'],
+    }),
+    result: z.object({ terminalId: TerminalIdSchema }),
   },
   /**
    * Spend one earned rate-limit reset. The provider must have declared a
@@ -3005,6 +3035,7 @@ export const channels = {
   'browser.command': BrowserCommandSchema,
   /** The agent's call ended (its time ran out, or its turn stopped) before an answer came. */
   'browser.commandCancelled': z.object({ commandId: z.string().uuid() }),
+  'app.command': AppCommandSchema,
   'server.welcome': z.object({
     serverVersion: z.string(),
     protocolVersion: z.number(),

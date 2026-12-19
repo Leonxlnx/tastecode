@@ -34,6 +34,7 @@ The table below is generated from `licenses/direct-runtime-dependencies.json` an
 | `electron` | Desktop runtime | MIT | [source](https://github.com/electron/electron) |
 | `electron-updater` | Desktop update client | MIT | [source](https://github.com/electron-userland/electron-builder) |
 | `katex` | Formulas in replies | MIT | [source](https://github.com/KaTeX/KaTeX) |
+| `mermaid` | Diagrams in replies | MIT | [source](https://github.com/mermaid-js/mermaid) |
 | `node-pty` | Pseudoterminal integration | MIT | [source](https://github.com/microsoft/node-pty) |
 | `qrcode-generator` | Phone pairing code | MIT | [source](https://github.com/kazuhikoarase/qrcode-generator) |
 | `react` | Renderer UI | MIT | [source](https://github.com/facebook/react) |

@@ -91,6 +91,14 @@ describe('Settings › Connections: an agent without MCP', () => {
     ).toEqual(['Cancel'])
   })
 
+  it('asks for a project first when there is none, not to pick one in the sidebar', () => {
+    // Settings falls back to the first opened project, so no folder means no project at all.
+    shown.state = state('codex', 'Codex', { listed: true, add: true, hide: true })
+    act(() => root.render(<McpServers cwd="" project={null} />))
+    expect(page.textContent).toContain('Open a project first.')
+    expect(page.textContent).not.toContain('in the sidebar')
+  })
+
   it('keeps "No MCP servers yet." for an agent that can add them', () => {
     shown.state = state('codex', 'Codex', { listed: true, add: true, hide: true })
     act(() => root.render(<McpServers cwd="E:/repo" project="repo" />))

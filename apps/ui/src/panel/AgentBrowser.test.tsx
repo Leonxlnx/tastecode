@@ -88,6 +88,7 @@ function guest(overrides: Partial<AgentGuest> = {}): AgentGuest {
   return {
     loadURL: vi.fn(async () => undefined),
     page: async () => ({ url: 'http://127.0.0.1:5173/checkout', title: 'Checkout' }),
+    settledPage: async () => ({ url: 'http://127.0.0.1:5173/checkout', title: 'Checkout' }),
     // eslint-disable-next-line no-eval -- the page's own scripts, against the test document
     executeJavaScript: async (code) => (0, eval)(code),
     // eslint-disable-next-line no-eval -- the test document stands in for the isolated world
@@ -182,6 +183,18 @@ describe('running an agent’s command on a page', () => {
       ok: false,
     })
     expect(pageWorld).not.toHaveBeenCalled()
+  })
+
+  it("answers a click with the page after the click's navigation, not the page it left", async () => {
+    document.body.innerHTML = '<a id="go" href="#">Go</a>'
+    const page = guest({
+      page: async () => ({ url: 'https://example.com/a', title: 'Before' }),
+      settledPage: async () => ({ url: 'https://other.example/', title: 'After' }),
+    })
+    expect(await run({ action: 'click', selector: '#go' }, page)).toMatchObject({
+      ok: true,
+      url: 'https://other.example/',
+    })
   })
 
   it('clicks by selector or at a point, and refuses a missing element', async () => {

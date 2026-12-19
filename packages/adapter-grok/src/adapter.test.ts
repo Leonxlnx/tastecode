@@ -17,6 +17,7 @@ import {
   grokToolOutput,
   grokTurnArgs,
   parseGrokAccount,
+  grokLineage,
   parseGrokModels,
 } from './adapter.js'
 
@@ -945,6 +946,8 @@ describe('Grok adapter', () => {
         reasoningEfforts: ['low', 'medium', 'high'],
         defaultReasoningEffort: 'high',
         serviceTiers: [],
+        family: 'grok',
+        generation: '4.5',
       },
     ])
     expect(parseGrokAccount(MODELS_OUTPUT)).toEqual({ signedIn: false })
@@ -966,6 +969,8 @@ describe('Grok adapter', () => {
         reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
         defaultReasoningEffort: 'high',
         serviceTiers: [],
+        family: 'grok',
+        generation: '4.6',
       },
       {
         id: 'grok-4.5',
@@ -974,6 +979,8 @@ describe('Grok adapter', () => {
         reasoningEfforts: ['low', 'medium', 'high'],
         defaultReasoningEffort: 'high',
         serviceTiers: [],
+        family: 'grok',
+        generation: '4.5',
       },
     ])
   })
@@ -994,6 +1001,15 @@ describe('Grok adapter', () => {
       defaultReasoningEffort: 'high',
     })
     expect(models[1]?.reasoningEfforts).toEqual([])
+    expect(models.map((model) => [model.family, model.generation])).toEqual([
+      ['grok', '4.7'],
+      ['grok-build-fast', '4.7'],
+      ['grok', '4.6'],
+      ['grok', '4.5'],
+    ])
+    expect(grokLineage('grok-code-fast-1')).toEqual({ family: 'grok-code-fast', generation: '1' })
+    expect(grokLineage('grok-20251001')).toEqual({})
+    expect(grokLineage('grok')).toEqual({})
   })
 
   it('stops parsing after the available-model rows', () => {

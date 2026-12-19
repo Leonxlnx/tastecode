@@ -138,21 +138,22 @@ describe('the chat column while an answer streams', () => {
     expect(drawn.get('md:30')).toBe(3)
   })
 
-  it("changes the working line's word without a letter swap", async () => {
-    const line = () => document.querySelector('.yl-now__doing')!
-    const before = line().textContent
-    // The agent's next text starts a new phase, and with it a new word.
+  it('says Writing while words arrive and Thinking between, without a letter swap', async () => {
+    const word = () =>
+      document.querySelector('.yl-now__doing .nd-swap__word:not([data-out])')?.textContent
+    // The chat's last row is the agent's words arriving.
+    expect(word()).toBe('Writing')
     await tell({
       type: 'chat.events',
       chat: 'c1',
-      events: [{ item: { id: 'x4', kind: 'text', text: '40 next', live: true } }],
+      events: [{ item: { id: 'x3', kind: 'text', text: '30 so far' } }],
     })
-    expect(line().textContent).not.toBe(before)
+    expect(word()).toBe('Thinking')
     // The old word is gone at once: no letters of it left flying over the new one.
-    expect(line().querySelectorAll('.nd-swap__word')).toHaveLength(1)
-    expect(line().querySelector('[data-out]')).toBeNull()
+    const line = document.querySelector('.yl-now__doing')!
+    expect(line.querySelectorAll('.nd-swap__word')).toHaveLength(1)
+    expect(line.querySelector('[data-out]')).toBeNull()
   })
-
   it('draws a row again when what it shows changed', async () => {
     drawn.clear()
     await tell({

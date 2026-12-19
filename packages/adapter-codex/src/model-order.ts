@@ -21,6 +21,20 @@ function compareGenerations(left: Release, right: Release): number {
   return right.major - left.major || right.minor - left.minor
 }
 
+const CODEX_VERSIONED_ID = /^gpt-(\d+(?:\.\d+)*)(?:-([a-z][a-z0-9-]*))?$/
+
+/**
+ * The line a Codex id belongs to and its generation there, so a client can
+ * tell the newest generation of each line from the ones it replaced:
+ * `gpt-6.1-sol` is "6.1" of `gpt-sol`, `gpt-5.4-mini` is "5.4" of `gpt-mini`
+ * and `gpt-5.5` is "5.5" of `gpt`. Any other id declares none.
+ */
+export function codexLineage(id: string): Pick<Model, 'family' | 'generation'> {
+  const match = CODEX_VERSIONED_ID.exec(id)
+  if (!match) return {}
+  return { family: match[2] ? `gpt-${match[2]}` : 'gpt', generation: match[1]! }
+}
+
 /**
  * The newest generation of each tier comes first, in tier order (Astra, Sol,
  * Terra, Luna). Older generations follow, newest first and in tier order

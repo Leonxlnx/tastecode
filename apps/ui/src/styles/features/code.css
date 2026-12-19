@@ -287,3 +287,22 @@
   color: var(--nd-text-3);
   font: 400 12px / 28px var(--font-ui);
 }
+
+/* A ```mermaid block drawn as its diagram (chat/Mermaid.tsx): the code card, the diagram on
+   it in the app's inks (drawn with them, mermaid-engine.ts), centred; wider than the column,
+   it scrolls inside the card. Its corner is the code block's: the language, Source, Copy. */
+.f-mermaid-at {
+  display: contents;
+}
+
+.f-mermaid__view {
+  display: flex;
+  justify-content: safe center;
+  padding: 16px;
+  overflow-x: auto;
+}
+
+.f-mermaid__view svg {
+  flex: none;
+  display: block;
+}

@@ -1438,6 +1438,34 @@
   text-overflow: ellipsis;
 }
 
+.yl-tree__mark {
+  flex: none;
+  width: 14px;
+  margin-left: auto;
+  padding-right: 4px;
+  color: var(--nd-text-2);
+  font: 600 10.5px / 1 var(--font-mono);
+  text-align: center;
+}
+
+.yl-tree__mark:is([data-status='added'], [data-status='untracked']) {
+  color: var(--yl-add);
+}
+
+.yl-tree__mark[data-status='deleted'] {
+  color: var(--yl-del);
+}
+
+/* A folder that holds changes: a quiet dot where a file would have its letter. */
+.yl-tree__dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 8px 0 auto;
+  border-radius: 50%;
+  background: var(--nd-text-3);
+}
+
 .yl-tree__kids {
   position: relative;
 }
@@ -1469,9 +1497,65 @@
   padding: 0 14px 0 8px;
 }
 
-.yl-view__name {
+/* Folders keep their names whole; where the header is narrow the outer folders slide out on
+   the left (end-aligned, clipped) and the file's own name stays, shortened last. */
+.yl-view__crumbs {
+  display: flex;
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.yl-view__crumb {
+  display: inline-flex;
   flex: none;
-  max-width: 55%;
+  align-items: center;
+}
+
+/* A folder of the breadcrumb: quiet until pointed at, then a button like the row tools. */
+.yl-view__folder {
+  flex: none;
+  max-width: 120px;
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  overflow: hidden;
+  background: transparent;
+  color: var(--nd-text-3);
+  font: 400 13px / 16px var(--font-ui);
+  text-overflow: ellipsis;
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.yl-view__folder:is(:hover, :focus-visible) {
+  outline: none;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text);
+}
+
+.yl-view__sep {
+  flex: none;
+  padding: 0 5px 0 1px;
+  color: var(--nd-text-3);
+  opacity: 0.6;
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.yl-view__gap {
+  flex: 1;
+  min-width: 8px;
+}
+
+.yl-view__name {
+  flex: 0 1 auto;
+  min-width: 48px;
   overflow: hidden;
   color: var(--nd-text);
   font: 500 13px / 16px var(--font-ui);
@@ -3664,7 +3748,7 @@
     color var(--dur-hover) ease;
 }
 
-.yl-status__item:is(:hover, :focus-visible, [aria-expanded='true']) {
+.yl-status__item:is(:hover, :focus-visible, [aria-expanded='true'], [aria-pressed='true']) {
   color: var(--nd-text);
 }
 
@@ -4392,5 +4476,173 @@ button.yl-ask__key:hover {
   .nd .yl-ptabs__more,
   .nd :is(.yl-ptabs__add, .yl-ptabs__more)::before {
     transition: none;
+  }
+}
+
+/* Files: the filter over the tree, and what it found. */
+.yl-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin: 2px 8px 6px;
+  padding: 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text-3);
+}
+
+.yl-filter:focus-within {
+  color: var(--nd-text-2);
+}
+
+.yl-filter input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--nd-text);
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.yl-filter input::placeholder {
+  color: var(--nd-text-3);
+}
+
+.yl-filter__list > .yl-tree__row {
+  padding-left: 10px;
+}
+
+.yl-filter__dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 16px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-filter__none {
+  padding-left: 18px;
+}
+
+/* The large file's note: its way out, as quiet as the note. */
+.yl-view__more {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nd-text-2);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--yl-fg) / 25%);
+  text-underline-offset: 2px;
+}
+
+.yl-view__more:hover {
+  color: var(--nd-text);
+}
+
+/* Files: the code view's find bar (panel/findPanel.ts), one quiet row in the app's controls. */
+.yl-find {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.yl-find__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.yl-find__row[hidden] {
+  display: none;
+}
+
+.yl-find__field {
+  flex: 1 1 120px;
+  min-width: 60px;
+  height: 26px;
+  margin-right: 4px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  outline: none;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text);
+  font: inherit;
+}
+
+.yl-find__field::placeholder {
+  color: var(--nd-text-3);
+}
+
+.yl-find[data-none] .yl-find__count {
+  color: var(--yl-del);
+}
+
+.yl-find__count {
+  flex: none;
+  min-width: 0;
+  padding: 0 6px;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.yl-find__btn,
+.yl-find__toggle,
+.yl-find__action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--nd-text-3);
+  font: 500 12px / 1 var(--font-ui);
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.yl-find__toggle {
+  font-family: var(--font-mono);
+}
+
+.yl-find__more {
+  font-family: var(--font-ui);
+}
+
+:is(.yl-find__btn, .yl-find__toggle, .yl-find__action):is(:hover, :focus-visible) {
+  outline: none;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text);
+}
+
+.yl-find__toggle[aria-pressed='true'] {
+  background: var(--yl-menu-hover);
+  color: var(--nd-text);
+}
+
+/* Narrow: the toggles go first, the field and the arrows stay. */
+@container (max-width: 380px) {
+  .yl-find__more,
+  .yl-find__count {
+    display: none;
   }
 }

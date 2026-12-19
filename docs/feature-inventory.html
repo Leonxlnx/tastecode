@@ -350,7 +350,7 @@
                 >Live model list from the provider
                 <span
                   class="ui ui-part"
-                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731). Every listed model starts shown in this interface: the older generations the note hides by default stay on until switched off in Settings › Models (verify-c, 18 Dec)."
+                  title='Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731). The picker opens each provider on the current generation of each family the adapter declares and folds the rest under one row "Older models" that opens in place; the model in use stays in view and search finds every model (w19-picker, 19 Dec).'
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -416,7 +416,12 @@
                   on the Waiting page; the app's Browser rows show the page they open, and only a
                   page off this computer counts as going online; the app's Browser and computer
                   tools are named by what they do (&quot;Open a page in the Browser&quot;,
-                  &quot;Click in the Browser&quot;)</span
+                  &quot;Click in the Browser&quot;); a search's row and card say what is looked for
+                  (files named, folders named, .ts files, a text) and in which folder, and say first
+                  when that folder lies outside the chat's folder; in Ask first a yes to a Browser
+                  card of a turn (&quot;Allow this turn&quot;) also allows that turn's clicks,
+                  scrolls and reads on the site it names; every open or navigate, typing, a click
+                  that leaves the site, another site, a no and the next turn ask again</span
                 ></span
               ></label
             >
@@ -479,6 +484,29 @@
                   5 minutes, except when the popup opens, on its refresh icon and in the 15-minute
                   background read; background reads skip the reset-credit details, which a shown
                   popup reads in full</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Reset in Claude Code for a full account
+                <span
+                  class="ui ui-part"
+                  title="Draft (#3195, #3196, #3201); a security reviewer reads it first."
+                  >new UI: draft</span
+                >
+                <span class="d"
+                  >while a limit window of a Claude Code account is full (the raw share at 100 % or
+                  more, its reset still ahead), the limit card (beside Use a reset) and the
+                  account's row in Settings &gt; Agents offer &quot;Reset in Claude Code&quot;: it
+                  opens that account's own Claude Code at /limit-reset in a terminal shown in the
+                  account row, one at a time per account; the app types nothing and opens no link it
+                  prints, and the account's limits are read again when the terminal closes; only an
+                  engine that declares its own limit-reset dialog offers it (Claude Code; Codex
+                  keeps its reset credits), only the app's own window can start it, and no agent
+                  tool opens or spends a reset</span
                 ></span
               ></label
             >
@@ -569,7 +597,7 @@
                 catalog
                 <span
                   class="ui ui-part"
-                  title="Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731). Every listed model starts shown in this interface: the older generations the note hides by default stay on until switched off in Settings › Models (verify-c, 18 Dec)."
+                  title='Live list from the server; models hidden in Settings › Models stay out of the picker, also under another name (#2723, #2731). The picker opens each provider on the current generation of each family the adapter declares and folds the rest under one row "Older models" that opens in place; the model in use stays in view and search finds every model (w19-picker, 19 Dec).'
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -597,10 +625,12 @@
                 >
                 <span class="d"
                   >low to max, Haiku 5.5 included, Haiku 4.5 has none, Opus 4.7 defaults xhigh;
-                  Ultracode follows Max on every model with xhigh while Claude Code reports it
-                  available, and runs xhigh with Claude Code's ultracode setting; moving to or from
-                  it restarts the session, and a top level carried from Codex Ultra lands on
-                  Ultracode and back</span
+                  Ultracode is a switch of its own beside the effort (draft, w19-picker) on every
+                  model with xhigh while Claude Code reports it available: the chosen level is sent
+                  with Claude Code's ultracode setting, and turning it on or off restarts the
+                  session; a chat saved on the old Ultracode level still runs xhigh with it. Codex
+                  0.166 or newer also offers Persistent after Ultra (unproven against the
+                  service)</span
                 ></span
               ></label
             >
@@ -644,7 +674,9 @@
                 <span class="d"
                   >ask, accept edits, automatic review, bypass, and AskUserQuestion, including
                   multi-select questions; MCP and other tool cards name the tool and show its
-                  arguments</span
+                  arguments; an answered question stands on its own line in the secondary text
+                  colour with its answer under it as a chip with a check (draft, #3185), and a
+                  skipped one still reads Question skipped</span
                 ></span
               ></label
             >
@@ -1400,7 +1432,12 @@
                 <span class="d"
                   >canonical source names and marks across the picker, inbox, search, Profile, and
                   Usage; the shared source label keeps the edges of its first and last letter at
-                  fractional display scaling; only Codex, Claude Code and Grok exist on main</span
+                  fractional display scaling; only Codex, Claude Code and Grok exist on main; each
+                  bundled agent's mark is drawn in a quiet tone of its own, a share of its maker's
+                  colour mixed into the text colour around it (--yl-tone-mix, 55 %), in the model
+                  picker, Settings rows, the account chip of the chat box and its menu and the
+                  status line of a chat, while marks the app does not bundle keep the text colour
+                  (draft, #3191)</span
                 ></span
               ></label
             >
@@ -1744,7 +1781,13 @@
                   prompt sent in the chat back to edit, and Escape clears it again; each newly
                   submitted queued turn gets a stable transcript anchor; the prompt takes focus only
                   for a new focus request, so a finished Stop no longer pulls focus back from the
-                  terminal, a rename field or find</span
+                  terminal, a rename field or find; in a chat (#3176) the box has no second line
+                  (the chat's header names folder and branch): the account chip (two or more
+                  signed-in accounts) and a Worktree chip for a chat that runs in a worktree sit on
+                  its first line, the text is a step smaller (14 px) and send sits inside the card
+                  at the end of the first line; the New chat page has no second line either: folder,
+                  branch, account and where it runs are quiet items of its first line, and Local
+                  shows only where a worktree is possible</span
                 ></span
               ></label
             >
@@ -2000,8 +2043,10 @@
                   Engines that declare no plan capability do not offer it, and the server refuses a
                   plan turn for them. Build it leaves plan mode and tells the agent to go ahead;
                   Revise keeps plan mode on and focuses the chat box. A chat whose newest turn
-                  planned opens in plan mode; a waiting prompt keeps its mode and is never handed
-                  into a running turn of the other kind.</span
+                  planned opens in plan mode, unless plan mode was turned on or off in the window
+                  after that turn started: a chat read anew (a reconnect, a rested tab opened again)
+                  keeps that choice until the next turn starts (#3199); a waiting prompt keeps its
+                  mode and is never handed into a running turn of the other kind.</span
                 ></span
               ></label
             >
@@ -2225,11 +2270,19 @@
                   mailto always go to the system (http, https and mailto only); a file the chat's
                   folder has, named in inline code, a Markdown link or the text (src/a.ts,
                   src/a.ts:12:5, #L12, an absolute path inside the folder, a/ and b/ diff prefixes,
-                  a bare name the folder has once), opens in the panel's Files at its line, and
-                  Shift+click shows it in Explorer or Finder; only files inside the chat's folder
-                  become links, looked up once a reply has settled (never while it streams), all of
-                  a moment's names against the folder's file list, with a folder-by-folder walk for
-                  files git ignores (<code>features/links/</code>)</span
+                  a bare name the folder has once), opens in the panel's Files at its line. Every
+                  place that names a file of the chat's folder (a reply, a read or edit tool row,
+                  the card of changed files, Files, Changes) knows four ways: click opens it in
+                  Files, Ctrl+click (⌘) with the system's default app (the desktop opens only
+                  pictures, PDF, pages, office documents without macros and media; a folder, any
+                  other or unknown type and a link whose words name another file are shown in their
+                  folder instead), Shift+click shows it in Explorer or Finder, Ctrl+Shift+click (⇧⌘)
+                  opens a page, picture, SVG or PDF in the app's Browser where it can load files
+                  (else the default app); the right button lists them with their keys and Copy path;
+                  only files inside the chat's folder become links, looked up once a reply has
+                  settled (never while it streams), all of a moment's names against the folder's
+                  file list, with a folder-by-folder walk for files git ignores
+                  (<code>features/links/</code>)</span
                 ></span
               ></label
             >
@@ -2240,7 +2293,7 @@
                 >Code blocks and tables with their own header row
                 <span
                   class="ui ui-part"
-                  title="Code blocks show the language, Wrap, Download and Copy under the pointer (#2713); a text block reads Plain text and downloads as .txt (#2818); tables have no header row or actions."
+                  title="Code blocks show the language, Wrap, Download and Copy under the pointer (#2713); a text block reads Plain text and downloads as .txt (#2818); tables have no header row or actions. A ```mermaid block is drawn as its diagram once it is complete, in the app's inks, dark and light (its source while it streams, and quietly when it does not parse; Source / Diagram and Copy in its corner; a wide one scrolls in its card); the characters &lt; &gt; &amp; and quotes in a flowchart label are drawn as written; Mermaid loads only when the first diagram is drawn, with securityLevel strict and a second clean of its SVG (chat/Mermaid.tsx, chat/mermaid-engine.ts)."
                   >new UI: partial, gap 25</span
                 >
                 <span class="d"
@@ -2278,9 +2331,19 @@
                   JSON; cut lists say how many rows were left out; chart kinds give screen readers
                   their values as words; long labels show their full text on hover; a choices visual
                   sends one answer, marks it and closes once you said anything after its reply; a
-                  before-and-after kind (delta: each row before to after with its change, in ink the
-                  better way and amber the worse when "better" says which), steps with an optional
-                  state (done, now, next, fail, skip) and a stat with an optional small trend</span
+                  before-and-after kind (delta: each row before to after with its change and a pair
+                  of thin bars for its size, green the better way and red the worse only when
+                  "better" says which, a unit per row), steps with an optional state (done, now,
+                  next, fail, skip) and a stat with an optional small trend and "better"; line,
+                  lines and columns are drawn in real pixels on a value axis of round numbers with
+                  quiet grid lines and labels that never collide
+                  (<code>chat/visualChart.tsx</code>), with a readout that follows the pointer or
+                  the arrow keys; bars are soft fills behind their labels; table columns of figures
+                  are right-aligned; choices use the app's radio and a checklist its checkbox; a
+                  form kind asks a few questions at once (each field a short text box or one pick of
+                  up to six options), and Send puts &quot;Label: answer&quot; lines into the chat as
+                  the person's own reply, closing after sending or once anything was said after it
+                  (#3186)</span
                 ></span
               ></label
             >
@@ -2411,7 +2474,13 @@
                   reasoning summary; a turn the user stopped settles as Stopped after with its work
                   summary and ends with a Stopped by you marker; every turn, Design turns included,
                   shows one breathing dot while it works (compositor-only, static under reduced
-                  motion), and live tool labels keep their shimmer</span
+                  motion), and live tool labels keep their shimmer; the line over the chat box names
+                  the step that started last and still runs (&quot;Editing index.html&quot;,
+                  &quot;Running npm test&quot;) and clears it when that step ends, and between steps
+                  says Writing while the agent's words arrive and Thinking otherwise (#3178); in
+                  Claude Code a file being written is named while its input still streams, and the
+                  row reads Write (line Writing) for a new file from its first moment and Edit for
+                  one that exists (#3170)</span
                 ></span
               ></label
             >
@@ -2435,7 +2504,13 @@
                   whole thought; a lone call is its own row; Design turns keep their phases and
                   notes in view with the same batches between them; an arrow beside the label opens
                   aligned steps with quiet output surfaces, elapsed times, and visible failure marks
-                  in both themes</span
+                  in both themes; an opened step row shows no text meant only for the model (Claude
+                  Code's &quot;Your questions have been answered…&quot; echo and a leading
+                  &quot;Launching skill: …&quot; line, live and in saved history; a failed call
+                  keeps its words), so a row left with nothing does not open (#3169); a step row
+                  names a file outside the chat's folder by its name alone and still opens it,
+                  ToolSearch with select: reads as the tools' names (&quot;Find tools Exit plan
+                  mode&quot;) and AskUserQuestion rows say &quot;Ask a question&quot; (#3198)</span
                 ></span
               ></label
             >
@@ -2767,6 +2842,22 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >A mode change during a turn applies at once: waiting requests the new mode would
+                not have asked about are allowed (Claude Code and Codex on Full access, ACP by the
+                app's own rule, the sub-agent start question on any mode but Ask first) with a quiet
+                line naming the mode that answered ("Allowed by Full access"); plan turns, questions
+                to the person and stricter modes answer nothing
+                <span
+                  class="ui ui-part"
+                  title="Draft (w19-modes); the line's words are the owner's call."
+                  >new UI: draft</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Auto-review by default where supported; Full access otherwise. Saved choices take
                 priority.
                 <span
@@ -2813,7 +2904,12 @@
             <label
               ><input type="checkbox" /><span
                 >Permission mode visible at all times in the composer
-                <span class="ui ui-yes">new UI</span></span
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >Full access, which asks before nothing, draws its icon in the error tone on the
+                  mode chip and in the mode menu (draft, #3180); its word keeps the row's own tone,
+                  and Ask first, Auto-approve, Auto-review and Plan stay neutral</span
+                ></span
               ></label
             >
           </li>
@@ -2880,23 +2976,42 @@
                 >Import chats from other apps
                 <span class="ui ui-yes">new UI</span>
                 <span class="d"
-                  >New UI (feat/offer-existing-sessions): on the first start of a profile with no
-                  chats, a card at the foot of the sidebar says how many Claude Code, Codex and
-                  other sessions it found in how many projects (a tool whose listing failed is named
-                  under it, and the list is asked again every 10 s until it is read), with Bring in
-                  (opens Settings, Import chats) and Not now (kept; a profile that already had chats
-                  is never offered). Settings, Import chats lists each folder with its count per
-                  source and a switch (all on), All folders, Bring in N chats and Look again; a line
-                  per source says whether the next message goes on in the same session or starts a
-                  new one with a copy; progress shows while it runs, and the chats that could not be
-                  read are named. Archived chats stay out. The classic interface's page had:
-                  Settings, Import chats listed what Codex, Claude Code, Grok, T3 Code and OpenCode
-                  saved on this computer, wherever it ran: an app filter with a count per app, one
-                  framed list of folders with a count and last use (each folder names its apps
-                  once), search over titles and paths, and a tick for a whole folder or a single
-                  chat, kept across filters, with the Import bar held at the foot of the pane.
-                  Archived chats stay out until asked for. Importing makes each chosen folder a
-                  project, brings in only what was chosen, keeps what was left out available for
+                  >New UI (feat/first-start-onboarding, draft): every first start of a profile (no
+                  chats, no projects, no earlier version) walks four skippable steps, Welcome, Your
+                  agents (replaces the welcome sheet; ACP agents fold under More agents), Your
+                  earlier chats (the import picker after the scan ends) and Your first project
+                  (folder, empty folder, clone or a recent brought-in folder, then New chat on it),
+                  kept at its step until finished or skipped, again from Settings, General; in two
+                  shells to compare (a sheet on New chat, or the whole window). New UI
+                  (feat/offer-existing-sessions): on the first start of a profile with no chats, a
+                  card at the foot of the sidebar says how many Claude Code, Codex and other
+                  sessions it found in how many projects (a tool whose listing failed is named under
+                  it, and the list is asked again every 10 s until it is read), with Bring in (opens
+                  Settings, Import chats) and Not now (kept; a profile that already had chats is
+                  never offered). Settings, Import chats holds the import picker
+                  (feat/import-picker, features/imports/ImportPicker.tsx, embedded as step three of
+                  the first start, feat/first-start-onboarding): what was found by agent with counts
+                  and inside an agent by folder with its count and the day of its newest chat, a
+                  folder opening to its single chats; a search; a time window (Last 7 days, Last 30
+                  days, This year, Everything, opening with nothing ticked); quick picks that tick
+                  with one click (Last 7 days, Last 30 days, an agent, a folder); the search narrows
+                  what is brought in as the time window does; ticks on an agent, a folder or a chat;
+                  a running total "N chats from M projects"; a virtual list; no count while the scan
+                  still runs; a tool that could not be read yet is named ("Couldn’t read ... yet.
+                  Trying again.") and its chats are ticked once they come; a done state with Bring
+                  in more; Stop while it runs (feat/import-stop, chatImport.stop), then Bring in the
+                  rest; a folder that got no chat before the stop is no project. Before it
+                  (replaced): each folder with a switch (all on), All folders, Bring in N chats and
+                  Look again; a line per source says whether the next message goes on in the same
+                  session or starts a new one with a copy; progress shows while it runs, and the
+                  chats that could not be read are named. Archived chats stay out. The classic
+                  interface's page had: Settings, Import chats listed what Codex, Claude Code, Grok,
+                  T3 Code and OpenCode saved on this computer, wherever it ran: an app filter with a
+                  count per app, one framed list of folders with a count and last use (each folder
+                  names its apps once), search over titles and paths, and a tick for a whole folder
+                  or a single chat, kept across filters, with the Import bar held at the foot of the
+                  pane. Archived chats stay out until asked for. Importing makes each chosen folder
+                  a project, brings in only what was chosen, keeps what was left out available for
                   later, and reports progress and how many chats could not be read. A chat a
                   provider can resume keeps its session, and one T3 Code ran on a provider session
                   is listed once; any other chat is marked Copy and its next prompt hands the
@@ -4126,6 +4241,42 @@
                   a one-line answer or a slash command; side work nobody writes to leaves it out);
                   Settings › Agents › Replies turns it off for sessions that start afterwards
                   (agentNotes.updateSettings, kept by the server)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Agents read the app and change its look when asked (app_read, app_change)
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >two agent tools where a window is open: app_read gives four look and comfort
+                  settings with their values, allowed values and whether they may be changed, what
+                  is in front and whether the chat is on screen, and the plan limits with reset
+                  times the server holds; app_change sets only theme or bullet lists (notifications
+                  and what sending does while an agent works are read only), never in a turn that
+                  only plans, only in the window that shows the chat, and nothing else (a closed
+                  list in contracts app-control.ts); it is not read-only, so Ask first asks for it
+                  in Claude Code; its step shows "The agent changed this setting" with Undo, which
+                  puts the value before back</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Every chat is told what the app is
+                <span class="ui ui-na">server or adapter</span>
+                <span class="d"
+                  >chats and Side chats start with a short note (933 characters, about 200 tokens,
+                  held to that budget) on what the person sees and can use: steps and visuals,
+                  Changes with Keep or Undo per hunk, line comments, Commit and Ship, Files, the
+                  Terminal and Browser tabs with the element note and Critique, computer use when
+                  on, the four modes (theirs to choose), Side chats, Waiting, schedules, skills, MCP
+                  servers and sub-agents; it tells the agent to name them when they help and not to
+                  describe the app unasked; side work nobody writes to leaves it out</span
                 ></span
               ></label
             >
@@ -5525,69 +5676,71 @@
                 >
                 <span class="d"
                   >dedicated persistent site session, top-level HTTPS and loopback HTTP navigation,
-                  programmatic navigation checked before its request proceeds, every permission
-                  refused except the camera, microphone and notifications the user is asked for,
-                  sandboxing with Node disabled, back and forward history, browser shortcuts from
-                  the toolbar and from inside the page (Alt+Left/Right, Ctrl/Command+R or F5,
-                  Ctrl/Command+L, Ctrl/Command+W closes the Browser tab, Esc restores an edited
-                  address, and Enter on an emptied address puts the page's address back and loads
-                  nothing, as Esc does (#2979)), a page whose process crashed or that stops
-                  answering said so over the page with Reload (Reload ends a page that doesn't
-                  answer before loading it again), a failed load named in plain words (certificate,
-                  refused address, unknown site, no connection, nothing answered; other failures
-                  keep Chromium's words) (#3005), and new-window navigation (a link's target=_blank,
-                  a middle-click) retained inside the guest when it follows a click or key press on
-                  the page or in one of its frames within 5 s (a pop-up that gets no window, such as
-                  one asked after a press in a frame of another site, loads there too); without one
-                  (a page's timer or script on its own) a page in the user's session opens nothing,
-                  window.open gets null and the page stays, as before pop-up windows (#2856), while
-                  an agent tab, driven by script clicks, keeps loading what it opens in the tab;
-                  except a page's pop-up (window.open asking for a window within 1 s of a click or
-                  key press on the same page, one per press, never for the next page, at most two
-                  open per tab, http and https only, asked by the page's main document rather than a
-                  frame of another site, without noopener or noreferrer, and only in the user's own
-                  session: an agent tab's pop-ups load in the tab), which opens as a small child
-                  window of the app in the page's session with window.opener kept: built only from
-                  the app's own window options (the page's features string sets nothing but the
-                  size), always with the normal frame and title bar, opaque, never on top, closable
-                  and movable, closed before it shows if it is not; the page cannot move or resize
-                  it afterwards; sandboxed, no Node, the same guards as a tab; its title names the
-                  opener's site until the pop-up commits a page of its own, then that page's site,
-                  with the end of the host always shown; its downloads listed like a tab's, centred
-                  on the app window and closed with its tab, with the app window and when the app
-                  quits; its page cannot keep it open (#2856); on Windows and Linux, in a pop-up
-                  window Ctrl+W closes that pop-up (a held Ctrl+W closes nothing more, in the app
-                  window either) and the reload, back and forward keys act on its page, never on the
-                  app window (address, find and zoom keys stay the page's; macOS unchanged until
-                  checked on a Mac); HTTP localhost and IPv6 loopback addresses normalize to
-                  127.0.0.1; Design capture requests open or reuse one dedicated tab and repair
-                  requests reload it, while exact review evidence stays in a separate hidden
-                  Electron window; the DOM-owned host follows workspace layout, with 1280 × 800, 768
-                  × 1024 and 390 × 844 presets scaled to fit without stretching, plus an explicit
-                  system-browser handoff; the canvas takes the theme background until a page paints,
-                  then a browser's white, and page captures for comments and the agent are put on
-                  white too; a failed load shows a calm view in the canvas with the host, one plain
-                  sentence, Retry and Edit address, reported once and not at all after Stop, while a
-                  refused address says why, also over an open page, which no longer goes blank
-                  (#2996), and on the start page, where the address stays in the field (#3007); each
-                  page passes at most 500 console messages a second on to the window and drops the
-                  rest with one warning that counts them, so the agent's console tool still gets the
-                  newest lines (#3009), and a page that sends 10,000 console lines within one second
-                  runs 20 times slower until its tab loads another page (#3010), and a page that
-                  still floods 2 s after that slow-down was asked for (a loop that never ends, which
-                  no slow-down reaches) has its page process ended, once per document, so the app
-                  stays usable and the tab can load another address, be reloaded or closed (#3014);
-                  loads after the first page keep it visible under a thin progress line; after Enter
-                  the address field keeps the address just opened, also while a new view loads or
-                  when its load fails; a Browser tab the user opened lists Recently used pages from
-                  earlier tabs and app sessions, newest first and up to 50, each with its title,
-                  address and age, and a row opens its page in that tab; a row's remove button takes
-                  one page off the list and Clear empties it; only pages that finished loading are
-                  listed, never the agent's tab or a Design preview, and the list stays in this
-                  device's renderer storage; at rest the address field cuts a long address in its
-                  path and never in its host (when even the host does not fit, its start goes and
-                  the site's own name at its end stays, as in pop-up titles); focused, it shows the
-                  whole address</span
+                  a page, picture, SVG or PDF of the chat's folder in the user's own tab only,
+                  served by the app's own syntax-page scheme from inside that folder (no file:
+                  request at all in either Browser session), programmatic navigation checked before
+                  its request proceeds, every permission refused except the camera, microphone and
+                  notifications the user is asked for, sandboxing with Node disabled, back and
+                  forward history, browser shortcuts from the toolbar and from inside the page
+                  (Alt+Left/Right, Ctrl/Command+R or F5, Ctrl/Command+L, Ctrl/Command+W closes the
+                  Browser tab, Esc restores an edited address, and Enter on an emptied address puts
+                  the page's address back and loads nothing, as Esc does (#2979)), a page whose
+                  process crashed or that stops answering said so over the page with Reload (Reload
+                  ends a page that doesn't answer before loading it again), a failed load named in
+                  plain words (certificate, refused address, unknown site, no connection, nothing
+                  answered; other failures keep Chromium's words) (#3005), and new-window navigation
+                  (a link's target=_blank, a middle-click) retained inside the guest when it follows
+                  a click or key press on the page or in one of its frames within 5 s (a pop-up that
+                  gets no window, such as one asked after a press in a frame of another site, loads
+                  there too); without one (a page's timer or script on its own) a page in the user's
+                  session opens nothing, window.open gets null and the page stays, as before pop-up
+                  windows (#2856), while an agent tab, driven by script clicks, keeps loading what
+                  it opens in the tab; except a page's pop-up (window.open asking for a window
+                  within 1 s of a click or key press on the same page, one per press, never for the
+                  next page, at most two open per tab, http and https only, asked by the page's main
+                  document rather than a frame of another site, without noopener or noreferrer, and
+                  only in the user's own session: an agent tab's pop-ups load in the tab), which
+                  opens as a small child window of the app in the page's session with window.opener
+                  kept: built only from the app's own window options (the page's features string
+                  sets nothing but the size), always with the normal frame and title bar, opaque,
+                  never on top, closable and movable, closed before it shows if it is not; the page
+                  cannot move or resize it afterwards; sandboxed, no Node, the same guards as a tab;
+                  its title names the opener's site until the pop-up commits a page of its own, then
+                  that page's site, with the end of the host always shown; its downloads listed like
+                  a tab's, centred on the app window and closed with its tab, with the app window
+                  and when the app quits; its page cannot keep it open (#2856); on Windows and
+                  Linux, in a pop-up window Ctrl+W closes that pop-up (a held Ctrl+W closes nothing
+                  more, in the app window either) and the reload, back and forward keys act on its
+                  page, never on the app window (address, find and zoom keys stay the page's; macOS
+                  unchanged until checked on a Mac); HTTP localhost and IPv6 loopback addresses
+                  normalize to 127.0.0.1; Design capture requests open or reuse one dedicated tab
+                  and repair requests reload it, while exact review evidence stays in a separate
+                  hidden Electron window; the DOM-owned host follows workspace layout, with 1280 ×
+                  800, 768 × 1024 and 390 × 844 presets scaled to fit without stretching, plus an
+                  explicit system-browser handoff; the canvas takes the theme background until a
+                  page paints, then a browser's white, and page captures for comments and the agent
+                  are put on white too; a failed load shows a calm view in the canvas with the host,
+                  one plain sentence, Retry and Edit address, reported once and not at all after
+                  Stop, while a refused address says why, also over an open page, which no longer
+                  goes blank (#2996), and on the start page, where the address stays in the field
+                  (#3007); each page passes at most 500 console messages a second on to the window
+                  and drops the rest with one warning that counts them, so the agent's console tool
+                  still gets the newest lines (#3009), and a page that sends 10,000 console lines
+                  within one second runs 20 times slower until its tab loads another page (#3010),
+                  and a page that still floods 2 s after that slow-down was asked for (a loop that
+                  never ends, which no slow-down reaches) has its page process ended, once per
+                  document, so the app stays usable and the tab can load another address, be
+                  reloaded or closed (#3014); loads after the first page keep it visible under a
+                  thin progress line; after Enter the address field keeps the address just opened,
+                  also while a new view loads or when its load fails; a Browser tab the user opened
+                  lists Recently used pages from earlier tabs and app sessions, newest first and up
+                  to 50, each with its title, address and age, and a row opens its page in that tab;
+                  a row's remove button takes one page off the list and Clear empties it; only pages
+                  that finished loading are listed, never the agent's tab or a Design preview, and
+                  the list stays in this device's renderer storage; at rest the address field cuts a
+                  long address in its path and never in its host (when even the host does not fit,
+                  its start goes and the site's own name at its end stays, as in pop-up titles);
+                  focused, it shows the whole address</span
                 ></span
               ></label
             >

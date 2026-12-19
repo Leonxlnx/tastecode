@@ -10,6 +10,9 @@ import {
   type RefObject,
 } from 'react'
 import type { ChatFile, ChatHunk, ChatItem, ChatSetup, ChatToolKind } from '@yolren/contracts'
+import { FilesRoot } from '../features/links/ChatLinks'
+import { useFileMenu } from '../features/links/FileMenu'
+import { inFolder } from '../features/links/open'
 import {
   ChangesIcon,
   DuplicateIcon,
@@ -34,6 +37,7 @@ import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
 import { refill } from './refill'
 import { HelperMeta } from '../features/subagents/parts'
+import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
 import { useAccountOut, useAccountSignedOut } from '../agents'
 import { askSettings } from '../settingsAsk'
@@ -61,6 +65,7 @@ import {
   type Own,
 } from '../features/answers/answers'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
+import { ALLOW_TURN, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
 import { FilesRoot as ChatFolder } from '../features/links/ChatLinks'
 import { useRepo } from '../features/git/where'
@@ -223,6 +228,25 @@ function morphAsk(el: HTMLElement, back: boolean): Animation[] {
   ]
 }
 
+/** Undo under a setting the agent changed (`app_change`): puts the value before back, once. */
+function UndoSetting({ undo }: { undo: { key: string; value: string | boolean } }) {
+  const [done, setDone] = useState(false)
+  return (
+    <div className="yl-tl__ask">
+      <span className="yl-tl__q">
+        {done ? 'Put back as it was' : 'The agent changed this setting'}
+      </span>
+      <button
+        className="yl-set__btn"
+        disabled={done}
+        onClick={() => setDone(undoAppSetting(undo.key, undo.value))}
+      >
+        Undo
+      </button>
+    </div>
+  )
+}
+
 function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] }) {
   const [opened, setOpened] = useOpen(item.id)
   const asking = item.state === 'asking'
@@ -252,14 +276,27 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const open = asking ? body : opened && body
   const Icon = ICONS[item.tool]
   const note = item.state === 'failed' ? 'Failed' : item.state === 'denied' ? 'Not allowed' : null
+  // The file a read or an edit names, in the chat's folder: Ctrl, Shift and the right button
+  // open it (features/links); a plain click still folds the row.
+  const named = inFolder(
+    useContext(FilesRoot),
+    item.file?.path ?? (item.tool === 'read' ? item.detail : undefined),
+  )
+  const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
   return (
     <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
       <div className="yl-tl__paper">
         <button
           className="yl-tl__row yl-hov"
           aria-expanded={body ? Boolean(open) : undefined}
-          disabled={!body || asking}
-          onClick={() => setOpened(!opened)}
+          disabled={asking || (!body && !named)}
+          onClick={(e) => {
+            if (named && keyedClick(named, e)) return
+            // A row with nothing to unfold opens its file in Files.
+            if (body) setOpened(!opened)
+            else if (named) openAs(named, 'files')
+          }}
+          {...(named ? menuOn(named) : {})}
         >
           <span className="yl-tl__icon">
             {item.state === 'running' ? <RunningIcon kind="chase" /> : <Icon size={14} />}
@@ -268,7 +305,10 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             <span className="yl-tl__title">{item.title}</span>
             {item.detail && (
               <span className="yl-tl__detail" data-mono={item.tool === 'run' || undefined}>
-                {item.detail}
+                {/* A file of the chat's folder by its place in it, never its long full path. */}
+                {named && item.detail === (item.file?.path ?? item.detail)
+                  ? named.path
+                  : item.detail}
               </span>
             )}
           </span>
@@ -277,6 +317,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {note && <span className="yl-tl__note">{note}</span>}
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
         </button>
+        {menu}
         <Fold open={Boolean(open)}>
           {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
           {item.output && (
@@ -294,6 +335,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           )}
         </Fold>
       </div>
+      {item.undo && item.state === 'done' && !card && <UndoSetting undo={item.undo} />}
       {card && (
         <div className="yl-tl__ask" inert={!asking}>
           <span className="yl-tl__q">{ASKS[item.tool]}</span>
@@ -313,7 +355,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             data-ink=""
             onClick={() => answerAsk(chat, item.id, true)}
           >
-            Allow
+            {turnScoped.has(item.id) ? ALLOW_TURN : 'Allow'}
           </button>
         </div>
       )}
@@ -872,11 +914,22 @@ export function Question({ chat, item }: { chat: string; item: Of<'question'> })
         {item.state === 'skipped' ? (
           <span className="yl-q__line">Question skipped</span>
         ) : (
-          item.questions.map((one) => (
-            <span key={one.question} className="yl-q__line">
-              {one.question} <b>{item.answers?.[one.question] ?? ''}</b>
-            </span>
-          ))
+          // The question on its own line, quiet; the answer under it as a chip with a check,
+          // as Sable shows an answered question (it read as one grey paragraph before).
+          item.questions.map((one) => {
+            const answer = item.answers?.[one.question] ?? ''
+            return (
+              <span key={one.question} className="yl-q__line">
+                <span className="yl-q__asked">{one.question}</span>
+                {answer && (
+                  <span className="yl-q__answer">
+                    <CheckIcon size={12} />
+                    {answer}
+                  </span>
+                )}
+              </span>
+            )
+          })
         )}
       </section>
     )
@@ -959,20 +1012,31 @@ const dirOf = dirName
 function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatHunk[] }) {
   const [open, setOpen] = useOpen(id)
   const has = hunks.length > 0
+  // The file in the chat's folder: Ctrl, Shift and the right button open it (features/links).
+  const named = inFolder(useContext(FilesRoot), file.path)
+  const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !has)
   return (
     <>
       <button
         className="yl-files__row yl-hov"
         aria-expanded={has ? open : undefined}
-        disabled={!has}
-        onClick={() => setOpen(!open)}
+        disabled={!has && !named}
+        onClick={(e) => {
+          if (named && keyedClick(named, e)) return
+          // A file with no patch to show opens in Files.
+          if (has) setOpen(!open)
+          else if (named) openAs(named, 'files')
+        }}
+        {...(named ? menuOn(named) : {})}
       >
         <span className="yl-files__name">{nameOf(file.path)}</span>
-        <span className="yl-files__dir">{dirOf(file.path)}</span>
+        {/* Its folder inside the chat's folder (none at the top), never the long full path. */}
+        <span className="yl-files__dir">{named ? dirOf(named.path) : dirOf(file.path)}</span>
         {file.created && <span className="yl-files__new">New</span>}
         <Counts file={file} />
         {has && <ChevronIcon className="yl-tl__chev" size={14} />}
       </button>
+      {menu}
       <Fold open={open}>
         <Patch hunks={hunks} />
       </Fold>

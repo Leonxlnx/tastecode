@@ -757,6 +757,44 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   mask-repeat: no-repeat;
 }
 
+/* An agent's mark in a quiet tone of its own (logo-tones.ts): a share of its maker's colour
+   mixed into the text colour around it, so it follows dark and light and every hover state. */
+:root {
+  --yl-tone-mix: 55%;
+}
+
+.yl-logo[data-tone] {
+  background: color-mix(in oklab, var(--yl-tone) var(--yl-tone-mix), currentColor);
+}
+
+.yl-logo[data-tone='anthropic'] {
+  --yl-tone: #d97757;
+}
+
+.yl-logo[data-tone='openai'] {
+  --yl-tone: #10a37f;
+}
+
+.yl-logo[data-tone='grok'] {
+  --yl-tone: #8b8cf6;
+}
+
+.yl-logo[data-tone='cursor'] {
+  --yl-tone: #5fb4d4;
+}
+
+.yl-logo[data-tone='opencode'] {
+  --yl-tone: #d9a54a;
+}
+
+.yl-logo[data-tone='antigravity'] {
+  --yl-tone: #5b8def;
+}
+
+.yl-logo[data-tone='devin'] {
+  --yl-tone: #3fb68b;
+}
+
 .yl-dd__end {
   flex: none;
   color: var(--nd-text-3);
@@ -1738,17 +1776,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
    less room than about four letters and the ellipsis wraps onto a second line the button's
    height cuts off, leaving the chevron (the word stays in the button's label). The chevron is
    first in the flow and drawn last (row-reverse), so it is the one that stays. */
-@container yl-chat (width < 300px) {
-  .yl-chat__model {
-    max-width: 100%;
-    margin-right: 0;
-  }
-
-  /* Three pixels more under the row, so the model's line ends above Send's top. */
-  .yl-chat__row {
-    padding-bottom: 11px;
-  }
-}
 
 .yl-chat__model .yl-chat__part--model,
 .yl-chat__model .nd-effort-trigger {
@@ -1804,6 +1831,36 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 .yl-chat__part--model .nd-chevron {
   color: var(--nd-text-3);
+}
+
+/* A mode beside the effort (modes.tsx, Ultracode): quiet like the effort while off, the
+   model's own text colour while on. */
+.yl-chat__part--mode {
+  padding: 0 8px;
+  color: var(--nd-text-3);
+  font-weight: 450;
+}
+
+.yl-chat__part--mode:hover {
+  color: var(--nd-text-2);
+}
+
+.yl-chat__part--mode[aria-pressed='true'] {
+  color: var(--nd-text);
+  font-weight: 500;
+}
+
+/* On reads as on at a glance: a filled pill, as a pressed toggle; off is bare. */
+.yl-chat__part--mode {
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.yl-chat__part--mode[aria-pressed='true'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgb(var(--yl-fg) / 9%);
 }
 
 .yl-chat__model .nd-effort-trigger {
@@ -2076,6 +2133,85 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition:
     opacity 140ms ease,
     scale 200ms ease-in;
+}
+
+/* The box is one card with no tray under it (Composer: the folder, branch and where it runs are
+   quiet items of the first line on the New chat page; in a chat its header names them): the text
+   a step smaller, less air around it, and send at the end of the last line inside the card
+   instead of in a notch between card and tray. About 76 px empty, where it was 152. */
+.yl-chat {
+  --yl-send: 32px;
+  --yl-send-gap: 6px;
+}
+
+.yl-chat::before {
+  display: none;
+}
+
+.yl-chat .yl-chat__paper {
+  inset: 0;
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  box-shadow:
+    0 1px 1.5px rgb(0 0 0 / 4%),
+    0 2px 6px -2px rgb(0 0 0 / 6%);
+}
+
+.yl-chat .yl-chat__paper::before,
+.yl-chat .yl-chat__paper::after {
+  clip-path: none;
+  border-radius: calc(var(--yl-r-panel) + var(--g));
+  corner-shape: squircle;
+}
+
+.yl-chat .yl-chat__field {
+  min-height: 34px;
+  /* 16 at the sides as before: the transcript lines up with the prompt's text (17 px in). */
+  padding: 12px 16px 0;
+  font-size: 14px;
+}
+
+.yl-chat .yl-chat__placeholder {
+  margin-top: 12px;
+}
+
+.yl-chat .yl-chat__ask {
+  font-size: 14px;
+}
+
+.yl-chat .yl-chat__row {
+  padding: 4px 8px 6px;
+}
+
+.yl-chat .yl-chat__btn,
+.yl-chat .yl-chat__model .yl-chat__part--model,
+.yl-chat .yl-chat__model .nd-effort-trigger {
+  font-size: 13px;
+}
+
+.yl-chat .yl-chat__send {
+  bottom: var(--yl-send-gap);
+}
+
+/* The folder, its branch, where it runs and the account: quiet items after the mode and Creatify.
+   They give way first when the line is short (each down to its icon, the word cut with an
+   ellipsis and whole in its tooltip), then go to a line of their own. */
+.yl-chat__where {
+  flex: 0 1 auto;
+  min-width: 33px;
+  overflow: hidden;
+}
+
+.yl-chat__where .yl-chat__chip {
+  flex-shrink: 1;
+  min-width: 33px;
+  overflow: hidden;
+}
+
+.yl-chat__where .yl-chat__chip > .nd-swap {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .yl-chat__tray {
@@ -2955,6 +3091,17 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   border-bottom-left-radius: 6px;
 }
 
+/* "Older models" inside an open provider: quieter than a model, and the guide ends at it while
+   its generations are folded away (its own list follows it, so it is never :last-child). */
+.yl-mp__older .yl-dd__label,
+.yl-mp__older .yl-dd__end {
+  color: var(--nd-text-3);
+}
+
+.yl-mp__older[aria-expanded='false']::before {
+  bottom: calc(50% + 6px);
+}
+
 .yl-mp__empty {
   padding: 10px;
   color: var(--nd-text-3);
@@ -3049,6 +3196,17 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-chat__chip-icon {
+  display: grid;
+}
+
+/* Full access asks before nothing: its icon in the error tone, on the chip and in the menu, as a
+   reminder rather than an alarm. Its word keeps the row's own tone; the other modes stay neutral. */
+.yl-chat__btn--mode[data-mode='full'] .yl-chat__chip-icon,
+.yl-mode-icon[data-mode='full'] {
+  color: var(--yl-error);
+}
+
+.yl-mode-icon {
   display: grid;
 }
 

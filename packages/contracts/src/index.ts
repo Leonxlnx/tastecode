@@ -1,4 +1,5 @@
 export * from './chat-import.js'
+export * from './app-control.js'
 export * from './computer.js'
 export * from './computer-stop-key.js'
 export * from './connections.js'

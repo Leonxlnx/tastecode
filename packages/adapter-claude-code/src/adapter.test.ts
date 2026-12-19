@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type {
   ModelInfo,
   McpServerConfig,
@@ -1357,6 +1358,91 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  it("names an edit's file while the rest of its input still streams", async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Write it')
+    const query = fake.queries[0]!
+    query.emitMessage(
+      streamEvent('wire-w0', {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'tool_use', id: 'w1', name: 'Write', input: {} },
+      }),
+    )
+    // The pieces as Claude sends them (fixtures/subagent-claude-2.1.296.jsonl): the path's
+    // closing quote arrives in the third, the file's text after it.
+    const pieces = [
+      '',
+      '{"file_path": "C:\\\\site\\\\ind',
+      'ex.html", "content": "<!doctype',
+      ' html>\\n',
+    ]
+    const started = () =>
+      events.filter(
+        (event): event is Extract<DomainEvent, { type: 'item.started' }> =>
+          event.type === 'item.started' && event.item.id === 'w1-call',
+      )
+    for (const [n, piece] of pieces.entries()) {
+      query.emitMessage(
+        streamEvent(`wire-w${n + 1}`, {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'input_json_delta', partial_json: piece },
+        }),
+      )
+      await tick()
+      // Named once, on the piece that closed the path, never before and never again.
+      expect(started()).toHaveLength(n < 2 ? 1 : 2)
+    }
+    expect(started()[0]!.item).toMatchObject({ type: 'file_change', path: '' })
+    expect(started()[1]!.item).toMatchObject({
+      type: 'file_change',
+      status: 'started',
+      path: 'C:\\site\\index.html',
+    })
+    // A Write of a file that isn't there reads as a new file from its first moment.
+    expect(started()[0]!.item.text).toContain('--- /dev/null')
+    expect(started()[1]!.item.text).toContain('+++ b/C:\\site\\index.html')
+    expect(started()[1]!.item.linesAdded).toBe(0)
+    adapter.dispose()
+  })
+
+  it('names a Write over a file that is there as an edit, with nothing counted yet', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Write it')
+    const query = fake.queries[0]!
+    const there = JSON.stringify(fileURLToPath(import.meta.url))
+    query.emitMessage(
+      streamEvent('wire-x0', {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'tool_use', id: 'x1', name: 'Write', input: {} },
+      }),
+    )
+    query.emitMessage(
+      streamEvent('wire-x1', {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'input_json_delta', partial_json: `{"file_path": ${there}, "content": "a` },
+      }),
+    )
+    await tick()
+    const last = events.filter((event) => event.type === 'item.started').at(-1)
+    expect(last).toMatchObject({
+      item: { type: 'file_change', path: fileURLToPath(import.meta.url) },
+    })
+    expect((last as { item: Item }).item.text).toBeUndefined()
+    adapter.dispose()
+  })
+
   it('bridges SDK permission requests to TasteCode approvals', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
@@ -1495,6 +1581,137 @@ describe('Claude Agent SDK session', () => {
     expect(fake.queries[0]!.permissionModes).toEqual(['bypassPermissions'])
     expect(fake.queries[0]!.interrupts).toBe(1)
     adapter.dispose()
+  })
+
+  describe('a mode change while requests wait', () => {
+    const ask = (fake: ReturnType<typeof harness>, tool: string, id: string, agentID?: string) =>
+      fake.inputs[0]!.options.canUseTool!(
+        tool,
+        tool === 'AskUserQuestion'
+          ? { questions: [{ header: 'Kind', question: 'Which kind?', options: [{ label: 'A' }] }] }
+          : { pattern: '**/x/**' },
+        {
+          signal: new AbortController().signal,
+          toolUseID: id,
+          ...(agentID ? { agentID } : {}),
+        },
+      )
+
+    it('allows the waiting approvals when Full access is chosen, and leaves a question alone', async () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo', { approval: 'ask' })
+        await adapter.sendTurn(thread.id, 'Work')
+        const search = ask(fake, 'Glob', 'tool-1')
+        const sub = ask(fake, 'Bash', 'tool-2', 'agent-7')
+        const question = ask(fake, 'AskUserQuestion', 'tool-3')
+        const asked = events.flatMap((event) =>
+          event.type === 'approval.requested' ? [event.request.id] : [],
+        )
+        expect(asked).toHaveLength(2)
+
+        await adapter.setApproval('full')
+
+        await expect(search).resolves.toMatchObject({ behavior: 'allow', toolUseID: 'tool-1' })
+        await expect(sub).resolves.toMatchObject({ behavior: 'allow', toolUseID: 'tool-2' })
+        expect(events.filter((event) => event.type === 'approval.resolved')).toEqual(
+          asked.map((id) => ({ type: 'approval.resolved', id, by: 'mode', mode: 'full' })),
+        )
+        // The question still waits for the person.
+        expect(events.some((event) => event.type === 'user_input.resolved')).toBe(false)
+        let settled = false
+        void question.then(() => (settled = true))
+        await tick()
+        expect(settled).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    })
+
+    it.each(['ask', 'auto', 'auto-review'] as const)(
+      'answers nothing when %s is chosen: Claude decides there, and it already asked',
+      async (mode) => {
+        const fake = harness()
+        const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+        const events: DomainEvent[] = []
+        adapter.on('event', (event) => events.push(event))
+        try {
+          const thread = await adapter.startThread('/repo', { approval: 'ask' })
+          await adapter.sendTurn(thread.id, 'Work')
+          void ask(fake, 'Edit', 'tool-1')
+          await adapter.setApproval(mode)
+          await tick()
+          expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
+        } finally {
+          adapter.dispose()
+        }
+      },
+    )
+
+    it('answers nothing when Claude refuses the new mode', async () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo', { approval: 'ask' })
+        await adapter.sendTurn(thread.id, 'Work')
+        void ask(fake, 'Bash', 'tool-1')
+        vi.spyOn(fake.queries[0]!, 'setPermissionMode').mockRejectedValueOnce(new Error('no'))
+        await expect(adapter.setApproval('full')).rejects.toThrow('no')
+        await tick()
+        expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    })
+
+    it('asks again from the next request on after a stricter mode, keeping what was allowed', async () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo', { approval: 'full' })
+        await adapter.sendTurn(thread.id, 'Work')
+        await expect(ask(fake, 'Bash', 'tool-1')).resolves.toMatchObject({ behavior: 'allow' })
+        await adapter.setApproval('ask')
+        void ask(fake, 'Bash', 'tool-2')
+        expect(events.filter((event) => event.type === 'approval.requested')).toHaveLength(1)
+        expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    })
+
+    it('does not take its mode from what Claude reports about itself', async () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo', { approval: 'ask' })
+        await adapter.sendTurn(thread.id, 'Work')
+        // A status frame from the CLI (or anything that writes like one) naming another mode.
+        fake.queries[0]!.emitMessage({
+          type: 'system',
+          subtype: 'status',
+          status: null,
+          permissionMode: 'bypassPermissions',
+          uuid: 'u-1',
+          session_id: 's-1',
+        } as unknown as SDKMessage)
+        await tick()
+        void ask(fake, 'Bash', 'tool-1')
+        expect(events.filter((event) => event.type === 'approval.requested')).toHaveLength(1)
+        expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    })
   })
 
   it('ends a stopped tool call as interrupted without a diagnostic error', async () => {
@@ -2690,6 +2907,23 @@ describe('Claude Agent SDK session', () => {
     expect(models.some((model) => model.id === 'default')).toBe(false)
     expect(models.filter((model) => model.displayName.includes('1M context'))).toEqual([])
     expect(models.filter((model) => model.isDefault)).toHaveLength(1)
+    // Live alias rows declare the tier and generation they resolved to, so a client can
+    // tell the newest generation of each tier from the ones it replaced.
+    expect(models.map((model) => [model.id, model.family, model.generation])).toEqual([
+      ['claude-fable-5-1[1m]', 'claude-fable', '5.1'],
+      ['claude-opus-5-5', 'claude-opus', '5.5'],
+      ['claude-sonnet-5-5', 'claude-sonnet', '5.5'],
+      ['claude-haiku-5-5', 'claude-haiku', '5.5'],
+      ['claude-fable-5[1m]', 'claude-fable', '5'],
+      ['opus[1m]', 'claude-opus', '5'],
+      ['sonnet', 'claude-sonnet', '5'],
+      ['claude-opus-4-8', 'claude-opus', '4.8'],
+      ['claude-opus-4-7', 'claude-opus', '4.7'],
+      ['claude-opus-4-6', 'claude-opus', '4.6'],
+      ['claude-sonnet-4-6', 'claude-sonnet', '4.6'],
+      ['claude-opus-4-5', 'claude-opus', '4.5'],
+      ['haiku', 'claude-haiku', '4.5'],
+    ])
     expect(fake.inputs[0]!.options.persistSession).toBe(false)
     adapter.dispose()
   })
@@ -3007,6 +3241,18 @@ describe('Claude static model catalog', () => {
     expect(CLAUDE_MODELS.filter((model) => model.isDefault).map((model) => model.id)).toEqual([
       'claude-opus-5-5',
     ])
+  })
+
+  it('declares each model’s tier and generation', () => {
+    expect(CLAUDE_MODELS.every((model) => model.family && model.generation)).toBe(true)
+    expect(CLAUDE_MODELS.find((model) => model.id === 'claude-opus-4-7')).toMatchObject({
+      family: 'claude-opus',
+      generation: '4.7',
+    })
+    expect(CLAUDE_MODELS.find((model) => model.id === 'claude-fable-5')).toMatchObject({
+      family: 'claude-fable',
+      generation: '5',
+    })
   })
 
   it('offers the efforts each model accepts', () => {

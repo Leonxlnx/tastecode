@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { CodexAdapter } from './adapter.js'
+import { CodexAdapter, codexVersionOf, withPersistent } from './adapter.js'
 import { FakeCodexRpc } from './fake-rpc.test-support.js'
 
 /**
@@ -66,6 +66,29 @@ describe('Codex models', () => {
       'gpt-5.6-luna',
     ])
     expect(models.find((model) => model.isDefault)?.id).toBe('gpt-6.1-sol')
+  })
+
+  it('declares the line and generation of each codex-cli 0.163 model', async () => {
+    const models = await listedModels(modelList163.data)
+    expect(models.map((model) => [model.id, model.family, model.generation])).toEqual([
+      ['gpt-6-astra', 'gpt-astra', '6'],
+      ['gpt-6.1-sol', 'gpt-sol', '6.1'],
+      ['gpt-5.6-terra', 'gpt-terra', '5.6'],
+      ['gpt-6-luna', 'gpt-luna', '6'],
+      ['gpt-6-sol', 'gpt-sol', '6'],
+      ['gpt-5.6-sol', 'gpt-sol', '5.6'],
+      ['gpt-5.6-luna', 'gpt-luna', '5.6'],
+    ])
+    const untiered = await listedModels([
+      { ...providerModel, id: 'gpt-5.5', displayName: 'GPT-5.5' },
+      { ...providerModel, id: 'gpt-5.4-mini', displayName: 'GPT-5.4-Mini', isDefault: false },
+      { ...providerModel, id: 'codex-auto', displayName: 'Codex Auto', isDefault: false },
+    ])
+    expect(untiered.map((model) => [model.id, model.family, model.generation])).toEqual([
+      ['gpt-5.5', 'gpt', '5.5'],
+      ['gpt-5.4-mini', 'gpt-mini', '5.4'],
+      ['codex-auto', undefined, undefined],
+    ])
   })
 
   it('places a new generation of a tier without being told about it', async () => {
@@ -141,5 +164,29 @@ describe('Codex models', () => {
     ])
 
     expect(models.some((model) => model.id === 'gpt-5.2')).toBe(false)
+  })
+})
+
+describe('Codex persistent mode', () => {
+  it('reads the Codex release from the initialize answer', () => {
+    expect(
+      codexVersionOf({ userAgent: 'codex_cli_rs/0.166.0 (Windows 10.0.26300; x86_64)' }),
+    ).toEqual([0, 166, 0])
+    expect(codexVersionOf({ userAgent: 'odd' })).toBeUndefined()
+    expect(codexVersionOf(undefined)).toBeUndefined()
+  })
+
+  it('offers persistent after ultra from codex 0.166 on', () => {
+    const levels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+    expect(withPersistent(levels, [0, 166, 0])).toEqual([...levels, 'persistent'])
+    expect(withPersistent(levels, [1, 0, 0])).toEqual([...levels, 'persistent'])
+    // Older releases do not know the setting; a model without ultra does not get it.
+    expect(withPersistent(levels, [0, 163, 0])).toEqual(levels)
+    expect(withPersistent(levels, undefined)).toEqual(levels)
+    expect(withPersistent(['low', 'high'], [0, 166, 0])).toEqual(['low', 'high'])
+    expect(withPersistent([...levels, 'persistent'], [0, 166, 0])).toEqual([
+      ...levels,
+      'persistent',
+    ])
   })
 })

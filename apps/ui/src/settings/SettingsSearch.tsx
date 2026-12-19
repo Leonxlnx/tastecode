@@ -27,6 +27,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Bullet lists as you type', words: 'markdown formatting dashes' },
     { label: 'While an agent works', words: 'queue send now steer busy follow-up' },
     { label: 'Archive', words: 'archived chats old days' },
+    { label: 'Welcome steps', words: 'first start onboarding welcome show again intro' },
   ],
   appearance: [
     { label: 'Background', words: 'wallpaper backdrop pattern' },

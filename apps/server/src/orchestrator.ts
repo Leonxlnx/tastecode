@@ -72,7 +72,9 @@ import { handoverBudget, handoverPrompt } from './handover.js'
 import { agentStartFailure } from './agent-start.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { REPLY_FIRST_INSTRUCTIONS } from './reply-first.js'
+import { ABOUT_APP_INSTRUCTIONS } from './about-app.js'
 import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
+import { LimitResets } from './limit-reset.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
 import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint } from './store.js'
@@ -151,9 +153,11 @@ import {
   AgentToolError,
   AgentToolsEndpoint,
   type AgentToolsGrant,
+  type AppToolsBroker,
   type BrowserToolsBroker,
 } from './agent-tools-mcp.js'
 import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
+import { BROWSER_TURN_SITE, BrowserTurnGrants } from './browser-turn-grant.js'
 import type { ComputerDriver } from './computer-use/driver.js'
 import type { ComputerUseIndicator } from './computer-use/indicator.js'
 import {
@@ -649,6 +653,10 @@ export class Orchestrator {
   #agentToolGrants = new Map<string, AgentToolsGrant>()
   #activeTurns = new Set<string>()
   #activeTurnIds = new Map<string, string>()
+  /** One Browser card per turn and site (browser-turn-grant.ts). */
+  readonly #browserGrants = new BrowserTurnGrants()
+  /** Browser asks the turn's grant answered: their own resolved events are not recorded. */
+  readonly #grantedAsks = new Set<string>()
   /** The turn of each chat that only plans, while it runs (set by #commitRecord). */
   #planTurnIds = new Map<string, string>()
   /**
@@ -825,6 +833,8 @@ export class Orchestrator {
     string,
     { provider: ProviderId; agent?: string | undefined; accountId?: AccountId }
   >()
+  /** Open limit-reset terminals, one per account (limit-reset.ts). */
+  #limitResets = new LimitResets()
 
   constructor(
     store: Store,
@@ -837,6 +847,8 @@ export class Orchestrator {
       agentTools?: boolean
       /** Runs agent browser commands; without it the browser tools are not offered. */
       browserTools?: BrowserToolsBroker
+      /** Reads and changes the app's look settings in a window; without it the app tools are not offered. */
+      appTools?: AppToolsBroker
       /** This computer's screen and input; without it computer use is not available. */
       computerDriver?: ComputerDriver
       /** What an agent is told when there is no driver; a general line when absent. */
@@ -991,7 +1003,31 @@ export class Orchestrator {
       },
     )
     this.#agentTools = handlers.agentTools
-      ? new AgentToolsEndpoint(this.#subagents, handlers.browserTools, this.#computerUse)
+      ? new AgentToolsEndpoint(
+          this.#subagents,
+          handlers.browserTools && {
+            // Each answer says which page the chat's Browser shows, so the turn's grant knows
+            // when the page has left the site the user allowed.
+            run: async (caller, request, signal) => {
+              this.#browserGrants.starting(caller.threadId, request.action)
+              try {
+                const answer = await handlers.browserTools!.run(caller, request, signal)
+                this.#browserGrants.saw(caller.threadId, request.action, answer.url)
+                return answer
+              } catch (error) {
+                // A step that failed may still have moved the page: its site is unknown.
+                this.#browserGrants.saw(caller.threadId, request.action, undefined)
+                throw error
+              }
+            },
+          },
+          this.#computerUse,
+          handlers.appTools && {
+            read: handlers.appTools.read,
+            change: handlers.appTools.change,
+            planning: (caller) => this.isPlanning(caller.threadId),
+          },
+        )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
     this.#onLog = handlers.onLog
@@ -1015,6 +1051,7 @@ export class Orchestrator {
       onOutput: handlers.onTerminalOutput ?? (() => {}),
       onExit: (terminalId, exitCode) => {
         this.#providerTerminalExited(terminalId)
+        this.#limitResets.exited(terminalId)
         onTerminalExit(terminalId, exitCode)
       },
       onLog: (message) => this.#onLog(message),
@@ -1839,7 +1876,8 @@ export class Orchestrator {
   }
 
   /**
-   * The instructions a session starts with: reply style, the format of the
+   * The instructions a session starts with: reply style, what the app is and
+   * reply first (for sessions a person writes to), the format of the
    * visuals the chat draws, then the default skills (as a plugin where the
    * provider loads them itself, as a short catalog everywhere else), then any
    * instructions of the caller. Side work that is not a chat of its own leaves
@@ -1875,6 +1913,7 @@ export class Orchestrator {
     return {
       instructions: composeInstructions(
         [
+          person ? ABOUT_APP_INSTRUCTIONS : undefined,
           replyFirst,
           VISUAL_FORMAT_INSTRUCTIONS,
           catalog,
@@ -4748,6 +4787,7 @@ export class Orchestrator {
       const activeTurnId =
         event.type === 'turn.completed' ? event.turnId : this.#activeTurnIds.get(threadId)
       this.#activeTurnIds.delete(threadId)
+      this.#browserGrants.ended(threadId)
       this.#planTurnIds.delete(threadId)
       this.#activeTurnStopsBefore.delete(threadId)
       if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
@@ -5378,6 +5418,12 @@ export class Orchestrator {
    * another `account`, the CLI runs with that account's variables and signs
    * its folder in, in a terminal of its own.
    */
+  /** Whether the chat's running turn only plans (plan mode). */
+  isPlanning(threadId: string): boolean {
+    const activeTurnId = this.#activeTurnIds.get(threadId)
+    return activeTurnId !== undefined && this.#planTurnIds.get(threadId) === activeTurnId
+  }
+
   launchProviderLogin(
     target: string,
     command: string,
@@ -5390,6 +5436,26 @@ export class Orchestrator {
       target,
       this.#terminals.run(key, command, os.homedir(), columns, rows, account?.environment),
       account?.id,
+    )
+  }
+
+  /**
+   * Opens a provider's own limit-reset dialog in a terminal, as the account in its folder,
+   * for the person to read and confirm; the app types nothing into it. `closed` runs when the
+   * terminal exits (the caller reads the account's limits again then).
+   */
+  launchLimitReset(
+    key: string,
+    command: string,
+    columns: number,
+    rows: number,
+    environment: NodeJS.ProcessEnv | undefined,
+    closed: () => void,
+  ): string {
+    return this.#limitResets.open(
+      key,
+      () => this.#terminals.run(`reset:${key}`, command, os.homedir(), columns, rows, environment),
+      closed,
     )
   }
 
@@ -6178,6 +6244,11 @@ export class Orchestrator {
     if (this.#subagents.answer(threadId, approvalId, decision)) return
     // Or about using the computer.
     if (this.#computerUse.answer(threadId, approvalId, decision, client)) return
+    this.#browserGrants.answered(
+      threadId,
+      approvalId,
+      decision === 'approve' || decision === 'approve-session',
+    )
     this.#get(threadId).session.respondToApproval(approvalId, decision)
   }
 
@@ -6251,6 +6322,8 @@ export class Orchestrator {
         await this.#ensureThread(threadId)
       }
       this.#store.setThreadApproval(threadId, approval)
+      // The app's own question before a sub-agent starts follows the mode as well.
+      this.#subagents.allowWaitingStarts(threadId, approval)
     } catch (error) {
       if (hadPrevious) this.#threadApprovals.set(threadId, previous!)
       else this.#threadApprovals.delete(threadId)
@@ -7406,8 +7479,34 @@ export class Orchestrator {
     }
   }
 
-  #handleSessionEvent(threadId: string, event: DomainEvent): void {
+  #handleSessionEvent(threadId: string, given: DomainEvent): void {
+    let event = given
     this.#watchHandoverTurn(threadId, event)
+    // A further Browser step of a turn whose first Browser step the user allowed, on the same
+    // site: answered here, without a card (browser-turn-grant.ts says what still asks).
+    if (
+      event.type === 'approval.requested' &&
+      this.#browserGrants.covers(threadId, this.#activeTurnIds.get(threadId), event.request)
+    ) {
+      const id = event.request.id
+      this.#grantedAsks.add(id)
+      queueMicrotask(() => this.#threads.get(threadId)?.session.respondToApproval(id, 'approve'))
+      return
+    }
+    if (event.type === 'approval.resolved' && this.#grantedAsks.delete(event.id)) return
+    // A card whose yes would allow the turn's further looking steps names that site, so the
+    // chat can say so on the card (its last line; every reader of the ask skips it).
+    const scope =
+      event.type === 'approval.requested' ? this.#browserGrants.scope(event.request.id) : undefined
+    if (scope && event.type === 'approval.requested') {
+      event = {
+        ...event,
+        request: {
+          ...event.request,
+          reason: `${event.request.reason ?? ''}\n${BROWSER_TURN_SITE}${scope.site}`,
+        },
+      }
+    }
     const suppressedUserItems = this.#suppressedUserItems.get(threadId)
     if (event.type === 'item.delta' && suppressedUserItems?.has(event.itemId)) return
     if (

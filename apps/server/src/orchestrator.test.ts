@@ -72,6 +72,7 @@ import { subagentRunItem } from './subagent-runs.js'
 import type { StoredSubagentRun } from './subagent-runs.js'
 import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { REPLY_FIRST_INSTRUCTIONS } from './reply-first.js'
+import { ABOUT_APP_INSTRUCTIONS } from './about-app.js'
 import * as checkpoint from './checkpoint.js'
 import {
   beginOptimisticTurn,
@@ -2366,6 +2367,38 @@ describe('reply first', () => {
   })
 })
 
+describe('about this app', () => {
+  it.each(ProviderIdSchema.options)(
+    'tells %s chats and Side chats what the app is and what the person sees',
+    async (provider) => {
+      const { orchestrator, startedOptions, store } = harness()
+      const parent = await orchestrator.startThread(provider, process.cwd())
+      store.append(parent.id, userMessage(`user-${provider}`, 'Question', 'parent-turn'))
+      await orchestrator.startSideThread(parent.id)
+
+      expect(startedOptions).toHaveLength(2)
+      for (const options of startedOptions)
+        expect(options.instructions).toContain(ABOUT_APP_INSTRUCTIONS)
+      await orchestrator.disposeAll()
+    },
+  )
+
+  it('keeps it out of side work nobody writes to', async () => {
+    const { orchestrator, startedOptions } = harness()
+    await orchestrator.startThread('claude-code', process.cwd(), { ephemeral: true })
+
+    expect(startedOptions[0]?.instructions).not.toContain(ABOUT_APP_INSTRUCTIONS)
+    await orchestrator.disposeAll()
+  })
+
+  it('names the product from its constant, no provider, and no em dash', () => {
+    expect(ABOUT_APP_INSTRUCTIONS).toContain(`inside ${PRODUCT_NAME},`)
+    expect(ABOUT_APP_INSTRUCTIONS).not.toContain('—')
+    for (const provider of ['Claude', 'Codex', 'Grok', 'Cursor', 'OpenCode'])
+      expect(ABOUT_APP_INSTRUCTIONS).not.toContain(provider)
+  })
+})
+
 describe('visual format', () => {
   it.each(ProviderIdSchema.options)(
     'tells %s chats and Side chats how to write a visual',
@@ -2403,10 +2436,11 @@ describe('visual format', () => {
   it('shows the format with an example the chat can draw', () => {
     const example = /```visual\n(.+)\n```/.exec(VISUAL_FORMAT_INSTRUCTIONS)?.[1]
     expect(JSON.parse(example ?? '')).toEqual({
-      type: 'checks',
+      type: 'stats',
+      title: 'Checkout, last 7 days',
       items: [
-        ['lint', 'pass'],
-        ['tests', 'fail', '3 failed'],
+        ['Requests', 1284000, '+12%', [820, 910, 1010, 1180, 1284], 'higher'],
+        ['p95 latency', '182 ms', '-9%', [240, 221, 205, 190, 182], 'lower'],
       ],
     })
     // Every kind the renderer draws (`CORE` and `MORE_KINDS` in apps/ui/src/chat/visualSpec.ts).

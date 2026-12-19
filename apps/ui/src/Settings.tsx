@@ -63,6 +63,7 @@ import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
+import { ResetInAgent } from './ResetInAgent'
 import { WINDOWS } from './system'
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from './theme'
 import { Tip } from './Tip'
@@ -75,7 +76,8 @@ import { ImportChats, ImportNavIcon } from './settings/ImportChats'
 import { BrowserSettings } from './settings/BrowserSettings'
 import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
-import { renameAccount } from './features/agentset/store'
+import { canSetUp, renameAccount } from './features/agentset/store'
+import { showOnboardAgain } from './features/onboard/state'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
 import { SettingsSearch } from './settings/SettingsSearch'
 import { Looking } from './settings/Looking'
@@ -87,13 +89,14 @@ import { isRawProblem, plainProblem } from './settings/problem'
 const MAC = navigator.userAgent.includes('Mac')
 
 /** An agent's sign-in terminal: loaded only while one runs (it brings the terminal). */
+
 const SignInScreen = lazy(() => import('./settings/SignInScreen'))
 
 const HIGH = 80
 
 function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
   if (account.signingIn)
-    return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Starting' }
+    return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in' }
   if (account.problem) return { text: plainProblem(account.problem), high: true }
   if (account.signedIn === null) return { text: 'Checking' }
   if (!account.signedIn) return { text: 'Signed out' }
@@ -199,6 +202,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             onBlur={(e) => endRename(e.currentTarget.value)}
           />
         )}
+        <ResetInAgent agent={agent} account={account} />
         {act && (
           <button className="yl-set__btn" data-ink={act.ink ? '' : undefined} onClick={act.run}>
             {act.label}
@@ -209,6 +213,16 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
       {account.signingIn && account.signInTerminal && (
         <Suspense fallback={null}>
           <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
+        </Suspense>
+      )}
+      {!account.signingIn && account.resetTerminal && (
+        <Suspense fallback={null}>
+          <SignInScreen
+            agent={agent.id}
+            account={account.id}
+            terminal={account.resetTerminal}
+            label={`${possessive(agent.name)} limit reset`}
+          />
         </Suspense>
       )}
 
@@ -254,8 +268,9 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             {account.builtIn ? (
               <>
                 <p className="yl-set__note">
-                  {possessive(agent.name)} own sign-in on this computer. Sign it out in {agent.name}
-                  .
+                  {possessive(agent.name)} own sign-in on this computer.
+                  {/* Only an account that is signed in can be signed out there. */}
+                  {account.signedIn && ` Sign it out in ${agent.name}.`}
                 </p>
                 {canRename && (
                   <div className="yl-set__ask">
@@ -613,6 +628,27 @@ function General() {
           ))}
         </div>
       </div>
+
+      {canSetUp() && (
+        <>
+          <Heading title="First start" />
+          <div className="yl-set__sheet">
+            <div className="yl-set__card">
+              <div className="f-agentset-pick">
+                <span className="yl-set__words">
+                  <span className="yl-set__label">Welcome steps</span>
+                  <span className="yl-set__about">
+                    Agents, earlier chats and a first project, as on the first start
+                  </span>
+                </span>
+                <button className="yl-set__btn" onClick={showOnboardAgain}>
+                  Show again
+                </button>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
     </>
   )
 }

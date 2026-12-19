@@ -47,6 +47,7 @@ export const MORE_KINDS = [
   'tabs',
   'faq',
   'choices',
+  'form',
   'checklist',
   'table',
   'palette',
@@ -86,6 +87,7 @@ const FIELDS: Record<string, string[][]> = {
     ['value', 'count'],
     ['change', 'delta', 'note'],
     ['trend', 'history', 'spark'],
+    ['better'],
   ],
   files: [
     ['path', 'file', 'name'],
@@ -112,6 +114,7 @@ const FIELDS: Record<string, string[][]> = {
     ['label', 'name'],
     ['before', 'from', 'old', 'was'],
     ['after', 'to', 'new', 'now'],
+    ['unit'],
   ],
   sequence: [['from'], ['to'], ['text', 'label', 'message']],
   palette: [
@@ -282,8 +285,9 @@ export function visualLines(spec: Spec): string[] {
       })
     case 'delta':
       return items.map((item) => {
-        const [label, a, b] = cells(item)
-        return said(label, `from ${shown(a, unit)} to ${shown(b, unit)}`)
+        const [label, a, b, own] = cells(item)
+        const its = typeof own === 'string' ? own : unit
+        return said(label, `from ${shown(a, its)} to ${shown(b, its)}`)
       })
     case 'range':
       return items.map((item) => {

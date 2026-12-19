@@ -62,12 +62,29 @@ type Where = 'pinned' | 'recent' | 'list' | 'found'
 type Row =
   | { key: string; kind: 'model'; entry: Entry; where: Where }
   | { key: string; kind: 'provider'; provider: Provider }
+  | { key: string; kind: 'older'; provider: Provider }
   | { key: string; kind: 'connect' }
   | { key: string; kind: 'fast' }
 
 type Drag = { entry: Entry; where: Where; key: string; over: boolean; w: number }
 
 const modelKey = (entry: Entry, where: Where) => `${where === 'list' ? 'model' : where}:${entry.id}`
+
+/** A provider's models that show when it opens: the current generation of each family, and
+    the model in use whatever its age. */
+const currentOf = (provider: Provider, value: string) =>
+  provider.models.filter((model) => !model.older || model.id === value)
+
+/** The ones folded under its "Older models" row. */
+const olderOf = (provider: Provider, value: string) =>
+  provider.models.filter((model) => model.older && model.id !== value)
+
+const listRow = (model: Provider['models'][number], provider: Provider): Row => ({
+  key: `model:${model.id}`,
+  kind: 'model',
+  entry: { ...model, provider },
+  where: 'list',
+})
 
 function find(query: string, models: Entry[]): Entry[] {
   const q = query.trim().toLowerCase()
@@ -92,7 +109,7 @@ function before(from: Before, key: string) {
   const split = key.indexOf(':')
   const kind = key.slice(0, split)
   const model = key.slice(split + 1)
-  if (kind === 'provider' || kind === 'heading') return undefined
+  if (kind === 'provider' || kind === 'heading' || kind === 'older') return undefined
   for (const where of ['pinned', 'recent', 'model', 'found']) {
     const there = from.get(`${where}:${model}`)
     if (there) return { key: `${where}:${model}`, box: there.box }
@@ -189,6 +206,7 @@ export function ModelPicker({
   const [place, setPlace] = useState<Place | null>(null)
   const [query, setQuery] = useState('')
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
+  const [olderOpened, setOlderOpened] = useState<ReadonlySet<string>>(() => new Set())
   const [active, setActive] = useState<string | null>(null)
   const [recent, setRecent] = useState<string[]>([])
   const [pinned, setPinned] = useState<string[]>([])
@@ -253,12 +271,15 @@ export function ModelPicker({
         ...providers.flatMap((provider): Row[] => [
           { key: `provider:${provider.id}`, kind: 'provider', provider },
           ...(opened.has(provider.id)
-            ? provider.models.map((model): Row => ({
-                key: `model:${model.id}`,
-                kind: 'model',
-                entry: { ...model, provider },
-                where: 'list',
-              }))
+            ? [
+                ...currentOf(provider, value).map((model): Row => listRow(model, provider)),
+                ...(olderOf(provider, value).length > 0
+                  ? [{ key: `older:${provider.id}`, kind: 'older' as const, provider }]
+                  : []),
+                ...(olderOpened.has(provider.id)
+                  ? olderOf(provider, value).map((model): Row => listRow(model, provider))
+                  : []),
+              ]
             : []),
         ]),
       ]
@@ -277,6 +298,7 @@ export function ModelPicker({
       setRecent(remembered)
       setPinned(pins)
       setOpened(new Set())
+      setOlderOpened(new Set())
       setDrag(null)
       setActive(
         !fromKeys || !inUse
@@ -317,15 +339,20 @@ export function ModelPicker({
     const roomBelow = innerHeight - EDGE - below
     const roomAbove = at.top - GAP - EDGE
     const bottom = Math.round(innerHeight - at.top + GAP)
-    if (height <= roomBelow) setPlace({ left, top: below, side: 'below' })
-    else if (roomBelow - frame >= LIST_MIN) {
+    // Always a cap from the room on its side: the list can grow after it is placed (Older models
+    // opened, a search cleared) and then scrolls inside itself instead of running off the window.
+    if (height <= roomBelow || roomBelow - frame >= LIST_MIN) {
       setPlace({ left, top: below, side: 'below', cap: Math.floor(roomBelow - frame) })
-    } else if (height <= roomAbove) setPlace({ left, bottom, side: 'above' })
-    else if (roomAbove - frame >= LIST_MIN) {
+    } else if (height <= roomAbove || roomAbove - frame >= LIST_MIN) {
       setPlace({ left, bottom, side: 'above', cap: Math.floor(roomAbove - frame) })
     } else {
       const top = Math.max(EDGE, Math.min(below, innerHeight - EDGE - height))
-      setPlace({ left, top: Math.round(top), side: 'below' })
+      setPlace({
+        left,
+        top: Math.round(top),
+        side: 'below',
+        cap: Math.floor(innerHeight - EDGE - top - frame),
+      })
     }
   })
 
@@ -635,6 +662,14 @@ export function ModelPicker({
       return next
     })
 
+  const toggleOlder = (provider: string) =>
+    setOlderOpened((all) => {
+      const next = new Set(all)
+      if (all.has(provider)) next.delete(provider)
+      else next.add(provider)
+      return next
+    })
+
   const choose = (model: string, returnFocus: boolean) => {
     setRecent(rememberModel(model))
     onSelect(model)
@@ -644,6 +679,7 @@ export function ModelPicker({
   const pick = (row: Row, returnFocus: boolean) => {
     if (row.kind === 'model') choose(row.entry.id, returnFocus)
     else if (row.kind === 'provider') toggle(row.provider.id)
+    else if (row.kind === 'older') toggleOlder(row.provider.id)
     else if (row.kind === 'fast') toggleFast()
     else onClose(returnFocus)
   }
@@ -667,9 +703,18 @@ export function ModelPicker({
       toggle(row.provider.id, true)
     } else if (e.key === 'ArrowLeft' && row?.kind === 'provider' && opened.has(row.provider.id)) {
       toggle(row.provider.id, false)
-    } else if (e.key === 'ArrowLeft' && row?.kind === 'model' && row.where === 'list') {
+    } else if (
+      e.key === 'ArrowRight' &&
+      row?.kind === 'older' &&
+      !olderOpened.has(row.provider.id)
+    ) {
+      toggleOlder(row.provider.id)
+    } else if (
+      e.key === 'ArrowLeft' &&
+      ((row?.kind === 'model' && row.where === 'list') || row?.kind === 'older')
+    ) {
       byKeys.current = true
-      setActive(`provider:${row.entry.provider.id}`)
+      setActive(`provider:${row.kind === 'older' ? row.provider.id : row.entry.provider.id}`)
     } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'p' && row?.kind === 'model') {
       togglePin(row.entry, row.where, true)
     } else if (e.key === 'Enter' && row) pick(row, true)
@@ -732,6 +777,39 @@ export function ModelPicker({
         </span>
         <span className="yl-mp__check">{entry.id === value && <CheckIcon />}</span>
       </div>
+    )
+  }
+
+  // Inside an open provider: the row that folds its older generations, and those models.
+  const olderRow = (provider: Provider) => {
+    const rest = olderOf(provider, value)
+    if (rest.length === 0) return null
+    const key = `older:${provider.id}`
+    const isOpen = olderOpened.has(provider.id)
+    return (
+      <>
+        <div
+          id={`${id}-${key}`}
+          data-row={key}
+          data-flip={key}
+          data-lit={active === key ? '' : undefined}
+          className="yl-dd__item yl-dd__item--sub yl-mp__leaf yl-mp__older"
+          role="option"
+          aria-selected={false}
+          aria-expanded={isOpen}
+          onPointerEnter={() => hover(key)}
+          onClick={() => toggleOlder(provider.id)}
+        >
+          <span className="yl-dd__label">Older models</span>
+          <span className="yl-dd__end">{rest.length}</span>
+          <ChevronIcon className="yl-dd__chevron" />
+        </div>
+        <div className="yl-acc" data-open={isOpen ? '' : undefined} inert={!isOpen}>
+          <div className="yl-acc__inner">
+            {rest.map((model) => modelRow({ ...model, provider }, 'list'))}
+          </div>
+        </div>
+      </>
     )
   }
 
@@ -810,7 +888,13 @@ export function ModelPicker({
               </div>
             </div>
           </div>
-          <div ref={view} className="yl-mp__view" style={{ maxHeight: place?.cap }}>
+          <div
+            ref={view}
+            className="yl-mp__view"
+            style={{
+              maxHeight: place?.cap === undefined ? undefined : `min(336px, ${place.cap}px)`,
+            }}
+          >
             <div
               key={searching ? 'found' : 'all'}
               id={`${id}-list`}
@@ -865,9 +949,10 @@ export function ModelPicker({
                         </div>
                         <div className="yl-acc" data-open={isOpen ? '' : undefined} inert={!isOpen}>
                           <div className="yl-acc__inner">
-                            {provider.models.map((model) =>
+                            {currentOf(provider, value).map((model) =>
                               modelRow({ ...model, provider }, 'list'),
                             )}
+                            {olderRow(provider)}
                           </div>
                         </div>
                       </Fragment>

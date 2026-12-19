@@ -1,13 +1,6 @@
-import {
-  useContext,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type PointerEvent,
-} from 'react'
+import { useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { glideHeight } from '../glide'
-import { CopyIcon, TaskDoneIcon, TaskOpenIcon, WarningIcon, InfoIcon } from '../icons'
+import { CopyIcon, TaskDoneIcon, WarningIcon, InfoIcon } from '../icons'
 import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
 import {
   beyond,
@@ -22,6 +15,7 @@ import {
   words,
 } from './visualKit'
 import { copyText } from '../clipboard'
+import { Change, ColumnChart, LineChart, seriesName } from './visualChart'
 
 const GLIDE = 'cubic-bezier(0.25, 1, 0.5, 1)'
 
@@ -59,19 +53,7 @@ function Copy({ text }: { text: string }) {
 }
 
 export function Columns({ spec }: Props) {
-  const items = pairs(spec['items']).slice(0, 24)
-  const top = Math.max(...items.map(([, n]) => Math.abs(n)), 0) || 1
-  return (
-    <div className="yl-vis__cols" style={{ '--yl-vis-n': items.length } as CSSProperties}>
-      {items.map(([label, n], i) => (
-        <div key={i} className="yl-vis__col" style={lag(i, 35)} tabIndex={0}>
-          <span className="yl-vis__col-value">{number(n, spec.unit)}</span>
-          <span className="yl-vis__col-bar" style={{ height: `${(Math.abs(n) / top) * 100}%` }} />
-          <span className="yl-vis__col-label">{words(label)}</span>
-        </div>
-      ))}
-    </div>
-  )
+  return <ColumnChart items={pairs(spec['items']).slice(0, 24)} unit={spec.unit} />
 }
 
 export function Lines({ spec }: Props) {
@@ -80,19 +62,6 @@ export function Lines({ spec }: Props) {
     (one) => Array.isArray(one) && Array.isArray(one[1]),
   )
   const [hidden, setHidden] = useState<number[]>([])
-  const [at, setAt] = useState<number | null>(null)
-  const count = Math.max(cols.length, ...series.map(([, values]) => values.length), 2)
-  const shown = series.filter((_, i) => !hidden.includes(i))
-  const all = shown.flatMap(([, values]) => values.filter(Number.isFinite))
-  const low = Math.min(...all, 0)
-  const high = Math.max(...all, 1)
-  const span = high - low || 1
-  const x = (i: number) => (i / (count - 1)) * 100
-  const y = (n: number) => 38 - ((n - low) / span) * 34
-  const track = (e: PointerEvent<HTMLDivElement>) => {
-    const box = e.currentTarget.getBoundingClientRect()
-    setAt(Math.round(((e.clientX - box.left) / box.width) * (count - 1)))
-  }
   return (
     <div className="yl-vis__lines">
       <div className="yl-vis__legend yl-vis__legend--row">
@@ -112,46 +81,15 @@ export function Lines({ spec }: Props) {
           </button>
         ))}
       </div>
-      <div className="yl-vis__plot" onPointerMove={track} onPointerLeave={() => setAt(null)}>
-        <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden>
-          {series.map(([, values], i) =>
-            hidden.includes(i) ? null : (
-              <polyline
-                key={i}
-                className="yl-vis__stroke"
-                data-i={i}
-                points={values
-                  .map((n, j) => (Number.isFinite(n) ? `${x(j)},${y(n)}` : ''))
-                  .filter(Boolean)
-                  .join(' ')}
-              />
-            ),
-          )}
-        </svg>
-        {at !== null && (
-          <>
-            <span className="yl-vis__rule" style={{ left: `${x(at)}%` }} />
-            <span
-              className="yl-vis__readout"
-              data-right={x(at) > 60 || undefined}
-              style={{ left: `${x(at)}%` }}
-            >
-              <b>{words(cols[at] ?? at + 1)}</b>
-              {series.map(([name, values], i) =>
-                hidden.includes(i) || !Number.isFinite(values[at]) ? null : (
-                  <span key={i}>
-                    {words(name)} <em>{number(values[at]!, spec.unit)}</em>
-                  </span>
-                ),
-              )}
-            </span>
-          </>
-        )}
-      </div>
-      <div className="yl-vis__axis">
-        <span>{words(cols[0])}</span>
-        <span>{words(cols[cols.length - 1])}</span>
-      </div>
+      <LineChart
+        labels={cols.map(words)}
+        series={series.map(([name, values], i) => ({
+          name: seriesName(name, i),
+          values: values.map(toNumber),
+        }))}
+        unit={spec.unit}
+        hidden={hidden}
+      />
     </div>
   )
 }
@@ -523,8 +461,27 @@ export function Tags({ spec }: Props) {
 
 export function Flow({ spec }: Props) {
   const items = list<string | [string, string]>(spec['items'], 10)
+  // A flow that does not fit on one line runs down instead of wrapping: a wrapped row ends in
+  // an arrow that points at nothing. The width it needs is measured once, laid out in a row.
+  const row = useRef<HTMLDivElement>(null)
+  const need = useRef(0)
+  const [down, setDown] = useState(false)
+  useLayoutEffect(() => {
+    const el = row.current
+    if (!el) return
+    const check = () => {
+      if (!need.current)
+        need.current = [...el.children].reduce((sum, kid) => sum + kid.scrollWidth, 0)
+      setDown(need.current > 0 && el.clientWidth + 1 < need.current)
+    }
+    check()
+    if (typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(check)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
   return (
-    <div className="yl-vis__flow">
+    <div ref={row} className="yl-vis__flow" data-down={down || undefined}>
       {items.map((item, i) => {
         const [head, detail] = Array.isArray(item) ? item : [item, '']
         return (
@@ -862,16 +819,105 @@ export function Choices({ spec }: Props) {
               reply(e.currentTarget, words(head))
             }}
           >
-            <span className="yl-vis__num">{i + 1}</span>
+            <span className="yl-vis__radio" aria-hidden />
             <span className="yl-vis__says">
               <span className="yl-vis__head">{words(head)}</span>
               {words(detail) && <span className="yl-vis__detail">{words(detail)}</span>}
             </span>
-            {chosen === i && <CheckIcon size={13} />}
+            {chosen === i && <span className="yl-vis__sent">Sent</span>}
           </button>
         )
       })}
     </div>
+  )
+}
+
+/**
+ * A few questions answered at once: each field a short text box or, with options, one pick of
+ * them. Send puts "Label: answer" lines in the chat as the user's own reply (the same one action
+ * a choices visual has); after that, or once the user said anything, it is closed.
+ */
+export function Form({ spec }: Props) {
+  const answer = useContext(VisualAnswer)
+  const id = useId()
+  const fields = list<unknown[]>(spec['items'], 8)
+    .filter(Array.isArray)
+    .map((field) => ({
+      label: words(field[0]),
+      options: Array.isArray(field[1])
+        ? field[1].map(words).filter(Boolean).slice(0, 6)
+        : Array.isArray(field[2])
+          ? field[2].map(words).filter(Boolean).slice(0, 6)
+          : [],
+      hint: typeof field[1] === 'string' ? field[1] : '',
+    }))
+  const [values, setValues] = useState<string[]>(() => fields.map(() => ''))
+  const [sent, setSent] = useState(false)
+  const closed = sent || answer !== undefined
+  const set = (i: number, value: string) =>
+    setValues((was) => was.map((one, j) => (j === i ? value : one)))
+  const ready = values.some((value) => value.trim())
+  return (
+    <form
+      className="yl-vis__form"
+      data-sent={closed || undefined}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (closed || !ready) return
+        setSent(true)
+        reply(
+          e.currentTarget,
+          fields
+            .map((field, i) => (values[i]?.trim() ? `${field.label}: ${values[i]!.trim()}` : ''))
+            .filter(Boolean)
+            .join('\n'),
+        )
+      }}
+    >
+      {fields.map((field, i) => (
+        <div key={i} className="yl-vis__field" style={lag(i, 40)}>
+          <span className="yl-vis__label" id={`${id}-${i}`}>
+            {field.label}
+          </span>
+          {field.options.length ? (
+            <span className="yl-vis__seg" role="radiogroup" aria-labelledby={`${id}-${i}`}>
+              {field.options.map((option, j) => (
+                <button
+                  key={j}
+                  type="button"
+                  role="radio"
+                  aria-checked={values[i] === option}
+                  className="yl-vis__opt"
+                  disabled={closed}
+                  onClick={() => set(i, values[i] === option ? '' : option)}
+                >
+                  {option}
+                </button>
+              ))}
+            </span>
+          ) : (
+            <input
+              className="yl-vis__input"
+              aria-labelledby={`${id}-${i}`}
+              placeholder={field.hint}
+              value={values[i] ?? ''}
+              disabled={closed}
+              maxLength={400}
+              onChange={(e) => set(i, e.currentTarget.value)}
+            />
+          )}
+        </div>
+      ))}
+      <div className="yl-vis__formfoot">
+        {closed ? (
+          <span className="yl-vis__sent">Sent</span>
+        ) : (
+          <button type="submit" className="yl-vis__send" disabled={!ready}>
+            Send
+          </button>
+        )}
+      </div>
+    </form>
   )
 }
 
@@ -902,8 +948,8 @@ export function Checklist({ spec }: Props) {
           style={lag(i, 35)}
           onClick={() => setDone((was) => was.map((one, j) => (j === i ? !one : one)))}
         >
-          <span className="yl-vis__mark">
-            {done[i] ? <TaskDoneIcon size={14} /> : <TaskOpenIcon size={14} />}
+          <span className="yl-vis__tick" aria-hidden>
+            {done[i] && <CheckIcon size={11} />}
           </span>
           <span className="yl-vis__name">{words(Array.isArray(item) ? item[0] : item)}</span>
         </button>
@@ -911,6 +957,9 @@ export function Checklist({ spec }: Props) {
     </div>
   )
 }
+
+/** A cell that is a figure: an amount with an optional sign, currency and short unit. */
+export const FIGURE = /^\s*[-+−~≈]?\s*[$€£¥]?\s*\d[\d.,\s]*\s*(?:[%a-zµ/]{1,5}\.?)?\s*$/i
 
 export function Table({ spec }: Props) {
   const cols = list<string>(spec['cols'], 6).map(words)
@@ -928,6 +977,11 @@ export function Table({ spec }: Props) {
         return sort.up ? diff : -diff
       })
     : rows
+  // A column of figures ("4.2 s", "$40", 12%) is set right-aligned in tabular digits.
+  const figures = cols.map((_, c) => {
+    const cells = rows.map((row) => row[c]).filter((x) => words(x).trim() !== '')
+    return cells.length > 0 && cells.every((x) => typeof x === 'number' || FIGURE.test(words(x)))
+  })
   return (
     <>
       <div className="yl-vis__table">
@@ -937,6 +991,7 @@ export function Table({ spec }: Props) {
               {cols.map((col, i) => (
                 <th
                   key={i}
+                  data-num={figures[i] || undefined}
                   aria-sort={sort?.col === i ? (sort.up ? 'ascending' : 'descending') : undefined}
                 >
                   <button
@@ -958,7 +1013,7 @@ export function Table({ spec }: Props) {
             {sorted.map((row, r) => (
               <tr key={rows.indexOf(row)} style={sort ? undefined : lag(r, 30)}>
                 {cols.map((_, c) => (
-                  <td key={c}>
+                  <td key={c} data-num={figures[c] || undefined}>
                     {typeof row[c] === 'number' ? number(row[c] as number) : words(row[c])}
                   </td>
                 ))}
@@ -1002,39 +1057,44 @@ export function Palette({ spec }: Props) {
 export function Delta({ spec }: Props) {
   const lower = words(spec['better']).toLowerCase() === 'lower'
   const higher = words(spec['better']).toLowerCase() === 'higher'
-  const items = list<unknown[]>(spec['items'], 12).flatMap((one): [string, number, number][] => {
-    if (!Array.isArray(one)) return []
-    const a = toNumber(one[1])
-    const b = toNumber(one[2])
-    return a === null || b === null ? [] : [[words(one[0]), a, b]]
-  })
+  const items = list<unknown[]>(spec['items'], 12).flatMap(
+    (one): [string, number, number, string][] => {
+      if (!Array.isArray(one)) return []
+      const a = toNumber(one[1])
+      const b = toNumber(one[2])
+      // A unit per row ([label, before, after, "ms"]) wins over the visual's own.
+      const unit = typeof one[3] === 'string' ? one[3] : (spec.unit ?? '')
+      return a === null || b === null ? [] : [[words(one[0]), a, b, unit]]
+    },
+  )
+  const better = lower ? 'lower' : higher ? 'higher' : ''
   return (
     <>
       <div className="yl-vis__deltas">
-        {items.map(([label, a, b], i) => {
+        {items.map(([label, a, b, unit], i) => {
           const change = a ? ((b - a) / Math.abs(a)) * 100 : 0
           const way = b > a ? 'up' : b < a ? 'down' : ''
-          const good = (lower && b < a) || (higher && b > a)
-          const bad = (lower && b > a) || (higher && b < a)
+          const top = Math.max(Math.abs(a), Math.abs(b)) || 1
           return (
             <div key={i} className="yl-vis__dlt" style={lag(i, 45)}>
               <span className="yl-vis__label">{label}</span>
-              <span className="yl-vis__was">{number(a, spec.unit)}</span>
+              <span className="yl-vis__was">{number(a, unit)}</span>
               <span className="yl-vis__to" aria-label="to">
-                →
+                <svg viewBox="0 0 12 10" aria-hidden>
+                  <path d="M1 5h9M6.5 1.5 10 5 6.5 8.5" />
+                </svg>
               </span>
-              <span className="yl-vis__value">{number(b, spec.unit)}</span>
-              <span
-                className="yl-vis__delta"
-                data-way={way || undefined}
-                data-good={good || undefined}
-                data-bad={bad || undefined}
-              >
-                {a && Math.round(change)
-                  ? `${change > 0 ? '+' : '−'}${number(Math.abs(Math.round(change)))}%`
-                  : b === a
-                    ? 'same'
-                    : ''}
+              <span className="yl-vis__value">{number(b, unit)}</span>
+              {a && Math.round(change) ? (
+                <Change way={way} better={better}>
+                  {number(Math.abs(Math.round(change)))}%
+                </Change>
+              ) : (
+                <span className="yl-vis__change">{b === a ? 'same' : ''}</span>
+              )}
+              <span className="yl-vis__pair" aria-hidden>
+                <span style={{ width: `${(Math.abs(a) / top) * 100}%` }} />
+                <span style={{ width: `${(Math.abs(b) / top) * 100}%` }} />
               </span>
             </div>
           )
@@ -1047,6 +1107,7 @@ export function Delta({ spec }: Props) {
 
 export const MORE = {
   delta: Delta,
+  form: Form,
   columns: Columns,
   lines: Lines,
   donut: Donut,

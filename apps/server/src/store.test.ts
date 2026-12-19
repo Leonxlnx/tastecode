@@ -923,6 +923,33 @@ describe('recovering interrupted turns', () => {
     expect(store.recoverInterruptedThreads()).toEqual(['thread-1'])
   })
 
+  it('keeps which access mode answered a request across a restart', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-mode-answer-'))
+    const file = path.join(dir, 'harness.db')
+    const seeded = new Store(file)
+    seeded.addProject('/repo')
+    seeded.addThread({ id: 'main', projectPath: '/repo', provider: 'claude-code', title: 'Main' })
+    seeded.append('main', {
+      type: 'approval.requested',
+      request: { id: 'a1', kind: 'command', command: 'npm test', createdAt: 1 },
+    })
+    seeded.append('main', { type: 'approval.resolved', id: 'a1', by: 'mode', mode: 'full' })
+    seeded.close()
+
+    const reopened = new Store(file)
+    try {
+      expect(reopened.history('main').map(({ event }) => event)).toContainEqual({
+        type: 'approval.resolved',
+        id: 'a1',
+        by: 'mode',
+        mode: 'full',
+      })
+    } finally {
+      reopened.close()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
   it('settles a request asked again under an id that was already answered', () => {
     store.addProject('/repo')
     seedThread(store, 'thread-1')

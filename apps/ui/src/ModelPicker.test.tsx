@@ -1,0 +1,131 @@
+// @vitest-environment happy-dom
+import type { Agent } from '@yolren/contracts'
+import { act, createRef } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const model = (id: string, family?: string, isDefault = false) => ({
+  id,
+  name: id.toUpperCase(),
+  efforts: [],
+  ...(family ? { family } : {}),
+  ...(isDefault ? { default: true } : {}),
+})
+const claude: Agent = {
+  id: 'claude-code',
+  name: 'Claude Code',
+  installed: true,
+  active: 'default',
+  chosen: 'default',
+  accounts: [{ id: 'default', builtIn: true, signedIn: true, limits: [], standing: 'ready' }],
+  models: [
+    model('opus-5-5', 'opus', true),
+    model('sonnet-5-5', 'sonnet'),
+    model('opus-4-8', 'opus'),
+    model('opus-4-7', 'opus'),
+    model('sonnet-4-6', 'sonnet'),
+  ],
+}
+const roster = { known: true, complete: true, agents: [claude] }
+vi.mock('./agents', () => ({
+  useAgents: () => roster,
+  agentsNow: () => roster,
+  logoFor: () => '',
+}))
+vi.mock('./features/agentset/fast', () => ({
+  FastRow: () => null,
+  fastTierOf: () => undefined,
+  toggleFast: () => {},
+}))
+vi.mock('./settingsAsk', () => ({ askSettings: () => {} }))
+// The row highlight glides with the Web Animations API, which the test page lacks.
+vi.mock('./menu', () => ({ light: () => {} }))
+
+const { ModelPicker } = await import('./ModelPicker')
+const { modelKey } = await import('./models')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let root: Root
+let host: HTMLDivElement
+
+beforeEach(() => {
+  localStorage.clear()
+  host = document.createElement('div')
+  host.className = 'nd'
+  document.body.append(host)
+  root = createRoot(host)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+function open(value: string) {
+  const anchor = createRef<HTMLButtonElement>()
+  function Harness() {
+    return (
+      <>
+        <button ref={anchor}>model</button>
+        <ModelPicker
+          open
+          fromKeys={false}
+          anchor={anchor}
+          value={value}
+          onSelect={() => {}}
+          onClose={() => {}}
+        />
+      </>
+    )
+  }
+  act(() => root.render(<Harness />))
+  // The picker portals into the anchor's `.nd` once it has found it: render once more.
+  act(() => root.render(<Harness />))
+  const provider = host.querySelector<HTMLElement>('[data-row="provider:claude-code"]')!
+  act(() => provider.click())
+}
+
+/** The model names in the open, uncollapsed part of the list, in order. */
+const visible = () =>
+  [...host.querySelectorAll<HTMLElement>('.yl-mp__list [data-row^="model:"]')]
+    .filter((row) => !row.closest('[inert]'))
+    .map((row) => row.textContent?.replace(/[^A-Z0-9-]/g, ''))
+
+describe('the model picker’s older generations', () => {
+  it('shows the current generation of each family and folds the rest under one row', () => {
+    open(modelKey('claude-code', 'opus-5-5'))
+    expect(visible()).toEqual(['OPUS-5-5', 'SONNET-5-5'])
+    const older = host.querySelector<HTMLElement>('[data-row="older:claude-code"]')!
+    expect(older.textContent).toContain('Older models')
+    expect(older.getAttribute('aria-expanded')).toBe('false')
+    act(() => older.click())
+    expect(older.getAttribute('aria-expanded')).toBe('true')
+    expect(visible()).toEqual(['OPUS-5-5', 'SONNET-5-5', 'OPUS-4-8', 'OPUS-4-7', 'SONNET-4-6'])
+  })
+
+  it('caps its list by the room it has, so opened older models scroll inside it', () => {
+    open(modelKey('claude-code', 'opus-5-5'))
+    const list = host.querySelector<HTMLElement>('.yl-mp__view')!
+    // Placed with room to spare, it still has a cap: growth later scrolls instead of overflowing.
+    expect(list.style.maxHeight).toMatch(/^min\(336px, \d+px\)$/)
+  })
+
+  it('keeps the model in use in view whatever its age', () => {
+    open(modelKey('claude-code', 'opus-4-7'))
+    expect(visible()).toEqual(['OPUS-5-5', 'SONNET-5-5', 'OPUS-4-7'])
+  })
+
+  it('finds older models by search', () => {
+    open(modelKey('claude-code', 'opus-5-5'))
+    const input = host.querySelector<HTMLInputElement>('.yl-mp__input')!
+    act(() => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      set.call(input, '4-8')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(
+      [...host.querySelectorAll('[data-row^="found:"]')].map((row) => row.getAttribute('data-row')),
+    ).toEqual([`found:${modelKey('claude-code', 'opus-4-8')}`])
+  })
+})

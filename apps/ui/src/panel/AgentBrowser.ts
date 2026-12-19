@@ -42,6 +42,7 @@ if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 /** What the shell runs on an agent's page, after checking it is in the agent's session. */
 export type AgentAct =
   | { kind: 'page' }
+  | { kind: 'settled' }
   | { kind: 'script'; code: string }
   | { kind: 'capture' }
   | { kind: 'load'; url: string }
@@ -98,6 +99,9 @@ export type AgentGuest = {
   loadURL(url: string): Promise<void>
   /** Where the page is now and its title. */
   page(): Promise<{ url: string; title: string }>
+  /** The same after a click, once a navigation it started has committed; an empty address when
+      that did not happen in time (the server then treats the site as unknown). */
+  settledPage(): Promise<{ url: string; title: string }>
   /** Runs in the page's own world: what it returns is the page's word, which may lie. */
   executeJavaScript(code: string): Promise<unknown>
   /** Runs in TasteCode's own world on the same page, where the page can't replace
@@ -198,7 +202,7 @@ export async function runAgentCommand(
           })()`,
         )
         if (outcome !== 'ok') return refuse(REFUSED_FIELD.missing)
-        return await page()
+        return { id: command.id, ok: true as const, ...(await guest.settledPage()) }
       }
       case 'type': {
         const outcome = await guest.executeIsolated(
@@ -586,6 +590,8 @@ export function useAgentBrowser(pane: {
         {
           loadURL: async (url) => void (await act(id, { kind: 'load', url })),
           page: async () => (await act(id, { kind: 'page' })) as { url: string; title: string },
+          settledPage: async () =>
+            (await act(id, { kind: 'settled' })) as { url: string; title: string },
           executeJavaScript: (code) => act(id, { kind: 'script', code }),
           executeIsolated: (code) => isolated(id, code),
           capturePng: async () => (await act(id, { kind: 'capture' })) as string,

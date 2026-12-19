@@ -178,6 +178,16 @@ export function createImportsService(deps: {
           startFailed = false
           read()
           return
+        case 'imports.stop':
+          if (job?.state !== 'running') return
+          connection.request('chatImport.stop', {}).then(
+            () => undefined,
+            (error: unknown) => {
+              failed = wordsOf(error)
+              say()
+            },
+          )
+          return
         case 'imports.start':
           // The button is only disabled once the server's answer says the import runs.
           if (starting || job?.state === 'running') return

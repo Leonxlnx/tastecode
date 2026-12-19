@@ -137,3 +137,64 @@ describe('ACP plan turns', () => {
     await adapter.dispose()
   })
 })
+
+describe('ACP: a mode change while requests wait', () => {
+  const resolved = (events: DomainEvent[]) =>
+    events.filter((event) => event.type === 'approval.resolved')
+
+  it('allows what the new mode would not have shown, and says the mode answered it', async () => {
+    const { adapter, events, rpc } = await started('ask', LAUNCH)
+    await adapter.sendTurn('acp-grok-sess-1', 'Work')
+    const search = rpc.requestPermission('search', 'search-1')
+    const run = rpc.requestPermission('execute', 'run-1')
+    await tick()
+    expect(events.filter((event) => event.type === 'approval.requested')).toHaveLength(2)
+
+    // Auto-approve lets a search through, but still asks before a command.
+    await adapter.setApproval('auto')
+    await expect(search).resolves.toEqual(selected('allow'))
+    expect(resolved(events)).toEqual([
+      { type: 'approval.resolved', id: 'search-1', by: 'mode', mode: 'auto' },
+    ])
+
+    await adapter.setApproval('full')
+    await expect(run).resolves.toEqual(selected('allow'))
+    expect(resolved(events).at(-1)).toEqual({
+      type: 'approval.resolved',
+      id: 'run-1',
+      by: 'mode',
+      mode: 'full',
+    })
+    await adapter.dispose()
+  })
+
+  it('answers nothing on a stricter mode, and asks again from the next request on', async () => {
+    const { adapter, events, rpc } = await started('auto', LAUNCH)
+    await adapter.sendTurn('acp-grok-sess-1', 'Work')
+    await expect(rpc.requestPermission('read', 'read-1')).resolves.toEqual(selected('allow'))
+    const run = rpc.requestPermission('execute', 'run-1')
+    await adapter.setApproval('ask')
+    const read = rpc.requestPermission('read', 'read-2')
+    await tick()
+    expect(resolved(events)).toEqual([])
+    expect(
+      events.flatMap((event) => (event.type === 'approval.requested' ? [event.request.id] : [])),
+    ).toEqual(['run-1', 'read-2'])
+    adapter.respondToApproval('run-1', 'deny')
+    adapter.respondToApproval('read-2', 'deny')
+    await expect(run).resolves.toEqual(selected('deny'))
+    await expect(read).resolves.toEqual(selected('deny'))
+    await adapter.dispose()
+  })
+
+  it('keeps a plan turn read-only: a waiting command is not allowed by Full access', async () => {
+    const { adapter, events, rpc } = await started('ask', { ...LAUNCH, plan: 'instructed' })
+    await adapter.sendTurn('acp-grok-sess-1', 'Plan it', [], { plan: true })
+    void rpc.requestPermission('execute', 'run-1')
+    await tick()
+    await adapter.setApproval('full')
+    await tick()
+    expect(resolved(events)).toEqual([])
+    await adapter.dispose()
+  })
+})

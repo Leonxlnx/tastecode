@@ -29,6 +29,8 @@ export type Model = {
   /** The level it starts on. */
   effort?: string
   default?: boolean
+  /** A newer generation of its family is listed: the picker folds it under "Older models". */
+  older?: boolean
 }
 export type Provider = { id: AgentId; name: string; logo: string; models: Model[] }
 export type Entry = Model & { provider: Provider }
@@ -52,6 +54,7 @@ export function parseModelKey(key: string): { agent: AgentId; model: string } | 
 /** An agent as the picker lists it. */
 function providerOf(agent: Agent): Provider {
   const provider: Provider = { id: agent.id, name: agent.name, logo: logoFor(agent), models: [] }
+  const older = olderOnes(agent.models ?? [])
   provider.models = (agent.models ?? []).map((model) => ({
     id: modelKey(agent.id, model.id),
     model: model.id,
@@ -59,8 +62,23 @@ function providerOf(agent: Agent): Provider {
     efforts: model.efforts,
     ...(model.effort ? { effort: model.effort } : {}),
     ...(model.default ? { default: true } : {}),
+    ...(older.has(model.id) ? { older: true } : {}),
   }))
   return provider
+}
+
+/** The ids of an agent's models that a newer generation of their family replaced. The agent
+    lists its models newest first, so the first of each family it reports is the current one;
+    a model that names no family is always current, and so is the agent's default. */
+export function olderOnes(models: readonly { id: string; family?: string; default?: boolean }[]) {
+  const seen = new Set<string>()
+  const older = new Set<string>()
+  for (const model of models) {
+    if (!model.family) continue
+    if (seen.has(model.family) && !model.default) older.add(model.id)
+    seen.add(model.family)
+  }
+  return older
 }
 
 /** Every agent's models, in the agents' order. */

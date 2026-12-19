@@ -48,9 +48,12 @@ import {
   toolUseItemFields,
   toUsage,
   type ClaudeEvent,
+  newFileDiff,
+  writesNewFile,
 } from './events.js'
 import { readClaudeSessionRecords } from './history.js'
 import type { SavedRecord } from './history-items.js'
+import { PartialPath } from './partial-path.js'
 import { copyClaudeSession } from './session-copy.js'
 import {
   claudeSdkSpawner,
@@ -61,7 +64,7 @@ import {
   type ClaudeSpawn,
 } from './sdk-runtime.js'
 import { mapClaudeRateLimitEvent, type ProviderLimit } from './limits.js'
-import { PERMISSION_MODE } from './permission-mode.js'
+import { asksIn, PERMISSION_MODE } from './permission-mode.js'
 import { ClaudeSubagents } from './subagents.js'
 import { nextCronFire, parseCron, type CronMatch } from './cron.js'
 
@@ -429,6 +432,8 @@ type ToolInput = z.infer<typeof ToolInputSchema>
  * one generation.
  */
 const FULL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+/** Declared before the catalog below, which reads it while the module loads. */
+const CLAUDE_VERSIONED_ID = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d+))?$/
 const CURRENT_CLAUDE_MODELS: Model[] = [
   claudeModel('claude-fable-5-1', 'Fable 5.1', 'Long-horizon reasoning and coding', FULL_EFFORTS),
   claudeModel('claude-opus-5-5', 'Opus 5.5', 'Deep reasoning', FULL_EFFORTS, true),
@@ -501,25 +506,37 @@ function claudeModel(
     reasoningEfforts,
     serviceTiers: [],
     ...(reasoningEfforts.length > 0 ? { defaultReasoningEffort } : {}),
+    ...claudeLineage(id),
   }
 }
 
 /**
- * Ultracode is the top level of Claude's effort control, but it is not an API
- * effort. claude 2.1.296 reads it as the session-scoped `ultracode` flag setting:
- * xhigh effort plus standing dynamic-workflow orchestration. That is what its
- * own `--effort ultracode` alias resolves to, so this sends the same pair.
+ * Ultracode is not an effort level. claude 2.1.332 reads it as the session-scoped
+ * `ultracode` flag setting, "standing dynamic-workflow orchestration at any effort
+ * level" (its settings schema), switched with `/effort ultracode on|off` beside the
+ * level. So it is offered as a switch of its own, the model's `ultracode` tier,
+ * and a turn on it sends the chosen effort with `settings: { ultracode: true }`.
+ * An effort of `ultracode`, as chats saved before the switch carry, still means
+ * the pair its own `--effort ultracode` alias resolves to: xhigh with ultracode on.
  */
 export const CLAUDE_ULTRACODE_EFFORT = 'ultracode'
+export const CLAUDE_ULTRACODE_TIER = {
+  id: 'ultracode',
+  name: 'Ultracode',
+  description: 'Dynamic workflows on every task, at any effort',
+}
 
 export function claudeEffortOptions(
   effort: string | undefined,
+  serviceTier?: string | undefined,
 ): Pick<ClaudeQueryOptions, 'effort' | 'settings'> {
-  if (effort === undefined) return {}
-  const level = ClaudeEffortSchema.parse(effort)
-  return level === CLAUDE_ULTRACODE_EFFORT
-    ? { effort: 'xhigh', settings: { ultracode: true } }
-    : { effort: level }
+  const level = effort === undefined ? undefined : ClaudeEffortSchema.parse(effort)
+  const ultracode = level === CLAUDE_ULTRACODE_EFFORT || serviceTier === CLAUDE_ULTRACODE_TIER.id
+  const sent = level === CLAUDE_ULTRACODE_EFFORT ? 'xhigh' : level
+  return {
+    ...(sent ? { effort: sent } : {}),
+    ...(ultracode ? { settings: { ultracode: true } } : {}),
+  }
 }
 
 /**
@@ -529,8 +546,8 @@ export function claudeEffortOptions(
  */
 function withUltracode(model: Model, ultracodeAvailable: boolean): Model {
   if (!ultracodeAvailable || !model.reasoningEfforts.includes('xhigh')) return model
-  if (model.reasoningEfforts.includes(CLAUDE_ULTRACODE_EFFORT)) return model
-  return { ...model, reasoningEfforts: [...model.reasoningEfforts, CLAUDE_ULTRACODE_EFFORT] }
+  if (model.serviceTiers.some((tier) => tier.id === CLAUDE_ULTRACODE_TIER.id)) return model
+  return { ...model, serviceTiers: [...model.serviceTiers, CLAUDE_ULTRACODE_TIER] }
 }
 
 async function readClaudeAppliedSettings(
@@ -571,6 +588,8 @@ export type ClaudeStartOptions = {
   instructions?: string | undefined
   model?: string | undefined
   effort?: string | undefined
+  /** A tier the model declares; `ultracode` turns Ultracode on beside the effort. */
+  serviceTier?: string | undefined
   approval?: ApprovalMode | undefined
   ephemeral?: boolean | undefined
   mcpServers?: McpServerConfig[] | undefined
@@ -600,7 +619,7 @@ export function claudeContextEnvironment(context: ProviderContextSettings | unde
   }
 }
 
-export type ClaudeTurnOptions = Pick<ClaudeStartOptions, 'model' | 'effort'> & {
+export type ClaudeTurnOptions = Pick<ClaudeStartOptions, 'model' | 'effort' | 'serviceTier'> & {
   /** The turn only plans, in Claude Code's plan permission mode. Absent: plan mode ends. */
   plan?: boolean | undefined
 }
@@ -618,7 +637,7 @@ function applyClaudeTurnOptions(
 ): ClaudeStartOptions {
   if (Object.keys(next).length === 0) return current
   const merged = { ...current }
-  for (const field of ['model', 'effort'] as const) {
+  for (const field of ['model', 'effort', 'serviceTier'] as const) {
     if (!(field in next)) continue
     const value = next[field]
     if (value === undefined) delete merged[field]
@@ -735,7 +754,8 @@ class PromptQueue implements AsyncIterable<SDKUserMessage> {
 }
 
 type PendingApproval = {
-  finish(result: PermissionResult): void
+  /** `mode`: the access mode that answered it rather than the person. */
+  finish(result: PermissionResult, mode?: ApprovalMode): void
   input: ToolInput
   suggestions: NonNullable<Parameters<CanUseTool>[2]['suggestions']>
   toolUseId: string
@@ -838,6 +858,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   readonly #pendingUserInputs = new Map<string, PendingUserInput>()
   #streamMessageId: string | undefined
   readonly #streamBlocks = new Map<number, StreamBlock>()
+  /** Edit calls whose input still streams, by block index: their path is read early. */
+  readonly #streamPaths = new Map<number, { itemId: string; tool: string; path: PartialPath }>()
   readonly #streamItems = new Map<string, Item>()
   /** Tool calls awaiting their result, by tool_use id, so the result lands on the call. */
   readonly #toolCalls = new Map<string, Item>()
@@ -976,7 +998,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
   /** Let the owner collect losses from an effort restart before it composes this prompt. */
   prepareTurn(threadId: string, options: ClaudeTurnOptions): Promise<void> | undefined {
-    if (!('effort' in options) || options.effort === this.#options.effort) return
+    const effortSame = !('effort' in options) || options.effort === this.#options.effort
+    const tierSame =
+      !('serviceTier' in options) || options.serviceTier === this.#options.serviceTier
+    if (effortSame && tierSame) return
     return this.#configure(() => this.#applyTurnOptions(threadId, options))
   }
 
@@ -1015,7 +1040,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
     const previous = this.#options
     const next = applyClaudeTurnOptions(previous, options)
-    if (previous.effort !== next.effort) {
+    if (previous.effort !== next.effort || previous.serviceTier !== next.serviceTier) {
       await this.#restartSession(next)
     } else if (previous.model !== next.model) {
       const query = this.#requireQuery()
@@ -1214,7 +1239,29 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       }
       this.#assertThread(this.#threadId)
       this.#options = { ...this.#options, approval }
+      this.#allowWhatNoLongerAsks(approval)
     })
+  }
+
+  /**
+   * Requests that already wait and that the new mode would not have asked about are allowed
+   * now, as that mode would have allowed them; the rest keep waiting for the person. A
+   * question to the person is not an approval and is never answered here.
+   */
+  #allowWhatNoLongerAsks(approval: ApprovalMode): void {
+    // A plan turn stays read-only: its access level waits until a turn leaves plan mode.
+    if (this.#planMode || asksIn(approval)) return
+    for (const pending of [...this.#pendingApprovals.values()]) {
+      pending.finish(
+        {
+          behavior: 'allow',
+          updatedInput: pending.input,
+          toolUseID: pending.toolUseId,
+          decisionClassification: 'user_temporary',
+        },
+        approval,
+      )
+    }
   }
 
   #configure<T>(operation: () => Promise<T>): Promise<T> {
@@ -1677,7 +1724,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const promptQueue = new PromptQueue()
     const abort = new AbortController()
     this.#queryAbort = abort
-    const effortOptions = claudeEffortOptions(options.effort)
+    const effortOptions = claudeEffortOptions(options.effort, options.serviceTier)
     const codeModeOptions =
       this.#codeModeSession && typeof effortOptions.settings !== 'string'
         ? { settings: withClaudeCodeMode(effortOptions.settings) }
@@ -1752,7 +1799,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           }
           if (this.#query !== query || abort.signal.aborted)
             throw new Error('Claude session is closed')
-          if (options.effort === CLAUDE_ULTRACODE_EFFORT) this.#confirmUltracode(query)
+          if (claudeEffortOptions(options.effort, options.serviceTier).settings)
+            this.#confirmUltracode(query)
           this.#settleMcp(query, generation)
         })(),
         this.#startupTimeoutMs,
@@ -2269,6 +2317,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         }
         this.#subagents.spawn(raw.id, raw.name, input)
         this.#streamItems.set(id, item)
+        if (item.type === 'file_change' && !item.path)
+          this.#streamPaths.set(index, { itemId: id, tool: raw.name, path: new PartialPath() })
         this.emit('event', { type: 'item.started', item: this.#subagents.withSnapshot(item) })
         return
       }
@@ -2309,6 +2359,26 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           : delta?.type === 'thinking_delta'
             ? delta.thinking
             : ''
+      if (delta?.type === 'input_json_delta') {
+        const pending = this.#streamPaths.get(index)
+        const path = pending?.path.add(delta.partial_json)
+        if (!pending || path === undefined) return
+        this.#streamPaths.delete(index)
+        const item = this.#streamItems.get(pending.itemId)
+        if (!item || item.status !== 'started' || item.path) return
+        // The row names its file while the rest of the input (a whole file, for a Write)
+        // still streams; the full call replaces this when it arrives.
+        // A Write names a new file (Write) unless that file is there already (an edit).
+        const named: Item =
+          pending.tool === 'Write'
+            ? writesNewFile(path, this.#workspacePath)
+              ? { ...item, path, text: newFileDiff(path), linesAdded: 0, linesRemoved: 0 }
+              : withoutDiff({ ...item, path })
+            : { ...item, path }
+        this.#streamItems.set(named.id, named)
+        this.emit('event', { type: 'item.started', item: this.#subagents.withSnapshot(named) })
+        return
+      }
       const block = this.#streamBlocks.get(index)
       if (!block || !text) return
       block.text += text
@@ -2318,6 +2388,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
     if (type === 'content_block_stop') {
       const index = event.index
+      this.#streamPaths.delete(index)
       const block = this.#streamBlocks.get(index)
       if (!block) return
       this.#streamBlocks.delete(index)
@@ -2428,7 +2499,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       this.#handPlanOver(options.toolUseID, parsedInput['plan'])
       return { behavior: 'deny', message: PLAN_HANDED_OVER, toolUseID: options.toolUseID }
     }
-    if ((this.#options.approval ?? 'ask') === 'full') {
+    // A plan turn asks whatever the access level; it applies again once a turn leaves plan mode.
+    if (!this.#planMode && !asksIn(this.#options.approval)) {
       return { behavior: 'allow', updatedInput: parsedInput, toolUseID: options.toolUseID }
     }
     // No turn needs to run: a background agent asks after the turn that started it ended.
@@ -2436,12 +2508,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const request = approvalRequest(id, toolName, parsedInput, options)
     return new Promise<PermissionResult>((resolve) => {
       let finished = false
-      const finish = (result: PermissionResult) => {
+      const finish = (result: PermissionResult, mode?: ApprovalMode) => {
         if (finished) return
         finished = true
         this.#pendingApprovals.delete(id)
         options.signal.removeEventListener('abort', onAbort)
-        this.emit('event', { type: 'approval.resolved', id })
+        this.emit('event', { type: 'approval.resolved', id, ...(mode ? { by: 'mode', mode } : {}) })
         resolve(result)
       }
       const onAbort = () =>
@@ -2649,6 +2721,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#streamItems.clear()
     this.#toolCalls.clear()
     this.#streamBlocks.clear()
+    this.#streamPaths.clear()
   }
 
   #assertThread(threadId: string): void {
@@ -2665,6 +2738,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!this.#promptQueue) throw new Error('Claude Code prompt stream is not running')
     return this.#promptQueue
   }
+}
+
+/** An edit with nothing to show yet: its provisional diff and counts dropped. */
+function withoutDiff(item: Item): Item {
+  const { text: _text, linesAdded: _added, linesRemoved: _removed, ...rest } = item
+  return rest
 }
 
 function approvalRequest(
@@ -2814,6 +2893,7 @@ function mapSdkModel(model: ModelInfo, id = model.value): DiscoveredClaudeModel 
       reasoningEfforts,
       ...(reasoningEfforts.length > 0 ? { defaultReasoningEffort: 'high' } : {}),
       serviceTiers: [],
+      ...claudeLineage(resolvedId),
     },
   }
 }
@@ -2827,7 +2907,6 @@ function claudeModelFamily(id: string): string {
   return id.replace(/\[1m\]$/, '').replace(/-\d{8}$/, '')
 }
 
-const CLAUDE_VERSIONED_ID = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d+))?$/
 const CLAUDE_TIERS = ['fable', 'opus', 'sonnet', 'haiku']
 
 type ClaudeRelease = { tier: number; major: number; minor: number }
@@ -2876,6 +2955,21 @@ function claudeRelease(id: string): ClaudeRelease | undefined {
     tier: CLAUDE_TIERS.indexOf(match[1]!),
     major: Number(match[2]),
     minor: Number(match[3] ?? 0),
+  }
+}
+
+/**
+ * The tier a versioned Claude id belongs to and its generation there, such as
+ * `claude-opus` and "5.5" for `claude-opus-5-5`, so a client can tell the
+ * newest generation of each tier from the ones it replaced. An alias the
+ * runtime did not resolve to a versioned id declares none.
+ */
+function claudeLineage(id: string): Pick<Model, 'family' | 'generation'> {
+  const match = claudeModelFamily(id).match(CLAUDE_VERSIONED_ID)
+  if (!match) return {}
+  return {
+    family: `claude-${match[1]!}`,
+    generation: match[3] ? `${match[2]!}.${match[3]}` : match[2]!,
   }
 }
 

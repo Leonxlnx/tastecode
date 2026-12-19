@@ -17,7 +17,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const BUDGET = {
   replyStyle: 904,
   replyFirst: 230,
-  visualFormat: 1_743,
+  aboutApp: 933,
+  /** Grew on purpose (19 Dec): what makes a good visual, a "better" per stat, a unit per delta, the form kind and mermaid for diagrams. */
+  visualFormat: 2_385,
   subagent: 388,
   catalogPerSkill: 160,
   /** The lines of the skills packages/default-skills ships (five since cinetic v3; the
@@ -31,6 +33,7 @@ const BUDGET = {
 type Modules = {
   reply: typeof import('./reply-style.js')
   replyFirst: typeof import('./reply-first.js')
+  aboutApp: typeof import('./about-app.js')
   visual: typeof import('./visual-format.js')
   subagent: typeof import('./subagent-broker.js')
   skills: typeof import('./default-skills.js')
@@ -43,6 +46,7 @@ async function load(): Promise<Modules> {
   return {
     reply: await import('./reply-style.js'),
     replyFirst: await import('./reply-first.js'),
+    aboutApp: await import('./about-app.js'),
     visual: await import('./visual-format.js'),
     subagent: await import('./subagent-broker.js'),
     skills: await import('./default-skills.js'),
@@ -131,6 +135,7 @@ async function snapshot(root: string) {
   return {
     replyStyle: modules.reply.REPLY_STYLE_INSTRUCTIONS,
     replyFirst: modules.replyFirst.REPLY_FIRST_INSTRUCTIONS,
+    aboutApp: modules.aboutApp.ABOUT_APP_INSTRUCTIONS,
     visualFormat: modules.visual.VISUAL_FORMAT_INSTRUCTIONS,
     subagent: modules.subagent.SUBAGENT_INSTRUCTIONS,
     catalog: catalog.catalog,
@@ -147,6 +152,7 @@ describe('what Syntax adds to every agent session', () => {
     const added = await snapshot(root)
     expect(added.replyStyle.length).toBeLessThanOrEqual(BUDGET.replyStyle)
     expect(added.replyFirst.length).toBeLessThanOrEqual(BUDGET.replyFirst)
+    expect(added.aboutApp.length).toBeLessThanOrEqual(BUDGET.aboutApp)
     expect(added.visualFormat.length).toBeLessThanOrEqual(BUDGET.visualFormat)
     expect(added.subagent.length).toBeLessThanOrEqual(BUDGET.subagent)
     // The catalog names the folder once and gives each skill one line.
@@ -201,6 +207,7 @@ describe('what Syntax adds to every agent session', () => {
     const texts = [
       added.replyStyle,
       added.replyFirst,
+      added.aboutApp,
       added.visualFormat,
       added.subagent,
       added.toolsAgent,

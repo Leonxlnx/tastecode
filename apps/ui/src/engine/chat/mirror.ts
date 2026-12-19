@@ -26,6 +26,7 @@ import type {
   ChatSetup,
 } from '@yolren/contracts'
 import type {
+  ApprovalMode,
   ApprovalRequest,
   ApprovalReview,
   DomainEvent,
@@ -54,13 +55,38 @@ import {
   type ToolRow,
   type UserRow,
 } from './items'
-import { ALWAYS, EXTRA_ACCESS, risk, TOOL } from './words'
+import {
+  allowedBy,
+  ALWAYS,
+  doingOf,
+  EXTRA_ACCESS,
+  risk,
+  TOOL,
+  turnScoped,
+  turnSiteOf,
+} from './words'
 
 export type Entry = { seq?: number | undefined; event: DomainEvent }
 
 /** The tool call a request for access is about, when its words name one (items.ts). */
 const askedCall = (request: ApprovalRequest) =>
   request.kind === 'permissions' ? askedTool(request.reason) : undefined
+
+/**
+ * A card whose yes the server extends to the turn's further looking steps on a site (the ask's
+ * last line names it): it says "Allow this turn" and names the site when its detail doesn't.
+ */
+function turnWide(row: ToolRow, request: ApprovalRequest): ToolRow {
+  const site = turnSiteOf(request.reason)
+  if (!site) {
+    turnScoped.delete(row.id)
+    return row
+  }
+  turnScoped.add(row.id)
+  const host = site.replace(/^https?:\/\//, '')
+  if (row.detail?.includes(host)) return row
+  return { ...row, detail: row.detail ? `${row.detail} · on ${host}` : `on ${host}` }
+}
 
 /** Whether a tool call is the one an ask names: the same tool, and the same input when both
     carry it (a streamed call starts with none). */
@@ -165,7 +191,7 @@ export class ChatMirror {
   /** The newest change a turn reported (a patch; empty once undone), for its Undo. */
   lastDiff: { turnId: string; diff: string } | undefined
 
-  private readonly cwd: string
+  private cwd: string
   private readonly now: () => number
   private readonly noticeText: (notice: ProviderNotice) => string
   private at = new Map<string, number>()
@@ -199,6 +225,9 @@ export class ChatMirror {
   private endedOnStop: string | undefined
   /** Whether the newest turn heard of only planned; none heard yet: undefined. */
   private lastTurnPlan: boolean | undefined
+  /** The window turned plan mode on or off since the last turn it saw start: a later read of
+      the log leaves that choice as it is. */
+  private planChosen = false
 
   constructor(options: {
     cwd: string
@@ -231,7 +260,7 @@ export class ChatMirror {
       // A chat whose newest turn planned is still in plan mode when it's opened again. A read
       // with no turn in it leaves plan mode as the window has it.
       if (this.lastTurnPlan === undefined) this.lastTurnPlan = planBefore
-      else if (this.lastTurnPlan !== (this.info.setup.plan === true)) {
+      else if (!this.planChosen && this.lastTurnPlan !== (this.info.setup.plan === true)) {
         const { plan: _plan, ...setup } = this.info.setup
         this.info.setup = this.lastTurnPlan ? { ...setup, plan: true } : setup
       }
@@ -319,6 +348,7 @@ export class ChatMirror {
           ...(plan ? { plan } : {}),
         }
         this.lastTurnPlan = plan !== undefined
+        if (!this.quiet) this.planChosen = false
         // A new turn starts with no plan: the last one's described work that's done.
         this.tell({ since: startedAt, doing: '', tasks: [] })
         break
@@ -354,7 +384,7 @@ export class ChatMirror {
         this.asked(event.request)
         break
       case 'approval.resolved':
-        this.askResolved(event.id)
+        this.askResolved(event.id, event.by === 'mode' ? (event.mode ?? null) : undefined)
         break
       case 'user_input.requested':
         this.questioned(event.request)
@@ -525,7 +555,24 @@ export class ChatMirror {
       const made = toolRow(row, kept, this.cwd)
       if (made.file && this.turn) this.turn.files = mergeFiles(this.turn.files, [made.file])
     }
-    this.put(this.asking(toolRow(row, kept, this.cwd)))
+    const shown = this.asking(toolRow(row, kept, this.cwd))
+    this.put(shown)
+    this.doingNow(row, shown)
+  }
+
+  /** The step the line over the chat box names: the one that started last and still runs.
+      Once it ends the line goes back to its word until the next step starts. Told only when
+      a step starts or ends, never per streamed piece. */
+  private doingStep: string | undefined
+  private doingNow(row: string, shown: ToolRow): void {
+    if (shown.state === 'running') {
+      this.doingStep = row
+      const doing = doingOf(shown)
+      if (this.info.doing !== doing) this.tell({ doing })
+    } else if (this.doingStep === row) {
+      this.doingStep = undefined
+      if (this.info.doing) this.tell({ doing: '' })
+    }
   }
 
   /** A row as it stands while an ask about it is open: asking, with "don't ask again". */
@@ -837,6 +884,12 @@ export class ChatMirror {
     }
   }
 
+  /** The folder a new chat's agent works in, once the server made it (a chat with no project
+      starts without one): its rows read paths from it from then on. */
+  useFolder(folder: string): void {
+    if (!this.cwd) this.cwd = folder
+  }
+
   private asked(request: ApprovalRequest): void {
     if (this.asks.has(request.id)) return
     // In a log the ask is only noted: most were answered long ago, and how isn't recorded.
@@ -854,8 +907,9 @@ export class ChatMirror {
     this.asks.set(request.id, { request, row, own: step === undefined, state: 'open' })
     this.askRows.set(row, request.id)
     const item = step === undefined ? undefined : this.rowAt(step)
-    if (item?.kind === 'tool') this.put({ ...item, state: 'asking', always: ALWAYS })
-    else this.put(this.ownRow(row, request))
+    if (item?.kind === 'tool')
+      this.put(turnWide({ ...item, state: 'asking', always: ALWAYS }, request))
+    else this.put(turnWide(this.ownRow(row, request), request))
   }
 
   private showOpenAsks(): void {
@@ -877,9 +931,13 @@ export class ChatMirror {
     this.put(step ? toolRow(item.id, step.item, this.cwd) : { ...rest, state: 'running' })
   }
 
-  private askResolved(id: string): void {
+  /** `by`: the mode that allowed it (`null`: one the server didn't name), not the person. */
+  private askResolved(id: string, by?: ApprovalMode | null): void {
     const ask = this.asks.get(id)
     if (!ask) return
+    // Allowed by the mode the person chose, not by their own Allow: a quiet line says so, in
+    // a log too, where it stands after the step it allowed.
+    if (by !== undefined) this.note(`mode:${id}`, allowedBy(by ?? undefined), false)
     if (!ask.row) {
       this.asks.delete(id)
       return
@@ -1088,7 +1146,19 @@ export class ChatMirror {
     this.put({ id, kind: 'notice', text, ...(warn ? { tone: 'warn' as const } : {}) })
   }
 
+  /** Whether the window turned plan mode on or off since the last turn it saw start. */
+  get planWasChosen(): boolean {
+    return this.planChosen
+  }
+
+  /** A chat read anew keeps the plan choice the window made in the mirror it replaces. */
+  keepPlanChoice(): void {
+    this.planChosen = true
+  }
+
   patchInfo(info: Partial<ChatInfo>): void {
+    if (info.setup && (info.setup.plan === true) !== (this.info.setup.plan === true))
+      this.planChosen = true
     this.tell(info)
   }
 

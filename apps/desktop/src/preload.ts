@@ -95,6 +95,7 @@ const api = {
     webContentsId: number,
     act:
       | { kind: 'page' }
+      | { kind: 'settled' }
       | { kind: 'script'; code: string }
       | { kind: 'capture' }
       | { kind: 'load'; url: string },
@@ -102,6 +103,12 @@ const api = {
     ipcRenderer.invoke('harness:agentBrowserAct', webContentsId, act).then(agentActAnswer),
   revealProjectFile: (path: string, projectPath: string): Promise<void> =>
     ipcRenderer.invoke('harness:revealProjectFile', path, projectPath),
+  /** '' when it opened, 'shown' when it was shown in its folder instead, 'failed' otherwise. */
+  openProjectFile: (path: string, projectPath: string): Promise<string> =>
+    ipcRenderer.invoke('harness:openProjectFile', path, projectPath),
+  /** The Browser's address of a page of the chat's folder (project-pages.ts), or null. */
+  pageForProjectFile: (path: string, projectPath: string): Promise<string | null> =>
+    ipcRenderer.invoke('harness:pageForProjectFile', path, projectPath),
   savePastedFile: (file: {
     name: string
     type: string

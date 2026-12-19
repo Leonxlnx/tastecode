@@ -254,7 +254,7 @@ export function SkillList({ cwd, project }: { cwd: string; project: string | nul
           ) : !state.agent ? (
             <p className="yl-set__loading">No agent is installed yet.</p>
           ) : !cwd ? (
-            <p className="yl-set__loading">Pick a project in the sidebar first.</p>
+            <p className="yl-set__loading">Open a project first.</p>
           ) : !current?.known ? (
             current?.error ? (
               <p className="yl-set__loading">{current.error}</p>

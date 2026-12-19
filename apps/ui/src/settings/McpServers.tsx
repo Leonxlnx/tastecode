@@ -59,11 +59,16 @@ function stateOf(server: AgentMcpServer, waiting: boolean): { text: string; high
   return { text: '' }
 }
 
-/** When chats get a change: running ones once they finish, or the next ones. */
-const applies = (when: 'running' | 'new' | undefined) =>
-  when === 'running'
-    ? 'Running chats pick it up once they finish what they’re on.'
-    : 'New and resumed chats get it.'
+/** When chats get a change: running ones once they finish, or the next ones. With `gone` the
+    change takes the server away (removed, or off here), so they go without it. */
+export const applies = (when: 'running' | 'new' | undefined, gone = false) =>
+  gone
+    ? when === 'running'
+      ? 'Running chats stop using it once they finish what they’re on.'
+      : 'New and resumed chats go without it.'
+    : when === 'running'
+      ? 'Running chats pick it up once they finish what they’re on.'
+      : 'New and resumed chats get it.'
 
 function ServerRow({
   server,
@@ -242,7 +247,10 @@ function ServerRow({
                   data-ink=""
                   disabled={busy !== null}
                   onClick={() =>
-                    void run('remove', (done) => `Removed ${server.name}. ${applies(done.applies)}`)
+                    void run(
+                      'remove',
+                      (done) => `Removed ${server.name}. ${applies(done.applies, true)}`,
+                    )
                   }
                 >
                   {busy === 'remove' && <RunningIcon kind="chase" />}
@@ -262,7 +270,8 @@ function ServerRow({
                     act(
                       'Turn off here',
                       'turnOff',
-                      (done) => `${server.name} is off in this project. ${applies(done.applies)}`,
+                      (done) =>
+                        `${server.name} is off in this project. ${applies(done.applies, true)}`,
                     )}
                   {server.can.turnOn &&
                     act(
@@ -533,7 +542,7 @@ export function McpServers({ cwd, project }: { cwd: string; project: string | nu
           ) : !state.agent ? (
             <p className="yl-set__loading">No agent is installed yet.</p>
           ) : !cwd ? (
-            <p className="yl-set__loading">Pick a project in the sidebar first.</p>
+            <p className="yl-set__loading">Open a project first.</p>
           ) : servers === null ? (
             current?.error ? (
               <p className="yl-set__loading">{current.error}</p>

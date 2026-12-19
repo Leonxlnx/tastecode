@@ -155,3 +155,82 @@ describe('an agent that never reports its sign-in', () => {
     expect(runs('opencode:big-pickle')).toBeNull()
   })
 })
+
+describe('older generations', () => {
+  const lineage = (id: string, family?: string, isDefault = false) => ({
+    id,
+    name: id,
+    efforts: [],
+    ...(family ? { family } : {}),
+    ...(isDefault ? { default: true } : {}),
+  })
+  const older = (models: ReturnType<typeof lineage>[]) => {
+    roster.complete = true
+    roster.agents = [{ ...agent('x', true, []), models }]
+    return usable(roster.agents, true)[0]!
+      .models.filter((m) => m.older)
+      .map((m) => m.model)
+  }
+
+  it('folds what the Claude Code adapter lists behind its current generation', () => {
+    // The families and order of the adapter's live fixture (adapter-claude-code adapter.test.ts).
+    expect(
+      older([
+        lineage('claude-fable-5-1[1m]', 'claude-fable'),
+        lineage('claude-opus-5-5', 'claude-opus', true),
+        lineage('claude-sonnet-5-5', 'claude-sonnet'),
+        lineage('claude-haiku-5-5', 'claude-haiku'),
+        lineage('claude-fable-5[1m]', 'claude-fable'),
+        lineage('opus[1m]', 'claude-opus'),
+        lineage('sonnet', 'claude-sonnet'),
+        lineage('claude-opus-4-8', 'claude-opus'),
+        lineage('claude-opus-4-7', 'claude-opus'),
+        lineage('claude-opus-4-6', 'claude-opus'),
+        lineage('claude-sonnet-4-6', 'claude-sonnet'),
+        lineage('claude-opus-4-5', 'claude-opus'),
+        lineage('haiku', 'claude-haiku'),
+      ]),
+    ).toEqual([
+      'claude-fable-5[1m]',
+      'opus[1m]',
+      'sonnet',
+      'claude-opus-4-8',
+      'claude-opus-4-7',
+      'claude-opus-4-6',
+      'claude-sonnet-4-6',
+      'claude-opus-4-5',
+      'haiku',
+    ])
+  })
+
+  it('folds what the Codex adapter lists (codex-cli 0.163)', () => {
+    expect(
+      older([
+        lineage('gpt-6-astra', 'gpt-astra'),
+        lineage('gpt-6.1-sol', 'gpt-sol', true),
+        lineage('gpt-5.6-terra', 'gpt-terra'),
+        lineage('gpt-6-luna', 'gpt-luna'),
+        lineage('gpt-6-sol', 'gpt-sol'),
+        lineage('gpt-5.6-sol', 'gpt-sol'),
+        lineage('gpt-5.6-luna', 'gpt-luna'),
+        lineage('codex-auto'),
+      ]),
+    ).toEqual(['gpt-6-sol', 'gpt-5.6-sol', 'gpt-5.6-luna'])
+  })
+
+  it('folds what the Grok adapter lists', () => {
+    expect(
+      older([
+        lineage('grok-4.7', 'grok', true),
+        lineage('grok-4.7-build-fast', 'grok-build-fast'),
+        lineage('grok-4.6', 'grok'),
+        lineage('grok-4.5', 'grok'),
+      ]),
+    ).toEqual(['grok-4.6', 'grok-4.5'])
+  })
+
+  it('keeps every model of an agent that names no families, and the default', () => {
+    expect(older([lineage('a'), lineage('b'), lineage('c')])).toEqual([])
+    expect(older([lineage('new', 'f'), lineage('old', 'f', true)])).toEqual([])
+  })
+})

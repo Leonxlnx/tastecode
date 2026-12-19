@@ -61,10 +61,11 @@ describe("the model's line's words", () => {
     expect(css).toMatch(/\.yl-chat__model \.nd-effort-trigger \{\s*row-gap:\s*20px;/)
   })
 
-  it('take the whole row in a narrow box, the line ending above Send', () => {
-    const narrow = css.slice(css.indexOf('@container yl-chat (width < 300px)'))
-    expect(narrow).toMatch(/\.yl-chat__model \{\s*max-width:\s*100%;\s*margin-right:\s*0;/)
-    expect(narrow).toMatch(/\.yl-chat__row \{\s*padding-bottom:\s*11px;/)
+  it('keep clear of Send in a narrow box too: Send sits on the last line, inside the card', () => {
+    // A narrow box used to give the model's line the whole width (Send hung in a notch under the
+    // card); with Send inside the card that put it over the effort ("Higl", 19 Dec at 903 px).
+    expect(css).not.toContain('@container yl-chat (width < 300px)')
+    expect(rule(/\n\.yl-chat__model/)).toMatch(/margin-right:\s*calc\(var\(--yl-send\)/)
   })
 })
 

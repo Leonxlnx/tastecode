@@ -1,0 +1,358 @@
+/* ---------- The first start's steps (features/onboard/Onboarding.tsx) ----------
+   A modal layer over the whole window on New chat's own backdrop. One column: the title, its
+   line, the step's content and the foot share one left edge; rows hang their hover card out
+   past it, so their icons stand on that edge. Only the designer's tokens; with reduced motion
+   nothing moves. */
+
+.f-onboard--window {
+  position: fixed;
+  inset: 0;
+  isolation: isolate;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--nd-main-bg);
+  color: var(--nd-text);
+  overflow: hidden;
+}
+
+.f-onboard--window::backdrop {
+  background: transparent;
+}
+
+.f-onboard--window:not([open]) {
+  display: none;
+}
+
+.f-onboard__drag {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--nd-head-h);
+  -webkit-app-region: drag;
+}
+
+.f-onboard__stage {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: calc(var(--nd-head-h) + 24px) 40px 48px;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+}
+
+.f-onboard__step {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 540px);
+  min-width: 0;
+  animation: f-onboard-in var(--nd-glide-dur) var(--nd-glide) both;
+}
+
+@keyframes f-onboard-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+.f-onboard__title {
+  margin: 0;
+  color: var(--nd-text);
+  font: 600 30px / 36px var(--font-ui);
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+
+.f-onboard__lead {
+  margin: 10px 0 0;
+  color: var(--nd-text-2);
+  font: 400 15px / 22px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.f-onboard__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.f-onboard__body {
+  margin-top: 28px;
+  max-height: max(240px, calc(100vh - var(--nd-head-h) - 300px));
+  overflow-y: auto;
+  /* Room for the rows' hover cards, which hang out past the left edge. */
+  margin-inline: -12px;
+  padding-inline: 12px;
+}
+
+/* ---------- The welcome ---------- */
+
+.f-onboard__step[data-hero] {
+  width: min(100%, 560px);
+}
+
+.f-onboard__mark {
+  width: 56px;
+  height: 56px;
+  margin-bottom: 28px;
+  border-radius: 14px;
+  corner-shape: squircle;
+  animation: f-onboard-mark 640ms var(--nd-glide) both;
+}
+
+@keyframes f-onboard-mark {
+  from {
+    opacity: 0;
+    scale: 0.92;
+  }
+}
+
+.f-onboard__step[data-hero] .f-onboard__title {
+  font-size: 44px;
+  line-height: 50px;
+  letter-spacing: -0.03em;
+}
+
+.f-onboard__step[data-hero] .f-onboard__lead {
+  margin-top: 12px;
+  font-size: 17px;
+  line-height: 24px;
+}
+
+.f-onboard__step[data-hero] .f-onboard__body {
+  margin-top: 36px;
+  max-height: none;
+  overflow: visible;
+}
+
+.f-onboard__points {
+  display: grid;
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.f-onboard__point {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: f-onboard-in 520ms var(--nd-glide) both;
+  animation-delay: calc(160ms + var(--at, 0) * 90ms);
+}
+
+.f-onboard__point-title {
+  color: var(--nd-text);
+  font: 500 14px / 20px var(--font-ui);
+}
+
+.f-onboard__point-text {
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.f-onboard__step[data-hero] .f-onboard__foot {
+  margin-top: 40px;
+}
+
+/* ---------- Lists ---------- */
+
+.f-onboard__list {
+  display: flex;
+  flex-direction: column;
+  margin-inline: -10px;
+}
+
+.f-onboard__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: calc(var(--yl-r-panel) - 4px);
+  corner-shape: squircle;
+  color: var(--nd-text);
+  text-align: left;
+}
+
+.f-onboard__row > .yl-set__words {
+  flex: 1;
+  min-width: 0;
+}
+
+button.f-onboard__row {
+  width: 100%;
+  transition: background-color var(--dur-hover) ease;
+}
+
+button.f-onboard__row:hover,
+.f-onboard__choice[data-on] {
+  background: var(--yl-menu-hover);
+}
+
+.f-onboard__choice[data-on] .yl-set__about {
+  color: var(--nd-text-2);
+}
+
+.f-onboard__row:focus-visible,
+.f-onboard__go:focus-visible,
+.f-onboard__skip:focus-visible,
+.f-onboard__back:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.f-onboard__fold .yl-set__icon {
+  color: var(--nd-text-3);
+  rotate: -90deg;
+  transition: rotate var(--nd-glide-dur) var(--nd-glide);
+}
+
+.f-onboard__fold[aria-expanded='true'] .yl-set__icon {
+  rotate: 0deg;
+}
+
+.f-onboard__install {
+  margin: -2px 0 6px;
+  padding: 0 10px 0 36px;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.f-onboard__install code {
+  font: 400 11.5px / 16px var(--font-mono);
+  color: var(--nd-text);
+}
+
+.f-onboard__looking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+/* The picker inside the flow: its words and foot on the column's edge. */
+.f-onboard .yl-ip__about,
+.f-onboard .yl-ip__done,
+.f-onboard .yl-ip__total {
+  padding-inline: 0;
+}
+
+/* ---------- The foot: Back | where it stands | the way past and the main action ---------- */
+
+.f-onboard__foot {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  margin-top: 28px;
+}
+
+.f-onboard__start {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.f-onboard__end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.f-onboard__dots {
+  display: flex;
+  gap: 5px;
+}
+
+.f-onboard__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgb(var(--yl-fg) / 16%);
+  transition:
+    width var(--nd-glide-dur) var(--nd-glide),
+    background-color var(--nd-glide-dur) var(--nd-glide);
+}
+
+.f-onboard__dot[data-on] {
+  width: 14px;
+  background: var(--nd-text);
+}
+
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__go {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  font: 500 13px / 1 var(--font-ui);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.f-onboard__back {
+  margin-left: -14px;
+}
+
+.f-onboard__back,
+.f-onboard__skip {
+  color: var(--nd-text-2);
+}
+
+.f-onboard__back:hover,
+.f-onboard__skip:hover {
+  color: var(--nd-text);
+}
+
+.f-onboard__go {
+  padding: 0 18px;
+  background: var(--nd-text);
+  color: var(--yl-on-ink);
+}
+
+.f-onboard__go:hover {
+  background: var(--yl-ink-hover);
+}
+
+.f-onboard__skip:disabled,
+.f-onboard__go:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+@media (max-width: 960px) {
+  .f-onboard__step[data-hero] .f-onboard__title {
+    font-size: 38px;
+    line-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-onboard__step,
+  .f-onboard__mark,
+  .f-onboard__point {
+    animation: none;
+  }
+
+  .f-onboard__dot,
+  .f-onboard__fold .yl-set__icon,
+  button.f-onboard__row {
+    transition: none;
+  }
+}

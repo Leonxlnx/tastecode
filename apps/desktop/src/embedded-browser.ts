@@ -9,6 +9,7 @@ import type {
   WebPreferences,
 } from 'electron'
 import { boundConsoleMessages, endFloodingPage, slowDownPage } from './browser-console.js'
+import { isPageUrl, PAGE_SCHEME, projectPages, refuseFileRequest } from './project-pages.js'
 import { tellBrowserPageFlooded, type BrowserEmbedder } from './browser-page-state.js'
 import type { BrowserPermissions } from './browser-permissions.js'
 import {
@@ -187,7 +188,10 @@ export function configureEmbeddedBrowser(
     // opens a pop-up window only under its own rules.
     ;(webPreferences as WebPreferences & { disablePopups?: boolean }).disablePopups = false
 
-    if (!isBrowserGuestUrl(params['src'], true)) event.preventDefault()
+    // A chat's own page (project-pages.ts) only in the user's own tab, never the agent's.
+    const userTab = webPreferences.partition === BROWSER_PARTITION
+    const src = params['src']
+    if (!isBrowserGuestUrl(src, true) && !(userTab && isPageUrl(src))) event.preventDefault()
   })
 
   owner.on('did-attach-webview', (_event, guest) => {
@@ -366,8 +370,20 @@ export function guardBrowserContents(
     window.destroy()
   })
 
+  // A chat's own page stays in the user's own tab: the app opens it there, and a page moves only
+  // to another page of the same chat's folder (same grant). The web never reaches one.
+  const userTab = () => browserSessionKind(contents.session) === 'user'
+  const samePages = (url: string) => {
+    try {
+      return new URL(url).host === new URL(contents.getURL()).host && isPageUrl(contents.getURL())
+    } catch {
+      return false
+    }
+  }
   contents.on('will-navigate', (event, url) => {
-    if (!isBrowserGuestUrl(url)) event.preventDefault()
+    if (isBrowserGuestUrl(url)) return
+    if (userTab() && isPageUrl(url) && samePages(url)) return
+    event.preventDefault()
   })
   contents.on('will-redirect', (event, url) => {
     if (!isBrowserGuestUrl(url)) event.preventDefault()
@@ -377,9 +393,21 @@ export function guardBrowserContents(
     gate.reset()
     pressed.reset()
     // A page that still ends up off the web gets unloaded.
-    if (!isBrowserGuestUrl(url, true)) {
+    if (!isBrowserGuestUrl(url, true) && !(userTab() && isPageUrl(url))) {
       void contents.loadURL('about:blank').catch(() => {})
+      return
     }
+    if (isPageUrl(url)) shown.add(new URL(url).host)
+    else {
+      // The tab moved on to the web: the chat pages it showed answer nothing any more.
+      for (const grant of shown) projectPages.revoke(grant)
+      shown.clear()
+    }
+  })
+  // The chat pages this tab showed answer nothing once it closes (project-pages.ts).
+  const shown = new Set<string>()
+  contents.on('destroyed', () => {
+    for (const grant of shown) projectPages.revoke(grant)
   })
 }
 
@@ -468,9 +496,16 @@ export function configureBrowserSession(
       cancel:
         details.resourceType === 'mainFrame' &&
         !isBrowserGuestUrl(details.url, true) &&
+        !(kind === 'user' && isPageUrl(details.url)) &&
         !isExtensionBackground(details.url, details.webContents),
     })
   })
+  // No file: request at all, of any kind (page, frame, picture, script) and to any host: a
+  // file://host/... address would reach another machine over the network. A chat's pages come
+  // from the app's own scheme, which only the user's session serves.
+  browserSession.protocol?.handle('file', refuseFileRequest)
+  if (kind === 'user')
+    browserSession.protocol?.handle(PAGE_SCHEME, (request) => projectPages.serve(request))
   if (kind !== 'user') {
     browserSession.setPermissionCheckHandler(() => false)
     browserSession.setPermissionRequestHandler((_contents, _permission, callback) =>

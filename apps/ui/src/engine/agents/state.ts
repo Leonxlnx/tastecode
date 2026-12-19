@@ -8,7 +8,15 @@ import type { Agent, AgentAccount, AgentModel, ChatMode, SignInTerminal } from '
 import type { Capabilities, Model, ProviderId } from '../core/dev'
 import { DEFAULT_ACCOUNT, type ProviderAccount, type SourceDetail } from '../core/roster'
 import type { Source } from '../core/types'
-import { limitsOf, live, resetsOf, rowsOf, standingOf, type LimitSource } from './limits'
+import {
+  limitsOf,
+  live,
+  resetsOf,
+  rowsOf,
+  standingOf,
+  windowFull,
+  type LimitSource,
+} from './limits'
 import { givenLabel, PROVIDER_DEFAULT } from './words'
 
 /** What `auth.status` said for one account, or why it could not say. */
@@ -29,6 +37,8 @@ export type AgentsInput = {
   terminals?: ReadonlyMap<string, SignInTerminal>
   /** The accounts spending a limit reset now, by `accountKey`. Absent: none. */
   resetting?: ReadonlySet<string>
+  /** What each account's open limit-reset dialog shows, by `accountKey`. Absent: none. */
+  resetTerminals?: ReadonlyMap<string, SignInTerminal>
   /** A sign-in or sign-out that failed, by `accountKey`. */
   problems: ReadonlyMap<string, string>
   /** By `limitKey(provider, account)`, with when they were read. */
@@ -105,6 +115,13 @@ function accountOf(
       ? limitsOf(rowsOf(held?.source)).map((limit) => live(limit, input.now))
       : []
   const resets = signedIn && !metered ? resetsOf(rowsOf(held?.source)) : undefined
+  // Offered only where the agent declares a reset dialog of its own and a window is full now.
+  const resetInAgent =
+    signedIn === true &&
+    !metered &&
+    !!source.capabilities?.limitResetCommand &&
+    windowFull(rowsOf(held?.source), input.now)
+  const resetTerminal = input.resetTerminals?.get(key)
   const account: AgentAccount = {
     id,
     builtIn: id === DEFAULT_ACCOUNT,
@@ -121,6 +138,8 @@ function accountOf(
     ...(problem ? { problem } : {}),
     ...(resets ? { resets } : {}),
     ...(input.resetting?.has(key) ? { resetting: true } : {}),
+    ...(resetInAgent ? { resetInAgent: true } : {}),
+    ...(resetTerminal ? { resetTerminal } : {}),
   }
   const { standing, until } = standingOf(account, input.now)
   account.standing = standing

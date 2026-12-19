@@ -48,6 +48,20 @@ export function limitsOf(rows: readonly ProviderLimit[]): AgentLimit[] {
 }
 
 /** A limit as it stands now: a window whose reset has passed has started over. */
+/**
+ * Whether a limit window is full with its reset still ahead, read as the server reads it before
+ * it opens an engine's own limit-reset dialog (apps/server limit-reset.ts `limitWindowFull`):
+ * the raw share, never the rounded one, so 99.6 % is not full.
+ */
+export function windowFull(rows: readonly ProviderLimit[], now: number): boolean {
+  return rows.some(
+    (row) =>
+      row.action === undefined &&
+      row.usedPercent >= 100 &&
+      (row.resetsAt === undefined || row.resetsAt > now),
+  )
+}
+
 export function live(limit: AgentLimit, now: number): AgentLimit {
   if (!limit.resetsAt || limit.resetsAt > now) return limit
   const { resetsAt: _passed, ...rest } = limit

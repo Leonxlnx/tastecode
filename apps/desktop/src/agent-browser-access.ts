@@ -13,6 +13,8 @@ import { browserGuestUrl, isAgentSessionGuest, setAgentDrivenGuest } from './emb
 /** What the window may ask main to do on an agent's page. */
 export type AgentBrowserAct =
   | { kind: 'page' }
+  /** The page after a click: once a navigation the click started has committed. */
+  | { kind: 'settled' }
   | { kind: 'script'; code: string }
   | { kind: 'isolated'; code: string }
   | { kind: 'capture' }
@@ -36,6 +38,9 @@ type Guest = Pick<
   | 'capturePage'
   | 'loadURL'
   | 'isDestroyed'
+  | 'isLoading'
+  | 'on'
+  | 'removeListener'
 >
 
 /** The guest an agent may use, or an error. `lookup` is webContents.fromId. */
@@ -49,7 +54,7 @@ export function agentGuest<T extends Guest>(id: unknown, lookup: (id: number) =>
 export function parseAgentAct(value: unknown): AgentBrowserAct {
   const act = value as Partial<Record<string, unknown>> | null
   const kind = typeof act === 'object' && act !== null ? act['kind'] : undefined
-  if (kind === 'page' || kind === 'capture') return { kind }
+  if (kind === 'page' || kind === 'settled' || kind === 'capture') return { kind }
   if (kind === 'script' || kind === 'isolated') {
     const code = act!['code']
     if (typeof code === 'string' && code.length <= MAX_SCRIPT) return { kind, code }
@@ -115,6 +120,8 @@ export async function runAgentAct(guest: Guest, act: AgentBrowserAct): Promise<u
   switch (act.kind) {
     case 'page':
       return { url: guest.getURL(), title: guest.getTitle() }
+    case 'settled':
+      return settledPage(guest)
     case 'script':
       return guest.executeJavaScript(act.code)
     case 'isolated':
@@ -125,4 +132,57 @@ export async function runAgentAct(guest: Guest, act: AgentBrowserAct): Promise<u
       await guest.loadURL(act.url)
       return { url: guest.getURL(), title: guest.getTitle() }
   }
+}
+
+/** How long a click has to start a navigation before its page counts as staying. */
+export const SETTLE_START_MS = 400
+/** How long a navigation a click started may take to commit; after it, the address is unknown. */
+export const SETTLE_MAX_MS = 10_000
+
+type Settling = Pick<Guest, 'getURL' | 'getTitle' | 'isLoading' | 'on' | 'removeListener'>
+
+/**
+ * The page after a click. A link's click starts its navigation after the click's script has
+ * returned, so the address read at once is still the page being left (the server's grant for
+ * the turn's Browser steps went by that address). This waits until a main-frame navigation
+ * that starts within SETTLE_START_MS has committed, failed or stopped, and reads the address
+ * then. One that has not committed after SETTLE_MAX_MS gives an empty address: the server
+ * then treats the site as unknown and asks.
+ */
+export async function settledPage(
+  guest: Settling,
+  startMs = SETTLE_START_MS,
+  maxMs = SETTLE_MAX_MS,
+): Promise<{ url: string; title: string }> {
+  const on = guest.on.bind(guest) as (name: string, listener: (...args: any[]) => void) => unknown
+  const off = guest.removeListener.bind(guest) as (
+    name: string,
+    listener: (...args: any[]) => void,
+  ) => unknown
+  const wait = (names: string[], ms: number, accept: (...args: any[]) => boolean = () => true) =>
+    new Promise<boolean>((resolve) => {
+      const listener = (...args: any[]) => {
+        if (accept(...args)) done(true)
+      }
+      const timer = setTimeout(() => done(false), ms)
+      const done = (happened: boolean) => {
+        clearTimeout(timer)
+        for (const name of names) off(name, listener)
+        resolve(happened)
+      }
+      for (const name of names) on(name, listener)
+    })
+  // Electron: did-start-navigation(event, url, isInPlace, isMainFrame).
+  const started =
+    guest.isLoading() ||
+    (await wait(
+      ['did-start-navigation'],
+      startMs,
+      (_event, _url, isInPlace, isMainFrame) => isMainFrame === true && isInPlace !== true,
+    ))
+  if (started && guest.isLoading()) {
+    const ended = await wait(['did-navigate', 'did-fail-load', 'did-stop-loading'], maxMs)
+    if (!ended) return { url: '', title: guest.getTitle() }
+  }
+  return { url: guest.getURL(), title: guest.getTitle() }
 }

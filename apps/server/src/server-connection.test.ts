@@ -9,7 +9,7 @@ import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
-import { startServer } from './server.js'
+import { LIMIT_RESET_WINDOW_ONLY, startServer } from './server.js'
 import type { Store } from './store.js'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 
@@ -671,6 +671,42 @@ describe('rejected websocket connections', () => {
     }
   })
 
+  // Only the person changes how much a chat may do. An agent's command, an MCP server or a
+  // page in the Browser is a local process or page without the window's token: whatever it
+  // sends, the chat's mode stays as it is.
+  it.each([
+    { who: 'a local process (an agent command, an MCP server)', origin: undefined },
+    { who: 'a page in the Browser', origin: 'http://127.0.0.1:5102' },
+    { who: 'a page on the web', origin: 'https://evil.example' },
+  ])("never lets $who change a chat's mode on the desktop app's server", async ({ origin }) => {
+    const { port } = await listen(undefined, 'window-a')
+    const intruder = new WebSocket(
+      `ws://127.0.0.1:${port}`,
+      ['tastecode'],
+      origin ? { origin } : {},
+    )
+    intruder.on('open', () =>
+      intruder.send(
+        JSON.stringify({
+          id: 'mode',
+          method: 'thread.setApproval',
+          params: { threadId: 't', approval: 'full' },
+        }),
+      ),
+    )
+    const messages: unknown[] = []
+    intruder.on('message', (message) => messages.push(message))
+    try {
+      const [code] = await once(intruder, 'close')
+      expect(code).toBe(1008)
+      expect(messages).toEqual([])
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(state.approvals.size).toBe(0)
+    } finally {
+      intruder.terminate()
+    }
+  })
+
   it('uses the explicitly configured renderer origin instead of the dev port', async () => {
     vi.stubEnv('HARNESS_RENDERER_ORIGIN', 'http://127.0.0.1:6100')
     const { port } = await listen()
@@ -1042,6 +1078,23 @@ describe('provider accounts', () => {
         'usage.consumeReset(codex, work)',
         'usage.consumeReset(codex, undefined)',
       ])
+    } finally {
+      client.terminate()
+    }
+  })
+
+  it('opens no limit reset for a caller that is not the app window, and lets it type into none', async () => {
+    // No window token: every connection here is some other program, not the proven window.
+    const { port } = await listen()
+    const { client, ask } = await connect(port)
+    try {
+      const refused = (await ask('usage.openLimitReset', {
+        provider: 'claude-code',
+        columns: 100,
+        rows: 30,
+      })) as { error?: { message?: string } }
+      expect(refused.error?.message).toBe(LIMIT_RESET_WINDOW_ONLY)
+      expect(state.handled.some((one) => one.includes('openLimitReset'))).toBe(false)
     } finally {
       client.terminate()
     }

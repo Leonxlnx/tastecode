@@ -17,6 +17,7 @@ import { ImportOffer } from '../features/imports/ImportOffer'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
 import { useFolderDrop } from '../features/sidebar/folderDrop'
 import { Welcome } from '../Welcome'
+import { useOnboardAsked } from '../features/onboard/state'
 import { afterSettings, mayMoveFocus, shownAddress, shownChatBox, shownField } from './focusReturn'
 import { recentFirst, rests } from './rest'
 import { ChatView } from '../chat/ChatView'
@@ -557,6 +558,14 @@ export function NewDesign() {
     inTab('settings', true)
   }
   useEffect(() => onSettingsAsk((section) => openSettings(section)))
+  // Settings › General's ask to see the first start's steps again: they come up on New chat.
+  const onboardAsked = useOnboardAsked()
+  const onboardSeen = useRef(onboardAsked)
+  useEffect(() => {
+    if (onboardAsked === onboardSeen.current) return
+    onboardSeen.current = onboardAsked
+    go('new-chat')
+  })
   const openProfile = () => {
     if (active === 'profile') return
     if (panel.open && panel.wide) setWide(false)
@@ -1146,7 +1155,6 @@ export function NewDesign() {
               inert={!on}
             >
               {tab.page === 'new-chat' && <HomeBackdrop />}
-              {tab.page === 'new-chat' && <Welcome onDone={focusBox} />}
               {tab.page === 'new-chat' && <HomeLine />}
               {tab.page === 'new-chat' && <Composer onSent={(sent) => turn(`chat:${sent}`)} />}
               {id && (
@@ -1225,6 +1233,12 @@ export function NewDesign() {
           )
         })}
       </main>
+      <Welcome
+        onDone={() => {
+          go('new-chat')
+          focusBox()
+        }}
+      />
       {newProject.open && (
         <Suspense fallback={null}>
           <NewProject

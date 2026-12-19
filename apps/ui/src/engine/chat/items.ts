@@ -7,11 +7,13 @@
  * The words for tools and their details follow the desktop host's (host/chat/describe.ts),
  * which this stands in for.
  */
-import type { ChatItem, ChatToolKind } from '@yolren/contracts'
+import type { ChatHunk, ChatItem, ChatToolKind } from '@yolren/contracts'
 import { PRODUCT_NAME } from '../../product'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
+import { parseJsonSequence } from '../lib/tool-call-text.js'
 import { capped, parseDiff } from './diff'
 import { helperOf } from './helpers'
+import { globWords, grepWords } from './search-words'
 import { TOOL } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
@@ -41,6 +43,26 @@ export function shown(path: string, cwd: string): string {
     : full.startsWith(`${base}/`)
   return inside ? full.slice(base.length + 1) : path
 }
+
+/** A path as a row shows it: inside the chat's folder from there; outside it (an agent's own
+    folder under the account, say) by its name alone, never the folders above it. */
+export function label(path: string, cwd: string): string {
+  const inside = shown(path, cwd)
+  const absolute = /^([a-zA-Z]:)?[\\/]/.test(path)
+  if (!absolute || (cwd && inside !== path)) return inside
+  return slashes(path).split('/').filter(Boolean).pop() ?? path
+}
+
+/** What a tool search asked for: `select:A,B` loads tools by name, read as their names. */
+const toolQuery = (query: string) =>
+  query.startsWith('select:')
+    ? query
+        .slice('select:'.length)
+        .split(',')
+        .map((name) => plain(name.trim()))
+        .filter(Boolean)
+        .join(', ')
+    : oneLine(query)
 
 /** Whether two paths name the same file, however their slashes and case are written. */
 export const samePath = (a: string, b: string) =>
@@ -74,6 +96,12 @@ const OWN_SERVERS = ['tastecode', 'tastecode-simulator']
 const OWN_SKILL_PREFIX = 'tastecode:'
 
 /** A tool of the app's own servers named `<server>.<tool>` or `<server>_<tool>`: the tool. */
+/** The tool's own name when it is one of the app's own servers' tools, else undefined. */
+const ownToolName = (name: string): string | undefined => {
+  const server = name.startsWith('mcp__') ? (name.split('__')[1] ?? '') : ''
+  return ownTool(name) ?? (OWN_SERVERS.includes(server) ? name.split('__')[2] : undefined)
+}
+
 const ownTool = (name: string) => {
   for (const server of OWN_SERVERS) {
     if (name.startsWith(`${server}.`) || name.startsWith(`${server}_`))
@@ -147,6 +175,14 @@ function ownToolWords(
       return words('other', TOOL.computerKey, oneLine(str(fields['keys']), 60))
     case 'computer_scroll':
       return words('other', TOOL.computerScroll, point)
+    case 'app_read':
+      return words('read', TOOL.appRead)
+    case 'app_change':
+      return words(
+        'other',
+        TOOL.appChange,
+        `${oneLine(str(fields['key']), 40)}: ${oneLine(String(fields['value'] ?? ''), 40)}`,
+      )
   }
   return undefined
 }
@@ -197,14 +233,30 @@ export function describe(
   cwd: string,
 ): { tool: ChatToolKind; title: string; detail?: string } {
   const fields: Record<string, unknown> = args && !Array.isArray(args) ? args : {}
-  const path = shown(str(fields['file_path'] || fields['notebook_path'] || fields['path']), cwd)
+  const path = label(str(fields['file_path'] || fields['notebook_path'] || fields['path']), cwd)
   const some = (detail: string) => (detail ? { detail } : {})
   switch (name) {
     case 'Read':
       return { tool: 'read', title: TOOL.read, ...some(path) }
     case 'Glob':
+      return {
+        tool: 'search',
+        title: TOOL.search,
+        ...some(oneLine(globWords(str(fields['pattern']), str(fields['path']), cwd))),
+      }
     case 'Grep':
-      return { tool: 'search', title: TOOL.search, ...some(oneLine(str(fields['pattern']))) }
+      return {
+        tool: 'search',
+        title: TOOL.search,
+        ...some(
+          oneLine(
+            grepWords(str(fields['pattern']), str(fields['path']), cwd, {
+              glob: str(fields['glob']),
+              type: str(fields['type']),
+            }),
+          ),
+        ),
+      }
     case 'WebFetch':
       return { tool: 'web', title: TOOL.fetch, ...some(site(str(fields['url']))) }
     case 'WebSearch':
@@ -219,7 +271,9 @@ export function describe(
     case 'Skill':
       return { tool: 'other', title: TOOL.skill, ...some(shownSkill(str(fields['skill']))) }
     case 'ToolSearch':
-      return { tool: 'other', title: TOOL.findTools, ...some(oneLine(str(fields['query']))) }
+      return { tool: 'other', title: TOOL.findTools, ...some(toolQuery(str(fields['query']))) }
+    case 'AskUserQuestion':
+      return { tool: 'other', title: TOOL.question }
     case 'ExitPlanMode':
       return { tool: 'other', title: TOOL.plan, ...some(oneLine(str(fields['plan']), 120)) }
   }
@@ -233,7 +287,7 @@ export function describe(
         ? 'search'
         : 'other'
   const server = name.startsWith('mcp__') ? (name.split('__')[1] ?? '') : ''
-  const own = ownTool(name) ?? (OWN_SERVERS.includes(server) ? name.split('__')[2] : undefined)
+  const own = ownToolName(name)
   if (own) {
     const words = ownToolWords(own, fields)
     if (words) return words
@@ -244,6 +298,58 @@ export function describe(
     title: plain(name) || name,
     ...some(server || toolArgumentSnippet(args) || ''),
   }
+}
+
+/** The `changed` record of app_change's answer, wherever its envelope put it (text in JSON). */
+function changedIn(value: unknown, depth = 0): { key?: unknown; before?: unknown } | undefined {
+  if (depth > 6 || value === null || value === undefined) return undefined
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined
+    try {
+      return changedIn(JSON.parse(trimmed) as unknown, depth + 1)
+    } catch {
+      return undefined
+    }
+  }
+  if (typeof value !== 'object') return undefined
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = changedIn(entry, depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  const record = value as Record<string, unknown>
+  if (record['changed'] && typeof record['changed'] === 'object')
+    return record['changed'] as { key?: unknown; before?: unknown }
+  for (const entry of Object.values(record)) {
+    const found = changedIn(entry, depth + 1)
+    if (found) return found
+  }
+  return undefined
+}
+
+/**
+ * A finished `app_change` of the app's own tools: the value its Undo puts back, read from the
+ * tool's raw answer (`{"changed":{"key","before","after"}}`). Only this one tool's text is parsed,
+ * once when its call completes.
+ */
+function appUndo(
+  name: string,
+  text: string | undefined,
+  status: Item['status'],
+): { undo?: { key: string; value: string | boolean } } {
+  if (status !== 'completed' || !text || ownToolName(name) !== 'app_change') return {}
+  const rest = text.slice(text.indexOf('\n') + 1)
+  const changed = changedIn(parseJsonSequence(rest) ?? [])
+  const before = changed?.before
+  if (
+    typeof changed?.key === 'string' &&
+    (typeof before === 'string' || typeof before === 'boolean')
+  )
+    return { undo: { key: changed.key, value: before } }
+  return {}
 }
 
 const stateOf = (item: Item): ToolRow['state'] =>
@@ -268,6 +374,11 @@ function helper(id: string, item: Item, agent: Subagent): ToolRow {
     ...output,
     helper: helperOf(item, agent),
   }
+}
+
+const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
+  const shown = hunks.filter((hunk) => hunk.lines.length > 0)
+  return shown.length > 0 ? { hunks: capped(shown) } : {}
 }
 
 /**
@@ -301,12 +412,11 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
       tool: 'edit',
       name: 'edit',
       title: created ? TOOL.write : TOOL.edit,
-      ...(path ? { detail: path } : {}),
+      ...(path ? { detail: label(item.path || files[0]?.path || '', cwd) } : {}),
       state: stateOf(item),
       ...(path ? { file: { path, added, removed, ...(created ? { created } : {}) } } : {}),
-      ...(files.length > 0
-        ? { hunks: capped(files.flatMap((file) => file.hunks)) }
-        : clip(item.text)),
+      // A file still being written has a header and no lines yet: nothing to open.
+      ...(files.length > 0 ? withLines(files.flatMap((file) => file.hunks)) : clip(item.text)),
     }
   }
   if (item.type === 'tool_call') {
@@ -319,6 +429,7 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
       ...describe(call.name, call.args, cwd),
       state: stateOf(item),
       ...clip(call.output),
+      ...appUndo(call.name, item.text, item.status),
     }
   }
   return {

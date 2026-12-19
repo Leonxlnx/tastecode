@@ -1,4 +1,4 @@
-import type { FileEntry } from '@yolren/contracts'
+import type { Change, FileEntry } from '@yolren/contracts'
 import {
   lazy,
   Suspense,
@@ -20,6 +20,7 @@ import {
   createEntry,
   host,
   listFolder,
+  readChanges,
   readFile,
   renameEntry,
   revealEntry,
@@ -29,14 +30,17 @@ import {
 } from '../host'
 import {
   ArrowIcon,
+  BrowserIcon,
   CollapseIcon,
   DuplicateIcon,
+  ExternalIcon,
   FileIcon,
   FilePlusIcon,
   FolderPlusIcon,
   NewFileIcon,
   PathIcon,
   PencilIcon,
+  PhotoIcon,
   RefreshIcon,
   RelativePathIcon,
   SearchIcon,
@@ -46,11 +50,29 @@ import {
 import { reducedMotion } from '../pages/motion'
 import { ChevronIcon, FolderIcon, FolderOpenIcon, NewProjectIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
-import { Skeleton } from './Changes'
+import { LETTER, Skeleton, WORD } from './Changes'
 import type { EditorAgent, EditorHandle } from './CodeEditor'
-import { takeAsk, usePanelAsk } from '../features/links/open'
+import {
+  openFile,
+  opensInBrowser,
+  opensWithApp,
+  TARGET_KEYS,
+  takeAsk,
+  targetOf,
+  usePanelAsk,
+  type OpenFile,
+  type OpenTarget,
+} from '../features/links/open'
 import { bytes, Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
-import { noteOpened, preloadFiles, QuickOpen } from './QuickOpen'
+import {
+  filesFor,
+  Marked,
+  noteOpened,
+  preloadFiles,
+  QuickOpen,
+  readFiles,
+  useFiles,
+} from './QuickOpen'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
 import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
 import { copyText } from '../clipboard'
@@ -62,10 +84,13 @@ const PUSH_MS = 420
 const OPEN_ON_HOVER_MS = 650
 const NOTICE_MS = 3200
 
-/** Copies a path; says so in the panel's notice when the clipboard refuses (the window not
-    focused, no clipboard), as the other actions here say when they fail. */
+/** Copies a path and says so in the panel's notice, also when the clipboard refuses (the window
+    not focused, no clipboard), as the other actions here say what they did. */
 export const copyPath = (path: string, say: (text: string) => void): Promise<void> =>
-  copyText(path).catch(() => say("Couldn't copy the path."))
+  copyText(path).then(
+    () => say('Path copied.'),
+    () => say("Couldn't copy the path."),
+  )
 const DRAG_TYPE = 'application/x-yolren-path'
 const FRESH_MS = 1400
 const FIELD_CLOSE_MS = 160
@@ -80,6 +105,12 @@ const CARD_IN = {
 } as const
 const CARD_FADE_IN = { duration: 180, easing: 'ease', fill: 'backwards' } as const
 const BACK_MS = 300
+/** A path as the change letters are kept: one separator, one case (git writes / on Windows). */
+const changeKey = (path: string) =>
+  (WINDOWS ? path.toLowerCase() : path).replace(/[\\/]+/g, '/').replace(/\/$/, '')
+
+/** The pictures the viewer shows as pictures (and the tree marks as such). */
+const PICTURE = /\.(?:png|jpe?g|gif|webp|avif|svg|ico)$/i
 
 type Cover = { scale: string; origin: string }
 
@@ -154,6 +185,7 @@ export function FilesPane({ active }: PaneProps) {
   const [viewing, setViewing] = useState(false)
   const pushes = useRef(0)
   const [spins, setSpins] = useState(0)
+  const [filter, setFilter] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [menu, setMenu] = useState<{
@@ -285,6 +317,7 @@ export function FilesPane({ active }: PaneProps) {
     setSelected(null)
     setEditing(null)
     setQuick(null)
+    setFilter('')
   }, [root])
 
   useEffect(() => {
@@ -292,6 +325,37 @@ export function FilesPane({ active }: PaneProps) {
     void list(root)
     for (const dir of openDirs) void list(dir)
     preloadFiles(root)
+  }, [active, root, spins])
+
+  // What git says changed, as letters on the rows (and a dot on a folder that holds changes),
+  // read when the folder opens and on Refresh; nothing where the folder isn't a repository.
+  const [changes, setChanges] = useState<{
+    files: Map<string, Change['status']>
+    dirs: Set<string>
+  } | null>(null)
+  useEffect(() => {
+    if (!active || !root) return
+    let alive = true
+    void readChanges(root)
+      .then((data) => {
+        if (!alive) return
+        if (!data.repo) return setChanges(null)
+        // git names its top folder with / on Windows too: keys are written one way.
+        const files = new Map<string, Change['status']>()
+        const dirs = new Set<string>()
+        const top = changeKey(root)
+        for (const change of data.files) {
+          const key = changeKey(`${data.root}/${change.file}`)
+          files.set(key, change.status)
+          for (let at = key.lastIndexOf('/'); at > top.length; at = key.lastIndexOf('/', at - 1))
+            if (key.startsWith(`${top}/`)) dirs.add(key.slice(0, at))
+        }
+        setChanges({ files, dirs })
+      })
+      .catch(() => alive && setChanges(null))
+    return () => {
+      alive = false
+    }
   }, [active, root, spins])
 
   useEffect(() => {
@@ -323,6 +387,18 @@ export function FilesPane({ active }: PaneProps) {
     setViewing(true)
     const view = await readFile(path)
     setFile((now) => (now?.key === key ? { ...now, view } : now))
+  }
+
+  /** Back to the tree at a folder: it and every folder above it open, it selected. */
+  const toFolder = (dir: string) => {
+    back()
+    if (!root) return
+    const opened: string[] = []
+    for (let at = dir; at !== root && inside(at, root); at = parentOf(at)) opened.push(at)
+    setOpenDirs((all) => [...new Set([...all, ...opened])])
+    for (const one of opened) if (!tree[one]) void list(one)
+    setSelected(dir)
+    focusRow(dir)
   }
 
   const back = () => {
@@ -512,7 +588,13 @@ export function FilesPane({ active }: PaneProps) {
   const menuChoices = (path: string, dir: boolean): Choice[] => {
     const top = path === root
     const all: (Choice | false)[] = [
-      !dir && { id: 'open', label: 'Open', icon: <FileIcon /> },
+      !dir && { id: 'open', label: 'Open', icon: <FileIcon />, end: TARGET_KEYS.files },
+      opensInBrowser({ path, dir }) && {
+        id: 'browser',
+        label: 'Open in Browser',
+        icon: <BrowserIcon />,
+        end: TARGET_KEYS.browser,
+      },
       dir && { id: 'new-file', label: 'New file', icon: <NewFileIcon /> },
       dir && { id: 'new-folder', label: 'New folder', icon: <NewProjectIcon /> },
       !top && { id: 'rename', label: 'Rename', icon: <PencilIcon />, end: 'F2' },
@@ -523,6 +605,14 @@ export function FilesPane({ active }: PaneProps) {
         id: 'reveal',
         label: REVEAL,
         icon: <FolderOpenIcon />,
+        ...(top ? {} : { end: TARGET_KEYS.reveal }),
+      },
+      // Only what the desktop will open (never a folder: on macOS an app is a folder).
+      opensWithApp({ path, dir }) && {
+        id: 'system',
+        label: 'Open with default app',
+        icon: <ExternalIcon />,
+        end: TARGET_KEYS.system,
       },
     ]
     return all.filter((one): one is Choice => !!one)
@@ -539,6 +629,22 @@ export function FilesPane({ active }: PaneProps) {
     else if (id === 'copy-path') void copyPath(path, say)
     else if (id === 'copy-relative') void copyPath(path.slice(root.length + 1), say)
     else if (id === 'reveal') revealEntry(path)
+    else if (id === 'browser' || id === 'system') openOther(path, dir, id)
+  }
+
+  /** The chat folder's file, the way the links open it (features/links/open.ts). */
+  const asFile = (path: string, dir: boolean): OpenFile | null =>
+    root && inside(path, root) && path !== root ? { root, path: relativeTo(path, root), dir } : null
+
+  const openOther = (path: string, dir: boolean, target: OpenTarget) => {
+    const named = asFile(path, dir)
+    if (!named || (dir && target === 'system'))
+      return target === 'system' || target === 'reveal' ? revealEntry(path) : undefined
+    void openFile(named, target).then((opened) => {
+      // The desktop opens only what people open to look at; the rest it shows in its folder.
+      if (opened === 'shown') say('Shown in its folder: this kind of file does not open from here.')
+      else if (opened) say("Couldn't open it.")
+    })
   }
 
   const openMenu = (
@@ -700,7 +806,8 @@ export function FilesPane({ active }: PaneProps) {
             </span>
           ) : (
             <span className="yl-row__icon">
-              <FileIcon size={14} />
+              {/* A picture shows as one, as the viewer opens it; every other file as a file. */}
+              {PICTURE.test(entry.name) ? <PhotoIcon size={14} /> : <FileIcon size={14} />}
             </span>
           )
           const row = renaming ? (
@@ -731,8 +838,11 @@ export function FilesPane({ active }: PaneProps) {
               data-flip={path}
               aria-expanded={entry.dir ? openDirs.includes(path) : undefined}
               style={indent}
-              onClick={() => {
+              onClick={(e) => {
                 setSelected(path)
+                // Ctrl, Shift or both open it elsewhere, as a file named in a chat does.
+                const target = targetOf(e)
+                if (target !== 'files') return openOther(path, entry.dir, target)
                 void (entry.dir ? toggle(path) : show(path))
               }}
               onFocus={() => setSelected(path)}
@@ -746,6 +856,18 @@ export function FilesPane({ active }: PaneProps) {
             >
               {icon}
               <span className="yl-tree__name">{entry.name}</span>
+              {(() => {
+                const status = !entry.dir ? changes?.files.get(changeKey(path)) : undefined
+                if (status)
+                  return (
+                    <span className="yl-tree__mark" data-status={status} title={WORD[status]}>
+                      {LETTER[status]}
+                    </span>
+                  )
+                return entry.dir && changes?.dirs.has(changeKey(path)) ? (
+                  <span className="yl-tree__dot" title="Holds changes" />
+                ) : null
+              })()}
             </button>
           )
           if (!entry.dir) return <div key={entry.name}>{row}</div>
@@ -839,15 +961,35 @@ export function FilesPane({ active }: PaneProps) {
           ) : !tree[root] ? (
             <Skeleton rows={8} />
           ) : (
-            <div
-              ref={treeEl}
-              className="yl-tree"
-              data-drop={drop === root || undefined}
-              onKeyDown={onTreeKey}
-              {...dragTo(root)}
-            >
-              {level(root, 0)}
-            </div>
+            <>
+              <FilterField
+                value={filter}
+                onChange={(text) => {
+                  setFilter(text)
+                  if (text && root) readFiles(root)
+                }}
+              />
+              {filter.trim() ? (
+                <Filtered
+                  root={root}
+                  typed={filter}
+                  status={changes?.files}
+                  onOpen={(relative) => {
+                    goTo(relative)
+                  }}
+                />
+              ) : (
+                <div
+                  ref={treeEl}
+                  className="yl-tree"
+                  data-drop={drop === root || undefined}
+                  onKeyDown={onTreeKey}
+                  {...dragTo(root)}
+                >
+                  {level(root, 0)}
+                </div>
+              )}
+            </>
           )}
         </div>
         <div className="yl-files__foot" aria-hidden />
@@ -868,6 +1010,7 @@ export function FilesPane({ active }: PaneProps) {
               autoFocus={!!file.focus}
               active={active && viewing}
               onBack={back}
+              onFolder={toFolder}
             />
           </div>
         )}
@@ -1025,6 +1168,7 @@ function Viewer({
   autoFocus,
   active,
   onBack,
+  onFolder,
 }: {
   ref: Ref<ViewerHandle>
   root: string
@@ -1034,6 +1178,8 @@ function Viewer({
   autoFocus: boolean
   active: boolean
   onBack: () => void
+  /** A folder of the breadcrumb, clicked: the tree, at that folder. */
+  onFolder: (dir: string) => void
 }) {
   const relative = relativeTo(path, root)
   const at = relative.lastIndexOf('/')
@@ -1121,6 +1267,9 @@ function Viewer({
     },
   }
 
+  /** This file another way (features/links/open.ts); the desktop decides what may open. */
+  const openElsewhere = (target: OpenTarget) => void openFile({ root, path: relative }, target)
+
   const head = useRef<HTMLDivElement>(null)
   const leave = (next: () => void = onBack) => {
     then.current = next
@@ -1144,7 +1293,30 @@ function Viewer({
         <button className="nd-top__icon yl-tool" aria-label="Back to files" onClick={() => leave()}>
           <ArrowIcon />
         </button>
-        <span className="yl-view__name">{relative.slice(at + 1)}</span>
+        {/* Where the file is, as a calm breadcrumb of the folders inside the chat's folder. */}
+        <span className="yl-view__crumbs">
+          {at > 0 &&
+            relative
+              .slice(0, at)
+              .split('/')
+              .map((part, n, parts) => (
+                <span key={n} className="yl-view__crumb">
+                  <button
+                    className="yl-view__folder"
+                    title={parts.slice(0, n + 1).join('/')}
+                    onClick={() =>
+                      leave(() => onFolder(join(root, parts.slice(0, n + 1).join('/'))))
+                    }
+                  >
+                    {part}
+                  </button>
+                  <span className="yl-view__sep" aria-hidden>
+                    /
+                  </span>
+                </span>
+              ))}
+          <span className="yl-view__name">{relative.slice(at + 1)}</span>
+        </span>
         <span
           className="yl-view__dot"
           data-shown={dirty || undefined}
@@ -1152,7 +1324,7 @@ function Viewer({
           aria-label={dirty ? 'Edited' : undefined}
           aria-hidden={!dirty || undefined}
         />
-        <span className="yl-view__dir">{at > 0 ? relative.slice(0, at) : ''}</span>
+        <span className="yl-view__gap" />
         {state === 'leaving' ? (
           <span className="yl-view__question" role="alert">
             Save changes?
@@ -1192,10 +1364,19 @@ function Viewer({
               view.kind !== 'missing' && (
                 <span className="yl-view__size" data-hidden={dirty || undefined}>
                   {size && `${size.w} × ${size.h} · `}
-                  {text ? `${lines.toLocaleString()} lines · ` : ''}
+                  {text ? `${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'} · ` : ''}
                   {bytes(view.size)}
                 </span>
               )
+            )}
+            {opensInBrowser({ path: relative }) && (
+              <Tool
+                label="Open in Browser"
+                keys={TARGET_KEYS.browser}
+                onClick={() => openElsewhere('browser')}
+              >
+                <BrowserIcon />
+              </Tool>
             )}
             {editable && (
               <Tool
@@ -1241,7 +1422,10 @@ function Viewer({
             </Suspense>
             {view.truncated && (
               <p className="yl-view__note">
-                Too long to edit here: these are its first {bytes(view.text?.length ?? 0)}.
+                Too long to edit here: these are its first {bytes(view.text?.length ?? 0)}.{' '}
+                <button className="yl-view__more" onClick={() => openElsewhere('reveal')}>
+                  {REVEAL}
+                </button>
               </p>
             )}
           </>
@@ -1261,6 +1445,15 @@ function Viewer({
           <Empty
             title={view.kind === 'binary' ? 'A binary file' : "Can't read this file"}
             detail={view.kind === 'binary' ? 'There are no lines to show.' : 'It may have moved.'}
+            {...(view.kind === 'binary'
+              ? {
+                  action: {
+                    label: REVEAL,
+                    icon: <FolderOpenIcon />,
+                    onClick: () => openElsewhere('reveal'),
+                  },
+                }
+              : {})}
           />
         )}
       </div>
@@ -1276,6 +1469,80 @@ function PlainText({ text }: { text: string }) {
         {lines.map((_, i) => i + 1).join('\n')}
       </pre>
       <pre className="yl-code__text">{lines.join('\n')}</pre>
+    </div>
+  )
+}
+
+/** The field over the tree that narrows it to the files whose path matches what's typed. */
+function FilterField({ value, onChange }: { value: string; onChange: (text: string) => void }) {
+  return (
+    <label className="yl-filter">
+      <SearchIcon size={14} />
+      <input
+        value={value}
+        placeholder="Filter files"
+        aria-label="Filter files"
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && value) {
+            e.preventDefault()
+            e.stopPropagation()
+            onChange('')
+          }
+        }}
+      />
+    </label>
+  )
+}
+
+/** The chat folder's files that match the filter, best first, with the matched letters marked. */
+function Filtered({
+  root,
+  typed,
+  status,
+  onOpen,
+}: {
+  root: string
+  typed: string
+  status: Map<string, Change['status']> | undefined
+  onOpen: (relative: string) => void
+}) {
+  const files = useFiles(root)
+  if (!files) return <Skeleton rows={4} />
+  const found = filesFor(files, root, typed)
+  if (!found.length) return <p className="yl-tree__note yl-filter__none">No file matches.</p>
+  return (
+    <div className="yl-tree yl-filter__list" role="list">
+      {found.map((one) => {
+        const nameAt = one.path.lastIndexOf('/') + 1
+        const change = status?.get(changeKey(`${root}/${one.path}`))
+        return (
+          <button
+            key={one.path}
+            className="yl-row yl-tree__row"
+            title={one.path}
+            onClick={() => onOpen(one.path)}
+          >
+            <span className="yl-row__icon">
+              {PICTURE.test(one.path) ? <PhotoIcon size={14} /> : <FileIcon size={14} />}
+            </span>
+            <span className="yl-tree__name">
+              <Marked text={one.path.slice(nameAt)} from={nameAt} marks={one.marks} />
+            </span>
+            {nameAt > 0 && (
+              <span className="yl-filter__dir">
+                <Marked text={one.path.slice(0, nameAt - 1)} from={0} marks={one.marks} />
+              </span>
+            )}
+            {change && (
+              <span className="yl-tree__mark" data-status={change} title={WORD[change]}>
+                {LETTER[change]}
+              </span>
+            )}
+          </button>
+        )
+      })}
     </div>
   )
 }

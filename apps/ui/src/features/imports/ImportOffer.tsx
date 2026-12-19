@@ -21,6 +21,7 @@ import { possessive } from '../../possessive'
 import { askSettings } from '../../settingsAsk'
 import { useWelcomeDone, useWelcomeUp } from '../../Welcome'
 import { canSetUp } from '../agentset/store'
+import { useOnboardKept } from '../onboard/state'
 import { countsOf, offerOf, useImports } from './imports'
 import '../../styles/features/upgrade.css'
 
@@ -47,8 +48,14 @@ function keep(value: Exclude<Kept, null>) {
   }
 }
 
+/** Answered elsewhere (the first start's chats step): the card never asks after that. */
+export function answerImportOffer() {
+  keep('done')
+}
+
 export function ImportOffer() {
   const [decided, setDecided] = useState<Kept>(() => (host.engine ? kept() : 'skip'))
+  const onboard = useOnboardKept()
   const chatsKnown = useChatsKnown()
   const chats = useChats()
   if (decided === null && chatsKnown) {
@@ -56,7 +63,8 @@ export function ImportOffer() {
     keep(next)
     setDecided(next)
   }
-  if (decided !== 'due') return null
+  if (decided !== 'due' || kept() === 'done') return null
+  if (onboard !== null && onboard !== 'done' && onboard !== 'skip') return null
   return <Card onAnswer={() => setDecided('done')} />
 }
 

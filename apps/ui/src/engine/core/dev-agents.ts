@@ -10,10 +10,12 @@
 export { DEFAULT_ACCOUNT_ID } from '@harness/contracts/ids'
 export { agentMark, providerMark, type ProviderMark } from '../lib/provider-presentation.js'
 export {
+  beginLimitReset,
   beginLogin,
   cancelInstall,
   clearInstall,
   installState,
+  limitResetKey,
   loginKey,
   resizeSession,
   signInCode,
