@@ -106,6 +106,10 @@ export type ClientMessage =
   /** Spends one of an account's limit resets (`AgentAccount.resets`): only on the person's
       confirmed click, once per click. */
   | { type: 'agents.reset'; agent: AgentId; account: string }
+  /** Opens the account's own agent at its limit-reset dialog in a terminal
+      (`AgentAccount.resetInAgent`), for the person to read and confirm there: only on the
+      person's own click. The app types nothing into it. */
+  | { type: 'agents.openReset'; agent: AgentId; account: string }
   | { type: 'chat.watch' }
   | { type: 'chat.open'; chat: string }
   /** More of a long chat's earlier turns (`ChatInfo.older`), or with `all` every one of them
@@ -378,6 +382,9 @@ export type AgentAccount = {
   resets?: number
   /** A reset is being spent. */
   resetting?: boolean
+  /** The account's agent has a limit-reset dialog of its own and a limit window of the
+      account is full with its reset still ahead: "Reset in <agent>" may open it. */
+  resetInAgent?: boolean
 } & AgentAccountExtras
 
 export type Agent = {
