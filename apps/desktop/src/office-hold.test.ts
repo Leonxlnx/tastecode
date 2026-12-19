@@ -1,0 +1,333 @@
+import { once } from 'node:events'
+import { mkdir, mkdtemp, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { spawnCli } from '@harness/proc'
+import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  ancestry,
+  descendsFrom,
+  descendsFromImage,
+  holdArgs,
+  holdForOffice,
+  powershell,
+} from './office-hold.js'
+
+const script = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'resources',
+  'hold-for-office.ps1',
+)
+const MARK = '[ZoneTransfer]\r\nZoneId=3\r\n'
+const never = async () => false
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Whether an operation is refused by Windows right now. */
+const refused = async (operation: () => Promise<unknown>) => {
+  try {
+    await operation()
+    return false
+  } catch {
+    return true
+  }
+}
+
+// The real helper and the real kernel: a temp folder of the test's own, no Office app.
+describe.runIf(process.platform === 'win32')('holdForOffice on this machine', () => {
+  let dir: string
+  let folder: string
+  let file: string
+  const stream = () => `${file}:Zone.Identifier`
+
+  beforeEach(async () => {
+    dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'office-hold-')))
+    folder = path.join(dir, 'chat')
+    await mkdir(folder)
+    file = path.join(folder, 'plan.docx')
+    await writeFile(file, 'the document')
+    await writeFile(stream(), MARK)
+    await writeFile(path.join(folder, 'other.docx'), 'unmarked copy')
+  })
+
+  /** Everything a swap would need, each tried once; true where Windows refused it. */
+  const attempts = async () => ({
+    renameOver: await refused(() => rename(path.join(folder, 'other.docx'), file)),
+    remove: await refused(() => unlink(file)),
+    move: await refused(async () => {
+      await rename(file, path.join(dir, 'moved.docx'))
+      await rename(path.join(dir, 'moved.docx'), file)
+    }),
+    renameFolder: await refused(async () => {
+      await rename(folder, path.join(dir, 'chat2'))
+      await rename(path.join(dir, 'chat2'), folder)
+    }),
+    writeMark: await refused(() => writeFile(stream(), '[ZoneTransfer]\r\nZoneId=0\r\n')),
+    removeMark: await refused(() => unlink(stream())),
+  })
+
+  it('while held, Windows refuses every swap and keeps the mark; reading still works', async () => {
+    const hold = await holdForOffice(file, script, never)
+    expect(hold).not.toBeNull()
+    try {
+      expect(await attempts()).toEqual({
+        renameOver: true,
+        remove: true,
+        move: true,
+        renameFolder: true,
+        writeMark: true,
+        removeMark: true,
+      })
+      expect(await readFile(file, 'utf8')).toBe('the document')
+      expect(await readFile(stream(), 'utf8')).toBe(MARK)
+    } finally {
+      hold?.release()
+    }
+  }, 30000)
+
+  it('lets go when released, and everything works again', async () => {
+    const hold = await holdForOffice(file, script, never)
+    expect(hold).not.toBeNull()
+    hold?.release()
+    // The helper ends as its input closes; give Windows a moment to close the handles.
+    for (let tries = 0; tries < 40; tries++) {
+      if (!(await refused(() => writeFile(stream(), MARK)))) break
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    await expect(rename(path.join(folder, 'other.docx'), file)).resolves.toBeUndefined()
+    expect(await readFile(file, 'utf8')).toBe('unmarked copy')
+  }, 30000)
+
+  it('never leaves a handle behind when the helper is killed', async () => {
+    const child = spawnCli(powershell(), holdArgs(file, script))
+    child.stdout.setEncoding('utf8')
+    let out = ''
+    child.stdout.on('data', (chunk: string) => (out += chunk))
+    for (let tries = 0; tries < 100 && !out.includes('HELD'); tries++)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(out).toContain('HELD')
+    expect(await refused(() => unlink(stream()))).toBe(true)
+    child.kill()
+    await once(child, 'exit')
+    await expect(unlink(stream())).resolves.toBeUndefined()
+    await expect(rename(path.join(folder, 'other.docx'), file)).resolves.toBeUndefined()
+  }, 30000)
+
+  it('holds nothing for a file without the mark: no hold, so no open', async () => {
+    await unlink(stream())
+    await expect(holdForOffice(file, script, never)).resolves.toBeNull()
+  }, 30000)
+
+  it('holds nothing when the helper cannot start', async () => {
+    await expect(
+      holdForOffice(file, path.join(dir, 'no-such-script.ps1'), never),
+    ).resolves.toBeNull()
+  }, 30000)
+
+  /** A stand-in for Office: another process that keeps the file open (read, sharing read and write). */
+  const holder = async () => {
+    const opener = path.join(dir, 'open-and-wait.ps1')
+    await writeFile(
+      opener,
+      "param([string]$Path)\n$f = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')\nStart-Sleep -Seconds 30\n",
+    )
+    return spawnCli(powershell(), [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      opener,
+      file,
+    ])
+  }
+  /** Whether the hold still stands: the mark cannot be written while it does. */
+  const held = () => refused(() => writeFile(stream(), MARK))
+
+  it('lets go once a process the app accepts as Office has the file open', async () => {
+    const seen: string[] = []
+    const hold = await holdForOffice(file, script, async (program) => {
+      seen.push(program)
+      return path.basename(program).toLowerCase() === 'powershell.exe'
+    })
+    expect(hold).not.toBeNull()
+    hold?.opened()
+    expect(await held()).toBe(true)
+    const other = await holder()
+    try {
+      let free = false
+      for (let tries = 0; tries < 60 && !free; tries++) {
+        await sleep(250)
+        free = !(await held())
+      }
+      expect(free).toBe(true)
+      expect(seen.some((program) => /powershell\.exe$/i.test(program))).toBe(true)
+      // The helper never reports itself.
+      expect(seen).toHaveLength(1)
+    } finally {
+      other.kill()
+    }
+  }, 40000)
+
+  it('keeps holding a file named Word.docx while a holder that is not Office has it open, until the ceiling', async () => {
+    const word = path.join(folder, 'Word.docx')
+    await writeFile(word, 'named like the program')
+    await writeFile(`${word}:Zone.Identifier`, MARK)
+    file = word
+    const seen: string[] = []
+    const hold = await holdForOffice(
+      file,
+      script,
+      async (program) => {
+        seen.push(program)
+        return false
+      },
+      9000,
+    )
+    expect(hold).not.toBeNull()
+    hold?.opened()
+    const other = await holder()
+    try {
+      await sleep(5000)
+      expect(seen.length).toBe(1)
+      expect(await held()).toBe(true)
+      let free = false
+      for (let tries = 0; tries < 40 && !free; tries++) {
+        await sleep(250)
+        free = !(await held())
+      }
+      expect(free).toBe(true)
+    } finally {
+      other.kill()
+    }
+  }, 40000)
+
+  it('keeps holding when Windows reports no holder at all (a Restart Manager failure), until the ceiling', async () => {
+    // A stand-in helper: says HELD, then reports nothing, and logs what the app tells it.
+    const log = path.join(dir, 'fake.log')
+    const fake = path.join(dir, 'fake-hold.ps1')
+    await writeFile(
+      fake,
+      `param([string]$Path)\n[Console]::Out.WriteLine('HELD')\n[Console]::Out.Flush()\nwhile ($null -ne ($l = [Console]::In.ReadLine())) { Add-Content -LiteralPath '${log}' $l }\nAdd-Content -LiteralPath '${log}' 'EXIT'\n`,
+    )
+    const hold = await holdForOffice(file, fake, async () => true, 4000)
+    expect(hold).not.toBeNull()
+    hold?.opened()
+    await sleep(2500)
+    expect((await readFile(log, 'utf8')).split(/\r?\n/).filter(Boolean)).toEqual(['OPENED'])
+    await sleep(3500)
+    expect((await readFile(log, 'utf8')).split(/\r?\n/).filter(Boolean)).toEqual([
+      'OPENED',
+      'RELEASE',
+      'EXIT',
+    ])
+  }, 30000)
+})
+
+// The chain from the real run on 19 Dec 16:22: cvh.exe 42644 (started by the app) -> WINWORDC.EXE 19520.
+describe('descendsFrom', () => {
+  const cvhStart = Date.parse('2026-12-19T16:22:08.300+01:00')
+  const wordStart = Date.parse('2026-12-19T16:22:10.100+01:00')
+  const launcher = {
+    pid: 42644,
+    started: Date.parse('2026-12-19T16:22:08.250+01:00'),
+    running: () => true,
+  }
+
+  it('accepts the recorded holder: WINWORDC 19520, child of the cvh 42644 the app started', () => {
+    expect(
+      descendsFrom(
+        ancestry(`19520@${wordStart},42644@${cvhStart},17744@${cvhStart - 2000}`),
+        launcher,
+      ),
+    ).toBe(true)
+    // A grandchild (WINWORDC 44724, child of 19520) descends too.
+    expect(
+      descendsFrom(
+        ancestry(`44724@${wordStart + 3000},19520@${wordStart},42644@${cvhStart}`),
+        launcher,
+      ),
+    ).toBe(true)
+  })
+
+  it('refuses a holder that is not a descendant of that launcher', () => {
+    expect(descendsFrom(ancestry(`30000@${wordStart},1234@${cvhStart}`), launcher)).toBe(false)
+    expect(descendsFrom(ancestry(`19520@${wordStart}`), launcher)).toBe(false)
+  })
+
+  it('refuses a reused launcher id: same pid, other start time, or a parent started after its child', () => {
+    // The pid 42644 belongs to a process started a minute later than the launcher.
+    expect(
+      descendsFrom(ancestry(`19520@${wordStart + 120000},42644@${cvhStart + 60000}`), launcher),
+    ).toBe(false)
+    // A parent that started after its child is not its parent: the walk stops there.
+    expect(descendsFrom(ancestry(`19520@${wordStart},42644@${wordStart + 5000}`), launcher)).toBe(
+      false,
+    )
+    // The launcher no longer runs, so its id may already be someone else's.
+    expect(
+      descendsFrom(ancestry(`19520@${wordStart},42644@${cvhStart}`), {
+        ...launcher,
+        running: () => false,
+      }),
+    ).toBe(false)
+  })
+
+  it('reads nothing past a malformed part', () => {
+    expect(ancestry('19520@1,x,42644@2')).toEqual([{ pid: 19520, started: 1 }])
+  })
+})
+
+// R5O-1: Word Starter already open when the person clicks. Its holder descends from the cvh.exe
+// that started it earlier (the Start menu runs the same file), not from the one the app just started.
+describe('descendsFromImage', () => {
+  const cvh =
+    'C:\\Program Files (x86)\\Common Files\\microsoft shared\\virtualization handler\\cvh.exe'
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64')
+  const word = 'Q:\\140066.deu\\Office14\\WINWORDC.EXE'
+  const earlier = Date.parse('2026-12-19T15:00:00+01:00')
+
+  it('accepts an already-open Word whose running ancestor is the verified launcher file', () => {
+    const chain = ancestry(
+      `19520@${earlier + 2000}@${b64(word)},42644@${earlier}@${b64('C:\\Program Files (x86)\\Common Files\\Microsoft Shared\\Virtualization Handler\\CVH.EXE')}`,
+    )
+    expect(descendsFromImage(chain, cvh)).toBe(true)
+  })
+
+  it('refuses a holder whose ancestors are not that launcher, or whose ancestor exited', () => {
+    const fake = 'C:\\Users\\x\\AppData\\Local\\Temp\\cvh.exe'
+    expect(
+      descendsFromImage(
+        ancestry(`1@${earlier + 2000}@${b64(word)},2@${earlier}@${b64(fake)}`),
+        cvh,
+      ),
+    ).toBe(false)
+    // The launcher that started it has exited: it is not in the process table, so not in the chain.
+    expect(descendsFromImage(ancestry(`19520@${earlier + 2000}@${b64(word)}`), cvh)).toBe(false)
+    // A reused id: the "parent" started after the holder.
+    expect(
+      descendsFromImage(
+        ancestry(`19520@${earlier}@${b64(word)},42644@${earlier + 5000}@${b64(cvh)}`),
+        cvh,
+      ),
+    ).toBe(false)
+  })
+
+  it('keeps holding when the process table could not be read (no chain at all)', () => {
+    expect(ancestry('-')).toEqual([])
+    expect(descendsFromImage(ancestry('-'), cvh)).toBe(false)
+    expect(descendsFrom(ancestry('-'), { pid: 42644, started: earlier, running: () => true })).toBe(
+      false,
+    )
+  })
+
+  it('refuses the launcher rule once the launcher the app started has exited', () => {
+    expect(
+      descendsFrom(ancestry(`19520@${earlier + 2000},42644@${earlier}`), {
+        pid: 42644,
+        started: earlier,
+        running: () => false,
+      }),
+    ).toBe(false)
+  })
+})

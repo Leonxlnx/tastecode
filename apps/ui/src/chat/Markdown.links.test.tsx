@@ -474,3 +474,41 @@ describe('web addresses in a reply', () => {
     expect(shell.openExternal).toHaveBeenCalledWith('https://example.com/docs')
   })
 })
+
+describe('Office documents in the menu', () => {
+  it('offer Open with default app on Windows only, legacy and macro types never', async () => {
+    const { fileChoices } = await import('../features/links/FileMenu')
+    const offers = (path: string) =>
+      fileChoices({ root: ROOT, path, dir: false }).some((row) => row.id === 'system')
+    const office = ['a.docx', 'b.XLSX', 'c.pptx']
+    const legacy = [
+      'a.doc',
+      'b.xls',
+      'c.ppt',
+      'd.docm',
+      'e.xlsm',
+      'f.pptm',
+      'g.rtf',
+      'h.odt',
+      'i.ods',
+      'j.odp',
+    ]
+    const yolren = window as { yolren?: unknown }
+    try {
+      for (const platform of ['linux', 'darwin']) {
+        yolren.yolren = { platform }
+        for (const name of [...office, ...legacy]) expect(offers(`docs/${name}`)).toBe(false)
+      }
+      yolren.yolren = { platform: 'win32' }
+      for (const name of office) expect(offers(`docs/${name}`)).toBe(true)
+      for (const name of legacy) expect(offers(`docs/${name}`)).toBe(false)
+      expect(
+        fileChoices({ root: ROOT, path: 'docs/a.docx', dir: false, masked: true }).some(
+          (row) => row.id === 'system',
+        ),
+      ).toBe(false)
+    } finally {
+      yolren.yolren = { platform: 'linux' }
+    }
+  })
+})

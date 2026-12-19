@@ -124,6 +124,14 @@
         "to": "default-skills"
       },
       {
+        "from": "resources/hold-for-office.ps1",
+        "to": "hold-for-office.ps1"
+      },
+      {
+        "from": "resources/office-signer.ps1",
+        "to": "office-signer.ps1"
+      },
+      {
         "from": "dist/feedback",
         "to": "feedback",
         "filter": [
