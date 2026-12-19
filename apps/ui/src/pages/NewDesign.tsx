@@ -1031,7 +1031,18 @@ export function NewDesign() {
     return () => window.removeEventListener('storage', back)
   })
 
-  useEffect(() => () => window.clearTimeout(peekTimer.current), [])
+  // What the window started ends with it: a slide or a timer left running would draw into,
+  // and set the state of, a window that is gone.
+  useEffect(
+    () => () => {
+      window.clearTimeout(peekTimer.current)
+      window.clearTimeout(searchTimer.current)
+      sliding.current?.()
+      peeking.current?.()
+      panelSliding.current?.()
+    },
+    [],
+  )
 
   useEffect(() => onNotified((id) => setPages((was) => goTo(was, `chat:${id}`))), [])
   // The desktop shell hears which chats work or need you; its notifications open them too.
