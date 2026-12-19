@@ -302,6 +302,8 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 function decodeText(root: Element) {
   const walker = root.ownerDocument.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    // Labels only: style text was cleaned as CSS before this, and must not gain characters after.
+    if (node.parentElement?.localName.toLowerCase() === 'style') continue
     const text = node.nodeValue ?? ''
     if (!text.includes('&')) continue
     node.nodeValue = text.replace(
