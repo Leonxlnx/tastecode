@@ -31,6 +31,7 @@ import type {
   AccountContextSettings,
   AccountId,
   AccountRuntimeSetting,
+  AgentNoteSettings,
   ApprovalMode,
   BackgroundModelPreference,
   ComposerDefaults,
@@ -94,6 +95,7 @@ const SCHEDULES_SETTING = 'schedules'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
 const COMPUTER_USE_SETTING = 'computer-use'
+const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 const INSTALL_SIGN_INS_SETTING = 'install-sign-ins'
@@ -3010,6 +3012,20 @@ export class Store {
   setSubagentAccounts(accounts: SubagentAccounts): SubagentSettings {
     this.#writeAppSetting.run(SUBAGENT_ACCOUNTS_SETTING, accounts)
     return this.subagentSettings()
+  }
+
+  /** The notes added to every chat's agent; reply first is on until the user turns it off. */
+  agentNoteSettings(): AgentNoteSettings {
+    const replyFirst = sqliteRow<StringValueRow>(this.#readAppSetting, REPLY_FIRST_SETTING)?.value
+    return { replyFirst: replyFirst !== 'false' }
+  }
+
+  updateAgentNoteSettings(settings: {
+    [Key in keyof AgentNoteSettings]?: AgentNoteSettings[Key] | undefined
+  }): AgentNoteSettings {
+    if (settings.replyFirst !== undefined)
+      this.#writeAppSetting.run(REPLY_FIRST_SETTING, String(settings.replyFirst))
+    return this.agentNoteSettings()
   }
 
   /** Whether agents may use the computer (screen, mouse, keyboard); off until the user turns it on. */
