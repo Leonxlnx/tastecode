@@ -19,7 +19,7 @@ const fake = vi.hoisted(() => ({
   started: [] as string[][],
   newProject: { open: false },
   workspace: { project: '__none__' },
-  picker: [] as { onSkip?: () => void }[],
+  picker: [] as { onActions?: unknown }[],
 }))
 
 vi.mock('../../host', () => ({
@@ -59,22 +59,34 @@ vi.mock('../../workspace', () => ({
 vi.mock('../backdrop/home', () => ({ HomeBackdrop: () => null }))
 vi.mock('../../WindowControls', () => ({ WindowControls: () => null }))
 vi.mock('../../ProviderLogo', () => ({ ProviderLogo: () => null }))
-vi.mock('../imports/ImportPicker', () => ({
-  ImportPicker: (props: {
-    onSkip?: () => void
-    skipLabel?: string
-    onFinished?: (job: unknown) => void
-  }) => {
-    fake.picker.push(props)
-    return (
-      <div className="picker">
-        {props.onSkip && <button onClick={props.onSkip}>{props.skipLabel ?? 'Not now'}</button>}
-        <button onClick={() => fake.started.push(['picked'])}>Bring in</button>
-        <button onClick={() => props.onFinished?.({ state: 'finished' })}>finish</button>
-      </div>
-    )
-  },
-}))
+vi.mock('../imports/ImportPicker', async () => {
+  const { useEffect } = await import('react')
+  type Actions = { label: string; disabled: boolean; bring: () => void; done: boolean }
+  return {
+    ImportPicker: (props: {
+      onActions?: (a: Actions) => void
+      onFinished?: (job: unknown) => void
+    }) => {
+      fake.picker.push(props)
+      const bring = () => fake.started.push(['picked'])
+      useEffect(() => {
+        props.onActions?.({ label: 'Bring in 1 chat', disabled: false, bring, done: false })
+      }, [])
+      return (
+        <div className="picker">
+          <button
+            onClick={() => {
+              props.onFinished?.({ state: 'finished' })
+              props.onActions?.({ label: 'Bring in', disabled: true, bring, done: true })
+            }}
+          >
+            finish
+          </button>
+        </div>
+      )
+    },
+  }
+})
 vi.mock('../../settings/SignInScreen', () => ({ default: () => null }))
 vi.mock('../../icons', async (real) => ({
   ...(await real<typeof import('../../icons')>()),
@@ -82,6 +94,7 @@ vi.mock('../../icons', async (real) => ({
 }))
 
 const { Onboarding } = await import('./Onboarding')
+const { PRODUCT_NAME } = await import('../../product')
 const state = await import('./state')
 const { rowState } = await import('./steps')
 
@@ -91,8 +104,8 @@ let root: Root
 let host: HTMLDivElement
 let done = 0
 
-function draw(shell: 'page' | 'window' = 'page') {
-  act(() => root.render(<Onboarding shell={shell} onDone={() => (done += 1)} />))
+function draw() {
+  act(() => root.render(<Onboarding onDone={() => (done += 1)} />))
 }
 const title = () => host.querySelector('h1')?.textContent
 const button = (words: string) =>
@@ -115,7 +128,7 @@ const chat = (id: string, source: string, folder: string) => ({
   title: id,
   folder,
   agent: source,
-  updatedAt: 1,
+  updatedAt: Date.now(),
   continuation: 'session' as const,
   imported: false,
 })
@@ -147,59 +160,115 @@ afterEach(() => {
   host.remove()
 })
 
-describe('the four steps', () => {
-  it('walks welcome, agents, earlier chats and first project, each with its name', () => {
+describe('the steps', () => {
+  it('walks welcome, agents, earlier chats and first project when chats were found', () => {
+    fake.imports = {
+      ...fake.imports,
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
+    }
     draw()
-    expect(title()).toMatch(/^Welcome to /)
+    expect(title()).toBe(PRODUCT_NAME)
     expect(host.textContent).toContain('Step 1 of 4')
-    press('Continue')
+    press('Get started')
     expect(title()).toBe('Your agents')
     press('Continue')
-    expect(title()).toBe('Your earlier chats')
-    press('Continue')
-    expect(title()).toBe('Your first project')
+    expect(title()).toBe('Bring your chats along')
+    press('Not now')
+    expect(title()).toBe('Pick a first project')
+    expect(host.textContent).toContain('Step 4 of 4')
     press('Skip')
     expect(state.onboardKept()).toBe('done')
     expect(done).toBe(1)
   })
 
-  it('Skip on the welcome skips the whole flow, for good', () => {
+  it('leaves the chats step out when nothing was found, and the count follows', () => {
     draw()
-    press('Skip')
+    expect(host.textContent).toContain('Step 1 of 3')
+    press('Get started')
+    press('Continue')
+    expect(title()).toBe('Pick a first project')
+    expect(host.textContent).toContain('Step 3 of 3')
+    expect(host.querySelectorAll('.f-onboard__dot')).toHaveLength(3)
+  })
+
+  it('every step has one main action and a quiet way past it in the same place', () => {
+    fake.imports = {
+      ...fake.imports,
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
+    }
+    draw()
+    const check = () => {
+      const end = host.querySelector('.f-onboard__end')!
+      expect(end.querySelectorAll('.f-onboard__go')).toHaveLength(1)
+      expect(end.querySelectorAll('.f-onboard__skip')).toHaveLength(1)
+    }
+    check()
+    press('Get started')
+    check()
+    press('Continue')
+    check()
+    press('Not now')
+    check()
+  })
+
+  it('Back on steps 2 to 4, not on the first', () => {
+    fake.imports = {
+      ...fake.imports,
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
+    }
+    draw()
+    expect(button('Back')).toBeUndefined()
+    press('Get started')
+    press('Back')
+    expect(title()).toBe(PRODUCT_NAME)
+    press('Get started')
+    press('Continue')
+    press('Back')
+    expect(title()).toBe('Your agents')
+  })
+
+  it('the last step ends on Start once a project is picked', () => {
+    state.goToStep('project')
+    draw()
+    expect(button('Start')?.disabled).toBe(true)
+  })
+
+  it('Skip setup on the welcome skips the whole flow, for good', () => {
+    draw()
+    press('Skip setup')
     expect(state.onboardKept()).toBe('done')
     expect(done).toBe(1)
   })
 
-  it('each step is skippable on its own', () => {
-    draw()
-    press('Continue')
-    press('Skip')
-    expect(title()).toBe('Your earlier chats')
-  })
-
-  it('Enter continues', () => {
+  it('Enter runs the main action', () => {
     draw()
     enter()
     expect(title()).toBe('Your agents')
     enter()
-    expect(title()).toBe('Your earlier chats')
+    expect(title()).toBe('Pick a first project')
   })
 
   it('the step is kept, so the flow comes back where it was left', () => {
+    fake.imports = {
+      ...fake.imports,
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
+    }
     draw()
-    press('Continue')
+    press('Get started')
     press('Continue')
     act(() => root.unmount())
     state.resetOnboardForTests()
     root = createRoot(host)
     draw()
-    expect(title()).toBe('Your earlier chats')
-  })
-
-  it('draws the same steps in the window shell', () => {
-    draw('window')
-    expect(host.querySelector('dialog.f-onboard--window')).not.toBeNull()
-    expect(title()).toMatch(/^Welcome to /)
+    expect(title()).toBe('Bring your chats along')
   })
 
   it('starts nothing by itself: no sign-in, install or import while walking through', () => {
@@ -210,7 +279,7 @@ describe('the four steps', () => {
       folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
     }
     draw()
-    press('Continue')
+    press('Get started')
     press('Continue')
     press('Not now')
     press('Skip')
@@ -229,16 +298,7 @@ describe('the earlier chats step', () => {
     expect(button('Not now')).toBeDefined()
   })
 
-  it('says so when nothing was found', () => {
-    state.goToStep('chats')
-    draw()
-    expect(host.textContent).toContain('No chats from other agents')
-    press('Continue')
-    expect(title()).toBe('Your first project')
-    expect(fake.answered).toBe(1)
-  })
-
-  it('embeds the picker, which brings in nothing by itself; Continue after it finished', () => {
+  it("hosts the picker: its Bring in is the step's main action, and nothing starts by itself", () => {
     fake.imports = {
       ...fake.imports,
       sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
@@ -248,12 +308,13 @@ describe('the earlier chats step', () => {
     state.goToStep('chats')
     draw()
     expect(host.querySelector('.picker')).not.toBeNull()
-    expect(fake.picker.at(-1)?.onSkip).toBeDefined()
     expect(fake.started).toEqual([])
+    press('Bring in 1 chat')
+    expect(fake.started).toEqual([['picked']])
     press('finish')
     expect(fake.answered).toBe(1)
     press('Continue')
-    expect(title()).toBe('Your first project')
+    expect(title()).toBe('Pick a first project')
   })
 })
 
@@ -281,6 +342,17 @@ describe('an agent row says what Settings › Agents says', () => {
     expect(row.text).toBe('Signed out')
     expect(row.act?.label).toBe('Sign in')
     expect(fake.sent).toEqual([])
+  })
+  it('a tool that could not start says so, as Settings does', () => {
+    const agent = {
+      id: 'grok',
+      active: 'a',
+      login: true,
+      accounts: [{ id: 'a', signedIn: null, problem: 'Grok CLI could not start' }],
+    } as never
+    expect(rowState(choice({ installed: true, added: true }), agent, false).text).not.toBe(
+      'Installed',
+    )
   })
   it('not installed says what to do', () => {
     const agent = { id: 'claude', accounts: [], install: { command: 'npm i -g x' } } as never

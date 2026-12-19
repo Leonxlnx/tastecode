@@ -2998,6 +2998,20 @@
                   runs (feat/import-stop, chatImport.stop), then Bring in the rest; a folder that
                   got no chat before the stop is no project. Before it (replaced): each folder with
                   a switch (all on), All folders, Bring in N chats and Look again; a line per source
+                  sessions it found in how many projects (a tool whose listing failed is named under
+                  it, and the list is asked again every 10 s until it is read), with Bring in (opens
+                  Settings, Import chats) and Not now (kept; a profile that already had chats is
+                  never offered). Settings, Import chats holds the import picker
+                  (feat/import-picker, features/imports/ImportPicker.tsx, embedded as step three of
+                  the first start, feat/first-start-onboarding): what was found by agent with counts
+                  and inside an agent by folder with its count and the day of its newest chat, a
+                  folder opening to its single chats; a search; a time window (Last 7 days, Last 30
+                  days, This year, Everything, starting on Last 30 days all ticked); ticks on an
+                  agent, a folder or a chat; a running total "N chats from M projects"; a virtual
+                  list; no count while the scan still runs; a tool that could not be read yet is
+                  named ("Couldn’t read ... yet. Trying again.") and its chats are ticked once they
+                  come; a done state with Bring in more. Before it (replaced): each folder with a
+                  switch (all on), All folders, Bring in N chats and Look again; a line per source
                   says whether the next message goes on in the same session or starts a new one with
                   a copy; progress shows while it runs, and the chats that could not be read are
                   named. Archived chats stay out. The classic interface's page had: Settings, Import
