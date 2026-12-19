@@ -12,6 +12,7 @@ import {
   isOfficeLauncher,
   microsoftSigned,
   readSigner,
+  starterCommand,
   type Signer,
 } from './office-launcher.js'
 import { commandWithFile, officeEnvironment, startProgram } from './open-project-file.js'
@@ -237,4 +238,50 @@ describe('startProgram', () => {
   it('refuses a program that is not a full path', async () => {
     await expect(startProgram('-n.exe', ['/x'])).resolves.toBe('not a full path')
   })
+})
+
+// What this laptop registers (read on 19 Dec): Excel Starter's only command is DDE; its Start menu
+// shortcut is CVH.EXE "Microsoft Excel Starter 2010 9014006604070000".
+describe('starterCommand', () => {
+  const launcher = CVH
+  it("derives Excel Starter's launcher form from the registered DDE command", () => {
+    expect(starterCommand('.xlsx', STARTER_EXCEL, launcher)).toBe(
+      `"${CVH}" "Microsoft Excel Starter 2010 9014006604070000" "%1"`,
+    )
+    const derived = starterCommand('.xlsx', STARTER_EXCEL, launcher) ?? ''
+    expect(commandWithFile(derived, 'C:\\chat\\sheet.xlsx')).toEqual([
+      CVH,
+      ['Microsoft Excel Starter 2010 9014006604070000', 'C:\\chat\\sheet.xlsx'],
+    ])
+    expect(isOfficeLauncher('.xlsx', derived, handler)).toBe(true)
+  })
+
+  it('derives nothing for another type, another program, a non-DDE command or an odd app name', () => {
+    expect(starterCommand('.docx', STARTER_EXCEL, launcher)).toBeNull()
+    expect(
+      starterCommand(
+        '.xlsx',
+        `"C:\\x\\other.exe" "Microsoft Excel Starter 2010 1" Excel /dde`,
+        launcher,
+      ),
+    ).toBeNull()
+    expect(
+      starterCommand('.xlsx', `"${SFTDDE}" "Microsoft Excel Starter 2010 1" Excel`, launcher),
+    ).toBeNull()
+    expect(starterCommand('.xlsx', `"${SFTDDE}" "Some Suite" Excel /dde`, launcher)).toBeNull()
+    expect(
+      starterCommand('.xlsx', `"${SFTDDE}" "Microsoft Excel \\"x\\" & y" Excel /dde`, launcher),
+    ).toBeNull()
+    expect(starterCommand('.xlsx', STARTER_EXCEL, null)).toBeNull()
+  })
+
+  it.runIf(process.platform === 'win32' && existsSync(CVH))(
+    "verifies the derived launcher on this machine by cvh.exe's real signature",
+    async () => {
+      const derived = starterCommand('.xlsx', STARTER_EXCEL) ?? ''
+      expect(commandParts(derived)?.program.toLowerCase()).toBe(CVH.toLowerCase())
+      expect(isOfficeLauncher('.xlsx', derived, await readSigner(CVH, script))).toBe(true)
+    },
+    30000,
+  )
 })

@@ -167,3 +167,37 @@ export function readSigner(program: string, script: string): Promise<Signer | nu
     })
   })
 }
+
+/** Office's Click-to-Run launcher, where Office installs it (the Start menu starts Starter with it). */
+export function clickToRunLauncher(env: NodeJS.ProcessEnv = process.env): string | null {
+  const common = env['CommonProgramFiles(x86)'] ?? env.CommonProgramFiles
+  return common
+    ? path.win32.join(common, 'microsoft shared', 'Virtualization Handler', 'cvh.exe')
+    : null
+}
+
+/**
+ * Office Starter's Excel registers only a DDE command, `sftdde.exe "Microsoft Excel Starter 2010
+ * <version>" Excel /dde`, which takes no file. Its Start menu shortcut starts the same app with
+ * `cvh.exe "Microsoft Excel Starter 2010 <version>"`, the form Word Starter registers with the
+ * file added (`cvh.exe "<app name>" /n "%1"`). So for such a command the app derives
+ * `"<cvh.exe>" "<app name>" "%1"`: the app name is the registered command's first argument exactly
+ * as Windows has it (never built from the file), and it must name the type's own program. The
+ * caller verifies the derived command like any other (`isOfficeLauncher` on cvh.exe's signature).
+ * Anything else: null, and the file is only shown in its folder.
+ */
+export function starterCommand(
+  extension: string,
+  command: string,
+  launcher: string | null = clickToRunLauncher(),
+): string | null {
+  const parts = commandParts(command)
+  if (!parts || !launcher) return null
+  if (path.win32.basename(parts.program).toLowerCase() !== 'sftdde.exe') return null
+  if (!/\s\/dde\s*$/i.test(command)) return null
+  const key = extension.toLowerCase()
+  const app = Object.hasOwn(APP, key) ? APP[key as keyof typeof APP] : null
+  const name = parts.first.trim()
+  if (!app || !app.test(name) || !/^[\w .-]+$/.test(name)) return null
+  return `"${launcher}" "${name}" "%1"`
+}

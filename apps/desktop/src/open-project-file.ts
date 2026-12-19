@@ -10,6 +10,7 @@ import {
   isOfficeHolder,
   isOfficeLauncher,
   readSigner,
+  starterCommand,
   type Signer,
 } from './office-launcher.js'
 import { projectFilePath } from './project-file-path.js'
@@ -370,6 +371,17 @@ export async function openProjectFile(
     )(lastExtension(real))
     // A command that takes the file another way (DDE, as Excel Starter's) would go through the
     // shell, which may ask which program to use: for a marked file, only shown in its folder.
+    if (command !== null && commandWithFile(command, real) === null) {
+      // Office Starter's Excel: its own launcher form, verified like any launcher (office-launcher.ts).
+      const derived = starterCommand(lastExtension(real), command)
+      const parts = derived === null ? null : commandParts(derived)
+      command =
+        derived !== null &&
+        parts !== null &&
+        isOfficeLauncher(lastExtension(real), derived, await signer(parts.program))
+          ? derived
+          : null
+    }
     if (command === null || commandWithFile(command, real) === null) return show()
   }
   // The program the app starts (a launcher such as Office Starter's cvh.exe), once it is started.
