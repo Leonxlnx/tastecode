@@ -9,7 +9,7 @@ import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
-import { startServer } from './server.js'
+import { LIMIT_RESET_WINDOW_ONLY, startServer } from './server.js'
 import type { Store } from './store.js'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 
@@ -1078,6 +1078,23 @@ describe('provider accounts', () => {
         'usage.consumeReset(codex, work)',
         'usage.consumeReset(codex, undefined)',
       ])
+    } finally {
+      client.terminate()
+    }
+  })
+
+  it('opens no limit reset for a caller that is not the app window, and lets it type into none', async () => {
+    // No window token: every connection here is some other program, not the proven window.
+    const { port } = await listen()
+    const { client, ask } = await connect(port)
+    try {
+      const refused = (await ask('usage.openLimitReset', {
+        provider: 'claude-code',
+        columns: 100,
+        rows: 30,
+      })) as { error?: { message?: string } }
+      expect(refused.error?.message).toBe(LIMIT_RESET_WINDOW_ONLY)
+      expect(state.handled.some((one) => one.includes('openLimitReset'))).toBe(false)
     } finally {
       client.terminate()
     }
