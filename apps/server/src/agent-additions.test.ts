@@ -17,8 +17,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const BUDGET = {
   replyStyle: 904,
   replyFirst: 230,
-  /** Grew on purpose (19 Dec): what makes a good visual, and a "better" per stat and a unit per delta. */
-  visualFormat: 2_176,
+  /** Grew on purpose (19 Dec): what makes a good visual, and a "better" per stat and a unit per delta, mermaid for diagrams. */
+  visualFormat: 2_288,
   subagent: 388,
   catalogPerSkill: 160,
   /** The lines of the skills packages/default-skills ships (five since cinetic v3; the

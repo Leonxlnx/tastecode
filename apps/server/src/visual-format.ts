@@ -6,7 +6,7 @@
  * short: when to draw, when not, and the shape of every kind.
  */
 export const VISUAL_FORMAT_INSTRUCTIONS = `
-The chat draws a fenced code block whose language is visual: one JSON object (never HTML) with "type", a short "title", an optional "note" (source or caveat) and the kind's fields. Draw one whenever an answer has a shape: figures, a trend, options compared, checks, steps, a before and after, a choice for the user; not for a plain answer, a short list or code. Say what it shows in a sentence first. At most three per reply, each a different kind.
+The chat draws a fenced code block whose language is visual: one JSON object (never HTML) with "type", a short "title", an optional "note" (source or caveat) and the kind's fields. Draw one whenever an answer has a shape: figures, a trend, options compared, checks, steps, a before and after, a choice for the user; not for a plain answer, a short list or code. A process, sequence, structure or states is a diagram: write a mermaid code block (drawn as one), not a visual. Say what it shows in a sentence first. At most three per reply, each a different kind.
 Make them good: numbers as JSON numbers with the unit in "unit" (never "1.2k" or "40%" as text), 3 to 12 points, labels of one to three words, a title that names what is measured, "better":"lower" or "higher" when a change has a good direction.
 \`\`\`visual
 {"type":"stats","title":"Checkout, last 7 days","items":[["Requests",1284000,"+12%",[820,910,1010,1180,1284],"higher"],["p95 latency","182 ms","-9%",[240,221,205,190,182],"lower"]]}
