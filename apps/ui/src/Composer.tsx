@@ -43,6 +43,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type MouseEvent,
   type RefObject,
@@ -1171,7 +1172,18 @@ export function Composer({
               chat the folder and branch are fixed and its header names them: only what can still
               change or is worth knowing (the account, when there's more than one; a worktree). */}
           {(docked ? accountButton || runsIn === 'worktree' : true) && (
-            <div className="yl-chat__group yl-chat__where">
+            <div
+              className="yl-chat__group yl-chat__where"
+              style={
+                {
+                  '--yl-where-n':
+                    (docked ? 0 : 1) +
+                    (!docked && branched ? 1 : 0) +
+                    (accountButton ? 1 : 0) +
+                    ((docked ? runsIn === 'worktree' : isolates && !none) ? 1 : 0),
+                } as CSSProperties
+              }
+            >
               {!docked && (
                 <button
                   ref={projectChip}

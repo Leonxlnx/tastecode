@@ -80,3 +80,23 @@ describe("the model's line in a narrow box", () => {
     expect(name).toMatch(/text-overflow:\s*ellipsis/)
   })
 })
+
+describe('the New chat box on one line', () => {
+  it('breaks the line by what the chips need at least (their icons), not by their whole words', () => {
+    // 19 Dec: the New chat box was two lines under about 600 px of box width with a project.
+    const where = rule(/\n\.yl-chat__where/)
+    expect(where).toMatch(/flex:\s*100000 1 0/)
+    expect(where).toMatch(/min-width:\s*calc\(var\(--yl-where-n, 1\) \* 35px - 2px\)/)
+    expect(where).toMatch(/max-width:\s*max-content/)
+    expect(rule(/\n\.yl-chat__row > \.f-composer-voice/)).toMatch(/min-width:\s*min-content/)
+  })
+
+  it("shows a chip's word whole or not at all", () => {
+    const chip = rule(/\n\.yl-chat__where \.yl-chat__chip/)
+    expect(chip).toMatch(/flex-wrap:\s*wrap/)
+    expect(chip).toMatch(/row-gap:\s*20px/)
+    expect(rule(/\n\.yl-chat__where \.yl-chat__chip > \.nd-swap:not\(\[data-easing\]\)/)).toMatch(
+      /flex:\s*1 1 3\.8em/,
+    )
+  })
+})
