@@ -93,7 +93,17 @@ export function findPanel(view: EditorView): Panel {
   const replaceToggle = toggle('Replace', 'Replace')
   replaceToggle.classList.add('yl-find__more')
   const close = button('Close (Esc)', icon(CLOSE))
-  top.append(find, count, previous, next, caseToggle, wordToggle, patternToggle, replaceToggle, close)
+  top.append(
+    find,
+    count,
+    previous,
+    next,
+    caseToggle,
+    wordToggle,
+    patternToggle,
+    replaceToggle,
+    close,
+  )
 
   const bottom = document.createElement('div')
   bottom.className = 'yl-find__row'
