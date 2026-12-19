@@ -414,7 +414,9 @@
                   call (the app's Browser and computer tools, a skill, an MCP server's tool) says
                   what the call does in the words of its row, not the raw tool id, in the chat and
                   on the Waiting page; the app's Browser rows show the page they open, and only a
-                  page off this computer counts as going online</span
+                  page off this computer counts as going online; the app's Browser and computer
+                  tools are named by what they do (&quot;Open a page in the Browser&quot;,
+                  &quot;Click in the Browser&quot;)</span
                 ></span
               ></label
             >
@@ -2173,7 +2175,7 @@
                 >Streaming markdown with syntax highlighting
                 <span
                   class="ui ui-part"
-                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are not drawn: the new interface has no KaTeX, so $$E=mc^2$$ stays as written and \( \) loses its backslashes (checked by verify-a)."
+                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are drawn again (math/katex): \( \), \[ \], $x$ and $$ $$, also with $$ alone on its own lines, render with KaTeX loaded as its own chunk the first time a reply may hold a formula, fonts bundled, CSP unchanged; prices, $HOME and code stay text; a formula still arriving stays text until it closes; one KaTeX cannot read shows its source; a screen reader gets its MathML; a wide display formula scrolls inside itself."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -2226,14 +2228,16 @@
                   a bare name the folder has once), opens in the panel's Files at its line. Every
                   place that names a file of the chat's folder (a reply, a read or edit tool row,
                   the card of changed files, Files, Changes) knows four ways: click opens it in
-                  Files, Ctrl+click (⌘) with the system's default app (a program, script or shortcut
-                  is refused and shown in its folder instead), Shift+click shows it in Explorer or
-                  Finder, Ctrl+Shift+click (⇧⌘) opens a page, picture, SVG or PDF in the app's
-                  Browser where it can load files (else the default app); the right button lists
-                  them with their keys and Copy path; only files inside the chat's folder become
-                  links, looked up once a reply has settled (never while it streams), all of a
-                  moment's names against the folder's file list, with a folder-by-folder walk for
-                  files git ignores (<code>features/links/</code>)</span
+                  Files, Ctrl+click (⌘) with the system's default app (the desktop opens only
+                  pictures, PDF, pages, office documents without macros and media; a folder, any
+                  other or unknown type and a link whose words name another file are shown in their
+                  folder instead), Shift+click shows it in Explorer or Finder, Ctrl+Shift+click (⇧⌘)
+                  opens a page, picture, SVG or PDF in the app's Browser where it can load files
+                  (else the default app); the right button lists them with their keys and Copy path;
+                  only files inside the chat's folder become links, looked up once a reply has
+                  settled (never while it streams), all of a moment's names against the folder's
+                  file list, with a folder-by-folder walk for files git ignores
+                  (<code>features/links/</code>)</span
                 ></span
               ></label
             >
