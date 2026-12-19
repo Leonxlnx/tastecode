@@ -213,6 +213,33 @@ export async function chooseProject(id: string) {
   if (known.opened) await refreshProject(known.id, true)
 }
 
+/** Windows paths match whatever their case and a trailing separator; others only exactly. */
+const samePath = (one: string, other: string) => {
+  const trim = (path: string) => path.replace(/[\\/]+$/, '')
+  return /^[a-z]:[\\/]/i.test(one) || one.startsWith('\\\\')
+    ? trim(one).replaceAll('/', '\\').toLowerCase() ===
+        trim(other).replaceAll('/', '\\').toLowerCase()
+    : trim(one) === trim(other)
+}
+
+/** The project a folder already is (opened here or listed by the server), if it is one. */
+export const projectAt = (path: string): string | undefined =>
+  allProjects(state.opened).find((one) => one.id !== NO_FOLDER.id && samePath(one.id, path))?.id
+
+/**
+ * Folders dropped on the sidebar: each becomes a project (as New project › Existing folder
+ * adds one), one that already is a project is not added twice, and the first one dropped
+ * ends up chosen. Answers that project's id.
+ */
+export async function addDroppedFolders(paths: readonly string[]): Promise<string | undefined> {
+  const [first, ...rest] = paths
+  if (first === undefined) return undefined
+  for (const path of rest) if (!projectAt(path)) await addFolder(path)
+  const id = projectAt(first) ?? first
+  await chooseProject(id)
+  return id
+}
+
 export async function openFolder() {
   const path = await pickFolder()
   if (path) await addFolder(path)

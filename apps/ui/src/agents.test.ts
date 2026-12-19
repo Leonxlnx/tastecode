@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { Agent, AgentAccount } from '@yolren/contracts'
 import { describe, expect, it } from 'vitest'
-import { nameOf } from './agents'
+import { limitName, nameOf } from './agents'
 
 const account = (id: string, change: Partial<AgentAccount> = {}): AgentAccount => ({
   id,
@@ -67,5 +67,16 @@ describe('nameOf', () => {
       account('a3', { signedIn: false, plan: undefined }),
     ])
     expect(names(one)).toEqual(['Claude Code', 'New account', 'New account 2'])
+  })
+})
+
+describe('limitName', () => {
+  it('reads as a sentence for every label an agent gives', () => {
+    expect(limitName('5 hours')).toBe('5-hour limit')
+    expect(limitName('5-hour limit')).toBe('5-hour limit')
+    expect(limitName('Session')).toBe('session limit')
+    expect(limitName('Weekly limit')).toBe('weekly limit')
+    expect(limitName('Opus weekly')).toBe('opus weekly limit')
+    expect(limitName(undefined)).toBe('usage limit')
   })
 })

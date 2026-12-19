@@ -19,6 +19,8 @@ type Extra = {
   helpers: boolean | undefined
   /** `subagents.settings`' `accounts`; absent until set, as the server keeps it. */
   accounts?: 'same' | 'spread'
+  /** `agentNotes.settings`' `replyFirst`; absent: a server without the method. */
+  replyFirst?: boolean
   connections: boolean
   updates: { provider: string; updateAvailable: boolean; canUpdate: boolean }[]
   exits: number
@@ -67,6 +69,12 @@ function start(change: Partial<Extra> = {}) {
           otherProviders: extra.helpers,
           ...(extra.accounts ? { accounts: extra.accounts } : {}),
         }
+      case 'agentNotes.settings':
+        if (extra.replyFirst === undefined) throw new Error('unknown method')
+        return { replyFirst: extra.replyFirst }
+      case 'agentNotes.updateSettings':
+        if (typeof p['replyFirst'] === 'boolean') extra.replyFirst = p['replyFirst']
+        return { replyFirst: extra.replyFirst ?? true }
       case 'subagents.updateSettings':
         extra.helpers = p['otherProviders'] as boolean
         if (p['accounts']) extra.accounts = p['accounts'] as 'same' | 'spread'
@@ -292,6 +300,24 @@ describe('agents setup', () => {
     await settle()
     expect(asked('subagents.updateSettings')).toEqual([{ otherProviders: true }])
     expect(last().helpers).toBe(true)
+  })
+
+  it('reads and sets whether agents reply before they work', async () => {
+    const { setup, last, asked } = start({ replyFirst: true })
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last().replyFirst).toBe(true)
+    setup.handle({ type: 'agents.replyFirst', on: false })
+    await settle()
+    expect(asked('agentNotes.updateSettings')).toEqual([{ replyFirst: false }])
+    expect(last().replyFirst).toBe(false)
+  })
+
+  it('offers no reply-first switch where the server keeps no such note', async () => {
+    const { setup, last } = start()
+    setup.handle({ type: 'agents.setup.watch' })
+    await settle()
+    expect(last()).not.toHaveProperty('replyFirst')
   })
 
   it('reads and sets whether sub-agents may run on other accounts', async () => {
