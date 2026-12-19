@@ -59,6 +59,7 @@ import { MentionMenu } from './MentionMenu'
 import { filesFor, readFiles, useFiles } from './panel/QuickOpen'
 import { commandsFor, midCommands, ownCommand, type CommandContext } from './chat/commands'
 import { logoFor, nameOf, tightest, useAgents } from './agents'
+import { toneOf } from './logo-tones'
 import {
   loadChoices,
   outgoing,
@@ -862,6 +863,7 @@ export function Composer({
     >
       <span
         className="yl-logo"
+        data-tone={toneOf(logoFor(runner))}
         style={{
           maskImage: `url("${logoFor(runner)}")`,
           WebkitMaskImage: `url("${logoFor(runner)}")`,
@@ -1367,6 +1369,7 @@ export function Composer({
               icon: (
                 <span
                   className="yl-logo"
+                  data-tone={toneOf(logoFor(runner))}
                   style={{
                     maskImage: `url("${logoFor(runner)}")`,
                     WebkitMaskImage: `url("${logoFor(runner)}")`,

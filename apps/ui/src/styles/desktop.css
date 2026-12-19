@@ -757,6 +757,44 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   mask-repeat: no-repeat;
 }
 
+/* An agent's mark in a quiet tone of its own (logo-tones.ts): a share of its maker's colour
+   mixed into the text colour around it, so it follows dark and light and every hover state. */
+:root {
+  --yl-tone-mix: 55%;
+}
+
+.yl-logo[data-tone] {
+  background: color-mix(in oklab, var(--yl-tone) var(--yl-tone-mix), currentColor);
+}
+
+.yl-logo[data-tone='anthropic'] {
+  --yl-tone: #d97757;
+}
+
+.yl-logo[data-tone='openai'] {
+  --yl-tone: #10a37f;
+}
+
+.yl-logo[data-tone='grok'] {
+  --yl-tone: #8b8cf6;
+}
+
+.yl-logo[data-tone='cursor'] {
+  --yl-tone: #5fb4d4;
+}
+
+.yl-logo[data-tone='opencode'] {
+  --yl-tone: #d9a54a;
+}
+
+.yl-logo[data-tone='antigravity'] {
+  --yl-tone: #5b8def;
+}
+
+.yl-logo[data-tone='devin'] {
+  --yl-tone: #3fb68b;
+}
+
 .yl-dd__end {
   flex: none;
   color: var(--nd-text-3);
