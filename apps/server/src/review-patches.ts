@@ -31,6 +31,27 @@ export function readFilePatch(
   ])
 }
 
+/**
+ * One file's patch from `base` to what is on disk now, without a snapshot of the folder. Only
+ * right for a file Git tracks (in `base` and in the index): an untracked file has no patch here.
+ */
+export function readWorkingFilePatch(
+  git: RunGit,
+  cwd: string,
+  base: string,
+  file: string,
+): Promise<string> {
+  return git(cwd, [
+    'diff',
+    '--binary',
+    ...patchOptions,
+    base,
+    '--',
+    `:(top,literal)${file}`,
+    `:(top,literal,exclude)${file}/`,
+  ])
+}
+
 /** Only reuse a patch when its explicit header agrees with Git's NUL-delimited record. */
 export async function readReviewPatches(
   git: RunGit,

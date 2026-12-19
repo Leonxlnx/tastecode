@@ -1,5 +1,5 @@
 import type { DiffDecision, DiffFile, DiffHunk, DiffLine, SessionDiff } from '@harness/contracts'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { captureCli, spawnCli } from '@harness/proc/cli'
 import { realpathSync } from 'node:fs'
@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { snapshotBase, takeSnapshot } from './checkpoint.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
-import { readFilePatch, readReviewPatches } from './review-patches.js'
+import { readFilePatch, readReviewPatches, readWorkingFilePatch } from './review-patches.js'
 import type { Store } from './store.js'
 import { gitEnvironment } from './git-environment.js'
 
@@ -50,6 +50,17 @@ export async function reviewDiffHunk(
   store: Store,
   onReject?: (rejected: RejectedFiles) => void,
 ): Promise<SessionDiff> {
+  const quick = await quickReview(
+    repoPath,
+    threadId,
+    version,
+    filePath,
+    hunkId,
+    decision,
+    store,
+    onReject,
+  )
+  if (quick) return quick
   const diff = await currentDiff(repoPath, threadId, version, store, filePath)
   const file = diff.files.find((entry) => entry.value.path === filePath)
   const hunk = file?.hunks.find((entry) => entry.value.id === hunkId)
@@ -71,6 +82,17 @@ export async function reviewDiffFile(
   store: Store,
   onReject?: (rejected: RejectedFiles) => void,
 ): Promise<SessionDiff> {
+  const quick = await quickReview(
+    repoPath,
+    threadId,
+    version,
+    filePath,
+    undefined,
+    decision,
+    store,
+    onReject,
+  )
+  if (quick) return quick
   const diff = await currentDiff(repoPath, threadId, version, store, filePath)
   const file = diff.files.find((entry) => entry.value.path === filePath)
   if (!file) throw new Error('diff file not found')
@@ -212,6 +234,15 @@ export async function restoreRejectedFiles(
   }
   if (rejected.previous) store.setDiffDecision(threadId, rejected.target, rejected.previous)
   else store.clearDiffDecision(threadId, rejected.target)
+  // One file changed in place: only it is read again (see LastRead).
+  const one = rejected.files.length === 1 ? rejected.files[0]! : undefined
+  const read = one?.before && one.after ? await lastRead(repoPath, threadId, undefined) : undefined
+  const relative = one && path.relative(root, one.path).split(path.sep).join('/')
+  const was = read?.diff.files.find((file) => file.value.path === relative)
+  if (read && relative && !relative.startsWith('..') && (was === undefined || plain(was))) {
+    const now = await readOneFile(read, threadId, store, relative)
+    if (now !== undefined) return answerWith(threadId, read, relative, now)
+  }
   return readSessionDiff(repoPath, threadId, store)
 }
 
@@ -281,7 +312,16 @@ async function currentDiff(
   // The folder's changes as `version` saw them, for one action on `onlyPath`: only that file's
   // patch is read (a reject needs no other); the whole list is read once, after the write.
   const diff = await parseDiff(repoPath, threadId, store, onlyPath)
-  if (diff.value.version !== version) throw new StaleDiffSnapshotError()
+  if (diff.value.version !== version) {
+    // A version a quick answer gave (see LastRead) is never a full read's: it still holds when
+    // that file is now exactly as the window was last told.
+    const read = lastReads.get(threadId)
+    const told = read?.versions.includes(version)
+      ? read.diff.files.find((file) => file.value.path === onlyPath)
+      : undefined
+    const now = diff.files.find((file) => file.value.path === onlyPath)
+    if (!told || !now || told.targetId !== now.targetId) throw new StaleDiffSnapshotError()
+  }
   return diff
 }
 
@@ -310,10 +350,167 @@ async function parseDiff(
     scope,
     onlyPath,
   )
-  return {
+  const diff = {
     value: { threadId, version, files: parsed.map((file) => file.value) },
     files: parsed,
   }
+  if (store && onlyPath === undefined)
+    keepRead(threadId, { root, head: snapshotFrom.head, base, diff })
+  return diff
+}
+
+/**
+ * The last read of a chat's changes the window was answered with. A Keep, Undo or Put back on a
+ * plain changed file acts on it instead of taking two snapshots of the whole folder (seconds on
+ * a busy Windows machine): the hunk's lines are checked against the disk as they are written
+ * (`git apply` refuses lines that changed), that file alone is read again after the write, and
+ * the answer is this read with that file replaced. The other files are as the window last saw
+ * them; it reads the whole list again after the answer.
+ */
+type LastRead = {
+  root: string
+  head: string | undefined
+  base: string
+  diff: ParsedDiff
+  /**
+   * The versions the window was answered with for this chat lately, this one last. An action
+   * taken on any of them finds its hunk in this read by the hunk's id, which is made of its
+   * lines: a hunk found there is the one the window showed.
+   */
+  versions: string[]
+}
+const lastReads = new Map<string, LastRead>()
+/** Chats whose last read is kept (each holds its patches). */
+const LAST_READS = 4
+/** Versions an action may be taken on, per chat. */
+const RECENT_VERSIONS = 16
+
+function keepRead(threadId: string, next: Omit<LastRead, 'versions'>): void {
+  const before = lastReads.get(threadId)
+  const versions = [...(before?.root === next.root ? before.versions : []), next.diff.value.version]
+  const read = { ...next, versions: versions.slice(-RECENT_VERSIONS) }
+  lastReads.delete(threadId)
+  lastReads.set(threadId, read)
+  for (const oldest of lastReads.keys()) {
+    if (lastReads.size <= LAST_READS) break
+    lastReads.delete(oldest)
+  }
+}
+
+/** The last read, when it is the one the action was taken on and HEAD has not moved since. */
+async function lastRead(
+  repoPath: string,
+  threadId: string,
+  version: string | undefined,
+): Promise<LastRead | undefined> {
+  const read = lastReads.get(threadId)
+  if (!read || (version !== undefined && !read.versions.includes(version))) return undefined
+  if (canonicalCheckoutRoot(repoPath) !== read.root) return undefined
+  if ((await headOf(read.root)) !== read.head) return undefined
+  return read
+}
+
+async function headOf(root: string): Promise<string | undefined> {
+  try {
+    return (await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])).trim()
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * One plain changed file of `read` as it is on disk now: null when it no longer differs from the
+ * base, undefined when it can't be told without a full read (it became something else than a
+ * modified file Git tracks).
+ */
+async function readOneFile(
+  read: LastRead,
+  threadId: string,
+  store: DecisionReader,
+  filePath: string,
+): Promise<ParsedFile | null | undefined> {
+  const patch = await readWorkingFilePatch(git, read.root, read.base, filePath)
+  if (patch === '') return null
+  const header = patch.slice(0, Math.max(0, patch.indexOf('\n@@ ')) || patch.length)
+  if (/^(new|deleted) file mode /m.test(header) || /^rename (from|to) /m.test(header))
+    return undefined
+  const file = parsedFile({ path: filePath, status: 'modified' }, patch)
+  withDecisions([file], threadId, store)
+  return file
+}
+
+/** The answer to an action on `filePath`: the last read with that file as it is now. */
+function answerWith(threadId: string, read: LastRead, filePath: string, fresh: ParsedFile | null) {
+  const latest = lastReads.get(threadId) ?? read
+  const others = latest.diff.files.filter((file) => file.value.path !== filePath)
+  const files = fresh
+    ? [...others, fresh].sort((a, b) => byPath(a.value.path, b.value.path))
+    : others
+  // The version names what is on disk: a file whose lines are as they were keeps it (a Keep).
+  // Otherwise it is never a version a full read gives (see currentDiff).
+  const was = latest.diff.files.find((file) => file.value.path === filePath)
+  const version =
+    (was?.patch ?? null) === (fresh?.patch ?? null)
+      ? latest.diff.value.version
+      : digest(`answer\0${randomUUID()}`)
+  const diff = { value: { threadId, version, files: files.map((file) => file.value) }, files }
+  keepRead(threadId, { ...latest, diff })
+  return diff.value
+}
+
+/** Git's order of paths: by bytes. */
+function byPath(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a), Buffer.from(b))
+}
+
+/** A file the quick way can act on: modified in place, as Git tracks it. */
+function plain(file: ParsedFile | undefined): file is ParsedFile {
+  return file !== undefined && file.value.status === 'modified' && !file.value.previousPath
+}
+
+/**
+ * Keeps or undoes one hunk, or a whole file, on the last read (see LastRead), or returns
+ * undefined, having written nothing, for the full way to decide.
+ */
+async function quickReview(
+  repoPath: string,
+  threadId: string,
+  version: string,
+  filePath: string,
+  hunkId: string | undefined,
+  decision: DiffDecision,
+  store: Store,
+  onReject: ((rejected: RejectedFiles) => void) | undefined,
+): Promise<SessionDiff | undefined> {
+  const read = await lastRead(repoPath, threadId, version)
+  const file = read?.diff.files.find((entry) => entry.value.path === filePath)
+  if (!read || !plain(file)) return undefined
+  const hunk = hunkId === undefined ? undefined : file.hunks.find((one) => one.value.id === hunkId)
+  if (hunkId !== undefined && !hunk) return undefined
+  const target = hunk ? hunkTarget(hunk.value.id) : fileTarget(file.targetId)
+
+  if (decision === 'accept') {
+    // Nothing is written: it counts only if those lines are on disk as the window shows them.
+    const now = await readOneFile(read, threadId, store, filePath)
+    const there = hunk
+      ? now?.hunks.some((one) => one.value.id === hunk.value.id)
+      : now?.targetId === file.targetId
+    if (!now || !there) return undefined
+    store.setDiffDecision(threadId, target, decision)
+    withDecisions([now], threadId, store)
+    return answerWith(threadId, read, filePath, now)
+  }
+
+  try {
+    await reject(repoPath, threadId, file, hunk?.patch ?? file.patch, target, store, onReject)
+  } catch {
+    // The lines changed on disk since that read: nothing was written; the full way reads afresh.
+    return undefined
+  }
+  store.setDiffDecision(threadId, target, decision)
+  const now = await readOneFile(read, threadId, store, filePath)
+  if (now === undefined) return readSessionDiff(repoPath, threadId, store)
+  return answerWith(threadId, read, filePath, now)
 }
 
 /** Parse the immutable trees captured for this refresh, including patches used by reject. */
