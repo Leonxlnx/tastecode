@@ -3034,6 +3034,14 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
+/* A two-line row's description is the whole point of the row: it wraps instead of being cut
+   ("Asks before edits and most co…" in the mode menu). */
+.yl-dd__item--two .yl-dd__detail {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .yl-cm__create .yl-dd__label {
   color: var(--nd-text-2);
 }
