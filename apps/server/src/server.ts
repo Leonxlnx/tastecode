@@ -35,6 +35,7 @@ import { FeedbackService, providerVersionLabel } from './feedback.js'
 import { PushBus } from './push-bus.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
+import { AppCommandCoordinator } from './app-commands.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
 import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
 import { chatChangedBy } from './computer-use/chat-changes.js'
@@ -335,6 +336,10 @@ export function startServer(
     (socket, command) => push.send(socket, 'browser.command', command),
     (socket, commandId) => push.send(socket, 'browser.commandCancelled', { commandId }),
   )
+  // The agent tools app_read and app_change: the window that shows the chat, else any window.
+  const appCommands = new AppCommandCoordinator<ClientSocket>((socket, command) =>
+    push.send(socket, 'app.command', command),
+  )
 
   // A port clash is the most likely startup failure — a previous run that did
   // not shut down cleanly. An unhandled 'error' event crashes the process with
@@ -446,6 +451,10 @@ export function startServer(
     agentTools: true,
     browserTools: {
       run: (caller, request, signal) => browserCommands.run(caller.threadId, request, signal),
+    },
+    appTools: {
+      read: (caller, signal) => appCommands.read(caller.threadId, signal),
+      change: (caller, change, signal) => appCommands.change(caller.threadId, change, signal),
     },
     // Computer use drives this machine's screen: Windows for now (macOS needs its own driver).
     // Only the desktop app's own server has it: without the window token (`pnpm dev`,
@@ -1135,6 +1144,7 @@ export function startServer(
       }
       previewCapture.remove(socket)
       browserCommands.remove(socket)
+      appCommands.remove(socket)
       orchestrator.disconnectSideChatViews(socket)
       push.remove(socket)
     }
@@ -1243,8 +1253,13 @@ export function startServer(
           capabilities.browserTools,
           capabilities.browserThreads,
         )
+        appCommands.setCapability(socket, capabilities.appTools, capabilities.browserThreads)
         return {}
       }
+
+      case 'app.result':
+        appCommands.complete(socket, parseParams(method, params))
+        return {}
 
       case 'browser.result':
         browserCommands.complete(socket, parseParams(method, params))

@@ -152,6 +152,7 @@ import {
   AgentToolError,
   AgentToolsEndpoint,
   type AgentToolsGrant,
+  type AppToolsBroker,
   type BrowserToolsBroker,
 } from './agent-tools-mcp.js'
 import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
@@ -838,6 +839,8 @@ export class Orchestrator {
       agentTools?: boolean
       /** Runs agent browser commands; without it the browser tools are not offered. */
       browserTools?: BrowserToolsBroker
+      /** Reads and changes the app's look settings in a window; without it the app tools are not offered. */
+      appTools?: AppToolsBroker
       /** This computer's screen and input; without it computer use is not available. */
       computerDriver?: ComputerDriver
       /** What an agent is told when there is no driver; a general line when absent. */
@@ -992,7 +995,12 @@ export class Orchestrator {
       },
     )
     this.#agentTools = handlers.agentTools
-      ? new AgentToolsEndpoint(this.#subagents, handlers.browserTools, this.#computerUse)
+      ? new AgentToolsEndpoint(
+          this.#subagents,
+          handlers.browserTools,
+          this.#computerUse,
+          handlers.appTools,
+        )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
     this.#onLog = handlers.onLog
