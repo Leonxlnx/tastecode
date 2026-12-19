@@ -25,7 +25,7 @@ import {
   type SavedRecord,
 } from './history-items.js'
 import { splitAttachedFilePaths } from './attached-files.js'
-import { toUsage } from './events.js'
+import { asPlanFile, isModelOnlyCall, toUsage } from './events.js'
 import { withoutInlineData } from './inline-data.js'
 import { claudeProjectFolder, liveClaudeSessions } from './live-sessions.js'
 import { approvalFor } from './permission-mode.js'
@@ -921,6 +921,10 @@ function historyProjection(session: ProviderHistorySession, emit: (event: Domain
       createdAt: session.createdAt,
     },
   })
+  // The account folder's plans, next to its projects (<config>/projects/<project>/<id>.jsonl).
+  const plansFolder = session.locator
+    ? path.resolve(path.dirname(session.locator), '..', '..', 'plans')
+    : ''
   const tools = new Map<string, Item>()
   const usageByMessage = new Map<string, ReturnType<typeof toUsage>>()
   let turnId: string | undefined
@@ -980,8 +984,14 @@ function historyProjection(session: ProviderHistorySession, emit: (event: Domain
           message.stop_reason === 'max_tokens'
         failed ||= row.isApiErrorMessage === true
       }
-      for (const item of historyItems(row, turnId, at, tools))
-        emit({ type: item.status === 'started' ? 'item.started' : 'item.completed', item })
+      for (const item of historyItems(row, turnId, at, tools)) {
+        // As a live turn shows it (adapter.ts #emitItem).
+        if (isModelOnlyCall(item)) continue
+        emit({
+          type: item.status === 'started' ? 'item.started' : 'item.completed',
+          item: asPlanFile(item, plansFolder),
+        })
+      }
     }
   }
   return { append, finish }

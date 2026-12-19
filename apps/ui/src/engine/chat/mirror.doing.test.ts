@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '../core/dev'
 import { ChatMirror } from './mirror'
-import { doingOf } from './words'
+import { doingOf, rowTitle } from './words'
 
 const SETUP = { agent: 'claude-code', model: '', effort: '', mode: 'ask' as const }
 
@@ -43,5 +43,47 @@ describe('the line over the chat box while a step runs', () => {
     expect(doingOf({ tool: 'read', title: 'Read', detail: 'C:\\a\\b\\notes.md' })).toBe(
       'Reading notes.md',
     )
+  })
+
+  it('names every kind of step in plain words, also before its target arrives', () => {
+    const line = (name: string, args: string) =>
+      doingAfter([started, step({ id: 'x', type: 'tool_call', text: `${name}\n${args}` })])
+    expect(line('Read', '{"file_path":"E:/work/app/src/a.ts"}')).toBe('Reading a.ts')
+    expect(line('Grep', '{"pattern":"useState"}')).toMatch(/^Searching for "useState"/)
+    expect(line('WebFetch', '{"url":"https://example.com/docs"}')).toBe('Fetching example.com/docs')
+    expect(line('WebSearch', '{"query":"vite 7"}')).toBe('Searching the web for vite 7')
+    expect(line('Agent', '{"description":"Explore the repo"}')).toBe('Helper: Explore the repo')
+    expect(line('Skill', '{"skill":"design-taste"}')).toBe('Using the skill design-taste')
+    expect(line('mcp__github__list_issues', '{"repo":"a/b"}')).toBe('List issues · github')
+    expect(line('mcp__tastecode__browser_open', '{"url":"https://example.com"}')).toBe(
+      'Opening example.com in the Browser',
+    )
+    expect(line('AskUserQuestion', '{"questions":[]}')).toBe('Asking you a question')
+    expect(line('ExitPlanMode', '{"plan":"Do it"}')).toBe('Writing the plan')
+    expect(line('TodoWrite', '{"todos":[]}')).toBe('Updating the task list')
+    // A streamed call starts before its command or file arrives: never a bare verb.
+    // A search streams in with no input yet (seen live: "Searching for in the chat's folder").
+    expect(line('Grep', '{}')).toBe('Searching')
+    expect(line('Glob', '{}')).toBe('Searching')
+    expect(doingAfter([started, step({ id: 'c', type: 'command', command: '' })])).toBe(
+      'Running a command',
+    )
+    expect(doingAfter([started, step({ id: 'w', type: 'file_change', path: '' })])).toBe(
+      'Editing a file',
+    )
+    const newFile = {
+      id: 'n',
+      type: 'file_change' as const,
+      path: '',
+      text: ['--- /dev/null', '+++ /dev/null', '@@ -0,0 +0,0 @@'].join('\n'),
+    }
+    expect(doingAfter([started, step(newFile)])).toBe('Writing a file')
+  })
+
+  it('gives a row with nothing it is on yet a name in plain words', () => {
+    expect(rowTitle({ title: 'Run' })).toBe('Run a command')
+    expect(rowTitle({ title: 'Run', detail: 'npm test' })).toBe('Run')
+    expect(rowTitle({ title: 'Write' })).toBe('Write a file')
+    expect(rowTitle({ title: 'Ask a question' })).toBe('Ask a question')
   })
 })

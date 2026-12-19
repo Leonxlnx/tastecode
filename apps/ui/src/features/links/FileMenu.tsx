@@ -29,7 +29,8 @@ const TARGETS: OpenTarget[] = ['files', 'browser', 'reveal', 'system']
 /** The menu's rows for one file: only the ways that fit it. */
 export function fileChoices(file: OpenFile, clickOpens = true): Choice[] {
   const rows: Record<OpenTarget, Choice | null> = {
-    files: file.dir ? null : { id: 'files', label: 'Open', icon: <FileIcon /> },
+    // A folder's Open shows it in Files' tree.
+    files: { id: 'files', label: 'Open', icon: <FileIcon /> },
     browser:
       !file.masked && opensInBrowser(file)
         ? { id: 'browser', label: 'Open in Browser', icon: <BrowserIcon /> }

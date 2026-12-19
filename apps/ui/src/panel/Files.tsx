@@ -63,7 +63,7 @@ import {
   type OpenFile,
   type OpenTarget,
 } from '../features/links/open'
-import { bytes, Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
+import { bytes, Empty, FittedPath, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 import {
   filesFor,
   Marked,
@@ -458,6 +458,8 @@ export function FilesPane({ active }: PaneProps) {
   const asked = usePanelAsk('files')
   useEffect(() => {
     if (!active || !asked || !takeAsk(asked.id) || asked.root !== root) return
+    // A folder: the tree, at it, it and the folders above it open.
+    if (asked.dir) return toFolder(join(root, asked.path))
     const { line, col } = asked
     goTo(asked.path, line ? { line, ...(col ? { col } : {}) } : undefined)
   }, [active, asked, root])
@@ -916,7 +918,7 @@ export function FilesPane({ active }: PaneProps) {
 
   return (
     <>
-      <PaneHead title="Files" detail={root ? folder.display : undefined}>
+      <PaneHead title="Files" detail={root ? <FittedPath path={folder.display} /> : undefined}>
         {root && (
           <Tool
             label="Go to file"

@@ -7,7 +7,9 @@
  */
 export const CHECK_FAILED = 'Couldn’t check sign-in'
 
-const RAW = /exited with code|\bE[A-Z]{4,}\b|[\w-]+\.[\w-]+ failed|\bspawn\b/
+// "Codex exited (code 1)": a JSON-RPC agent's process ended (packages/proc/src/jsonrpc.ts).
+const RAW =
+  /exited with code|\bexited \(code -?\d+\)|\bE[A-Z]{4,}\b|[\w-]+\.[\w-]+ failed|\bspawn\b/
 
 export const isRawProblem = (problem: string) => RAW.test(problem)
 

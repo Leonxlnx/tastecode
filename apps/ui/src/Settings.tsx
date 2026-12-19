@@ -717,7 +717,8 @@ export function Segments<T extends string>({
   label,
 }: {
   value: T
-  options: { id: T; label: string }[]
+  /** `disabled`: shown but not choosable (a window with nothing in it). */
+  options: { id: T; label: string; disabled?: boolean }[]
   onChange: (value: T) => void
   label: string
 }) {
@@ -747,6 +748,7 @@ export function Segments<T extends string>({
           data-id={one.id}
           role="radio"
           aria-checked={value === one.id}
+          disabled={one.disabled}
           onClick={() => onChange(one.id)}
         >
           {one.label}

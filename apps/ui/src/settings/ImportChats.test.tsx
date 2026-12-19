@@ -104,6 +104,8 @@ const row = (name: string) =>
   [...el.querySelectorAll<HTMLElement>('.yl-ip__row')].find(
     (one) => one.querySelector('.yl-ip__name')!.textContent === name,
   )!
+const segment = (label: string) =>
+  [...el.querySelectorAll('.yl-seg__tab')].find((one) => one.textContent === label)!
 const pick = (label: string) =>
   [...el.querySelectorAll('.yl-ip__pick')].find((one) => one.textContent === label)!
 const search = async (words: string) => {
@@ -164,9 +166,50 @@ describe('Settings › Import chats', () => {
   it('takes the time window as part of the choice', async () => {
     await draw()
     await click(row('Claude Code').querySelector('[role="checkbox"]')!)
-    expect(text()).toContain('3 chats from 2 projects')
-    await click(button('Last 7 days'))
     expect(text()).toContain('2 chats from 2 projects')
+    // A tick stands for the chats its row shows: the older one is not ticked with it.
+    await click(segment('Everything'))
+    expect(text()).toContain('2 chats from 2 projects')
+    await click(row('Claude Code').querySelector('[role="checkbox"]')!)
+    expect(text()).toContain('3 chats from 2 projects')
+    await click(segment('Last 7 days'))
+    expect(text()).toContain('2 chats from 2 projects')
+  })
+
+  it('opens on the narrowest window with chats, and never on an empty one', async () => {
+    // Every chat is older than a year: the narrower windows have nothing in them.
+    fake.imports = {
+      ...SCANNED,
+      chats: SCANNED.chats.map((one) => ({ ...one, updatedAt: NOW - 400 * DAY })),
+    }
+    await draw()
+    expect(segment('Everything').getAttribute('aria-checked')).toBe('true')
+    for (const label of ['Last 7 days', 'Last 30 days', 'This year'])
+      expect(segment(label).hasAttribute('disabled')).toBe(true)
+    expect(text()).not.toContain('No chats in this time.')
+    expect(rows().length).toBeGreaterThan(0)
+    // A quick pick that would tick nothing is not offered.
+    expect(pick('Last 7 days')).toBeUndefined()
+    expect(pick('Last 30 days')).toBeUndefined()
+  })
+
+  it('opens on the last 7 days when that window has chats', async () => {
+    await draw()
+    expect(segment('Last 7 days').getAttribute('aria-checked')).toBe('true')
+    expect(rows().map((one) => one[1])).not.toContain('Old login fix')
+  })
+
+  it('widens the window when a search matches only older chats', async () => {
+    await draw()
+    await search('login')
+    expect(segment('Everything').getAttribute('aria-checked')).toBe('true')
+    expect(rows()).toEqual([
+      ['agent', 'Claude Code', 'false'],
+      ['project', 'site', 'false'],
+      ['chat', 'Old login fix', 'false'],
+    ])
+    await search('')
+    expect(segment('Last 7 days').getAttribute('aria-checked')).toBe('true')
   })
 
   it('leaves out an agent, a folder or one chat', async () => {
@@ -186,7 +229,8 @@ describe('Settings › Import chats', () => {
   it('brings in only what the search shows, and nothing when nothing matches', async () => {
     const { ImportPicker } = await import('../features/imports/ImportPicker')
     await act(async () => root.render(<ImportPicker preset="all" />))
-    expect(text()).toContain('5 chats from 2 projects')
+    // Everything is ticked; the list opens on the last 7 days, which shows four of them.
+    expect(text()).toContain('4 chats from 2 projects')
     await search('login')
     expect(rows()).toEqual([
       ['agent', 'Claude Code', 'true'],
