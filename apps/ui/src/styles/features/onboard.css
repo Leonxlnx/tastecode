@@ -243,7 +243,8 @@ button.f-onboard__row:hover,
 
 /* The picker inside the flow: its words and foot on the column's edge. */
 .f-onboard .yl-ip__about,
-.f-onboard .yl-ip__done {
+.f-onboard .yl-ip__done,
+.f-onboard .yl-ip__total {
   padding-inline: 0;
 }
 
