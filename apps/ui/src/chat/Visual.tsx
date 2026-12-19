@@ -64,7 +64,7 @@ function Stats({ spec }: Of<{ items: unknown[] }>) {
   ][]
   const shown = items.slice(0, 8)
   return (
-    <div className="yl-vis__stats" data-n={Math.min(shown.length, 4)}>
+    <div className="yl-vis__stats" data-n={shown.length}>
       {shown.map(([label, value, change, trend, better], i) => {
         const note = words(change)
           .replace(/^\s*[↑↓]\s*/, (m) => (m.includes('↓') ? '-' : '+'))
