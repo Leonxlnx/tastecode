@@ -29,6 +29,17 @@ export function sinceOf(span: Span, now: number): number {
   return -Infinity
 }
 
+/** The newest `updatedAt` of every chat in the groups (-Infinity with none). */
+export function newestOf(groups: readonly PickAgent[]): number {
+  let newest = -Infinity
+  for (const agent of groups) if (agent.updatedAt > newest) newest = agent.updatedAt
+  return newest
+}
+
+/** Whether a span lets in at least one chat, given the newest chat's time. */
+export const spanHasChats = (span: Span, newest: number, now: number) =>
+  newest >= sinceOf(span, now)
+
 export type PickProject = {
   /** Unique across agents: the same folder can hold chats of two agents. */
   key: string
@@ -224,6 +235,43 @@ export function listingOf(
     rows.push(...projectRows)
   }
   return { rows, chosen: picked, folders: folders.size, inWindow }
+}
+
+/**
+ * The window the list is drawn in, and its listing. It never shows an empty list while chats
+ * exist: it starts at the window asked for (`span`, or the narrowest one with none asked) and
+ * passes over every window with no chat in it; and when a search finds nothing in that window
+ * but does in a wider one, it shows the narrowest wider one that has a match. A search that
+ * matches nothing anywhere stays in its window and says so.
+ */
+export function windowOf(
+  groups: readonly PickAgent[],
+  options: {
+    span: Span | null
+    now: number
+    query: string
+    chosen: ReadonlySet<string>
+    open: ReadonlySet<string>
+  },
+): { span: Span; listing: Listing } {
+  const { now } = options
+  const newest = newestOf(groups)
+  const from = Math.max(
+    0,
+    SPANS.findIndex((one) => one.id === (options.span ?? SPANS[0]!.id)),
+  )
+  const spans = SPANS.slice(from)
+    .map((one) => one.id)
+    .filter((id) => spanHasChats(id, newest, now))
+  if (!spans.length) spans.push('all')
+  const listingIn = (span: Span) => listingOf(groups, { ...options, since: sinceOf(span, now) })
+  const base = { span: spans[0]!, listing: listingIn(spans[0]!) }
+  if (base.listing.rows.length || !options.query.trim()) return base
+  for (const span of spans.slice(1)) {
+    const listing = listingIn(span)
+    if (listing.rows.length) return { span, listing }
+  }
+  return base
 }
 /** The chosen set with these ids all in (`on`) or all out. */
 export function flipped(chosen: ReadonlySet<string>, ids: readonly string[], on: boolean) {
