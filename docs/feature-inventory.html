@@ -256,7 +256,7 @@
       <div class="topbar-inner">
         <h1>Feature Inventory</h1>
         <span class="total" id="total">0 checked</span>
-        <span class="meta">2026-12-12 dev 49cf5ba88</span>
+        <span class="meta">2026-12-19 dev 520f70966</span>
       </div>
     </div>
 
@@ -493,20 +493,27 @@
               ><input type="checkbox" /><span
                 >Reset in Claude Code for a full account
                 <span
-                  class="ui ui-part"
-                  title="Draft (#3195, #3196, #3201); a security reviewer reads it first."
-                  >new UI: draft</span
+                  class="ui ui-new"
+                  title="#3195, #3196, #3201; asks first, a folder of its own and Cancel in #3220, #3225, #3241 (19 Dec)."
+                  >new in his UI</span
                 >
                 <span class="d"
                   >while a limit window of a Claude Code account is full (the raw share at 100 % or
                   more, its reset still ahead), the limit card (beside Use a reset) and the
-                  account's row in Settings &gt; Agents offer &quot;Reset in Claude Code&quot;: it
-                  opens that account's own Claude Code at /limit-reset in a terminal shown in the
-                  account row, one at a time per account; the app types nothing and opens no link it
-                  prints, and the account's limits are read again when the terminal closes; only an
-                  engine that declares its own limit-reset dialog offers it (Claude Code; Codex
-                  keeps its reset credits), only the app's own window can start it, and no agent
-                  tool opens or spends a reset</span
+                  account's row in Settings &gt; Agents offer &quot;Reset in Claude Code&quot;; it
+                  asks first (&quot;Claude Code may reset your 5-hour limit right away, which uses
+                  your weekly limit.&quot;, Cancel and Yes, reset now; the second click of a double
+                  click is no answer) and only then opens that account's own Claude Code at
+                  /limit-reset in a terminal shown in the account row, one at a time per account, in
+                  a new empty folder of the app's own (<code>limit-reset\reset-XXXXXX</code> in the
+                  data folder, removed once the terminal closes, left-overs swept at the next reset
+                  and at start) so Claude Code asks its trust question every time; the app types
+                  nothing and opens no link it prints, and the account's limits are read again every
+                  15 s while the terminal runs and when it closes; while it is open the account row
+                  has Cancel, which closes the terminal and its process tree, frees the account and
+                  reads its limits once more; only an engine that declares its own limit-reset
+                  dialog offers it (Claude Code; Codex keeps its reset credits), only the app's own
+                  window can start it, and no agent tool opens or spends a reset</span
                 ></span
               ></label
             >
@@ -734,7 +741,11 @@
                   ends it like any other turn. The idle window starts again when the work ends. If
                   the process ends first, the chat’s next ordinary prompt in this server session
                   tells the agent which tasks lost their completion reports. The note lists up to
-                  ten task names and stays out of the chat history</span
+                  ten task names and stays out of the chat history. The shell commands and monitors
+                  still running (a local server a turn started, for instance) are listed in the
+                  right panel's Background tasks tool, one row each named by its chat's title, with
+                  Stop, which asks Claude Code to stop that task (backgroundTasks.list, .changed and
+                  .stop; helpers stay in the Helpers tool)</span
                 ></span
               ></label
             >
@@ -1556,82 +1567,84 @@
                   saves, Escape puts it back), the default one too, whose provider row reads Claude
                   Code · Default once there are others; two accounts that would read alike (no name,
                   no address, the same plan) are told apart by a number in the order of the list
-                  (Max, Max 2, Max 3), everywhere one place names them. Each signed-in account has
-                  its own Model, Access and Context rows, following its provider's until changed
-                  (Model and Access kept as provider@account in localStorage, Context on the
-                  server); a new chat starts with the active account's. Sign in runs the provider's
-                  sign-in terminal in that folder (Codex · Work login). A chat is pinned to the
-                  account it started on and resumes there after a restart; a new chat's account is
-                  picked in the model picker. The composer's sign-in check asks the account the next
-                  message runs on, so a signed-out default account does not block Send for a chat on
-                  a signed-in further account, nor the reverse. A chat's title and commit message
-                  are written through its own account when the background model is its provider's,
-                  with a model that account's own sign-in and plan offer; the model picker lists the
-                  active account's models for a new chat and an open chat's own account's models.
-                  Settings &gt; Models gives each signed-in account its own section (Claude Code ·
-                  Work) with its own switches and starting defaults, kept as provider@account, so
-                  hiding a model on one account leaves the others alone in the picker; a failed list
-                  keeps its section with the reason and Retry; a choice made before accounts had
-                  their own switches still holds for a further account until it gets its own. An
-                  account's Model row offers that account's models. An agent's own skills and MCP
-                  servers are read and changed per account: $ and @ in a chat list the chat's
-                  account's (New chat: the account picked, else the one new chats start on),
-                  Settings &gt; Connections and Skills show the account new chats start on, and
-                  toggles, MCP sign-in and sign-out, reconnect and removing one of the agent's own
-                  servers act in that account's folder and its chats; TasteCode's own project
-                  servers stay every account's. Removing an account drops it before its processes
-                  stop and deletes a managed folder last. Plan limits, reset credits, model lists
-                  and usage are read per account: the current provider's active account is read at
-                  launch, its other signed-in accounts when the popup or Usage shows limits; the
-                  popup names the provider once and gives each account a line that opens to its full
-                  limits (the account new chats start on first and open; a closed line shows the %
-                  left of each window, such as Session and Weekly, a row each on a short gauge under
-                  the account name; a failed read says Unavailable with Retry on its line, one still
-                  loading says Checking…), the card's figure is each provider's active account, and
-                  a Usage sheet sums its accounts and lists each one with its tokens and limits.
-                  Above a provider's account lines the popup sums them into one pool (All accounts,
-                  worked out in the client from the limits it holds until the server sends one): per
-                  window, Session and Weekly told apart by their length (only overall windows count,
-                  not a limit on one model, and an account that reports two of one kind counts the
-                  more used one), the % left of the pool, its size in the provider's cheapest plan
-                  (Weekly · 16× Pro), how much of it is left, how many accounts it counts and which
-                  account resets next, over a bar with a segment per account, as long as its plan is
-                  big and the soonest reset first. Plan sizes: Claude Pro 1, Max 5, Ultra (Max x20)
-                  10 a week and no session window, Team (Standard) 1.25 and Team Premium 6.25 per
-                  session; Codex Plus, Team and Business 1, Pro x5 5 and Pro x20 20 a week with no
-                  session window; an account on any other plan stays out of the sum. The account
-                  whose weekly window resets soonest and that is not at a limit is marked
-                  Recommended, and a new chat starts on it until the user picks an account for new
-                  chats (model picker or Set active, remembered per provider in this app; a further
-                  account the server keeps active counts as picked); the app names that account when
-                  the chat starts, so the server's own recommendation (accounts.pool) never replaces
-                  a pick. Profile &gt; Accounts lists further accounts (Codex · Work, plan or Signed
-                  out, never an email). When a turn fails while the chat's account is at a plan
-                  limit (a window at 100% that has not reset) and another account of the provider is
-                  signed in, the error offers Continue on Work (a menu, Continue on another account,
-                  when there are several); never automatic. It starts a new chat pinned to that
-                  account in the same project (an isolated chat's branch as base, in a checkout of
-                  its own that gets the earlier checkout's uncommitted changes copied in; when they
-                  cannot be copied, the first prompt and the new chat's note say which folder still
-                  holds them), with the failed request in its composer. Claude Code and Codex carry
-                  the earlier chat's own session on in the new account's folder (Claude Code a copy
-                  of its transcript under a new id, Codex a fork of its rollout copied with the
-                  rollouts it was forked from), so tool results and reasoning come along and the
-                  first prompt is just the request; a carried session whose first turn fails before
-                  any answer gives way to a fresh one that gets the conversation as a handover.
-                  Where the session cannot be carried on, or lacks part of the conversation, the
-                  first prompt carries the earlier chat's conversation as untrusted context (its
-                  first request, the latest exchange, every other user message and the assistant's
-                  messages newest first, then tool steps cut to their command line, exit code or
-                  file paths in what is left of 64,000 characters, preceded by any chat it continued
-                  itself up to where it was continued; kept in the provider's own session), the
-                  transcript shows only the user's words, and until its first message the new chat
-                  says Continues "title" on Work in a neutral note with Open (for an isolated chat,
-                  also that its uncommitted changes are already in this chat's checkout, or where
-                  they still are). The earlier chat is left as it was; its failed turn's row then
-                  reads Continued on Work and opens the new chat. Not yet: per-account Sign out,
-                  history import per account, and an account picker on Settings &gt; Connections and
-                  Skills</span
+                  (Max, Max 2, Max 3), everywhere one place names them. In Settings &gt; Agents an
+                  account at its limit reads &quot;Back 6:28 PM&quot; (&quot;At its limit&quot; when
+                  no time is known), never cut, the account's name giving way first and the whole
+                  sentence on hover. Each signed-in account has its own Model, Access and Context
+                  rows, following its provider's until changed (Model and Access kept as
+                  provider@account in localStorage, Context on the server); a new chat starts with
+                  the active account's. Sign in runs the provider's sign-in terminal in that folder
+                  (Codex · Work login). A chat is pinned to the account it started on and resumes
+                  there after a restart; a new chat's account is picked in the model picker. The
+                  composer's sign-in check asks the account the next message runs on, so a
+                  signed-out default account does not block Send for a chat on a signed-in further
+                  account, nor the reverse. A chat's title and commit message are written through
+                  its own account when the background model is its provider's, with a model that
+                  account's own sign-in and plan offer; the model picker lists the active account's
+                  models for a new chat and an open chat's own account's models. Settings &gt;
+                  Models gives each signed-in account its own section (Claude Code · Work) with its
+                  own switches and starting defaults, kept as provider@account, so hiding a model on
+                  one account leaves the others alone in the picker; a failed list keeps its section
+                  with the reason and Retry; a choice made before accounts had their own switches
+                  still holds for a further account until it gets its own. An account's Model row
+                  offers that account's models. An agent's own skills and MCP servers are read and
+                  changed per account: $ and @ in a chat list the chat's account's (New chat: the
+                  account picked, else the one new chats start on), Settings &gt; Connections and
+                  Skills show the account new chats start on, and toggles, MCP sign-in and sign-out,
+                  reconnect and removing one of the agent's own servers act in that account's folder
+                  and its chats; TasteCode's own project servers stay every account's. Removing an
+                  account drops it before its processes stop and deletes a managed folder last. Plan
+                  limits, reset credits, model lists and usage are read per account: the current
+                  provider's active account is read at launch, its other signed-in accounts when the
+                  popup or Usage shows limits; the popup names the provider once and gives each
+                  account a line that opens to its full limits (the account new chats start on first
+                  and open; a closed line shows the % left of each window, such as Session and
+                  Weekly, a row each on a short gauge under the account name; a failed read says
+                  Unavailable with Retry on its line, one still loading says Checking…), the card's
+                  figure is each provider's active account, and a Usage sheet sums its accounts and
+                  lists each one with its tokens and limits. Above a provider's account lines the
+                  popup sums them into one pool (All accounts, worked out in the client from the
+                  limits it holds until the server sends one): per window, Session and Weekly told
+                  apart by their length (only overall windows count, not a limit on one model, and
+                  an account that reports two of one kind counts the more used one), the % left of
+                  the pool, its size in the provider's cheapest plan (Weekly · 16× Pro), how much of
+                  it is left, how many accounts it counts and which account resets next, over a bar
+                  with a segment per account, as long as its plan is big and the soonest reset
+                  first. Plan sizes: Claude Pro 1, Max 5, Ultra (Max x20) 10 a week and no session
+                  window, Team (Standard) 1.25 and Team Premium 6.25 per session; Codex Plus, Team
+                  and Business 1, Pro x5 5 and Pro x20 20 a week with no session window; an account
+                  on any other plan stays out of the sum. The account whose weekly window resets
+                  soonest and that is not at a limit is marked Recommended, and a new chat starts on
+                  it until the user picks an account for new chats (model picker or Set active,
+                  remembered per provider in this app; a further account the server keeps active
+                  counts as picked); the app names that account when the chat starts, so the
+                  server's own recommendation (accounts.pool) never replaces a pick. Profile &gt;
+                  Accounts lists further accounts (Codex · Work, plan or Signed out, never an
+                  email). When a turn fails while the chat's account is at a plan limit (a window at
+                  100% that has not reset) and another account of the provider is signed in, the
+                  error offers Continue on Work (a menu, Continue on another account, when there are
+                  several); never automatic. It starts a new chat pinned to that account in the same
+                  project (an isolated chat's branch as base, in a checkout of its own that gets the
+                  earlier checkout's uncommitted changes copied in; when they cannot be copied, the
+                  first prompt and the new chat's note say which folder still holds them), with the
+                  failed request in its composer. Claude Code and Codex carry the earlier chat's own
+                  session on in the new account's folder (Claude Code a copy of its transcript under
+                  a new id, Codex a fork of its rollout copied with the rollouts it was forked
+                  from), so tool results and reasoning come along and the first prompt is just the
+                  request; a carried session whose first turn fails before any answer gives way to a
+                  fresh one that gets the conversation as a handover. Where the session cannot be
+                  carried on, or lacks part of the conversation, the first prompt carries the
+                  earlier chat's conversation as untrusted context (its first request, the latest
+                  exchange, every other user message and the assistant's messages newest first, then
+                  tool steps cut to their command line, exit code or file paths in what is left of
+                  64,000 characters, preceded by any chat it continued itself up to where it was
+                  continued; kept in the provider's own session), the transcript shows only the
+                  user's words, and until its first message the new chat says Continues "title" on
+                  Work in a neutral note with Open (for an isolated chat, also that its uncommitted
+                  changes are already in this chat's checkout, or where they still are). The earlier
+                  chat is left as it was; its failed turn's row then reads Continued on Work and
+                  opens the new chat. Not yet: per-account Sign out, history import per account, and
+                  an account picker on Settings &gt; Connections and Skills</span
                 ></span
               ></label
             >
@@ -1756,38 +1769,43 @@
                   can overlap, and the permission chip keeps its icon when its label is hidden, also
                   while the chat's mode is still loading; in a narrow chat column + and the Design
                   chip keep their size, the model button stops short of Send with its name ending in
-                  an ellipsis while the effort keeps its name and stays out of Send's column; under
-                  the box the folder chip gives way first (cut with an ellipsis, whole in its
-                  tooltip), then the branch's, the account's and the place's words, each chip
-                  keeping its icon, so nothing there overlaps (checked from a 324 px column up); in
-                  the chat column every name is readable (four letters or more before an ellipsis)
-                  or absent (icon or chevron alone, name in its tooltip and label): the effort's
-                  word gives way before the model's, the model's line takes the whole row in a box
-                  under 300 px, and the head's title keeps four letters while its folder and branch
-                  chips drop to their icons (checked from a 257 px column, a 193 px box); the
-                  floating composer's dock paints the pane background, so the transcript never shows
-                  under or beside it; the note above the box is drawn in --nd-text-2 (about 5.3:1 on
-                  white, WCAG AA for its 13 px; it was 3.43:1); the placeholder says Stopping… while
-                  a turn stops; window toasts open above the docked composer and its Jump to latest
-                  lane, right-aligned with the composer box, instead of over the model button and
-                  Send, and follow it while open when a chat or split opens, focus moves to the
-                  other pane or the chat comes back from another view; in a split whose focused pane
-                  is a new chat they sit above the right pane's composer, which keeps the window
-                  corner; the in-pane header names the current session or New chat and exposes the
-                  shared session menu plus direct Workspace and Terminal controls, and its Rename
-                  opens a visible bordered field with the title selected, handing focus back to the
-                  chat menu afterwards; the Design chip takes the same hover tint as the other
-                  composer chips instead of fading; Arrow Up in an empty composer puts the last
-                  prompt sent in the chat back to edit, and Escape clears it again; each newly
-                  submitted queued turn gets a stable transcript anchor; the prompt takes focus only
-                  for a new focus request, so a finished Stop no longer pulls focus back from the
-                  terminal, a rename field or find; in a chat (#3176) the box has no second line
-                  (the chat's header names folder and branch): the account chip (two or more
-                  signed-in accounts) and a Worktree chip for a chat that runs in a worktree sit on
-                  its first line, the text is a step smaller (14 px) and send sits inside the card
-                  at the end of the first line; the New chat page has no second line either: folder,
-                  branch, account and where it runs are quiet items of its first line, and Local
-                  shows only where a worktree is possible</span
+                  an ellipsis while the effort keeps its name and stays out of Send's column; the
+                  box keeps one line down to a 560 px column: the folder, branch, Local and account
+                  chips fill what the line has left, each chip's word whole or not at all (its icon
+                  alone, the word in its tooltip), the folder giving way first, and Creatify and the
+                  permissions drop to their icons at 560 and 500 px of box, so nothing there
+                  overlaps (checked from a 324 px column up); in the chat column every name is
+                  readable (four letters or more before an ellipsis) or absent (icon or chevron
+                  alone, name in its tooltip and label): the effort never loses its word, and when
+                  the model, its effort and a mode switch do not fit beside Send the effort and the
+                  switch go under the model, right-aligned beside Send (under 256 px of box without
+                  the hairline between them); the model menu's detail card stays inside the chat's
+                  column, on either side of the menu, and is left out when neither side has room
+                  there (never over Files or the Browser); and the head's title keeps four letters
+                  while its folder and branch chips drop to their icons (checked from a 257 px
+                  column, a 193 px box); the floating composer's dock paints the pane background, so
+                  the transcript never shows under or beside it; the note above the box is drawn in
+                  --nd-text-2 (about 5.3:1 on white, WCAG AA for its 13 px; it was 3.43:1); the
+                  placeholder says Stopping… while a turn stops; window toasts open above the docked
+                  composer and its Jump to latest lane, right-aligned with the composer box, instead
+                  of over the model button and Send, and follow it while open when a chat or split
+                  opens, focus moves to the other pane or the chat comes back from another view; in
+                  a split whose focused pane is a new chat they sit above the right pane's composer,
+                  which keeps the window corner; the in-pane header names the current session or New
+                  chat and exposes the shared session menu plus direct Workspace and Terminal
+                  controls, and its Rename opens a visible bordered field with the title selected,
+                  handing focus back to the chat menu afterwards; the Design chip takes the same
+                  hover tint as the other composer chips instead of fading; Arrow Up in an empty
+                  composer puts the last prompt sent in the chat back to edit, and Escape clears it
+                  again; each newly submitted queued turn gets a stable transcript anchor; the
+                  prompt takes focus only for a new focus request, so a finished Stop no longer
+                  pulls focus back from the terminal, a rename field or find; in a chat (#3176) the
+                  box has no second line (the chat's header names folder and branch): the account
+                  chip (two or more signed-in accounts) and a Worktree chip for a chat that runs in
+                  a worktree sit on its first line, the text is a step smaller (14 px) and send sits
+                  inside the card at the end of the first line; the New chat page has no second line
+                  either: folder, branch, account and where it runs are quiet items of its first
+                  line, and Local shows only where a worktree is possible</span
                 ></span
               ></label
             >
@@ -2220,7 +2238,7 @@
                 >Streaming markdown with syntax highlighting
                 <span
                   class="ui ui-part"
-                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are drawn again (math/katex): \( \), \[ \], $x$ and $$ $$, also with $$ alone on its own lines, render with KaTeX loaded as its own chunk the first time a reply may hold a formula, fonts bundled, CSP unchanged; prices, $HOME and code stay text; a formula still arriving is held back until it closes (an open display block keeps one quiet line; held text shows as written past 300 characters or 40 lines, or when the reply ends); one KaTeX cannot read shows its source; a screen reader gets its MathML; a wide display formula scrolls inside itself."
+                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are drawn again (math/katex): \( \), \[ \], $x$ and $$ $$, also with $$ alone on its own lines, render with KaTeX loaded as its own chunk the first time a reply may hold a formula, fonts bundled, CSP unchanged; prices, $HOME and code stay text; a letter with primes ($f'$) and an interval or pair ($[1, 2]$) are formulas too; a formula still arriving is held back until it closes, also one that is only a number so far, until the character after it decides (an open display block keeps one quiet line; held text shows as written past 300 characters or 40 lines, or when the reply ends); one KaTeX cannot read shows its source; a screen reader gets its MathML; a wide display formula scrolls inside itself."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -2276,13 +2294,20 @@
                   Files, Ctrl+click (⌘) with the system's default app (the desktop opens only
                   pictures, PDF, pages and media, and on Windows .docx .xlsx .pptx when Microsoft
                   Office opens them, once it has marked them as downloaded so Office uses Protected
-                  View; a folder, any other or unknown type and a link whose words name another file
-                  are shown in their folder instead), Shift+click shows it in Explorer or Finder,
-                  Ctrl+Shift+click (⇧⌘) opens a page, picture, SVG or PDF in the app's Browser where
-                  it can load files (else the default app); the right button lists them with their
-                  keys and Copy path; only files inside the chat's folder become links, looked up
-                  once a reply has settled (never while it streams), all of a moment's names against
-                  the folder's file list, with a folder-by-folder walk for files git ignores
+                  View, and held still against rename, move and delete until Office has the file
+                  open: the hold ends when Office (also Office Starter's WINWORDC or EXCELC, known
+                  by process id and start time and checked one at a time) holds the file, else at a
+                  ten-minute ceiling, and the log says why each hold ended; a folder, any other or
+                  unknown type and a link whose words name another file are shown in their folder
+                  instead), Shift+click shows it in Explorer or Finder, Ctrl+Shift+click (⇧⌘) opens
+                  a page, picture, SVG or PDF in the app's Browser where it can load files (else the
+                  default app); the right button lists them with their keys and Copy path; only
+                  files inside the chat's folder become links, looked up once a reply has settled
+                  (never while it streams), all of a moment's names against the folder's file list,
+                  with a folder-by-folder walk for files git ignores; a folder the chat's folder
+                  has, named in a reply (docs/, src/parts, ./tools/ or a Markdown link), is a link
+                  too: click opens Files at it, Shift+click and Ctrl+click show it in Explorer or
+                  Finder; a code pill has no gap before the punctuation after it
                   (<code>features/links/</code>)</span
                 ></span
               ></label
@@ -2294,7 +2319,7 @@
                 >Code blocks and tables with their own header row
                 <span
                   class="ui ui-part"
-                  title="Code blocks show the language, Wrap, Download and Copy under the pointer (#2713); a text block reads Plain text and downloads as .txt (#2818); tables have no header row or actions. A ```mermaid block is drawn as its diagram once it is complete, in the app's inks, dark and light (its source while it streams, and quietly when it does not parse; Source / Diagram and Copy in its corner; a wide one scrolls in its card); the characters &lt; &gt; &amp; and quotes in a flowchart label are drawn as written; Mermaid loads only when the first diagram is drawn, with securityLevel strict and a second clean of its SVG (chat/Mermaid.tsx, chat/mermaid-engine.ts)."
+                  title="Code blocks show the language, Wrap, Download and Copy under the pointer (#2713); a text block reads Plain text and downloads as .txt (#2818); tables have no header row or actions. A ```mermaid block is drawn as its diagram once it is complete, in the app's inks, dark and light (its source while it streams, and quietly when it does not parse; Source / Diagram and Copy in its corner; a wide one scrolls in its card); the characters &lt; &gt; &amp; and quotes in a flowchart label are drawn as written; a mindmap's centre label stays whole and readable and a pie's slices are told apart in dark; Mermaid loads only when the first diagram is drawn, with securityLevel strict and a second clean of its SVG (chat/Mermaid.tsx, chat/mermaid-engine.ts)."
                   >new UI: partial, gap 25</span
                 >
                 <span class="d"
@@ -2324,20 +2349,22 @@
                   (<code>chat/visualSpec.ts</code>) that refuses prototype names and takes fields
                   agents get slightly wrong (objects for tuples, "data" for "items", numbers as
                   strings, singular kind names); while it arrives a ghost card with its title and
-                  about as many lines as rows so far, then the drawing in the same card with its
-                  entrance once; drawn still from history and when the chat's windowing mounts it
-                  again; a visual that cannot be drawn (unknown kind, broken JSON, nothing to show,
-                  a field that would crash) is one quiet line, "This visual could not be drawn.",
-                  with its source behind Show source, never a crash of the window and never raw
-                  JSON; cut lists say how many rows were left out; chart kinds give screen readers
-                  their values as words; long labels show their full text on hover; a choices visual
-                  sends one answer, marks it and closes once you said anything after its reply; a
-                  before-and-after kind (delta: each row before to after with its change and a pair
-                  of thin bars for its size, green the better way and red the worse only when
-                  "better" says which, a unit per row), steps with an optional state (done, now,
-                  next, fail, skip) and a stat with an optional small trend and "better"; line,
-                  lines and columns are drawn in real pixels on a value axis of round numbers with
-                  quiet grid lines and labels that never collide
+                  about as many lines as rows so far (a line chart's ghost keeps room for its
+                  headline), then the drawing in the same card with its entrance once: a chart or
+                  stat appears once, whole, at its final size (one 240 ms fade, nothing inside it
+                  grows or draws itself), lists keep their row entrance; drawn still from history
+                  and when the chat's windowing mounts it again; a visual that cannot be drawn
+                  (unknown kind, broken JSON, nothing to show, a field that would crash) is one
+                  quiet line, "This visual could not be drawn.", with its source behind Show source,
+                  never a crash of the window and never raw JSON; cut lists say how many rows were
+                  left out; chart kinds give screen readers their values as words; long labels show
+                  their full text on hover; a choices visual sends one answer, marks it and closes
+                  once you said anything after its reply; a before-and-after kind (delta: each row
+                  before to after with its change and a pair of thin bars for its size, green the
+                  better way and red the worse only when "better" says which, a unit per row), steps
+                  with an optional state (done, now, next, fail, skip) and a stat with an optional
+                  small trend and "better"; line, lines and columns are drawn in real pixels on a
+                  value axis of round numbers with quiet grid lines and labels that never collide
                   (<code>chat/visualChart.tsx</code>), with a readout that follows the pointer or
                   the arrow keys; bars are soft fills behind their labels; table columns of figures
                   are right-aligned; choices use the app's radio and a checklist its checkbox; a
@@ -2392,7 +2419,9 @@
                   (name, arguments, output): the row names the tool as code with the argument it
                   acted on, and opens into arguments and output apart; web searches show their
                   query; file changes carry a unified diff with per-file line counts, opened as
-                  tinted diff lines; failed or declined tools read as failures</span
+                  tinted diff lines (a Claude Code edit counts only the lines it changes, so its
+                  approval card and its row after the turn give the same counts); failed or declined
+                  tools read as failures</span
                 ></span
               ></label
             >
@@ -2478,14 +2507,16 @@
                   motion), and live tool labels keep their shimmer; the line over the chat box names
                   the step that started last and still runs (&quot;Editing index.html&quot;,
                   &quot;Running npm test&quot;) and clears it when that step ends, and between steps
-                  says Writing while the agent's words arrive and Thinking otherwise (#3178); in
-                  Claude Code a file being written is named while its input still streams, and the
-                  row reads Write (line Writing) for a new file from its first moment and Edit for
-                  one that exists (#3170); no bare verb and no raw tool name: a step whose command
-                  or file has not arrived yet says what it does (&quot;Run a command&quot;, line
-                  &quot;Writing a file&quot;), and the line names every kind of step in plain words
-                  (the Browser and computer tools, a question, the plan, the task list, an MCP tool
-                  as its row reads, &quot;List issues · github&quot;)</span
+                  says Writing while the agent's words arrive and Thinking otherwise (#3178), its
+                  words never cut: under 340 px of line the &quot;esc to stop&quot; hint goes first
+                  (the box's Stop and Escape still stop); in Claude Code a file being written is
+                  named while its input still streams, and the row reads Write (line Writing) for a
+                  new file from its first moment and Edit for one that exists (#3170); no bare verb
+                  and no raw tool name: a step whose command or file has not arrived yet says what
+                  it does (&quot;Run a command&quot;, line &quot;Writing a file&quot;), and the line
+                  names every kind of step in plain words (the Browser and computer tools, a
+                  question, the plan, the task list, an MCP tool as its row reads, &quot;List issues
+                  · github&quot;)</span
                 ></span
               ></label
             >
@@ -2519,7 +2550,8 @@
                   plan mode writes to the account folder reads &quot;Write the plan&quot;, opens to
                   the plan, is counted as &quot;wrote the plan&quot; and never as an edit or a
                   changed file; a new file is counted as &quot;wrote 1 file&quot;, not &quot;made 1
-                  edit&quot;</span
+                  edit&quot;; a batch's header counts only the steps that ended, never one that
+                  still runs or waits for approval</span
                 ></span
               ></label
             >
@@ -2539,21 +2571,24 @@
                   follows it again; while a turn runs, and for 1.2 s after it, the end is followed
                   with a critically damped glide, while opening a chat, reduced motion, viewport
                   resizes and shrinking content move at once, and a pointer or touch on the
-                  transcript pauses it; only an upward move, upward wheel or scroll key leaves
-                  follow, and a downward scroll within 56 px of the end, or a gesture that asked for
-                  the end, follows again; Jump to latest shows only beyond 160 px from the end,
-                  hides below 96 px, fades in after 120 ms and decelerates into the end; a new turn
-                  follows the natural end of the content with no blank room below it, short chats do
-                  not scroll into empty space, and a send from far up lands at once; Alt+Up /
-                  Alt+Down (Mac ⌥↑ / ⌥↓, left to a non-empty text box there) step to the previous or
-                  next message you sent and put it at the top, drawing turns far away at once and
-                  asking for earlier pages past the first loaded message; a step away stops
-                  following a streaming answer and a step past your last message goes back to the
-                  end and follows it; Ctrl+G (Mac ⌃G) or the palette's "Go to a message…" opens an
-                  index of your messages, newest first, with time and how each answer went, a
-                  filter, arrows, Enter and Escape; a rail at the column's right edge draws one mark
-                  per message you sent, spaced by order, marks the one at the view's top (an
-                  IntersectionObserver, no layout reads) and goes to a message on a click</span
+                  transcript pauses it; the newest line of a streaming answer is never hidden under
+                  the chat box: a visual or diagram above it grows to its new height at most 16 px a
+                  frame, and that step and a taller chat box are followed in the same frame, before
+                  paint; only an upward move, upward wheel or scroll key leaves follow, and a
+                  downward scroll within 56 px of the end, or a gesture that asked for the end,
+                  follows again; Jump to latest shows only beyond 160 px from the end, hides below
+                  96 px, fades in after 120 ms and decelerates into the end; a new turn follows the
+                  natural end of the content with no blank room below it, short chats do not scroll
+                  into empty space, and a send from far up lands at once; Alt+Up / Alt+Down (Mac ⌥↑
+                  / ⌥↓, left to a non-empty text box there) step to the previous or next message you
+                  sent and put it at the top, drawing turns far away at once and asking for earlier
+                  pages past the first loaded message; a step away stops following a streaming
+                  answer and a step past your last message goes back to the end and follows it;
+                  Ctrl+G (Mac ⌃G) or the palette's "Go to a message…" opens an index of your
+                  messages, newest first, with time and how each answer went, a filter, arrows,
+                  Enter and Escape; a rail at the column's right edge draws one mark per message you
+                  sent, spaced by order, marks the one at the view's top (an IntersectionObserver,
+                  no layout reads) and goes to a message on a click</span
                 ></span
               ></label
             >
@@ -2842,7 +2877,9 @@
                 >Approval cards with command and working directory, answerable mid-turn; Allow once
                 is the only primary button, beside secondary Deny, Stop the turn and Always this
                 session
-                <span class="ui ui-part" title="Once, session and deny; no Stop the turn."
+                <span
+                  class="ui ui-part"
+                  title="Once, session and deny; no Stop the turn. In a card under 360 px (a narrow chat beside a side panel) the question takes its line and the buttons fill even lines: Deny and Allow side by side and as wide as each other when both fit, else each across the card, the session-wide choice last."
                   >new UI: partial, gap 34</span
                 ></span
               ></label
@@ -2857,9 +2894,9 @@
                 line naming the mode that answered ("Allowed by Full access"); plan turns, questions
                 to the person and stricter modes answer nothing
                 <span
-                  class="ui ui-part"
-                  title="Draft (w19-modes); the line's words are the owner's call."
-                  >new UI: draft</span
+                  class="ui ui-new"
+                  title="#3161 and #3151 (merged 19 Dec through #3209); the line's words are the owner's call."
+                  >new in his UI</span
                 ></span
               ></label
             >
@@ -2942,7 +2979,9 @@
                   context-menu key on a Files tree row shows that file or folder, protected entries
                   are not offered, an isolated chat shows its own checkout's copy, a path that
                   cannot be shown says so above the tree, and a new chat's header menu also offers
-                  Open in Explorer</span
+                  Open in Explorer; the Files header shows the folder's path whole where it fits,
+                  else drops whole folders from the front behind an ellipsis (E:\…\tpl\web-app),
+                  never cutting inside a name, the full path on hover</span
                 ></span
               ></label
             >
@@ -2985,50 +3024,54 @@
                 >Import chats from other apps
                 <span class="ui ui-yes">new UI</span>
                 <span class="d"
-                  >New UI (feat/first-start-onboarding, draft): every first start of a profile (no
+                  >New UI (feat/first-start-onboarding, #3157): every first start of a profile (no
                   chats, no projects, no earlier version) walks four skippable steps, Welcome, Your
-                  agents (replaces the welcome sheet; ACP agents fold under More agents), Your
-                  earlier chats (the import picker after the scan ends) and Your first project
-                  (folder, empty folder, clone or a recent brought-in folder, then New chat on it),
-                  kept at its step until finished or skipped, again from Settings, General; in two
-                  shells to compare (a sheet on New chat, or the whole window). New UI
-                  (feat/offer-existing-sessions): on the first start of a profile with no chats, a
-                  card at the foot of the sidebar says how many Claude Code, Codex and other
-                  sessions it found in how many projects (a tool whose listing failed is named under
-                  it, and the list is asked again every 10 s until it is read), with Bring in (opens
-                  Settings, Import chats) and Not now (kept; a profile that already had chats is
-                  never offered). Settings, Import chats holds the import picker
-                  (feat/import-picker, features/imports/ImportPicker.tsx, embedded as step three of
-                  the first start, feat/first-start-onboarding): what was found by agent with counts
-                  and inside an agent by folder with its count and the day of its newest chat, a
-                  folder opening to its single chats; a search; a time window (Last 7 days, Last 30
-                  days, This year, Everything, opening with nothing ticked on the narrowest window
-                  that has chats; a window with none is shown off; a search that matches only older
-                  chats widens to the window that has them); quick picks that tick with one click
-                  (Last 7 days, Last 30 days where they hold chats, an agent, a folder); the search
-                  narrows what is brought in as the time window does; ticks on an agent, a folder or
-                  a chat; a running total "N chats from M projects"; a virtual list; no count while
-                  the scan still runs; a tool that could not be read yet is named ("Couldn’t read
-                  ... yet. Trying again.") and its chats are ticked once they come; a done state
-                  with Bring in more; Stop while it runs (feat/import-stop, chatImport.stop), then
-                  Bring in the rest; a folder that got no chat before the stop is no project. Before
-                  it (replaced): each folder with a switch (all on), All folders, Bring in N chats
-                  and Look again; a line per source says whether the next message goes on in the
-                  same session or starts a new one with a copy; progress shows while it runs, and
-                  the chats that could not be read are named. Archived chats stay out. The classic
-                  interface's page had: Settings, Import chats listed what Codex, Claude Code, Grok,
-                  T3 Code and OpenCode saved on this computer, wherever it ran: an app filter with a
-                  count per app, one framed list of folders with a count and last use (each folder
-                  names its apps once), search over titles and paths, and a tick for a whole folder
-                  or a single chat, kept across filters, with the Import bar held at the foot of the
-                  pane. Archived chats stay out until asked for. Importing makes each chosen folder
-                  a project, brings in only what was chosen, keeps what was left out available for
-                  later, and reports progress and how many chats could not be read. A chat a
-                  provider can resume keeps its session, and one T3 Code ran on a provider session
-                  is listed once; any other chat is marked Copy and its next prompt hands the
-                  transcript to a new session. The other apps' stores are only read, and T3 Code
-                  pictures are copied into the app's data folder. Desktop only: phone links cannot
-                  call it</span
+                  agents (replaces the welcome sheet; ACP agents fold under More agents; its lead
+                  says &quot;Found on this computer.&quot;, or &quot;None found on this computer
+                  yet. Install one below.&quot; when no agent is installed; an agent whose program
+                  exited at its check reads &quot;Couldn't check sign-in&quot;, here and in Settings
+                  &gt; Agents, with the raw text on hover), Your earlier chats (the import picker
+                  after the scan ends) and Your first project (folder, empty folder, clone or a
+                  recent brought-in folder, then New chat on it), kept at its step until finished or
+                  skipped, again from Settings, General; in two shells to compare (a sheet on New
+                  chat, or the whole window). New UI (feat/offer-existing-sessions): on the first
+                  start of a profile with no chats, a card at the foot of the sidebar says how many
+                  Claude Code, Codex and other sessions it found in how many projects, thousands
+                  grouped (&quot;1,524&quot;) as the picker and the import progress write them (a
+                  tool whose listing failed is named under it, and the list is asked again every 10
+                  s until it is read), with Bring in (opens Settings, Import chats) and Not now
+                  (kept; a profile that already had chats is never offered). Settings, Import chats
+                  holds the import picker (feat/import-picker, features/imports/ImportPicker.tsx,
+                  embedded as step three of the first start, feat/first-start-onboarding): what was
+                  found by agent with counts and inside an agent by folder with its count and the
+                  day of its newest chat, a folder opening to its single chats; a search; a time
+                  window (Last 7 days, Last 30 days, This year, Everything, opening with nothing
+                  ticked on the narrowest window that has chats; a window with none is shown off; a
+                  search that matches only older chats widens to the window that has them); quick
+                  picks that tick with one click (Last 7 days, Last 30 days where they hold chats,
+                  an agent, a folder); the search narrows what is brought in as the time window
+                  does; ticks on an agent, a folder or a chat; a running total "N chats from M
+                  projects"; a virtual list; no count while the scan still runs; a tool that could
+                  not be read yet is named ("Couldn’t read ... yet. Trying again.") and its chats
+                  are ticked once they come; a done state with Bring in more; Stop while it runs
+                  (feat/import-stop, chatImport.stop), then Bring in the rest; a folder that got no
+                  chat before the stop is no project. Before it (replaced): each folder with a
+                  switch (all on), All folders, Bring in N chats and Look again; a line per source
+                  says whether the next message goes on in the same session or starts a new one with
+                  a copy; progress shows while it runs, and the chats that could not be read are
+                  named. Archived chats stay out. The classic interface's page had: Settings, Import
+                  chats listed what Codex, Claude Code, Grok, T3 Code and OpenCode saved on this
+                  computer, wherever it ran: an app filter with a count per app, one framed list of
+                  folders with a count and last use (each folder names its apps once), search over
+                  titles and paths, and a tick for a whole folder or a single chat, kept across
+                  filters, with the Import bar held at the foot of the pane. Archived chats stay out
+                  until asked for. Importing makes each chosen folder a project, brings in only what
+                  was chosen, keeps what was left out available for later, and reports progress and
+                  how many chats could not be read. A chat a provider can resume keeps its session,
+                  and one T3 Code ran on a provider session is listed once; any other chat is marked
+                  Copy and its next prompt hands the transcript to a new session. The other apps'
+                  stores are only read, and T3 Code pictures are copied into the app's data folder.
+                  Desktop only: phone links cannot call it</span
                 ></span
               ></label
             >
@@ -3147,17 +3190,19 @@
                   threads; restart recovery removes stale approvals and settles unfinished work to a
                   failed terminal state with an actionable transcript error, while the sidebar lists
                   a chat whose turn a restart cut as stopped (its row reads Stopped, not Failed or
-                  New, until another turn ends); resumed threads retain shared reply guidance;
-                  server-owned start and completion timestamps keep live and replayed elapsed time
-                  identical; accepted prompts persist with exact submission identity across queue,
-                  steer, reconnect, and restart; reconnects, push gaps, and cached reopens fetch
-                  only the missing durable event suffix, while checkpoint restore and undo reload an
-                  atomic file-and-transcript state; a chat whose project folder was moved or deleted
-                  fails to start or resume with a sentence that names the folder, not as a program
-                  that could not be started; the server looks at project folders every five seconds
-                  and the list marks one that is gone, so the chat box says it before a send,
-                  Changes says the folder is gone, New chat and Ctrl+T move off it, and the folder
-                  coming back clears it</span
+                  New, until another turn ends); a turn the user's Stop ended is marked so in the
+                  log (<code>turn.completed</code> stoppedByUser), so a step that really failed just
+                  before the Stop still reads Failed after a restart; resumed threads retain shared
+                  reply guidance; server-owned start and completion timestamps keep live and
+                  replayed elapsed time identical; accepted prompts persist with exact submission
+                  identity across queue, steer, reconnect, and restart; reconnects, push gaps, and
+                  cached reopens fetch only the missing durable event suffix, while checkpoint
+                  restore and undo reload an atomic file-and-transcript state; a chat whose project
+                  folder was moved or deleted fails to start or resume with a sentence that names
+                  the folder, not as a program that could not be started; the server looks at
+                  project folders every five seconds and the list marks one that is gone, so the
+                  chat box says it before a send, Changes says the folder is gone, New chat and
+                  Ctrl+T move off it, and the folder coming back clears it</span
                 ></span
               ></label
             >
@@ -3221,7 +3266,9 @@
                   project, so opening a chat no longer lists them; a new chat asks the server to
                   switch only when the shelf names a branch other than the checked-out one, never
                   waits for the branch list (sent before it arrives, it starts on the checkout), and
-                  starts in place when git cannot read the checkout's branch</span
+                  starts in place when git cannot read the checkout's branch; a new chat's box shows
+                  the branch chip only once git has said the folder is a repository, so a folder
+                  with no git has none</span
                 ></span
               ></label
             >
@@ -5570,24 +5617,24 @@
                   sign-in code or payment fields; no downloads or permission prompts; page text and
                   console come back quoted as data, not instructions, and bounded; a bar says the
                   agent is using the browser, with Stop, which refuses every further command until
-                  the turn ends; with no window showing the chat a call fails at once; agent pages
-                  run in a browser session of their own, in memory and empty at every start, that
-                  never holds the user's sign-ins, site data, extensions or permissions (every
-                  permission refused, every download dropped, the same request guard); a page in the
-                  user's session is never the agent's: while the Browser shows one, every command
-                  but open and navigate is refused and the agent never learns its address, title or
-                  text; an agent's open starts its own empty page in the agent's session, whose
-                  address the desktop shell loads after checking that session; the user's own
-                  navigation goes back to the user's session, but Enter on an agent page's address
-                  as shown, or typed in any spelling of it, loads it again in the agent's session,
-                  never with the user's sign-ins; the desktop shell refuses every agent read or
-                  action on a tab in the user's session (#2855); while the Browser shows a page in
-                  the agent's session, its address field starts with a quiet Agent, not part of the
-                  address, with a tooltip that the page runs in the agent's own browser session
-                  without the user's sign-ins, also in the field's name for screen readers; a page
-                  in the user's session shows nothing; while an agent's empty first page starts, the
-                  address field stays empty until its address arrives, never showing
-                  about:blank</span
+                  the turn ends, and the bar goes when the chat's turn ends; with no window showing
+                  the chat a call fails at once; agent pages run in a browser session of their own,
+                  in memory and empty at every start, that never holds the user's sign-ins, site
+                  data, extensions or permissions (every permission refused, every download dropped,
+                  the same request guard); a page in the user's session is never the agent's: while
+                  the Browser shows one, every command but open and navigate is refused and the
+                  agent never learns its address, title or text; an agent's open starts its own
+                  empty page in the agent's session, whose address the desktop shell loads after
+                  checking that session; the user's own navigation goes back to the user's session,
+                  but Enter on an agent page's address as shown, or typed in any spelling of it,
+                  loads it again in the agent's session, never with the user's sign-ins; the desktop
+                  shell refuses every agent read or action on a tab in the user's session (#2855);
+                  while the Browser shows a page in the agent's session, its address field starts
+                  with a quiet Agent, not part of the address, with a tooltip that the page runs in
+                  the agent's own browser session without the user's sign-ins, also in the field's
+                  name for screen readers; a page in the user's session shows nothing; while an
+                  agent's empty first page starts, the address field stays empty until its address
+                  arrives, never showing about:blank</span
                 ></span
               ></label
             >
@@ -5631,19 +5678,22 @@
                   says that each turn asks unless the chat chose Always and names the stop key), and
                   a chat whose agent uses the computer says so over its box, with Stop; in the
                   desktop app a small pill at the top of the main display says so over every app (it
-                  takes no clicks and is left out of screenshots), shown on the server's own word,
-                  not the window page's (in the agent's screenshots the app's own windows are each
-                  covered whole with a plain box saying Syntax (hidden from the agent), also where
-                  another window lies in front of them; a window seen in any list read for that
-                  screenshot, or in the previous one within a second, is covered; when the lists
-                  before and after the capture differ it is taken again, three times at most; a
-                  screenshot fails rather than go out uncovered when they cannot be listed; the
-                  app's notifications wait while an agent uses the computer), and Ctrl+Alt+Esc stops
-                  it from anywhere, also when the window's page is gone (when another app holds the
-                  key, there is no pill and no action runs, the chat stops showing that it uses the
-                  computer and says once in that turn that the key is in use by another app, the
-                  rest of that turn is refused at once and the next turn tries the key again); the
-                  main window's close button stops it too, also where it only hides the window</span
+                  takes no clicks and is left out of screenshots; a test on the Windows CI runner
+                  puts a stand-in pill with the same window flags over a test window and checks that
+                  the agent's screenshot shows what lies under it and that a click and typed text
+                  reach the box under it), shown on the server's own word, not the window page's (in
+                  the agent's screenshots the app's own windows are each covered whole with a plain
+                  box saying Syntax (hidden from the agent), also where another window lies in front
+                  of them; a window seen in any list read for that screenshot, or in the previous
+                  one within a second, is covered; when the lists before and after the capture
+                  differ it is taken again, three times at most; a screenshot fails rather than go
+                  out uncovered when they cannot be listed; the app's notifications wait while an
+                  agent uses the computer), and Ctrl+Alt+Esc stops it from anywhere, also when the
+                  window's page is gone (when another app holds the key, there is no pill and no
+                  action runs, the chat stops showing that it uses the computer and says once in
+                  that turn that the key is in use by another app, the rest of that turn is refused
+                  at once and the next turn tries the key again); the main window's close button
+                  stops it too, also where it only hides the window</span
                 ></span
               ></label
             >
