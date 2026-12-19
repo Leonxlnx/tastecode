@@ -817,11 +817,15 @@ describe('the history index', () => {
       store.close()
       const raw = new DatabaseSync(location)
       const insert = raw.prepare(`INSERT INTO events (thread_id, at, payload) VALUES (?, 0, ?)`)
+      // One transaction: each row on its own flushed the log to disk, and forty-one flushes
+      // ran this test past 20 s on a busy Windows runner. The rows on disk are the same.
+      raw.exec('BEGIN')
       for (const { threadId, count } of extraRows) {
         for (let row = 0; row < count; row += 1) {
           insert.run(threadId, JSON.stringify(started(`elsewhere-${row}`)))
         }
       }
+      raw.exec('COMMIT')
       const statement = Object.getPrototypeOf(raw.prepare('SELECT 1')) as {
         run: (...args: unknown[]) => unknown
       }
