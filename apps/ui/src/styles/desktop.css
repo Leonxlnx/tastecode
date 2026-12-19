@@ -1661,7 +1661,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   container: yl-chat / inline-size;
 }
 
-@container yl-chat (width < 460px) {
+@container yl-chat (width < 560px) {
   .yl-chat__row .f-composer-creatify {
     justify-content: center;
     width: 32px;
@@ -1675,7 +1675,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* Narrower still, the permissions show their mode's icon only (its name stays the button's
    label for a screen reader, and the menu says it). */
-@container yl-chat (width < 400px) {
+@container yl-chat (width < 500px) {
   .yl-chat__row .yl-chat__btn--mode {
     justify-content: center;
     width: 32px;
@@ -2214,23 +2214,58 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* The folder, its branch, where it runs and the account: quiet items after the mode and Creatify.
    They give way first when the line is short (each down to its icon, the word cut with an
-   ellipsis and whole in its tooltip), then go to a line of their own. */
+   ellipsis and whole in its tooltip), then go to a line of their own. The line breaks by what
+   each item needs at least, so nothing goes to a second line before the chips are down to their
+   icons (`--yl-where-n`, how many there are, set by the Composer); until then they fill what
+   the line has left, up to their whole words. */
 .yl-chat__where {
-  flex: 0 1 auto;
-  min-width: 33px;
+  /* Ahead of the dictation slot's spacer (composer.css), which only takes what is left. */
+  flex: 100000 1 0;
+  min-width: calc(var(--yl-where-n, 1) * 35px - 2px);
+  max-width: max-content;
   overflow: hidden;
 }
 
+/* The dictation button, where there is one, keeps its room on the line. */
+.yl-chat__row > .f-composer-voice {
+  min-width: min-content;
+}
+
+/* Each chip's word is readable or absent, as the tray's were (below): with less room than about
+   four letters and the ellipsis it wraps onto a second line the chip's height cuts off, so a
+   chip is its icon, never an icon and "t…". The folder gives way first. */
 .yl-chat__where .yl-chat__chip {
   flex-shrink: 1;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  row-gap: 20px;
   min-width: 33px;
+  padding-block: 6px;
   overflow: hidden;
+}
+
+.yl-chat__where > .yl-chat__chip:first-child {
+  flex-shrink: 100000;
 }
 
 .yl-chat__where .yl-chat__chip > .nd-swap {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.yl-chat__where .yl-chat__chip > .nd-swap:not([data-easing]) {
+  display: block;
+  flex: 1 1 3.8em;
+  max-width: max-content;
+}
+
+.yl-chat__where .yl-chat__chip > .nd-swap:not([data-easing]) > .nd-swap__word {
+  display: inline;
+}
+
+.yl-chat__where .yl-chat__chip > :not(.nd-swap) {
+  flex: none;
 }
 
 .yl-chat__tray {
