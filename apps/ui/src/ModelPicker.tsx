@@ -339,15 +339,20 @@ export function ModelPicker({
     const roomBelow = innerHeight - EDGE - below
     const roomAbove = at.top - GAP - EDGE
     const bottom = Math.round(innerHeight - at.top + GAP)
-    if (height <= roomBelow) setPlace({ left, top: below, side: 'below' })
-    else if (roomBelow - frame >= LIST_MIN) {
+    // Always a cap from the room on its side: the list can grow after it is placed (Older models
+    // opened, a search cleared) and then scrolls inside itself instead of running off the window.
+    if (height <= roomBelow || roomBelow - frame >= LIST_MIN) {
       setPlace({ left, top: below, side: 'below', cap: Math.floor(roomBelow - frame) })
-    } else if (height <= roomAbove) setPlace({ left, bottom, side: 'above' })
-    else if (roomAbove - frame >= LIST_MIN) {
+    } else if (height <= roomAbove || roomAbove - frame >= LIST_MIN) {
       setPlace({ left, bottom, side: 'above', cap: Math.floor(roomAbove - frame) })
     } else {
       const top = Math.max(EDGE, Math.min(below, innerHeight - EDGE - height))
-      setPlace({ left, top: Math.round(top), side: 'below' })
+      setPlace({
+        left,
+        top: Math.round(top),
+        side: 'below',
+        cap: Math.floor(innerHeight - EDGE - top - frame),
+      })
     }
   })
 
@@ -883,7 +888,13 @@ export function ModelPicker({
               </div>
             </div>
           </div>
-          <div ref={view} className="yl-mp__view" style={{ maxHeight: place?.cap }}>
+          <div
+            ref={view}
+            className="yl-mp__view"
+            style={{
+              maxHeight: place?.cap === undefined ? undefined : `min(336px, ${place.cap}px)`,
+            }}
+          >
             <div
               key={searching ? 'found' : 'all'}
               id={`${id}-list`}
