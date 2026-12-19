@@ -82,7 +82,8 @@ describe('embedded browser guest', () => {
       webSecurity: false,
     }
 
-    willAttach(event, preferences, { src: 'file:///private/data' })
+    // A file on this computer may open in the user's own tab; a share on another machine never.
+    willAttach(event, preferences, { src: 'file://server/private/data' })
 
     expect(event.preventDefault).toHaveBeenCalledOnce()
     expect(preferences).toMatchObject({
@@ -670,6 +671,7 @@ describe('embedded browser guest', () => {
       return {
         listeners,
         mainFrame: { origin: 'https://opener.test' },
+        getURL: () => 'https://opener.test/',
         getUserAgent: () => 'Chrome/150 Electron/43.4.0',
         setUserAgent: vi.fn(),
         on: vi.fn((name: string, listener: (...args: any[]) => void) =>
