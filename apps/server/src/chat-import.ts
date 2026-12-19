@@ -268,8 +268,22 @@ export class ChatImportService {
       job.done = job.total
       this.deps.log(`chat import stopped: ${describe(error)}`)
     }
+    if (job.stopped) this.#dropEmptyProjects(job)
     job.state = 'finished'
     this.deps.progress({ ...job })
+  }
+
+  /**
+   * A stop leaves folders made projects up front that got no chat before it: they would sit in
+   * the sidebar as empty projects. Those are taken away again; a later import adds them anew.
+   */
+  #dropEmptyProjects(job: ChatImportJob): void {
+    const { store } = this.deps
+    const empty = job.projects.filter((folder) => store.threads(folder).length === 0)
+    if (!empty.length) return
+    for (const folder of empty) store.removeProject(folder)
+    job.projects = job.projects.filter((folder) => !empty.includes(folder))
+    this.deps.changed([])
   }
 
   /** Runs in one turn, so a scan never sees a new project before its hold-backs. */

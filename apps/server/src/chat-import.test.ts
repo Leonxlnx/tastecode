@@ -9,6 +9,7 @@ import type {
   ProviderHistorySource,
 } from '@harness/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createCodexHistorySource } from '@harness/adapter-codex'
 import { ChatImportService, importedThreadId, openCodeChatReader } from './chat-import.js'
 import { createT3CodeReader } from './chat-import-t3.js'
 import { ProjectFolders, ProviderHistory, savedFolder } from './provider-history.js'
@@ -321,6 +322,59 @@ describe('chat import scan', () => {
   })
 })
 
+describe('Codex chats with titles in its state index', () => {
+  it('keeps the indexed title through the import and the next refresh', async () => {
+    const home = path.join(root, 'codex-home')
+    const day = path.join(home, 'sessions', '2026', '12', '01')
+    mkdirSync(day, { recursive: true })
+    const site = folder('site')
+    const id = '0b8c2f9e-1111-4222-8333-444455556666'
+    const start = Date.parse('2026-12-01T10:00:00Z')
+    const at = (i: number) => new Date(start + i * 1000).toISOString()
+    const file = path.join(day, `rollout-2026-12-01T10-00-00-${id}.jsonl`)
+    writeFileSync(
+      file,
+      [
+        { type: 'session_meta', timestamp: at(0), payload: { id, cwd: site, timestamp: at(0) } },
+        {
+          type: 'event_msg',
+          timestamp: at(1),
+          payload: { type: 'user_message', message: 'Codex question about site' },
+        },
+        {
+          type: 'event_msg',
+          timestamp: at(2),
+          payload: { type: 'agent_message', message: 'Codex answer.' },
+        },
+      ]
+        .map((line) => JSON.stringify(line))
+        .join('\n') + '\n',
+    )
+    const db = new DatabaseSync(path.join(home, 'state_5.sqlite'))
+    db.exec(
+      'CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, created_at INTEGER, updated_at INTEGER)',
+    )
+    db.prepare('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?)').run(
+      id,
+      file,
+      site,
+      'Codex: site job 1',
+      start / 1000,
+      start / 1000 + 3,
+    )
+    db.close()
+    const { service: scanner, run } = await service({
+      source: createCodexHistorySource({ codexHome: home }),
+    })
+    const { chats } = await scanner.scan()
+    expect(chats.map((chat) => chat.title)).toEqual(['Codex: site job 1'])
+    await run([chats[0]!.id])
+    expect(store.thread(`external:codex:${id}`)?.title).toBe('Codex: site job 1')
+    await history!.refresh()
+    expect(store.thread(`external:codex:${id}`)?.title).toBe('Codex: site job 1')
+  })
+})
+
 describe('stopping a chat import', () => {
   it('stops before the next chat, keeps the rest listed, and brings them in when asked again', async () => {
     const site = folder('site')
@@ -338,6 +392,9 @@ describe('stopping a chat import', () => {
     expect(scanner.stop()).toMatchObject({ state: 'running', total: 3 })
     const stopped = await stopping
     expect(stopped).toMatchObject({ state: 'finished', stopped: true, imported: 0, total: 3 })
+    // The folder it made a project up front got no chat: no empty project stays behind.
+    expect(stopped.projects).toEqual([])
+    expect(store.projects().map((one) => one.path)).not.toContain(site)
     const again = await scanner.scan()
     expect(again.chats.filter((chat) => !chat.imported)).toHaveLength(3)
     const rest = await run(ids)
