@@ -153,6 +153,7 @@ import {
   type BrowserToolsBroker,
 } from './agent-tools-mcp.js'
 import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
+import { BrowserTurnGrants } from './browser-turn-grant.js'
 import type { ComputerDriver } from './computer-use/driver.js'
 import type { ComputerUseIndicator } from './computer-use/indicator.js'
 import {
@@ -648,6 +649,10 @@ export class Orchestrator {
   #agentToolGrants = new Map<string, AgentToolsGrant>()
   #activeTurns = new Set<string>()
   #activeTurnIds = new Map<string, string>()
+  /** One Browser card per turn and site (browser-turn-grant.ts). */
+  readonly #browserGrants = new BrowserTurnGrants()
+  /** Browser asks the turn's grant answered: their own resolved events are not recorded. */
+  readonly #grantedAsks = new Set<string>()
   /** The turn of each chat that only plans, while it runs (set by #commitRecord). */
   #planTurnIds = new Map<string, string>()
   /**
@@ -990,7 +995,19 @@ export class Orchestrator {
       },
     )
     this.#agentTools = handlers.agentTools
-      ? new AgentToolsEndpoint(this.#subagents, handlers.browserTools, this.#computerUse)
+      ? new AgentToolsEndpoint(
+          this.#subagents,
+          handlers.browserTools && {
+            // Each answer says which page the chat's Browser shows, so the turn's grant knows
+            // when the page has left the site the user allowed.
+            run: async (caller, request, signal) => {
+              const answer = await handlers.browserTools!.run(caller, request, signal)
+              this.#browserGrants.saw(caller.threadId, answer.url)
+              return answer
+            },
+          },
+          this.#computerUse,
+        )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
     this.#onLog = handlers.onLog
@@ -4728,6 +4745,7 @@ export class Orchestrator {
       const activeTurnId =
         event.type === 'turn.completed' ? event.turnId : this.#activeTurnIds.get(threadId)
       this.#activeTurnIds.delete(threadId)
+      this.#browserGrants.ended(threadId)
       this.#planTurnIds.delete(threadId)
       this.#activeTurnStopsBefore.delete(threadId)
       if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
@@ -6158,6 +6176,11 @@ export class Orchestrator {
     if (this.#subagents.answer(threadId, approvalId, decision)) return
     // Or about using the computer.
     if (this.#computerUse.answer(threadId, approvalId, decision, client)) return
+    this.#browserGrants.answered(
+      threadId,
+      approvalId,
+      decision === 'approve' || decision === 'approve-session',
+    )
     this.#get(threadId).session.respondToApproval(approvalId, decision)
   }
 
@@ -7388,6 +7411,18 @@ export class Orchestrator {
 
   #handleSessionEvent(threadId: string, event: DomainEvent): void {
     this.#watchHandoverTurn(threadId, event)
+    // A further Browser step of a turn whose first Browser step the user allowed, on the same
+    // site: answered here, without a card (browser-turn-grant.ts says what still asks).
+    if (
+      event.type === 'approval.requested' &&
+      this.#browserGrants.covers(threadId, this.#activeTurnIds.get(threadId), event.request)
+    ) {
+      const id = event.request.id
+      this.#grantedAsks.add(id)
+      queueMicrotask(() => this.#threads.get(threadId)?.session.respondToApproval(id, 'approve'))
+      return
+    }
+    if (event.type === 'approval.resolved' && this.#grantedAsks.delete(event.id)) return
     const suppressedUserItems = this.#suppressedUserItems.get(threadId)
     if (event.type === 'item.delta' && suppressedUserItems?.has(event.itemId)) return
     if (

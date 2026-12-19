@@ -50,6 +50,15 @@ export const EXTRA_ACCESS = 'Grant extra access'
 
 /** The "don't ask again" button on an ask. Classic client (ui/Approval.tsx). */
 export const ALWAYS = 'Always this session'
+/** The yes on a card about a step of the app's Browser: it also allows the turn's further
+    Browser steps on that site (the server's browser-turn-grant.ts). New. */
+export const ALLOW_TURN = 'Allow this turn'
+/** A Browser step the turn's yes covers, in each form an engine names the app's tools; typing
+    asks every time, so its card keeps "Allow". Mirrors the server's browser-turn-grant.ts. */
+export const coversBrowserTurn = (name: string) =>
+  /^(?:mcp__tastecode__|tastecode[._])browser_(?:open|navigate|click|scroll|read_text|screenshot|console)$/.test(
+    name,
+  )
 
 /** A chat moved to another provider, agent or model. Classic client (ui/Thread.tsx,
     providerNoticeLabel). `where`: the names, joined with " · ". */
