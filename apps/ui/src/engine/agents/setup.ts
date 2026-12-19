@@ -157,6 +157,7 @@ const SETUP_TYPES = new Set<string>([
   'agents.checkUpdates',
   'agents.helpers',
   'agents.helperAccounts',
+  'agents.replyFirst',
   'agents.hide',
   'agents.connection',
   'agents.dropConnection',
@@ -182,6 +183,8 @@ export function createSetupService(deps: {
   let helpers: boolean | undefined
   /** Absent on the server until set, which counts as `spread` (its contract): on. */
   let helperAccounts: boolean | undefined
+  /** Whether agents answer in a sentence or two before they work; absent: an older server. */
+  let replyFirst: boolean | undefined
   let hidden = new Set<string>()
   /** The hidden keys by `sameModelKey`, so a model listed under another of its names is
       marked too. */
@@ -248,6 +251,7 @@ export function createSetupService(deps: {
       updates: updates.filter((update) => update.updateAvailable).map(updateOf),
       ...(helpers !== undefined ? { helpers } : {}),
       ...(helperAccounts !== undefined ? { helperAccounts } : {}),
+      ...(replyFirst !== undefined ? { replyFirst } : {}),
       connections: connections === null ? null : connections.map(connectionOf),
       found: found.map(foundOf),
     }
@@ -309,6 +313,14 @@ export function createSetupService(deps: {
       helpers = undefined
       helperAccounts = undefined
     }
+    say()
+  }
+
+  async function readReplyFirst() {
+    replyFirst = await ok(
+      connection.request('agentNotes.settings', {}).then((result) => result.replyFirst),
+      undefined,
+    )
     say()
   }
 
@@ -461,6 +473,7 @@ export function createSetupService(deps: {
           void readStatuses().catch(() => undefined)
           void readUpdates(false)
           void readHelpers()
+          void readReplyFirst()
           void readConnections()
           void readFound()
         }
@@ -510,6 +523,21 @@ export function createSetupService(deps: {
           })
           .catch(() => {
             helperAccounts = before
+          })
+          .finally(say)
+        return
+      }
+      case 'agents.replyFirst': {
+        const before = replyFirst
+        replyFirst = incoming.on
+        say()
+        void connection
+          .request('agentNotes.updateSettings', { replyFirst: incoming.on })
+          .then((result) => {
+            replyFirst = result.replyFirst
+          })
+          .catch(() => {
+            replyFirst = before
           })
           .finally(say)
         return

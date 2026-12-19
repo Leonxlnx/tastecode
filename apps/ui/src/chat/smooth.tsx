@@ -30,8 +30,8 @@ import '../styles/features/stream.css'
 
 type Said = Extract<ChatItem, { kind: 'text' }>
 
-/** Boxes that wait for their text: code chips, list items (their bullet or task box). */
-const BOXES = ':not(pre) > code, li'
+/** Boxes that wait for their text: code chips, list items (their bullet or task box), formulas. */
+const BOXES = ':not(pre) > code, li, .yl-math'
 
 type Reveal = {
   cursor: RevealCursor

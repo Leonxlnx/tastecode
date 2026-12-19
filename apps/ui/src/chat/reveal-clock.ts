@@ -95,8 +95,9 @@ export const REVEAL_FRESH = ['yl-fresh-1', 'yl-fresh-2', 'yl-fresh-3'] as const
 /** Marks a held box; see RevealCursor.holdBox. */
 export const REVEAL_PENDING_ATTRIBUTE = 'data-reveal-pending'
 
-/** Text inside these is chrome, not reply text: the reveal steps over it. */
-const LABEL_SELECTOR = '.f-code-bar'
+/** Text inside these is chrome, not reply text: the reveal steps over it. A formula's MathML
+    is for screen readers and never painted. */
+const LABEL_SELECTOR = '.f-code-bar, .katex-mathml'
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
 
