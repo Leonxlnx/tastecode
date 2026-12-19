@@ -63,10 +63,34 @@ describe('Reset in <agent>', () => {
     expect(button()).toBeNull()
   })
 
-  it('sends nothing until clicked, then exactly one ask for that account', () => {
+  it('a click without the confirmation opens nothing', () => {
     show(account({ resetInAgent: true }))
     expect(sent).toEqual([])
     act(() => button()!.click())
+    // It only asks, in plain words, with the way out first.
+    expect(sent).toEqual([])
+    expect(host.textContent).toContain('may reset your 5-hour limit right away')
+    expect(host.textContent).toContain('weekly limit')
+    const [cancel, confirm] = [...host.querySelectorAll('button')]
+    expect(cancel!.textContent).toBe('Cancel')
+    expect(confirm!.textContent).toBe('Yes, reset now')
+    act(() => cancel!.click())
+    expect(sent).toEqual([])
+    expect(button()?.textContent).toBe('Reset in Claude Code')
+    // The second click of a double click is not a confirmation.
+    act(() => button()!.click())
+    act(() => {
+      host
+        .querySelectorAll('button')[1]!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))
+    })
+    expect(sent).toEqual([])
+  })
+
+  it('opens exactly one dialog for that account on the confirming click', () => {
+    show(account({ resetInAgent: true }))
+    act(() => button()!.click())
+    act(() => host.querySelectorAll('button')[1]!.click())
     expect(sent).toEqual([{ type: 'agents.openReset', agent: 'claude', account: 'default' }])
   })
 })
