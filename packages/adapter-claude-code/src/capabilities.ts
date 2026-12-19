@@ -92,7 +92,14 @@ export const CLAUDE_CAPABILITIES: Capabilities = {
   plan: 'native',
   // Claude Code spends a plan's limit reset only in its own interactive dialog, which
   // `claude "/limit-reset"` opens as its first prompt (Sable's providers/claude.ts does the
-  // same; not captured from a real CLI here: no real account may run in a test).
+  // same). Run once against the real 2.1.332 (19 Dec): it is a whole interactive session that
+  // does not end by itself (Ctrl+C twice quits it), and an account folder never opened
+  // interactively first gets Claude Code's own first-run setup ("Let's get started.";
+  // `claude auth login` marks that setup done). From its own text: it asks whether it may
+  // trust the working folder before the prompt runs (in a home folder for one session only,
+  // so the server starts it in a folder of its own), and with no limit reached it spends
+  // nothing without a question ("A 5-hour limit reset isn't available right now." or
+  // "You haven't reached a limit yet — use your {kind} anyway?").
   limitResetCommand: { args: ['/limit-reset'] },
   // Claude Code compacts about 13K tokens short of a 200K window by default,
   // and ignores an override later than that. 1M applies only where the model
