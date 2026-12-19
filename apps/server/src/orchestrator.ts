@@ -6506,8 +6506,14 @@ export class Orchestrator {
       this.#onLog(`Could not settle the stopped turn's open work: ${errorMessage(error)}`)
     }
     for (const event of open) if (event.type !== 'turn.completed') this.#record(threadId, event)
-    // Through the session path, so a handover sees its turn end.
-    this.#handleSessionEvent(threadId, { type: 'turn.completed', turnId, status: 'interrupted' })
+    // Through the session path, so a handover sees its turn end. Marked, so a chat read back
+    // from its log knows a step that failed before the Stop really failed.
+    this.#handleSessionEvent(threadId, {
+      type: 'turn.completed',
+      turnId,
+      status: 'interrupted',
+      stoppedByUser: true,
+    })
     return stop
   }
 

@@ -594,6 +594,25 @@ describe('tools', () => {
     expect(turn).toMatchObject({ state: 'stopped' })
   })
 
+  it("keeps Failed for it read back from the log, when the server marked the user's Stop", () => {
+    // After a restart nothing of this window's Stop is left: only the log's own mark.
+    const replayed = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'pnpm test', status: 'failed', text: 'exit 1' }),
+      { type: 'turn.completed', turnId: 't1', status: 'interrupted', stoppedByUser: true },
+    ])
+    const [command, turn] = replayed.history().items
+    expect(command).toMatchObject({ id: 'c1', state: 'failed' })
+    expect(turn).toMatchObject({ state: 'stopped' })
+    // An old log without the mark keeps the rule: the agent's own failing end was the Stop.
+    const old = run([
+      started(),
+      end({ id: 'c1', type: 'command', command: 'sleep 99', status: 'failed' }),
+      completed('t1', 'interrupted'),
+    ])
+    expect(old.history().items[0]).toMatchObject({ id: 'c1', state: 'done' })
+  })
+
   it('still calls a step the agent ended as failed after Stop was pressed stopped', () => {
     const chat = mirror()
     chat.apply(started(), 1)

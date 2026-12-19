@@ -354,6 +354,9 @@ export class ChatMirror {
         break
       }
       case 'turn.completed':
+        // The server ended it on a Stop and kept nothing the agent sent after: whatever
+        // failed before failed on its own, read back from the log as well as live.
+        if (event.stoppedByUser) this.stopAsked()
         this.endTurn(event.turnId, event.status, event.completedAt)
         if (event.status === 'interrupted') this.endedOnStop = `turn:${event.turnId}`
         break

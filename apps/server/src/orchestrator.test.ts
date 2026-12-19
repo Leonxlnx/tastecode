@@ -8421,6 +8421,49 @@ describe('session-owned subagent snapshots', () => {
     }
   })
 
+  it("marks the end of a turn the user's Stop ended, so a failure before it stays real", async () => {
+    const { orchestrator, sessions, store } = harness(undefined, new Store(':memory:'))
+    try {
+      const thread = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.turnIds = ['done-turn', 'stopped-turn']
+      await orchestrator.sendTurn(thread.id, 'Say hi')
+      session.emit({ type: 'turn.completed', turnId: 'done-turn', status: 'completed' })
+      await orchestrator.sendTurn(thread.id, 'Run the tests')
+      // The tests really fail; the agent's next model call says nothing yet; the user stops.
+      session.emit({
+        type: 'item.completed',
+        item: {
+          id: 'tests',
+          turnId: 'stopped-turn',
+          type: 'command',
+          status: 'failed',
+          command: 'pnpm test',
+          exitCode: 1,
+          createdAt: 1,
+        },
+      })
+
+      await orchestrator.interrupt(thread.id)
+
+      const ends = store
+        .history(thread.id)
+        .filter(({ event }) => event.type === 'turn.completed')
+        .map(({ event }) => event)
+      expect(ends.at(-1)).toMatchObject({
+        turnId: 'stopped-turn',
+        status: 'interrupted',
+        stoppedByUser: true,
+      })
+      // A turn that ended on its own carries no such mark.
+      expect(ends[0]).not.toHaveProperty('stoppedByUser')
+      const items = reduceEventLog(emptyThread, store.history(thread.id)).items
+      expect(items.find(({ id }) => id === 'tests')).toMatchObject({ status: 'failed' })
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it.each(['disconnect', 'idle release', 'shutdown'] as const)(
     "leaves TasteCode's own subagents to the broker on %s",
     async (end) => {
