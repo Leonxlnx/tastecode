@@ -2173,7 +2173,7 @@
                 >Streaming markdown with syntax highlighting
                 <span
                   class="ui ui-part"
-                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are not drawn: the new interface has no KaTeX, so $$E=mc^2$$ stays as written and \( \) loses its backslashes (checked by verify-a)."
+                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are drawn again (math/katex): \( \), \[ \], $x$ and $$ $$, also with $$ alone on its own lines, render with KaTeX loaded as its own chunk the first time a reply may hold a formula, fonts bundled, CSP unchanged; prices, $HOME and code stay text; a formula still arriving stays text until it closes; one KaTeX cannot read shows its source; a screen reader gets its MathML; a wide display formula scrolls inside itself."
                   >new UI: partial</span
                 >
                 <span class="d"
