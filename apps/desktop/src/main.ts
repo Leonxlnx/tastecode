@@ -109,6 +109,7 @@ import {
 import { revealablePath } from './reveal-path.js'
 import { projectFilePath } from './project-file-path.js'
 import { openProjectFile } from './open-project-file.js'
+import { PAGE_SCHEME, projectPages } from './project-pages.js'
 import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
 import { configureRendererLifecycle } from './renderer-lifecycle.js'
@@ -659,6 +660,11 @@ protocol.registerSchemesAsPrivileged([
   {
     scheme: ATTACHMENT_PREVIEW_SCHEME,
     privileges: { standard: true, secure: true, stream: true },
+  },
+  // A chat's own pages in the Browser (project-pages.ts): relative links and fetch() work there.
+  {
+    scheme: PAGE_SCHEME,
+    privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true },
   },
 ])
 
@@ -1832,6 +1838,15 @@ ipcMain.handle(
       openPath: (file) => shell.openPath(file),
       showItemInFolder: (file) => shell.showItemInFolder(file),
     })
+  },
+)
+
+// The address a page of the chat's folder shows at in the Browser, or null (project-pages.ts).
+ipcMain.handle(
+  'harness:pageForProjectFile',
+  async (event, value: unknown, projectRootValue: unknown): Promise<string | null> => {
+    requireOwnRenderer(event.sender)
+    return projectPages.address(value, projectRootValue)
   },
 )
 

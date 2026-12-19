@@ -105,6 +105,9 @@ const api = {
   /** '' when it opened, 'shown' when it was shown in its folder instead, 'failed' otherwise. */
   openProjectFile: (path: string, projectPath: string): Promise<string> =>
     ipcRenderer.invoke('harness:openProjectFile', path, projectPath),
+  /** The Browser's address of a page of the chat's folder (project-pages.ts), or null. */
+  pageForProjectFile: (path: string, projectPath: string): Promise<string | null> =>
+    ipcRenderer.invoke('harness:pageForProjectFile', path, projectPath),
   savePastedFile: (file: {
     name: string
     type: string
