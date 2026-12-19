@@ -448,3 +448,34 @@ describe('Copy as Markdown', () => {
     }
   })
 })
+
+describe('line headline', () => {
+  const line = (extra: object) =>
+    JSON.stringify({
+      type: 'line',
+      items: [
+        ['1', 1],
+        ['2', 1.4],
+        ['3', 1.55],
+      ],
+      ...extra,
+    })
+  it('shows no latest value or change when the visual does not say which way is better', async () => {
+    await draw(<Visual source={line({})} open={false} />)
+    expect(page.querySelector('.yl-vis__line-head')).toBeNull()
+  })
+
+  it('shows the latest value and its change when it does', async () => {
+    await draw(<Visual source={line({ better: 'higher' })} open={false} />)
+    expect(
+      page.querySelector('.yl-vis__line-head .yl-vis__change')?.hasAttribute('data-good'),
+    ).toBe(true)
+  })
+})
+
+describe('ghost', () => {
+  it('keeps a chart its height while it arrives', async () => {
+    await draw(<Visual source={'{"type":"line","title":"Memory","items":[["a",1],'} open />)
+    expect((page.querySelector('.yl-vis__card') as HTMLElement).style.minHeight).toBe('244px')
+  })
+})
