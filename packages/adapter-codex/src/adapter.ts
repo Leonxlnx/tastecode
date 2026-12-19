@@ -749,6 +749,8 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
   readonly #limitMemory: CodexLimitMemory
   /** The home `initialize` reported; it keys the newest limit read across processes. */
   #codexHome = ''
+  /** The Codex release this process runs, from its initialize answer; undefined when unread. */
+  #codexVersion: readonly number[] | undefined
   #rpc: CodexRpc | undefined
   /** The newest process, kept after dispose so a stop that failed can be retried. */
   #lastRpc: CodexRpc | undefined
@@ -943,6 +945,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     rpc.notify('initialized', {})
     if (this.#rpc !== rpc) throw new Error('Codex startup was cancelled')
     this.#codexHome = CodexInitializeHomeSchema.safeParse(initialized).data?.codexHome ?? ''
+    this.#codexVersion = codexVersionOf(initialized)
     this.#started = true
     this.#restartNeeded = false
   }
@@ -1149,8 +1152,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         displayName: model.displayName,
         ...(model.description ? { description: model.description } : {}),
         isDefault: model.isDefault,
-        reasoningEfforts: model.supportedReasoningEfforts.map((option) =>
-          String(option.reasoningEffort),
+        reasoningEfforts: withPersistent(
+          model.supportedReasoningEfforts.map((option) => String(option.reasoningEffort)),
+          this.#codexVersion,
         ),
         ...(model.defaultReasoningEffort
           ? {
@@ -2385,4 +2389,28 @@ function mcpStartupKey(threadId: string | undefined, server: string): string {
 
 function mcpLoginKey(threadId: string, server: string): string {
   return `${threadId}\0${server}`
+}
+
+/** The release in Codex's initialize `userAgent` ("codex_cli_rs/0.166.0 (...)"), as numbers. */
+export function codexVersionOf(initialized: unknown): readonly number[] | undefined {
+  const agent = (initialized as { userAgent?: unknown } | undefined)?.userAgent
+  const match = typeof agent === 'string' ? /\/(\d+)\.(\d+)\.(\d+)/.exec(agent) : null
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : undefined
+}
+
+/**
+ * Codex 0.166 has a reasoning setting `persistent` beside `ultra` (its ReasoningEffort enum
+ * reads none, minimal, low, medium, high, xhigh, max, ultra, persistent): "persistent mode",
+ * in which the agent keeps doing useful follow-up work until nothing is left. Its bundled
+ * model catalog lists `ultra` as a level but not `persistent`, so a model that offers `ultra`
+ * gets `persistent` after it on 0.166 or later. Unproven against the service: no Codex turn
+ * on `persistent` has been run (the owner's rule for his plan).
+ */
+export function withPersistent(
+  efforts: string[],
+  version: readonly number[] | undefined,
+): string[] {
+  if (!version || !efforts.includes('ultra') || efforts.includes('persistent')) return efforts
+  const [major = 0, minor = 0] = version
+  return major > 0 || minor >= 166 ? [...efforts, 'persistent'] : efforts
 }

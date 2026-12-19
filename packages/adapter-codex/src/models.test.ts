@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { CodexAdapter } from './adapter.js'
+import { CodexAdapter, codexVersionOf, withPersistent } from './adapter.js'
 import { FakeCodexRpc } from './fake-rpc.test-support.js'
 
 /**
@@ -141,5 +141,29 @@ describe('Codex models', () => {
     ])
 
     expect(models.some((model) => model.id === 'gpt-5.2')).toBe(false)
+  })
+})
+
+describe('Codex persistent mode', () => {
+  it('reads the Codex release from the initialize answer', () => {
+    expect(
+      codexVersionOf({ userAgent: 'codex_cli_rs/0.166.0 (Windows 10.0.26300; x86_64)' }),
+    ).toEqual([0, 166, 0])
+    expect(codexVersionOf({ userAgent: 'odd' })).toBeUndefined()
+    expect(codexVersionOf(undefined)).toBeUndefined()
+  })
+
+  it('offers persistent after ultra from codex 0.166 on', () => {
+    const levels = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+    expect(withPersistent(levels, [0, 166, 0])).toEqual([...levels, 'persistent'])
+    expect(withPersistent(levels, [1, 0, 0])).toEqual([...levels, 'persistent'])
+    // Older releases do not know the setting; a model without ultra does not get it.
+    expect(withPersistent(levels, [0, 163, 0])).toEqual(levels)
+    expect(withPersistent(levels, undefined)).toEqual(levels)
+    expect(withPersistent(['low', 'high'], [0, 166, 0])).toEqual(['low', 'high'])
+    expect(withPersistent([...levels, 'persistent'], [0, 166, 0])).toEqual([
+      ...levels,
+      'persistent',
+    ])
   })
 })
