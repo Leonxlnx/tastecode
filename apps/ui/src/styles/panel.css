@@ -1438,6 +1438,34 @@
   text-overflow: ellipsis;
 }
 
+.yl-tree__mark {
+  flex: none;
+  width: 14px;
+  margin-left: auto;
+  padding-right: 4px;
+  color: var(--nd-text-2);
+  font: 600 10.5px / 1 var(--font-mono);
+  text-align: center;
+}
+
+.yl-tree__mark:is([data-status='added'], [data-status='untracked']) {
+  color: var(--yl-add);
+}
+
+.yl-tree__mark[data-status='deleted'] {
+  color: var(--yl-del);
+}
+
+/* A folder that holds changes: a quiet dot where a file would have its letter. */
+.yl-tree__dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 8px 0 auto;
+  border-radius: 50%;
+  background: var(--nd-text-3);
+}
+
 .yl-tree__kids {
   position: relative;
 }
@@ -1467,6 +1495,60 @@
   gap: 8px;
   height: 40px;
   padding: 0 14px 0 8px;
+}
+
+.yl-view__crumbs {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.yl-view__crumb {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+/* A folder of the breadcrumb: quiet until pointed at, then a button like the row tools. */
+.yl-view__folder {
+  min-width: 0;
+  max-width: 120px;
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  overflow: hidden;
+  background: transparent;
+  color: var(--nd-text-3);
+  font: 400 13px / 16px var(--font-ui);
+  text-overflow: ellipsis;
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.yl-view__folder:is(:hover, :focus-visible) {
+  outline: none;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text);
+}
+
+.yl-view__sep {
+  flex: none;
+  padding: 0 5px 0 1px;
+  color: var(--nd-text-3);
+  opacity: 0.6;
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.yl-view__gap {
+  flex: 1;
+  min-width: 8px;
 }
 
 .yl-view__name {
@@ -3664,7 +3746,7 @@
     color var(--dur-hover) ease;
 }
 
-.yl-status__item:is(:hover, :focus-visible, [aria-expanded='true']) {
+.yl-status__item:is(:hover, :focus-visible, [aria-expanded='true'], [aria-pressed='true']) {
   color: var(--nd-text);
 }
 
@@ -4393,4 +4475,71 @@ button.yl-ask__key:hover {
   .nd :is(.yl-ptabs__add, .yl-ptabs__more)::before {
     transition: none;
   }
+}
+
+/* Files: the filter over the tree, and what it found. */
+.yl-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin: 2px 8px 6px;
+  padding: 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text-3);
+}
+
+.yl-filter:focus-within {
+  color: var(--nd-text-2);
+}
+
+.yl-filter input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--nd-text);
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.yl-filter input::placeholder {
+  color: var(--nd-text-3);
+}
+
+.yl-filter__list > .yl-tree__row {
+  padding-left: 10px;
+}
+
+.yl-filter__dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 16px var(--font-ui);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-filter__none {
+  padding-left: 18px;
+}
+
+/* The large file's note: its way out, as quiet as the note. */
+.yl-view__more {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nd-text-2);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgb(var(--yl-fg) / 25%);
+  text-underline-offset: 2px;
+}
+
+.yl-view__more:hover {
+  color: var(--nd-text);
 }

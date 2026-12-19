@@ -10,7 +10,9 @@ import {
 } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import {
+  closeSearchPanel,
   highlightSelectionMatches,
+  openSearchPanel,
   search,
   searchKeymap,
   searchPanelOpen,
@@ -52,6 +54,16 @@ import { Tip } from '../Tip'
 
 const MAC = /Mac|iP/.test(navigator.platform)
 const GOTO_KEYS = MAC ? '⌃G' : 'Ctrl G'
+const FIND_KEYS = MAC ? '⌘F' : 'Ctrl F'
+/** Whether long lines wrap in the code view: one choice for every file, kept between starts. */
+const WRAP_KEY = 'yolren.files.wrap'
+const readWrap = () => {
+  try {
+    return localStorage.getItem(WRAP_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 const GOTO_CLOSE_MS = 100
 const FLASH_MS = 1100
 
@@ -562,6 +574,9 @@ export default function CodeEditor({
   const [goto, setGoto] = useState<'open' | 'closing' | null>(null)
   const flashTimer = useRef(0)
   const view = useRef<EditorView | null>(null)
+  const [wrap, setWrap] = useState(readWrap)
+  const [finding, setFinding] = useState(false)
+  const wrapping = useRef(new Compartment())
   const saved = useRef<Text | null>(null)
   const latest = useRef({ onDirty, onSave, closeAsk: () => {}, openGoto: () => {} })
   const [askEl] = useState(() => {
@@ -703,6 +718,7 @@ export default function CodeEditor({
           highlightSelectionMatches(),
           search({ top: true }),
           findBarLeaves,
+          wrapping.current.of(wrap ? EditorView.lineWrapping : []),
           indentUnit.of(indent.tabs ? '\t' : ' '.repeat(indent.size)),
           EditorState.tabSize.of(indent.size),
           crlf ? EditorState.lineSeparator.of('\r\n') : [],
@@ -762,6 +778,8 @@ export default function CodeEditor({
             if (update.docChanged && saved.current)
               latest.current.onDirty(!update.state.doc.eq(saved.current))
             if (update.docChanged) setLineCount(update.state.doc.lines)
+            if (searchPanelOpen(update.state) !== searchPanelOpen(update.startState))
+              setFinding(searchPanelOpen(update.state))
             if (update.docChanged || update.selectionSet) {
               const next = caretOf(update.state)
               setCaret((now) =>
@@ -822,6 +840,26 @@ export default function CodeEditor({
   useEffect(() => {
     if (place) goToLine(place.line, place.col ?? 1)
   }, [place])
+
+  const toggleWrap = () => {
+    const next = !wrap
+    setWrap(next)
+    try {
+      localStorage.setItem(WRAP_KEY, next ? '1' : '0')
+    } catch {
+      // A private window keeps it for this file only.
+    }
+    view.current?.dispatch({
+      effects: wrapping.current.reconfigure(next ? EditorView.lineWrapping : []),
+    })
+  }
+
+  const toggleFind = () => {
+    const editor = view.current
+    if (!editor) return
+    if (searchPanelOpen(editor.state)) closeSearchPanel(editor)
+    else openSearchPanel(editor)
+  }
 
   useImperativeHandle(ref, () => ({
     text: () => view.current?.state.doc.toString() ?? '',
@@ -921,6 +959,14 @@ export default function CodeEditor({
           )
         )}
         <span className="yl-status__gap" />
+        <button className="yl-status__item" aria-pressed={finding} onClick={toggleFind}>
+          Find
+          <Tip label="Find in this file" keys={FIND_KEYS} above />
+        </button>
+        <button className="yl-status__item" aria-pressed={wrap} onClick={toggleWrap}>
+          Wrap
+          <Tip label={wrap ? 'Long lines wrap' : 'Long lines scroll sideways'} above />
+        </button>
         <span className="yl-status__text">
           {indent.tabs ? `Tab size: ${indent.size}` : `Spaces: ${indent.size}`}
         </span>
