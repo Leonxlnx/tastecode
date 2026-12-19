@@ -17,7 +17,7 @@
 // Errors the server words for the agent: OWN_WINDOW, LOCKED, NO_INPUT_ACCESS, NO_SCREEN_ACCESS.
 // Coordinates are physical pixels of the main display; the helper converts them to points.
 // Nothing is sent or read while the screen is locked: typed text would reach the password field.
-// This part answers requests and reads the screen; sending input comes next.
+// This file answers requests and reads the screen; computer-input.m sends the input.
 
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
@@ -301,15 +301,23 @@ static NSDictionary *handle(NSDictionary *request) {
     Display display = mainDisplay();
     return @{@"width" : @(display.width), @"height" : @(display.height)};
   }
-  if (![op isEqualToString:@"screenshot"]) fail(@"unknown request");
-  requireProtect(@"screenshot was taken");
-  Display display = mainDisplay();
-  long width = number(request, @"width"), height = number(request, @"height");
-  if (width < 1 || height < 1 || width > (long)display.width || height > (long)display.height)
-    fail(@"bad picture size");
+  if (![@[ @"screenshot", @"click", @"scroll", @"type", @"key" ] containsObject:op])
+    fail(@"unknown request");
+  if ([op isEqualToString:@"screenshot"]) {
+    requireProtect(@"screenshot was taken");
+    Display display = mainDisplay();
+    long width = number(request, @"width"), height = number(request, @"height");
+    if (width < 1 || height < 1 || width > (long)display.width || height > (long)display.height)
+      fail(@"bad picture size");
+    requireUnlocked();
+    requireScreenAccess();
+    return screenshot(display, width, height, string(request, @"label"));
+  }
+  requireProtect(@"input was sent");
   requireUnlocked();
-  requireScreenAccess();
-  return screenshot(display, width, height, string(request, @"label"));
+  requireInputAccess();
+  input(op, request);
+  return @{};
 }
 
 int main(void) {

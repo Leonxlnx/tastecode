@@ -26,13 +26,20 @@ const HELPERS = [
   },
   {
     name: 'computer-helper',
-    sources: ['computer-helper.m', 'computer-helper.h'],
+    sources: ['computer-helper.m', 'computer-input.m', 'computer-helper.h'],
     // ScreenCaptureKit's screenshot call came with macOS 14; the server offers computer use
     // from there on only.
     minimum: '14.0',
     // The helper reports failures as Objective-C exceptions; release what they unwind.
     flags: ['-fobjc-arc', '-fobjc-arc-exceptions'],
-    frameworks: ['Foundation', 'ApplicationServices', 'CoreText', 'ImageIO', 'ScreenCaptureKit'],
+    frameworks: [
+      'Foundation',
+      'ApplicationServices',
+      'Carbon',
+      'CoreText',
+      'ImageIO',
+      'ScreenCaptureKit',
+    ],
     missing: 'computer use will be unavailable on this Mac',
   },
 ]
