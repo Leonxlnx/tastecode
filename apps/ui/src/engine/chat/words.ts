@@ -50,15 +50,20 @@ export const EXTRA_ACCESS = 'Grant extra access'
 
 /** The "don't ask again" button on an ask. Classic client (ui/Approval.tsx). */
 export const ALWAYS = 'Always this session'
-/** The yes on a card about a step of the app's Browser: it also allows the turn's further
-    Browser steps on that site (the server's browser-turn-grant.ts). New. */
+/** The yes on a card about a step of the app's Browser whose yes the server extends to the
+    turn's further looking steps on that site (the server's browser-turn-grant.ts). New. */
 export const ALLOW_TURN = 'Allow this turn'
-/** A Browser step the turn's yes covers, in each form an engine names the app's tools; typing
-    asks every time, so its card keeps "Allow". Mirrors the server's browser-turn-grant.ts. */
-export const coversBrowserTurn = (name: string) =>
-  /^(?:mcp__tastecode__|tastecode[._])browser_(?:open|navigate|click|scroll|read_text|screenshot|console)$/.test(
-    name,
-  )
+/** The server's mark for that site, on the ask's last line (BROWSER_TURN_SITE). */
+const TURN_SITE = '@turn-site '
+export const turnSiteOf = (reason: string | undefined): string | undefined =>
+  reason
+    ?.split('\n')
+    .reverse()
+    .find((line) => line.startsWith(TURN_SITE))
+    ?.slice(TURN_SITE.length)
+    .trim() || undefined
+/** The rows whose waiting card a yes extends to the turn: only those say "Allow this turn". */
+export const turnScoped = new Set<string>()
 
 /** A chat moved to another provider, agent or model. Classic client (ui/Thread.tsx,
     providerNoticeLabel). `where`: the names, joined with " · ". */

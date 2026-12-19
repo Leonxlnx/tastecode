@@ -61,7 +61,7 @@ import {
   type Own,
 } from '../features/answers/answers'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
-import { ALLOW_TURN, coversBrowserTurn } from '../engine/chat/words'
+import { ALLOW_TURN, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
@@ -312,7 +312,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             data-ink=""
             onClick={() => answerAsk(chat, item.id, true)}
           >
-            {coversBrowserTurn(item.name) ? ALLOW_TURN : 'Allow'}
+            {turnScoped.has(item.id) ? ALLOW_TURN : 'Allow'}
           </button>
         </div>
       )}

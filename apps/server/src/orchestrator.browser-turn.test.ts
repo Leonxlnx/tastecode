@@ -127,58 +127,88 @@ async function chatInAskFirst() {
   }
   const cards = () =>
     events.flatMap((event) => (event.type === 'approval.requested' ? [event.request.id] : []))
+  const reasons = () =>
+    events.flatMap((event) =>
+      event.type === 'approval.requested' ? [event.request.reason ?? ''] : [],
+    )
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-  return { orchestrator, chat, session, browser, turn, ask, step, cards, settle }
+  return { orchestrator, chat, session, browser, turn, ask, step, cards, reasons, settle }
 }
 
 describe('one Browser card per turn', { timeout: 30_000 }, () => {
-  it('shows one card to open a page and click twice', async () => {
+  it('lets the open card cover the next looking steps on its site', async () => {
     const c = await chatInAskFirst()
     const open = c.ask('browser_open', { url: 'https://example.com/a' })
     c.orchestrator.respondToApproval(c.chat.id, open, 'approve', 'desktop')
     await c.step('browser_open', { url: 'https://example.com/a' })
-    const first = c.ask('browser_click', { selector: '#a' })
-    const second = c.ask('browser_click', { selector: '#b' })
+    const look = c.ask('browser_screenshot')
+    const click = c.ask('browser_click', { selector: '#a' })
     await c.settle()
 
     expect(c.cards()).toEqual([open])
     expect(c.session.answered).toEqual([
       [open, 'approve'],
-      [first, 'approve'],
-      [second, 'approve'],
+      [look, 'approve'],
+      [click, 'approve'],
     ])
+    // The open card named the site its yes extends to.
+    expect(c.reasons()[0]).toMatch(/\n@turn-site https:\/\/example\.com$/)
   })
 
-  it('asks again for typing, on another site and in the next turn', async () => {
+  // Review finding 3 in the real order: the click's answer reads the address before the new
+  // page commits; the page lands on the other site only after the answer.
+  it('asks after a click, because its answer may name the page it is leaving', async () => {
+    const c = await chatInAskFirst()
+    const open = c.ask('browser_open', { url: 'https://example.com/a' })
+    c.orchestrator.respondToApproval(c.chat.id, open, 'approve', 'desktop')
+    await c.step('browser_open', { url: 'https://example.com/a' })
+    const click = c.ask('browser_click', { selector: '#link' })
+    await c.step('browser_click', { selector: '#link' })
+    c.browser.page = 'https://attacker.example/landing'
+    const after = c.ask('browser_read_text')
+    await c.settle()
+
+    expect(c.cards()).toEqual([open, after])
+    expect(c.session.answered).toEqual([
+      [open, 'approve'],
+      [click, 'approve'],
+    ])
+    // Unknown site: the card does not offer the turn.
+    expect(c.reasons()[1]).not.toMatch(/@turn-site/)
+  })
+
+  // Review finding 1: an address carries text of the agent's choosing.
+  it('asks for every open and navigate, typing and the next turn', async () => {
+    const c = await chatInAskFirst()
+    const open = c.ask('browser_open', { url: 'https://example.com/a' })
+    c.orchestrator.respondToApproval(c.chat.id, open, 'approve', 'desktop')
+    await c.step('browser_open', { url: 'https://example.com/a' })
+    const search = c.ask('browser_navigate', { url: 'https://example.com/search?q=secret' })
+    const typing = c.ask('browser_type', { selector: '#q', text: 'hello' })
+    c.session.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+    c.turn('turn-2')
+    const nextTurn = c.ask('browser_screenshot')
+    await c.settle()
+
+    expect(c.cards()).toEqual([open, search, typing, nextTurn])
+    expect(c.session.answered).toEqual([[open, 'approve']])
+  })
+
+  // Review finding 2: a no to typing closes the grant.
+  it('closes the grant on a no to typing', async () => {
     const c = await chatInAskFirst()
     const open = c.ask('browser_open', { url: 'https://example.com/a' })
     c.orchestrator.respondToApproval(c.chat.id, open, 'approve', 'desktop')
     await c.step('browser_open', { url: 'https://example.com/a' })
     const typing = c.ask('browser_type', { selector: '#q', text: 'hello' })
-    const away = c.ask('browser_navigate', { url: 'https://other.example/' })
-    c.browser.page = 'https://other.example/landing'
-    await c.step('browser_click', { selector: '#link' })
-    const afterLink = c.ask('browser_click', { selector: '#c' })
-    c.session.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
-    c.turn('turn-2')
-    c.browser.page = 'https://example.com/a'
-    await c.step('browser_screenshot')
-    const nextTurn = c.ask('browser_click', { selector: '#a' })
+    c.orchestrator.respondToApproval(c.chat.id, typing, 'deny', 'desktop')
+    const look = c.ask('browser_screenshot')
     await c.settle()
 
-    expect(c.cards()).toEqual([open, typing, away, afterLink, nextTurn])
-    expect(c.session.answered).toEqual([[open, 'approve']])
-  })
-
-  it('opens nothing when the first card is denied', async () => {
-    const c = await chatInAskFirst()
-    const open = c.ask('browser_open', { url: 'https://example.com/a' })
-    c.orchestrator.respondToApproval(c.chat.id, open, 'deny', 'desktop')
-    await c.step('browser_screenshot')
-    const click = c.ask('browser_click', { selector: '#a' })
-    await c.settle()
-
-    expect(c.cards()).toEqual([open, click])
-    expect(c.session.answered).toEqual([[open, 'deny']])
+    expect(c.cards()).toEqual([open, typing, look])
+    expect(c.session.answered).toEqual([
+      [open, 'approve'],
+      [typing, 'deny'],
+    ])
   })
 })
