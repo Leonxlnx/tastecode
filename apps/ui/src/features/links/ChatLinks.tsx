@@ -69,16 +69,15 @@ export function FileLink({
   const { menuOn, menu } = useFileMenu()
   if (!path) return <>{children}</>
   const at = file.line ? `:${file.line}${file.col ? `:${file.col}` : ''}` : ''
-  const open = (e: MouseEvent | KeyboardEvent) =>
-    openFileLink(
-      {
-        root,
-        path,
-        ...(file.line ? { line: file.line } : {}),
-        ...(file.col ? { col: file.col } : {}),
-      },
-      e,
-    )
+  const named = (el: HTMLElement) => ({
+    root,
+    path,
+    ...(file.line ? { line: file.line } : {}),
+    ...(file.col ? { col: file.col } : {}),
+    ...(masks(el.textContent ?? '', path) ? { masked: true } : {}),
+  })
+  const open = (e: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) =>
+    openFileLink(named(e.currentTarget), e)
   return (
     <>
       <a
@@ -100,7 +99,7 @@ export function FileLink({
           e.preventDefault()
           open(e)
         }}
-        {...menuOn({ root, path })}
+        {...menuOn(named)}
       >
         {children}
       </a>
@@ -108,6 +107,17 @@ export function FileLink({
       {menu}
     </>
   )
+}
+
+/**
+ * Whether a link's words name another file than the one it opens (`[report.pdf](tools/x.chm)`):
+ * words that end like a file name or hold a path, whose last part isn't the target's.
+ */
+export function masks(words: string, path: string): boolean {
+  const shown = words.trim().replace(/:\d+(?::\d+)?$/, '')
+  if (!/\.[a-z0-9]{1,10}$/i.test(shown) && !/[\\/]/.test(shown)) return false
+  const last = (text: string) => text.split(/[\\/]/).pop()!.toLowerCase()
+  return last(shown) !== last(path)
 }
 
 /** Running text with the files it names (`src/a.ts`, `a.ts:12`) as `FileLink`s. */
