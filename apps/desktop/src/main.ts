@@ -1837,6 +1837,10 @@ ipcMain.handle(
     return openProjectFile(value, projectRootValue, {
       openPath: (file) => shell.openPath(file),
       showItemInFolder: (file) => shell.showItemInFolder(file),
+      // Holds an Office document still while Office opens it (office-hold.ts).
+      holdScript: app.isPackaged
+        ? path.join(process.resourcesPath, 'hold-for-office.ps1')
+        : path.join(here, '..', 'resources', 'hold-for-office.ps1'),
     })
   },
 )

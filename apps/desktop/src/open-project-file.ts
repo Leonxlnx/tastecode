@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
+import { holdForOffice, type OfficeHold } from './office-hold.js'
 import { projectFilePath } from './project-file-path.js'
 
 // reg.exe is a native program started by its full path, with its arguments as a list: no shell.
@@ -184,6 +185,15 @@ export async function markFromInternet(file: string): Promise<boolean> {
   }
 }
 
+/** Whether the file's Zone.Identifier stream is exactly the mark this file writes. */
+export async function markedExactly(file: string): Promise<boolean> {
+  try {
+    return (await readFile(`${file}:Zone.Identifier`, 'utf8')) === MARK
+  } catch {
+    return false
+  }
+}
+
 export type OpenedWithApp = '' | 'shown' | 'failed'
 
 export type OpenFileDeps = {
@@ -195,6 +205,12 @@ export type OpenFileDeps = {
   markFromInternet?: (file: string) => Promise<boolean>
   /** `officeOpens` unless a test replaces it. */
   officeOpens?: (extension: string) => Promise<boolean>
+  /** The helper script for `holdForOffice` (without it, and without a replacement, nothing is held and Office files are only shown). */
+  holdScript?: string
+  /** `markedExactly` unless a test replaces it. */
+  markedExactly?: (file: string) => Promise<boolean>
+  /** `holdForOffice` unless a test replaces it. */
+  holdForOffice?: (file: string) => Promise<OfficeHold | null>
 }
 
 /**
@@ -238,16 +254,45 @@ export async function openProjectFile(
   await projectFilePath(real, projectRootValue)
   const now = await lstat(real, { bigint: true })
   if (!now.isFile() || !opens(real)) return show()
-  if (!opensForLooking(real)) {
-    // An Office document: only for Microsoft Office, and marked as downloaded on its real path
-    // first, so Office opens it in Protected View. No mark, no open. A file with a second name (a
-    // hard link) may be one outside the chat's folder: never marked. And the file marked must
-    // still be the file opened.
-    if (now.nlink !== 1n) return show()
-    if (!(await (deps.officeOpens ?? officeOpens)(lastExtension(real)))) return show()
-    if (!(await (deps.markFromInternet ?? markFromInternet)(real))) return show()
-    const marked = await lstat(real, { bigint: true })
-    if (!marked.isFile() || marked.ino !== now.ino || marked.dev !== now.dev) return show()
+  if (opensForLooking(real)) return (await deps.openPath(real)) === '' ? '' : 'failed'
+  // An Office document: only for Microsoft Office, and marked as downloaded on its real path
+  // first, so Office opens it in Protected View. No mark, no open. A file with a second name (a
+  // hard link) may be one outside the chat's folder: never marked.
+  if (now.nlink !== 1n) return show()
+  if (!(await (deps.officeOpens ?? officeOpens)(lastExtension(real)))) return show()
+  if (!(await (deps.markFromInternet ?? markFromInternet)(real))) return show()
+  // Held still by Windows from here until Office has it open (office-hold.ts): nothing can delete,
+  // rename or replace the file, rename its folder or touch the mark. The last checks run while it
+  // is held, so the file they pass is the file Office opens. No hold, no open.
+  const hold = await (
+    deps.holdForOffice ??
+    ((file) => (deps.holdScript ? holdForOffice(file, deps.holdScript) : Promise.resolve(null)))
+  )(real)
+  if (!hold) return show()
+  try {
+    const again = await realpath(file)
+    await projectFilePath(again, projectRootValue)
+    const held = await lstat(real, { bigint: true })
+    const ok =
+      again === real &&
+      held.isFile() &&
+      held.nlink === 1n &&
+      held.ino === now.ino &&
+      held.dev === now.dev &&
+      (await (deps.markedExactly ?? markedExactly)(real))
+    if (!ok) {
+      hold.release()
+      return show()
+    }
+  } catch (error) {
+    hold.release()
+    throw error
   }
-  return (await deps.openPath(real)) === '' ? '' : 'failed'
+  const opened = await deps.openPath(real).catch(() => 'failed')
+  if (opened !== '') {
+    hold.release()
+    return 'failed'
+  }
+  hold.opened()
+  return ''
 }

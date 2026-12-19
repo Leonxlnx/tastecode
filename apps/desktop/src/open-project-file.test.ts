@@ -32,7 +32,8 @@ const recorders = () => ({
   // Office documents open only on Windows and only once marked: the tests below say which.
   platform: 'linux' as NodeJS.Platform,
 })
-type Deps = ReturnType<typeof recorders> & Pick<OpenFileDeps, 'markFromInternet' | 'officeOpens'>
+type Deps = ReturnType<typeof recorders> &
+  Pick<OpenFileDeps, 'markFromInternet' | 'officeOpens' | 'markedExactly' | 'holdForOffice'>
 
 describe('openProjectFile', () => {
   let root: string
@@ -155,12 +156,31 @@ describe('openProjectFile', () => {
         order.push(`mark ${file}`)
         return marks
       })
+      deps.markedExactly = vi.fn(async (file: string) => {
+        order.push(`check mark ${file}`)
+        return true
+      })
+      deps.holdForOffice = vi.fn(async (file: string) => {
+        order.push(`hold ${file}`)
+        return {
+          opened: () => order.push('opened'),
+          release: () => order.push('release'),
+        }
+      })
       deps.openPath.mockImplementation(async (file: string) => {
         order.push(`open ${file}`)
         return ''
       })
       return order
     }
+    /** What a successful open does, in order. */
+    const opens = (file: string) => [
+      `mark ${file}`,
+      `hold ${file}`,
+      `check mark ${file}`,
+      `open ${file}`,
+      'opened',
+    ]
 
     beforeEach(async () => {
       for (const name of [...OFFICE, ...LEGACY]) await writeFile(at(name), 'x')
@@ -170,7 +190,7 @@ describe('openProjectFile', () => {
       for (const name of OFFICE) {
         const order = onWindows()
         await expect(openProjectFile(at(name), root, deps)).resolves.toBe('')
-        expect(order).toEqual([`mark ${at(name)}`, `open ${at(name)}`])
+        expect(order).toEqual(opens(at(name)))
       }
       expect(deps.showItemInFolder).not.toHaveBeenCalled()
     })
@@ -213,7 +233,7 @@ describe('openProjectFile', () => {
       await symlink(at('real'), at('via'), 'junction')
       const order = onWindows()
       await expect(openProjectFile(at('via', 'memo.docx'), root, deps)).resolves.toBe('')
-      expect(order).toEqual([`mark ${at('real', 'memo.docx')}`, `open ${at('real', 'memo.docx')}`])
+      expect(order).toEqual(opens(at('real', 'memo.docx')))
     })
 
     it('shows them in their folder when Microsoft Office is not their program, and marks nothing', async () => {
@@ -233,6 +253,62 @@ describe('openProjectFile', () => {
       const order = onWindows()
       await expect(openProjectFile(at('linked.docx'), root, deps)).resolves.toBe('shown')
       expect(order).toEqual([])
+    })
+
+    it('opens nothing without a hold, and lets go when a check under the hold fails', async () => {
+      for (const name of OFFICE) {
+        const order = onWindows()
+        deps.holdForOffice = vi.fn(async (file: string) => {
+          order.push(`hold ${file}`)
+          return null
+        })
+        await expect(openProjectFile(at(name), root, deps)).resolves.toBe('shown')
+        expect(order).toEqual([`mark ${at(name)}`, `hold ${at(name)}`])
+      }
+      const order = onWindows()
+      deps.markedExactly = vi.fn(async (file: string) => {
+        order.push(`check mark ${file}`)
+        return false
+      })
+      await expect(openProjectFile(at('notes.docx'), root, deps)).resolves.toBe('shown')
+      expect(order).toEqual([
+        `mark ${at('notes.docx')}`,
+        `hold ${at('notes.docx')}`,
+        `check mark ${at('notes.docx')}`,
+        'release',
+      ])
+      expect(deps.openPath).not.toHaveBeenCalled()
+    })
+
+    it('makes the last checks while held: a file swapped before the hold is not opened', async () => {
+      await writeFile(at('other.docx'), 'y')
+      const order = onWindows()
+      deps.holdForOffice = vi.fn(async (file: string) => {
+        // The swap lands just before Windows holds the file.
+        await rename(at('other.docx'), file)
+        order.push(`hold ${file}`)
+        return { opened: () => order.push('opened'), release: () => order.push('release') }
+      })
+      await expect(openProjectFile(at('notes.docx'), root, deps)).resolves.toBe('shown')
+      expect(order).toEqual([`mark ${at('notes.docx')}`, `hold ${at('notes.docx')}`, 'release'])
+      expect(deps.openPath).not.toHaveBeenCalled()
+    })
+
+    it('lets go at once when the default app fails to start', async () => {
+      const order = onWindows()
+      deps.openPath.mockImplementation(async (file: string) => {
+        order.push(`open ${file}`)
+        return 'no app'
+      })
+      await expect(openProjectFile(at('notes.docx'), root, deps)).resolves.toBe('failed')
+      expect(order.at(-1)).toBe('release')
+    })
+
+    it('holds nothing and opens nothing without the helper script', async () => {
+      onWindows()
+      delete deps.holdForOffice
+      await expect(openProjectFile(at('notes.docx'), root, deps)).resolves.toBe('shown')
+      expect(deps.openPath).not.toHaveBeenCalled()
     })
 
     it('opens nothing when the file is swapped while it is marked', async () => {
