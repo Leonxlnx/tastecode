@@ -60,6 +60,7 @@ const {
   reviewDiffHunk,
   StaleDiffSnapshotError,
   StaleRejectError,
+  putBackBytes,
 } = await import('./diff-review.js')
 type RejectedFiles = import('./diff-review.js').RejectedFiles
 
@@ -329,5 +330,102 @@ describe('a list read racing an action', () => {
     expect(snapshots.count).toBe(0)
     expect(text('twin.txt')).toBe(twin(block, block))
     await expectOnDisk(next)
+  })
+})
+
+describe('putting back at the start or end of a file (second review)', () => {
+  const B = (value: string) => Buffer.from(value, 'latin1')
+  const put = (before: string, after: string, now: string) => {
+    const out = putBackBytes({ path: 'f', before: B(before), after: B(after) }, B(now))
+    return out === undefined ? 'REFUSED' : out === null ? null : out.toString('latin1')
+  }
+  const base = 'l1\nl2\nl3\nl4\nl5\n'
+
+  it('refuses when a line was appended after an undone last line without a final newline', () => {
+    expect(put(base + 'X', base, base + 'Y\n')).toBe('REFUSED')
+  })
+
+  it('refuses when a line was appended after an undone last line', () => {
+    expect(put(base + 'X\n', base, base + 'Y\n')).toBe('REFUSED')
+  })
+
+  it('refuses when a line was appended after an undone missing final newline', () => {
+    expect(put('l1\nl2\nl3\nl4\nl5', base, base + 'Y\n')).toBe('REFUSED')
+  })
+
+  it('refuses when a line was inserted before an undone first line', () => {
+    expect(put('X\n' + base, base, 'T\n' + base)).toBe('REFUSED')
+  })
+
+  it('still puts back at the end and the start when nothing was added there', () => {
+    expect(put(base + 'X', base, 'T\n' + base)).toBe('T\n' + base + 'X')
+    expect(put('X\n' + base, base, base + 'Y\n')).toBe('X\n' + base + 'Y\n')
+  })
+
+  const blk = 'a\nb\nc\nd\ne\nf\n'
+  const xblk = 'a\nb\nc\nX\nd\ne\nf\n'
+  const bef = 't\n' + xblk + 'm\n' + xblk + 'z\n'
+  const aft = 't\n' + xblk + 'm\n' + blk + 'z\n'
+
+  it('finds the one copy without its line when both ends of the file changed', () => {
+    expect(put(bef, aft, 'P\n' + aft + 'Q\n')).toBe('P\n' + bef + 'Q\n')
+  })
+
+  it('puts back after another hunk above was undone since', () => {
+    expect(put(bef, aft, 't\n' + blk + 'm\n' + blk + 'z\n')).toBe(
+      't\n' + blk + 'm\n' + xblk + 'z\n',
+    )
+  })
+
+  it('in a CRLF file, puts back further in, and refuses near the start once a line was inserted above', () => {
+    const crlf = 'a\r\nb\r\nc\r\nd\r\ne\r\nf\r\n'
+    // Two lines from the start: it touched the start, which has a new line now.
+    expect(put('a\r\nb\r\nX\r\nc\r\nd\r\ne\r\nf\r\n', crlf, 'N\r\n' + crlf)).toBe('REFUSED')
+    expect(
+      put(
+        'a\r\nb\r\nc\r\nd\r\nX\r\ne\r\nf\r\ng\r\nh\r\n',
+        crlf + 'g\r\nh\r\n',
+        'N\r\n' + crlf + 'g\r\nh\r\n',
+      ),
+    ).toBe('N\r\na\r\nb\r\nc\r\nd\r\nX\r\ne\r\nf\r\ng\r\nh\r\n')
+  })
+})
+
+describe('the full way (second review)', () => {
+  it('undoes the clicked copy of identical blocks when the agent’s own hunk above added lines', async () => {
+    // An index entry that hides edits sends every action the full way.
+    write('hidden.txt', 'one\n')
+    const filler = Array.from({ length: 10 }, (_, i) => `filler ${i + 1}`)
+    const file = (added: string[], first: string[], second: string[]) =>
+      ['top', ...added, ...filler, ...first, 'g1', 'g2', 'g3', ...second, 'end'].join('\n') + '\n'
+    const nine = Array.from({ length: 9 }, (_, i) => `agent line ${i + 1}`)
+    baseThenEdit('dup.txt', file([], block, block), file(nine, withX, withX))
+    git('update-index', '--assume-unchanged', 'hidden.txt')
+    const diff = await readSessionDiff(repo, chat, store)
+    const hunks = hunksOf(diff, 'dup.txt')
+    expect(hunks).toHaveLength(3)
+    snapshots.count = 0
+    const answer = await undo(diff, 'dup.txt', hunks[2]!.id)
+    expect(snapshots.count).toBeGreaterThan(0)
+    expect(text('dup.txt')).toBe(file(nine, withX, block))
+    await expectOnDisk(answer)
+  })
+
+  it('undoes a hunk of a UTF-16 file Git re-encodes on checkout, or refuses with nothing written', async () => {
+    write('.gitattributes', '*.u16 text working-tree-encoding=UTF-16LE eol=lf\n')
+    const utf16 = (value: string) => Buffer.from(value, 'utf16le')
+    const lines = (edits: Record<number, string>) =>
+      Array.from({ length: 30 }, (_, i) => edits[i + 1] ?? `line ${i + 1}`).join('\n') + '\n'
+    baseThenEdit('wide.u16', utf16(lines({})), utf16(lines({ 4: 'edit a', 25: 'edit b' })))
+    const diff = await readSessionDiff(repo, chat, store)
+    const hunks = hunksOf(diff, 'wide.u16')
+    expect(hunks).toHaveLength(2)
+    const edited = bytes('wide.u16')
+    try {
+      await undo(diff, 'wide.u16', hunks[0]!.id)
+      expect(bytes('wide.u16').equals(utf16(lines({ 25: 'edit b' })))).toBe(true)
+    } catch {
+      expect(bytes('wide.u16').equals(edited)).toBe(true)
+    }
   })
 })

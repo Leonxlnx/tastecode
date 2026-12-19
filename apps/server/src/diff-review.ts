@@ -168,7 +168,11 @@ async function reject(
     onReject({ target, previous: store.diffDecision(threadId, target), files })
 }
 
-/** Tries to read back what was written a few times (an editor or a scanner can hold a file). */
+/**
+ * Tries to read back what was written a few times (an editor or a scanner can hold a file).
+ * The waits between tries are 50 and 100 ms: at most 150 ms of waiting, inside the chat's
+ * review lock, before the undo is recorded without a Put back.
+ */
 const READ_BACK_TRIES = 3
 
 /** The files as a reject left them, or undefined (through a link now, or unreadable). */
@@ -346,7 +350,11 @@ export function putBackBytes(file: FileBytes, now: Buffer | null): Buffer | null
     }
     if (places.length === 1) found = places[0]!
   }
+  // A region that touched the file's start or end goes back only to the start or end: put back
+  // after a line added there since, a last line without a newline would run into that line.
   if (found < 0 || !matches(found)) return undefined
+  if (atStart && found !== 0) return undefined
+  if (atEnd && found + needle.length !== current.length) return undefined
   const replaced = [
     ...current.slice(0, found + leading.length),
     ...before.slice(prefix, before.length - suffix),
@@ -603,7 +611,9 @@ function byPath(a: string, b: string): number {
 /**
  * Whether each hunk's lines as they now are (its context and added lines) stand in `file`
  * exactly at the line its header names. Line endings aside: the patch has the repository's,
- * the file its own.
+ * the file its own. A file Git re-encodes on checkout (a working-tree-encoding attribute, such
+ * as UTF-16) never matches here, since the patch is in the repository's encoding: such files
+ * always take the full way (slower, never wrong; there git apply refuses or applies whole).
  */
 async function linesStandAt(file: string, hunks: DiffHunk[]): Promise<boolean> {
   let text: string
