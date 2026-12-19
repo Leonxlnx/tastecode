@@ -198,7 +198,7 @@ function RunRow({
   const status = kept ? 'done' : run.state === 'done' ? 'done' : run.state
   const files = run.result?.files ?? []
   return (
-    <div className="yl-task yl-run" data-status={status}>
+    <div className="yl-task yl-prun" data-status={status}>
       <div className="yl-task__row">
         <button
           className="yl-task__main"
@@ -211,9 +211,9 @@ function RunRow({
             {files.length > 0 && <ChevronIcon size={14} className="yl-row__chevron" />}
           </span>
           <span className="yl-task__text">
-            <span className="yl-run__name">
+            <span className="yl-prun__name">
               {name}
-              <span className="yl-run__what"> · {what}</span>
+              <span className="yl-prun__what"> · {what}</span>
             </span>
             <span className="yl-task__meta">
               <span className="yl-task__from" title={run.error}>
@@ -224,7 +224,7 @@ function RunRow({
             </span>
           </span>
         </button>
-        <span className="yl-run__acts">
+        <span className="yl-prun__acts">
           {run.chat && (
             <button
               className="yl-textbtn"

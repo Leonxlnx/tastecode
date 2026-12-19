@@ -2712,7 +2712,7 @@
   color: var(--yl-error);
 }
 
-.yl-run__name {
+.yl-prun__name {
   overflow: hidden;
   color: var(--nd-text);
   font: 500 12.5px / 16px var(--font-ui);
@@ -2720,19 +2720,19 @@
   text-overflow: ellipsis;
 }
 
-.yl-run__what {
+.yl-prun__what {
   color: var(--nd-text-3);
   font-weight: 400;
 }
 
-.yl-run__acts {
+.yl-prun__acts {
   display: flex;
   flex: none;
   gap: 2px;
   margin-right: 6px;
 }
 
-.yl-run .yl-task__main:disabled {
+.yl-prun .yl-task__main:disabled {
   cursor: default;
 }
 
