@@ -9,7 +9,7 @@ import { WebSocket, type ServerOptions, type WebSocketServer } from 'ws'
 import { InvalidHistoryCursorError } from './history-page.js'
 import { PHONE_ACCESS_UNAVAILABLE } from './phone-access.js'
 import { generateNoiseKeyPair, NoiseInitiator, type NoiseSession } from './phone-noise.js'
-import { LIMIT_RESET_WINDOW_ONLY, startServer } from './server.js'
+import { BACKGROUND_TASK_STOP_WINDOW_ONLY, LIMIT_RESET_WINDOW_ONLY, startServer } from './server.js'
 import type { Store } from './store.js'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 
@@ -279,6 +279,12 @@ vi.mock('./orchestrator.js', () => ({
     }
     isTurnRunning() {
       return state.turnRunning
+    }
+    backgroundTasks() {
+      return []
+    }
+    async stopBackgroundTask(threadId: string, taskId: string) {
+      state.handled.push(`orchestrator.stopBackgroundTask(${threadId}, ${taskId})`)
     }
     markThreadRead(threadId: string) {
       state.read.push(threadId)
@@ -1100,6 +1106,47 @@ describe('provider accounts', () => {
     }
   })
 
+  it('stops no background task for a caller that is not the app window', async () => {
+    // No window token: every connection here is some other program, not the proven window.
+    const { port } = await listen()
+    const { client, ask } = await connect(port)
+    try {
+      const refused = (await ask('backgroundTasks.stop', {
+        threadId: 'own-chat',
+        taskId: 'b1',
+      })) as { error?: { message?: string } }
+      expect(refused.error?.message).toBe(BACKGROUND_TASK_STOP_WINDOW_ONLY)
+      expect(state.handled.some((one) => one.includes('stopBackgroundTask'))).toBe(false)
+      // Reading the list changes nothing: any local client may.
+      expect(await ask('backgroundTasks.list', {})).toMatchObject({ result: { tasks: [] } })
+    } finally {
+      client.terminate()
+    }
+  })
+
+  it('stops a background task for the app window, which presents its token', async () => {
+    const { port } = await listen(undefined, 'window-a')
+    const own = new WebSocket(`ws://127.0.0.1:${port}`, ['tastecode', 'tastecode.window-a'], {
+      origin: 'file://',
+    })
+    const answers: Array<Record<string, unknown>> = []
+    own.on('message', (message) => answers.push(JSON.parse(String(message))))
+    await once(own, 'message')
+    try {
+      own.send(
+        JSON.stringify({
+          id: 'stop-1',
+          method: 'backgroundTasks.stop',
+          params: { threadId: 'own-chat', taskId: 'b1' },
+        }),
+      )
+      await vi.waitFor(() => expect(answers.some((one) => one['id'] === 'stop-1')).toBe(true))
+      expect(answers.find((one) => one['id'] === 'stop-1')).toMatchObject({ result: {} })
+      expect(state.handled).toContain('orchestrator.stopBackgroundTask(own-chat, b1)')
+    } finally {
+      own.terminate()
+    }
+  })
   it("reads every other account's folder into usage and answers one account alone", async () => {
     const { port } = await listen()
     const { client, ask } = await connect(port)
