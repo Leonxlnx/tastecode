@@ -152,6 +152,24 @@ describe('the first-start offer', () => {
     expect(open()).toBe(true)
   })
 
+  // Leon's fresh install, 19 Dec: five tools counted, Claude Code left out without a word.
+  it('names a tool whose listing failed, so the count does not leave it out silently', async () => {
+    fake.imports = {
+      ...SCANNED,
+      sources: [
+        ...SCANNED.sources.filter((one) => one.id !== 'claude-code'),
+        { id: 'claude-code', name: 'Claude Code', agent: 'claude-code', state: 'failed' },
+      ],
+      chats: SCANNED.chats.filter((one) => one.source !== 'claude-code'),
+    }
+    await draw()
+    expect(open()).toBe(true)
+    expect([...el.querySelectorAll('.yl-agents__line')].map((one) => one.textContent)).toEqual([
+      'Found 1 Codex session in 1 project.',
+      'Claude Code’s chats could not be read.',
+    ])
+  })
+
   it('stays shut while nothing can be brought in', async () => {
     fake.imports = { ...SCANNED, chats: [] }
     await draw()

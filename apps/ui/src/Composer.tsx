@@ -467,6 +467,42 @@ export function Composer({
   // What you typed and didn't send stays with the chat (TasteCode's, features/drafts).
   useKeptDraft(field, chat?.id ?? null, parts, setParts)
 
+  // Files dropped anywhere on this chat's page, not only on the box, are attached here, as
+  // they would be on the box. (The window refuses a drop nowhere taken, so it never opens
+  // the file in place of the app.)
+  const attachDropped = useRef<(files: Iterable<File>) => void>(() => {})
+  useEffect(() => {
+    const page = form.current?.closest<HTMLElement>('.yl-page')
+    if (!page) return
+    const elsewhere = (e: DragEvent) =>
+      !!e.dataTransfer &&
+      carriesFiles([...e.dataTransfer.types]) &&
+      !form.current?.contains(e.target as Node | null)
+    const over = (e: DragEvent) => {
+      if (!elsewhere(e)) return
+      e.preventDefault()
+      e.dataTransfer!.dropEffect = 'copy'
+      setDropping(true)
+    }
+    const leave = (e: DragEvent) => {
+      if (!page.contains(e.relatedTarget as Node | null)) setDropping(false)
+    }
+    const drop = (e: DragEvent) => {
+      if (!elsewhere(e)) return
+      e.preventDefault()
+      setDropping(false)
+      attachDropped.current(e.dataTransfer!.files)
+    }
+    page.addEventListener('dragover', over)
+    page.addEventListener('dragleave', leave)
+    page.addEventListener('drop', drop)
+    return () => {
+      page.removeEventListener('dragover', over)
+      page.removeEventListener('dragleave', leave)
+      page.removeEventListener('drop', drop)
+    }
+  }, [])
+
   // Keeps the last place you were in the field.
   useEffect(() => {
     const track = () => {
@@ -617,6 +653,7 @@ export function Composer({
 
   const attach = (files: Iterable<File>, at?: Range | null) =>
     setIn([...files].map(attachmentOf), at)
+  attachDropped.current = attach
 
   /** A file picked from the @ sheet: a chip in place of the @ and what was typed after it. */
   const putMention = (relative: string) => {

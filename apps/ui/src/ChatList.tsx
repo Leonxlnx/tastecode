@@ -186,11 +186,14 @@ export function ChatList({
   onSelect,
   onNewChat,
   onGone,
+  folderOver = false,
 }: {
   selected: string | null
   onSelect: (id: string, another?: boolean) => void
   onNewChat: (project: string, another?: boolean) => void
   onGone: (id: string) => void
+  /** A folder from the system is dragged over the sidebar: dropped, it becomes a project. */
+  folderOver?: boolean
 }) {
   const [{ chats: examples, pinned: kept }, setData] = useState(() => loadChats(EXAMPLES))
   const real = useChats()
@@ -1262,18 +1265,26 @@ export function ChatList({
       <div ref={list} className="yl-chats__list" data-dragging={drag || lifted ? '' : undefined}>
         <div
           className="yl-acc yl-chats__dropwrap"
-          data-open={drag && !drag.returning && pins.length === 0 ? '' : undefined}
+          data-open={folderOver || (drag && !drag.returning && pins.length === 0) ? '' : undefined}
           inert
         >
           <div className="yl-acc__inner">
-            <div
-              ref={dropField}
-              className="yl-chats__drop"
-              data-over={drag?.over != null && pins.length === 0 ? '' : undefined}
-            >
-              <PinIcon pinned={drag?.over != null} />
-              Drop to pin
-            </div>
+            {folderOver ? (
+              // The same place and look as Drop to pin: what a drop here will do.
+              <div className="yl-chats__drop" data-over="">
+                <FolderIcon />
+                Drop to add a project
+              </div>
+            ) : (
+              <div
+                ref={dropField}
+                className="yl-chats__drop"
+                data-over={drag?.over != null && pins.length === 0 ? '' : undefined}
+              >
+                <PinIcon pinned={drag?.over != null} />
+                Drop to pin
+              </div>
+            )}
           </div>
         </div>
 

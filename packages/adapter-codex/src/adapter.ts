@@ -664,10 +664,22 @@ export function mapMcpToolApprovalRequest(params: McpToolApprovalParams): Approv
     toolParams === undefined || toolParams === null || JSON.stringify(toolParams) === '{}'
       ? ''
       : `\n${JSON.stringify(toolParams, null, 2)}`
+  // The ask names its call as the call's own row does (`server.tool`, its arguments as a JSON
+  // line; the convention the Claude Code adapter's asks follow), so the card reads like that
+  // row ("Open a page in the Browser · site") instead of an extra-access request with the
+  // tool's description. Codex names the tool only inside its message (0.162.1).
+  const tool = /\brun tool "([^"]+)"/.exec(params.message)?.[1]
+  const description = params._meta.tool_description ?? undefined
+  const reason =
+    params.serverName && tool
+      ? [`${params.serverName}.${tool}`, description, JSON.stringify(toolParams ?? {})]
+          .filter(Boolean)
+          .join('\n')
+      : description
   return {
     id: crypto.randomUUID(),
     kind: 'permissions',
-    ...(params._meta.tool_description ? { reason: params._meta.tool_description } : {}),
+    ...(reason ? { reason } : {}),
     command: `${params.message}${shownParams}`,
     createdAt: Date.now(),
   }
