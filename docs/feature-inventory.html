@@ -2964,7 +2964,9 @@
             <label
               ><input type="checkbox" /><span
                 >Add project by folder, multiple projects at once
-                <span class="ui ui-part" title="Open folder and New project; no folder drop."
+                <span
+                  class="ui ui-part"
+                  title="Open folder, New project, and folders dropped on the sidebar (each becomes a project, one already listed is chosen, then New chat in the first; typed files only are refused; files dropped anywhere on a chat page attach to its box)."
                   >new UI: partial, gap 47</span
                 >
                 <span class="d"
@@ -4109,6 +4111,21 @@
                   kept; a finished task ends with a few plain sentences on what was done and what is
                   left, without file-by-file inventories or pasted logs unless the user asked, and
                   with short lists</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Reply before working
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >on by default: every chat and Side chat is told to answer first, in one or two
+                  short plain sentences, what it understood and what it will do, then work (not for
+                  a one-line answer or a slash command; side work nobody writes to leaves it out);
+                  Settings › Agents › Replies turns it off for sessions that start afterwards
+                  (agentNotes.updateSettings, kept by the server)</span
                 ></span
               ></label
             >

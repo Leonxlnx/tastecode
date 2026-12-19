@@ -112,33 +112,34 @@ describe('the imports half of the engine', () => {
     expect(t.methods()).toEqual(['chatImport.scan', 'chatImport.scan'])
   })
 
-  // Leon's fresh install, 19 Dec: the card counted five tools and no Claude Code, whose first
-  // listing had not come through; nothing asked again, so the count stayed short.
-  it('asks again, more slowly, while a source could not be listed, until it is', async () => {
-    let failing = true
+  it('asks again, more slowly, while a source could not be listed, until it is read', async () => {
+    let failed = true
     const t = setup(() => ({
       sources: [
-        { id: 'grok', name: 'Grok', provider: 'grok', state: 'ready' },
+        { id: 'codex', name: 'Codex', provider: 'codex', state: 'ready' },
         {
           id: 'claude-code',
           name: 'Claude Code',
           provider: 'claude-code',
-          state: failing ? 'failed' : 'ready',
+          state: failed ? 'failed' : 'ready',
         },
       ],
-      chats: failing ? [] : [chat('a', '/w')],
-      folders: failing ? [] : [folder('/w')],
+      chats: failed ? [] : [chat('a', '/w')],
+      folders: failed ? [] : [folder('/w')],
     }))
     t.imports.handle({ type: 'imports.watch' })
     await settle()
     expect(t.last()).toMatchObject({ known: true, scanning: false })
     expect(t.timers.map(({ ms }) => ms)).toEqual([RETRY_FAILED_MS])
-    failing = false
     t.timers.shift()!.run()
     await settle()
-    expect(t.last().sources.map((one) => one.state)).toEqual(['ready', 'ready'])
+    expect(t.timers.map(({ ms }) => ms)).toEqual([RETRY_FAILED_MS])
+    failed = false
+    t.timers.shift()!.run()
+    await settle()
     expect(t.last().chats).toHaveLength(1)
     expect(t.timers).toEqual([])
+    expect(t.methods()).toEqual(['chatImport.scan', 'chatImport.scan', 'chatImport.scan'])
   })
 
   it('starts an import, follows its progress, names what failed and reads the list again', async () => {

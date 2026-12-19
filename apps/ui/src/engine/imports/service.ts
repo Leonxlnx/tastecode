@@ -5,7 +5,8 @@
  * `chatImport.progress` push) and told to the window whole (`imports.state`) on every change.
  *
  * A first scan of a large history outlasts one request, so while any source still says
- * `scanning` the list is asked again by itself, one ask at a time, until none does. When an
+ * `scanning` the list is asked again by itself, one ask at a time, until none does; a source
+ * that says `failed` is asked for again too, every RETRY_FAILED_MS, until it lists. When an
  * import finishes the list is read again, so what came in is marked as here.
  */
 import type {
@@ -25,8 +26,7 @@ type ServerJob = NonNullable<Scan['job']>
 
 /** How long to wait before asking again while a source is still listing. */
 export const RESCAN_MS = 1500
-/** How long while a source could not be listed: the server tries it again on its own clock,
-    and a count that leaves a tool out must not stay as it is until something else reads. */
+/** How long to wait before asking again while a source's listing failed: the server retries it. */
 export const RETRY_FAILED_MS = 10_000
 
 const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
@@ -77,7 +77,7 @@ export function createImportsService(deps: {
   let waiting = false
 
   const scanning = () => scan?.sources.some((source) => source.state === 'scanning') ?? false
-  const unread = () => scan?.sources.some((source) => source.state === 'failed') ?? false
+  const failing = () => scan?.sources.some((source) => source.state === 'failed') ?? false
 
   const stateOf = (): ImportsState => ({
     known: scan !== undefined,
@@ -137,8 +137,10 @@ export function createImportsService(deps: {
       return
     }
     if (waiting) return
-    const wait = scanning() ? RESCAN_MS : unread() ? RETRY_FAILED_MS : 0
-    if (!wait) return
+    // A source that failed to list is asked for again too, more slowly: left alone, a count
+    // that leaves a tool out would stand until the list happened to be read again.
+    const wait = scanning() ? RESCAN_MS : failing() ? RETRY_FAILED_MS : undefined
+    if (wait === undefined) return
     waiting = true
     later(() => {
       waiting = false
