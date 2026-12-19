@@ -147,6 +147,20 @@
       "source": "https://github.com/electron-userland/electron-builder"
     },
     {
+      "name": "katex",
+      "use": "Formulas in replies",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/KaTeX/KaTeX"
+    },
+    {
+      "name": "mermaid",
+      "use": "Diagrams in replies",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/mermaid-js/mermaid"
+    },
+    {
       "name": "node-pty",
       "use": "Pseudoterminal integration",
       "license": "MIT",
@@ -199,6 +213,22 @@
     }
   ],
   "reviewedTransitiveExceptions": [
+    {
+      "name": "fastdom",
+      "version": "1.0.12",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "bundledLicense": "licenses/npm/fastdom-1.0.12-MIT.txt",
+      "licenseSource": "https://github.com/wilsonpage/fastdom/blob/20e3e201c9bf4d875ad5fa8e9d99c6c61c2142d5/README.md#license"
+    },
+    {
+      "name": "strictdom",
+      "version": "1.0.1",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "bundledLicense": "licenses/npm/strictdom-1.0.1-MIT.txt",
+      "licenseSource": "https://github.com/wilsonpage/strictdom/blob/3b4a4138ccc94e3c09505c7873907e3a5cc2544e/README.md#license"
+    },
     {
       "name": "@anthropic-ai/claude-agent-sdk-win32-x64",
       "version": "0.3.232",

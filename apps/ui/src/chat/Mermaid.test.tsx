@@ -3,9 +3,15 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Markdown } from './Markdown'
+import { loadMath } from './MathFormula'
 import { clean, configFor, type Inks } from './mermaid-engine'
 
 vi.mock('./store', () => ({ openLink: () => {} }))
+vi.mock('../host', () => ({
+  host: { available: false, engine: false, send: () => {}, on: () => () => {} },
+  listAllFiles: async () => ({ files: [] }),
+  listFolder: async () => ({ entries: [] }),
+}))
 vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
@@ -157,6 +163,16 @@ describe('a mermaid block in a reply', () => {
     expect(page.querySelector('.f-mermaid')).toBeNull()
     expect(page.querySelector('pre')?.textContent).toContain('broken diagram')
     expect(page.textContent).not.toMatch(/error/i)
+  })
+
+  it('draws formulas and a diagram in the same reply', async () => {
+    await loadMath()
+    await show(
+      "The step is $x_{n+1} = x_n - \\eta f'(x_n)$, and in full:\n\n$$\nE = mc^2\n$$\n\n```mermaid\ngraph LR\n  Step-->Next\n```\n\nDone.",
+    )
+    expect(page.querySelectorAll('.yl-math:not(.yl-math--source)').length).toBeGreaterThanOrEqual(2)
+    expect(page.querySelector('.f-mermaid__view svg')).not.toBeNull()
+    expect(page.textContent).toContain('Done.')
   })
 
   it('leaves a plain code block with an ASCII drawing as it is', async () => {

@@ -203,6 +203,9 @@ importers:
       '@xterm/xterm':
         specifier: 6.0.0
         version: 6.0.0
+      katex:
+        specifier: 0.16.47
+        version: 0.16.47
       mermaid:
         specifier: ^11.17.2
         version: 11.17.2
