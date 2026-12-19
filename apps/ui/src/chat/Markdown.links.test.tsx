@@ -226,6 +226,23 @@ describe('files named in a reply', () => {
   })
 })
 
+describe('code in running text', () => {
+  it('sits close against a comma, a colon or a full stop after it, a link or not', async () => {
+    await draw(reply('`README.md`: the notes, `npm test`, then `x` and `src/a.ts`.'))
+    await settle()
+    const tight = [...page.querySelectorAll('code')].map((code) => [
+      code.textContent,
+      code.dataset['tight'] ?? null,
+    ])
+    expect(tight).toEqual([
+      ['README.md', 'true'],
+      ['npm test', 'true'],
+      ['x', null],
+      ['src/a.ts', 'true'],
+    ])
+  })
+})
+
 describe('the four ways to open a named file', () => {
   const PAGES = 'See `site/index.html`, `src/a.ts` and `tools/run.cmd`.'
   const link = (name: string) =>
