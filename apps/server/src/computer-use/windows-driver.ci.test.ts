@@ -57,6 +57,60 @@ $form.Add_Shown({
 [System.Windows.Forms.Application]::Run($form)
 `
 
+/**
+ * A stand-in for the desktop's computer-use pill (apps/desktop/src/main.ts): always on top,
+ * never activated, click-through (WS_EX_TRANSPARENT on a layered window, what Electron's
+ * setIgnoreMouseEvents sets) and excluded from screen capture (WDA_EXCLUDEFROMCAPTURE, what
+ * setContentProtection sets on Windows). Lime, so a picture that shows it is easy to tell.
+ * Arguments: x y width height, in physical pixels.
+ */
+const PILL = String.raw`
+param([int]$x, [int]$y, [int]$w, [int]$h)
+$ErrorActionPreference = 'Stop'
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+public class TestPill : Form {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
+  [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
+  public TestPill(int x, int y, int w, int h) {
+    FormBorderStyle = FormBorderStyle.None;
+    StartPosition = FormStartPosition.Manual;
+    Location = new Point(x, y);
+    Size = new Size(w, h);
+    BackColor = Color.Lime;
+    TopMost = true;
+    ShowInTaskbar = false;
+  }
+  protected override bool ShowWithoutActivation { get { return true; } }
+  protected override CreateParams CreateParams {
+    get {
+      CreateParams p = base.CreateParams;
+      // WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST
+      p.ExStyle |= 0x20 | 0x80000 | 0x08000000 | 0x8;
+      return p;
+    }
+  }
+  protected override void OnHandleCreated(EventArgs e) {
+    base.OnHandleCreated(e);
+    SetLayeredWindowAttributes(Handle, 0, 255, 2);
+  }
+  protected override void OnShown(EventArgs e) {
+    base.OnShown(e);
+    // WDA_EXCLUDEFROMCAPTURE
+    bool excluded = SetWindowDisplayAffinity(Handle, 0x11);
+    Console.Out.WriteLine("PILL:" + excluded);
+    Console.Out.Flush();
+  }
+}
+'@
+[TestPill]::SetProcessDPIAware() | Out-Null
+[System.Windows.Forms.Application]::Run((New-Object TestPill($x, $y, $w, $h)))
+`
+
 /** RGB of one pixel of an 8-bit RGB or RGBA PNG, enough to see the test window on the screen. */
 function pixelOf(png: Buffer, x: number, y: number): [number, number, number] {
   let offset = 8
@@ -157,6 +211,75 @@ describe.runIf(ON_CI_RUNNER)('Windows computer use on a CI runner', () => {
     await new Promise((resolve) => setTimeout(resolve, 500))
     return { form, next, shown: shown as [number, number, number, number] }
   }
+
+  async function openPill(x: number, y: number, width: number, height: number) {
+    const script = path.join(folder, 'test-pill.ps1')
+    writeFileSync(script, `﻿${PILL}`, 'utf8')
+    const pill = spawn(
+      windowsPowerShell(),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        script,
+        String(x),
+        String(y),
+        String(width),
+        String(height),
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    )
+    forms.push(pill)
+    const lines = createInterface({ input: pill.stdout })
+    const excluded = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('no PILL from the test pill')), 30_000)
+      lines.on('line', (line) => {
+        if (!line.startsWith('PILL:')) return
+        clearTimeout(timer)
+        resolve(line.slice('PILL:'.length))
+      })
+    })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    return { pill, excluded }
+  }
+
+  it("sees and clicks through the app's click-through, capture-excluded pill", async () => {
+    const signal = new AbortController().signal
+    const { next, shown } = await openForm()
+    const [boxX, boxY, fillX, fillY] = shown
+    // The pill lies over the text box and the window's fill, and its process is the "app".
+    const { pill, excluded } = await openPill(
+      boxX - 8,
+      boxY - 8,
+      fillX - boxX + 24,
+      fillY - boxY + 24,
+    )
+    expect(excluded).toBe('True')
+    const own = new WindowsComputerDriver({ helperDir: folder, protectedPids: [pill.pid!] })
+    guarded.push(own)
+
+    // The agent's picture does not show the pill: the magenta window is seen through it.
+    const screen = await own.screen(signal)
+    const picture = pictureSize(screen)
+    const scale = screen.width / picture.width
+    const shot = Buffer.from((await own.screenshot(picture, signal)).png, 'base64')
+    const [r, g, b] = pixelOf(shot, Math.floor(fillX / scale), Math.floor(fillY / scale))
+    expect(r).toBeGreaterThan(200)
+    expect(g).toBeLessThan(60)
+    expect(b).toBeGreaterThan(200)
+
+    // Under the pill is not "the app's own window": the click reaches the text box.
+    const clicked = next('CLICK:')
+    await own.click({ x: boxX, y: boxY }, 'left', 1, signal)
+    expect((await clicked).split(',').map(Number)).toEqual([10, 8])
+    const reported = next('TEXT:')
+    await own.type('through the pill', signal)
+    await own.key({ modifiers: [], key: 'enter' }, signal)
+    expect(Buffer.from(await reported, 'base64').toString('utf8')).toBe('through the pill')
+    pill.kill()
+  }, 90_000)
 
   it("sends no input to a window of the app's own processes", async () => {
     const signal = new AbortController().signal
