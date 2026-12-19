@@ -74,7 +74,7 @@ import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { REPLY_FIRST_INSTRUCTIONS } from './reply-first.js'
 import { ABOUT_APP_INSTRUCTIONS } from './about-app.js'
 import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
-import { LimitResets, openInFreshFolder } from './limit-reset.js'
+import { LimitResets, openInFreshFolder, sweepResetFolders } from './limit-reset.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
 import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint } from './store.js'
@@ -836,7 +836,7 @@ export class Orchestrator {
     { provider: ProviderId; agent?: string | undefined; accountId?: AccountId }
   >()
   /** Open limit-reset terminals, one per account (limit-reset.ts). */
-  #limitResets = new LimitResets()
+  #limitResets = new LimitResets((line) => this.#onLog(line))
 
   constructor(
     store: Store,
@@ -5464,7 +5464,25 @@ export class Orchestrator {
       this.#limitResetRoot ?? path.dirname(storeLocation()),
       (folder) => this.#terminals.run(`reset:${key}`, command, folder, columns, rows, environment),
       closed,
+      { log: (line) => this.#onLog(line) },
     )
+  }
+
+  /**
+   * Removes reset folders left by earlier runs (limit-reset.ts `sweepResetFolders`): the server
+   * calls it once at its start, when no reset is open.
+   */
+  sweepLimitResetFolders(): number {
+    try {
+      return sweepResetFolders(
+        this.#limitResetRoot ?? path.dirname(storeLocation()),
+        this.#limitResets.folders,
+        { log: (line) => this.#onLog(line) },
+      )
+    } catch {
+      // No data folder to read: nothing of ours to sweep.
+      return 0
+    }
   }
 
   /**

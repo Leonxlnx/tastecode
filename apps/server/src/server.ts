@@ -554,6 +554,9 @@ export function startServer(
     accounts,
   })
   reportStartupMilestone('server-orchestrator-ready')
+  // Limit-reset folders an earlier run could not remove (a process still held one): no reset
+  // is open yet, so only the app's own left-overs go (limit-reset.ts `sweepResetFolders`).
+  setTimeout(() => orchestrator.sweepLimitResetFolders(), 0).unref()
   let providerStatuses: readonly ProviderStatus[] = []
   const feedback = new FeedbackService({
     config: options.feedback,

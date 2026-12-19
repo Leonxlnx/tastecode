@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,7 +18,9 @@ import {
   LimitResets,
   limitWindowFull,
   openInFreshFolder,
+  removeResetFolder,
   startIfEmpty,
+  sweepResetFolders,
 } from './limit-reset.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
@@ -157,6 +167,82 @@ describe('reset terminals', () => {
     } finally {
       rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
     }
+  })
+
+  it('sweeps only its own left-over folders, never one still open, a file or a link', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'harness-limit-reset-'))
+    const outside = mkdtempSync(path.join(os.tmpdir(), 'harness-limit-reset-outside-'))
+    try {
+      const parent = path.join(root, 'limit-reset')
+      mkdirSync(parent)
+      writeFileSync(path.join(outside, 'keep.txt'), 'x')
+      // An old reset folder holding a junction (a directory link off Windows) to elsewhere.
+      mkdirSync(path.join(parent, 'reset-abc123'))
+      writeFileSync(path.join(parent, 'reset-abc123', 'session.json'), '{}')
+      symlinkSync(outside, path.join(parent, 'reset-abc123', 'link'), 'junction')
+      // Ours by name, but a link itself: left alone, its target untouched.
+      symlinkSync(outside, path.join(parent, 'reset-lnk456'), 'junction')
+      // A reset that is still open.
+      mkdirSync(path.join(parent, 'reset-open78'))
+      // Not ours: other names, and a file named like ours.
+      mkdirSync(path.join(parent, 'notes'))
+      mkdirSync(path.join(parent, 'reset-toolong1'))
+      writeFileSync(path.join(parent, 'reset-file99'), 'x')
+
+      const keep = new Set([path.join(parent, 'reset-open78')])
+      expect(sweepResetFolders(root, keep)).toBe(1)
+      expect(readdirSync(parent).sort()).toEqual([
+        'notes',
+        'reset-file99',
+        'reset-lnk456',
+        'reset-open78',
+        'reset-toolong1',
+      ])
+      expect(readdirSync(outside)).toEqual(['keep.txt'])
+      // No folder at all: nothing to do, nothing thrown.
+      expect(sweepResetFolders(path.join(root, 'missing'))).toBe(0)
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
+      rmSync(outside, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
+    }
+  })
+
+  it('sweeps left-overs of earlier resets when the next one opens', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'harness-limit-reset-'))
+    try {
+      mkdirSync(path.join(root, 'limit-reset', 'reset-old123'), { recursive: true })
+      const resets = new LimitResets()
+      openInFreshFolder(
+        resets,
+        'claude-code@default',
+        root,
+        () => 't1',
+        () => {},
+      )
+      expect(readdirSync(path.join(root, 'limit-reset'))).not.toContain('reset-old123')
+      expect(readdirSync(path.join(root, 'limit-reset'))).toHaveLength(1)
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
+    }
+  })
+
+  it('never throws when a folder cannot be removed, and tries again later', () => {
+    const later: Array<{ run: () => void; ms: number }> = []
+    const log = vi.fn()
+    const remove = vi.fn((_folder: string) => {
+      throw Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' })
+    })
+    const removal = { remove, log, later: (run: () => void, ms: number) => later.push({ run, ms }) }
+    expect(removeResetFolder('X:\\nowhere\\reset-abc123', removal)).toBe(false)
+    expect(log.mock.calls[0]![0]).toContain('EBUSY')
+    expect(later.map(({ ms }) => ms)).toEqual([2_000])
+    later.shift()!.run()
+    later.shift()!.run()
+    later.shift()!.run()
+    // Three spaced tries, then it is left to the next sweep.
+    expect(remove).toHaveBeenCalledTimes(4)
+    expect(later).toEqual([])
+    expect(log.mock.calls.at(-1)![0]).toContain('the next sweep tries again')
   })
 
   it('never starts a terminal in a folder that is not empty', () => {

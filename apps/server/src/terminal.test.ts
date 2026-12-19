@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { IPty } from 'node-pty'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { LimitResets } from './limit-reset.js'
+import { LimitResets, openInFreshFolder } from './limit-reset.js'
 import {
   platformShell,
   terminalEnvironment,
@@ -83,6 +83,59 @@ describe('TerminalManager', () => {
     await manager.close(id)
     expect(closed).toHaveBeenCalledTimes(1)
     expect(resets.isOpen('claude-code@acc-2')).toBe(false)
+  })
+
+  it('ends a limit reset cleanly when its folder cannot be removed yet, and removes it later', async () => {
+    // On Windows a folder that a process still has as its working folder cannot be removed,
+    // and Claude Code's tree outlives its quit by seconds.
+    const root = mkdtempSync(path.join(os.tmpdir(), 'harness-limit-reset-'))
+    try {
+      const resets = new LimitResets()
+      const closed = vi.fn()
+      const ended: string[] = []
+      const later: Array<() => void> = []
+      const remove = vi.fn((_folder: string) => {
+        throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' })
+      })
+      const shell = controlledPty({ kill: () => setTimeout(() => shell.emitExit(1), 0) })
+      const manager = new TerminalManager(
+        {
+          onOutput: () => {},
+          // As the orchestrator: the reset first, then the window is told.
+          onExit: (terminalId) => {
+            resets.exited(terminalId)
+            ended.push(terminalId)
+          },
+        },
+        {
+          spawnPty: () => shell,
+          processes: { inspect: () => [], list: async () => [], signal: vi.fn() },
+        },
+      )
+      let folder = ''
+      const id = openInFreshFolder(
+        resets,
+        'claude-code@acc-2',
+        root,
+        (made) => {
+          folder = made
+          return manager.run('reset:claude-code@acc-2', 'claude /limit-reset', made, 100, 30)
+        },
+        closed,
+        { remove, later: (run) => later.push(run) },
+      )
+      await manager.close(id)
+      expect(ended).toEqual([id])
+      expect(closed).toHaveBeenCalledTimes(1)
+      expect(resets.isOpen('claude-code@acc-2')).toBe(false)
+      expect(existsSync(folder)).toBe(true)
+      // The process let go: the retry removes it.
+      remove.mockImplementation((made) => rmSync(made, { recursive: true, force: true }))
+      later.shift()!()
+      expect(existsSync(folder)).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
+    }
   })
 
   it('joins a workspace key close until the original PTY exits', async () => {
