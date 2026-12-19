@@ -576,6 +576,8 @@ export type ClaudeAdapterEvents = {
   backgroundWorkChanged: []
   /** The process ended before its last reported tasks delivered their results. */
   backgroundTasksLost: [readonly string[]]
+  /** The background shell commands and monitors that still run changed (`backgroundTaskList`). */
+  backgroundTasksChanged: []
   /** A run was refused because the account is signed out or its sign-in ran out. */
   signedOut: []
 }
@@ -876,6 +878,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   readonly #subagents = new ClaudeSubagents((event) => this.emit('event', event))
   /** The process still runs background work that reports by starting a turn of its own. */
   #backgroundTasks: Array<string | undefined> = []
+  /** The live background tasks a user can see and stop: no helper, nothing ambient. */
+  #stoppableTasks: Array<{ id: string; description: string }> = []
   /**
    * Wake-ups the agent scheduled in this process (`loop`, `cron:<id>`), by epoch ms. Claude
    * Code keeps them in the process: an in-memory cron "dies when this Claude session ends".
@@ -1493,9 +1497,39 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     return this.#backgroundTasks.length > 0 || this.#wakeHeld
   }
 
+  /**
+   * The background shell commands and monitors of this process that still run, as Claude
+   * last reported them. A background helper is not listed: it shows as its call's helper.
+   */
+  backgroundTaskList(): ReadonlyArray<{ id: string; description: string }> {
+    return this.#stoppableTasks
+  }
+
+  /** Ends one of `backgroundTaskList` (Claude's stop_task); one that already ended is no error. */
+  async stopBackgroundTask(taskId: string): Promise<void> {
+    if (!this.#stoppableTasks.some((task) => task.id === taskId)) return
+    const query = this.#requireQuery()
+    if (!query.stopTask) throw new Error('This Claude Code cannot stop a single background task.')
+    await query.stopTask(taskId)
+  }
+
+  #setStoppableTasks(next: Array<{ id: string; description: string }>): void {
+    const same =
+      next.length === this.#stoppableTasks.length &&
+      next.every(
+        (task, i) =>
+          task.id === this.#stoppableTasks[i]!.id &&
+          task.description === this.#stoppableTasks[i]!.description,
+      )
+    if (same) return
+    this.#stoppableTasks = next
+    this.emit('backgroundTasksChanged')
+  }
+
   /** The process ended, and with it its background work and the wake-ups it scheduled. */
   #endBackgroundWork(): void {
     const lost = this.#backgroundTasks.filter((label) => label !== undefined)
+    this.#setStoppableTasks([])
     this.#changeBackgroundWork(() => {
       this.#backgroundTasks = []
       this.#wakes.clear()
@@ -2228,6 +2262,28 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
               })
           : []
       })
+      // What a user can see and stop: a shell command, a monitor, a workflow. A helper
+      // (local_agent) already shows as its call's helper.
+      this.#setStoppableTasks(
+        (Array.isArray(message.tasks) ? message.tasks : []).flatMap((task) =>
+          task &&
+          typeof task === 'object' &&
+          task.ambient !== true &&
+          task.task_type !== 'local_agent' &&
+          typeof task.task_id === 'string' &&
+          task.task_id.trim()
+            ? [
+                {
+                  id: task.task_id,
+                  description: this.#redactor.redact(
+                    (typeof task.description === 'string' && task.description.trim()) ||
+                      task.task_id,
+                  ),
+                },
+              ]
+            : [],
+        ),
+      )
       return
     }
 

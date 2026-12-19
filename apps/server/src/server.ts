@@ -501,6 +501,7 @@ export function startServer(
       },
     },
     onQueue: (threadId, state) => push.broadcast('thread.queue', { threadId, ...state }),
+    onBackgroundTasks: (tasks) => push.broadcast('backgroundTasks.changed', { tasks }),
     onLog: (line) => console.log(`[agent] ${line}`),
     onLogin: (provider, result, accountId) => {
       push.broadcast('auth.event', { provider, ...(accountId ? { accountId } : {}), ...result })
@@ -2378,6 +2379,15 @@ export function startServer(
       case 'thread.queue': {
         const p = parseParams(method, params)
         return orchestrator.queue(p.threadId)
+      }
+
+      case 'backgroundTasks.list':
+        return { tasks: orchestrator.backgroundTasks() }
+
+      case 'backgroundTasks.stop': {
+        const p = parseParams(method, params)
+        await orchestrator.stopBackgroundTask(p.threadId, p.taskId)
+        return {}
       }
 
       case 'thread.deleteQueuedTurn': {

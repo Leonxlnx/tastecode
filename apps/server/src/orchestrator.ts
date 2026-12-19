@@ -2,6 +2,7 @@ import { isDesignBriefAttachment } from '@harness/design-agent/attachment'
 import { isCreatifyAttachment } from './creatify.js'
 import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import { DEFAULT_ACCOUNT_ID, ProviderIdSchema, PRODUCT_NAME } from '@harness/contracts'
+import type { BackgroundTask } from '@harness/contracts'
 import {
   providerRuntime,
   verifyCustomHarness as verifyCustomHarnessCompatibility,
@@ -760,6 +761,9 @@ export class Orchestrator {
   #onEvent: RecordedEventHandler
   #onSideEvent: RecordedEventHandler
   #onQueue: (threadId: string, state: QueueState) => void
+  #onBackgroundTasks: (tasks: BackgroundTask[]) => void
+  /** Each chat's background work a user can see and stop, by chat, in the order it started. */
+  #backgroundTaskLists = new Map<string, BackgroundTask[]>()
   #onLog: (line: string) => void
   #onLogin: (
     provider: ProviderId,
@@ -858,6 +862,8 @@ export class Orchestrator {
       /** Computer use was turned on or off, or a chat began or ended controlling the computer. */
       onComputerUseChanged?: (status: ComputerUseStatus) => void
       onQueue?: (threadId: string, state: QueueState) => void
+      /** A chat's background work that still runs changed: every chat's, oldest first. */
+      onBackgroundTasks?: (tasks: BackgroundTask[]) => void
       onLog: (line: string) => void
       /** `accountId` is absent for the default account. */
       onLogin: (
@@ -1030,6 +1036,7 @@ export class Orchestrator {
         )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
+    this.#onBackgroundTasks = handlers.onBackgroundTasks ?? (() => {})
     this.#onLog = handlers.onLog
     this.#onLogin = handlers.onLogin
     this.#onMcpOAuth = handlers.onMcpOAuth ?? (() => {})
@@ -5134,6 +5141,43 @@ export class Orchestrator {
     return this.#backgroundWorkThreads.has(threadId)
   }
 
+  /** Every chat's background work a user can see and stop (a local server, a monitor). */
+  backgroundTasks(): BackgroundTask[] {
+    return [...this.#backgroundTaskLists.values()].flat().sort((a, b) => a.startedAt - b.startedAt)
+  }
+
+  /** Ends one background task of a chat's agent; one that already ended is no error. */
+  async stopBackgroundTask(threadId: string, taskId: string): Promise<void> {
+    if (!this.#backgroundTaskLists.get(threadId)?.some((task) => task.id === taskId)) return
+    const session = this.#threads.get(threadId)?.session
+    if (!session?.stopBackgroundTask) throw new Error('This agent cannot stop a background task.')
+    await session.stopBackgroundTask(taskId)
+  }
+
+  /** A chat's background tasks as its agent now reports them; a known one keeps its start. */
+  #setBackgroundTasks(
+    threadId: string,
+    tasks: ReadonlyArray<{ id: string; description: string }>,
+  ): void {
+    const was = this.#backgroundTaskLists.get(threadId) ?? []
+    if (!was.length && !tasks.length) return
+    const now = Date.now()
+    const next = tasks.map((task): BackgroundTask => ({
+      threadId,
+      id: task.id,
+      description: task.description,
+      startedAt: was.find((one) => one.id === task.id)?.startedAt ?? now,
+    }))
+    if (
+      next.length === was.length &&
+      next.every((task, i) => task.id === was[i]!.id && task.description === was[i]!.description)
+    )
+      return
+    if (next.length) this.#backgroundTaskLists.set(threadId, next)
+    else this.#backgroundTaskLists.delete(threadId)
+    this.#onBackgroundTasks(this.backgroundTasks())
+  }
+
   /** Whether the agent is inside a turn, rather than merely attached to the session. */
   isTurnRunning(threadId: string): boolean {
     return (
@@ -6916,6 +6960,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
+    this.#setBackgroundTasks(threadId, [])
     this.#openRequests.delete(threadId)
     this.#runtimeOperationCounts.delete(threadId)
     this.#mcpOAuthThreads.delete(threadId)
@@ -7080,6 +7125,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.clear()
     this.#mcpStaleRuntimes.clear()
     this.#backgroundWorkThreads.clear()
+    this.#backgroundTaskLists.clear()
     this.#lostBackgroundTasks.clear()
     this.#openRequests.clear()
     this.#runtimeOperationCounts.clear()
@@ -7646,6 +7692,7 @@ export class Orchestrator {
     this.#idleRuntimeEligible.delete(threadId)
     this.#mcpStaleRuntimes.delete(threadId)
     this.#backgroundWorkThreads.delete(threadId)
+    this.#setBackgroundTasks(threadId, [])
     this.#openRequests.delete(threadId)
     // The tracked stop path keeps a failed stop for shutdown to retry, and a
     // resume waits for it rather than starting a second process alongside.
@@ -7886,7 +7933,13 @@ export class Orchestrator {
     })
     // A replaced session's background work and requests ended with its process.
     this.#backgroundWorkThreads.delete(thread.id)
+    this.#setBackgroundTasks(thread.id, [])
     this.#openRequests.delete(thread.id)
+    session.onBackgroundTasksChanged?.(() => {
+      if (this.#threads.get(thread.id)?.session !== session || !this.#store.thread(thread.id))
+        return
+      this.#setBackgroundTasks(thread.id, session.backgroundTasks?.() ?? [])
+    })
     // A final loss report also counts during dispose, after the runtime has been detached.
     const disposeGeneration = this.#disposeGeneration
     session.onBackgroundTasksLost?.((tasks) => {

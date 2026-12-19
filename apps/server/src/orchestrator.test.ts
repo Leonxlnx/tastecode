@@ -270,6 +270,25 @@ class FakeSession implements AgentSession {
     this.emitBackgroundWorkChanged = listener
   }
 
+  shownTasks: Array<{ id: string; description: string }> = []
+  stoppedTasks: string[] = []
+  emitBackgroundTasksChanged: () => void = () => {}
+  backgroundTasks(): ReadonlyArray<{ id: string; description: string }> {
+    return this.shownTasks
+  }
+  onBackgroundTasksChanged(listener: () => void): () => void {
+    this.emitBackgroundTasksChanged = listener
+    return () => {}
+  }
+  async stopBackgroundTask(taskId: string): Promise<void> {
+    this.stoppedTasks.push(taskId)
+  }
+  /** The agent reports the background shells that still run. */
+  showTasks(tasks: Array<{ id: string; description: string }>): void {
+    this.shownTasks = tasks
+    this.emitBackgroundTasksChanged()
+  }
+
   /** Work a turn started keeps running in the background, or stops. */
   runInBackground(running: boolean): void {
     this.backgroundWork = running
@@ -447,6 +466,7 @@ function harness(
   const usageChanges: ProviderId[] = []
   const mcpChanges: Array<{ provider: ProviderId; projectPath: string }> = []
   const commandChanges: Array<{ provider: ProviderId; projectPath: string }> = []
+  const backgroundTaskPushes: string[][] = []
   const queueNotificationError: QueueNotificationError = {}
   const lifecycleHook: LifecycleHook = {}
 
@@ -535,6 +555,8 @@ function harness(
     onUsageChanged: (provider) => usageChanges.push(provider),
     onMcpChanged: (provider, projectPath) => mcpChanges.push({ provider, projectPath }),
     onCommandsChanged: (provider, projectPath) => commandChanges.push({ provider, projectPath }),
+    onBackgroundTasks: (tasks) =>
+      backgroundTaskPushes.push(tasks.map((task) => `${task.threadId}/${task.id}`)),
     mcpConfig: temporaryMcpConfig(),
     readCredential: (reference) => {
       if (credentialFailure.current) throw credentialFailure.current
@@ -573,6 +595,7 @@ function harness(
     usageChanges,
     mcpChanges,
     commandChanges,
+    backgroundTaskPushes,
     queueNotificationError,
     lifecycleHook,
     orchestrator,
@@ -1534,6 +1557,43 @@ describe('idle thread runtime retention', () => {
     } finally {
       await orchestrator.disposeAll()
       vi.useRealTimers()
+    }
+  })
+
+  it('lists the background shells a chat left running, stops one, and forgets them with the runtime', async () => {
+    const { orchestrator, sessions, backgroundTaskPushes } = harness()
+    try {
+      const thread = await orchestrator.startThread('codex', process.cwd())
+      const session = sessions[0]!
+      expect(orchestrator.backgroundTasks()).toEqual([])
+      session.showTasks([{ id: 'b1', description: 'python -m http.server 8765' }])
+      expect(orchestrator.backgroundTasks()).toEqual([
+        {
+          threadId: thread.id,
+          id: 'b1',
+          description: 'python -m http.server 8765',
+          startedAt: expect.any(Number),
+        },
+      ])
+      // The same list again tells nobody.
+      session.showTasks([{ id: 'b1', description: 'python -m http.server 8765' }])
+      expect(backgroundTaskPushes).toEqual([[`${thread.id}/b1`]])
+
+      await orchestrator.stopBackgroundTask(thread.id, 'b1')
+      // One the chat does not have is not sent to the agent.
+      await orchestrator.stopBackgroundTask(thread.id, 'other')
+      expect(session.stoppedTasks).toEqual(['b1'])
+      session.showTasks([])
+      expect(orchestrator.backgroundTasks()).toEqual([])
+      expect(backgroundTaskPushes).toEqual([[`${thread.id}/b1`], []])
+
+      // The process ends with its runtime: its tasks end with it.
+      session.showTasks([{ id: 'b2', description: 'npm run dev' }])
+      await orchestrator.close(thread.id)
+      expect(orchestrator.backgroundTasks()).toEqual([])
+      expect(backgroundTaskPushes.at(-1)).toEqual([])
+    } finally {
+      await orchestrator.disposeAll()
     }
   })
 

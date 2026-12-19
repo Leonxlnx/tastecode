@@ -79,6 +79,12 @@ class FakeQuery implements ClaudeQueryRuntime {
     for (const waiter of this.#waiters.splice(0)) waiter({ value: undefined, done: true })
   }
 
+  readonly stoppedTasks: string[] = []
+
+  async stopTask(taskId: string): Promise<void> {
+    this.stoppedTasks.push(taskId)
+  }
+
   async interrupt(): Promise<SDKControlInterruptResponse | undefined> {
     this.interrupts += 1
     return this.stillQueued && { still_queued: this.stillQueued }
@@ -4333,6 +4339,41 @@ describe('Claude scheduled wake-ups', () => {
     await vi.advanceTimersByTimeAsync(7 * MINUTE)
     expect(adapter.hasBackgroundWork()).toBe(false)
     expect(changes).toEqual([true, false])
+  })
+
+  it('lists the background shells a user can stop, and stops one by its id', async () => {
+    const { adapter, query } = await looping()
+    const told: Array<ReadonlyArray<{ id: string; description: string }>> = []
+    adapter.on('backgroundTasksChanged', () => told.push(adapter.backgroundTaskList()))
+    query.emitMessage({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [
+        { task_id: 'b1', task_type: 'local_bash', description: 'python -m http.server 8765' },
+        // A helper shows as its call's helper; ambient work is no activity.
+        { task_id: 'a1', task_type: 'local_agent', description: 'Explore' },
+        { task_id: 'w1', task_type: 'local_bash', description: 'watch', ambient: true },
+      ],
+      uuid: crypto.randomUUID(),
+      session_id: 'session-1',
+    } as unknown as SDKMessage)
+    await tick()
+    expect(adapter.backgroundTaskList()).toEqual([
+      { id: 'b1', description: 'python -m http.server 8765' },
+    ])
+    await adapter.stopBackgroundTask('b1')
+    // One the process no longer reports is not asked about.
+    await adapter.stopBackgroundTask('gone')
+    expect(query.stoppedTasks).toEqual(['b1'])
+    query.emitMessage({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [],
+      uuid: crypto.randomUUID(),
+      session_id: 'session-1',
+    } as unknown as SDKMessage)
+    await tick()
+    expect(told).toEqual([[{ id: 'b1', description: 'python -m http.server 8765' }], []])
   })
 
   it('ends the hold with the process that kept the schedule', async () => {
