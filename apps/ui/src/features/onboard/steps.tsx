@@ -23,7 +23,7 @@ import { ProviderLogo } from '../../ProviderLogo'
 import { addFolder, chooseProject, useWorkspace } from '../../workspace'
 import { installAgent, listAgent, useSetup } from '../agentset/store'
 import { offerOf, useImports } from '../imports/imports'
-import { ImportPicker } from './ImportPickerStandIn'
+import { ImportPicker } from '../imports/ImportPicker'
 import { answerImportOffer } from '../imports/ImportOffer'
 import type { Step } from './state'
 
@@ -213,7 +213,7 @@ function useChatsView(moves: StepMoves): StepView {
   if (finished || imports.job?.state === 'running')
     return {
       title,
-      body: <ImportPicker onFinished={() => setFinished(true)} />,
+      body: <ImportPicker listHeight={280} onFinished={() => setFinished(true)} />,
       primary: { label: 'Continue', run: leave, disabled: !finished },
     }
   if (looking)
@@ -237,6 +237,7 @@ function useChatsView(moves: StepMoves): StepView {
     lead: 'Saved by other agents on this computer. Choose what to bring in; the originals stay where they are.',
     body: (
       <ImportPicker
+        listHeight={280}
         onSkip={leave}
         skipLabel="Not now"
         onFinished={() => {

@@ -19,6 +19,7 @@ const fake = vi.hoisted(() => ({
   started: [] as string[][],
   newProject: { open: false },
   workspace: { project: '__none__' },
+  picker: [] as { onSkip?: () => void }[],
 }))
 
 vi.mock('../../host', () => ({
@@ -58,6 +59,22 @@ vi.mock('../../workspace', () => ({
 vi.mock('../backdrop/home', () => ({ HomeBackdrop: () => null }))
 vi.mock('../../WindowControls', () => ({ WindowControls: () => null }))
 vi.mock('../../ProviderLogo', () => ({ ProviderLogo: () => null }))
+vi.mock('../imports/ImportPicker', () => ({
+  ImportPicker: (props: {
+    onSkip?: () => void
+    skipLabel?: string
+    onFinished?: (job: unknown) => void
+  }) => {
+    fake.picker.push(props)
+    return (
+      <div className="picker">
+        {props.onSkip && <button onClick={props.onSkip}>{props.skipLabel ?? 'Not now'}</button>}
+        <button onClick={() => fake.started.push(['picked'])}>Bring in</button>
+        <button onClick={() => props.onFinished?.({ state: 'finished' })}>finish</button>
+      </div>
+    )
+  },
+}))
 vi.mock('../../settings/SignInScreen', () => ({ default: () => null }))
 vi.mock('../../icons', async (real) => ({
   ...(await real<typeof import('../../icons')>()),
@@ -110,6 +127,7 @@ beforeEach(() => {
   fake.sent = []
   fake.started = []
   fake.answered = 0
+  fake.picker = []
   fake.imports = {
     known: true,
     scanning: false,
@@ -220,35 +238,22 @@ describe('the earlier chats step', () => {
     expect(fake.answered).toBe(1)
   })
 
-  it('brings in only what was chosen, and only from Bring in', () => {
+  it('embeds the picker, which brings in nothing by itself; Continue after it finished', () => {
     fake.imports = {
       ...fake.imports,
-      sources: [
-        { id: 'claude', name: 'Claude Code', state: 'ready' },
-        { id: 'grok', name: 'Grok', state: 'ready' },
-      ],
-      chats: [
-        chat('a', 'claude', 'E:/w/a'),
-        chat('b', 'grok', 'E:/w/b'),
-        chat('c', 'claude', 'E:/w/b'),
-      ],
-      folders: [
-        { path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false },
-        { path: 'E:/w/b', name: 'b', label: 'E:/w/b', missing: false },
-      ],
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
     }
     state.goToStep('chats')
     draw()
-    expect(host.textContent).toContain('3 chats from 2 projects')
-    const grok = [...host.querySelectorAll('[role="switch"]')].find((one) =>
-      one.textContent?.includes('Grok'),
-    ) as HTMLButtonElement
-    act(() => grok.click())
-    expect(host.textContent).toContain('2 chats from 2 projects')
+    expect(host.querySelector('.picker')).not.toBeNull()
+    expect(fake.picker.at(-1)?.onSkip).toBeDefined()
     expect(fake.started).toEqual([])
-    press('Bring in')
-    expect(fake.started).toHaveLength(1)
-    expect([...fake.started[0]!].sort()).toEqual(['claude:a', 'claude:c'])
+    press('finish')
+    expect(fake.answered).toBe(1)
+    press('Continue')
+    expect(title()).toBe('Your first project')
   })
 })
 
