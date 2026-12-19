@@ -376,6 +376,11 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
      * every other way a request ends.
      */
     by: z.literal('mode').optional(),
+    /**
+     * With `by`: the access mode that answered, so the card can name it (ApprovalMode's
+     * values; ApprovalModeSchema is declared further down this file).
+     */
+    mode: z.enum(['ask', 'auto', 'auto-review', 'full']).optional(),
   }),
   z.object({ type: z.literal('user_input.requested'), request: UserInputRequestSchema }),
   z.object({ type: z.literal('user_input.resolved'), id: z.string() }),
