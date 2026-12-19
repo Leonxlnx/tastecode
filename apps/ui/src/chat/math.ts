@@ -97,3 +97,105 @@ export function openDisplay(line: string): string | null {
   const close = open[1] === '$$' ? '$$' : '\\]'
   return open[2]!.includes(close) ? null : close
 }
+
+/** How far a formula may stay open before its text shows as written: characters in a line, lines in a block. */
+export const HOLD_INLINE = 300
+export const HOLD_LINES = 40
+
+/** Complete code spans and formulas in a line: an opener inside one opens nothing. */
+const COMPLETE = new RegExp(String.raw`(\x60+)[\s\S]+?\1|` + INLINE_MATH, 'g')
+
+/** "$HOME", "$PATH,": a dollar before a word and a space or a stop is a variable, not a formula. */
+const WORD_AFTER_DOLLAR = /^[A-Za-z]{2,}(?=[\s,;:.!?)\]]|$)/
+
+/**
+ * Where an inline formula opens in `line` and has not closed yet, or -1. Openers are `\(`, `\[`,
+ * `$$` and a `$` that may start a formula under the dollar rule (not escaped or glued to a word,
+ * followed by neither a space nor a digit nor a dollar), so "$5 and $10" and "cost $3" open
+ * nothing; "$HOME" opens nothing once its word has ended. Nothing opens inside a code span.
+ */
+export function openInlineAt(line: string): number {
+  if (!line.includes('$') && !line.includes('\\')) return -1
+  const covered: [number, number][] = []
+  for (const match of line.matchAll(COMPLETE))
+    covered.push([match.index, match.index + match[0].length])
+  let span = 0
+  let ticks = 0
+  for (let at = 0; at < line.length; at++) {
+    while (span < covered.length && covered[span]![1] <= at) span++
+    if (span < covered.length && covered[span]![0] <= at) {
+      at = covered[span]![1] - 1
+      continue
+    }
+    const char = line[at]
+    if (char === '`') ticks++
+    if (ticks % 2) continue
+    if (char === '\\' && (line[at + 1] === '(' || line[at + 1] === '[')) return at
+    if (char !== '$') continue
+    if (line[at + 1] === '$') return at
+    const before = line[at - 1]
+    if (before && /[\\$\w]/.test(before)) continue
+    const next = line[at + 1]
+    if (next === undefined) return at
+    if (/[\s\d$]/.test(next)) continue
+    if (WORD_AFTER_DOLLAR.test(line.slice(at + 1))) continue
+    return at
+  }
+  return -1
+}
+
+/**
+ * The part of the last chunk of a reply that is still arriving which may show now (Markdown.tsx,
+ * live only): a formula that has opened but not closed is held back, so its TeX never shows as
+ * text. A display formula (`$$` or `\[` on its own line) is cut at its opening line and
+ * `placeholder` asks for a quiet line in its place; an inline one is cut at its opener. Only the
+ * chunk's own lines are read (a chunk is one block), so the work per arriving piece is bounded
+ * by the last block, never the whole reply. Null when nothing is held: no open formula, an open
+ * code fence, or one open past HOLD_INLINE characters or HOLD_LINES lines (then its text shows as
+ * written, as when the reply ends with it open).
+ */
+export function holdOpenFormula(chunk: string): { shown: string; placeholder: boolean } | null {
+  if (!chunk.includes('$') && !chunk.includes('\\')) return null
+  const lines = chunk.split('\n')
+  let fence: string | null = null
+  let display = -1
+  /** The line that closed the last display formula: no inline formula opens on it. */
+  let closedAt = -1
+  let close = ''
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at]!
+    const mark = FENCE.exec(line)?.[1]
+    if (fence) {
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null
+      continue
+    }
+    if (mark) {
+      fence = mark
+      display = -1
+      continue
+    }
+    if (display >= 0) {
+      if (line.includes(close)) {
+        display = -1
+        closedAt = at
+      }
+      continue
+    }
+    const open = openDisplay(line)
+    if (open) {
+      display = at
+      close = open
+    }
+  }
+  if (fence) return null
+  if (display >= 0) {
+    if (lines.length - display > HOLD_LINES) return null
+    return { shown: lines.slice(0, display).join('\n'), placeholder: true }
+  }
+  if (closedAt === lines.length - 1) return null
+  const last = lines[lines.length - 1]!
+  const at = openInlineAt(last)
+  if (at < 0 || last.length - at > HOLD_INLINE) return null
+  lines[lines.length - 1] = last.slice(0, at).trimEnd()
+  return { shown: lines.join('\n'), placeholder: false }
+}

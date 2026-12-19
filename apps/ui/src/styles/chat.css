@@ -680,6 +680,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin: 0 0 10px;
 }
 
+/* A display formula still arriving, or one waiting for KaTeX: one quiet line where it will draw. */
+.yl-math--pending,
+.yl-math--wait.yl-math--display {
+  height: 22px;
+}
+
 .yl-math--display {
   display: block;
   max-width: 100%;

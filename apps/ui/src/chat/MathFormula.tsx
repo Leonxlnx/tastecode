@@ -9,11 +9,13 @@
  * KaTeX's output is the one place the reply is set as HTML: it is KaTeX's own markup for a TeX
  * string, with trust off (no links, no classes, no styles from the reply).
  */
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 
 type Renderer = typeof import('./katex-render')
 
 let renderer: Renderer | null = null
+/** Set when the KaTeX chunk could not be loaded: formulas then show their source. */
+let failed = false
 let loading: Promise<void> | null = null
 const listeners = new Set<() => void>()
 
@@ -24,7 +26,10 @@ export function loadMath(): Promise<void> {
       renderer = module
       for (const listener of listeners) listener()
     },
-    () => {},
+    () => {
+      failed = true
+      for (const listener of listeners) listener()
+    },
   )
   return loading
 }
@@ -33,9 +38,14 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
-const current = () => renderer
+const FAILED = 'failed' as const
+const current = () => renderer ?? (failed ? FAILED : null)
 
-/** A formula: `source` is how it was written (with its delimiters), shown until it is drawn. */
+/**
+ * A formula: `source` is how it was written (with its delimiters). While KaTeX is still loading it
+ * holds an empty place instead of flashing its source; the source shows only when KaTeX cannot
+ * read the formula or could not be loaded.
+ */
 export function MathFormula({
   tex,
   source,
@@ -46,8 +56,13 @@ export function MathFormula({
   display: boolean
 }) {
   const ready = useSyncExternalStore(subscribe, current, current)
-  const html = ready?.renderMath(tex, display) ?? null
+  useEffect(() => {
+    void loadMath()
+  }, [])
   const kind = display ? 'yl-math yl-math--display' : 'yl-math'
+  if (ready === null)
+    return <span key="wait" className={`${kind} yl-math--wait`} aria-hidden="true" />
+  const html = ready === FAILED ? null : ready.renderMath(tex, display)
   // Keyed apart: React makes a new element rather than swap text for HTML in one.
   if (html === null)
     return (

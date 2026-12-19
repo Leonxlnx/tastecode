@@ -14,6 +14,7 @@ vi.mock('../Tip', () => ({ Tip: () => null }))
 
 const { Markdown } = await import('./Markdown')
 const { loadMath } = await import('./MathFormula')
+const { HOLD_INLINE, HOLD_LINES } = await import('./math')
 
 let box: HTMLDivElement
 let root: Root
@@ -106,18 +107,20 @@ $$\int_0^1 x\,dx$$`)
     expect(box.textContent).toContain('after')
   })
 
-  it('keeps a half-arrived formula as text until it closes, then draws it once', () => {
+  it('holds a half-arrived formula back until it closes, then draws it once', () => {
     const at = GRADIENT_REPLY.indexOf('$$\nx_n = (1')
     const cut = GRADIENT_REPLY.indexOf('\\qquad\\Longrightarrow', at)
     show(GRADIENT_REPLY.slice(0, cut), true)
-    // The first display formula is closed and drawn; the second is still open: its source shows.
+    // The first display formula is closed and drawn; the second is still open: a quiet line holds its place.
     expect(drawn().filter((node) => node.classList.contains('yl-math--display'))).toHaveLength(1)
-    expect(box.textContent).toContain('$$\nx_n = (1 - 2\\eta)^n \\, x_0')
+    expect(box.textContent).not.toContain('x_n = (1 - 2\\eta)^n')
+    expect(box.querySelectorAll('.yl-math--pending')).toHaveLength(1)
     const above = [...box.querySelectorAll('.yl-md > *')].slice(0, 4)
 
-    // Half an inline formula stays text too.
+    // Half an inline formula is held back too.
     show(GRADIENT_REPLY.slice(0, GRADIENT_REPLY.indexOf('\\varepsilon$') + 4), true)
-    expect(box.textContent).toContain('tolerance $\\var')
+    expect(box.textContent).toContain('a tolerance')
+    expect(box.textContent).not.toContain('$\\var')
 
     show(GRADIENT_REPLY, true)
     expect(drawn().filter((node) => node.classList.contains('yl-math--display'))).toHaveLength(
@@ -126,5 +129,66 @@ $$\int_0^1 x\,dx$$`)
     expect(sources()).toEqual([])
     // What was above the open formula is the same elements: nothing above it was drawn again.
     expect([...box.querySelectorAll('.yl-md > *')].slice(0, 4)).toEqual(above)
+  })
+})
+
+describe('a formula still arriving', () => {
+  /** The reply's text as a reader sees it: drawn formulas left out (their MathML holds the TeX). */
+  const seen = () => {
+    const copy = box.cloneNode(true) as HTMLElement
+    for (const node of copy.querySelectorAll('.yl-math:not(.yl-math--source)')) node.remove()
+    return copy.textContent ?? ''
+  }
+
+  it('never shows the TeX of an open formula while the gradient reply streams', () => {
+    const raw: string[] = []
+    for (let end = 1; end <= GRADIENT_REPLY.length; end += 3) {
+      show(GRADIENT_REPLY.slice(0, end), true)
+      const text = seen()
+      if (/\$|\\frac|\\eta|\\varepsilon|\\qquad/.test(text)) raw.push(`${end}: ${text.slice(-40)}`)
+    }
+    expect(raw).toEqual([])
+    show(GRADIENT_REPLY, true)
+    expect(drawn()).toHaveLength(GRADIENT_INLINE.length + GRADIENT_DISPLAY)
+  })
+
+  it('stands a quiet line where an open display formula will draw', () => {
+    show('So it converges when:\n\n$$\n|1 - 2\\eta| < 1', true)
+    expect(box.querySelectorAll('.yl-math--pending')).toHaveLength(1)
+    expect(seen()).toBe('So it converges when:')
+    show('So it converges when:\n\n$$\n|1 - 2\\eta| < 1\n$$', true)
+    expect(box.querySelector('.yl-math--pending')).toBeNull()
+    expect(drawn()).toHaveLength(1)
+  })
+
+  it('shows prices, variables and code at once', () => {
+    const text =
+      'It costs $5 and $10, or cost $3 today. Set $HOME and $PATH. In code `$x^2$` and `\\(y` stay.'
+    for (let end = 1; end <= text.length; end++) {
+      const part = text.slice(0, end)
+      // A dollar that has just arrived, or one before a single letter, may still open a formula.
+      if (/\$[A-Za-z]?$/.test(part)) continue
+      show(part)
+      const whole = seen()
+      show(part, true)
+      expect(seen()).toBe(whole)
+    }
+  })
+
+  it('shows the text of a formula left open when the reply ends', () => {
+    show('The result is $\\frac{1}{2', true)
+    expect(seen()).toBe('The result is')
+    show('The result is $\\frac{1}{2')
+    expect(seen()).toBe('The result is $\\frac{1}{2')
+  })
+
+  it('stops holding past the bound', () => {
+    const long = `Then $\\alpha ${'x'.repeat(HOLD_INLINE)}`
+    show(long, true)
+    expect(seen()).toBe(long)
+    const block = `Then\n\n$$\n${Array.from({ length: HOLD_LINES }, (_, i) => `a_${i}`).join('\n')}`
+    show(block, true)
+    expect(box.querySelector('.yl-math--pending')).toBeNull()
+    expect(seen()).toContain('a_39')
   })
 })

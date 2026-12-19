@@ -30,6 +30,7 @@ import {
   INLINE_MATH,
   isBracketFormula,
   isDollarFormula,
+  holdOpenFormula,
   mayHaveMath,
   openDisplay,
 } from './math'
@@ -374,13 +375,21 @@ function chunks(text: string): string[] {
 export function Markdown({ text, chat, live }: { text: string; chat?: string; live?: boolean }) {
   const folder = useContext(FilesRoot)
   useSettledReply(!!live, folder)
+  const parts = chunks(text)
+  // While the reply arrives, a formula that has opened but not closed stays out of sight (math.ts).
+  const held = live && parts.length ? holdOpenFormula(parts[parts.length - 1]!) : null
+  if (held) {
+    if (held.shown.trim()) parts[parts.length - 1] = held.shown
+    else parts.pop()
+  }
   return (
     <PictureChat value={chat}>
       <FilesRoot value={live ? null : folder}>
         <div className="yl-md">
-          {chunks(text).map((source, i) => (
+          {parts.map((source, i) => (
             <Chunk key={i} source={source} />
           ))}
+          {held?.placeholder && <div className="yl-md__math yl-math--pending" aria-hidden="true" />}
         </div>
       </FilesRoot>
     </PictureChat>
