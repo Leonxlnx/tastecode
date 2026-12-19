@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { projectFilePath } from './project-file-path.js'
 
@@ -8,8 +9,8 @@ import { projectFilePath } from './project-file-path.js'
  * chat names). Never a file: address: the Browser's sessions refuse every file: request
  * (`refuseFileRequest`), so no page reaches another drive, a share on another machine or a
  * folder listing. A page of the chat's folder is served by the app under its own scheme,
- * `syntax-page://<grant>/<path in the folder>`, and that scheme serves only plain files inside
- * the folder the grant was made for, each request checked again on the real path.
+ * `syntax-page://<grant>/<page>`, and that scheme serves only plain, visible files inside the
+ * page's own folder, each request checked again on the real path, under an opaque origin.
  */
 export const PAGE_SCHEME = 'syntax-page'
 
@@ -62,40 +63,86 @@ const TYPES = new Map([
 
 const extOf = (file: string) => path.extname(file).toLowerCase()
 
-/** The folder each grant serves; one grant per folder for the app's run. */
+/**
+ * What every answer carries. The page runs sandboxed WITHOUT same-origin, so it has an opaque
+ * origin: its own fetch() of a neighbour file is a cross-origin read with no CORS answer and
+ * fails; pictures, styles and scripts of its own folder still load as a page's do. No referrer
+ * leaves it, and nothing is sniffed or kept.
+ */
+const PAGE_HEADERS = {
+  'Content-Security-Policy': 'sandbox allow-scripts allow-forms allow-modals allow-popups',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'Cache-Control': 'no-store',
+}
+
+/** A part of a path no page is ever given: a dot-file or dot-folder (.env, .git, .ssh). */
+const hidden = (part: string) => part.startsWith('.')
+
+/**
+ * A chat folder that holds a whole home folder (home itself or a folder above it, such as
+ * C:\Users, /Users or /home) or is a drive's root: no page is ever served from it.
+ */
+export function tooWide(root: string, home: string): boolean {
+  const resolved = path.resolve(root)
+  if (resolved === path.parse(resolved).root) return true
+  const fold = (value: string) => {
+    const plain = path.resolve(value).replace(/[\\/]+$/, '')
+    return process.platform === 'win32' || process.platform === 'darwin'
+      ? plain.toLowerCase()
+      : plain
+  }
+  const top = fold(resolved)
+  const mine = fold(home)
+  return mine === top || mine.startsWith(`${top}${path.sep}`)
+}
+
+/**
+ * The grants: one per page opened, for that page's OWN folder only (not the chat's whole
+ * folder), dropped when the tab that showed it closes (`revoke`).
+ */
 export class ProjectPages {
   private readonly roots = new Map<string, string>()
-  private readonly grants = new Map<string, string>()
+
+  constructor(private readonly home: () => string = os.homedir) {}
 
   /**
    * The address a file of a chat's folder is shown at, or null: only a plain file of a page's
-   * kind inside the folder (projectFilePath: no .., no share, symlinks confined).
+   * kind inside the folder (projectFilePath: no .., no share, symlinks confined), not hidden,
+   * in a chat folder that does not hold the home folder.
    */
   async address(value: unknown, projectRootValue: unknown): Promise<string | null> {
     let file: string
-    let root: string
+    let chat: string
     try {
       file = await projectFilePath(value, projectRootValue)
-      root = await projectFilePath(projectRootValue, projectRootValue)
+      chat = await projectFilePath(projectRootValue, projectRootValue)
+      if (tooWide(chat, this.home())) return null
+      if (path.relative(chat, file).split(path.sep).some(hidden)) return null
       if (!(await lstat(file)).isFile() || !PAGES.has(extOf(file))) return null
     } catch {
       return null
     }
-    let grant = this.grants.get(root)
-    if (!grant) {
-      grant = randomBytes(16).toString('hex')
-      this.grants.set(root, grant)
-      this.roots.set(grant, root)
-    }
-    const inside = path.relative(root, file).split(path.sep).map(encodeURIComponent).join('/')
-    return `${PAGE_SCHEME}://${grant}/${inside}`
+    const grant = randomBytes(16).toString('hex')
+    this.roots.set(grant, path.dirname(file))
+    return `${PAGE_SCHEME}://${grant}/${encodeURIComponent(path.basename(file))}`
   }
 
-  /** What the scheme answers: a plain file inside the grant's folder, or 404. */
-  async serve(request: { url: string; method: string }): Promise<Response> {
+  /** The tab that showed a grant's page closed: its address answers nothing any more. */
+  revoke(grant: string): void {
+    this.roots.delete(grant)
+  }
+
+  /** What the scheme answers: a plain, not hidden file inside the grant's folder, or 404. */
+  async serve(request: {
+    url: string
+    method: string
+    referrer?: string
+    headers?: { get(name: string): string | null }
+  }): Promise<Response> {
     if (request.method !== 'GET' && request.method !== 'HEAD')
       return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
-    const missing = () => new Response(null, { status: 404 })
+    const missing = () => new Response(null, { status: 404, headers: PAGE_HEADERS })
     let url: URL
     try {
       url = new URL(request.url)
@@ -104,24 +151,28 @@ export class ProjectPages {
     }
     const root = url.protocol === `${PAGE_SCHEME}:` ? this.roots.get(url.hostname) : undefined
     if (!root) return missing()
+    // A request another page made (a web page embedding the address) carries its referrer; the
+    // grant's own page sends none (no-referrer), and the app's own load sends none.
+    const from = request.referrer || request.headers?.get('referer') || ''
+    if (from && from !== 'about:client' && !from.startsWith(`${PAGE_SCHEME}://${url.hostname}/`))
+      return missing()
     let parts: string[]
     try {
       parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent)
     } catch {
       return missing()
     }
-    // Every part a plain name: no climbing, no separators smuggled in by %-escapes.
-    if (!parts.length || parts.some((p) => p === '.' || p === '..' || /[\\/\0]/.test(p)))
+    // Every part a plain, visible name: no climbing, no separators smuggled in, no dot-files.
+    if (!parts.length || parts.some((p) => p === '..' || hidden(p) || /[\\/\0]/.test(p)))
       return missing()
     try {
       const file = await projectFilePath(path.join(root, ...parts), root)
       if (!(await lstat(file)).isFile()) return missing()
       const body = await readFile(file)
       const headers = {
+        ...PAGE_HEADERS,
         'Content-Type': TYPES.get(extOf(file)) ?? 'application/octet-stream',
         'Content-Length': String(body.byteLength),
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
       }
       return new Response(request.method === 'HEAD' ? null : new Uint8Array(body), {
         status: 200,

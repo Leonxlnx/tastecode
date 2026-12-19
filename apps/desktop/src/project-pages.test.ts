@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
-import { isPageUrl, ProjectPages, refuseFileRequest } from './project-pages.js'
+import { isPageUrl, ProjectPages, refuseFileRequest, tooWide } from './project-pages.js'
 
 const canSymlink = canCreateSymlinks()
 
@@ -11,55 +11,94 @@ describe('a chat’s own pages in the Browser', () => {
   let base: string
   let root: string
   let pages: ProjectPages
-  const get = (url: string) => pages.serve({ url, method: 'GET' })
+  const get = (url: string, referrer = '') => pages.serve({ url, method: 'GET', referrer })
 
   beforeEach(async () => {
     base = await realpath(await mkdtemp(path.join(os.tmpdir(), 'project-pages-')))
     root = path.join(base, 'chat')
     await mkdir(path.join(root, 'site', 'css'), { recursive: true })
+    await mkdir(path.join(root, '.git'), { recursive: true })
     await writeFile(path.join(root, 'site', 'index.html'), '<link rel=stylesheet href=css/a.css>')
     await writeFile(path.join(root, 'site', 'css', 'a.css'), 'body{}')
+    await writeFile(path.join(root, 'site', '.env'), 'TOKEN=secret')
+    await writeFile(path.join(root, '.env'), 'TOKEN=secret')
+    await writeFile(path.join(root, '.git', 'config'), '[remote]')
     await writeFile(path.join(root, 'notes.ts'), 'x')
+    await writeFile(path.join(root, 'other.html'), 'x')
     await writeFile(path.join(base, 'secret.txt'), 'outside')
-    pages = new ProjectPages()
+    pages = new ProjectPages(() => path.join(os.tmpdir(), 'not-the-chat-folder'))
   })
 
-  it('gives an address of its own scheme for a page inside the chat folder, and serves it', async () => {
+  it('serves the opened page and what lies beside it, under an opaque origin', async () => {
     const address = await pages.address(path.join(root, 'site', 'index.html'), root)
-    expect(address).toMatch(/^syntax-page:\/\/[0-9a-f]{32}\/site\/index\.html$/)
+    expect(address).toMatch(/^syntax-page:\/\/[0-9a-f]{32}\/index\.html$/)
     expect(isPageUrl(address)).toBe(true)
     const page = await get(address!)
     expect(page.status).toBe(200)
     expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8')
-    // What the page loads beside itself, from the same folder.
+    // Sandboxed without same-origin: the page's own fetch() of a neighbour is cross-origin and,
+    // with no CORS answer, unreadable; no referrer leaves it.
+    expect(page.headers.get('content-security-policy')).toMatch(/^sandbox /)
+    expect(page.headers.get('content-security-policy')).not.toMatch(/allow-same-origin/)
+    expect(page.headers.get('access-control-allow-origin')).toBeNull()
+    expect(page.headers.get('referrer-policy')).toBe('no-referrer')
     const css = await get(new URL('css/a.css', address!).href)
     expect(css.status).toBe(200)
     expect(await css.text()).toBe('body{}')
   })
 
-  it('gives no address for a file outside the folder, a folder, or a file that is no page', async () => {
-    expect(await pages.address(path.join(base, 'secret.txt'), root)).toBeNull()
-    expect(await pages.address(path.join(root, '..', 'secret.txt'), root)).toBeNull()
-    expect(await pages.address(path.join(root, 'site'), root)).toBeNull()
-    expect(await pages.address(path.join(root, 'notes.ts'), root)).toBeNull()
-    expect(await pages.address('\\\\server\\share\\a.html', root)).toBeNull()
-  })
-
-  it('serves nothing outside the folder, no folder listing and nothing for an unknown grant', async () => {
+  it('a page fetching a neighbour outside its own folder, or a hidden file, gets nothing', async () => {
     const address = (await pages.address(path.join(root, 'site', 'index.html'), root))!
     const grant = new URL(address).host
     for (const url of [
-      `syntax-page://${grant}/../secret.txt`,
-      `syntax-page://${grant}/%2e%2e/secret.txt`,
-      `syntax-page://${grant}/site/%2e%2e%2f%2e%2e%2fsecret.txt`,
-      `syntax-page://${grant}/site/..%5c..%5csecret.txt`,
-      `syntax-page://${grant}/site`,
+      `syntax-page://${grant}/.env`,
+      `syntax-page://${grant}/%2eenv`,
+      `syntax-page://${grant}/../.env`,
+      `syntax-page://${grant}/../.git/config`,
+      `syntax-page://${grant}/../notes.ts`,
+      `syntax-page://${grant}/%2e%2e/notes.ts`,
+      `syntax-page://${grant}/..%5cnotes.ts`,
+      `syntax-page://${grant}/css`,
       `syntax-page://${grant}/`,
-      `syntax-page://${'0'.repeat(32)}/site/index.html`,
+      `syntax-page://${'0'.repeat(32)}/index.html`,
       'file:///etc/passwd',
     ])
       expect((await get(url)).status, url).toBe(404)
     expect((await pages.serve({ url: address, method: 'POST' })).status).toBe(405)
+  })
+
+  it('a web page embedding a page address gets nothing; the page itself and the app do', async () => {
+    const address = (await pages.address(path.join(root, 'site', 'index.html'), root))!
+    expect((await get(address, 'https://example.com/')).status).toBe(404)
+    expect((await get(address, `syntax-page://${'1'.repeat(32)}/x.html`)).status).toBe(404)
+    expect((await get(address, address)).status).toBe(200)
+    expect((await get(address)).status).toBe(200)
+  })
+
+  it('gives no address in a chat folder that holds the home folder, nor for hidden or outside files', async () => {
+    const home = new ProjectPages(() => path.join(root, 'someone'))
+    expect(await home.address(path.join(root, 'site', 'index.html'), root)).toBeNull()
+    expect(
+      tooWide(
+        path.join(path.parse(root).root, 'Users'),
+        path.join(path.parse(root).root, 'Users', 'a'),
+      ),
+    ).toBe(true)
+    expect(tooWide(path.parse(root).root, path.join(root, 'a'))).toBe(true)
+    expect(tooWide(root, path.join(base, 'elsewhere'))).toBe(false)
+    expect(await pages.address(path.join(base, 'secret.txt'), root)).toBeNull()
+    expect(await pages.address(path.join(root, '..', 'secret.txt'), root)).toBeNull()
+    expect(await pages.address(path.join(root, 'site'), root)).toBeNull()
+    expect(await pages.address(path.join(root, 'notes.ts'), root)).toBeNull()
+    expect(await pages.address(path.join(root, '.git', 'config'), root)).toBeNull()
+    expect(await pages.address('\\\\server\\share\\a.html', root)).toBeNull()
+  })
+
+  it('answers nothing once the tab that showed the page has closed', async () => {
+    const address = (await pages.address(path.join(root, 'other.html'), root))!
+    expect((await get(address)).status).toBe(200)
+    pages.revoke(new URL(address).host)
+    expect((await get(address)).status).toBe(404)
   })
 
   it.skipIf(!canSymlink)('serves no link inside the folder that points outside it', async () => {

@@ -395,7 +395,14 @@ export function guardBrowserContents(
     // A page that still ends up off the web gets unloaded.
     if (!isBrowserGuestUrl(url, true) && !(userTab() && isPageUrl(url))) {
       void contents.loadURL('about:blank').catch(() => {})
+      return
     }
+    if (isPageUrl(url)) shown.add(new URL(url).host)
+  })
+  // The chat pages this tab showed answer nothing once it closes (project-pages.ts).
+  const shown = new Set<string>()
+  contents.on('destroyed', () => {
+    for (const grant of shown) projectPages.revoke(grant)
   })
 }
 
