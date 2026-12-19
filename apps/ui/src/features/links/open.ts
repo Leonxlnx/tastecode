@@ -153,8 +153,13 @@ export const opensInBrowser = (file: Pick<OpenFile, 'path' | 'dir'>) =>
  */
 const WITH_APP =
   /\.(?:png|jpe?g|gif|webp|avif|bmp|tiff?|heic|heif|ico|svg|pdf|html?|mp3|wav|m4a|aac|flac|ogg|opus|mp4|m4v|mov|webm|mkv|avi)$/i
+/** Office documents: on Windows the desktop marks them as downloaded first and then opens them. */
+const WITH_APP_MARKED = /\.(?:docx|xlsx|pptx|odt|ods|odp)$/i
 export const opensWithApp = (file: Pick<OpenFile, 'path' | 'dir' | 'masked'>) =>
-  !file.dir && !file.masked && WITH_APP.test(file.path)
+  !file.dir &&
+  !file.masked &&
+  (WITH_APP.test(file.path) ||
+    (window.yolren?.platform === 'win32' && WITH_APP_MARKED.test(file.path)))
 
 /** Which way a click goes, by its keys. */
 export function targetOf(e: Keys): OpenTarget {
