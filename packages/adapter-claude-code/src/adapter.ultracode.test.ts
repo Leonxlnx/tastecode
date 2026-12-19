@@ -94,7 +94,7 @@ function harness(applied: Record<string, unknown> | undefined) {
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
 
-describe('Claude Ultracode effort level', () => {
+describe('Claude Ultracode switch', () => {
   it('maps the Ultracode level to the flag setting its own --effort alias resolves to', () => {
     expect(claudeEffortOptions('ultracode')).toEqual({
       effort: 'xhigh',
@@ -107,14 +107,29 @@ describe('Claude Ultracode effort level', () => {
     expect(() => claudeEffortOptions('ultra')).toThrow()
   })
 
-  it('offers Ultracode last on xhigh models while the runtime reports it available', async () => {
+  it('keeps the chosen effort when the Ultracode switch is on', () => {
+    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
+      expect(claudeEffortOptions(effort, 'ultracode')).toEqual({
+        effort,
+        settings: { ultracode: true },
+      })
+    }
+    expect(claudeEffortOptions(undefined, 'ultracode')).toEqual({ settings: { ultracode: true } })
+    expect(claudeEffortOptions('high', 'priority')).toEqual({ effort: 'high' })
+  })
+
+  it('offers Ultracode as a switch beside the efforts on xhigh models while available', async () => {
     const fake = harness(capture.getSettingsApplied.discovery)
     const models = await new ClaudeCodeAdapter({ createQuery: fake.createQuery }).listModels()
     const efforts = (id: string) => models.find((model) => model.id === id)?.reasoningEfforts
+    const tiers = (id: string) =>
+      models.find((model) => model.id === id)?.serviceTiers.map((tier) => tier.id)
 
     for (const id of ['opus', 'sonnet', 'haiku', 'claude-fable-5-1[1m]', 'claude-opus-4-7']) {
-      expect(efforts(id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'])
+      expect(efforts(id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+      expect(tiers(id)).toEqual(['ultracode'])
     }
+    expect(tiers('claude-opus-4-6')).toEqual([])
     // Claude Code reports Ultracode unavailable on a model without xhigh.
     expect(capture.getSettingsApplied.opus46Ultracode).toMatchObject({ ultracodeAvailable: false })
     expect(efforts('claude-opus-4-6')).toEqual(['low', 'medium', 'high', 'max'])
@@ -132,6 +147,7 @@ describe('Claude Ultracode effort level', () => {
     const fake = harness(applied)
     const models = await new ClaudeCodeAdapter({ createQuery: fake.createQuery }).listModels()
     expect(models.some((model) => model.reasoningEfforts.includes('ultracode'))).toBe(false)
+    expect(models.some((model) => model.serviceTiers.length > 0)).toBe(false)
     expect(models.find((model) => model.id === 'opus')?.reasoningEfforts).toEqual([
       'low',
       'medium',
@@ -168,6 +184,33 @@ describe('Claude Ultracode effort level', () => {
       expect(fake.inputs).toHaveLength(2)
       expect(fake.inputs[1]!.options).toMatchObject({
         effort: 'xhigh',
+        settings: { ultracode: true },
+      })
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('turns Ultracode on beside the chosen effort and off again with a restart', async () => {
+    const fake = harness(capture.getSettingsApplied.opusUltracode)
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    try {
+      const thread = await adapter.startThread('/repo', {
+        model: 'claude-opus-5-5',
+        effort: 'medium',
+        serviceTier: 'ultracode',
+      })
+      expect(fake.inputs[0]!.options).toMatchObject({
+        effort: 'medium',
+        settings: { ultracode: true },
+      })
+      await adapter.prepareTurn(thread.id, { serviceTier: undefined })
+      expect(fake.inputs).toHaveLength(2)
+      expect(fake.inputs[1]!.options.effort).toBe('medium')
+      expect(fake.inputs[1]!.options).not.toHaveProperty('settings')
+      await adapter.prepareTurn(thread.id, { effort: 'max', serviceTier: 'ultracode' })
+      expect(fake.inputs[2]!.options).toMatchObject({
+        effort: 'max',
         settings: { ultracode: true },
       })
     } finally {

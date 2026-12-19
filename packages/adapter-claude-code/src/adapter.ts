@@ -505,21 +505,32 @@ function claudeModel(
 }
 
 /**
- * Ultracode is the top level of Claude's effort control, but it is not an API
- * effort. claude 2.1.296 reads it as the session-scoped `ultracode` flag setting:
- * xhigh effort plus standing dynamic-workflow orchestration. That is what its
- * own `--effort ultracode` alias resolves to, so this sends the same pair.
+ * Ultracode is not an effort level. claude 2.1.332 reads it as the session-scoped
+ * `ultracode` flag setting, "standing dynamic-workflow orchestration at any effort
+ * level" (its settings schema), switched with `/effort ultracode on|off` beside the
+ * level. So it is offered as a switch of its own, the model's `ultracode` tier,
+ * and a turn on it sends the chosen effort with `settings: { ultracode: true }`.
+ * An effort of `ultracode`, as chats saved before the switch carry, still means
+ * the pair its own `--effort ultracode` alias resolves to: xhigh with ultracode on.
  */
 export const CLAUDE_ULTRACODE_EFFORT = 'ultracode'
+export const CLAUDE_ULTRACODE_TIER = {
+  id: 'ultracode',
+  name: 'Ultracode',
+  description: 'Dynamic workflows on every task, at any effort',
+}
 
 export function claudeEffortOptions(
   effort: string | undefined,
+  serviceTier?: string | undefined,
 ): Pick<ClaudeQueryOptions, 'effort' | 'settings'> {
-  if (effort === undefined) return {}
-  const level = ClaudeEffortSchema.parse(effort)
-  return level === CLAUDE_ULTRACODE_EFFORT
-    ? { effort: 'xhigh', settings: { ultracode: true } }
-    : { effort: level }
+  const level = effort === undefined ? undefined : ClaudeEffortSchema.parse(effort)
+  const ultracode = level === CLAUDE_ULTRACODE_EFFORT || serviceTier === CLAUDE_ULTRACODE_TIER.id
+  const sent = level === CLAUDE_ULTRACODE_EFFORT ? 'xhigh' : level
+  return {
+    ...(sent ? { effort: sent } : {}),
+    ...(ultracode ? { settings: { ultracode: true } } : {}),
+  }
 }
 
 /**
@@ -529,8 +540,8 @@ export function claudeEffortOptions(
  */
 function withUltracode(model: Model, ultracodeAvailable: boolean): Model {
   if (!ultracodeAvailable || !model.reasoningEfforts.includes('xhigh')) return model
-  if (model.reasoningEfforts.includes(CLAUDE_ULTRACODE_EFFORT)) return model
-  return { ...model, reasoningEfforts: [...model.reasoningEfforts, CLAUDE_ULTRACODE_EFFORT] }
+  if (model.serviceTiers.some((tier) => tier.id === CLAUDE_ULTRACODE_TIER.id)) return model
+  return { ...model, serviceTiers: [...model.serviceTiers, CLAUDE_ULTRACODE_TIER] }
 }
 
 async function readClaudeAppliedSettings(
@@ -571,6 +582,8 @@ export type ClaudeStartOptions = {
   instructions?: string | undefined
   model?: string | undefined
   effort?: string | undefined
+  /** A tier the model declares; `ultracode` turns Ultracode on beside the effort. */
+  serviceTier?: string | undefined
   approval?: ApprovalMode | undefined
   ephemeral?: boolean | undefined
   mcpServers?: McpServerConfig[] | undefined
@@ -600,7 +613,7 @@ export function claudeContextEnvironment(context: ProviderContextSettings | unde
   }
 }
 
-export type ClaudeTurnOptions = Pick<ClaudeStartOptions, 'model' | 'effort'> & {
+export type ClaudeTurnOptions = Pick<ClaudeStartOptions, 'model' | 'effort' | 'serviceTier'> & {
   /** The turn only plans, in Claude Code's plan permission mode. Absent: plan mode ends. */
   plan?: boolean | undefined
 }
@@ -618,7 +631,7 @@ function applyClaudeTurnOptions(
 ): ClaudeStartOptions {
   if (Object.keys(next).length === 0) return current
   const merged = { ...current }
-  for (const field of ['model', 'effort'] as const) {
+  for (const field of ['model', 'effort', 'serviceTier'] as const) {
     if (!(field in next)) continue
     const value = next[field]
     if (value === undefined) delete merged[field]
@@ -976,7 +989,10 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
   /** Let the owner collect losses from an effort restart before it composes this prompt. */
   prepareTurn(threadId: string, options: ClaudeTurnOptions): Promise<void> | undefined {
-    if (!('effort' in options) || options.effort === this.#options.effort) return
+    const effortSame = !('effort' in options) || options.effort === this.#options.effort
+    const tierSame =
+      !('serviceTier' in options) || options.serviceTier === this.#options.serviceTier
+    if (effortSame && tierSame) return
     return this.#configure(() => this.#applyTurnOptions(threadId, options))
   }
 
@@ -1015,7 +1031,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
     const previous = this.#options
     const next = applyClaudeTurnOptions(previous, options)
-    if (previous.effort !== next.effort) {
+    if (previous.effort !== next.effort || previous.serviceTier !== next.serviceTier) {
       await this.#restartSession(next)
     } else if (previous.model !== next.model) {
       const query = this.#requireQuery()
@@ -1677,7 +1693,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const promptQueue = new PromptQueue()
     const abort = new AbortController()
     this.#queryAbort = abort
-    const effortOptions = claudeEffortOptions(options.effort)
+    const effortOptions = claudeEffortOptions(options.effort, options.serviceTier)
     const codeModeOptions =
       this.#codeModeSession && typeof effortOptions.settings !== 'string'
         ? { settings: withClaudeCodeMode(effortOptions.settings) }
@@ -1752,7 +1768,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           }
           if (this.#query !== query || abort.signal.aborted)
             throw new Error('Claude session is closed')
-          if (options.effort === CLAUDE_ULTRACODE_EFFORT) this.#confirmUltracode(query)
+          if (claudeEffortOptions(options.effort, options.serviceTier).settings)
+            this.#confirmUltracode(query)
           this.#settleMcp(query, generation)
         })(),
         this.#startupTimeoutMs,
