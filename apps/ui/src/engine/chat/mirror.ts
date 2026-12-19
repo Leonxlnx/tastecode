@@ -55,7 +55,7 @@ import {
   type ToolRow,
   type UserRow,
 } from './items'
-import { allowedBy, ALWAYS, EXTRA_ACCESS, risk, TOOL, turnScoped, turnSiteOf } from './words'
+import { allowedBy, ALWAYS, doingOf, EXTRA_ACCESS, risk, TOOL, turnScoped, turnSiteOf } from './words'
 
 export type Entry = { seq?: number | undefined; event: DomainEvent }
 
@@ -542,7 +542,24 @@ export class ChatMirror {
       const made = toolRow(row, kept, this.cwd)
       if (made.file && this.turn) this.turn.files = mergeFiles(this.turn.files, [made.file])
     }
-    this.put(this.asking(toolRow(row, kept, this.cwd)))
+    const shown = this.asking(toolRow(row, kept, this.cwd))
+    this.put(shown)
+    this.doingNow(row, shown)
+  }
+
+  /** The step the line over the chat box names: the one that started last and still runs.
+      Once it ends the line goes back to its word until the next step starts. Told only when
+      a step starts or ends, never per streamed piece. */
+  private doingStep: string | undefined
+  private doingNow(row: string, shown: ToolRow): void {
+    if (shown.state === 'running') {
+      this.doingStep = row
+      const doing = doingOf(shown)
+      if (this.info.doing !== doing) this.tell({ doing })
+    } else if (this.doingStep === row) {
+      this.doingStep = undefined
+      if (this.info.doing) this.tell({ doing: '' })
+    }
   }
 
   /** A row as it stands while an ask about it is open: asking, with "don't ask again". */
