@@ -17,12 +17,17 @@ import { RESET_WORDS } from './ResetButton'
 
 export const resetInAgentLabel = (agent: Pick<Agent, 'name'>) => `Reset in ${agent.name}`
 
-/** The words, for the owner to review. */
+/** The words, for the owner to review: each one is said only here. */
 export const RESET_IN_AGENT_WORDS = {
   ask: (agent: Pick<Agent, 'name'>) =>
     `${agent.name} may reset your 5-hour limit right away, which uses your weekly limit.`,
   cancel: RESET_WORDS.cancel,
   confirm: 'Yes, reset now',
+  /** The way out of the open dialog, on the account's row (the sign-in's own word). */
+  close: 'Cancel',
+  /** The line over the open dialog's terminal. */
+  terminal: (agentPossessive: string, product: string) =>
+    `${agentPossessive} own limit reset. ${product} types nothing into it. Cancel it when you are done.`,
 } as const
 
 export function ResetInAgent({

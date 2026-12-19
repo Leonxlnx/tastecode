@@ -63,7 +63,7 @@ import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
-import { ResetInAgent } from './ResetInAgent'
+import { RESET_IN_AGENT_WORDS, ResetInAgent } from './ResetInAgent'
 import { WINDOWS } from './system'
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from './theme'
 import { Tip } from './Tip'
@@ -147,7 +147,10 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
   // An open limit-reset dialog is ended the way a sign-in is: its agent stays open after it.
   const act =
     account.signingIn || account.resetTerminal
-      ? { label: 'Cancel', run: () => cancelSignIn(agent.id, account.id) }
+      ? {
+          label: account.signingIn ? 'Cancel' : RESET_IN_AGENT_WORDS.close,
+          run: () => cancelSignIn(agent.id, account.id),
+        }
       : account.signedIn === null && !account.problem
         ? null
         : !account.signedIn
@@ -231,7 +234,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             account={account.id}
             terminal={account.resetTerminal}
             label={`${possessive(agent.name)} limit reset`}
-            note={`${possessive(agent.name)} own limit reset. ${PRODUCT_NAME} types nothing into it. Cancel it when you are done.`}
+            note={RESET_IN_AGENT_WORDS.terminal(possessive(agent.name), PRODUCT_NAME)}
           />
         </Suspense>
       )}
