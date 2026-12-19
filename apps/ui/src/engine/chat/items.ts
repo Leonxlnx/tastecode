@@ -108,8 +108,6 @@ function ownToolWords(
   tool: string,
   fields: Record<string, unknown>,
 ): { tool: ChatToolKind; title: string; detail?: string } | undefined {
-  // The row's name made from the tool's id, as every tool without words of its own has it.
-  const named = plain(tool) || tool
   const url = str(fields['url'])
   const selector = oneLine(str(fields['selector']), 120)
   const point =
@@ -127,35 +125,35 @@ function ownToolWords(
   switch (tool) {
     case 'browser_open':
     case 'browser_navigate':
-      return words(opens, named, site(url))
+      return words(opens, TOOL.browserOpen, site(url))
     case 'browser_click':
-      return words('other', named, selector || point)
+      return words('other', TOOL.browserClick, selector || point)
     case 'browser_type':
-      return words('other', named, selector)
+      return words('other', TOOL.browserType, selector)
     case 'browser_scroll':
-      return words('other', named)
+      return words('other', TOOL.browserScroll)
     case 'browser_read_text':
-      return words('other', named, selector)
+      return words('other', TOOL.browserRead, selector)
     case 'browser_screenshot':
-      return words('other', named)
+      return words('other', TOOL.browserLook)
     case 'browser_console':
-      return words('other', named)
+      return words('other', TOOL.browserConsole)
     case 'computer_screenshot':
-      return words('other', named)
+      return words('other', TOOL.computerLook)
     case 'computer_click':
-      return words('other', named, point)
+      return words('other', TOOL.computerClick, point)
     case 'computer_type':
-      return words('other', named)
+      return words('other', TOOL.computerType)
     case 'computer_key':
-      return words('other', named, oneLine(str(fields['keys']), 60))
+      return words('other', TOOL.computerKey, oneLine(str(fields['keys']), 60))
     case 'computer_scroll':
-      return words('other', named, point)
+      return words('other', TOOL.computerScroll, point)
     case 'app_read':
-      return words('read', 'Read the app')
+      return words('read', TOOL.appRead)
     case 'app_change':
       return words(
         'other',
-        'Changed a setting',
+        TOOL.appChange,
         `${oneLine(str(fields['key']), 40)}: ${oneLine(String(fields['value'] ?? ''), 40)}`,
       )
   }
