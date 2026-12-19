@@ -32,7 +32,7 @@ describe('the line over the chat box while a step runs', () => {
     const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
     const grep = { id: 'b', type: 'tool_call' as const, text: 'Grep\n{"pattern":"peek"}' }
     expect(doingAfter([started, step(read), step(grep), step(read, false)])).toBe(
-      'Searching for peek',
+      'Searching for "peek" in the chat\'s folder',
     )
     expect(doingAfter([started, step(read), step(read, false)])).toBe('')
   })
