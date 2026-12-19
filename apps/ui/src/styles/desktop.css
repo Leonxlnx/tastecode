@@ -1811,14 +1811,24 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: none;
 }
 
-/* So narrow that the effort may go under the model: no hairline left hanging at a line's end. */
+/* So narrow that the effort may go under the model: no hairline left hanging at a line's end,
+   and the two buttons hold their words more closely, so a short pair (Opus 5.5, High) still
+   shares one line beside Send. */
 @container yl-chat (width < 256px) {
   .yl-chat__model {
-    column-gap: 6px;
+    column-gap: 2px;
   }
 
   .yl-chat__model > .yl-chat__sep {
     display: none;
+  }
+
+  .yl-chat .yl-chat__model .yl-chat__part--model {
+    padding-inline: 6px 4px;
+  }
+
+  .yl-chat .yl-chat__model .nd-effort-trigger {
+    padding-inline: 6px 4px;
   }
 }
 
