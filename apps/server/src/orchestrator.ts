@@ -1,7 +1,12 @@
 import { isDesignBriefAttachment } from '@harness/design-agent/attachment'
 import { isCreatifyAttachment } from './creatify.js'
 import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
-import { DEFAULT_ACCOUNT_ID, ProviderIdSchema, PRODUCT_NAME } from '@harness/contracts'
+import {
+  BackgroundTaskSchema,
+  DEFAULT_ACCOUNT_ID,
+  ProviderIdSchema,
+  PRODUCT_NAME,
+} from '@harness/contracts'
 import type { BackgroundTask } from '@harness/contracts'
 import {
   providerRuntime,
@@ -316,6 +321,17 @@ type PendingTurnStart = {
   stopsBefore: number
 }
 type QueueDrain = { queueId: string; completedTurnId?: string }
+/** The longest description the contract lets a background task carry (BackgroundTaskSchema). */
+const TASK_DESCRIPTION_MAX = 2000
+/** A background task's description within that bound: cut on a character boundary, with an ellipsis. */
+function fitTaskDescription(text: string): string {
+  if (text.length <= TASK_DESCRIPTION_MAX) return text
+  let end = TASK_DESCRIPTION_MAX - 1
+  // Never half of a surrogate pair.
+  const last = text.charCodeAt(end - 1)
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1
+  return `${text.slice(0, end)}…`
+}
 /** Who asked a Stop, for the queue's log lines: client is a client's thread.interrupt (the
     window's Stop, or any other client). */
 type StopCause = string
@@ -5162,12 +5178,17 @@ export class Orchestrator {
     const was = this.#backgroundTaskLists.get(threadId) ?? []
     if (!was.length && !tasks.length) return
     const now = Date.now()
-    const next = tasks.map((task): BackgroundTask => ({
-      threadId,
-      id: task.id,
-      description: task.description,
-      startedAt: was.find((one) => one.id === task.id)?.startedAt ?? now,
-    }))
+    // Whatever agent reports them: a row the contract would refuse is never sent, because a
+    // client drops a whole list for one such row. A long description is cut to fit.
+    const next = tasks.flatMap((task): BackgroundTask[] => {
+      const row: BackgroundTask = {
+        threadId,
+        id: task.id,
+        description: fitTaskDescription(task.description),
+        startedAt: was.find((one) => one.id === task.id)?.startedAt ?? now,
+      }
+      return BackgroundTaskSchema.safeParse(row).success ? [row] : []
+    })
     if (
       next.length === was.length &&
       next.every((task, i) => task.id === was[i]!.id && task.description === was[i]!.description)

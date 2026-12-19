@@ -15,9 +15,10 @@ import type {
   SDKUserMessage,
   SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk'
-import type { DomainEvent, Item } from '@harness/contracts'
+import { methods, type DomainEvent, type Item } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  boundedTaskDescription,
   ClaudeCodeAdapter,
   CLAUDE_CAPABILITIES,
   CLAUDE_MODELS,
@@ -4374,6 +4375,40 @@ describe('Claude scheduled wake-ups', () => {
     } as unknown as SDKMessage)
     await tick()
     expect(told).toEqual([[{ id: 'b1', description: 'python -m http.server 8765' }], []])
+  })
+
+  it('cuts a background task’s description to the contract’s 2000 characters, and lists no id past 200', async () => {
+    const { adapter, query } = await looping()
+    const long = `node serve.js ${'--flag=value '.repeat(400)}`
+    query.emitMessage({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [
+        { task_id: 'b1', task_type: 'local_bash', description: long },
+        { task_id: 'b2', task_type: 'local_bash', description: 'npm run dev' },
+        { task_id: 'x'.repeat(201), task_type: 'local_bash', description: 'too long an id' },
+      ],
+      uuid: crypto.randomUUID(),
+      session_id: 'session-1',
+    } as unknown as SDKMessage)
+    await tick()
+    const [cut, plain, ...rest] = adapter.backgroundTaskList()
+    expect(rest).toEqual([])
+    expect(plain).toEqual({ id: 'b2', description: 'npm run dev' })
+    expect(cut!.description).toHaveLength(2000)
+    expect(cut!.description).toBe(`${long.slice(0, 1999)}…`)
+    // The list is one the contract accepts whole.
+    expect(
+      methods['backgroundTasks.list'].result.safeParse({
+        tasks: adapter
+          .backgroundTaskList()
+          .map((task) => ({ ...task, threadId: 'th1', startedAt: 1 })),
+      }).success,
+    ).toBe(true)
+    // Never half of a character: an emoji that straddles the cut goes whole.
+    const emoji = `${'a'.repeat(1998)}😀😀`
+    expect(boundedTaskDescription(emoji)).toBe(`${'a'.repeat(1998)}…`)
+    expect(boundedTaskDescription('short')).toBe('short')
   })
 
   it('ends the hold with the process that kept the schedule', async () => {

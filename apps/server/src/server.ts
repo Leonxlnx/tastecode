@@ -184,6 +184,9 @@ function reportStartupMilestone(name: string): void {
 export const LIMIT_RESET_WINDOW_ONLY =
   'A limit reset can be opened and answered only in the app’s own window.'
 
+export const BACKGROUND_TASK_STOP_WINDOW_ONLY =
+  'A background task can be stopped only in the app’s own window.'
+
 /** The terminal a `terminal.input` request names, before its parameters are checked. */
 function terminalIdOf(params: unknown): string {
   const value =
@@ -1214,6 +1217,12 @@ export function startServer(
         (method === 'terminal.input' && limitResetTerminals.has(terminalIdOf(params))))
     ) {
       respondError(socket, id, ErrorCode.FORBIDDEN, LIMIT_RESET_WINDOW_ONLY)
+      return
+    }
+    // Stopping a background task ends work a chat's agent started for the person: only the
+    // app's own window asks for it, never another program on this computer.
+    if (method === 'backgroundTasks.stop' && clientKind(socket) !== 'desktop') {
+      respondError(socket, id, ErrorCode.FORBIDDEN, BACKGROUND_TASK_STOP_WINDOW_ONLY)
       return
     }
     // Whatever anything but the proven window does to a chat (a prompt, an answer to any

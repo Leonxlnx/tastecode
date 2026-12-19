@@ -583,6 +583,23 @@ export type ClaudeAdapterEvents = {
 }
 
 const CLAUDE_MCP_CONTROL_UNSUPPORTED = `This Claude Code version cannot manage MCP servers from ${PRODUCT_NAME}. Update Claude Code.`
+/** The bounds of a background task in the contract (BackgroundTaskSchema: id 200, description 2000). */
+const BACKGROUND_TASK_ID_MAX = 200
+const BACKGROUND_TASK_DESCRIPTION_MAX = 2000
+
+/**
+ * A task's description within the contract's bound. Claude Code reports a shell task by its
+ * command, which has no bound of its own, and one row past the contract's makes a client
+ * refuse the whole list: a longer one is cut on a character boundary and ends in an ellipsis.
+ */
+export function boundedTaskDescription(text: string): string {
+  if (text.length <= BACKGROUND_TASK_DESCRIPTION_MAX) return text
+  let end = BACKGROUND_TASK_DESCRIPTION_MAX - 1
+  // Never half of a surrogate pair.
+  const last = text.charCodeAt(end - 1)
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1
+  return `${text.slice(0, end)}…`
+}
 /** Claude starts MCP servers in the background; this long is a server still worth waiting for. */
 const MCP_SETTLE_MS = 30_000
 const MCP_SETTLE_POLL_MS = 1_000
@@ -2271,13 +2288,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           task.ambient !== true &&
           task.task_type !== 'local_agent' &&
           typeof task.task_id === 'string' &&
-          task.task_id.trim()
+          task.task_id.trim() &&
+          // An id past the contract's bound cannot be named in a Stop: it is not listed.
+          task.task_id.length <= BACKGROUND_TASK_ID_MAX
             ? [
                 {
                   id: task.task_id,
-                  description: this.#redactor.redact(
-                    (typeof task.description === 'string' && task.description.trim()) ||
-                      task.task_id,
+                  description: boundedTaskDescription(
+                    this.#redactor.redact(
+                      (typeof task.description === 'string' && task.description.trim()) ||
+                        task.task_id,
+                    ),
                   ),
                 },
               ]
