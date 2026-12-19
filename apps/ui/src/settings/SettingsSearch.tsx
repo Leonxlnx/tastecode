@@ -47,6 +47,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'API connections', words: 'api key address endpoint service' },
     { label: 'Computer use', words: 'screen mouse keyboard control' },
     { label: 'Let agents use this computer', words: 'screen mouse control' },
+    { label: 'Reply before working', words: 'replies reply first short answer before tools' },
   ],
   import: [
     { label: 'Import chats', words: 'bring in sessions history claude codex existing' },
