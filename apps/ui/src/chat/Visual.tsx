@@ -460,6 +460,13 @@ const PICTURES = new Set([
   'sequence',
 ])
 
+/**
+ * Charts appear once, whole and at their final size: the drawing fades in as one picture, and
+ * nothing in it grows, draws itself or gains its labels afterwards (a bar caught growing reads
+ * as a wrong value). Styles: chat.css (`.yl-vis[data-whole]`).
+ */
+const WHOLE = new Set([...PICTURES, 'stats'])
+
 function Broken({ source }: { source: string }) {
   const [open, setOpen] = useState(false)
   return (
@@ -558,6 +565,7 @@ export function Visual({ source, open }: { source: string; open: boolean }) {
         ref={box}
         className="yl-vis"
         data-type={spec?.type}
+        data-whole={(spec && WHOLE.has(spec.type)) || undefined}
         data-drawing={spec ? undefined : ''}
         data-still={!born || undefined}
         aria-busy={spec ? undefined : true}

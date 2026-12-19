@@ -217,6 +217,36 @@ describe('Visual', () => {
     expect(card?.hasAttribute('data-drawing')).toBe(false)
   })
 
+  it('draws a chart once, whole: every bar and value label at the first paint, fading as one', async () => {
+    const spec = JSON.stringify({
+      type: 'columns',
+      title: 'Correct digits',
+      items: [
+        ['x0', 3],
+        ['x1', 12],
+        ['x2', 29],
+        ['x3', 59],
+        ['x4', 118],
+      ],
+    })
+    await draw(<Visual source={spec.slice(0, 40)} open />)
+    await draw(<Visual source={spec} open />)
+    const card = page.querySelector('figure.yl-vis')
+    expect(card?.hasAttribute('data-whole')).toBe(true)
+    expect(card?.hasAttribute('data-still')).toBe(false)
+    expect(page.querySelectorAll('.yl-vis__colbar')).toHaveLength(5)
+    expect([...page.querySelectorAll('.yl-vis__colvalue')].map((t) => t.textContent)).toEqual([
+      '3',
+      '12',
+      '29',
+      '59',
+      '118',
+    ])
+    // Lists that are not pictures keep their row-by-row entrance.
+    await draw(<Visual source={JSON.stringify({ type: 'steps', items: ['a', 'b'] })} open />)
+    expect(page.querySelector('figure.yl-vis')?.hasAttribute('data-whole')).toBe(false)
+  })
+
   it('draws a visual from history still: no entrance again', async () => {
     await draw(<Visual source={JSON.stringify({ type: 'bars', items: [['a', 1]] })} open={false} />)
     expect(page.querySelector('figure.yl-vis')?.hasAttribute('data-still')).toBe(true)
