@@ -31,6 +31,7 @@ import type {
   AccountContextSettings,
   AccountId,
   AccountRuntimeSetting,
+  AgentNoteSettings,
   ApprovalMode,
   BackgroundModelPreference,
   ComposerDefaults,
@@ -94,6 +95,7 @@ const SCHEDULES_SETTING = 'schedules'
 const SUBAGENT_OTHER_PROVIDERS_SETTING = 'subagent-other-providers'
 const SUBAGENT_ACCOUNTS_SETTING = 'subagent-accounts'
 const COMPUTER_USE_SETTING = 'computer-use'
+const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const CLI_VERSIONS_SETTING = 'cli-versions'
 const INSTALL_SIGN_INS_SETTING = 'install-sign-ins'
@@ -202,6 +204,8 @@ export type StoredSidebarThread = {
   pinned: boolean
   createdAt: number
   closedAt?: number | undefined
+  /** The private checkout folder this chat works in, when it is isolated. */
+  worktreePath?: string | undefined
   worktreeBranch?: string | undefined
   lifecycle: ThreadLifecycle
   unread: boolean
@@ -826,6 +830,7 @@ type SidebarThreadRow = Pick<
   | 'pinned'
   | 'created_at'
   | 'closed_at'
+  | 'worktree_path'
   | 'worktree_branch'
   | 'lifecycle_state'
   | 'lifecycle_at'
@@ -1428,7 +1433,7 @@ export class Store {
     this.#listSidebarThreads = this.#db.prepare(
       `SELECT t.id, t.project_path, t.provider, t.agent, t.connection_id, t.account_id, t.title,
               t.pinned, t.created_at, t.closed_at,
-              t.worktree_branch, t.lifecycle_state, t.lifecycle_at, t.lifecycle_reason, t.wake_at,
+              t.worktree_path, t.worktree_branch, t.lifecycle_state, t.lifecycle_at, t.lifecycle_reason, t.wake_at,
               t.keep_active, t.woke_at, t.unread, t.continued_from, t.last_active_at,
               s.model AS settings_model
        FROM threads t LEFT JOIN thread_settings s ON s.thread_id = t.id
@@ -2007,8 +2012,8 @@ export class Store {
       return updated
     })
     this.#updateSidebarThread(threadId, (thread) => {
-      if (thread.worktreeBranch === undefined) return thread
-      const { worktreeBranch: _worktreeBranch, ...updated } = thread
+      if (thread.worktreePath === undefined && thread.worktreeBranch === undefined) return thread
+      const { worktreePath: _worktreePath, worktreeBranch: _worktreeBranch, ...updated } = thread
       return updated
     })
   }
@@ -3007,6 +3012,20 @@ export class Store {
   setSubagentAccounts(accounts: SubagentAccounts): SubagentSettings {
     this.#writeAppSetting.run(SUBAGENT_ACCOUNTS_SETTING, accounts)
     return this.subagentSettings()
+  }
+
+  /** The notes added to every chat's agent; reply first is on until the user turns it off. */
+  agentNoteSettings(): AgentNoteSettings {
+    const replyFirst = sqliteRow<StringValueRow>(this.#readAppSetting, REPLY_FIRST_SETTING)?.value
+    return { replyFirst: replyFirst !== 'false' }
+  }
+
+  updateAgentNoteSettings(settings: {
+    [Key in keyof AgentNoteSettings]?: AgentNoteSettings[Key] | undefined
+  }): AgentNoteSettings {
+    if (settings.replyFirst !== undefined)
+      this.#writeAppSetting.run(REPLY_FIRST_SETTING, String(settings.replyFirst))
+    return this.agentNoteSettings()
   }
 
   /** Whether agents may use the computer (screen, mouse, keyboard); off until the user turns it on. */
@@ -6594,6 +6613,7 @@ function toSidebarThread(row: SidebarThreadRow): StoredSidebarThread | undefined
     pinned: row.pinned === 1,
     createdAt: Number(row.created_at),
     ...(row.closed_at === null ? {} : { closedAt: Number(row.closed_at) }),
+    ...(row.worktree_path === null ? {} : { worktreePath: row.worktree_path }),
     ...(row.worktree_branch === null ? {} : { worktreeBranch: row.worktree_branch }),
     lifecycle: toThreadLifecycle(row),
     unread: row.unread === 1,

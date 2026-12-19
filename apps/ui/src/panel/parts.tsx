@@ -2,6 +2,8 @@ import type { MouseEvent, ReactNode } from 'react'
 import { FolderOpenIcon } from '../pages/NavIcons'
 import { Tip } from '../Tip'
 import { useCurrentChat, useSummary } from '../chat/store'
+import { chatFolder } from '../chat/folder'
+import { useGoneFolders } from '../features/sidebar/gone'
 import { shortPath } from '../paths'
 import { folderName, NO_FOLDER } from '../places'
 import { openFolder, projectOf, useWorkspace } from '../workspace'
@@ -93,18 +95,30 @@ export function useFolder(): {
   display: string
   none: boolean
   chat: boolean
+  /** The folder is a project's folder that is gone (moved or deleted) as the server last looked. */
+  gone: boolean
 } {
   const workspace = useWorkspace()
   const current = useCurrentChat()
   const summary = useSummary(current)
+  const goneFolders = useGoneFolders()
+  const goneAt = (path: string | null) => path !== null && goneFolders.has(path)
   if (summary) {
-    const path = summary.cwd || summary.work || null
+    // A chat in its own checkout works there: its files, changes and terminals are in it.
+    const path = chatFolder(summary)
     return {
       path,
       name: summary.cwd ? folderName(summary.cwd) : 'No folder',
-      display: summary.cwd ? shortPath(summary.cwd) : path ? "This chat's own folder" : '',
+      display: summary.checkout
+        ? shortPath(summary.checkout)
+        : summary.cwd
+          ? shortPath(summary.cwd)
+          : path
+            ? "This chat's own folder"
+            : '',
       none: !path,
       chat: true,
+      gone: goneAt(path),
     }
   }
   const project = projectOf(workspace)
@@ -114,6 +128,7 @@ export function useFolder(): {
     display: project.path,
     none: project === NO_FOLDER,
     chat: false,
+    gone: goneAt(project.opened ? project.id : null),
   }
 }
 

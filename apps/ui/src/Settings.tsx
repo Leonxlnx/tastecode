@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { WAITING_KEYS } from './features/waiting/keys'
-import { WAITING_WORDS } from './features/waiting/items'
+import { panelKeyRows, windowKeyGroups, type KeyRow } from './appKeys'
 import type { Agent, AgentAccount, GitHubStatus } from '@yolren/contracts'
 import {
   addAccount,
@@ -56,7 +55,6 @@ import {
   ToolIcon,
 } from './icons'
 import { settingsProjectOf, useWorkspace } from './workspace'
-import { panelTools } from './RightPanel'
 import { ChevronIcon } from './pages/NavIcons'
 import { PRODUCT_NAME } from './product'
 import { ProviderLogo } from './ProviderLogo'
@@ -79,9 +77,12 @@ import { browserProfileAvailable } from './features/browser/shell'
 import { Appearance as Backdrop, AppearanceNavIcon } from './features/backdrop/Appearance'
 import { renameAccount } from './features/agentset/store'
 import { closeInnermost, useEscapeCloses } from './settings/escape'
+import { SettingsSearch } from './settings/SettingsSearch'
 import { Looking } from './settings/Looking'
 import { limitsUnread } from './engine/agents/limits'
 import { keepSettingsScroll, settingsScrollFor } from './settings/place'
+import { possessive } from './possessive'
+import { isRawProblem, plainProblem } from './settings/problem'
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -93,7 +94,7 @@ const HIGH = 80
 function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Starting' }
-  if (account.problem) return { text: account.problem, high: true }
+  if (account.problem) return { text: plainProblem(account.problem), high: true }
   if (account.signedIn === null) return { text: 'Checking' }
   if (!account.signedIn) return { text: 'Signed out' }
   if (account.metered) return { text: 'Billed by use' }
@@ -168,7 +169,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           <span
             className="yl-set__state"
             data-high={state.high ? '' : undefined}
-            title={state.text}
+            title={account.problem && isRawProblem(account.problem) ? account.problem : state.text}
           >
             {account.signingIn && <RunningIcon kind="chase" />}
             <span className="yl-set__state-text">{state.text}</span>
@@ -246,11 +247,15 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             )}
             {account.label && account.email && <p className="yl-set__note">{account.email}</p>}
             {account.org && <p className="yl-set__note">{account.org}</p>}
+            {account.problem && isRawProblem(account.problem) && (
+              <p className="yl-set__note">{account.problem}</p>
+            )}
             {renameError && <p className="yl-set__note yl-set__note--error">{renameError}</p>}
             {account.builtIn ? (
               <>
                 <p className="yl-set__note">
-                  {agent.name}’s own sign-in on this computer. Sign it out in {agent.name}.
+                  {possessive(agent.name)} own sign-in on this computer. Sign it out in {agent.name}
+                  .
                 </p>
                 {canRename && (
                   <div className="yl-set__ask">
@@ -377,21 +382,25 @@ export function Toggle({
   )
 }
 
-export type SettingsSection =
-  | 'general'
-  | 'appearance'
-  | 'agents'
-  | 'import'
-  | 'models'
-  | 'usage'
-  | 'connections'
-  | 'github'
-  | 'phone'
-  | 'skills'
-  | 'schedules'
-  | 'browser'
-  | 'shortcuts'
-  | 'about'
+/** Every page Settings has; the search index (settings/SettingsSearch.tsx) must know each one. */
+export const SETTINGS_SECTION_IDS = [
+  'general',
+  'appearance',
+  'agents',
+  'import',
+  'models',
+  'usage',
+  'connections',
+  'github',
+  'phone',
+  'skills',
+  'schedules',
+  'browser',
+  'shortcuts',
+  'about',
+] as const
+
+export type SettingsSection = (typeof SETTINGS_SECTION_IDS)[number]
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: 'general', label: 'General', icon: <SettingsIcon /> },
@@ -913,38 +922,11 @@ function GitHub() {
 }
 
 const mod = (key: string) => (MAC ? `⌘${key}` : `Ctrl ${key}`)
-const alt = (key: string) => (MAC ? `⌥⌘${key}` : `Ctrl Alt ${key}`)
-/** A Terminal sends these Ctrl keys to its shell, which has its own use for them (Terminal.tsx
-    leftToApp); with ⌘ on a Mac the app keeps them. */
-const notInTerminal = (label: string) => (MAC ? label : `${label} (not in a Terminal)`)
+const pairs = (rows: KeyRow[]) => rows.map((row) => [row.label, row.keys] as [string, string])
 
 function shortcutGroups(): { name: string; keys: [string, string][] }[] {
   return [
-    {
-      name: 'Everywhere',
-      keys: [
-        [notInTerminal('Search'), mod('K')],
-        [WAITING_WORDS.title, WAITING_KEYS],
-        ['Settings', mod(',')],
-        ['Keyboard shortcuts', mod('/')],
-        [notInTerminal('Open or close the sidebar'), mod('B')],
-        [notInTerminal('Open or close the right panel'), alt('B')],
-        [notInTerminal('Hide the chat'), alt('E')],
-        ['Zoom in', mod('+')],
-        ['Zoom out', mod('-')],
-        ['Actual size', mod('0')],
-      ],
-    },
-    {
-      name: 'Tabs',
-      keys: [
-        [notInTerminal('New tab'), mod('T')],
-        [notInTerminal('Close tab'), mod('W')],
-        ['Go to a tab', MAC ? '⌘1 – ⌘9' : 'Ctrl 1 – 9'],
-        ['Next tab', MAC ? '⌃Tab' : 'Ctrl Tab'],
-        ['Previous tab', MAC ? '⌃⇧Tab' : 'Ctrl Shift Tab'],
-      ],
-    },
+    ...windowKeyGroups().map((group) => ({ name: group.name, keys: pairs(group.rows) })),
     {
       name: 'Chat',
       keys: [
@@ -961,7 +943,7 @@ function shortcutGroups(): { name: string; keys: [string, string][] }[] {
     },
     {
       name: 'Right panel',
-      keys: panelTools().map((tool) => [tool.label, tool.keys] as [string, string]),
+      keys: pairs(panelKeyRows()),
     },
     {
       name: 'Files',
@@ -1121,6 +1103,8 @@ export function Settings({
       <div className="yl-edge" aria-hidden />
       <header className="yl-set__head">
         <h1 className="yl-set__title">Settings</h1>
+        {/* TasteCode's: search across every section (settings/SettingsSearch.tsx). */}
+        <SettingsSearch sections={SECTIONS} onGo={pick} />
         <button className="yl-set__btn" onClick={onClose}>
           Done
         </button>

@@ -9,6 +9,7 @@ import {
 import {
   AccountIdSchema,
   AccountSchema,
+  AgentNoteSettingsSchema,
   ApprovalDecisionSchema,
   ApprovalModeSchema,
   BackgroundModelPreferenceSchema,
@@ -1228,6 +1229,13 @@ export const ProjectSessionSchema = z.object({
   /** The private checkout branch, when this session is isolated. */
   worktreeBranch: z.string().optional(),
   /**
+   * The folder the session works in when it is isolated: the project's
+   * folder inside its private checkout. Its files, changes, branch and
+   * terminals are there, not in the project folder. Absent for a session that
+   * works in the project folder, and from servers that predate it.
+   */
+  worktreePath: z.string().min(1).optional(),
+  /**
    * The model of the chat's shared setup (`thread.settings`), so a
    * list can show or filter by it. Absent until a client chose one.
    */
@@ -1625,11 +1633,14 @@ export const methods = {
    * `skills.installFromFolder` copies into the project, for every account, and
    * finds the new skill in that account's list. Older servers ignore the field
    * and answer for the default account.
+   *
+   * `projectPath` absent asks for the skills that come with the app and no
+   * project's own: a chat with no folder has no project to name.
    */
   'skills.list': {
     params: z.object({
       provider: ProviderIdSchema,
-      projectPath: z.string().min(1),
+      projectPath: z.string().min(1).optional(),
       accountId: AccountIdSchema.optional(),
     }),
     result: z.object({
@@ -2140,6 +2151,14 @@ export const methods = {
            * rather than as a project of their own.
            */
           chat: z.boolean().optional(),
+          /**
+           * The project's folder is not there (moved, renamed or deleted) as
+           * the server last looked: its chats cannot start or resume until it
+           * comes back. The server looks again from time to time and announces
+           * `projects.changed` when this flips. Absent while the folder is
+           * there, and from servers that predate it.
+           */
+          missing: z.boolean().optional(),
           sessions: z.array(ProjectSessionSchema),
         }),
       ),
@@ -2803,6 +2822,16 @@ export const methods = {
       accounts: SubagentAccountsSchema.optional(),
     }),
     result: SubagentSettingsSchema,
+  },
+  /** What the app adds to the instructions of every chat's agent (see `AgentNoteSettingsSchema`). */
+  'agentNotes.settings': {
+    params: z.object({}),
+    result: AgentNoteSettingsSchema,
+  },
+  /** An absent field leaves that note as it was. */
+  'agentNotes.updateSettings': {
+    params: AgentNoteSettingsSchema.partial(),
+    result: AgentNoteSettingsSchema,
   },
   /** Current local simulator hub status, platform availability, devices and open sessions. */
   'simulator.state': {

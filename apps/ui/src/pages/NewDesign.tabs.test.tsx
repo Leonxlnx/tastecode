@@ -189,6 +189,22 @@ describe('the strip’s +', () => {
     expect(stubs()).toHaveLength(0)
   })
 
+  it('opens the same New chat tab on the new-chat key (Ctrl+N, Cmd+N)', async () => {
+    await start()
+    await press('n')
+    expect(labels()).toEqual(['New chat', 'New chat'])
+    expect(onLabel()).toBe('New chat')
+  })
+
+  it('lists the new-chat key beside New tab’s in the palette', async () => {
+    await start()
+    await press('k')
+    const item = palette.open!.itemsOf().find((one) => one.label === 'New tab')
+    expect((item as { keys?: string } | undefined)?.keys).toBe(
+      MAC ? '⌘T  or  ⌘N' : 'Ctrl T  or  Ctrl N',
+    )
+  })
+
   it('leaves a Browser tab and a Terminal tab to the palette', async () => {
     await start()
     await press('k')

@@ -1667,6 +1667,22 @@ export class ProviderControls {
     )
   }
 
+  /**
+   * The agent refused a run because the account is signed out. The held sign-in is read once
+   * more, past the cache (a read already on its way answers instead); when it now says signed
+   * out where it said signed in, clients hear that as a sign-in change and read the account.
+   */
+  async recheckAccount(provider: ProviderId, agent?: string): Promise<void> {
+    if (this.#closed) return
+    const entry = this.#accounts.get(accountKey(provider, agent))
+    if (entry?.reading) return
+    const before = entry?.value?.signedIn
+    if (entry) entry.at = Number.NEGATIVE_INFINITY
+    const account = await this.forProvider(provider).account(agent)
+    if (before === true && !account.signedIn && !this.#closed)
+      this.#options.onLogin?.(provider, { loginId: null, success: false, error: null })
+  }
+
   #forgetAccounts(provider: ProviderId): void {
     const prefix = accountKey(provider, undefined)
     this.#accountsAsked.add(prefix)

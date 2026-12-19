@@ -45,7 +45,9 @@ const HELP = HELP_LINKS.map((link) => link.label)
 const MAC = navigator.userAgent.includes('Mac')
 const EXIT_MS = 100
 const HIGH = 80
-const WIDTH = 216
+/** "Ctrl /" is wider than "⌘/", so the Windows and Linux menu is a little wider to fit the row. */
+export const menuWidth = (mac: boolean) => (mac ? 216 : 232)
+const WIDTH = menuWidth(MAC)
 const ICON_MID = 4 + 10 + 8
 
 function Logo({ src }: { src: string }) {

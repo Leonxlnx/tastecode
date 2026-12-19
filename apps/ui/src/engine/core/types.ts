@@ -62,6 +62,14 @@ export interface ProjectsStore {
   readonly known: boolean
   projects(): readonly ServerProject[]
   session(threadId: string): SessionEntry | undefined
+  /** How many lists and list changes the server has sent so far (read or heard). */
+  heard(): number
+  /** How many of them the list shown has taken in: it is newer than anything noted when
+      `heard()` was lower than this, and may be older than anything noted since. */
+  shownHeard(): number
+  /** The count (as `heard()`) at which this chat's own record last came, in a list read or a
+      change that named it; `undefined` while the list has none. */
+  arrived(threadId: string): number | undefined
   /** Reads the list again. Calls made while a read is under way share its answer. */
   refresh(): Promise<void>
   /** A change of ours, shown until the server's list says the same. */

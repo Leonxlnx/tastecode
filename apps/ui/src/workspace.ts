@@ -103,13 +103,18 @@ watchPlaces((places) => {
   for (const place of places) waiting.delete(place.path)
   set({ known: knownOf(places, state.known) })
   if (state.project === NO_FOLDER.id || host.demo) return
+  // A project whose folder is gone (moved or deleted) is listed, but a new chat there could
+  // not start: it is never the one New chat and Ctrl+T start in by themselves.
+  const gone = new Set(places.filter((place) => place.gone).map((place) => place.path))
   const all = allProjects(state.opened)
-  if (!all.some((one) => one.id === state.project)) {
-    // Removed (here, in another window, or before this launch): never a new chat's project
-    // or Settings' "here". The project you picked before it that's still there, else the
-    // folder opened here last that's still there, else No folder. Not kept as your pick.
+  if (!all.some((one) => one.id === state.project) || gone.has(state.project)) {
+    // Removed (here, in another window, or before this launch) or gone from the disk: never
+    // a new chat's project or Settings' "here". The project you picked before it that's still
+    // there, else the folder opened here last that's still there, else No folder. Not kept as
+    // your pick.
     const next =
       [...picked, ...state.opened.map((one) => one.id)]
+        .filter((id) => !gone.has(id))
         .map((id) => all.find((one) => one.id === id))
         .find((one) => one !== undefined) ?? NO_FOLDER
     set({ project: next.id, branch: next === NO_FOLDER ? state.branch : next.main })
@@ -206,6 +211,33 @@ export async function chooseProject(id: string) {
   if (!known) return addFolder(id)
   switchProject(known.id, known === NO_FOLDER ? state.branch : known.main)
   if (known.opened) await refreshProject(known.id, true)
+}
+
+/** Windows paths match whatever their case and a trailing separator; others only exactly. */
+const samePath = (one: string, other: string) => {
+  const trim = (path: string) => path.replace(/[\\/]+$/, '')
+  return /^[a-z]:[\\/]/i.test(one) || one.startsWith('\\\\')
+    ? trim(one).replaceAll('/', '\\').toLowerCase() ===
+        trim(other).replaceAll('/', '\\').toLowerCase()
+    : trim(one) === trim(other)
+}
+
+/** The project a folder already is (opened here or listed by the server), if it is one. */
+export const projectAt = (path: string): string | undefined =>
+  allProjects(state.opened).find((one) => one.id !== NO_FOLDER.id && samePath(one.id, path))?.id
+
+/**
+ * Folders dropped on the sidebar: each becomes a project (as New project › Existing folder
+ * adds one), one that already is a project is not added twice, and the first one dropped
+ * ends up chosen. Answers that project's id.
+ */
+export async function addDroppedFolders(paths: readonly string[]): Promise<string | undefined> {
+  const [first, ...rest] = paths
+  if (first === undefined) return undefined
+  for (const path of rest) if (!projectAt(path)) await addFolder(path)
+  const id = projectAt(first) ?? first
+  await chooseProject(id)
+  return id
 }
 
 export async function openFolder() {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askLost, composerNote } from './composerNote'
+import { askLost, composerNote, goneFolderNote } from './composerNote'
 
 const ready = { agent: true, runner: true, example: false, switchFailed: false }
 
@@ -11,6 +11,15 @@ describe('composerNote', () => {
   it('says why the model cannot run once its agent is named', () => {
     expect(composerNote({ ...ready, agent: false })).toBe('cant-run')
     expect(composerNote({ ...ready, agent: false, runner: false })).toBeNull()
+  })
+
+  it('says a project folder is gone before a send, under only git’s reason', () => {
+    expect(composerNote({ ...ready, gone: true })).toBe('folder-gone')
+    expect(composerNote({ ...ready, agent: false, gone: true })).toBe('folder-gone')
+    expect(composerNote({ ...ready, switchFailed: true, gone: true })).toBe('switch-failed')
+    expect(goneFolderNote('E:/work/app')).toBe(
+      "This chat's folder E:/work/app is gone (moved or deleted). Put it back, or start a new chat in another project.",
+    )
   })
 
   it('names an example project', () => {

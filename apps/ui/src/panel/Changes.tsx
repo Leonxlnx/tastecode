@@ -44,8 +44,13 @@ function split(path: string) {
   return { dir: at < 0 ? '' : path.slice(0, at), name: path.slice(at + 1) }
 }
 
-const keyOf = (change: Change) =>
-  `${change.file}:${change.status}:${change.added}:${change.removed}`
+/**
+ * A file's diff is kept by what it is, never by its +/- counts: an edit made outside the app that
+ * keeps the counts (a typo fixed in a line the agent wrote is still +1 −1), or a file coming back
+ * to counts it had before, would show a diff that is no longer on disk. Open files' diffs are read
+ * again with every look at the folder instead (see `round`).
+ */
+const keyOf = (change: Change) => `${change.file}:${change.status}:${change.from ?? ''}`
 
 type Patch = { patch: string | null; truncated?: boolean }
 
@@ -71,34 +76,24 @@ export function ChangesPane({ active }: PaneProps) {
     summary?.state === 'running' || summary?.state === 'waiting',
     () => setSpins((n) => n + 1),
   )
-  // A file's diff is kept by its counts (keyOf), so a file that comes back to counts it had
-  // before (an undo, then another) showed the diff of that earlier state, and its hunks found
-  // no actions. The server's hunk ids follow the file's content: when they change, the file's
-  // diff is read again.
-  const hunkIds = useRef(new Map<string, string>())
-  useEffect(() => {
-    const changed: string[] = []
-    for (const [path, file] of hunks.files) {
-      const ids = file.hunks.map((hunk) => hunk.id).join(',')
-      const before = hunkIds.current.get(path)
-      if (before !== undefined && before !== ids) changed.push(path)
-      hunkIds.current.set(path, ids)
-    }
-    // A file the server no longer lists (all undone) is read again when it comes back.
-    for (const path of hunkIds.current.keys())
-      if (!hunks.files.has(path)) hunkIds.current.set(path, '')
-    if (changed.length === 0) return
-    setPatches((all) =>
-      Object.fromEntries(
-        Object.entries(all).filter(([key]) => !changed.some((path) => key.startsWith(`${path}:`))),
-      ),
-    )
-  }, [hunks.files])
+  // Each look at the folder (poll, focus, refresh, an action) is one round; an open file's diff
+  // is read again once per round, because the list's counts can't tell that its lines changed.
+  const [round, setRound] = useState(0)
+  const rounds = useRef(0)
+  /** The last round in which the list itself changed (the chat's hunks were read with it). */
+  const listRound = useRef(0)
+  /** The round each open file's diff was last asked for, by keyOf. */
+  const asked = useRef(new Map<string, number>())
+  const opened = useRef(openFiles)
+  opened.current = openFiles
+  const shownPatches = useRef(patches)
+  shownPatches.current = patches
 
   useEffect(() => {
     setData(null)
     setOpenFiles([])
     setPatches({})
+    asked.current.clear()
     setStartError(null)
     last.current = ''
     shownPath.current = folder.path
@@ -110,8 +105,11 @@ export function ChangesPane({ active }: PaneProps) {
     let alive = true
     const load = async () => {
       const next = await readChanges(path)
+      if (!alive) return
       const sign = JSON.stringify(next)
-      if (!alive || sign === last.current) return
+      if (sign !== last.current || opened.current.length > 0) setRound(++rounds.current)
+      if (sign === last.current) return
+      listRound.current = rounds.current
       last.current = sign
       if (list.current) flipFrom.current = snapshot(list.current)
       setData(next)
@@ -133,15 +131,25 @@ export function ChangesPane({ active }: PaneProps) {
 
   useEffect(() => {
     if (!data) return
+    const root = data.root
     for (const change of data.files) {
       const key = keyOf(change)
-      if (!openFiles.includes(change.file) || key in patches) continue
-      setPatches((all) => ({ ...all, [key]: { patch: '' } }))
-      void readPatch(data.root, change).then((patch) =>
-        setPatches((all) => ({ ...all, [key]: patch })),
-      )
+      if (!openFiles.includes(change.file) || asked.current.get(key) === round) continue
+      asked.current.set(key, round)
+      // A diff read before stays drawn while it's read again; a new one shows the wait.
+      setPatches((all) => (key in all ? all : { ...all, [key]: { patch: '' } }))
+      const place = shownPath.current
+      void readPatch(root, change).then((patch) => {
+        if (shownPath.current !== place) return
+        const before = shownPatches.current[key]
+        if (before?.patch === patch.patch && before.truncated === patch.truncated) return
+        setPatches((all) => ({ ...all, [key]: patch }))
+        // Its lines changed while the list stayed the same: the chat's hunks are read again too.
+        if (before?.patch && listRound.current !== round)
+          setData((now) => (now && now.root === root ? { ...now } : now))
+      })
     }
-  }, [data, openFiles, patches])
+  }, [data, openFiles, round])
 
   const toggle = (file: string) =>
     setOpenFiles((all) => (all.includes(file) ? all.filter((one) => one !== file) : [...all, file]))
@@ -187,6 +195,11 @@ export function ChangesPane({ active }: PaneProps) {
         />
         {!folder.path ? (
           <NoFolder what="changes" />
+        ) : folder.gone ? (
+          <Empty
+            title="This folder is gone"
+            detail={`${folder.display} was moved or deleted. Put it back, or start a new chat in another project.`}
+          />
         ) : !data ? (
           <Skeleton />
         ) : data.git === 'missing' ? (

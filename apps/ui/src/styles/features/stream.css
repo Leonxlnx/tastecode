@@ -12,10 +12,25 @@
   background-color: transparent;
 }
 
+/* A formula's lines and roots are no text the veil can hide: it shows whole when the reveal
+   reaches it. */
+.yl-say .yl-math[data-reveal-pending] {
+  visibility: hidden;
+}
+
 .yl-say li[data-reveal-pending]::marker {
   color: transparent;
 }
 
 .yl-say li[data-reveal-pending] > .yl-md__box {
   opacity: 0;
+}
+
+/* A table arrives row by row, and every row is laid out as it lands. With the text's
+   `overflow-wrap: anywhere` a cell could be squeezed down to one letter, so a longer row coming in
+   took width from a short column and broke its words ("change" / "d"), and every row above grew a
+   line taller at once. A cell's words now stay whole: a column is never narrower than its longest
+   word, and what is too wide scrolls in the table's own box. */
+.yl-say .yl-md :is(th, td) {
+  overflow-wrap: break-word;
 }

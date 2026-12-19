@@ -414,7 +414,9 @@
                   call (the app's Browser and computer tools, a skill, an MCP server's tool) says
                   what the call does in the words of its row, not the raw tool id, in the chat and
                   on the Waiting page; the app's Browser rows show the page they open, and only a
-                  page off this computer counts as going online</span
+                  page off this computer counts as going online; the app's Browser and computer
+                  tools are named by what they do (&quot;Open a page in the Browser&quot;,
+                  &quot;Click in the Browser&quot;)</span
                 ></span
               ></label
             >
@@ -1368,7 +1370,7 @@
                 bar above the composer; contextual dialogs retain their local feedback
                 <span
                   class="ui ui-part"
-                  title="Errors show as notices in the chat; the error a turn ended on shows once, on the failed turn&#8217;s line with Try again (and Accounts, to Settings › Agents, when the chat&#8217;s account reads signed out; Claude Code&#8217;s &#8220;Please run /login&#8221; reads &#8220;Claude Code is signed out. Sign in again in Settings › Agents.&#8221;, fix4); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
+                  title="Errors show as notices in the chat; the error a turn ended on shows once, on the failed turn&#8217;s line with Try again (and Accounts, to Settings › Agents, when the chat&#8217;s account reads signed out; a run Claude Code refuses as signed out makes the server read that account&#8217;s sign-in again at once, past its held answer, and tell every window; Claude Code&#8217;s &#8220;Please run /login&#8221; reads &#8220;Claude Code is signed out. Sign in again in Settings › Agents.&#8221;, fix4); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); no shared error bar."
                   >new UI: partial, gap 11</span
                 ></span
               ></label
@@ -1687,7 +1689,7 @@
                 dismissal preserves the draft and send guards, and new failures appear again
                 <span
                   class="ui ui-part"
-                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); an Enter pressed before the agents have all answered is held and sent once the box can send, unless the words changed, with nothing shown while it waits (#2867); once all agents have answered and none can take a chat, the box&#8217;s note says &#8220;No agent is set up yet. Add one in Settings › Agents.&#8221; (QA round 10, bug 2); a send whose agent&#8217;s program is there but exits before it has started says &#8220;&lt;Agent&gt; couldn&#8217;t start (it exited with code &lt;n&gt;). Check it in Settings › Agents.&#8221; with the chat&#8217;s agent name, and with the last line the program wrote, when it wrote one, after the code (&#8220;…code 1): Invalid API key. Check it…&#8221;), while a refusal Codex words itself stays (QA round 10, qa10r bug 1); no red shelf with a dismiss button."
+                  title="A refused send hands the draft back (gap 10), also a refused new chat&#8217;s to New chat&#8217;s box (#2820); after a failed turn a row over the box offers to carry the chat on in another agent (#2723; the server takes that pick since #2819), or on another account of its agent when the held limits say the chat&#8217;s is full (#2756); an Enter pressed before the agents have all answered is held and sent once the box can send, unless the words changed, with nothing shown while it waits (#2867); once all agents have answered and none can take a chat, the box&#8217;s note says &#8220;No agent is set up yet. Add one in Settings › Agents.&#8221; (QA round 10, bug 2), and when the model&#8217;s agent is named but nobody is signed in to any agent its note ends &#8220;Sign in to it in Settings › Agents to send.&#8221; instead of &#8220;Pick another model to send.&#8221; (w17-firstrun); a send whose agent&#8217;s program is there but exits before it has started says &#8220;&lt;Agent&gt; couldn&#8217;t start (it exited with code &lt;n&gt;). Check it in Settings › Agents.&#8221; with the chat&#8217;s agent name, and with the last line the program wrote, when it wrote one, after the code (&#8220;…code 1): Invalid API key. Check it…&#8221;), while a refusal Codex words itself stays (QA round 10, qa10r bug 1); no red shelf with a dismiss button."
                   >new UI: partial, gap 11</span
                 >
                 <span class="d"
@@ -1757,8 +1759,9 @@
                   the window: the title, agent, model and folder, then what you and the agent wrote,
                   its questions with your answers, notes, and per turn its commands, changed files
                   with line counts, helpers and the rest counted; a long chat's earlier turns are
-                  read first; thinking and tool output stay out
-                  (<code>chat/copy-markdown.ts</code>)</span
+                  read first; thinking and tool output stay out; a ```visual the chat draws is
+                  copied as a Markdown table (compare, table) or a list of its values, never as its
+                  JSON (<code>chat/copy-markdown.ts</code>, <code>chat/visualSpec.ts</code>)</span
                 ></span
               ></label
             >
@@ -1789,7 +1792,7 @@
                 compact resource picker, and picks that sit inline in the message as chips
                 <span
                   class="ui ui-part"
-                  title='/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. A $ or @ followed by a digit (a price such as $10) opens no menu, so Enter sends it (verify-a); /model with no model named opens the model picker (verify-a). The designer&#8217;s @ mentions (feat/ui-file-mentions, landed): a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent in the words as @ and its path in the chat&#8217;s folder (@"path" when the path holds a space; the file&#8217;s text is not put in); MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752).'
+                  title='/ commands, $ skills and @ MCP servers with keyboard navigation (#2715); a pick goes in as text ($name, @server), not as a chip; fewer app commands (gap 19); /status and /goal joined, and the menu also opens mid-message (#2795); a /goal whose text already ends in a full stop, ! or ? gets no second full stop. A $ skill reaches Grok as the skill command it runs (#2814); the $ list does not show Grok&#8217;s project skills yet. In a chat of a custom agent or an ACP agent, $ lists the skills that come with the app, which its chats start with (QA round 10, qa10b bug 4), and @ lists no servers. In a chat with no folder $ lists those skills too, asked without a project path (skills.list takes none), and @ lists no servers. A $ or @ followed by a digit (a price such as $10) opens no menu, so Enter sends it (verify-a); /model with no model named opens the model picker (verify-a). The designer&#8217;s @ mentions (feat/ui-file-mentions, landed): a typed @ lists the project&#8217;s files (the host&#8217;s list, as Go to file) and the pick goes in as a chip and is sent in the words as @ and its path in the chat&#8217;s folder (@"path" when the path holds a space; the file&#8217;s text is not put in); MCP servers then come only from the + menu&#8217;s MCP servers row; a kept draft keeps a mention as its path. Each chat’s unsent text is kept, also over a restart, and /clear leaves no draft in the old chat&#8217;s box (#2817); New chat keeps one draft, not one per project (#2752).'
                   >new UI: partial, gap 19</span
                 >
                 <span class="d"
@@ -2172,7 +2175,7 @@
                 >Streaming markdown with syntax highlighting
                 <span
                   class="ui ui-part"
-                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are not drawn: the new interface has no KaTeX, so $$E=mc^2$$ stays as written and \( \) loses its backslashes (checked by verify-a)."
+                  title="Markdown streams; code blocks are highlighted, while streaming at most every few hundred milliseconds (#2713); a streamed answer is laid out as it arrives and revealed a few characters a frame, 100-180 ms behind the agent, by the classic interface's clock, without its fading edge (#2841). Formulas are drawn again (math/katex): \( \), \[ \], $x$ and $$ $$, also with $$ alone on its own lines, render with KaTeX loaded as its own chunk the first time a reply may hold a formula, fonts bundled, CSP unchanged; prices, $HOME and code stay text; a formula still arriving stays text until it closes; one KaTeX cannot read shows its source; a screen reader gets its MathML; a wide display formula scrolls inside itself."
                   >new UI: partial</span
                 >
                 <span class="d"
@@ -2251,6 +2254,33 @@
                   choice; tables get the same header row (table label plus Copy, Download and
                   Fullscreen ghost actions) in a rounded card with inner lines, wide tables scroll
                   inside the card, and the copy and download menus use the app font</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Visual replies: an agent's ```visual drawn in the chat
+                <span class="ui ui-new">new in his UI</span>
+                <span class="d"
+                  >one JSON object in a ```visual fence is drawn as one of 38 kinds (charts, tables,
+                  checks, steps, choices and more; <code>chat/Visual.tsx</code>,
+                  <code>chat/VisualKinds.tsx</code>), read by one parser
+                  (<code>chat/visualSpec.ts</code>) that refuses prototype names and takes fields
+                  agents get slightly wrong (objects for tuples, "data" for "items", numbers as
+                  strings, singular kind names); while it arrives a ghost card with its title and
+                  about as many lines as rows so far, then the drawing in the same card with its
+                  entrance once; drawn still from history and when the chat's windowing mounts it
+                  again; a visual that cannot be drawn (unknown kind, broken JSON, nothing to show,
+                  a field that would crash) is one quiet line, "This visual could not be drawn.",
+                  with its source behind Show source, never a crash of the window and never raw
+                  JSON; cut lists say how many rows were left out; chart kinds give screen readers
+                  their values as words; long labels show their full text on hover; a choices visual
+                  sends one answer, marks it and closes once you said anything after its reply; a
+                  before-and-after kind (delta: each row before to after with its change, in ink the
+                  better way and amber the worse when "better" says which), steps with an optional
+                  state (done, now, next, fail, skip) and a stat with an optional small trend</span
                 ></span
               ></label
             >
@@ -2548,7 +2578,9 @@
             <label
               ><input type="checkbox" /><span
                 >Turn-level diff, expandable per file
-                <span class="ui ui-yes" title="Changed-files card with a diff per file."
+                <span
+                  class="ui ui-yes"
+                  title="Changed-files card with a diff per file. Once a turn ends, the card and a Write row that is the turn&#8217;s only one for its file show the turn&#8217;s real change (+2 &#8722;2, not the whole file), and so does Copy as Markdown, also when the chat is opened again after a restart (the opening replay keeps each turn&#8217;s own change)."
                   >new UI</span
                 ></span
               ></label
@@ -2615,8 +2647,10 @@
                   >Ship beside Commit opens a form like the pull request's: the commit message
                   (drafted at once when the box was empty; its first line is the pull request's
                   title, the rest its description) and a Draft switch. On the repository's default
-                  branch (origin's HEAD, else main, master, trunk or develop) it first starts a new
-                  branch named from the chat's title, editable, never the default one
+                  branch (origin's HEAD; without it, as after git init + remote add + push -u, the
+                  server asks the remote once by git ls-remote, else gh; still unknown on GitHub:
+                  any branch; with no GitHub remote: main, master, trunk or develop) it first starts
+                  a new branch named from the chat's title, editable, never the default one
                   (workspace.createBranch: git switch --create, keeps the uncommitted changes, never
                   resets an existing branch). Then workspace.commit, workspace.push (never forced,
                   hooks run) and pullRequests.create into the default branch, one after the other;
@@ -2694,11 +2728,12 @@
                   >in every chat with a folder, Local ones included: against the folder's last
                   commit, as Changes shows it, never outside the chat's folder. Undo reverses only
                   that hunk's lines and refuses when the file changed so it no longer applies; Put
-                  back restores the bytes exactly, until the chat's next turn, and only if the files
-                  still stand as the undo left them. Keep writes nothing: the hunk folds to its
-                  header, marked Kept, and counts toward "n of m kept". A rename or a binary file is
-                  one action; a new or deleted file is one hunk. The actions wait while the agent
-                  works. Line endings stay as they were under core.autocrlf</span
+                  back restores the bytes exactly, until the chat's next turn, in any order, and
+                  only if the lines the undo wrote and the three lines around them still stand as it
+                  left them. Keep writes nothing: the hunk folds to its header, marked Kept, and
+                  counts toward "n of m kept". A rename or a binary file is one action; a new or
+                  deleted file is one hunk. The actions wait while the agent works. Line endings
+                  stay as they were under core.autocrlf</span
                 ></span
               ></label
             >
@@ -2927,7 +2962,9 @@
             <label
               ><input type="checkbox" /><span
                 >Add project by folder, multiple projects at once
-                <span class="ui ui-part" title="Open folder and New project; no folder drop."
+                <span
+                  class="ui ui-part"
+                  title="Open folder, New project, and folders dropped on the sidebar (each becomes a project, one already listed is chosen, then New chat in the first; typed files only are refused; files dropped anywhere on a chat page attach to its box)."
                   >new UI: partial, gap 47</span
                 >
                 <span class="d"
@@ -2989,7 +3026,10 @@
                   only the missing durable event suffix, while checkpoint restore and undo reload an
                   atomic file-and-transcript state; a chat whose project folder was moved or deleted
                   fails to start or resume with a sentence that names the folder, not as a program
-                  that could not be started</span
+                  that could not be started; the server looks at project folders every five seconds
+                  and the list marks one that is gone, so the chat box says it before a send,
+                  Changes says the folder is gone, New chat and Ctrl+T move off it, and the folder
+                  coming back clears it</span
                 ></span
               ></label
             >
@@ -3005,7 +3045,10 @@
                 >
                 <span class="d"
                   >when a chat's nested project folder is deleted, uncommitted work at the checkout
-                  root still asks before discard, and the checkout is not dropped</span
+                  root still asks before discard, and the checkout is not dropped; the list names
+                  the checkout folder, so a worktree chat's Changes, hunks, Files, terminal, @
+                  mentions, file links, Commit and Ship all use its checkout, never the project
+                  folder</span
                 ></span
               ></label
             >
@@ -3626,7 +3669,7 @@
                 imported later from another provider slot in by date
                 <span
                   class="ui ui-part"
-                  title="Pins reorder. A project's chats reorder by drag or Alt+Up/Down in the Projects view (Escape or a drop outside the list changes nothing), kept on restart, 0.5.1's order read once (#2980). Projects reorder by drag or Alt+Up/Down within pinned / the rest, kept on restart, 0.5.1's project order read once (#2991). The rows make room under the held row instead of drawing a drop line. A chat is renamed by F2 or its menu, not by a double click."
+                  title="Pins reorder. A project's chats reorder by drag or Alt+Up/Down in the Projects view (Escape or a drop outside the list changes nothing), kept on restart, 0.5.1's order read once (#2980). Projects reorder by drag or Alt+Up/Down within pinned / the rest, kept on restart, 0.5.1's project order read once (#2991). The rows make room under the held row instead of drawing a drop line. A chat is renamed by F2 or its menu, not by a double click. In Organize › All chats, Arrow Up/Down, Home, End and Page Up/Down move the focus between rows, also to a row not drawn yet."
                   >new UI: partial, gap 48</span
                 >
                 <span class="d"
@@ -4073,15 +4116,31 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Reply before working
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >on by default: every chat and Side chat is told to answer first, in one or two
+                  short plain sentences, what it understood and what it will do, then work (not for
+                  a one-line answer or a slash command; side work nobody writes to leaves it out);
+                  Settings › Agents › Replies turns it off for sessions that start afterwards
+                  (agentNotes.updateSettings, kept by the server)</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Every provider is told the visual format
                 <span class="ui ui-na">server or adapter</span>
                 <span class="d"
-                  >chats, Side chats and resumed chats (not sub-agents) start with one short
-                  paragraph on the ```visual fence the chat draws: one JSON object, the eleven core
-                  kinds and their item shapes, and an example; an agent adds one when the user asks
-                  for a visual or chart, or when a few numbers, steps or a comparison read clearly
-                  better drawn. There is no Visuals setting yet, so every chat gets the same
-                  level</span
+                  >chats, Side chats and resumed chats (not sub-agents) start with one short note on
+                  the ```visual fence the chat draws: one JSON object, one example, the shape of
+                  every kind in a line (all 39, not only the eleven core ones), when to draw one (a
+                  result with a shape: several checks, options compared, figures, a before and
+                  after, steps, a choice for the user) and when not (a plain answer, a short list,
+                  code), at most two per reply; 1,743 characters (1,124 before). There is no Visuals
+                  setting yet, so every chat gets the same level</span
                 ></span
               ></label
             >
@@ -4507,7 +4566,11 @@
             <label
               ><input type="checkbox" /><span
                 >Search across every category
-                <span class="ui ui-gap">UI removed, gap 74</span>
+                <span
+                  class="ui ui-part"
+                  title="A field in the Settings title row lists, grouped by page, the pages and settings whose name or a related word matches (listed by hand in settings/SettingsSearch.tsx; a test fails when a page has no entry); Enter or a press opens the page and focuses the setting with a ring; Escape clears the field first. Not searched: the text inside a page's rows, such as one shortcut's keys or one account's name."
+                  >new UI: partial, gap 74</span
+                >
                 <span class="d"
                   >The field above the categories finds a category by name and individual controls
                   by label, description or related word, including keyboard shortcuts and provider
@@ -5421,7 +5484,7 @@
                 >Scheduled chats
                 <span
                   class="ui ui-new"
-                  title="Contracts #3046 and #3051; server book, engine service and Settings › Schedules in the scheduled-chats draft. Draft for Leon: not landed."
+                  title="Contracts #3046 and #3051; server book, engine service and Settings › Schedules in #3054 (landed 18 Dec, Leon's item 8); follow-up fixes #3110, #3112, #3136, #3139, #3140."
                   >new in his UI</span
                 >
                 <span class="d"
@@ -5429,19 +5492,22 @@
                   access level, and a time rule (once at a date and time, every day at a time, or
                   chosen weekdays at a time, in the computer's own time zone; a daily time stays on
                   the wall clock across daylight-saving changes); each run starts a new chat in the
-                  project titled with the schedule's name and the day, sends the prompt, and is from
-                  then on a normal chat; the server keeps schedules (they survive a restart) and
-                  runs them while the app runs, with or without a window; a run missed while the app
-                  was closed runs once at the next start if it is at most 12 hours late, else it is
-                  skipped and the list says so; a run is skipped, never queued, while the previous
-                  run's chat still works, when its account is at a plan limit, or when the project's
-                  folder is gone or the project was removed; nothing starts, and no run's agent is
-                  prompted, while the app quits; Full access needs a confirmation on every save,
-                  edits included; only the app's own window may make, change, pause, run or remove a
-                  schedule (not a phone, a page or a local process); a run never carries computer
-                  use; Settings › Schedules lists them with the next run, the last run's time and
-                  result, Run now, Pause or Resume, Edit and Remove; a project's menu has
-                  Schedules…, which opens that list with the project's schedules alone</span
+                  project titled with the schedule's name and the day, sends the prompt (kept as the
+                  chat's first message, shown and copied as a typed one), and is from then on a
+                  normal chat (its sidebar row stops showing Running when its turn ends, although
+                  the list naming it was announced while that turn ran); the server keeps schedules
+                  (they survive a restart) and runs them while the app runs, with or without a
+                  window; a run missed while the app was closed runs once at the next start if it is
+                  at most 12 hours late, else it is skipped and the list says so; a run is skipped,
+                  never queued, while the previous run's chat still works, when its account is at a
+                  plan limit, or when the project's folder is gone or the project was removed;
+                  nothing starts, and no run's agent is prompted, while the app quits; Full access
+                  needs a confirmation on every save, edits included; only the app's own window may
+                  make, change, pause, run or remove a schedule (not a phone, a page or a local
+                  process); a run never carries computer use; Settings › Schedules lists them with
+                  the next run, the last run's time and result, Run now, Pause or Resume, Edit and
+                  Remove; a project's menu has Schedules…, which opens that list with the project's
+                  schedules alone</span
                 ></span
               ></label
             >
@@ -5688,23 +5754,28 @@
                 <span class="d"
                   >chats, Pull requests and Settings each in a tab; reorder by drag (Escape puts a
                   held tab back) or Ctrl+Shift+PageUp/PageDown with the focus in the strip (#2997),
-                  Ctrl/Cmd+T, W and 1-9; each tab keeps its own right panel; tabs that don't fit
-                  fold into an N more button (#2780); a tab can also be a Browser or a Terminal
-                  (#2978 #2988 #2989): the + and Ctrl/Cmd+T open a New chat tab at once, a Browser
-                  or Terminal tab opens from the palette (New Browser tab, New Terminal tab), the
-                  Browser pane's Open in a tab moves its page up, and a link's menu has Open in Tab;
-                  a Browser tab is named by its page, a Terminal tab keeps its shell while another
-                  tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9 switch tabs from inside a
-                  Terminal too; its shell keeps Ctrl+K, B, T and W, and Settings › Keyboard
-                  shortcuts says "not in a Terminal" beside those), and both come back after a
-                  restart in their order, a Browser tab on its address (one whose page flooded its
-                  console and was slowed down or ended shows that address over its start page and
-                  loads it only on Enter or Reload); a chat tab further back than the one just left
-                  gives its rows back after a second and draws only what is on the screen when it
-                  comes back, at the same place; the window's top row is 44 px high (was 40), the
-                  tabs and the sidebar's and window's buttons 8 px under its upper edge
-                  (<code>PageTabs.tsx</code>, <code>pageKinds.tsx</code>, <code>tabs.ts</code>,
-                  <code>MoreTabs.tsx</code>, <code>pages/rest.ts</code>)</span
+                  Ctrl/Cmd+T (or N), W and 1-9; each tab keeps its own right panel; tabs that don't
+                  fit fold into an N more button (#2780); a tab can also be a Browser or a Terminal
+                  (#2978 #2988 #2989): the +, Ctrl/Cmd+T and Ctrl/Cmd+N open a New chat tab at once,
+                  a Browser or Terminal tab opens from the palette (New Browser tab, New Terminal
+                  tab), the Browser pane's Open in a tab moves its page up, and a link's menu has
+                  Open in Tab; a Browser tab is named by its page, a Terminal tab keeps its shell
+                  while another tab is up (Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1-9 switch tabs from
+                  inside a Terminal too; its shell keeps Ctrl+K, B, N, T and W, and Settings ›
+                  Keyboard shortcuts says "not in a Terminal" beside those; from inside a Browser
+                  page the tab keys of that list work (Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1-9, Ctrl+T,
+                  Ctrl+N, Ctrl+W) and Ctrl+, , as a browser keeps them from its pages, read from the
+                  same list (<code>appKeys.ts</code>, its rows marked <code>fromPages</code>), while
+                  the page keeps every other key, Ctrl+K, Ctrl+B and Ctrl+J among them), and both
+                  come back after a restart in their order, a Browser tab on its address (one whose
+                  page flooded its console and was slowed down or ended shows that address over its
+                  start page and loads it only on Enter or Reload, and says why it waits); a chat
+                  tab further back than the one just left gives its rows back after a second and
+                  draws only what is on the screen when it comes back, at the same place; the
+                  window's top row is 44 px high (was 40), the tabs and the sidebar's and window's
+                  buttons 8 px under its upper edge (<code>PageTabs.tsx</code>,
+                  <code>pageKinds.tsx</code>, <code>tabs.ts</code>, <code>MoreTabs.tsx</code>,
+                  <code>pages/rest.ts</code>)</span
                 ></span
               ></label
             >
@@ -5715,10 +5786,10 @@
                 >Profile page
                 <span class="ui ui-new">new in his UI</span>
                 <span class="d"
-                  >The designer's profile page (yolren 551b32f), a draft: opened from the profile
-                  menu (the picture and name at its top, or its Profile row) in a tab of its own;
-                  the user's name and a picture (picked or dropped, cropped to a square) kept by the
-                  desktop shell in its data folder (<code>profile.json</code>), shown in the
+                  >The designer's profile page (yolren 551b32f), landed with #3060: opened from the
+                  profile menu (the picture and name at its top, or its Profile row) in a tab of its
+                  own; the user's name and a picture (picked or dropped, cropped to a square) kept
+                  by the desktop shell in its data folder (<code>profile.json</code>), shown in the
                   sidebar, the menu and the tab; Totals (chats, turns and messages, tokens in and
                   out, since), a year of turns per day with streaks and the busiest day, each
                   agent's accounts with their chats, turns and tokens, tokens per model, and GitHub,

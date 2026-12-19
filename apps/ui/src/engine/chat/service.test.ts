@@ -397,6 +397,150 @@ describe('chat.watch', () => {
     await wait(1000)
     expect(state()).toMatchObject({ state: 'idle', activity: 'queued' })
   })
+
+  it('keeps a chat at rest after its turn ended when the list it holds was read while it ran', async () => {
+    // A scheduled run's chat is renamed while its first turn runs, so the list every window
+    // holds says the chat is working; the server announces nothing when the turn ends.
+    let listed = PROJECTS
+    const { service, of, transport } = engine({ 'projects.list': () => ({ projects: listed }) })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const state = () =>
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    listed = PROJECTS.map((project) => ({
+      ...project,
+      sessions: project.sessions.map((one) =>
+        one.id === 'th-1' ? { ...one, status: 'working' as const, running: true } : one,
+      ),
+    }))
+    transport.emit('projects.changed', {})
+    await wait(1000)
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait()
+    expect(state()).toMatchObject({ state: 'idle', unread: true })
+    // Anything that shows the list again without reading it (another chat read here) must
+    // not bring back the running state the list held.
+    service.handle({ type: 'chat.read', chat: 'th-3', unread: false })
+    await wait(1000)
+    expect(state()).toMatchObject({ state: 'idle', unread: true })
+    expect(state()?.activity).toBeUndefined()
+    // A list read after the turn ended is the server's word again.
+    listed = PROJECTS.map((project) => ({
+      ...project,
+      sessions: project.sessions.map((one) =>
+        one.id === 'th-1' ? { ...one, status: 'ready' as const, unread: true } : one,
+      ),
+    }))
+    transport.emit('projects.changed', {})
+    await wait(1000)
+    expect(state()).toMatchObject({ state: 'idle', unread: true })
+  })
+
+  it('keeps a chat at rest when its turn ended between hearing a list change and showing it', async () => {
+    const { service, of, transport } = engine({
+      'projects.list': () => ({ projects: PROJECTS, revision: 7 }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const state = () =>
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    // A change made while the turn ran is heard; the turn ends before the list shows it.
+    const working = session({
+      id: 'th-1',
+      title: 'First',
+      lastActiveAt: 300,
+      status: 'working',
+      running: true,
+    })
+    transport.emit('projects.changed', {
+      revision: 8,
+      sessions: [{ path: 'E:/work/app', update: [working] }],
+    })
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait(1000)
+    expect(state()).toMatchObject({ state: 'idle' })
+  })
+
+  it('keeps a chat at rest when a later change is about another chat', async () => {
+    const { service, of, transport } = engine({
+      'projects.list': () => ({ projects: PROJECTS, revision: 7 }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const state = () =>
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-1')
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    await wait()
+    // The scheduled chat is renamed while its turn runs: its record says it works.
+    transport.emit('projects.changed', {
+      revision: 8,
+      sessions: [
+        {
+          path: 'E:/work/app',
+          update: [
+            session({
+              id: 'th-1',
+              title: 'Renamed',
+              lastActiveAt: 300,
+              status: 'working',
+              running: true,
+            }),
+          ],
+        },
+      ],
+    })
+    await wait(1000)
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait()
+    expect(state()).toMatchObject({ state: 'idle' })
+    // Then another chat changes (renamed here): nothing new about th-1.
+    transport.emit('projects.changed', {
+      revision: 9,
+      sessions: [
+        {
+          path: 'E:/work/app',
+          update: [
+            session({
+              id: 'th-2',
+              title: 'Second, renamed',
+              lastActiveAt: 200,
+              status: 'working',
+              running: true,
+            }),
+          ],
+        },
+      ],
+    })
+    await wait(1000)
+    expect(
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-2')?.title,
+    ).toBe('Second, renamed')
+    expect(state()).toMatchObject({ state: 'idle' })
+    expect(state()?.activity).toBeUndefined()
+  })
 })
 
 describe('chat.open', () => {
@@ -1115,6 +1259,39 @@ describe('what else the window asks', () => {
     expect(asked('thread.interrupt')).toEqual([{ threadId: 'th-2' }])
   })
 
+  it('keeps a step that failed before the Stop failed', async () => {
+    const { service, transport, of } = engine({ 'thread.interrupt': () => ({}) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const failed: DomainEvent = {
+      type: 'item.completed',
+      item: {
+        id: 'c1',
+        turnId: 't1',
+        type: 'command',
+        command: 'pnpm test',
+        status: 'failed',
+        text: 'exit 1',
+        createdAt: 1001,
+      },
+    }
+    transport.emit('thread.event', { threadId: 'th-1', event: started(), seq: 1 })
+    transport.emit('thread.event', { threadId: 'th-1', event: failed, seq: 2 })
+    await wait(FLUSH_MS)
+    service.handle({ type: 'chat.stop', chat: 'th-1' })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'interrupted', completedAt: 4000 },
+      seq: 3,
+    })
+    await wait(FLUSH_MS)
+    const told = of('chat.events')
+      .flatMap((message) => message.events)
+      .flatMap((event) => ('item' in event && event.item.id === 'c1' ? [event.item] : []))
+    expect(told.at(-1)).toMatchObject({ id: 'c1', state: 'failed' })
+  })
   it('answers an ask: once, for good, or no', async () => {
     const { service, transport, asked } = engine({ 'thread.respondToApproval': () => ({}) })
     await wait()

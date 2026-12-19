@@ -1137,6 +1137,32 @@ describe('cached account reads', () => {
     await expect(grok.account()).rejects.toThrow('fixture-account-failed')
   })
 
+  it('reads a held sign-in again once when the agent refused a run as signed out', async () => {
+    const account = vi.fn().mockResolvedValueOnce(signedIn).mockResolvedValue({ signedIn: false })
+    const { registry, hooks } = setup({
+      accountCacheMs: 60_000,
+      services: { 'claude-code': { account } },
+    })
+    const claude = registry.forProvider('claude-code')
+    await expect(claude.account()).resolves.toEqual(signedIn)
+    // Within the held time, a read answers from what is held: no new check.
+    await expect(claude.account()).resolves.toEqual(signedIn)
+    expect(account).toHaveBeenCalledTimes(1)
+    await registry.recheckAccount('claude-code')
+    expect(account).toHaveBeenCalledTimes(2)
+    // Clients hear it as a sign-in change and read the account; that read is not a recheck.
+    expect(hooks.onLogin).toHaveBeenCalledTimes(1)
+    expect(hooks.onLogin).toHaveBeenCalledWith('claude-code', {
+      loginId: null,
+      success: false,
+      error: null,
+    })
+    await expect(claude.account()).resolves.toEqual({ signedIn: false })
+    // Still signed out: a second refusal reads again but tells nobody again.
+    await registry.recheckAccount('claude-code')
+    expect(hooks.onLogin).toHaveBeenCalledTimes(1)
+  })
+
   describe('the first read after a launch', () => {
     /** What the last launch's reads left: who was signed in, per provider. */
     const lastLaunch = (

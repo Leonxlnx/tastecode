@@ -15,6 +15,7 @@ import { AgentsCard } from '../AgentsCard'
 import { NewLook } from '../features/upgrade/NewLook'
 import { ImportOffer } from '../features/imports/ImportOffer'
 import { ConnectionLine } from '../features/sidebar/ConnectionLine'
+import { useFolderDrop } from '../features/sidebar/folderDrop'
 import { Welcome } from '../Welcome'
 import { afterSettings, mayMoveFocus, shownAddress, shownChatBox, shownField } from './focusReturn'
 import { recentFirst, rests } from './rest'
@@ -49,6 +50,8 @@ import {
   YouIcon,
 } from '../icons'
 import { isWaitingKey, WAITING_KEYS } from '../features/waiting/keys'
+import { windowChords } from '../appKeys'
+import { windowKeysFromPages } from '../features/browser/shell'
 import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
 import { MessageIndexHost } from '../chat/MessageIndex'
@@ -72,6 +75,7 @@ import {
   moveTab,
   goTo,
   loadPages,
+  NEW_CHAT_KEYS,
   NEW_TAB_KEYS,
   openTab,
   pageOn,
@@ -472,6 +476,11 @@ export function NewDesign() {
   // The shown page's chat box; none while the first-run sheet is up on it (it keeps the focus).
   const focusBox = () =>
     requestAnimationFrame(() => shownChatBox(shell.current)?.focus({ preventScroll: true }))
+  // A folder dropped on the sidebar became a project (or was one): a new chat in it.
+  const folderDrop = useFolderDrop(() => {
+    go('new-chat')
+    focusBox()
+  })
   // What a page opened from the palette or as a new tab types into (a Browser tab's address
   // field, a chat's box) takes the focus once it is drawn, which can take a few frames; the
   // palette may still hold the focus while it slides away, so the focus moves unless the
@@ -718,7 +727,7 @@ export function NewDesign() {
       {
         id: 'new-tab',
         label: 'New tab',
-        keys: NEW_TAB_KEYS,
+        keys: `${NEW_TAB_KEYS}  or  ${NEW_CHAT_KEYS}`,
         icon: <NewTabIcon />,
         run: () => newTab(),
       },
@@ -857,6 +866,9 @@ export function NewDesign() {
     ]
   }
 
+  // The keys below also work while a Browser page has the focus.
+  useEffect(() => windowKeysFromPages(windowChords()), [])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
@@ -878,7 +890,8 @@ export function NewDesign() {
       if ((MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey) && !e.shiftKey && !e.altKey) {
         const key = e.key.toLowerCase()
         const place = /^Digit[1-9]$/.test(e.code) ? Number(e.code.slice(5)) : 0
-        if (key === 't') {
+        // New tab's key, and New chat's: most chat and editor apps use it for a new chat.
+        if (key === 't' || key === 'n') {
           e.preventDefault()
           newTab()
           return
@@ -1026,7 +1039,13 @@ export function NewDesign() {
       data-chat={panel.open && panel.wide ? 'hidden' : undefined}
       style={{ '--yl-panel-w': `${panel.width}px` } as CSSProperties}
     >
-      <aside className="nd-rail" aria-label="Sidebar" ref={rail} inert={!railOpen && !peek}>
+      <aside
+        className="nd-rail"
+        aria-label="Sidebar"
+        ref={rail}
+        inert={!railOpen && !peek}
+        {...folderDrop.handlers}
+      >
         <div
           className="nd-rail__inner"
           onPointerEnter={() => {
@@ -1088,6 +1107,7 @@ export function NewDesign() {
           />
           <ChatList
             selected={chat}
+            folderOver={folderDrop.over}
             onSelect={(id, another) => (another ? inTab(`chat:${id}`) : go(`chat:${id}`))}
             onNewChat={(project, another) => {
               void chooseProject(project)

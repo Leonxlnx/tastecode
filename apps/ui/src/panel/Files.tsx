@@ -53,6 +53,7 @@ import { bytes, Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './p
 import { noteOpened, preloadFiles, QuickOpen } from './QuickOpen'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
 import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
+import { copyText } from '../clipboard'
 
 const CodeEditor = lazy(() => import('./CodeEditor'))
 
@@ -60,6 +61,11 @@ const FIRST_ENTRIES = 400
 const PUSH_MS = 420
 const OPEN_ON_HOVER_MS = 650
 const NOTICE_MS = 3200
+
+/** Copies a path; says so in the panel's notice when the clipboard refuses (the window not
+    focused, no clipboard), as the other actions here say when they fail. */
+export const copyPath = (path: string, say: (text: string) => void): Promise<void> =>
+  copyText(path).catch(() => say("Couldn't copy the path."))
 const DRAG_TYPE = 'application/x-yolren-path'
 const FRESH_MS = 1400
 const FIELD_CLOSE_MS = 160
@@ -530,8 +536,8 @@ export function FilesPane({ active }: PaneProps) {
     else if (id === 'new-folder') void startNew(true, path)
     else if (id === 'rename') startRename(path)
     else if (id === 'duplicate') void duplicate(path, dir)
-    else if (id === 'copy-path') void navigator.clipboard.writeText(path)
-    else if (id === 'copy-relative') void navigator.clipboard.writeText(path.slice(root.length + 1))
+    else if (id === 'copy-path') void copyPath(path, say)
+    else if (id === 'copy-relative') void copyPath(path.slice(root.length + 1), say)
     else if (id === 'reveal') revealEntry(path)
   }
 

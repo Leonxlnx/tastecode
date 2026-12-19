@@ -518,8 +518,10 @@ describe('starting a run', () => {
       },
       trackSubmission: (_threadId, submit) => submit(),
       submitTurn: async (threadId, text, attachments, options, clientId, origin) => {
+        ids.push(clientId)
+        const id = /^[0-9a-f-]{36}$/.test(clientId) ? 'fresh-id' : String(clientId)
         calls.push(
-          `submit ${threadId} ${text} ${attachments.length} ${JSON.stringify(options)} ${String(clientId)} ${origin}`,
+          `submit ${threadId} ${text} ${attachments.length} ${JSON.stringify(options)} ${id} ${origin}`,
         )
         return {}
       },
@@ -527,6 +529,7 @@ describe('starting a run', () => {
     }
     return { fake, calls }
   }
+  const ids: string[] = []
 
   it('starts the chat with exactly the schedule’s setup and sends its prompt as not the window', async () => {
     const { fake, calls } = server()
@@ -536,10 +539,19 @@ describe('starting a run', () => {
       'prepare t1 Morning review · Dec 18',
       'history t1',
       // `unknown`: the orchestrator takes any computer-use permission back for such a prompt.
-      `submit t1 Review the open pull requests. 0 ${JSON.stringify({ model: 'gpt-5.5', effort: 'high' })} undefined unknown`,
+      // A submission id: with it the server keeps the prompt as the chat's user message.
+      `submit t1 Review the open pull requests. 0 ${JSON.stringify({ model: 'gpt-5.5', effort: 'high' })} fresh-id unknown`,
       'retitle t1 Morning review · Dec 18',
     ])
     expect(scheduledRunOptions(schedule)).not.toHaveProperty('computerUse')
+  })
+
+  it('sends each run’s prompt with an id of its own', async () => {
+    ids.length = 0
+    await startScheduledRun(server().fake, schedule, 'a')
+    await startScheduledRun(server().fake, schedule, 'b')
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).not.toBe(ids[1])
   })
 
   it('starts nothing, and prompts nothing, once the server is closing', async () => {
@@ -549,5 +561,48 @@ describe('starting a run', () => {
       expect(calls.some((call) => call.startsWith('submit'))).toBe(false)
       if (at === 'start') expect(calls).toEqual([])
     }
+  })
+})
+
+describe('a clock that went back', () => {
+  it('works a daily time out again when the clock went back, in a check and on load', async () => {
+    const host = new FakeHost()
+    const book = new ScheduleBook(host)
+    book.save({ setup })
+    // A wrong clock, a month ahead: the run then counts as missed and moves on to that month.
+    host.clock = berlin('2027-01-18', '12:00')
+    await book.check()
+    expect(only(book).nextRunAt).toBe(berlin('2027-01-19', '09:00'))
+    // The clock is put right.
+    host.clock = berlin('2026-12-18', '10:00')
+    expect(only(new ScheduleBook(host)).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    await book.check()
+    expect(only(book).nextRunAt).toBe(berlin('2026-12-19', '09:00'))
+    host.clock = berlin('2026-12-19', '09:00')
+    const before = host.starts.length
+    await book.check()
+    expect(host.starts).toHaveLength(before + 1)
+  })
+
+  it('follows a change of time zone, and keeps a one-time run where it was', async () => {
+    const host = new FakeHost()
+    host.clock = berlin('2026-12-17', '23:00')
+    const book = new ScheduleBook(host)
+    book.save({ setup })
+    const once = { kind: 'once', date: '2026-12-20', time: '09:00' } as const
+    book.save({ setup: { ...setup, name: 'Once', rule: once } })
+    // By name: the two were saved in the same millisecond, so the list's order is not fixed.
+    expect(book.list().find((one) => one.name === setup.name)?.nextRunAt).toBe(
+      berlin('2026-12-18', '09:00'),
+    )
+    // The computer moves to Tokyo: 09:00 there is 01:00 in Berlin, eight hours sooner.
+    host.timeZone = () => 'Asia/Tokyo'
+    host.clock = berlin('2026-12-17', '23:30')
+    await book.check()
+    const daily = book.list().find((one) => one.name === setup.name)
+    expect(daily?.nextRunAt).toBe(berlin('2026-12-18', '01:00'))
+    expect(book.list().find((one) => one.name === 'Once')?.nextRunAt).toBe(
+      berlin('2026-12-20', '09:00'),
+    )
   })
 })

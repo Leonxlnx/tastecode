@@ -17,7 +17,8 @@ import type {
   RepoState,
 } from '@yolren/contracts'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { sendMessage, useChat, useCurrentChat, useSummary } from '../chat/store'
+import { sendMessage, useChatInfo, useCurrentChat, useSummary } from '../chat/store'
+import { chatFolder } from '../chat/folder'
 import { askPullRequest, type AskedPullRequest } from '../features/commit/ask'
 import {
   failingChecks,
@@ -133,7 +134,7 @@ export function CommitBox({
   const current = useCurrentChat()
   const summary = useSummary(current)
   // The chat on the card, when Changes shows its folder.
-  const chat = summary && (summary.cwd || summary.work) === path ? summary.id : undefined
+  const chat = summary && chatFolder(summary) === path ? summary.id : undefined
   const running = chat !== undefined && summary?.state === 'running'
   const files = changes.files.length
   const version = versionOf(changes)
@@ -665,7 +666,7 @@ function FixCi({
   failing: PullRequestCheck[]
   chat: string
 }) {
-  const setup = useChat(chat).info?.setup
+  const setup = useChatInfo(chat)?.setup
   const [busy, setBusy] = useState(false)
   const alive = useRef(true)
   useEffect(() => {

@@ -8,6 +8,7 @@
  * their line counts, helpers it started, the rest counted. Thinking, tool output and ids stay out.
  */
 import type { ChatFile, ChatItem } from '@yolren/contracts'
+import { visualsAsMarkdown } from './visualSpec'
 
 export type MarkdownChat = {
   title: string
@@ -171,7 +172,7 @@ export function chatMarkdown(chat: MarkdownChat, items: readonly ChatItem[]): st
         break
       }
       case 'text': {
-        const text = body(item.text)
+        const text = body(visualsAsMarkdown(item.text))
         if (!text) break
         say('agent')
         out.push(text)

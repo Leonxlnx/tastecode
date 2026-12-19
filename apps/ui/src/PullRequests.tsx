@@ -45,6 +45,7 @@ import { Tip } from './Tip'
 import { useWorkspace } from './workspace'
 import { PRODUCT_NAME } from './product'
 import './styles/chat.css'
+import { copyText } from './clipboard'
 
 type Organize = 'status' | 'repo' | 'all'
 type View = { organize: Organize; folded: string[] }
@@ -612,7 +613,7 @@ function Detail({
             <button
               className="yl-prd__branch yl-tipped"
               onClick={() => {
-                void navigator.clipboard?.writeText(pr.branch).then(
+                void copyText(pr.branch).then(
                   () => onSay(`Copied ${pr.branch}`),
                   () => {},
                 )
@@ -978,21 +979,21 @@ export function PullRequests({
               <h2>{problem.title}</h2>
               <p>{problem.detail}</p>
               {'code' in problem && problem.code && <code>{problem.code}</code>}
-            </div>
-            <div className="yl-prs__asktray">
-              {state === 'signed-out' ? (
-                <GitHubSignIn look="button" />
-              ) : (
-                <button
-                  className="yl-np__btn"
-                  data-ink=""
-                  disabled={loading}
-                  onClick={() => void read()}
-                >
-                  {loading && <RunningIcon kind="chase" />}
-                  {state === 'no-gh' ? 'Check again' : 'Try again'}
-                </button>
-              )}
+              <div className="yl-prs__askact">
+                {state === 'signed-out' ? (
+                  <GitHubSignIn look="button" />
+                ) : (
+                  <button
+                    className="yl-np__btn"
+                    data-ink=""
+                    disabled={loading}
+                    onClick={() => void read()}
+                  >
+                    {loading && <RunningIcon kind="chase" />}
+                    {state === 'no-gh' ? 'Check again' : 'Try again'}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

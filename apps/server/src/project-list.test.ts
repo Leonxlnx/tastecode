@@ -46,6 +46,50 @@ describe('projects.list projector', () => {
     ])
   })
 
+  it('names the folder an isolated chat works in, and only for that chat', () => {
+    const project = createProjectListProjector()
+    const isolated: StoredSidebarThread[] = [
+      { ...threads[0]!, worktreeBranch: 'harness/a', worktreePath: '/checkouts/a/one' },
+      threads[1]!,
+    ]
+    const result = project(projects, isolated, new Set(), {
+      isTurnRunning: () => false,
+      inboxStatus: () => 'idle',
+      revision: () => 0,
+    })
+    expect(result.projects[0]?.sessions[0]).toMatchObject({
+      worktreeBranch: 'harness/a',
+      worktreePath: '/checkouts/a/one',
+    })
+    expect(result.projects[1]?.sessions[0]).not.toHaveProperty('worktreePath')
+  })
+
+  it('marks a project whose folder is gone, and clears it when the folder is back', () => {
+    const project = createProjectListProjector()
+    let missing: ReadonlySet<string> = new Set()
+    const state: ProjectListState = {
+      isTurnRunning: () => false,
+      inboxStatus: () => 'idle',
+      revision: () => 0,
+      missingFolders: () => missing,
+    }
+    const before = project(projects, threads, new Set(), state)
+    expect(before.projects.map((one) => one.missing)).toEqual([undefined, undefined])
+    // The same set keeps the same list.
+    expect(project(projects, threads, new Set(), state)).toBe(before)
+
+    missing = new Set(['/two'])
+    const gone = project(projects, threads, new Set(), state)
+    expect(gone.projects.map((one) => one.missing)).toEqual([undefined, true])
+    // Only the changed project is a new row.
+    expect(gone.projects[0]).toBe(before.projects[0])
+    expect(gone.projects[1]).not.toBe(before.projects[1])
+
+    missing = new Set()
+    const back = project(projects, threads, new Set(), state)
+    expect(back.projects[1]).not.toHaveProperty('missing')
+  })
+
   it('keeps distinct API connections in the project session response', () => {
     const project = createProjectListProjector()
     const apiThreads: StoredSidebarThread[] = ['first', 'second'].map((connectionId) => ({

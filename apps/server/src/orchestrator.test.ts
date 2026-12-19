@@ -55,7 +55,7 @@ import { CREATIFY_ATTACHMENT, CREATIFY_NOTE_CLOSE, CREATIFY_NOTE_OPEN } from './
 import { writeDefaultSkillsFixture } from './default-skills.test-support.js'
 import { serializeLimitSnapshot } from './limit-snapshot.js'
 import { McpConfigStore } from './mcp-config.js'
-import { Orchestrator } from './orchestrator.js'
+import { Orchestrator, REVIEW_UNDO_LIMITS } from './orchestrator.js'
 import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
 import type {
   CodexControlAdapter,
@@ -71,6 +71,7 @@ import { Store } from './store.js'
 import { subagentRunItem } from './subagent-runs.js'
 import type { StoredSubagentRun } from './subagent-runs.js'
 import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
+import { REPLY_FIRST_INSTRUCTIONS } from './reply-first.js'
 import * as checkpoint from './checkpoint.js'
 import {
   beginOptimisticTurn,
@@ -283,6 +284,12 @@ class FakeSession implements AgentSession {
 
   onProviderSessionId(listener: (providerSessionId: string) => void): void {
     this.emitProviderSessionId = listener
+  }
+
+  /** The agent refused a run as signed out. */
+  emitSignedOut: () => void = () => {}
+  onSignedOut(listener: () => void): void {
+    this.emitSignedOut = listener
   }
 
   onMcpOAuth(listener: Parameters<NonNullable<AgentSession['onMcpOAuth']>>[0]): void {
@@ -2071,6 +2078,27 @@ describe('structured user input', () => {
   })
 })
 
+describe('a run refused as signed out', () => {
+  it('reads the chat’s account sign-in again past the held answer', async () => {
+    const account = vi
+      .fn()
+      .mockResolvedValueOnce({ signedIn: true, email: 'a@example.com' })
+      .mockResolvedValue({ signedIn: false })
+    const { orchestrator, sessions } = harness(undefined, undefined, undefined, undefined, {
+      grok: { account },
+    })
+    const thread = await orchestrator.startThread('grok', process.cwd())
+    await expect(orchestrator.account('grok')).resolves.toMatchObject({ signedIn: true })
+    await expect(orchestrator.account('grok')).resolves.toMatchObject({ signedIn: true })
+    expect(account).toHaveBeenCalledTimes(1)
+    sessions[0]!.emitSignedOut()
+    await vi.waitFor(() => expect(account).toHaveBeenCalledTimes(2))
+    await expect(orchestrator.account('grok')).resolves.toEqual({ signedIn: false })
+    expect(thread.id).toBeTruthy()
+    await orchestrator.disposeAll()
+  })
+})
+
 describe('sidebar status revision', () => {
   it('advances across starting, working, and completed turn state', async () => {
     const { orchestrator, sessions } = harness()
@@ -2280,6 +2308,64 @@ describe('reply style', () => {
   })
 })
 
+describe('reply first', () => {
+  it.each(ProviderIdSchema.options)(
+    'tells %s chats and Side chats to reply before they work, by default',
+    async (provider) => {
+      const { orchestrator, startedOptions, store } = harness()
+      const parent = await orchestrator.startThread(provider, process.cwd())
+      store.append(parent.id, userMessage(`user-${provider}`, 'Question', 'parent-turn'))
+      await orchestrator.startSideThread(parent.id)
+
+      expect(startedOptions).toHaveLength(2)
+      for (const options of startedOptions)
+        expect(options.instructions).toContain(REPLY_FIRST_INSTRUCTIONS)
+      await orchestrator.disposeAll()
+    },
+  )
+
+  it('leaves the note out once the user turned it off, and puts it back when turned on', async () => {
+    const { orchestrator, startedOptions, store } = harness()
+    store.updateAgentNoteSettings({ replyFirst: false })
+    await orchestrator.startThread('claude-code', process.cwd())
+    store.updateAgentNoteSettings({ replyFirst: true })
+    await orchestrator.startThread('claude-code', process.cwd())
+
+    expect(startedOptions[0]?.instructions).not.toContain(REPLY_FIRST_INSTRUCTIONS)
+    expect(startedOptions[0]?.instructions).toContain(VISUAL_FORMAT_INSTRUCTIONS)
+    expect(startedOptions[1]?.instructions).toContain(REPLY_FIRST_INSTRUCTIONS)
+    await orchestrator.disposeAll()
+  })
+
+  it('keeps the note out of side work nobody waits on', async () => {
+    const { orchestrator, startedOptions } = harness()
+    await orchestrator.startThread('claude-code', process.cwd(), { ephemeral: true })
+
+    expect(startedOptions[0]?.instructions).not.toContain(REPLY_FIRST_INSTRUCTIONS)
+    await orchestrator.disposeAll()
+  })
+
+  it('tells a resumed chat to reply first', async () => {
+    const store = new Store(':memory:')
+    store.addProject('/repo')
+    store.addThread({
+      id: 'persisted-thread',
+      projectPath: '/repo',
+      provider: 'codex',
+      title: 'Persisted',
+    })
+    const { orchestrator, resumedOptions } = harness(undefined, store)
+
+    await orchestrator.submitTurn('persisted-thread', 'continue')
+
+    expect(resumedOptions[0]?.instructions).toContain(REPLY_FIRST_INSTRUCTIONS)
+  })
+
+  it('keeps the note free of the em dashes the reply style forbids', () => {
+    expect(REPLY_FIRST_INSTRUCTIONS).not.toContain('—')
+  })
+})
+
 describe('visual format', () => {
   it.each(ProviderIdSchema.options)(
     'tells %s chats and Side chats how to write a visual',
@@ -2317,16 +2403,42 @@ describe('visual format', () => {
   it('shows the format with an example the chat can draw', () => {
     const example = /```visual\n(.+)\n```/.exec(VISUAL_FORMAT_INSTRUCTIONS)?.[1]
     expect(JSON.parse(example ?? '')).toEqual({
-      type: 'bars',
-      title: 'Fruit',
+      type: 'checks',
       items: [
-        ['apples', 3],
-        ['pears', 5],
-        ['plums', 2],
+        ['lint', 'pass'],
+        ['tests', 'fail', '3 failed'],
       ],
     })
-    // The renderer's core kinds (`KINDS` in apps/ui/src/chat/Visual.tsx).
+    // Every kind the renderer draws (`CORE` and `MORE_KINDS` in apps/ui/src/chat/visualSpec.ts).
     for (const kind of [
+      'delta',
+      'columns',
+      'lines',
+      'donut',
+      'gauge',
+      'progress',
+      'range',
+      'funnel',
+      'scores',
+      'facts',
+      'keys',
+      'commands',
+      'files',
+      'diff',
+      'callout',
+      'tags',
+      'flow',
+      'sequence',
+      'layers',
+      'matrix',
+      'board',
+      'calendar',
+      'tabs',
+      'faq',
+      'choices',
+      'checklist',
+      'table',
+      'palette',
       'bars',
       'stats',
       'steps',
@@ -2380,6 +2492,50 @@ describe('default skills', () => {
     ])
     await orchestrator.disposeAll()
   })
+
+  it.each(ProviderIdSchema.options)(
+    'lists only the bundled skills for %s when no project is named',
+    async (provider) => {
+      // A provider's own skills and a project's `.agents/skills` belong to a project.
+      const vendorSkill = {
+        id: 'vendor:user:review',
+        name: 'review',
+        description: 'Review the change',
+        source: { type: 'provider' as const },
+        scope: 'user' as const,
+        enabled: true,
+        dependencyErrors: [],
+      }
+      const { orchestrator, project } = await skillsHarness(
+        Object.fromEntries(
+          ProviderIdSchema.options.map((id) => [
+            id,
+            {
+              listSkills: async () => ({
+                capabilities: { inventory: true, configure: true, install: true },
+                skills: [vendorSkill],
+                errors: [],
+              }),
+            },
+          ]),
+        ),
+      )
+      mkdirSync(path.join(project, '.agents', 'skills', 'local'), { recursive: true })
+      writeFileSync(
+        path.join(project, '.agents', 'skills', 'local', 'SKILL.md'),
+        '---\nname: local\ndescription: A project skill\n---\n',
+      )
+      const inventory = await orchestrator.listSkills(provider, undefined)
+
+      expect(inventory.skills.map((skill) => skill.name)).toEqual([
+        'cinetic',
+        'design-taste-frontend',
+        'cook',
+      ])
+      expect(inventory.errors).toEqual([])
+      await orchestrator.disposeAll()
+    },
+  )
 
   it.each(ProviderIdSchema.options)(
     'gives %s chats the default skills, but not a Side chat',
@@ -9270,6 +9426,69 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     await orchestrator.disposeAll()
   })
 
+  it('undoes a hunk and a file in its own checkout, never in the project folder', async () => {
+    const { orchestrator, store } = harness(trees)
+    const owner = await orchestrator.startThread('codex', repo, { isolate: true })
+    const checkout = store.thread(owner.id)!.worktreePath!
+    // The project folder has work of its own in the same file, and a file the checkout lacks.
+    writeFileSync(path.join(repo, 'file.txt'), 'the project folder’s own work\n')
+    writeFileSync(path.join(repo, 'mine.txt'), 'untracked here\n')
+    const before = folderHash(repo)
+    writeFileSync(path.join(checkout, 'file.txt'), 'agent work\n')
+    writeFileSync(path.join(checkout, 'new.txt'), 'agent file\n')
+
+    const diff = await orchestrator.diff(owner.id)
+    const file = diff.files.find((one) => one.path === 'file.txt')!
+    await orchestrator.reviewHunk(owner.id, diff.version, file.path, file.hunks[0]!.id, 'reject')
+    expect(readFileSync(path.join(checkout, 'file.txt'), 'utf8')).toBe('original\n')
+    const again = await orchestrator.diff(owner.id)
+    await orchestrator.reviewFile(owner.id, again.version, 'new.txt', 'reject')
+    expect(existsSync(path.join(checkout, 'new.txt'))).toBe(false)
+
+    expect(folderHash(repo)).toBe(before)
+    await orchestrator.disposeAll()
+  })
+
+  it('puts back two undone hunks of one file oldest first, only in its own checkout', async () => {
+    const lines = (edits: Record<number, string>) =>
+      Array.from({ length: 40 }, (_, i) => edits[i + 1] ?? `line ${i + 1}`).join('\n') + '\n'
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: repo, windowsHide: true, encoding: 'utf8' })
+    writeFileSync(path.join(repo, 'long.txt'), lines({}))
+    git('add', 'long.txt')
+    git('commit', '-qm', 'long file')
+    const { orchestrator, store } = harness(trees)
+    const owner = await orchestrator.startThread('codex', repo, { isolate: true })
+    const checkout = store.thread(owner.id)!.worktreePath!
+    writeFileSync(path.join(repo, 'long.txt'), lines({ 20: 'the project folder’s own work' }))
+    const before = folderHash(repo)
+    const edited = lines({ 5: 'first', 30: 'second' })
+    writeFileSync(path.join(checkout, 'long.txt'), edited)
+
+    const undo = async (index: number) => {
+      const diff = await orchestrator.diff(owner.id)
+      const file = diff.files.find((one) => one.path === 'long.txt')!
+      return orchestrator.reviewHunk(
+        owner.id,
+        diff.version,
+        file.path,
+        file.hunks[index]!.id,
+        'reject',
+      )
+    }
+    const older = await undo(0)
+    const newer = await undo(0)
+    expect(readFileSync(path.join(checkout, 'long.txt'), 'utf8')).toBe(lines({}))
+
+    await orchestrator.undoReview(owner.id, older.undo!)
+    expect(readFileSync(path.join(checkout, 'long.txt'), 'utf8')).toBe(lines({ 5: 'first' }))
+    await orchestrator.undoReview(owner.id, newer.undo!)
+    expect(readFileSync(path.join(checkout, 'long.txt'), 'utf8')).toBe(edited)
+
+    expect(folderHash(repo)).toBe(before)
+    await orchestrator.disposeAll()
+  })
+
   it('runs the agent in its own checkout, not in the project folder', async () => {
     const { startedIn, orchestrator } = harness(trees)
 
@@ -9338,6 +9557,54 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
       'can’t be put back any more',
     )
     expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(original)
+    await orchestrator.disposeAll()
+  })
+
+  it('keeps a chat’s undos within its limit, oldest out first, and forgets them with the chat', async () => {
+    const { orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo)
+    const original = readFileSync(path.join(repo, 'file.txt'), 'utf8')
+    const undoOnce = async (text: string) => {
+      writeFileSync(path.join(repo, 'file.txt'), text)
+      const diff = await orchestrator.diff(thread.id)
+      return (await orchestrator.reviewFile(thread.id, diff.version, 'file.txt', 'reject')).undo!
+    }
+    const limit = REVIEW_UNDO_LIMITS.bytesPerChat
+    // Room for one undo of this small file, not two.
+    REVIEW_UNDO_LIMITS.bytesPerChat = 2 * Buffer.byteLength(original) + 20
+    try {
+      const older = await undoOnce('agent work 1\n')
+      const newer = await undoOnce('agent work 2\n')
+      await expect(orchestrator.undoReview(thread.id, older)).rejects.toThrow(
+        'can’t be put back any more',
+      )
+      expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe(original)
+      await orchestrator.undoReview(thread.id, newer)
+      expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('agent work 2\n')
+
+      // Deleting the chat forgets what it kept.
+      const kept = await undoOnce('agent work 3\n')
+      orchestrator.forgetDeletedThread(thread.id)
+      await expect(orchestrator.undoReview(thread.id, kept)).rejects.toThrow(
+        'can’t be put back any more',
+      )
+    } finally {
+      REVIEW_UNDO_LIMITS.bytesPerChat = limit
+    }
+    await orchestrator.disposeAll()
+  })
+
+  it('forgets a chat’s undos when the chat is archived', async () => {
+    const { orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo)
+    writeFileSync(path.join(repo, 'file.txt'), 'agent work\n')
+    const diff = await orchestrator.diff(thread.id)
+    const { undo } = await orchestrator.reviewFile(thread.id, diff.version, 'file.txt', 'reject')
+    expect(undo).toEqual(expect.any(String))
+    await orchestrator.close(thread.id)
+    await expect(orchestrator.undoReview(thread.id, undo!)).rejects.toThrow(
+      'can’t be put back any more',
+    )
     await orchestrator.disposeAll()
   })
 
@@ -10708,3 +10975,26 @@ describe('a send right after a launch', () => {
     }
   })
 })
+
+/** A folder's files (not .git) with their contents, and git's view of it: what changes when
+    anything is written there, a commit, a branch switch or a reset included. */
+function folderHash(folder: string): string {
+  const files: string[] = []
+  const walk = (at: string) => {
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      if (entry.name === '.git') continue
+      const full = path.join(at, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else files.push(`${path.relative(folder, full)}\n${readFileSync(full, 'utf8')}`)
+    }
+  }
+  walk(folder)
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: folder, windowsHide: true, encoding: 'utf8' })
+  return JSON.stringify([
+    files.sort(),
+    git('rev-parse', 'HEAD'),
+    git('symbolic-ref', '-q', 'HEAD'),
+    git('status', '--porcelain', '--untracked-files=all'),
+  ])
+}

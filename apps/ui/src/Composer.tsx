@@ -81,7 +81,8 @@ import {
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
-import { askLost, composerNote } from './chat/composerNote'
+import { askLost, composerNote, goneFolderNote } from './chat/composerNote'
+import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
 import { useKeptDraft } from './features/drafts/kept'
@@ -331,6 +332,13 @@ export function Composer({
   // The model's agent isn't offered by this build (a chat from an older profile): its name.
   const withheld = roster.complete ? notInBuild(inUse.provider.id, roster.offered) : undefined
   // Why this can't be sent as it is, or git's reason a branch pick failed (chat/composerNote).
+  // The project's folder is gone as the server last looked: said now, not after a send.
+  const goneFolders = useGoneFolders()
+  const goneFolder = chat ? chat.cwd : here.opened ? here.id : ''
+  const gone = goneFolder !== '' && goneFolders.has(goneFolder)
+  // No agent can take a chat (none that can run lists a model): said rather than leaving Enter
+  // doing nothing, and a named agent's note then points at Settings, not at another model.
+  const noAgent = roster.known && roster.complete && usable(agents, true).length === 0
   const note = composerNote({
     agent: !!agent,
     runner: !!runner,
@@ -338,14 +346,14 @@ export function Composer({
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
     // The agent can't ask first: say so rather than only showing another chip.
     cantAsk: !!runner && askLost(permission, mode.id, plan),
-    // No agent can take a chat (none that can run lists a model): say so rather than leave
-    // Enter doing nothing.
-    noAgent: roster.known && roster.complete && usable(agents, true).length === 0,
+    noAgent,
     notInBuild: !runner && !!withheld,
+    gone,
   })
   const working = chat?.state === 'running' || chat?.state === 'waiting'
   const [dropping, setDropping] = useState(false)
-  const cwd = chat ? chat.cwd : folder
+  // A chat in its own checkout reads its files, commands and skills there.
+  const cwd = chat ? chat.checkout || chat.cwd : folder
   const listed = useCommands(cwd)
   const [slash, setSlash] = useState<{ typed: string; active: number; mid?: boolean } | null>(null)
   const [slashShut, setSlashShut] = useState<string | null>(null)
@@ -457,6 +465,42 @@ export function Composer({
 
   // What you typed and didn't send stays with the chat (TasteCode's, features/drafts).
   useKeptDraft(field, chat?.id ?? null, parts, setParts)
+
+  // Files dropped anywhere on this chat's page, not only on the box, are attached here, as
+  // they would be on the box. (The window refuses a drop nowhere taken, so it never opens
+  // the file in place of the app.)
+  const attachDropped = useRef<(files: Iterable<File>) => void>(() => {})
+  useEffect(() => {
+    const page = form.current?.closest<HTMLElement>('.yl-page')
+    if (!page) return
+    const elsewhere = (e: DragEvent) =>
+      !!e.dataTransfer &&
+      carriesFiles([...e.dataTransfer.types]) &&
+      !form.current?.contains(e.target as Node | null)
+    const over = (e: DragEvent) => {
+      if (!elsewhere(e)) return
+      e.preventDefault()
+      e.dataTransfer!.dropEffect = 'copy'
+      setDropping(true)
+    }
+    const leave = (e: DragEvent) => {
+      if (!page.contains(e.relatedTarget as Node | null)) setDropping(false)
+    }
+    const drop = (e: DragEvent) => {
+      if (!elsewhere(e)) return
+      e.preventDefault()
+      setDropping(false)
+      attachDropped.current(e.dataTransfer!.files)
+    }
+    page.addEventListener('dragover', over)
+    page.addEventListener('dragleave', leave)
+    page.addEventListener('drop', drop)
+    return () => {
+      page.removeEventListener('dragover', over)
+      page.removeEventListener('dragleave', leave)
+      page.removeEventListener('drop', drop)
+    }
+  }, [])
 
   // Keeps the last place you were in the field.
   useEffect(() => {
@@ -608,6 +652,7 @@ export function Composer({
 
   const attach = (files: Iterable<File>, at?: Range | null) =>
     setIn([...files].map(attachmentOf), at)
+  attachDropped.current = attach
 
   /** A file picked from the @ sheet: a chip in place of the @ and what was typed after it. */
   const putMention = (relative: string) => {
@@ -847,9 +892,13 @@ export function Composer({
         <p className="yl-chat__note" role="alert">
           This message wasn’t sent: {PRODUCT_NAME}’s server isn’t running.
         </p>
+      ) : note === 'folder-gone' ? (
+        <p className="yl-chat__note" role="alert">
+          {goneFolderNote(goneFolder)}
+        </p>
       ) : note === 'cant-run' && runner ? (
         <p className="yl-chat__note">
-          {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner)}
+          {cantRun(inUse.name, runner.name, canRun(runner) ? 'model' : runner, noAgent)}
         </p>
       ) : note === 'example' ? (
         <p className="yl-chat__note">
@@ -1137,7 +1186,7 @@ export function Composer({
             aria-haspopup="dialog"
             aria-expanded={tray?.which === 'project' || undefined}
             disabled={!!chat}
-            title={chat?.cwd || place}
+            title={chat?.checkout || chat?.cwd || place}
             onClick={openTray('project')}
           >
             <span

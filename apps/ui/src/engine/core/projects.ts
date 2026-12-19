@@ -50,6 +50,14 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
   let revision: number | undefined
   /** Changes heard while a read was on its way, applied after it from its revision on. */
   let heard: DataOf<'projects.changed'>[] = []
+  /** How many of the server's lists and changes have come; `shownHeard`: how many of them the
+      list shown has taken in. A list is never older than something heard before it. */
+  let heardCount = 0
+  let readHeard = 0
+  let shownHeard = 0
+  /** Per chat, the count (as `heardCount`) at which its record in `read` last came: a list
+      read, or a change that named it. A change about another chat leaves it as it was. */
+  const arrived = new Map<string, number>()
 
   /** Applies a change to `read`; false when it doesn't fit, and the list must be read. */
   function apply(change: DataOf<'projects.changed'>): boolean {
@@ -61,6 +69,11 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
     if (!next) return false
     read = next
     revision = change.revision
+    for (const named of change.sessions) {
+      for (const session of named.update ?? []) arrived.set(session.id, heardCount)
+      for (const { session } of named.insert ?? []) arrived.set(session.id, heardCount)
+      for (const id of named.remove ?? []) arrived.delete(id)
+    }
     return true
   }
 
@@ -106,6 +119,7 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
       return [next]
     })
     byId = index
+    shownHeard = readHeard
     for (const listener of listeners) listener()
   }
 
@@ -119,6 +133,10 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
       .then((list) => {
         known = true
         read = list.projects
+        readHeard = ++heardCount
+        arrived.clear()
+        for (const project of read)
+          for (const session of project.sessions) arrived.set(session.id, readHeard)
         revision = list.revision
         const missed = heard
         heard = []
@@ -143,11 +161,13 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
   }
 
   connection.on('projects.changed', (change) => {
+    heardCount += 1
     if (reading) {
       heard.push(change)
       return
     }
     if (apply(change)) {
+      readHeard = heardCount
       // Shown on the same beat a read was: a burst of changes rebuilds the list once.
       clearTimeout(timer)
       timer = setTimeout(() => {
@@ -197,6 +217,9 @@ export function createProjectsStore(connection: Connection): ProjectsStore {
     },
     projects: () => shown,
     session: (threadId) => byId.get(threadId),
+    heard: () => heardCount,
+    shownHeard: () => shownHeard,
+    arrived: (threadId) => arrived.get(threadId),
     refresh,
     patch(threadId, change) {
       patches.set(threadId, { ...patches.get(threadId), ...change })

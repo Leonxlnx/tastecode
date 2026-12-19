@@ -71,6 +71,7 @@ import {
 import { handoverBudget, handoverPrompt } from './handover.js'
 import { agentStartFailure } from './agent-start.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
+import { REPLY_FIRST_INSTRUCTIONS } from './reply-first.js'
 import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
@@ -563,6 +564,16 @@ const BACKGROUND_PROVIDERS = [
   ['grok', 'Grok'],
 ] as const
 const EMPTY_QUEUE_CACHE_LIMIT = 128
+
+/**
+ * At most this much of a chat's undone files (their bytes before and after) is kept for Put
+ * back until its next turn; past it the oldest undo goes first. Each undo is also capped
+ * (diff-review.ts), so a chat's newest undo is always kept.
+ */
+export const REVIEW_UNDO_LIMITS = { bytesPerChat: 64 * 1024 * 1024 }
+
+const undoBytes = (rejected: RejectedFiles) =>
+  rejected.files.reduce((sum, one) => sum + (one.before?.length ?? 0) + (one.after?.length ?? 0), 0)
 
 /**
  * Owns every live agent session.
@@ -1780,7 +1791,7 @@ export class Orchestrator {
   /** The skills a project's chats on one account can use; absent names the default account. */
   async listSkills(
     provider: ProviderId,
-    projectPath: string,
+    projectPath: string | undefined,
     accountId?: AccountId,
   ): Promise<{
     capabilities: SkillCapabilities
@@ -1788,6 +1799,13 @@ export class Orchestrator {
     errors: SkillDiscoveryError[]
   }> {
     const control = this.#scope(provider, accountId).controls.forProvider(provider)
+    // No project named (a chat with no folder): the bundled skills only, never a project's.
+    if (!projectPath)
+      return {
+        capabilities: NO_SKILL_CAPABILITIES,
+        skills: this.#bundledSkills().skills,
+        errors: [],
+      }
     // `.agents/skills` is Codex's folder. Listing it for a CLI that never loads
     // it offered skills that did nothing when picked.
     const local = control.capabilities.agentsSkillsDir
@@ -1831,11 +1849,23 @@ export class Orchestrator {
   #sessionStart(
     provider: ProviderId,
     instructions?: string,
-    { skills = true, threadId }: { skills?: boolean; threadId?: string | undefined } = {},
+    {
+      skills = true,
+      threadId,
+      person = skills,
+    }: {
+      skills?: boolean
+      threadId?: string | undefined
+      /** Whether a person writes to this session and waits for its first reply. */
+      person?: boolean
+    } = {},
   ): Pick<StartOptions, 'instructions' | 'skillPlugin'> {
     const bundled = skills ? this.#bundledSkills() : undefined
     const native = this.#controls.forProvider(provider).capabilities.defaultSkillsPlugin
     const catalog = bundled && !native ? bundled.catalog : ''
+    // Side work nobody writes to has nobody waiting for a first reply.
+    const replyFirst =
+      person && this.#store.agentNoteSettings().replyFirst ? REPLY_FIRST_INSTRUCTIONS : undefined
     const simulatorInstructions =
       threadId !== undefined &&
       (PROVIDER_CAPABILITIES[provider].managedMcp || PROVIDER_CAPABILITIES[provider].agentTools) &&
@@ -1844,7 +1874,13 @@ export class Orchestrator {
         : undefined
     return {
       instructions: composeInstructions(
-        [VISUAL_FORMAT_INSTRUCTIONS, catalog, instructions?.trim(), simulatorInstructions]
+        [
+          replyFirst,
+          VISUAL_FORMAT_INSTRUCTIONS,
+          catalog,
+          instructions?.trim(),
+          simulatorInstructions,
+        ]
           .filter(Boolean)
           .join('\n\n'),
       ),
@@ -2461,6 +2497,22 @@ export class Orchestrator {
       if (switched) scope.modelLists.invalidate(provider)
     }
     return account
+  }
+
+  /**
+   * A chat's agent refused a run because its account is signed out: that account's sign-in
+   * is read again once, so Settings › Agents and the chat's note show it without waiting for
+   * the held answer to run out.
+   */
+  #signInRefused(threadId: string): void {
+    const thread = this.#store.thread(threadId)
+    if (!thread) return
+    const { controls } = this.#scope(thread.provider, sourceAccount(thread.agent, thread.accountId))
+    void controls
+      .recheckAccount(thread.provider, thread.agent)
+      .catch((error: unknown) =>
+        this.#onLog(`Could not read the sign-in again: ${errorMessage(error)}`),
+      )
   }
 
   /** Spends a reset the account earned, in its own folder; absent, the default account's. */
@@ -3346,6 +3398,7 @@ export class Orchestrator {
       ...(storedParent.agent ? { agent: storedParent.agent } : {}),
       ...this.#sessionStart(provider, sideChatInstructionsFromReplay(parentHistory), {
         skills: false,
+        person: true,
         threadId: parentThreadId,
       }),
       ...this.#mcpRuntimeOptions(provider, storedParent.projectPath, parentThreadId),
@@ -5019,6 +5072,15 @@ export class Orchestrator {
     let undos = this.#reviewUndos.get(threadId)
     if (!undos) this.#reviewUndos.set(threadId, (undos = new Map()))
     undos.set(token, rejected)
+    // Each undo holds its files' bytes in memory until the chat's next turn: past the chat's
+    // limit the oldest go first, and their rows say what an expired undo says.
+    let total = 0
+    for (const one of undos.values()) total += undoBytes(one)
+    for (const [oldest, one] of undos) {
+      if (total <= REVIEW_UNDO_LIMITS.bytesPerChat || undos.size <= 1) break
+      undos.delete(oldest)
+      total -= undoBytes(one)
+    }
     return token
   }
 
@@ -5118,6 +5180,7 @@ export class Orchestrator {
 
   forgetDeletedThread(threadId: string): void {
     this.#forgetDeletedTurnPaths(threadId)
+    this.#reviewUndos.delete(threadId)
     this.#lostBackgroundTasks.delete(threadId)
     this.#latestUserPrompts.delete(threadId)
     this.#wrappedPrompts.delete(threadId)
@@ -5130,6 +5193,7 @@ export class Orchestrator {
     for (const [childId, parentId] of this.#subagentParents) {
       if (parentId === threadId || childId === threadId) {
         this.#forgetDeletedTurnPaths(childId)
+        this.#reviewUndos.delete(childId)
         this.#subagentParents.delete(childId)
         this.#lostBackgroundTasks.delete(childId)
       }
@@ -6572,6 +6636,7 @@ export class Orchestrator {
     // Recorded before waiting for the Side chat to stop, so a replacement Side
     // chat that starts meanwhile sees the closed parent and refuses to attach.
     this.#store.closeThread(threadId)
+    this.#reviewUndos.delete(threadId)
     this.#revokeAgentTools(threadId)
     this.#simulatorAgent?.onThreadClosed(threadId)
     this.#onLifecycleScheduleChanged()
@@ -7770,6 +7835,9 @@ export class Orchestrator {
         else if (this.#subagentParents.has(thread.id))
           this.#saveSubagentHistoryRecord(thread, providerSessionId)
       }
+    })
+    session.onSignedOut?.(() => {
+      if (this.#threads.get(thread.id)?.session === session) this.#signInRefused(thread.id)
     })
     session.on('event', (event) => {
       if (this.#threads.get(thread.id)?.session === session && this.#store.thread(thread.id)) {
