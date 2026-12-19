@@ -5,7 +5,7 @@ import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import type { DomainEvent } from '@harness/contracts'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   GROK_CAPABILITIES,
   GROK_SIGN_IN_AGAIN,
@@ -20,6 +20,24 @@ import {
   grokLineage,
   parseGrokModels,
 } from './adapter.js'
+
+const ownTemps: string[] = []
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const folder of ownTemps.splice(0)) rmSync(folder, { recursive: true, force: true })
+})
+
+/**
+ * The adapter's prompt folders, in a temp folder of this test's own. The shared one also
+ * holds what other test files make at the same moment (usage-history's harness-grok-usage-*),
+ * which a listing of it counted as a prompt folder left behind.
+ */
+function promptFolders(): () => string[] {
+  const own = mkdtempSync(path.join(os.tmpdir(), 'grok-prompt-test-'))
+  ownTemps.push(own)
+  for (const name of ['TMPDIR', 'TMP', 'TEMP']) vi.stubEnv(name, own)
+  return () => readdirSync(own)
+}
 
 class FakeChild extends ChildProcess {
   override stdin = new PassThrough()
@@ -711,6 +729,7 @@ describe('Grok adapter', () => {
   })
 
   it('does not launch a turn when the session is disposed while the previous child stops', async () => {
+    const listPromptFolders = promptFolders()
     const children: FakeChild[] = []
     const promptFiles: string[] = []
     const adapter = new GrokAdapter({
@@ -731,7 +750,7 @@ describe('Grok adapter', () => {
     // The first child is still alive after its end frame, so the follow-up
     // waits for it to stop. Closing the chat lands inside that wait.
     const promptDirectories = () =>
-      new Set(readdirSync(os.tmpdir()).filter((name) => name.startsWith('harness-grok-')))
+      new Set(listPromptFolders().filter((name) => name.startsWith('harness-grok-')))
     const before = promptDirectories()
     const followUp = adapter.sendTurn(thread.id, 'queued follow-up')
     const followUpDirectories = [...promptDirectories()].filter((name) => !before.has(name))
@@ -762,12 +781,15 @@ describe('Grok adapter', () => {
         throw new Error('Access is denied.')
       }
     }
+    const listPromptFolders = promptFolders()
     const adapter = new GrokAdapter({ spawn: () => new Unstoppable() })
     const thread = await adapter.startThread('C:\\repo')
     await adapter.sendTurn(thread.id, 'first')
     const promptDirectories = () =>
-      readdirSync(os.tmpdir()).filter((name) => name.startsWith('harness-grok-'))
+      listPromptFolders().filter((name) => name.startsWith('harness-grok-'))
     const before = new Set(promptDirectories())
+    // The running first turn's folder: the listing sees where the adapter writes.
+    expect(before.size).toBe(1)
 
     await expect(adapter.sendTurn(thread.id, 'second')).rejects.toThrow('Access is denied.')
 
