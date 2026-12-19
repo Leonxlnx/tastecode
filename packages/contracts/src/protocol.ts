@@ -117,6 +117,20 @@ export const QueuedTurnSchema = z.object({
 export type QueuedTurn = z.infer<typeof QueuedTurnSchema>
 
 /**
+ * Work a chat's agent started in the background that still runs after its turn: a shell
+ * command such as a local server, a monitor. A background helper (sub-agent) is not one: it
+ * shows as the helper of its call. `id` is the agent's own id for the task.
+ */
+export const BackgroundTaskSchema = z.object({
+  threadId: z.string().min(1),
+  id: z.string().min(1).max(200),
+  description: z.string().max(2000),
+  /** When the server first heard of it. */
+  startedAt: z.number(),
+})
+export type BackgroundTask = z.infer<typeof BackgroundTaskSchema>
+
+/**
  * A chat's setup: what its next turn runs with. The server keeps it so every
  * client shows the same choice, and pushes `thread.settings` when one client
  * changes it. Absent fields mean the source's default.
@@ -2698,6 +2712,19 @@ export const methods = {
       z.object({ queued: z.literal(true), queuedTurn: QueuedTurnSchema }),
     ]),
   },
+  /** Every chat's background work that still runs (`BackgroundTaskSchema`), oldest first. */
+  'backgroundTasks.list': {
+    params: z.object({}),
+    result: z.object({ tasks: z.array(BackgroundTaskSchema) }),
+  },
+  /**
+   * Ends one background task of a chat's agent. Fails when the agent cannot stop single
+   * tasks; a task that already ended is no error. `backgroundTasks.changed` follows.
+   */
+  'backgroundTasks.stop': {
+    params: z.object({ threadId: z.string().min(1), taskId: z.string().min(1).max(200) }),
+    result: z.object({}),
+  },
   /** Prompts waiting behind the turn currently in progress. */
   'thread.queue': {
     params: z.object({ threadId: z.string() }),
@@ -3152,6 +3179,8 @@ export const channels = {
      */
     held: z.boolean().optional(),
   }),
+  /** The background work that still runs changed: the whole list, as `backgroundTasks.list`. */
+  'backgroundTasks.changed': z.object({ tasks: z.array(BackgroundTaskSchema) }),
   /** The desktop hid or showed models in its picker. */
   'models.hidden': z.object({ keys: z.array(z.string()) }),
   /** The desktop added or removed a provider. */
