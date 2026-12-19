@@ -158,4 +158,11 @@ describe('createLuneriBridge', () => {
     api.zoom.set(40)
     expect(electron.setZoomFactor).toHaveBeenCalledExactlyOnceWith(1.5)
   })
+
+  it('tells main each zoom it applies, so the traffic lights can follow the top row', async () => {
+    const api = await bridge()
+    api.zoom.set(1.5)
+    api.zoom.set(Number.NaN)
+    expect(electron.send).toHaveBeenCalledExactlyOnceWith(LUNERI_CHANNELS.zoom, 1.5)
+  })
 })

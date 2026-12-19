@@ -8,17 +8,35 @@ import {
   luneriTitleBarOptions,
   restoredBounds,
   sideChatBounds,
+  trafficLightsY,
 } from './luneri-window.js'
+import { DEFAULT_ZOOM_FACTOR } from './zoom-shortcuts.js'
 
 const workArea = { x: 0, y: 25, width: 1920, height: 1015 }
 
+describe('trafficLightsY', () => {
+  it('puts the 14-point lights on the middle line of the zoomed 44 px row', () => {
+    expect(trafficLightsY(1)).toBe(15)
+    // The page opens at 110 %: the row is 48.4 points tall, its middle line at 24.2.
+    expect(trafficLightsY(1.1)).toBe(17)
+    expect(trafficLightsY(1.5)).toBe(26)
+    expect(trafficLightsY(0.67)).toBe(8)
+    expect(trafficLightsY(0.25)).toBe(0)
+  })
+
+  it('treats a zoom it cannot use as 100 %', () => {
+    expect(trafficLightsY(Number.NaN)).toBe(15)
+    expect(trafficLightsY(0)).toBe(15)
+  })
+})
+
 describe('luneriTitleBarOptions', () => {
-  it('keeps the macOS traffic lights inside the page top row', () => {
+  it('opens the macOS traffic lights on the top row at the default zoom', () => {
     expect(luneriTitleBarOptions('darwin')).toEqual({
       titleBarStyle: 'hiddenInset',
-      trafficLightPosition: { x: 16, y: 15 },
+      trafficLightPosition: { x: 16, y: trafficLightsY(DEFAULT_ZOOM_FACTOR) },
     })
-    expect(luneriTitleBarOptions('darwin', 14).trafficLightPosition).toEqual({ x: 14, y: 15 })
+    expect(luneriTitleBarOptions('darwin', 14).trafficLightPosition).toEqual({ x: 14, y: 17 })
   })
 
   it('uses the same top row height as the page', () => {
