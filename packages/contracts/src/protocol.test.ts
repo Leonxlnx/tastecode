@@ -2967,6 +2967,19 @@ describe('attachments.read', () => {
   })
 })
 
+describe('agentNotes.settings', () => {
+  it('reads every note and changes only the ones named', () => {
+    expect(methods['agentNotes.settings'].result.parse({ replyFirst: true })).toEqual({
+      replyFirst: true,
+    })
+    expect(methods['agentNotes.settings'].result.safeParse({}).success).toBe(false)
+    const update = methods['agentNotes.updateSettings']
+    expect(update.params.parse({})).toEqual({})
+    expect(update.params.parse({ replyFirst: false })).toEqual({ replyFirst: false })
+    expect(update.params.safeParse({ replyFirst: 'no' }).success).toBe(false)
+  })
+})
+
 describe('subagents.settings', () => {
   it('leaves other providers unanswered until the user chooses', () => {
     expect(methods['subagents.settings'].result.parse({})).toEqual({})
