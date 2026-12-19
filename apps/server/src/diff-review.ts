@@ -342,40 +342,47 @@ export async function parseReviewFiles(
     parsed.push(...(await Promise.all(files.slice(offset, offset + batch).map(parseFile))))
   }
 
-  async function parseFile(
-    file: Awaited<ReturnType<typeof changedFiles>>[number],
-  ): Promise<ParsedFile> {
+  async function parseFile(file: ChangedFile): Promise<ParsedFile> {
     const patch =
       patches.get(file.path) ?? (await readFilePatch(git, repoPath, base, commit, file, binary))
-    const hunks = parseHunks(file.path, patch, file.status === 'renamed')
-    const targetId = digest(`file\0${file.path}\0${patch}`)
-    const value: DiffFile = {
-      path: file.path,
-      ...(file.previousPath ? { previousPath: file.previousPath } : {}),
-      status: file.status,
-      binary: isBinaryPatch(patch),
-      hunks: hunks.map((hunk) => hunk.value),
-    }
-    return { value, patch, targetId, hunks }
+    return parsedFile(file, patch)
   }
 
-  if (store) {
-    const targets = parsed.flatMap((file) => [
-      fileTarget(file.targetId),
-      ...file.hunks.map((hunk) => hunkTarget(hunk.value.id)),
-    ])
-    const decisions = store.diffDecisions(threadId, targets)
-    for (const file of parsed) {
-      const decision = decisions.get(fileTarget(file.targetId))
-      if (decision) file.value.decision = decision
-      for (const hunk of file.value.hunks) {
-        const decision = decisions.get(hunkTarget(hunk.id))
-        if (decision) hunk.decision = decision
-      }
-    }
-  }
-
+  if (store) withDecisions(parsed, threadId, store)
   return parsed
+}
+
+type ChangedFile = Awaited<ReturnType<typeof changedFiles>>[number]
+
+/** One changed file of a read, from its patch. */
+function parsedFile(file: ChangedFile, patch: string): ParsedFile {
+  const hunks = parseHunks(file.path, patch, file.status === 'renamed')
+  const targetId = digest(`file\0${file.path}\0${patch}`)
+  const value: DiffFile = {
+    path: file.path,
+    ...(file.previousPath ? { previousPath: file.previousPath } : {}),
+    status: file.status,
+    binary: isBinaryPatch(patch),
+    hunks: hunks.map((hunk) => hunk.value),
+  }
+  return { value, patch, targetId, hunks }
+}
+
+/** Marks the files and hunks of a read with the decisions the chat holds for them. */
+function withDecisions(parsed: ParsedFile[], threadId: string, store: DecisionReader): void {
+  const targets = parsed.flatMap((file) => [
+    fileTarget(file.targetId),
+    ...file.hunks.map((hunk) => hunkTarget(hunk.value.id)),
+  ])
+  const decisions = store.diffDecisions(threadId, targets)
+  for (const file of parsed) {
+    const decision = decisions.get(fileTarget(file.targetId))
+    if (decision) file.value.decision = decision
+    for (const hunk of file.value.hunks) {
+      const decision = decisions.get(hunkTarget(hunk.id))
+      if (decision) hunk.decision = decision
+    }
+  }
 }
 
 /** Only the header can say a file is binary; its own text may quote these markers. */
