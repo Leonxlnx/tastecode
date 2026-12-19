@@ -62,7 +62,10 @@ export function followEnd(
     const behind = gap > 3 * STEP
     const free = behind && walks.held
     walks.held = behind
-    place(at + Math.min(move, Math.max(free ? FAR_STEP : STEP, gap / 8)))
+    // Behind with the walks waiting, it moves at FAR_STEP per 60th of a second whatever the
+    // display's frame rate (at 120 Hz the curve alone gave 12 px a frame).
+    const fast = free ? Math.max(move, Math.min(gap, (FAR_STEP * passed) / 16)) : move
+    place(at + Math.min(fast, Math.max(free ? FAR_STEP : STEP, gap / 8)))
     frame = requestAnimationFrame(tick)
   }
   const toEnd = (anyway = false) => {
