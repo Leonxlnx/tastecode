@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { ComputerDriverError } from './driver.js'
 import { WINDOWS_HELPER_SCRIPT } from './windows-helper.js'
 import {
+  OWN_WINDOW_COVER,
   appProcessIds,
   OWN_WINDOW_REFUSED,
   WindowsComputerDriver,
@@ -214,6 +215,16 @@ describe('Windows computer-use driver', () => {
       screen: { width: 2560, height: 1440 },
     })
     expect(helper.requests[0]).toMatchObject({ op: 'screenshot', width: 1280, height: 720 })
+    // The helper covers the app's own windows in the picture: it needs them and the label.
+    expect(helper.requests[0]).toMatchObject({ protect: [4242], label: OWN_WINDOW_COVER })
+  })
+
+  it('never sends a picture without covering the app, and fails when it cannot', () => {
+    // Listed before the capture (no list, no picture) and covered before it is encoded.
+    expect(WINDOWS_HELPER_SCRIPT).toMatch(
+      /int\[\] before = TopWindows\(\);[\s\S]*CopyFromScreen[\s\S]*Cover\(picture, sw, sh, label, before\);[\s\S]*picture\.Save/,
+    )
+    expect(WINDOWS_HELPER_SCRIPT).toMatch(/no screenshot was taken/)
   })
 
   it("passes the helper's own refusal on", async () => {

@@ -13,6 +13,9 @@
  *   | {"id":n,"op":"click","x":x,"y":y,"button":"left","count":1}
  *   | {"id":n,"op":"type","text":"..."} | {"id":n,"op":"key","modifiers":["ctrl"],"key":"c"}
  *   | {"id":n,"op":"scroll","x":x,"y":y,"dx":0,"dy":3}
+ * A screenshot request carries "protect" and "label" too: the app's own top-level windows are
+ * covered in the picture with a plain fill and the label (never sent uncovered: without the
+ * list, or when the windows cannot be listed, the screenshot fails).
  * Every input request (click, scroll, type, key) carries "protect":[pid,...], the app's own
  * processes: input aimed at one of their windows (under the point, or with the keyboard focus)
  * is refused with the error "OWN_WINDOW" and nothing is sent; without the list no input goes.
@@ -24,6 +27,7 @@
 
 const CSHARP = String.raw`
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -54,6 +58,17 @@ public static class HarnessComputer {
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+  delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr data);
+  [DllImport("user32.dll", SetLastError = true)] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr data);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+  [StructLayout(LayoutKind.Sequential)]
+  struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
+  [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT value, int size);
 
   // The app's own processes: no input goes to a window of theirs (an agent must not answer
   // the app's own questions). Sent with every input request; none known means no input.
@@ -112,9 +127,115 @@ public static class HarnessComputer {
     return ",\"width\":" + Width() + ",\"height\":" + Height();
   }
 
-  public static string Screenshot(int width, int height) {
+  // The top-level windows of this desktop, front to back, as CoverPlan reads them: left, top,
+  // right, bottom, own (1: a window of the app's own processes), opaque (1: it hides what lies
+  // behind it). Hidden, minimized and cloaked windows are left out, and so are windows left out of
+  // captures (the pill), which the picture does not show anyway. An own window's rectangle is
+  // its full window rectangle (a few pixels larger than what is drawn); another window's is its
+  // drawn frame, so the cover errs towards hiding more.
+  static int[] TopWindows() {
+    if (protectedPids.Length == 0) throw new Exception("The app's own windows are not known, so no screenshot was taken.");
+    List<int> found = new List<int>();
+    string failure = null;
+    bool ok = EnumWindows(delegate (IntPtr hwnd, IntPtr data) {
+      if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return true;
+      int cloaked;
+      if (DwmGetWindowAttribute(hwnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      uint affinity;
+      if (GetWindowDisplayAffinity(hwnd, out affinity) && affinity != 0) return true;
+      bool own = IsProtected(hwnd);
+      RECT rect;
+      if (own || DwmGetWindowAttribute(hwnd, 9, out rect, Marshal.SizeOf(typeof(RECT))) != 0) {
+        if (!GetWindowRect(hwnd, out rect)) {
+          if (!own) return true;
+          // No exception may cross the native callback: it ends the listing and fails below.
+          failure = "The place of one of the app's windows could not be read, so no screenshot was taken.";
+          return false;
+        }
+      }
+      int ex = GetWindowLong(hwnd, -20);
+      // A layered or click-through window may let what is behind it show: it hides nothing.
+      bool opaque = (ex & 0x80000) == 0 && (ex & 0x20) == 0;
+      found.AddRange(new int[] { rect.Left, rect.Top, rect.Right, rect.Bottom, own ? 1 : 0, opaque ? 1 : 0 });
+      return true;
+    }, IntPtr.Zero);
+    if (failure != null) throw new Exception(failure);
+    if (!ok) throw new Exception("The windows on the screen could not be listed, so no screenshot was taken.");
+    return found.ToArray();
+  }
+
+  // Which parts of a picture (pw x ph) of the main display (sw x sh, physical pixels) to cover:
+  // the parts of the app's own windows that are on the screen and not under another opaque
+  // window in front of them. windows: 6 numbers per window, front to back (see TopWindows).
+  // Answer: 5 numbers per rectangle, the window's index then x, y, width, height in picture
+  // pixels, rounded outwards so no pixel of the app's window is left at an edge.
+  public static int[] CoverPlan(int sw, int sh, int pw, int ph, int[] windows) {
+    List<int> plan = new List<int>();
+    Rectangle screen = new Rectangle(0, 0, sw, sh);
+    using (Region front = new Region())
+    using (Matrix identity = new Matrix()) {
+      front.MakeEmpty();
+      for (int i = 0; i + 5 < windows.Length; i += 6) {
+        Rectangle r = Rectangle.FromLTRB(windows[i], windows[i + 1], windows[i + 2], windows[i + 3]);
+        r.Intersect(screen);
+        if (r.Width <= 0 || r.Height <= 0) continue;
+        if (windows[i + 4] == 1) {
+          using (Region shown = new Region(r)) {
+            shown.Exclude(front);
+            foreach (RectangleF part in shown.GetRegionScans(identity)) {
+              int x0 = (int)Math.Floor(part.Left * pw / (double)sw);
+              int y0 = (int)Math.Floor(part.Top * ph / (double)sh);
+              int x1 = Math.Min(pw, (int)Math.Ceiling(part.Right * pw / (double)sw));
+              int y1 = Math.Min(ph, (int)Math.Ceiling(part.Bottom * ph / (double)sh));
+              if (x1 > x0 && y1 > y0) plan.AddRange(new int[] { i / 6, x0, y0, x1 - x0, y1 - y0 });
+            }
+          }
+        } else if (windows[i + 5] == 1) {
+          front.Union(r);
+        }
+      }
+    }
+    return plan.ToArray();
+  }
+
+  // Covers the app's own windows in the picture with a plain fill and the label, once per
+  // window in its largest visible part.
+  static void Cover(Bitmap picture, int sw, int sh, string label, int[] before) {
+    int[] first = CoverPlan(sw, sh, picture.Width, picture.Height, before);
+    int[] second = CoverPlan(sw, sh, picture.Width, picture.Height, TopWindows());
+    // The second list's windows are numbered after the first's, so each gets its own label.
+    int[] plan = new int[first.Length + second.Length];
+    first.CopyTo(plan, 0);
+    for (int i = 0; i < second.Length; i++) plan[first.Length + i] = i % 5 == 0 ? second[i] + 100000 : second[i];
+    Dictionary<int, Rectangle> largest = new Dictionary<int, Rectangle>();
+    using (Graphics g = Graphics.FromImage(picture))
+    using (SolidBrush fill = new SolidBrush(Color.FromArgb(40, 40, 40)))
+    using (SolidBrush ink = new SolidBrush(Color.FromArgb(200, 200, 200))) {
+      for (int i = 0; i + 4 < plan.Length; i += 5) {
+        Rectangle part = new Rectangle(plan[i + 1], plan[i + 2], plan[i + 3], plan[i + 4]);
+        g.FillRectangle(fill, part);
+        Rectangle best;
+        if (!largest.TryGetValue(plan[i], out best) || part.Width * part.Height > best.Width * best.Height) largest[plan[i]] = part;
+      }
+      if (string.IsNullOrEmpty(label)) return;
+      g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+      using (Font font = new Font("Segoe UI", 11f, GraphicsUnit.Pixel))
+      using (StringFormat centre = new StringFormat()) {
+        centre.Alignment = StringAlignment.Center;
+        centre.LineAlignment = StringAlignment.Center;
+        foreach (Rectangle part in largest.Values) {
+          if (part.Width < 60 || part.Height < 16) continue;
+          g.DrawString(label, font, ink, part, centre);
+        }
+      }
+    }
+  }
+
+  public static string Screenshot(int width, int height, string label) {
     int sw = Width(), sh = Height();
     if (width < 1 || height < 1 || width > sw || height > sh) throw new Exception("bad picture size");
+    // No list of the app's windows, no picture: it is never sent uncovered.
+    int[] before = TopWindows();
     using (Bitmap full = new Bitmap(sw, sh, PixelFormat.Format24bppRgb)) {
       try {
         using (Graphics g = Graphics.FromImage(full)) {
@@ -134,6 +255,9 @@ public static class HarnessComputer {
         }
       }
       try {
+        // Where the app's windows were just before the capture and right after it: a window that
+        // moved meanwhile is covered at both places.
+        Cover(picture, sw, sh, label, before);
         using (MemoryStream stream = new MemoryStream()) {
           picture.Save(stream, ImageFormat.Png);
           return ",\"screenWidth\":" + sw + ",\"screenHeight\":" + sh + ",\"png\":\"" + Convert.ToBase64String(stream.ToArray()) + "\"";
@@ -335,7 +459,7 @@ while ($true) {
     [HarnessComputer]::Protect([int[]]@($request.protect | Where-Object { $null -ne $_ }))
     switch ([string]$request.op) {
       'screen' { $out = [HarnessComputer]::Screen() }
-      'screenshot' { $out = [HarnessComputer]::Screenshot([int]$request.width, [int]$request.height) }
+      'screenshot' { $out = [HarnessComputer]::Screenshot([int]$request.width, [int]$request.height, [string]$request.label) }
       'click' { [HarnessComputer]::Click([int]$request.x, [int]$request.y, [string]$request.button, [int]$request.count) }
       'scroll' { [HarnessComputer]::Scroll([int]$request.x, [int]$request.y, [int]$request.dx, [int]$request.dy) }
       'type' { [HarnessComputer]::Type([string]$request.text) }
