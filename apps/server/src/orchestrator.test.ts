@@ -1597,6 +1597,26 @@ describe('idle thread runtime retention', () => {
     }
   })
 
+  it('sends no background task the contract would refuse: a long description is cut, an id past its bound is left out', async () => {
+    const { orchestrator, sessions } = harness()
+    try {
+      const thread = await orchestrator.startThread('codex', process.cwd())
+      const long = `node serve.js ${'--flag=value '.repeat(400)}`
+      sessions[0]!.showTasks([
+        { id: 'b1', description: long },
+        { id: 'x'.repeat(201), description: 'an id no Stop could name' },
+        { id: 'b2', description: 'npm run dev' },
+      ])
+      const tasks = orchestrator.backgroundTasks()
+      expect(tasks.map((task) => task.id)).toEqual(['b1', 'b2'])
+      expect(tasks[0]!.description).toBe(`${long.slice(0, 1999)}…`)
+      expect(tasks[1]!.description).toBe('npm run dev')
+      expect(tasks.every((task) => task.threadId === thread.id)).toBe(true)
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it('keeps an idle runtime alive while its agent runs background work that will report', async () => {
     vi.useFakeTimers()
     const { orchestrator, sessions, received } = harness(undefined, new Store(':memory:'), 8, 1_000)
