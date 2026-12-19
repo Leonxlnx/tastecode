@@ -256,18 +256,23 @@ function Line({ spec }: Of<{ items: unknown }>) {
         </div>
       </div>
     )
+  // The latest value and its change since the start only when the visual says which way is
+  // better: for most lines (partial sums, a curve) a percent change means nothing.
+  const wants = /^(lower|higher)$/i.test(words(spec['better']))
   const change = first ? ((last - first) / Math.abs(first)) * 100 : 0
   return (
     <div className="yl-vis__line">
-      <div className="yl-vis__line-head">
-        <span className="yl-vis__big">{number(last, spec.unit)}</span>
-        {first !== 0 && Math.round(change) !== 0 && (
-          <Change way={change > 0 ? 'up' : 'down'} better={spec['better']}>
-            {number(Math.abs(Math.round(change)))}%
-          </Change>
-        )}
-        <span className="yl-vis__since">since {items[0]![0]}</span>
-      </div>
+      {wants && (
+        <div className="yl-vis__line-head">
+          <span className="yl-vis__big">{number(last, spec.unit)}</span>
+          {first !== 0 && Math.round(change) !== 0 && (
+            <Change way={change > 0 ? 'up' : 'down'} better={spec['better']}>
+              {number(Math.abs(Math.round(change)))}%
+            </Change>
+          )}
+          <span className="yl-vis__since">since {items[0]![0]}</span>
+        </div>
+      )}
       <LineChart
         labels={items.map(([label]) => label)}
         series={[{ name: spec.title || 'Value', values }]}
@@ -487,11 +492,18 @@ class Guard extends Component<{ source: string; children: ReactNode }, { failed:
 
 const ROW = /\]\s*,\s*\[/g
 
+/** The drawn height of the chart kinds (title, plot and padding), for the ghost while one arrives. */
+const GHOST: Record<string, number> = { line: 244, lines: 278, columns: 264 }
+
 function Drawing({ source }: { source: string }) {
   const title = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(source)?.[1]
   const rows = Math.max(2, Math.min(10, (source.match(ROW)?.length ?? 0) + 1))
+  // A chart's height is known before its numbers are: keep it from the start, so the reply
+  // below does not jump when the drawing replaces the ghost.
+  const kind = /"type"\s*:\s*"(\w+)"/.exec(source)?.[1]?.toLowerCase() ?? ''
+  const tall = Object.hasOwn(GHOST, kind) ? GHOST[kind] : undefined
   return (
-    <div className="yl-vis__card" aria-hidden>
+    <div className="yl-vis__card" aria-hidden style={tall ? { minHeight: tall } : undefined}>
       {title && <span className="yl-vis__title">{title.replace(/\\(.)/g, '$1')}</span>}
       <span className="yl-vis__ghosts">
         {Array.from({ length: rows }, (_, i) => (

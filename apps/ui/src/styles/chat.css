@@ -3797,6 +3797,26 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text-3);
 }
 
+/* Too wide for one line: the steps run down, each arrow pointing at the next box. */
+.yl-vis__flow[data-down] {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: 0;
+}
+
+.yl-vis__flow[data-down] .yl-vis__node-box {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.yl-vis__flow[data-down] .yl-vis__arrow {
+  width: 20px;
+  height: 22px;
+  margin-left: 14px;
+  rotate: 90deg;
+}
+
 .yl-vis__seq {
   display: flex;
   flex-direction: column;
