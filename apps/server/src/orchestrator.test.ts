@@ -10503,9 +10503,11 @@ describe('rolling a session back', () => {
     const first = orchestrator.checkpoints(thread.id)[0]!
     const { undo } = await orchestrator.restoreCheckpoint(thread.id, first.id)
 
-    writeFileSync(path.join(worktree, 'file.txt'), 'reject this change\n')
+    // A new file: its rejection takes the full way, whose snapshot is held below (a change to a
+    // tracked file is undone from the last read, with no snapshot to hold).
+    writeFileSync(path.join(worktree, 'added.txt'), 'reject this change\n')
     const diff = await orchestrator.diff(thread.id)
-    const file = diff.files[0]!
+    const file = diff.files.find((one) => one.path === 'added.txt')!
     const heldSnapshot = await checkpoint.takeSnapshot(worktree)
     let release = (_value: checkpoint.Snapshot) => {}
     const takeSnapshot = vi
