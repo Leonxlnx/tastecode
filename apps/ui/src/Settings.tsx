@@ -94,7 +94,12 @@ const SignInScreen = lazy(() => import('./settings/SignInScreen'))
 
 const HIGH = 80
 
-function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
+/** What an account's row says about it. `whole`: never cut (the time a limit lifts is the
+    point of the line; the name gives way instead). */
+export function standingText(
+  account: AgentAccount,
+  now: number,
+): { text: string; high?: boolean; whole?: boolean } {
   if (account.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in' }
   if (account.problem) return { text: plainProblem(account.problem), high: true }
@@ -103,7 +108,7 @@ function standingText(account: AgentAccount, now: number): { text: string; high?
   if (account.metered) return { text: 'Billed by use' }
   if (account.standing === 'held' || account.standing === 'spent') {
     const back = account.until && account.until > now ? `, back ${when(account.until, now)}` : ''
-    return { text: `At its limit${back}`, high: true }
+    return { text: `At its limit${back}`, high: true, whole: true }
   }
   const limit = tightest(account)
   if (!limit) return { text: 'Signed in' }
@@ -172,6 +177,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
           <span
             className="yl-set__state"
             data-high={state.high ? '' : undefined}
+            data-whole={state.whole ? '' : undefined}
             title={account.problem && isRawProblem(account.problem) ? account.problem : state.text}
           >
             {account.signingIn && <RunningIcon kind="chase" />}
