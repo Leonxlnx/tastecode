@@ -210,9 +210,10 @@ enum DocumentBuilder {
   /// aligned in its own column, with wrapped lines hanging under the text.
   private static func list(_ items: [MarkdownBlock.ListItem], style: TranscriptStyle, color: UIColor) -> NSAttributedString {
     let result = NSMutableAttributedString()
+    let numbers = numberColumn(items, style: style)
     for (index, item) in items.enumerated() {
       let indent = CGFloat(item.depth) * 18
-      let markerColumn: CGFloat = item.checked == nil ? 14 : 18
+      let markerColumn: CGFloat = item.checked == nil ? numbers : 18
       let textStart = indent + markerColumn + 8
       let paragraph = InlineText.paragraph(lineSpacing: 3, spacingAfter: index == items.count - 1 ? 0 : 6)
       paragraph.firstLineHeadIndent = indent
@@ -249,6 +250,18 @@ enum DocumentBuilder {
         InlineText.make(item.text, font: style.body, color: color, code: style.subheadlineMono, paragraph: paragraph))
     }
     return result
+  }
+
+  /// The marker column: 14 points, or as wide as the widest number once a list
+  /// reaches 10. A number wider than its column pushes the item's text onto
+  /// lines of its own, and string drawing then measures the list too short, so
+  /// the items from 10 on were cut off.
+  private static func numberColumn(_ items: [MarkdownBlock.ListItem], style: TranscriptStyle) -> CGFloat {
+    let widest = items.lazy
+      .filter { $0.checked == nil && $0.marker.count > 2 }
+      .map { ceil(($0.marker as NSString).size(withAttributes: [.font: style.bodyDigits]).width) }
+      .max()
+    return max(14, widest ?? 0)
   }
 
   private static func codeLayout(language: String, code: String, style: TranscriptStyle, scale: CGFloat) -> CodeLayout {
