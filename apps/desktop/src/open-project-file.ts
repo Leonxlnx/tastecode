@@ -1,7 +1,12 @@
+import { execFile } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
 import { projectFilePath } from './project-file-path.js'
+
+// reg.exe is a native program started by its full path, with its arguments as a list: no shell.
+const run = promisify(execFile)
 
 /**
  * "Open with the default app" for a file a chat names (features/links/open.ts in the window).
@@ -62,17 +67,26 @@ export function opensForLooking(file: string): boolean {
 }
 
 /**
- * Word, Excel and PowerPoint documents (and their OpenDocument kin): opened only on Windows, and
- * only once the file carries the mark of a download (`markFromInternet`). A file an agent wrote
- * has no such mark, and Office would open it outside Protected View, where an external template
- * or link reaches the network (and leaks the Windows login hash). With the mark, Office opens it
- * in Protected View. Legacy and macro types (.doc .xls .ppt .docm .xlsm .pptm .rtf ...) stay off.
- * macOS and Linux: shown in their folder, as nobody here has checked Protected View there.
+ * Word, Excel and PowerPoint documents: opened only on Windows, only when Microsoft Office is the
+ * program registered for the type (`officeOpens`), and only once the file carries the mark of a
+ * download (`markFromInternet`). A file an agent wrote has no such mark, and Office would open it
+ * outside Protected View, where an external template or link reaches the network (and leaks the
+ * Windows login hash). With the mark, Office opens it in Protected View (unless the person or a
+ * policy switched that off). Another program (LibreOffice has no Protected View), the
+ * OpenDocument types, legacy and macro types (.doc .xls .ppt .docm .xlsm .pptm .rtf ...) and
+ * macOS and Linux, where nobody here has checked Protected View: shown in their folder.
  */
-const OFFICE_MARKED = new Set(['.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp'])
+const OFFICE_MARKED = new Set(['.docx', '.xlsx', '.pptx'])
 
 /** The list above, for the security review and the report. */
 export const OPENS_WHEN_MARKED: readonly string[] = [...OFFICE_MARKED]
+
+/** Microsoft Office's own class names for each type (Word.Document.12 and so on). */
+const OFFICE_PROGID = {
+  '.docx': /^Word\.Document\.\d+$/i,
+  '.xlsx': /^Excel\.Sheet\.\d+$/i,
+  '.pptx': /^PowerPoint\.Show\.\d+$/i,
+} satisfies Record<string, RegExp>
 
 const lastExtension = (file: string) => {
   const name = path.basename(file.replace(/[\\/]+$/, ''))
@@ -85,21 +99,70 @@ export function opensWhenMarked(file: string, platform: NodeJS.Platform = proces
   return platform === 'win32' && OFFICE_MARKED.has(lastExtension(file))
 }
 
-/** The zone of a Zone.Identifier stream's text, or null when it names none. */
-export function zoneOf(text: string): number | null {
-  const found = /^\s*ZoneId\s*=\s*(\d+)\s*$/im.exec(text)
-  return found ? Number(found[1]) : null
+/** Whether every class name registered for the type is Microsoft Office's own (none: false). */
+export function isOfficeHandler(extension: string, progIds: readonly string[]): boolean {
+  const key = extension.toLowerCase()
+  const office = key in OFFICE_PROGID ? OFFICE_PROGID[key as keyof typeof OFFICE_PROGID] : null
+  return !!office && progIds.length > 0 && progIds.every((id) => office.test(id.trim()))
 }
 
-const INTERNET = 3
+/** The string value reg.exe prints for one key and value, or null (missing, unset, an error). */
+async function registryString(key: string, value: string | null): Promise<string | null> {
+  const reg = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe')
+  const args = ['query', key, ...(value === null ? ['/ve'] : ['/v', value])]
+  try {
+    const { stdout } = await run(reg, args, { windowsHide: true, timeout: 5000 })
+    const found = /\sREG_SZ\s+(.+?)\s*$/m.exec(stdout)
+    return found?.[1] ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether Windows opens this type with Microsoft Office: the person's own choice (UserChoiceLatest
+ * and UserChoice, every one present must be Office's), else the type's class under HKCR. Anything
+ * else, an unset value or a registry that cannot be read: false.
+ */
+export async function officeOpens(extension: string): Promise<boolean> {
+  const exts = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\${extension}`
+  const chosen = (
+    await Promise.all(
+      ['UserChoiceLatest', 'UserChoice'].map((key) => registryString(`${exts}\\${key}`, 'ProgId')),
+    )
+  ).filter((id): id is string => id !== null)
+  if (chosen.length > 0) return isOfficeHandler(extension, chosen)
+  const fallback = await registryString(`HKCR\\${extension}`, null)
+  return fallback !== null && isOfficeHandler(extension, [fallback])
+}
+
+/**
+ * The zone a Zone.Identifier stream's text gives, read the way Windows reads it and stricter: the
+ * first line must be `[ZoneTransfer]`, and that section must hold exactly one ZoneId. Anything
+ * else (another section first, two ZoneIds, no ZoneId) is null and is not trusted.
+ */
+export function zoneOf(text: string): number | null {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  if (lines[0]?.toLowerCase() !== '[zonetransfer]') return null
+  const section = lines.slice(1)
+  const end = section.findIndex((line) => line.startsWith('['))
+  const ids = (end < 0 ? section : section.slice(0, end))
+    .map((line) => /^ZoneId\s*=\s*(\d+)$/i.exec(line))
+    .filter((found) => found !== null)
+  return ids.length === 1 && ids[0] ? Number(ids[0][1]) : null
+}
+
 const MARK = '[ZoneTransfer]\r\nZoneId=3\r\n'
 
 /**
  * Marks a file as downloaded from the internet, the way a browser does: the NTFS stream
- * `<file>:Zone.Identifier` with ZoneId=3. A mark that is already as strict (3, internet) or
- * stricter (4, restricted) is left as it is. True only when the mark was read back afterwards;
- * false on any failure (a volume without named streams, a read-only file, anything else), and
- * then the file must not be opened.
+ * `<file>:Zone.Identifier`, written whole as `[ZoneTransfer]` and `ZoneId=3`. Only a mark that
+ * reads strictly as 4 (restricted, stricter still) is kept; whatever else is there is replaced.
+ * True only when the stream reads back strictly as zone 3 or 4; false on any failure (a volume
+ * without named streams, a read-only file, anything else), and then the file must not be opened.
  */
 export async function markFromInternet(file: string): Promise<boolean> {
   const stream = `${file}:Zone.Identifier`
@@ -113,10 +176,9 @@ export async function markFromInternet(file: string): Promise<boolean> {
   try {
     // Writing a stream of a missing file would create the file: only an existing plain file.
     if (!(await lstat(file)).isFile()) return false
-    const before = await zone()
-    if (before === null || before < INTERNET) await writeFile(stream, MARK)
+    if ((await zone()) !== 4) await writeFile(stream, MARK)
     const after = await zone()
-    return after !== null && after >= INTERNET
+    return after === 3 || after === 4
   } catch {
     return false
   }
@@ -131,6 +193,8 @@ export type OpenFileDeps = {
   platform?: NodeJS.Platform
   /** `markFromInternet` unless a test replaces it. */
   markFromInternet?: (file: string) => Promise<boolean>
+  /** `officeOpens` unless a test replaces it. */
+  officeOpens?: (extension: string) => Promise<boolean>
 }
 
 /**
@@ -175,8 +239,12 @@ export async function openProjectFile(
   const now = await lstat(real, { bigint: true })
   if (!now.isFile() || !opens(real)) return show()
   if (!opensForLooking(real)) {
-    // An Office document: marked as downloaded on its real path first, so Office opens it in
-    // Protected View. No mark, no open. And the file marked must still be the file opened.
+    // An Office document: only for Microsoft Office, and marked as downloaded on its real path
+    // first, so Office opens it in Protected View. No mark, no open. A file with a second name (a
+    // hard link) may be one outside the chat's folder: never marked. And the file marked must
+    // still be the file opened.
+    if (now.nlink !== 1n) return show()
+    if (!(await (deps.officeOpens ?? officeOpens)(lastExtension(real)))) return show()
     if (!(await (deps.markFromInternet ?? markFromInternet)(real))) return show()
     const marked = await lstat(real, { bigint: true })
     if (!marked.isFile() || marked.ino !== now.ino || marked.dev !== now.dev) return show()

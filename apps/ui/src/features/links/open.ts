@@ -153,8 +153,11 @@ export const opensInBrowser = (file: Pick<OpenFile, 'path' | 'dir'>) =>
  */
 const WITH_APP =
   /\.(?:png|jpe?g|gif|webp|avif|bmp|tiff?|heic|heif|ico|svg|pdf|html?|mp3|wav|m4a|aac|flac|ogg|opus|mp4|m4v|mov|webm|mkv|avi)$/i
-/** Office documents: on Windows the desktop marks them as downloaded first and then opens them. */
-const WITH_APP_MARKED = /\.(?:docx|xlsx|pptx|odt|ods|odp)$/i
+/**
+ * Word, Excel and PowerPoint documents: on Windows the desktop opens them when Microsoft Office is
+ * their program, after marking them as downloaded (else it shows them in their folder).
+ */
+const WITH_APP_MARKED = /\.(?:docx|xlsx|pptx)$/i
 export const opensWithApp = (file: Pick<OpenFile, 'path' | 'dir' | 'masked'>) =>
   !file.dir &&
   !file.masked &&

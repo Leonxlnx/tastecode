@@ -1,5 +1,6 @@
 import {
   chmod,
+  link,
   mkdir,
   mkdtemp,
   readFile,
@@ -12,7 +13,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  isOfficeHandler,
   markFromInternet,
+  officeOpens,
   openProjectFile,
   opensForLooking,
   opensWhenMarked,
@@ -29,7 +32,7 @@ const recorders = () => ({
   // Office documents open only on Windows and only once marked: the tests below say which.
   platform: 'linux' as NodeJS.Platform,
 })
-type Deps = ReturnType<typeof recorders> & Pick<OpenFileDeps, 'markFromInternet'>
+type Deps = ReturnType<typeof recorders> & Pick<OpenFileDeps, 'markFromInternet' | 'officeOpens'>
 
 describe('openProjectFile', () => {
   let root: string
@@ -128,7 +131,7 @@ describe('openProjectFile', () => {
   })
 
   describe('Office documents', () => {
-    const OFFICE = ['notes.docx', 'sheet.xlsx', 'deck.pptx', 'notes.odt', 'sheet.ods', 'deck.odp']
+    const OFFICE = ['notes.docx', 'sheet.xlsx', 'deck.pptx']
     const LEGACY = [
       'old.doc',
       'old.xls',
@@ -139,11 +142,15 @@ describe('openProjectFile', () => {
       'text.rtf',
       'addin.xlam',
       'tmpl.dotm',
+      'notes.odt',
+      'sheet.ods',
+      'deck.odp',
     ]
     /** The Windows path with the mark recorded in order with the open. */
     const onWindows = (marks = true) => {
       const order: string[] = []
       deps.platform = 'win32'
+      deps.officeOpens = vi.fn(async (_extension: string) => true)
       deps.markFromInternet = vi.fn(async (file: string) => {
         order.push(`mark ${file}`)
         return marks
@@ -159,7 +166,7 @@ describe('openProjectFile', () => {
       for (const name of [...OFFICE, ...LEGACY]) await writeFile(at(name), 'x')
     })
 
-    it('on Windows opens each of the six once it is marked, the mark first', async () => {
+    it('on Windows opens each of the three once it is marked, the mark first', async () => {
       for (const name of OFFICE) {
         const order = onWindows()
         await expect(openProjectFile(at(name), root, deps)).resolves.toBe('')
@@ -209,6 +216,25 @@ describe('openProjectFile', () => {
       expect(order).toEqual([`mark ${at('real', 'memo.docx')}`, `open ${at('real', 'memo.docx')}`])
     })
 
+    it('shows them in their folder when Microsoft Office is not their program, and marks nothing', async () => {
+      for (const name of OFFICE) {
+        const order = onWindows()
+        deps.officeOpens = vi.fn(async (_extension: string) => false)
+        await expect(openProjectFile(at(name), root, deps)).resolves.toBe('shown')
+        expect(order).toEqual([])
+        expect(deps.officeOpens).toHaveBeenCalledWith(path.extname(name))
+      }
+    })
+
+    it('never marks or opens a file with a second name (a hard link may lead outside)', async () => {
+      const outside = await realpath(await mkdtemp(path.join(os.tmpdir(), 'open-office-hard-')))
+      await writeFile(path.join(outside, 'secret.docx'), 'x')
+      await link(path.join(outside, 'secret.docx'), at('linked.docx'))
+      const order = onWindows()
+      await expect(openProjectFile(at('linked.docx'), root, deps)).resolves.toBe('shown')
+      expect(order).toEqual([])
+    })
+
     it('opens nothing when the file is swapped while it is marked', async () => {
       await writeFile(at('other.docx'), 'y')
       onWindows()
@@ -249,6 +275,30 @@ describe('zoneOf', () => {
     expect(zoneOf('[ZoneTransfer]\r\n')).toBeNull()
     expect(zoneOf('')).toBeNull()
   })
+
+  it('trusts only a first [ZoneTransfer] section with exactly one ZoneId', () => {
+    expect(zoneOf('[Other]\r\nZoneId=3\r\n[ZoneTransfer]\r\nZoneId=0\r\n')).toBeNull()
+    expect(zoneOf('ZoneId=3\r\n[ZoneTransfer]\r\nZoneId=0\r\n')).toBeNull()
+    expect(zoneOf('[ZoneTransfer]\r\nZoneId=3\r\nZoneId=0\r\n')).toBeNull()
+    expect(zoneOf('[ZoneTransfer]\r\n[Other]\r\nZoneId=3\r\n')).toBeNull()
+    expect(zoneOf('[ZoneTransfer]\r\nZoneId=3\r\n[Other]\r\nZoneId=0\r\n')).toBe(3)
+  })
+})
+
+describe('isOfficeHandler', () => {
+  it("accepts only Microsoft Office's own class for the type, every one of them", () => {
+    expect(isOfficeHandler('.docx', ['Word.Document.12'])).toBe(true)
+    expect(isOfficeHandler('.xlsx', ['Excel.Sheet.12'])).toBe(true)
+    expect(isOfficeHandler('.pptx', ['PowerPoint.Show.12'])).toBe(true)
+    expect(isOfficeHandler('.docx', ['Word.Document.12', 'LibreOffice.WriterDocument.1'])).toBe(
+      false,
+    )
+    expect(isOfficeHandler('.docx', ['Excel.Sheet.12'])).toBe(false)
+    expect(isOfficeHandler('.docx', ['Applications\\soffice.exe'])).toBe(false)
+    expect(isOfficeHandler('.docx', ['Word.Document.12.evil'])).toBe(false)
+    expect(isOfficeHandler('.docx', [])).toBe(false)
+    expect(isOfficeHandler('.odt', ['Word.OpenDocumentText.12'])).toBe(false)
+  })
 })
 
 // The mark itself, on this machine's disk: an NTFS stream next to the file's data.
@@ -268,17 +318,24 @@ describe.runIf(process.platform === 'win32')('markFromInternet on NTFS', () => {
     expect(await readFile(file, 'utf8')).toBe('the document')
   })
 
-  it('keeps a stricter mark and an equal one as they are', async () => {
+  it('keeps only a strict ZoneId=4 mark and rewrites everything else whole', async () => {
     const restricted = '[ZoneTransfer]\r\nZoneId=4\r\nHostUrl=https://example.invalid/\r\n'
     await writeFile(stream(), restricted)
     await expect(markFromInternet(file)).resolves.toBe(true)
     expect(await readFile(stream(), 'utf8')).toBe(restricted)
-    const internet = '[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://example.invalid/\r\n'
-    await writeFile(stream(), internet)
+    await writeFile(
+      stream(),
+      '[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://example.invalid/\r\n',
+    )
     await expect(markFromInternet(file)).resolves.toBe(true)
-    expect(await readFile(stream(), 'utf8')).toBe(internet)
+    expect(await readFile(stream(), 'utf8')).toBe('[ZoneTransfer]\r\nZoneId=3\r\n')
   })
 
+  it('is not fooled by a ZoneId=3 in another section before a zone-0 ZoneTransfer', async () => {
+    await writeFile(stream(), '[Other]\r\nZoneId=3\r\n[ZoneTransfer]\r\nZoneId=0\r\n')
+    await expect(markFromInternet(file)).resolves.toBe(true)
+    expect(await readFile(stream(), 'utf8')).toBe('[ZoneTransfer]\r\nZoneId=3\r\n')
+  })
   it('raises a weaker mark to the internet zone', async () => {
     await writeFile(stream(), '[ZoneTransfer]\r\nZoneId=1\r\n')
     await expect(markFromInternet(file)).resolves.toBe(true)
@@ -292,6 +349,10 @@ describe.runIf(process.platform === 'win32')('markFromInternet on NTFS', () => {
     } finally {
       await chmod(file, 0o666)
     }
+  })
+
+  it('finds no Office for a type nobody registered', async () => {
+    await expect(officeOpens('.no-such-type-here')).resolves.toBe(false)
   })
 
   it('fails for a file that is not there', async () => {

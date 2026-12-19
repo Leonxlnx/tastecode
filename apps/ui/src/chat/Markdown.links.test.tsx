@@ -418,8 +418,19 @@ describe('Office documents in the menu', () => {
     const { fileChoices } = await import('../features/links/FileMenu')
     const offers = (path: string) =>
       fileChoices({ root: ROOT, path, dir: false }).some((row) => row.id === 'system')
-    const office = ['a.docx', 'b.XLSX', 'c.pptx', 'd.odt', 'e.ods', 'f.odp']
-    const legacy = ['a.doc', 'b.xls', 'c.ppt', 'd.docm', 'e.xlsm', 'f.pptm', 'g.rtf']
+    const office = ['a.docx', 'b.XLSX', 'c.pptx']
+    const legacy = [
+      'a.doc',
+      'b.xls',
+      'c.ppt',
+      'd.docm',
+      'e.xlsm',
+      'f.pptm',
+      'g.rtf',
+      'h.odt',
+      'i.ods',
+      'j.odp',
+    ]
     const yolren = window as { yolren?: unknown }
     try {
       for (const platform of ['linux', 'darwin']) {
