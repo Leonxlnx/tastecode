@@ -1,0 +1,22 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+// jsdom lays nothing out, so this reads the rules; the layout was seen in the packaged copy at 903 px
+// with the Browser open (the PR's pictures).
+const css = readFileSync(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), 'chat.css'),
+  'utf8',
+)
+
+describe('the working line in a narrow chat', () => {
+  it('drops the "esc to stop" hint before it cuts what is happening', () => {
+    expect(css).toMatch(
+      /\.yl-thread__now > \.yl-acc__inner \{\s*container:\s*yl-now \/ inline-size;/,
+    )
+    expect(css).toMatch(
+      /@container yl-now \(width < 340px\) \{\s*\.yl-now__stop \{\s*display:\s*none;/,
+    )
+  })
+})

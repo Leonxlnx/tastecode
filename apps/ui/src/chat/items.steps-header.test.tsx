@@ -1,0 +1,61 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Steps, type Tool } from './items'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+// A running step's icon draws in a worker, which happy-dom has none of.
+;(globalThis as { Worker?: unknown }).Worker ??= class {
+  onmessage = null
+  postMessage() {}
+  terminate() {}
+  addEventListener() {}
+  removeEventListener() {}
+}
+
+let n = 0
+const row = (over: Partial<Tool> & Pick<Tool, 'tool' | 'title'>): Tool => ({
+  id: `s${++n}`,
+  kind: 'tool',
+  name: over.tool,
+  state: 'done',
+  ...over,
+})
+const read = (file: string) => row({ tool: 'read', title: 'Read', detail: file })
+
+let host: HTMLElement
+let root: Root
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+/** The group's header when it shows (its fold open), else undefined. */
+const header = (items: Tool[], live: boolean) => {
+  act(() => root.render(<Steps chat="c" items={items} live={live} />))
+  const sum = host.querySelector('.yl-steps__sum')
+  return sum?.closest('[data-open]') ? sum.textContent : undefined
+}
+
+describe("a group of steps' header counts only steps that have ended", () => {
+  it('never counts a command that still waits for approval (E5)', () => {
+    const asking = row({ tool: 'run', title: 'Run', detail: 'npm test', state: 'asking' })
+    expect(header([read('a'), read('b'), read('c'), asking], true)).toBe('Read 3 files')
+    expect(header([read('a'), read('b'), read('c'), asking], false)).toBeUndefined()
+    expect(header([asking], true)).toBeUndefined()
+  })
+
+  it('never counts a step still running once something came after the group', () => {
+    // The agent writes while a helper or a command of its group still runs: the group is no
+    // longer the newest row, but its running step has not ended.
+    const running = row({ tool: 'run', title: 'Run', detail: 'pnpm dev', state: 'running' })
+    const said = header([read('a'), read('b'), read('c'), running], false)
+    expect(said).toBe('Read 3 files')
+  })
+})

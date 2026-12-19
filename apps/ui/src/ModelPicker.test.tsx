@@ -67,7 +67,9 @@ function open(value: string) {
   function Harness() {
     return (
       <>
-        <button ref={anchor}>model</button>
+        <div className="nd-main">
+          <button ref={anchor}>model</button>
+        </div>
         <ModelPicker
           open
           fromKeys={false}
@@ -91,6 +93,68 @@ const visible = () =>
   [...host.querySelectorAll<HTMLElement>('.yl-mp__list [data-row^="model:"]')]
     .filter((row) => !row.closest('[inert]'))
     .map((row) => row.textContent?.replace(/[^A-Z0-9-]/g, ''))
+
+describe('the model’s detail card', () => {
+  const rect = (left: number, right: number) =>
+    ({
+      left,
+      right,
+      top: 400,
+      bottom: 700,
+      width: right - left,
+      height: 300,
+      x: left,
+      y: 400,
+    }) as DOMRect
+  const place = (column: [number, number]) => {
+    // The test page has no `translate` in computed styles.
+    const real = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation(
+      (el: Element) =>
+        new Proxy(real(el), {
+          get: (style, key) => (key === 'translate' ? 'none' : Reflect.get(style, key)),
+        }),
+    )
+    return vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.classList.contains('nd-main')) return rect(...column)
+      if (this.classList.contains('yl-mp')) return rect(column[0] + 20, column[0] + 300)
+      return rect(0, 0)
+    })
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  const card = () => {
+    const row = host.querySelector<HTMLElement>('.yl-mp__list [data-row^="model:"]')!
+    act(() => {
+      row.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+    })
+    act(() => vi.advanceTimersByTime(300))
+    return host.querySelector<HTMLElement>('.yl-mpi')!
+  }
+
+  it('is left out when the chat’s column has no room beside the menu (a side panel beside it)', () => {
+    // 19 Dec, 903 px with Files open: the card floated over the Files panel.
+    vi.useFakeTimers()
+    place([300, 640])
+    open(modelKey('claude-code', 'opus-5-5'))
+    expect(card().hasAttribute('data-no-room')).toBe(true)
+  })
+
+  it('shows beside the menu when the column has room', () => {
+    vi.useFakeTimers()
+    place([0, 1000])
+    open(modelKey('claude-code', 'opus-5-5'))
+    const shown = card()
+    expect(shown.hasAttribute('data-no-room')).toBe(false)
+    expect(shown.dataset['side']).toBe('right')
+  })
+})
 
 describe('the model picker’s older generations', () => {
   it('shows the current generation of each family and folds the rest under one row', () => {

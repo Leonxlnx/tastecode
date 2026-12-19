@@ -295,6 +295,19 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text);
 }
 
+/* In a narrow chat (a side panel open) the line keeps what is happening whole ("Waiting for you"
+   was cut to "Wai…" beside the hint): the "esc to stop" hint goes first; the box's own Stop
+   button stays, and Escape still stops. */
+.yl-thread__now > .yl-acc__inner {
+  container: yl-now / inline-size;
+}
+
+@container yl-now (width < 340px) {
+  .yl-now__stop {
+    display: none;
+  }
+}
+
 .yl-now__stop kbd {
   display: inline-grid;
   place-items: center;
@@ -776,6 +789,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   border-radius: 5px;
   background: rgb(var(--yl-fg) / 5%);
   font: 400 12.5px / 1 var(--font-mono);
+}
+
+/* Followed by a comma, a colon or a full stop (Markdown.tsx): the punctuation sits close, as
+   after a word, instead of a pill's padding away. */
+.yl-md :not(pre) > code[data-tight] {
+  margin-right: -3px;
 }
 
 .yl-md__code {

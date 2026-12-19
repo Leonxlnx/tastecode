@@ -364,8 +364,7 @@ function editDiff(name: string, path: string, input: ToolInput): string | undefi
     .filter((hunk) => hunk.removed.length > 0 || hunk.added.length > 0)
     .flatMap(({ removed, added }) => [
       `@@ -${removed.length ? `1,${removed.length}` : '0,0'} +${added.length ? `1,${added.length}` : '0,0'} @@`,
-      ...removed.map((line) => `-${line}`),
-      ...added.map((line) => `+${line}`),
+      ...lineDiff(removed, added),
     ])
   if (body.length === 0) return undefined
   return [
@@ -374,6 +373,43 @@ function editDiff(name: string, path: string, input: ToolInput): string | undefi
     `+++ b/${path}`,
     ...body,
   ].join('\n')
+}
+
+/** Above this many line pairs an edit's two sides are shown whole, one removed and one added. */
+const LINE_DIFF_LIMIT = 250_000
+
+/**
+ * An edit's old and new text as diff lines: a line both sides keep stays a kept line, so the
+ * counts say what the change really does (an Edit that changes one of two lines and adds a
+ * third is +2 −1, as the turn's own change says afterwards, not +3 −2).
+ */
+function lineDiff(before: string[], after: string[]): string[] {
+  const whole = () => [...before.map((line) => `-${line}`), ...after.map((line) => `+${line}`)]
+  if (before.length === 0 || after.length === 0 || before.length * after.length > LINE_DIFF_LIMIT)
+    return whole()
+  // Longest common run of lines, from the end, so the walk below goes forwards.
+  const width = after.length + 1
+  const kept = new Uint32Array((before.length + 1) * width)
+  for (let i = before.length - 1; i >= 0; i--)
+    for (let j = after.length - 1; j >= 0; j--)
+      kept[i * width + j] =
+        before[i] === after[j]
+          ? kept[(i + 1) * width + j + 1]! + 1
+          : Math.max(kept[(i + 1) * width + j]!, kept[i * width + j + 1]!)
+  const lines: string[] = []
+  let i = 0
+  let j = 0
+  while (i < before.length && j < after.length) {
+    if (before[i] === after[j]) {
+      lines.push(` ${before[i]}`)
+      i++
+      j++
+    } else if (kept[(i + 1) * width + j]! >= kept[i * width + j + 1]!) lines.push(`-${before[i++]}`)
+    else lines.push(`+${after[j++]}`)
+  }
+  while (i < before.length) lines.push(`-${before[i++]}`)
+  while (j < after.length) lines.push(`+${after[j++]}`)
+  return lines
 }
 
 /** Tool results are sometimes a string, sometimes a content-block array. */

@@ -405,11 +405,15 @@ export function Steps({
   const kidsOf = (id: string) => tools.filter((tool) => tool.parent === id)
   const asking = tools.some((tool) => tool.state === 'asking')
   const unfinished = tops.findIndex((tool) => tool.state === 'running' || tool.state === 'asking')
+  // The header counts what has ended: a step still running stays a row of its own, also once
+  // the agent wrote on past the group while it runs (a helper, a server it started).
   const count = live
     ? Math.min(unfinished < 0 ? tops.length : unfinished, tops.length - 1)
     : asking
       ? 0
-      : tops.length
+      : unfinished < 0
+        ? tops.length
+        : unfinished
   const folds = tops.length > LOOSE && count > 0
   const behind = folds ? tops.slice(0, count) : []
   if (tops.length === 0) return null
