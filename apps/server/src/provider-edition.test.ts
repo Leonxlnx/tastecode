@@ -80,6 +80,21 @@ describe('build edition', () => {
     expect(() => providerRuntime('grok', () => {})).not.toThrow()
   })
 
+  it('names OpenCode for an old API key chat only in a build that offers it', () => {
+    takeEdition({ HARNESS_EDITION: 'release' })
+    let message = ''
+    try {
+      providerRuntime('api', () => {})
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toBe(
+      `API key connections were removed from ${PRODUCT_NAME}. This chat stays readable.`,
+    )
+    takeEdition({})
+    expect(() => providerRuntime('api', () => {})).toThrow('sign in to OpenCode with it')
+  })
+
   it('keeps a harness on a hidden provider in the file but out of the list', () => {
     takeEdition({ HARNESS_EDITION: 'release' })
     const location = path.join(mkdtempSync(path.join(tmpdir(), 'edition-')), 'harnesses.json')
