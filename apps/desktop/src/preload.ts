@@ -102,6 +102,9 @@ const api = {
     ipcRenderer.invoke('harness:agentBrowserAct', webContentsId, act).then(agentActAnswer),
   revealProjectFile: (path: string, projectPath: string): Promise<void> =>
     ipcRenderer.invoke('harness:revealProjectFile', path, projectPath),
+  /** '' when it opened, 'shown' when it was shown in its folder instead, 'failed' otherwise. */
+  openProjectFile: (path: string, projectPath: string): Promise<string> =>
+    ipcRenderer.invoke('harness:openProjectFile', path, projectPath),
   savePastedFile: (file: {
     name: string
     type: string

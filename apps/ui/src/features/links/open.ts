@@ -4,15 +4,20 @@
  *   made if there's none); Ctrl+click (⌘+click on a Mac) opens it in the system's browser.
  *   An address the app's browser doesn't load (http to another machine, mailto) always goes
  *   to the system's.
- * - a file in the chat's folder opens in the panel's Files, at its line; Shift+click shows
- *   it in Explorer or Finder.
+ * - a file or folder in the chat's folder, wherever it's named (a reply, a tool row, the card
+ *   of changed files, Files, Changes), goes one of four ways (`OpenTarget`): a click opens it
+ *   in the panel's Files, at its line; Ctrl+click (⌘) opens it with the system's default app;
+ *   Shift+click shows it in Explorer or Finder; Ctrl+Shift+click (⇧⌘) opens it in the app's
+ *   Browser (a page, a picture, an SVG or a PDF; anything else goes to Files; where the app's
+ *   Browser can't load files, the system's default app shows it). The right
+ *   button lists all four with their keys (`FileMenu.tsx`).
  *
  * The panel is asked the way the agent's browser asks it (panel/AgentBrowser.ts): whoever
  * holds the panel brings the tool up, and the pane that's up takes the ask, once.
  */
 import { useEffect, useRef, useSyncExternalStore, type MouseEvent } from 'react'
 import { host } from '../../host'
-import { joinPath } from '../../paths'
+import { isInside, joinPath, relativeTo } from '../../paths'
 import { webLinkKind } from './refs'
 
 const MAC = /Mac|iP/.test(navigator.platform)
@@ -86,6 +91,10 @@ export const wantsSystem = (e: Pick<MouseEvent, 'ctrlKey' | 'metaKey'>) =>
 type Shell = {
   openExternal?: (url: string) => Promise<void>
   revealProjectFile?: (path: string, projectPath: string) => Promise<void>
+  openProjectFile?: (path: string, projectPath: string) => Promise<string>
+  /** The address the app's Browser shows a file of the chat's folder at (desktop-checked);
+      null for one it won't show. Missing where the Browser shows no local files. */
+  pageForProjectFile?: (path: string, projectPath: string) => Promise<string | null>
 }
 
 /** The desktop shell's bridge (apps/desktop `preload.ts`), where it's there. */
@@ -112,13 +121,98 @@ export function openWebLink(url: string, e: Pick<MouseEvent, 'ctrlKey' | 'metaKe
   openOutside(url)
 }
 
-/** A file in the chat's folder, clicked. */
-export function openFileLink(file: FileAsk, e: Pick<MouseEvent, 'shiftKey'>) {
-  if (e.shiftKey) {
-    void shell()
-      ?.revealProjectFile?.(joinPath(file.root, file.path), file.root)
-      .catch(() => {})
-    return
+/* ---------- Files and folders ---------- */
+
+/** The four ways a named file goes: Files, the app's Browser, Explorer/Finder, the default app. */
+export type OpenTarget = 'files' | 'browser' | 'reveal' | 'system'
+
+/**
+ * A file or folder in a chat's folder (`root`), `path` inside it with forward slashes.
+ * `masked`: the words shown for it name another file (a Markdown link `[a.pdf](b.chm)`); such a
+ * link never opens with the default app or in the Browser, it shows the real file in its folder.
+ */
+export type OpenFile = FileAsk & { dir?: boolean; masked?: boolean }
+
+type Keys = Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>
+
+/** What the app's Browser shows of a file on this computer: a page, a picture, an SVG, a PDF. */
+const BROWSABLE = /\.(?:html?|svg|pdf|png|jpe?g|gif|webp|avif|bmp|ico)$/i
+export const browsable = (path: string) => BROWSABLE.test(path)
+
+/** Whether the app's Browser shows files of the chat's folder here (the desktop shell says so). */
+export const browserShowsFiles = () => typeof shell()?.pageForProjectFile === 'function'
+
+/** Whether the app's Browser is a way for this file: a page, picture, SVG or PDF, where it can. */
+export const opensInBrowser = (file: Pick<OpenFile, 'path' | 'dir'>) =>
+  !file.dir && browsable(file.path) && browserShowsFiles()
+
+/** Which way a click goes, by its keys. */
+export function targetOf(e: Keys): OpenTarget {
+  const system = wantsSystem(e)
+  if (system && e.shiftKey) return 'browser'
+  if (system) return 'system'
+  if (e.shiftKey) return 'reveal'
+  return 'files'
+}
+
+/** The keys of each way, as the menu shows them (keys apart, as Settings > Keyboard shortcuts writes them). */
+export const TARGET_KEYS: Record<OpenTarget, string> = MAC
+  ? { files: 'Click', system: '⌘ click', reveal: '⇧ click', browser: '⇧⌘ click' }
+  : { files: 'Click', system: 'Ctrl click', reveal: 'Shift click', browser: 'Ctrl Shift click' }
+
+/**
+ * A path as a tool or a turn names it (inside the chat's folder it's relative, elsewhere
+ * absolute) as a file of that folder: null for one outside it, which none of the four ways
+ * open (they're kept to the chat's folder).
+ */
+export function inFolder(root: string | null, path: string | undefined): OpenFile | null {
+  if (!root || !path) return null
+  // A path that climbs (..) or stays (.) is never taken for a file of the folder.
+  if (path.split(/[\\/]/).some((part) => part === '..' || part === '.')) return null
+  const absolute = /^(?:[a-z]:)?[\\/]/i.test(path)
+  if (!absolute) return { root, path: path.replaceAll('\\', '/') }
+  if (!isInside(path, root) || path.length <= root.length) return null
+  return { root, path: relativeTo(path, root) }
+}
+
+/** What happened, for the one who clicked: null when it went where it was asked. */
+export type Opened = null | 'shown' | 'failed'
+
+/**
+ * Opens a file or folder of a chat's folder the way asked. A way that doesn't fit falls back
+ * to Files: a folder has no page, a source file no picture.
+ */
+export async function openFile(file: OpenFile, target: OpenTarget): Promise<Opened> {
+  const full = joinPath(file.root, file.path)
+  const calls = shell()
+  // Words that name another file open nothing outside the app: the real file is shown.
+  if (file.masked && (target === 'system' || target === 'browser')) return openFile(file, 'reveal')
+  if (target === 'reveal') {
+    if (!calls?.revealProjectFile) return 'failed'
+    return calls.revealProjectFile(full, file.root).then(
+      () => null,
+      () => 'failed',
+    )
   }
-  askPanel({ tool: 'files', ...file })
+  if (target === 'system') {
+    if (!calls?.openProjectFile) return 'failed'
+    const said = await calls.openProjectFile(full, file.root).catch(() => 'failed')
+    // The desktop decides what opens; anything else it shows in its folder ('shown').
+    return said === 'shown' ? 'shown' : said ? 'failed' : null
+  }
+  if (target === 'browser' && !file.dir && browsable(file.path)) {
+    // Where the app's Browser shows no local files, the default app (desktop-checked) does.
+    if (!calls?.pageForProjectFile) return openFile(file, 'system')
+    const url = await calls.pageForProjectFile(full, file.root).catch(() => null)
+    if (!url) return openFile(file, 'reveal')
+    return askPanel({ tool: 'browser', url }) ? null : 'failed'
+  }
+  if (file.dir) return openFile(file, 'reveal')
+  const { dir: _dir, ...ask } = file
+  return askPanel({ tool: 'files', ...ask }) ? null : 'failed'
+}
+
+/** A file in the chat's folder, clicked: the way its keys name. */
+export function openFileLink(file: OpenFile, e: Keys) {
+  void openFile(file, targetOf(e))
 }

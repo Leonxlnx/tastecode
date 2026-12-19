@@ -108,6 +108,7 @@ import {
 } from './owned-server-env.js'
 import { revealablePath } from './reveal-path.js'
 import { projectFilePath } from './project-file-path.js'
+import { openProjectFile } from './open-project-file.js'
 import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
 import { configureRendererLifecycle } from './renderer-lifecycle.js'
@@ -1818,6 +1819,19 @@ ipcMain.handle(
     // checkout). Explorer then opens nothing, so the chat says it could not show the file.
     await stat(file)
     shell.showItemInFolder(file)
+  },
+)
+
+// "Open with the default app" for a file the chat names (features/links/open.ts). What may open
+// is decided in open-project-file.ts: anything else is shown in its folder instead.
+ipcMain.handle(
+  'harness:openProjectFile',
+  async (event, value: unknown, projectRootValue: unknown): Promise<string> => {
+    requireOwnRenderer(event.sender)
+    return openProjectFile(value, projectRootValue, {
+      openPath: (file) => shell.openPath(file),
+      showItemInFolder: (file) => shell.showItemInFolder(file),
+    })
   },
 )
 
