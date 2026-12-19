@@ -2481,6 +2481,21 @@ export const methods = {
     result: z.object({ started: z.literal(true) }),
   },
   /**
+   * Open the account's own CLI at its limit-reset dialog (`Capabilities.limitResetCommand`)
+   * in a terminal, for the person to read and confirm there. Refused unless a limit window
+   * of that account is full, and while one is already open for it. The app spends nothing:
+   * it reads the account's limits again when the terminal closes.
+   */
+  'usage.openLimitReset': {
+    params: z.object({
+      provider: ProviderIdSchema,
+      /** Absent means the default account. */
+      accountId: AccountIdSchema.optional(),
+      ...TerminalSizeSchema['shape'],
+    }),
+    result: z.object({ terminalId: TerminalIdSchema }),
+  },
+  /**
    * Spend one earned rate-limit reset. The provider must have declared a
    * `consume-reset` limit row. Callers generate a UUID and reuse it when
    * retrying the same attempt.

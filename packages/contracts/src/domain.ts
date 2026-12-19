@@ -435,6 +435,15 @@ export const CapabilitiesSchema = z.object({
    * action and fails instead. Absent means Ask first works.
    */
   askFirst: z.boolean().optional(),
+  /**
+   * The engine's own CLI has a limit-reset dialog, opened by running it with
+   * these arguments (Claude Code's `/limit-reset`). The app only opens that
+   * dialog for the person, in a terminal; the person reads and confirms there,
+   * and the app types nothing into it. Absent: the engine offers none.
+   */
+  limitResetCommand: z
+    .object({ args: z.array(z.string().min(1).max(40)).min(1).max(4) })
+    .optional(),
   /** Can pause a turn for structured questions and resume it with the user's answers. */
   userInput: z.boolean().optional(),
   /** Can route elevated approval requests through an automatic risk reviewer. */
