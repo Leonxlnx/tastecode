@@ -51,6 +51,7 @@ import {
 } from './events.js'
 import { readClaudeSessionRecords } from './history.js'
 import type { SavedRecord } from './history-items.js'
+import { PartialPath } from './partial-path.js'
 import { copyClaudeSession } from './session-copy.js'
 import {
   claudeSdkSpawner,
@@ -838,6 +839,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   readonly #pendingUserInputs = new Map<string, PendingUserInput>()
   #streamMessageId: string | undefined
   readonly #streamBlocks = new Map<number, StreamBlock>()
+  /** Edit calls whose input still streams, by block index: their path is read early. */
+  readonly #streamPaths = new Map<number, { itemId: string; path: PartialPath }>()
   readonly #streamItems = new Map<string, Item>()
   /** Tool calls awaiting their result, by tool_use id, so the result lands on the call. */
   readonly #toolCalls = new Map<string, Item>()
@@ -2269,6 +2272,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         }
         this.#subagents.spawn(raw.id, raw.name, input)
         this.#streamItems.set(id, item)
+        if (item.type === 'file_change' && !item.path)
+          this.#streamPaths.set(index, { itemId: id, path: new PartialPath() })
         this.emit('event', { type: 'item.started', item: this.#subagents.withSnapshot(item) })
         return
       }
@@ -2309,6 +2314,20 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           : delta?.type === 'thinking_delta'
             ? delta.thinking
             : ''
+      if (delta?.type === 'input_json_delta') {
+        const pending = this.#streamPaths.get(index)
+        const path = pending?.path.add(delta.partial_json)
+        if (!pending || path === undefined) return
+        this.#streamPaths.delete(index)
+        const item = this.#streamItems.get(pending.itemId)
+        if (!item || item.status !== 'started' || item.path) return
+        // The row names its file while the rest of the input (a whole file, for a Write)
+        // still streams; the full call replaces this when it arrives.
+        const named: Item = { ...item, path }
+        this.#streamItems.set(named.id, named)
+        this.emit('event', { type: 'item.started', item: this.#subagents.withSnapshot(named) })
+        return
+      }
       const block = this.#streamBlocks.get(index)
       if (!block || !text) return
       block.text += text
@@ -2318,6 +2337,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
     if (type === 'content_block_stop') {
       const index = event.index
+      this.#streamPaths.delete(index)
       const block = this.#streamBlocks.get(index)
       if (!block) return
       this.#streamBlocks.delete(index)
@@ -2649,6 +2669,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#streamItems.clear()
     this.#toolCalls.clear()
     this.#streamBlocks.clear()
+    this.#streamPaths.clear()
   }
 
   #assertThread(threadId: string): void {
