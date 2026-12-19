@@ -5,7 +5,7 @@ const NEAR = 48
 /** The most the follower's own glide moves the view in one frame near the end (a long frame or
     a chunk of text laid out at once used to give a step of 45 px or more); a block walking to
     its height adds its own step (glide.tsx, 16 px). Further away (sent to the end: Latest, a
-    message sent; text that came faster than that after a stalled window) a sixth of the way. */
+    message sent; text that came faster than that after a stalled window) an eighth of the way. */
 const STEP = 20
 
 /**
@@ -50,7 +50,7 @@ export function followEnd(
     const passed = Math.min(64, Math.max(1, now - last))
     last = now
     const move = gap * (1 - Math.exp(-passed / FOLLOW_MS))
-    place(at + Math.min(move, Math.max(STEP, gap / 6)))
+    place(at + Math.min(move, Math.max(STEP, gap / 8)))
     frame = requestAnimationFrame(tick)
   }
   const toEnd = (anyway = false) => {
