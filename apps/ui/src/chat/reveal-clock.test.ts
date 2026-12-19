@@ -5,6 +5,7 @@ import {
   REVEAL_PENDING_ATTRIBUTE,
   REVEAL_VEIL,
   createRevealClock,
+  stalls,
 } from './reveal-clock'
 import { fakeRevealEnvironment as fakeEnvironment, visibleText } from './reveal-clock.fixture'
 
@@ -137,6 +138,22 @@ describe('reveal clock', () => {
     expect(Math.max(...steps.slice(20))).toBeLessThanOrEqual(16)
     expect(steps.slice(20, 160).every((step) => step > 0)).toBe(true)
     expect(shown).toBe(480)
+  })
+
+  it('tells when it came back from a window that stopped drawing for seconds', () => {
+    const fake = fakeEnvironment()
+    const { root, text } = liveRoot()
+    const cursor = createRevealClock(fake.env).attach(root)
+    stalls.at = Number.NEGATIVE_INFINITY
+    text.appendData(prose(3000))
+    cursor.appended(3000)
+    fake.frame(16)
+    fake.frame(300)
+    // A long frame of a slow machine is not a stall.
+    expect(stalls.at).toBe(Number.NEGATIVE_INFINITY)
+    fake.frame(6400)
+    expect(stalls.at).toBe(fake.time)
+    stalls.at = Number.NEGATIVE_INFINITY
   })
 
   it('drains a finished reply within 250 ms and reports it once', () => {

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { followEnd, GREW, walks } from './follow'
+import { stalls } from './reveal-clock'
 
 /** ResizeObservers the follower makes: run by the test, as the browser runs them after layout. */
 const resized = new Set<() => void>()
@@ -133,6 +134,32 @@ describe('followEnd', () => {
     layout()
     frame()
     expect(size.top).toBe(200)
+    follower.stop()
+  })
+
+  it('jumps to the end of what was laid out while the window did not draw', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 40
+    layout()
+    frame()
+    expect(size.top).toBeLessThan(540)
+    // The window stops drawing for 6.4 s; 631 px are laid out meanwhile.
+    clock += 6400
+    size.tall += 631
+    frame()
+    expect(size.top).toBe(size.tall - size.view)
+    follower.stop()
+  })
+
+  it('jumps to the end when the reveal clock came back from a stall', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    stalls.at = performance.now()
+    size.tall += 631
+    layout()
+    expect(size.top).toBe(1131)
+    stalls.at = Number.NEGATIVE_INFINITY
     follower.stop()
   })
 

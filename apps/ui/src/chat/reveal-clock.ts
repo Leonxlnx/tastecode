@@ -89,6 +89,17 @@ const RAMP_RETIME_MS = 250
  */
 const RAMP_MAX_CHARACTERS = 18
 
+/** Two frames of a running clock this far apart: the window stopped drawing in between (a
+    blocked main thread, a window the system stopped drawing). */
+const STALL_MS = 1000
+
+/**
+ * When the clock last came back from a stall (performance.now time). The follower (follow.ts)
+ * goes straight to the end in the frames after it: whatever was laid out meanwhile is shown at
+ * once, and gliding to it would leave the newest line under the chat box for many frames.
+ */
+export const stalls = { at: Number.NEGATIVE_INFINITY }
+
 export const REVEAL_VEIL = 'yl-veil'
 /** The fade bands behind the edge, nearest first. */
 export const REVEAL_FRESH = ['yl-fresh-1', 'yl-fresh-2', 'yl-fresh-3'] as const
@@ -727,10 +738,16 @@ export function createRevealClock(env: RevealEnvironment): RevealClock {
   const attached = new Set<Cursor>()
   const awake = new Set<Cursor>()
   let frame: number | undefined
+  /** The previous frame's time while the clock runs frame after frame. */
+  let previous: number | undefined
   const tick = (now: number) => {
     frame = undefined
+    if (previous !== undefined && now - previous > STALL_MS) stalls.at = now
     for (const cursor of awake) if (!cursor.step(now)) awake.delete(cursor)
-    if (awake.size > 0) frame = env.requestFrame(tick)
+    if (awake.size > 0) {
+      previous = now
+      frame = env.requestFrame(tick)
+    } else previous = undefined
   }
   const internals: ClockInternals = {
     env,
@@ -746,6 +763,7 @@ export function createRevealClock(env: RevealEnvironment): RevealClock {
       if (awake.size === 0 && frame !== undefined) {
         env.cancelFrame(frame)
         frame = undefined
+        previous = undefined
       }
     },
   }

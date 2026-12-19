@@ -1,6 +1,15 @@
 import { reducedMotion } from '../pages/motion'
+import { stalls } from './reveal-clock'
 
 const FOLLOW_MS = 70
+/** Two of the follower's own frames this far apart: the window stopped drawing in between. */
+const STALL_MS = 1000
+/** For this long after a stall (its own, or the reveal clock's) the follower jumps to the end
+    instead of gliding: what was laid out while nothing was drawn (hundreds of pixels at once)
+    shows as the window draws again, and a glide at a few dozen pixels a frame left the newest
+    line under the chat box for many frames. Nothing moved on screen meanwhile, so there is no
+    motion for a jump to break. */
+const AFTER_STALL_MS = 300
 const NEAR = 48
 /** The most the follower's own glide moves the view in one frame near the end (a long frame or
     a chunk of text laid out at once used to give a step of 45 px or more); a block walking to
@@ -56,6 +65,13 @@ export function followEnd(
       walks.held = false
       return place(end())
     }
+    if (now - last > STALL_MS || now - stalls.at < AFTER_STALL_MS) {
+      last = now
+      walks.held = false
+      place(end())
+      frame = requestAnimationFrame(tick)
+      return
+    }
     const passed = Math.min(64, Math.max(1, now - last))
     last = now
     const move = gap * (1 - Math.exp(-passed / FOLLOW_MS))
@@ -101,6 +117,11 @@ export function followEnd(
     grew = 0
     tall = now
     if (inner.querySelector('[data-stay]')) return
+    if (stuck && performance.now() - stalls.at < AFTER_STALL_MS) {
+      walks.held = false
+      place(end())
+      return
+    }
     if (stuck && shift > 0 && !reducedMotion())
       place(Math.min(end(), (frame ? at : box.scrollTop) + shift))
     toEnd()
