@@ -303,6 +303,8 @@ export type OpenFileDeps = {
   signerScript?: string
   /** `startProgram` unless a test replaces it. */
   startProgram?: (program: string, args: string[]) => Promise<Started | string>
+  /** Hears each process Windows reports holding the file, and whether it ended the hold (logs, proofs). */
+  onHolder?: (program: string, office: boolean) => void
   /** `officeCommand` unless a test replaces it. */
   officeCommand?: (extension: string) => Promise<string | null>
   /** `markedExactly` unless a test replaces it. */
@@ -403,13 +405,13 @@ export async function openProjectFile(
       const extension = lastExtension(held)
       return holdForOffice(held, holdScript, async (program, chain) => {
         const started = launcher
-        if (
-          started &&
-          isLaunchedOffice(extension, program) &&
-          (descendsFrom(chain, started) || descendsFromImage(chain, started.program))
-        )
-          return true
-        return isOfficeHolder(extension, program, await signer(program))
+        const office =
+          (!!started &&
+            isLaunchedOffice(extension, program) &&
+            (descendsFrom(chain, started) || descendsFromImage(chain, started.program))) ||
+          isOfficeHolder(extension, program, await signer(program))
+        deps.onHolder?.(program, office)
+        return office
       })
     })
   )(real)
