@@ -2,10 +2,10 @@ import { reducedMotion } from '../pages/motion'
 
 const FOLLOW_MS = 70
 const NEAR = 48
-/** The most the follower's own glide moves the view in one frame while it follows arriving
-    text (a long frame or a chunk of text laid out at once used to give a step of 45 px or more);
-    a block walking to its height adds its own step (glide.tsx, 16 px). Not when it is sent to
-    the end (`toEnd(true)`: Latest, a message sent), which glides there at the old pace. */
+/** The most the follower's own glide moves the view in one frame near the end (a long frame or
+    a chunk of text laid out at once used to give a step of 45 px or more); a block walking to
+    its height adds its own step (glide.tsx, 16 px). Further away (sent to the end: Latest, a
+    message sent; text that came faster than that after a stalled window) a sixth of the way. */
 const STEP = 20
 
 /**
@@ -33,8 +33,6 @@ export function followEnd(
   let at = 0
   let last = 0
   let put = -1
-  // Sent to the end (toEnd(true)): no cap on the step until it is near it.
-  let rush = false
   // What blocks above the end grew since the last layout (GREW), and the box's height then.
   let grew = 0
   let tall = box.clientHeight
@@ -49,16 +47,14 @@ export function followEnd(
     if (!stuck) return
     const gap = end() - at
     if (gap < 0.5) return place(end())
-    // Near the end, it follows as it does arriving text.
-    if (gap < 4 * STEP) rush = false
     const passed = Math.min(64, Math.max(1, now - last))
     last = now
     const move = gap * (1 - Math.exp(-passed / FOLLOW_MS))
-    place(at + (rush ? move : Math.min(move, STEP)))
+    place(at + Math.min(move, Math.max(STEP, gap / 6)))
     frame = requestAnimationFrame(tick)
   }
   const toEnd = (anyway = false) => {
-    if (anyway) stuck = rush = true
+    if (anyway) stuck = true
     if (!stuck) return
     if (reducedMotion()) return place(end())
     if (frame) return
@@ -74,7 +70,6 @@ export function followEnd(
     }
     const far = end() - box.scrollTop
     stuck = far < NEAR
-    if (!stuck) rush = false
     onFar?.(far)
   }
   const onGrew = (event: Event) => {
@@ -102,7 +97,7 @@ export function followEnd(
   return {
     toEnd,
     hold: () => {
-      stuck = rush = false
+      stuck = false
       cancelAnimationFrame(frame)
       frame = 0
     },

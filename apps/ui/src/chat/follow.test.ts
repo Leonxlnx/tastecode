@@ -88,18 +88,18 @@ describe('followEnd', () => {
     follower.stop()
   })
 
-  it('glides to new text at most 20 px a frame', () => {
+  it('glides to new text near the end at most 20 px a frame', () => {
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)
-    size.tall += 300
+    size.tall += 120
     layout()
     let was = size.top
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 60; i++) {
       frame()
       expect(size.top - was).toBeLessThanOrEqual(20.001)
       was = size.top
     }
-    expect(size.top).toBe(800)
+    expect(size.top).toBe(620)
     follower.stop()
   })
 
