@@ -43,6 +43,8 @@ import {
   contextTokens,
   contextUsage,
   modelContextWindow,
+  asPlanFile,
+  isModelOnlyCall,
   PLAN_TOOL,
   toDomainEvents,
   toolUseItemFields,
@@ -2319,7 +2321,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#streamItems.set(id, item)
         if (item.type === 'file_change' && !item.path)
           this.#streamPaths.set(index, { itemId: id, tool: raw.name, path: new PartialPath() })
-        this.emit('event', { type: 'item.started', item: this.#subagents.withSnapshot(item) })
+        this.#emitItem('item.started', item)
         return
       }
       if (raw.type !== 'text' && raw.type !== 'thinking') return
@@ -2376,7 +2378,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
               : withoutDiff({ ...item, path })
             : { ...item, path }
         this.#streamItems.set(named.id, named)
-        this.emit('event', { type: 'item.started', item: this.#subagents.withSnapshot(named) })
+        this.#emitItem('item.started', named)
         return
       }
       const block = this.#streamBlocks.get(index)
@@ -2477,13 +2479,23 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     return texts.join('\n')
   }
 
+  /**
+   * A step of the turn as the chat gets it: Claude Code's steps meant only for the model are
+   * left out, and its own plan file is told as that, not as a change to the project.
+   */
+  #emitItem(type: 'item.started' | 'item.completed', item: Item): void {
+    if (isModelOnlyCall(item)) return
+    const shown = asPlanFile(item, path.join(this.#configDir, 'plans'))
+    this.emit('event', { type, item: this.#subagents.withSnapshot(shown) })
+  }
+
   #emitDomainEvents(events: DomainEvent[]): void {
     for (const event of events) {
       if (event.type === 'item.completed') this.#streamItems.delete(event.item.id)
       if (event.type === 'usage.updated' && this.#reportedModel) {
         this.emit('event', { ...event, usage: { ...event.usage, model: this.#reportedModel } })
       } else if (event.type === 'item.started' || event.type === 'item.completed') {
-        this.emit('event', { ...event, item: this.#subagents.withSnapshot(event.item) })
+        this.#emitItem(event.type, event.item)
       } else {
         this.emit('event', event)
       }
@@ -2706,18 +2718,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#subagents.endTurn(ended)
     for (const item of this.#streamItems.values()) {
       const { text: _streamedText, ...started } = item
-      this.emit('event', {
-        type: 'item.completed',
-        item: this.#subagents.withSnapshot({ ...started, status }),
-      })
+      this.#emitItem('item.completed', { ...started, status })
     }
     // A call whose result never came back ends with the turn, not as "running".
-    for (const call of this.#toolCalls.values()) {
-      this.emit('event', {
-        type: 'item.completed',
-        item: this.#subagents.withSnapshot({ ...call, status }),
-      })
-    }
+    for (const call of this.#toolCalls.values())
+      this.#emitItem('item.completed', { ...call, status })
     this.#streamItems.clear()
     this.#toolCalls.clear()
     this.#streamBlocks.clear()
