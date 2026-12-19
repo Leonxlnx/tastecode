@@ -2480,7 +2480,11 @@
                   says Writing while the agent's words arrive and Thinking otherwise (#3178); in
                   Claude Code a file being written is named while its input still streams, and the
                   row reads Write (line Writing) for a new file from its first moment and Edit for
-                  one that exists (#3170)</span
+                  one that exists (#3170); no bare verb and no raw tool name: a step whose command
+                  or file has not arrived yet says what it does (&quot;Run a command&quot;, line
+                  &quot;Writing a file&quot;), and the line names every kind of step in plain words
+                  (the Browser and computer tools, a question, the plan, the task list, an MCP tool
+                  as its row reads, &quot;List issues · github&quot;)</span
                 ></span
               ></label
             >
@@ -2509,8 +2513,12 @@
                   &quot;Launching skill: …&quot; line, live and in saved history; a failed call
                   keeps its words), so a row left with nothing does not open (#3169); a step row
                   names a file outside the chat's folder by its name alone and still opens it,
-                  ToolSearch with select: reads as the tools' names (&quot;Find tools Exit plan
-                  mode&quot;) and AskUserQuestion rows say &quot;Ask a question&quot; (#3198)</span
+                  AskUserQuestion rows say &quot;Ask a question&quot; (#3198); Claude Code's
+                  ToolSearch, a step meant only for the model, has no row, and the plan file its
+                  plan mode writes to the account folder reads &quot;Write the plan&quot;, opens to
+                  the plan, is counted as &quot;wrote the plan&quot; and never as an edit or a
+                  changed file; a new file is counted as &quot;wrote 1 file&quot;, not &quot;made 1
+                  edit&quot;</span
                 ></span
               ></label
             >

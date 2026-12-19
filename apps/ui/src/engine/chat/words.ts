@@ -21,6 +21,11 @@ export const TOOL = {
   webSearch: 'Search the web',
   skill: 'Skill',
   findTools: 'Find tools',
+  /** Claude Code's own plan file, written in plan mode to its account folder (not to your
+      project): the adapter sends it as the call `plan_file`. New. */
+  planFile: 'Write the plan',
+  /** Claude Code's task list (TodoWrite); the list itself shows over the chat box. New. */
+  todos: 'Update the task list',
   /** The agent asking you something (its question card follows). Sable's words. */
   question: 'Ask a question',
   /** The app's own Browser and computer tools, in what they do. New (they read "Browser open"
@@ -49,9 +54,8 @@ export const TOOL = {
 
 /** What the line over the chat box says while a step runs, by the step's name: the verb in
     the designer's own demo words ("Reading src/sidebar.ts", "Editing src/sidebar.ts",
-    "Running the typecheck", chat/demo.ts). A step with none of these names says its own name
-    and what it's on. New. */
-const DOING: Record<string, string> = {
+    "Running the typecheck", chat/demo.ts), followed by what it's on. New. */
+const DOING: Record<string, string | ((on: string) => string)> = {
   [TOOL.run]: 'Running',
   [TOOL.edit]: 'Editing',
   [TOOL.write]: 'Writing',
@@ -61,17 +65,67 @@ const DOING: Record<string, string> = {
   [TOOL.webSearch]: 'Searching the web for',
   [TOOL.skill]: 'Using the skill',
   [TOOL.agent]: 'Helper:',
+  [TOOL.browserOpen]: (on) => `Opening ${on} in the Browser`,
+  [TOOL.browserClick]: (on) => `Clicking ${on} in the Browser`,
+  [TOOL.browserType]: (on) => `Typing into ${on} in the Browser`,
+  [TOOL.browserRead]: (on) => `Reading ${on} in the Browser`,
+  [TOOL.computerClick]: (on) => `Clicking at ${on} on the computer`,
+  [TOOL.computerKey]: (on) => `Pressing ${on} on the computer`,
+  [TOOL.computerScroll]: (on) => `Scrolling at ${on} on the computer`,
+  [TOOL.appChange]: (on) => `Changing a setting: ${on}`,
+  [TOOL.plan]: () => 'Writing the plan',
+  [TOOL.planFile]: () => 'Writing the plan',
 }
 
+/** A step with nothing it's on: what it does, in plain words, never a bare verb. A streamed
+    call names its file or command a moment after it starts, so the first few are its words
+    until then. New. */
+const UNNAMED: Record<string, { row?: string; doing: string }> = {
+  [TOOL.run]: { row: 'Run a command', doing: 'Running a command' },
+  [TOOL.edit]: { row: 'Edit a file', doing: 'Editing a file' },
+  [TOOL.write]: { row: 'Write a file', doing: 'Writing a file' },
+  [TOOL.read]: { row: 'Read a file', doing: 'Reading a file' },
+  [TOOL.search]: { row: 'Search', doing: 'Searching' },
+  [TOOL.fetch]: { row: 'Fetch a page', doing: 'Fetching a page' },
+  [TOOL.webSearch]: { row: 'Search the web', doing: 'Searching the web' },
+  [TOOL.skill]: { row: 'Use a skill', doing: 'Using a skill' },
+  [TOOL.agent]: { row: 'Start a helper', doing: 'Starting a helper' },
+  [TOOL.question]: { doing: 'Asking you a question' },
+  [TOOL.plan]: { doing: 'Writing the plan' },
+  [TOOL.planFile]: { doing: 'Writing the plan' },
+  [TOOL.todos]: { doing: 'Updating the task list' },
+  [TOOL.browserOpen]: { doing: 'Opening a page in the Browser' },
+  [TOOL.browserClick]: { doing: 'Clicking in the Browser' },
+  [TOOL.browserType]: { doing: 'Typing in the Browser' },
+  [TOOL.browserScroll]: { doing: 'Scrolling in the Browser' },
+  [TOOL.browserRead]: { doing: 'Reading the page in the Browser' },
+  [TOOL.browserLook]: { doing: 'Looking at the page in the Browser' },
+  [TOOL.browserConsole]: { doing: "Reading the Browser's console" },
+  [TOOL.computerLook]: { doing: 'Looking at the screen' },
+  [TOOL.computerClick]: { doing: 'Clicking on the computer' },
+  [TOOL.computerType]: { doing: 'Typing on the computer' },
+  [TOOL.computerKey]: { doing: 'Pressing keys on the computer' },
+  [TOOL.computerScroll]: { doing: 'Scrolling on the computer' },
+  [TOOL.appRead]: { doing: 'Reading the app' },
+  [TOOL.appChange]: { doing: 'Changing a setting' },
+}
+
+/** A row's name as shown: "Run a command" for a Run whose command hasn't come yet. */
+export const rowTitle = (step: { title: string; detail?: string }): string =>
+  step.detail ? step.title : (UNNAMED[step.title]?.row ?? step.title)
+
 /** The line's words for a running step: "Editing index.html", "Running npm test". A file
-    is named by its last part; the line ends in an ellipsis when it runs long. */
+    is named by its last part; the line ends in an ellipsis when it runs long. Any other
+    tool (an MCP server's, another agent's) reads as its row does: "List issues · github". */
 export function doingOf(step: { tool: string; title: string; detail?: string }): string {
   const on =
     step.detail && (step.tool === 'edit' || step.tool === 'read')
       ? (step.detail.split(/[\\/]/).pop() ?? step.detail)
       : step.detail
-  const verb = DOING[step.title] ?? step.title
-  return on ? `${verb} ${on}` : verb
+  if (!on) return UNNAMED[step.title]?.doing ?? step.title
+  const verb = DOING[step.title]
+  if (typeof verb === 'function') return verb(on)
+  return verb ? `${verb} ${on}` : `${step.title} · ${on}`
 }
 
 /** How risky the automatic reviewer found a step, over its reasons. New. */

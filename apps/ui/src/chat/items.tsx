@@ -65,7 +65,7 @@ import {
   type Own,
 } from '../features/answers/answers'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
-import { ALLOW_TURN, turnScoped } from '../engine/chat/words'
+import { ALLOW_TURN, rowTitle, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
 import { FilesRoot as ChatFolder } from '../features/links/ChatLinks'
 import { useRepo } from '../features/git/where'
@@ -302,7 +302,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             {item.state === 'running' ? <RunningIcon kind="chase" /> : <Icon size={14} />}
           </span>
           <span className="yl-tl__words">
-            <span className="yl-tl__title">{item.title}</span>
+            <span className="yl-tl__title">{rowTitle(item)}</span>
             {item.detail && (
               <span className="yl-tl__detail" data-mono={item.tool === 'run' || undefined}>
                 {/* A file of the chat's folder by its place in it, never its long full path. */}
@@ -365,15 +365,22 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-function summary(tools: Tool[]) {
-  const n = (kind: ChatToolKind) => tools.filter((tool) => tool.tool === kind).length
+export function summary(tools: Tool[]) {
+  // A new file is written, not edited; the agent's own plan file is its plan, not a tool.
+  const made = (tool: Tool) => tool.file?.created === true
+  const plan = (tool: Tool) => tool.name === 'plan_file'
+  const n = (kind: ChatToolKind) =>
+    tools.filter((tool) => tool.tool === kind && !made(tool) && !plan(tool)).length
+  const wrote = tools.filter((tool) => tool.tool === 'edit' && made(tool)).length
   const parts = [
     n('read') && `read ${plural(n('read'), 'file')}`,
     n('search') && `searched ${plural(n('search'), 'time')}`,
+    wrote && `wrote ${plural(wrote, 'file')}`,
     n('edit') && `made ${plural(n('edit'), 'edit')}`,
     n('run') && `ran ${plural(n('run'), 'command')}`,
     n('web') && `went online ${plural(n('web'), 'time')}`,
     n('agent') && `started ${plural(n('agent'), 'helper')}`,
+    tools.some(plan) && 'wrote the plan',
     n('other') && `used ${plural(n('other'), 'other tool')}`,
   ].filter(Boolean) as string[]
   const words = parts.join(', ')

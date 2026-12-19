@@ -276,6 +276,10 @@ export function describe(
       return { tool: 'other', title: TOOL.question }
     case 'ExitPlanMode':
       return { tool: 'other', title: TOOL.plan, ...some(oneLine(str(fields['plan']), 120)) }
+    case 'TodoWrite':
+      return { tool: 'other', title: TOOL.todos }
+    case 'plan_file':
+      return { tool: 'other', title: TOOL.planFile, ...some(baseName(str(fields['file_path']))) }
   }
   // Any other agent's tool: told by what its name says it does.
   const lower = name.toLowerCase()
