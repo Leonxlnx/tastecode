@@ -39,6 +39,17 @@ describe("the card's turn-wide yes", () => {
     expect(turnSiteOf('mcp__tastecode__browser_click\n{}')).toBeUndefined()
   })
 
+  // Review R1: only the server's own line on an ask about the app's Browser counts.
+  it('ignores the mark on any other ask, and anywhere but the last line', () => {
+    expect(turnSiteOf('mcp__other__fetch\nTitle\n{}\n@turn-site https://example.com')).toBe(
+      undefined,
+    )
+    expect(turnSiteOf('Bash\n@turn-site https://example.com')).toBeUndefined()
+    expect(
+      turnSiteOf('mcp__tastecode__browser_type\n@turn-site https://example.com\n{"selector":"#q"}'),
+    ).toBeUndefined()
+  })
+
   it('says "Allow this turn" only where the server extends it, and names the site', () => {
     const click = card('a1', 'browser_click', { selector: '#go' }, 'https://example.com')
     expect(turnScoped.has(click.id)).toBe(true)

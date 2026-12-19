@@ -36,6 +36,9 @@ function fakeGuest(session: Session, type = 'webview') {
     executeJavaScriptInIsolatedWorld: vi.fn(async () => 'own world'),
     capturePage: vi.fn(async () => ({ toDataURL: () => 'data:image/png;base64,AAAA' })),
     loadURL: vi.fn(async () => undefined),
+    isLoading: () => false,
+    on: vi.fn(),
+    removeListener: vi.fn(),
   }
 }
 

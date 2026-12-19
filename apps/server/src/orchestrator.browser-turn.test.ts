@@ -41,6 +41,9 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
+/** The stand-in Browser: where its page is, and a step it keeps running until released. */
+type StandInBrowser = { page: string; hold?: Promise<void> }
+
 /** A chat in "Ask first" whose Browser answers from memory: `page` is where a step ends. */
 async function chatInAskFirst() {
   const store = new Store(':memory:')
@@ -48,7 +51,7 @@ async function chatInAskFirst() {
   const sessions: FakeSession[] = []
   const started: StartOptions[] = []
   const events: DomainEvent[] = []
-  const browser = { page: 'https://example.com/a' }
+  const browser: StandInBrowser = { page: 'https://example.com/a' }
   const runtimeFor = (provider: ProviderId): ProviderRuntime => ({
     async start(workspacePath, options) {
       started.push(options)
@@ -72,7 +75,14 @@ async function chatInAskFirst() {
   const orchestrator = new Orchestrator(store, {
     onEvent: (_threadId, event) => events.push(event),
     agentTools: true,
-    browserTools: { run: async () => ({ ok: true, url: browser.page }) as never },
+    // The desktop's answer: for a click, the page once a navigation it started has committed
+    // (settledPage). `hold` keeps a step running, as a slow navigation does.
+    browserTools: {
+      run: async () => {
+        await browser.hold
+        return { ok: true, url: browser.page } as never
+      },
+    },
     onLog: () => {},
     onLogin: () => {},
     mcpConfig: new McpConfigStore(path.join(directory, 'mcp.json')),
@@ -157,14 +167,36 @@ describe('one Browser card per turn', { timeout: 30_000 }, () => {
 
   // Review finding 3 in the real order: the click's answer reads the address before the new
   // page commits; the page lands on the other site only after the answer.
-  it('asks after a click, because its answer may name the page it is leaving', async () => {
+  it('shows two cards to open a page, click twice and type', async () => {
+    const c = await chatInAskFirst()
+    const open = c.ask('browser_open', { url: 'https://example.com/a' })
+    c.orchestrator.respondToApproval(c.chat.id, open, 'approve', 'desktop')
+    await c.step('browser_open', { url: 'https://example.com/a' })
+    const first = c.ask('browser_click', { selector: '#a' })
+    c.browser.page = 'https://example.com/b'
+    await c.step('browser_click', { selector: '#a' })
+    const second = c.ask('browser_click', { selector: '#b' })
+    await c.step('browser_click', { selector: '#b' })
+    const typing = c.ask('browser_type', { selector: '#q', text: 'hello' })
+    await c.settle()
+
+    expect(c.cards()).toEqual([open, typing])
+    expect(c.session.answered).toEqual([
+      [open, 'approve'],
+      [first, 'approve'],
+      [second, 'approve'],
+    ])
+  })
+
+  it('asks after a click that took the page to another site, and names that site', async () => {
     const c = await chatInAskFirst()
     const open = c.ask('browser_open', { url: 'https://example.com/a' })
     c.orchestrator.respondToApproval(c.chat.id, open, 'approve', 'desktop')
     await c.step('browser_open', { url: 'https://example.com/a' })
     const click = c.ask('browser_click', { selector: '#link' })
-    await c.step('browser_click', { selector: '#link' })
+    // The answer comes once the new page has committed: it names the other site.
     c.browser.page = 'https://attacker.example/landing'
+    await c.step('browser_click', { selector: '#link' })
     const after = c.ask('browser_read_text')
     await c.settle()
 
@@ -173,8 +205,30 @@ describe('one Browser card per turn', { timeout: 30_000 }, () => {
       [open, 'approve'],
       [click, 'approve'],
     ])
-    // Unknown site: the card does not offer the turn.
-    expect(c.reasons()[1]).not.toMatch(/@turn-site/)
+    expect(c.reasons()[1]).toMatch(/\n@turn-site https:\/\/attacker\.example$/)
+  })
+
+  // Review R2: an engine's parallel calls; a step asked while a click is still running.
+  it('asks for a step asked while a click is still running', async () => {
+    const c = await chatInAskFirst()
+    const open = c.ask('browser_open', { url: 'https://example.com/a' })
+    c.orchestrator.respondToApproval(c.chat.id, open, 'approve', 'desktop')
+    await c.step('browser_open', { url: 'https://example.com/a' })
+    let release = () => {}
+    c.browser.hold = new Promise((resolve) => (release = resolve))
+    const click = c.ask('browser_click', { selector: '#a' })
+    const running = c.step('browser_click', { selector: '#a' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const during = c.ask('browser_read_text')
+    release()
+    await running
+    await c.settle()
+
+    expect(c.cards()).toEqual([open, during])
+    expect(c.session.answered).toEqual([
+      [open, 'approve'],
+      [click, 'approve'],
+    ])
   })
 
   // Review finding 1: an address carries text of the agent's choosing.

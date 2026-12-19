@@ -86,15 +86,18 @@ export const ALWAYS = 'Always this session'
 /** The yes on a card about a step of the app's Browser whose yes the server extends to the
     turn's further looking steps on that site (the server's browser-turn-grant.ts). New. */
 export const ALLOW_TURN = 'Allow this turn'
-/** The server's mark for that site, on the ask's last line (BROWSER_TURN_SITE). */
+/** The server's mark for that site, on the ask's very last line (BROWSER_TURN_SITE). Read only
+    on an ask about one of the app's own Browser tools: any other text (a provider's title, an
+    MCP server's description) can't relabel a card, and the mark counts only as the last line. */
 const TURN_SITE = '@turn-site '
-export const turnSiteOf = (reason: string | undefined): string | undefined =>
-  reason
-    ?.split('\n')
-    .reverse()
-    .find((line) => line.startsWith(TURN_SITE))
-    ?.slice(TURN_SITE.length)
-    .trim() || undefined
+const BROWSER_ASK =
+  /^(?:mcp__tastecode__|tastecode[._])browser_(?:open|navigate|click|type|scroll|read_text|screenshot|console)$/
+export function turnSiteOf(reason: string | undefined): string | undefined {
+  const lines = (reason ?? '').split('\n')
+  if (lines.length < 2 || !BROWSER_ASK.test(lines[0]!.trim())) return undefined
+  const last = lines[lines.length - 1]!
+  return last.startsWith(TURN_SITE) ? last.slice(TURN_SITE.length).trim() || undefined : undefined
+}
 /** The rows whose waiting card a yes extends to the turn: only those say "Allow this turn". */
 export const turnScoped = new Set<string>()
 
