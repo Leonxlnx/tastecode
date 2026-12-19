@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 /** Characters, today's sizes. */
 const BUDGET = {
   replyStyle: 904,
+  replyFirst: 230,
   /** Grew on purpose (19 Dec): what makes a good visual, and a "better" per stat and a unit per delta. */
   visualFormat: 2_176,
   subagent: 388,
@@ -30,6 +31,7 @@ const BUDGET = {
 
 type Modules = {
   reply: typeof import('./reply-style.js')
+  replyFirst: typeof import('./reply-first.js')
   visual: typeof import('./visual-format.js')
   subagent: typeof import('./subagent-broker.js')
   skills: typeof import('./default-skills.js')
@@ -41,6 +43,7 @@ async function load(): Promise<Modules> {
   vi.resetModules()
   return {
     reply: await import('./reply-style.js'),
+    replyFirst: await import('./reply-first.js'),
     visual: await import('./visual-format.js'),
     subagent: await import('./subagent-broker.js'),
     skills: await import('./default-skills.js'),
@@ -128,6 +131,7 @@ async function snapshot(root: string) {
   const catalog = modules.skills.loadDefaultSkills(root)
   return {
     replyStyle: modules.reply.REPLY_STYLE_INSTRUCTIONS,
+    replyFirst: modules.replyFirst.REPLY_FIRST_INSTRUCTIONS,
     visualFormat: modules.visual.VISUAL_FORMAT_INSTRUCTIONS,
     subagent: modules.subagent.SUBAGENT_INSTRUCTIONS,
     catalog: catalog.catalog,
@@ -143,6 +147,7 @@ describe('what Syntax adds to every agent session', () => {
     const root = bundle()
     const added = await snapshot(root)
     expect(added.replyStyle.length).toBeLessThanOrEqual(BUDGET.replyStyle)
+    expect(added.replyFirst.length).toBeLessThanOrEqual(BUDGET.replyFirst)
     expect(added.visualFormat.length).toBeLessThanOrEqual(BUDGET.visualFormat)
     expect(added.subagent.length).toBeLessThanOrEqual(BUDGET.subagent)
     // The catalog names the folder once and gives each skill one line.
@@ -196,6 +201,7 @@ describe('what Syntax adds to every agent session', () => {
     const added = await snapshot(bundle())
     const texts = [
       added.replyStyle,
+      added.replyFirst,
       added.visualFormat,
       added.subagent,
       added.toolsAgent,

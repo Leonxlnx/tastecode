@@ -71,6 +71,7 @@ import { Store } from './store.js'
 import { subagentRunItem } from './subagent-runs.js'
 import type { StoredSubagentRun } from './subagent-runs.js'
 import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
+import { REPLY_FIRST_INSTRUCTIONS } from './reply-first.js'
 import * as checkpoint from './checkpoint.js'
 import {
   beginOptimisticTurn,
@@ -2304,6 +2305,64 @@ describe('reply style', () => {
 
   it('keeps the shared reply instructions free of the em dashes they forbid', () => {
     expect(REPLY_STYLE_INSTRUCTIONS).not.toContain('—')
+  })
+})
+
+describe('reply first', () => {
+  it.each(ProviderIdSchema.options)(
+    'tells %s chats and Side chats to reply before they work, by default',
+    async (provider) => {
+      const { orchestrator, startedOptions, store } = harness()
+      const parent = await orchestrator.startThread(provider, process.cwd())
+      store.append(parent.id, userMessage(`user-${provider}`, 'Question', 'parent-turn'))
+      await orchestrator.startSideThread(parent.id)
+
+      expect(startedOptions).toHaveLength(2)
+      for (const options of startedOptions)
+        expect(options.instructions).toContain(REPLY_FIRST_INSTRUCTIONS)
+      await orchestrator.disposeAll()
+    },
+  )
+
+  it('leaves the note out once the user turned it off, and puts it back when turned on', async () => {
+    const { orchestrator, startedOptions, store } = harness()
+    store.updateAgentNoteSettings({ replyFirst: false })
+    await orchestrator.startThread('claude-code', process.cwd())
+    store.updateAgentNoteSettings({ replyFirst: true })
+    await orchestrator.startThread('claude-code', process.cwd())
+
+    expect(startedOptions[0]?.instructions).not.toContain(REPLY_FIRST_INSTRUCTIONS)
+    expect(startedOptions[0]?.instructions).toContain(VISUAL_FORMAT_INSTRUCTIONS)
+    expect(startedOptions[1]?.instructions).toContain(REPLY_FIRST_INSTRUCTIONS)
+    await orchestrator.disposeAll()
+  })
+
+  it('keeps the note out of side work nobody waits on', async () => {
+    const { orchestrator, startedOptions } = harness()
+    await orchestrator.startThread('claude-code', process.cwd(), { ephemeral: true })
+
+    expect(startedOptions[0]?.instructions).not.toContain(REPLY_FIRST_INSTRUCTIONS)
+    await orchestrator.disposeAll()
+  })
+
+  it('tells a resumed chat to reply first', async () => {
+    const store = new Store(':memory:')
+    store.addProject('/repo')
+    store.addThread({
+      id: 'persisted-thread',
+      projectPath: '/repo',
+      provider: 'codex',
+      title: 'Persisted',
+    })
+    const { orchestrator, resumedOptions } = harness(undefined, store)
+
+    await orchestrator.submitTurn('persisted-thread', 'continue')
+
+    expect(resumedOptions[0]?.instructions).toContain(REPLY_FIRST_INSTRUCTIONS)
+  })
+
+  it('keeps the note free of the em dashes the reply style forbids', () => {
+    expect(REPLY_FIRST_INSTRUCTIONS).not.toContain('—')
   })
 })
 
