@@ -43,6 +43,7 @@ import { createWorkspaceService } from './git/branches'
 import { createPrService } from './prs/service'
 import { createRosterStore } from './core/roster'
 import { createPhoneService, type PhoneClientMessage } from './phone/service'
+import { createAppService } from './app/service'
 import { createComputerService, type ComputerClientMessage } from './computer/service'
 import { createSchedulesService, type SchedulesClientMessage } from './schedules/service'
 import { createRepoService } from './git/write'
@@ -260,6 +261,12 @@ export function startEngine(
         thread,
       )
     },
+  })
+  // The agent tools app_read and app_change, answered by the page (features/appctl).
+  createAppService({
+    connection,
+    shownThread: () => browser.shown().thread,
+    sendCapabilities: (capabilities) => transport.request('client.capabilities', capabilities),
   })
   const devices = createDevicesService({ connection, emit, shown: browser.shown })
   const computer = createComputerService({

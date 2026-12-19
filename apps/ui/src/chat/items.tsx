@@ -34,6 +34,7 @@ import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
 import { refill } from './refill'
 import { HelperMeta } from '../features/subagents/parts'
+import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
 import { useAccountOut, useAccountSignedOut } from '../agents'
 import { askSettings } from '../settingsAsk'
@@ -221,6 +222,25 @@ function morphAsk(el: HTMLElement, back: boolean): Animation[] {
   ]
 }
 
+/** Undo under a setting the agent changed (`app_change`): puts the value before back, once. */
+function UndoSetting({ undo }: { undo: { key: string; value: string | boolean } }) {
+  const [done, setDone] = useState(false)
+  return (
+    <div className="yl-tl__ask">
+      <span className="yl-tl__q">
+        {done ? 'Put back as it was' : 'The agent changed this setting'}
+      </span>
+      <button
+        className="yl-set__btn"
+        disabled={done}
+        onClick={() => setDone(undoAppSetting(undo.key, undo.value))}
+      >
+        Undo
+      </button>
+    </div>
+  )
+}
+
 function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] }) {
   const [opened, setOpened] = useOpen(item.id)
   const asking = item.state === 'asking'
@@ -292,6 +312,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           )}
         </Fold>
       </div>
+      {item.undo && item.state === 'done' && !card && <UndoSetting undo={item.undo} />}
       {card && (
         <div className="yl-tl__ask" inert={!asking}>
           <span className="yl-tl__q">{ASKS[item.tool]}</span>

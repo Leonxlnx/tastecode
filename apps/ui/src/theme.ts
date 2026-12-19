@@ -88,6 +88,8 @@ export const useThemeChoice = () =>
     () => choice,
   )
 
+export const themeChoice = (): ThemeChoice => choice
+
 export function setThemeChoice(next: ThemeChoice) {
   if (next === choice) return
   choice = next

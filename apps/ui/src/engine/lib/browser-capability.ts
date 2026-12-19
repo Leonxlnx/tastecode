@@ -1,4 +1,5 @@
 import type { BrowserCommand, ParamsOf } from '@harness/contracts'
+import { appCommandsAnswered } from './app-control'
 import { canCapturePreview } from './server-bridge.js'
 
 /** The chats whose own browser tab this window shows, one entry per workspace panel. */
@@ -25,6 +26,7 @@ export function answerBrowserCommands(): void {
 export function clientCapabilities(): ParamsOf<'client.capabilities'> {
   return {
     previewCapture: canCapturePreview,
+    ...(appCommandsAnswered() ? { appTools: true } : {}),
     ...(answering
       ? { browserTools: true, browserThreads: [...new Set(shown.values())].slice(0, 16) }
       : {}),
