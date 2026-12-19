@@ -234,6 +234,17 @@ describe('domain events', () => {
     ).toEqual({ type: 'turn.completed', turnId: 'legacy', status: 'completed' })
   })
 
+  it("keeps the mark of a turn the user's Stop ended", () => {
+    const stopped = {
+      type: 'turn.completed',
+      turnId: 't1',
+      status: 'interrupted',
+      stoppedByUser: true,
+    }
+    expect(DomainEventSchema.parse(stopped)).toEqual(stopped)
+    expect(() => DomainEventSchema.parse({ ...stopped, stoppedByUser: false })).toThrow()
+  })
+
   it('rejects an event with an unknown type instead of passing it through', () => {
     // Silently accepting unknown events is how a client and server drift apart
     // without anyone noticing. Adapters must map to `unknown` explicitly.
