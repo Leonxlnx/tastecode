@@ -57,6 +57,16 @@ describe('clean', () => {
     expect(svg.querySelectorAll('use')[1]!.getAttribute('href')).toBeNull()
   })
 
+  it('reads a link whose xlink prefix is never declared (as Mermaid writes them) and takes it out', () => {
+    const svg = clean(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><a xlink:href="javascript:window.hit=8"><g><text>Click me</text></g></a></svg>',
+    )!
+    expect(svg).not.toBeNull()
+    expect(svg.querySelector('text')?.textContent).toBe('Click me')
+    expect(svg.querySelector('a')).toBeNull()
+    expect(svg.outerHTML).not.toContain('javascript:')
+  })
+
   it('refuses what is not an SVG', () => {
     expect(clean('<div>hi</div>')).toBeNull()
     expect(clean('not markup')).toBeNull()

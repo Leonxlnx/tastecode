@@ -255,15 +255,30 @@ const OUTSIDE = /url\(\s*(?!['"]?#)[^)]*\)/gi
 const cleanCss = (css: string) => css.replace(/@import[^;]*;?/gi, '').replace(OUTSIDE, 'none')
 
 /**
+ * The SVG element of some markup. As XML first; Mermaid's links can come back with an
+ * `xlink:` prefix it never declares, which XML refuses, so then as HTML, whose parser
+ * reads SVG leniently (a parsed document runs nothing).
+ */
+function readSvg(markup: string): Element | null {
+  const xml = new DOMParser().parseFromString(markup, 'image/svg+xml')
+  if (
+    xml.documentElement.nodeName.toLowerCase() === 'svg' &&
+    !xml.getElementsByTagName('parsererror').length
+  )
+    return xml.documentElement
+  if (!/^\s*<svg[\s>]/i.test(markup)) return null
+  const html = new DOMParser().parseFromString(markup, 'text/html')
+  return html.body.firstElementChild?.localName === 'svg' ? html.body.firstElementChild : null
+}
+
+/**
  * Takes out of an SVG whatever could run, load or link: scripts, embedded HTML, pictures,
  * animations (they can rewrite a link), every `on…` handler, every reference that leaves the
  * drawing, and links (their text stays). Returns the cleaned root, or null if it isn't an SVG.
  */
 export function clean(markup: string): SVGSVGElement | null {
-  const doc = new DOMParser().parseFromString(markup, 'image/svg+xml')
-  const root = doc.documentElement
-  if (root.nodeName.toLowerCase() !== 'svg' || doc.getElementsByTagName('parsererror').length)
-    return null
+  const root = readSvg(markup)
+  if (!root) return null
   const walk = (el: Element) => {
     // Copies: both change while they're walked.
     for (const child of Array.from(el.children)) {
