@@ -63,7 +63,15 @@ import {
   type OpenTarget,
 } from '../features/links/open'
 import { bytes, Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
-import { filesFor, Marked, noteOpened, preloadFiles, QuickOpen, readFiles, useFiles } from './QuickOpen'
+import {
+  filesFor,
+  Marked,
+  noteOpened,
+  preloadFiles,
+  QuickOpen,
+  readFiles,
+  useFiles,
+} from './QuickOpen'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
 import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
 import { copyText } from '../clipboard'
@@ -939,33 +947,33 @@ export function FilesPane({ active }: PaneProps) {
             <Skeleton rows={8} />
           ) : (
             <>
-            <FilterField
-              value={filter}
-              onChange={(text) => {
-                setFilter(text)
-                if (text && root) readFiles(root)
-              }}
-            />
-            {filter.trim() ? (
-              <Filtered
-                root={root}
-                typed={filter}
-                status={changes?.files}
-                onOpen={(relative) => {
-                  goTo(relative)
+              <FilterField
+                value={filter}
+                onChange={(text) => {
+                  setFilter(text)
+                  if (text && root) readFiles(root)
                 }}
               />
-            ) : (
-            <div
-              ref={treeEl}
-              className="yl-tree"
-              data-drop={drop === root || undefined}
-              onKeyDown={onTreeKey}
-              {...dragTo(root)}
-            >
-              {level(root, 0)}
-            </div>
-            )}
+              {filter.trim() ? (
+                <Filtered
+                  root={root}
+                  typed={filter}
+                  status={changes?.files}
+                  onOpen={(relative) => {
+                    goTo(relative)
+                  }}
+                />
+              ) : (
+                <div
+                  ref={treeEl}
+                  className="yl-tree"
+                  data-drop={drop === root || undefined}
+                  onKeyDown={onTreeKey}
+                  {...dragTo(root)}
+                >
+                  {level(root, 0)}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -1244,13 +1252,8 @@ function Viewer({
     },
   }
 
-  /** This file another way (features/links/open.ts): a program is shown in its folder instead. */
-  const openElsewhere = (target: OpenTarget) => {
-    const named = { root, path: relative }
-    void openFile(named, target).then((opened) => {
-      if (opened === 'runs') void openFile(named, 'reveal')
-    })
-  }
+  /** This file another way (features/links/open.ts); the desktop decides what may open. */
+  const openElsewhere = (target: OpenTarget) => void openFile({ root, path: relative }, target)
 
   const head = useRef<HTMLDivElement>(null)
   const leave = (next: () => void = onBack) => {
@@ -1286,7 +1289,9 @@ function Viewer({
                   <button
                     className="yl-view__folder"
                     title={parts.slice(0, n + 1).join('/')}
-                    onClick={() => leave(() => onFolder(join(root, parts.slice(0, n + 1).join('/'))))}
+                    onClick={() =>
+                      leave(() => onFolder(join(root, parts.slice(0, n + 1).join('/'))))
+                    }
                   >
                     {part}
                   </button>
@@ -1403,8 +1408,8 @@ function Viewer({
             {view.truncated && (
               <p className="yl-view__note">
                 Too long to edit here: these are its first {bytes(view.text?.length ?? 0)}.{' '}
-                <button className="yl-view__more" onClick={() => openElsewhere('system')}>
-                  Open with default app
+                <button className="yl-view__more" onClick={() => openElsewhere('reveal')}>
+                  {REVEAL}
                 </button>
               </p>
             )}
@@ -1428,9 +1433,9 @@ function Viewer({
             {...(view.kind === 'binary'
               ? {
                   action: {
-                    label: 'Open with default app',
-                    icon: <ExternalIcon />,
-                    onClick: () => openElsewhere('system'),
+                    label: REVEAL,
+                    icon: <FolderOpenIcon />,
+                    onClick: () => openElsewhere('reveal'),
                   },
                 }
               : {})}
@@ -1498,7 +1503,12 @@ function Filtered({
         const nameAt = one.path.lastIndexOf('/') + 1
         const change = status?.get(joinPath(root, one.path))
         return (
-          <button key={one.path} className="yl-row yl-tree__row" title={one.path} onClick={() => onOpen(one.path)}>
+          <button
+            key={one.path}
+            className="yl-row yl-tree__row"
+            title={one.path}
+            onClick={() => onOpen(one.path)}
+          >
             <span className="yl-row__icon">
               {PICTURE.test(one.path) ? <PhotoIcon size={14} /> : <FileIcon size={14} />}
             </span>
