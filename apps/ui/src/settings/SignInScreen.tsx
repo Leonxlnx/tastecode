@@ -27,12 +27,15 @@ export default function SignInScreen({
   account,
   terminal,
   label,
+  note,
 }: {
   agent: AgentId
   account: string
   terminal: SignInTerminal
   /** What the terminal is called for a screen reader. */
   label?: string
+  /** One plain line over the terminal saying what it is (a limit reset's). */
+  note?: string
 }) {
   const box = useRef<HTMLDivElement>(null)
   const term = useRef<XTerm | null>(null)
@@ -103,6 +106,7 @@ export default function SignInScreen({
 
   return (
     <div className="f-agentset-signin">
+      {note && <p className="yl-set__note f-agentset-signin__step">{note}</p>}
       {(terminal.code || terminal.url) && (
         <p className="yl-set__note f-agentset-signin__step">
           {terminal.code && (

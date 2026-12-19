@@ -142,17 +142,19 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
   // be signed in from here).
   // TasteCode's: nothing while its sign-in is still being checked ("Checking"), where Sign in
   // or Use would act on a state not known yet.
-  const act = account.signingIn
-    ? { label: 'Cancel', run: () => cancelSignIn(agent.id, account.id) }
-    : account.signedIn === null && !account.problem
-      ? null
-      : !account.signedIn
-        ? agent.login
-          ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
-          : null
-        : !inUse
-          ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
-          : null
+  // An open limit-reset dialog is ended the way a sign-in is: its agent stays open after it.
+  const act =
+    account.signingIn || account.resetTerminal
+      ? { label: 'Cancel', run: () => cancelSignIn(agent.id, account.id) }
+      : account.signedIn === null && !account.problem
+        ? null
+        : !account.signedIn
+          ? agent.login
+            ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
+            : null
+          : !inUse
+            ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
+            : null
 
   return (
     <div className="yl-set__account" data-open={open ? '' : undefined}>
@@ -222,6 +224,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             account={account.id}
             terminal={account.resetTerminal}
             label={`${possessive(agent.name)} limit reset`}
+            note={`${possessive(agent.name)} own limit reset. ${PRODUCT_NAME} types nothing into it. Cancel it when you are done.`}
           />
         </Suspense>
       )}

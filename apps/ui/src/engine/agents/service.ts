@@ -5,6 +5,7 @@
  * an in-app OAuth page (`auth.startLogin`) or its CLI in a server-side terminal
  * (`providers.launch`, dev's provider-install.ts), whose first sign-in link is opened.
  */
+import { RESET_REREAD, resetRereadDue, type ResetReread, type ResetWatch } from './reset-reread'
 import type { Agent, SignInTerminal } from '@yolren/contracts'
 import type { AgentsClientMessage, Connection, Emit, RosterStore, Source } from '../core/types'
 import type { ProviderId } from '../core/dev'
@@ -45,8 +46,6 @@ const COMPLETE_WITHIN_MS = 20_000
 /** How much of a sign-in terminal's latest output each state carries: a full screen of a
     tool that redraws, with room to spare. */
 const TERMINAL_CHARS = 32_000
-/** How often an open limit-reset dialog's account has its limits read again while it prints. */
-const RESET_REREAD_MS = 15_000
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -77,8 +76,8 @@ export function createAgentsService(deps: {
   emit: Emit
   /** For tests: how long the first full roster is waited for. */
   completeWithinMs?: number
-  /** For tests: how often an open limit-reset dialog's account has its limits read again. */
-  resetRereadMs?: number
+  /** For tests: when an open limit-reset dialog's account has its limits read again. */
+  resetReread?: Partial<ResetReread>
 }): {
   handle(message: AgentsClientMessage): void
   /** Reads one account's sign-in now, past the quiet time: a turn of it just failed. */
@@ -95,7 +94,7 @@ export function createAgentsService(deps: {
   /** The accounts whose agent is open at its own limit-reset dialog, by `accountKey`. */
   const resetOpen = new Set<string>()
   /** When each open limit-reset dialog's account last had its limits read, by `accountKey`. */
-  const resetReadAt = new Map<string, number>()
+  const resetReadAt = new Map<string, ResetWatch & { outputEnd: number }>()
   /** When each account's sign-in was last asked, by `accountKey`. */
   const asked = new Map<string, number>()
   const limitsAsked = new Map<string, number>()
@@ -354,12 +353,20 @@ export function createAgentsService(deps: {
       if (run.phase === 'running') {
         // Claude Code stays open after its dialog (a whole session; it ends only when the
         // person quits it), so what it just printed may be a reset spent: read the account's
-        // limits again while it runs, at most every RESET_REREAD_MS.
+        // limits again while it runs, backing off (reset-reread.ts).
         const now = Date.now()
-        if (now - (resetReadAt.get(key) ?? now) >= (deps.resetRereadMs ?? RESET_REREAD_MS)) {
-          resetReadAt.set(key, now)
+        const end = run.logOffset + run.log.length
+        const seen = resetReadAt.get(key)
+        const watch = seen
+          ? end === seen.outputEnd
+            ? seen
+            : { ...seen, outputAt: now, outputEnd: end }
+          : { openedAt: now, readAt: now, outputAt: now, outputEnd: end }
+        if (seen && resetRereadDue(watch, now, { ...RESET_REREAD, ...deps.resetReread })) {
+          watch.readAt = now
           void readLimits(found.source, found.account, 'refresh')
-        } else if (!resetReadAt.has(key)) resetReadAt.set(key, now)
+        }
+        resetReadAt.set(key, watch)
         continue
       }
       resetOpen.delete(key)
@@ -373,7 +380,21 @@ export function createAgentsService(deps: {
   async function cancel(source: Source, account: string) {
     const key = accountKey(source.id, account)
     const state = signing.get(key)
-    if (!state) return
+    if (!state) {
+      // Its open limit-reset dialog instead: Claude Code stays open after it until it is quit,
+      // so the same Cancel ends that terminal (its whole process tree, as the server closes
+      // any terminal). Its end is read as for any other end: the dialog goes, the account may
+      // open another, and its limits are read once more (watchCli).
+      if (!resetOpen.has(key)) return
+      const reset = resetKeyOf(source, account)
+      await cancelInstall(connection.transport, reset).catch(() => {})
+      if (installState(reset)?.phase === 'running' || !resetOpen.delete(key)) return
+      resetReadAt.delete(key)
+      clearInstall(reset)
+      void readLimits(source, account, 'refresh')
+      say()
+      return
+    }
     signing.delete(key)
     say()
     try {

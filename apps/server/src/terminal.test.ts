@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { IPty } from 'node-pty'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { LimitResets } from './limit-reset.js'
 import {
   platformShell,
   terminalEnvironment,
@@ -60,6 +61,29 @@ describe('TerminalManager', () => {
       }
     },
   )
+
+  it('publishes the end of a terminal the app closes, so a limit reset on it frees its account', async () => {
+    // Claude Code stays open after its limit-reset dialog; the app's Cancel closes the terminal.
+    const resets = new LimitResets()
+    const closed = vi.fn()
+    const shell = controlledPty({ kill: () => setTimeout(() => shell.emitExit(1), 0) })
+    const manager = new TerminalManager(
+      { onOutput: () => {}, onExit: (terminalId) => resets.exited(terminalId) },
+      {
+        spawnPty: () => shell,
+        processes: { inspect: () => [], list: async () => [], signal: vi.fn() },
+      },
+    )
+    const id = resets.open(
+      'claude-code@acc-2',
+      () => manager.run('reset:claude-code@acc-2', 'claude /limit-reset', process.cwd(), 100, 30),
+      closed,
+    )
+    expect(resets.isOpen('claude-code@acc-2')).toBe(true)
+    await manager.close(id)
+    expect(closed).toHaveBeenCalledTimes(1)
+    expect(resets.isOpen('claude-code@acc-2')).toBe(false)
+  })
 
   it('joins a workspace key close until the original PTY exits', async () => {
     const kill = vi.fn()
