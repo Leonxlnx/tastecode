@@ -271,9 +271,14 @@ const SKIP_LABELS: NodeFilter = {
 /** The characters of a root's text a reader is shown (not the code blocks' labels): what
     `appended` counts. */
 export function textLength(root: HTMLElement): number {
-  const walker = root.ownerDocument.createTreeWalker(root, SHOW, SKIP_LABELS)
-  let count = 0
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) count += (node as Text).length
+  // The browser counts all of it at once (a long code block has thousands of text nodes, and a
+  // walk over them in script ran on every batch of a streaming block); the labels' text is taken
+  // off again, each outermost label once.
+  let count = root.textContent?.length ?? 0
+  for (const label of root.querySelectorAll(LABEL_SELECTOR)) {
+    const outer = label.parentElement?.closest(LABEL_SELECTOR)
+    if (!outer || outer === root || !root.contains(outer)) count -= label.textContent?.length ?? 0
+  }
   return count
 }
 
@@ -337,11 +342,45 @@ class TextPosition {
     return this.node !== null && (!this.root.contains(this.node) || this.offset > this.node.length)
   }
 
-  /** Finds its place again by its count, from the root's start. */
+  /**
+   * Finds its place again by its count. It goes down from the root and passes whole elements
+   * by their length, which the browser counts (a walk from the root's start, over every text
+   * node of a long code block in script, ran on every batch of text that block got: React
+   * draws its last lines again each time).
+   */
   refind(): void {
-    const count = this.count
+    const target = this.count
     this.rewind()
-    this.seek(count)
+    let count = 0
+    let parent: Node = this.root
+    for (;;) {
+      let into: Node | null = null
+      for (let child = parent.firstChild; child; child = child.nextSibling) {
+        const length =
+          child.nodeType === Node.TEXT_NODE
+            ? (child as Text).length
+            : child.nodeType === Node.ELEMENT_NODE && !(child as Element).matches(LABEL_SELECTOR)
+              ? textLength(child as HTMLElement)
+              : 0
+        if (length > 0 && count + length >= target) {
+          into = child
+          break
+        }
+        count += length
+      }
+      if (!into || target === 0) break
+      if (into.nodeType === Node.TEXT_NODE) {
+        this.walker.currentNode = into
+        this.node = into as Text
+        this.offset = 0
+        this.count = count
+        this.onEnter?.(into as Text)
+        break
+      }
+      parent = into
+    }
+    // From where it got (the text node holding the place, or the root's start), the rest.
+    this.seek(target)
   }
 
   /** A range boundary here. */
