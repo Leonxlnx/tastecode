@@ -279,7 +279,7 @@
         keep. Ticks are saved in this browser only. Checklist entries describe implemented features;
         pending notes are explicitly marked and are not shipped. Providers marked dev builds only
         are in this source but left out of release builds: a release build offers Claude Code,
-        Codex, Grok, Cursor and Antigravity, a dev build every provider (see Provider management and
+        Codex, Grok and Cursor, a dev build every provider (see Provider management and
         dashboard.html). main, the public beta 0.1.1, has only Codex, Claude Code and Grok in its
         code.
       </p>
@@ -1186,23 +1186,23 @@
                   >server or adapter</span
                 >
                 <span class="d"
-                  >a release build offers exactly Claude Code, Codex, Grok, Cursor and Antigravity;
-                  a dev build offers every provider, OpenCode, Pi and the ACP agents included. pnpm
-                  dev and other unpackaged runs are dev builds, and so are local packages from pnpm
-                  run dist or dist:dir, which write tastecodeEdition=dev into the packaged
-                  package.json; dist:release and every other packaging path write nothing, and a
-                  missing or unknown value means release. The desktop passes the edition to the
-                  server as HARNESS_EDITION, after its inherited environment so a machine variable
-                  cannot widen a release build. In a release build providers.list and acp.agents
-                  leave the other providers out; installing, launching, MCP changes and new or
-                  resumed chats on them are refused; custom harnesses on them stay in the shared
-                  file but are not listed; an old chat on one stays readable, and a new turn there
-                  is refused. The renderer shows ACP agents, custom harnesses and model rows only
-                  for providers that providers.list returns; agents.state names those providers
-                  (offered), and an old chat on another one says "&lt;Agent&gt; is not part of this
-                  build. This chat stays readable." in the chat box's note, with its own agent and
-                  model in the chips. The release asset check refuses a package that records any
-                  edition other than release</span
+                  >a release build offers exactly Claude Code, Codex, Grok and Cursor; a dev build
+                  offers every provider, OpenCode, Pi and the ACP agents included. pnpm dev and
+                  other unpackaged runs are dev builds, and so are local packages from pnpm run dist
+                  or dist:dir, which write tastecodeEdition=dev into the packaged package.json;
+                  dist:release and every other packaging path write nothing, and a missing or
+                  unknown value means release. The desktop passes the edition to the server as
+                  HARNESS_EDITION, after its inherited environment so a machine variable cannot
+                  widen a release build. In a release build providers.list and acp.agents leave the
+                  other providers out; installing, launching, MCP changes and new or resumed chats
+                  on them are refused; custom harnesses on them stay in the shared file but are not
+                  listed; an old chat on one stays readable, and a new turn there is refused. The
+                  renderer shows ACP agents, custom harnesses and model rows only for providers that
+                  providers.list returns; agents.state names those providers (offered), and an old
+                  chat on another one says "&lt;Agent&gt; is not part of this build. This chat stays
+                  readable." in the chat box's note, with its own agent and model in the chips. The
+                  release asset check refuses a package that records any edition other than
+                  release</span
                 ></span
               ></label
             >

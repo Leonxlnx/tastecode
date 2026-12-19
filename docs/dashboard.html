@@ -5186,11 +5186,12 @@
         <p class="sub">
           In the code on dev but not on main, and left out of release builds. A dev build (pnpm dev
           and other unpackaged runs, or a local package from pnpm run dist or dist:dir) offers the
-          providers below; a release build offers only Claude Code, Codex, Grok, Cursor and
-          Antigravity. Cursor and Antigravity left this list with v0.5 (#2007). Phone access is
-          separate: it needs HARNESS_PHONE_ACCESS=1, which pnpm dev sets. On dev the designer's
-          interface lists every provider the server offers; pairing a phone from Settings › Phone
-          came with #2754 (#2717) and shows only when the server has phone access.
+          providers below; a release build offers only Claude Code, Codex, Grok and Cursor. Cursor
+          and Antigravity left this list with v0.5 (#2007); Antigravity left release builds again on
+          2026-11-03 and is offered by dev builds only. Phone access is separate: it needs
+          HARNESS_PHONE_ACCESS=1, which pnpm dev sets. On dev the designer's interface lists every
+          provider the server offers; pairing a phone from Settings › Phone came with #2754 (#2717)
+          and shows only when the server has phone access.
         </p>
         <div class="parked">
           <span>OpenCode adapter, also for a user's own API key</span>
