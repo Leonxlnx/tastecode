@@ -455,3 +455,61 @@ describe('Claude context readings', () => {
     expect(modelContextWindow(undefined, 'claude-opus-5-5')).toBeUndefined()
   })
 })
+
+describe('tool results meant only for the model', () => {
+  const call = (name: string, input: Record<string, unknown>) => ({
+    type: 'assistant',
+    uuid: 'a1',
+    message: { content: [{ type: 'tool_use', id: 'q1', name, input }] },
+  })
+  const result = (content: string, isError = false) => ({
+    type: 'user',
+    uuid: 'a2',
+    message: {
+      content: [{ type: 'tool_result', tool_use_id: 'q1', content, is_error: isError }],
+    },
+  })
+  const answered =
+    'Your questions have been answered: "What should the website be for?"="Personal portfolio". You can now continue with these answers in mind.'
+  const asked = call('AskUserQuestion', { questions: [{ question: 'What should it be for?' }] })
+  const textOf = (events: ReturnType<typeof toDomainEvents>) =>
+    String((events.at(-1) as { item: { text?: string } }).item.text)
+
+  it("leaves out an answered question's echo, live and in saved history", () => {
+    const tools = new Map()
+    toDomainEvents(asked, 't1', tools)
+    const live = textOf(toDomainEvents(result(answered), 't1', tools))
+    expect(live).not.toContain('You can now continue')
+    expect(live.split('\n')[0]).toBe('AskUserQuestion')
+
+    const saved = new Map()
+    historyItems(asked, 't1', 1, saved)
+    const [item] = historyItems(result(answered), 't1', 2, saved)
+    expect(item?.text).not.toContain('You can now continue')
+    expect(item?.status).toBe('completed')
+  })
+
+  it('leaves out "Launching skill" and keeps what follows it', () => {
+    const tools = new Map()
+    toDomainEvents(call('Skill', { skill: 'design-taste-frontend' }), 't1', tools)
+    expect(
+      textOf(toDomainEvents(result('Launching skill: design-taste-frontend'), 't1', tools)),
+    ).not.toContain('Launching skill')
+    toDomainEvents(call('Skill', { skill: 'x' }), 't1', tools)
+    expect(
+      textOf(toDomainEvents(result('Launching skill: x\nLoaded 3 files'), 't1', tools)),
+    ).toMatch(/\nLoaded 3 files$/)
+  })
+
+  it("keeps a failure's words and every other tool's result", () => {
+    const tools = new Map()
+    toDomainEvents(asked, 't1', tools)
+    expect(textOf(toDomainEvents(result(answered, true), 't1', tools))).toContain(
+      'You can now continue',
+    )
+    toDomainEvents(call('Grep', { pattern: 'x' }), 't1', tools)
+    expect(textOf(toDomainEvents(result('Launching skill: kept'), 't1', tools))).toContain(
+      'Launching skill: kept',
+    )
+  })
+})

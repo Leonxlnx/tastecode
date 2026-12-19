@@ -1,7 +1,7 @@
 import type { Item } from '@harness/contracts'
 import { readableApiError } from './api-error.js'
 import { splitAttachedFilePaths } from './attached-files.js'
-import { toolUseItemFields, writtenOver } from './events.js'
+import { shownResult, toolUseItemFields, writtenOver } from './events.js'
 
 export type SavedRecord = Record<string, unknown>
 
@@ -226,6 +226,9 @@ export function historyItems(
               ? result.code
               : undefined
         const text = blockText(block.content)
+        // Words meant only for the model (an answered question, a skill launching) stay out,
+        // as they do live.
+        const shownText = shownResult(call, text, block.is_error === true)
         // The transcript never shows a tool's attachments, and the live item carries
         // none. An inline image here was only stored and sent on every open: a
         // screenshot is about 0.7 MB. File and URL references stay.
@@ -246,7 +249,14 @@ export function historyItems(
           ...call,
           type: call?.type ?? 'tool_call',
           status: block.is_error && !planned ? 'failed' : 'completed',
-          ...(edited || planned ? {} : { text: call?.text ? `${call.text}\n\n${text}` : text }),
+          ...(edited || planned
+            ? {}
+            : {
+                text:
+                  call?.text && shownText
+                    ? `${call.text}\n\n${shownText}`
+                    : call?.text || shownText,
+              }),
           ...(attachments.length ? { attachments } : {}),
           ...(call?.command ? { command: call.command } : {}),
           ...(call?.path ? { path: call.path } : {}),
