@@ -35,7 +35,7 @@
   align-items: center;
   gap: 7px;
   min-width: 0;
-  height: 28px;
+  height: 32px;
   padding: 0 10px;
   border: 0.5px solid var(--yl-card-line);
   border-radius: var(--yl-r-control);

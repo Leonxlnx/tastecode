@@ -14,8 +14,8 @@
  * Styles: styles/features/import-picker.css; the field, buttons and segments are Settings'.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import type { ImportJob } from '@yolren/contracts'
-import { logoFor } from '../../agents'
+import type { Agent, ImportJob } from '@yolren/contracts'
+import { logoFor, useAgents } from '../../agents'
 import { RunningIcon, SearchIcon } from '../../icons'
 import { CheckIcon, ChevronIcon } from '../../pages/NavIcons'
 import { possessive } from '../../possessive'
@@ -169,7 +169,7 @@ export function ImportPicker({
         Chosen chats appear in your chat list, each under a project for its folder. {PRODUCT_NAME}{' '}
         only reads the originals; nothing changes where they are.
       </p>
-      <div className="yl-ip__tools">
+      <div className="yl-ip__tools" inert={running}>
         <label className="yl-ip__find">
           <SearchIcon size={14} />
           <input
@@ -316,6 +316,10 @@ function VirtualRows({
   onChat: (id: string, on: boolean) => void
   onOpen: (key: string) => void
 }) {
+  const agents = useAgents()
+  // The agent's own entry carries its logo key; an agent not listed gets its mark by id.
+  const logoOf = (id: string) =>
+    logoFor(agents.agents.find((agent) => agent.id === id) ?? { id: id as Agent['id'] })
   const box = useRef<HTMLDivElement>(null)
   const [top, setTop] = useState(0)
   const frame = useRef(0)
@@ -353,7 +357,7 @@ function VirtualRows({
             <Tick mark={row.mark} />
             {row.agent.source.agent && (
               <span className="yl-ip__logo">
-                <ProviderLogo src={logoFor({ id: row.agent.source.agent })} />
+                <ProviderLogo src={logoOf(row.agent.source.agent)} />
               </span>
             )}
             <span className="yl-ip__name">{row.agent.source.name}</span>
