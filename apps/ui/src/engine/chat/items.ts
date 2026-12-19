@@ -12,6 +12,7 @@ import { PRODUCT_NAME } from '../../product'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
 import { capped, parseDiff } from './diff'
 import { helperOf } from './helpers'
+import { globWords, grepWords } from './search-words'
 import { TOOL } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
@@ -203,8 +204,24 @@ export function describe(
     case 'Read':
       return { tool: 'read', title: TOOL.read, ...some(path) }
     case 'Glob':
+      return {
+        tool: 'search',
+        title: TOOL.search,
+        ...some(oneLine(globWords(str(fields['pattern']), str(fields['path']), cwd))),
+      }
     case 'Grep':
-      return { tool: 'search', title: TOOL.search, ...some(oneLine(str(fields['pattern']))) }
+      return {
+        tool: 'search',
+        title: TOOL.search,
+        ...some(
+          oneLine(
+            grepWords(str(fields['pattern']), str(fields['path']), cwd, {
+              glob: str(fields['glob']),
+              type: str(fields['type']),
+            }),
+          ),
+        ),
+      }
     case 'WebFetch':
       return { tool: 'web', title: TOOL.fetch, ...some(site(str(fields['url']))) }
     case 'WebSearch':

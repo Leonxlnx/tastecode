@@ -416,7 +416,7 @@ describe('tools', () => {
       tool: 'search',
       name: 'Grep',
       title: 'Search',
-      detail: 'TODO',
+      detail: '"TODO" in the chat\'s folder',
       state: 'done',
       output: 'src/a.ts:3: TODO',
     })
