@@ -2276,9 +2276,15 @@
                   JSON; cut lists say how many rows were left out; chart kinds give screen readers
                   their values as words; long labels show their full text on hover; a choices visual
                   sends one answer, marks it and closes once you said anything after its reply; a
-                  before-and-after kind (delta: each row before to after with its change, in ink the
-                  better way and amber the worse when "better" says which), steps with an optional
-                  state (done, now, next, fail, skip) and a stat with an optional small trend</span
+                  before-and-after kind (delta: each row before to after with its change and a pair
+                  of thin bars for its size, green the better way and red the worse only when
+                  "better" says which, a unit per row), steps with an optional state (done, now,
+                  next, fail, skip) and a stat with an optional small trend and "better"; line,
+                  lines and columns are drawn in real pixels on a value axis of round numbers with
+                  quiet grid lines and labels that never collide
+                  (<code>chat/visualChart.tsx</code>), with a readout that follows the pointer or
+                  the arrow keys; bars are soft fills behind their labels; table columns of figures
+                  are right-aligned; choices use the app's radio and a checklist its checkbox</span
                 ></span
               ></label
             >

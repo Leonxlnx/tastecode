@@ -271,11 +271,89 @@ describe('new kinds', () => {
         open={false}
       />,
     )
-    const [start, paint] = page.querySelectorAll('.yl-vis__dlt .yl-vis__delta')
-    expect(start?.textContent).toBe('−54%')
+    const [start, paint] = page.querySelectorAll('.yl-vis__dlt .yl-vis__change')
+    expect(start?.textContent).toBe('down 54%')
     expect(start?.hasAttribute('data-good')).toBe(true)
-    expect(paint?.textContent).toBe('+50%')
+    expect(paint?.textContent).toBe('up 50%')
     expect(paint?.hasAttribute('data-bad')).toBe(true)
+  })
+
+  it('takes a unit per row of a before and after', async () => {
+    await draw(
+      <Visual
+        source={JSON.stringify({
+          type: 'delta',
+          items: [
+            ['Cold start', 950, 420, 'ms'],
+            ['Memory', 480, 352, 'MB'],
+          ],
+        })}
+        open={false}
+      />,
+    )
+    const values = [...page.querySelectorAll('.yl-vis__dlt .yl-vis__value')].map(
+      (v) => v.textContent,
+    )
+    expect(values).toEqual(['420ms', '352MB'])
+  })
+
+  it('colours a stat change only when the visual says which way is better', async () => {
+    await draw(
+      <Visual
+        source={JSON.stringify({
+          type: 'stats',
+          items: [
+            ['Latency', '182 ms', '-9%', [], 'lower'],
+            ['Errors', 4, '+2'],
+          ],
+        })}
+        open={false}
+      />,
+    )
+    const [latency, errors] = page.querySelectorAll('.yl-vis__stat .yl-vis__change')
+    expect(latency?.hasAttribute('data-good')).toBe(true)
+    expect(errors?.hasAttribute('data-good') || errors?.hasAttribute('data-bad')).toBe(false)
+    expect(errors?.getAttribute('data-way')).toBe('up')
+  })
+
+  it('draws a line on a value axis of round numbers', async () => {
+    await draw(
+      <Visual
+        source={JSON.stringify({
+          type: 'line',
+          unit: 'MB',
+          items: [
+            ['0', 212],
+            ['10', 251],
+            ['20', 259],
+            ['30', 268],
+          ],
+        })}
+        open={false}
+      />,
+    )
+    const ticks = [...page.querySelectorAll('.yl-vis__grid text')].map((t) => t.textContent)
+    expect(ticks.length).toBeGreaterThanOrEqual(3)
+    expect(ticks.every((t) => /^\d+MB$/.test(t ?? ''))).toBe(true)
+    expect(page.querySelector('.yl-vis__stroke')?.getAttribute('d')).toMatch(/^M[\d.]+,[\d.]+ C/)
+  })
+
+  it('sets a table column of figures right-aligned', async () => {
+    await draw(
+      <Visual
+        source={JSON.stringify({
+          type: 'table',
+          cols: ['Test', 'Time'],
+          rows: [
+            ['renders', '4.2 s'],
+            ['syncs', '3.1 s'],
+          ],
+        })}
+        open={false}
+      />,
+    )
+    const heads = [...page.querySelectorAll('.yl-vis__table thead th')]
+    expect(heads.map((th) => th.hasAttribute('data-num'))).toEqual([false, true])
   })
 
   it('marks steps by their state when an agent gives one', async () => {
