@@ -113,6 +113,15 @@ const isCapabilities = objectValidator<Capabilities>({
   reasoningItems: isBoolean,
   approvals: isBoolean,
   askFirst: optional(isBoolean),
+  limitResetCommand: optional(
+    objectValidator<NonNullable<Capabilities['limitResetCommand']>>({
+      args: (value) =>
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.length <= 4 &&
+        value.every((arg) => typeof arg === 'string' && arg.length > 0 && arg.length <= 40),
+    }),
+  ),
   userInput: optional(isBoolean),
   autoReview: optional(isBoolean),
   images: isBoolean,
