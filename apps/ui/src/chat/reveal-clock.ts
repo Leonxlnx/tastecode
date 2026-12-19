@@ -96,8 +96,10 @@ export const REVEAL_FRESH = ['yl-fresh-1', 'yl-fresh-2', 'yl-fresh-3'] as const
 export const REVEAL_PENDING_ATTRIBUTE = 'data-reveal-pending'
 
 /** Text inside these is chrome, not reply text: the reveal steps over it. A formula's MathML
-    is for screen readers and never painted. */
-const LABEL_SELECTOR = '.f-code-bar, .katex-mathml'
+    is for screen readers and never painted. A drawn diagram's labels are part of its picture:
+    counted as arriving text, the thousands of them sent the reveal racing past the text under
+    the diagram, ahead of the chat that follows it. */
+const LABEL_SELECTOR = '.f-code-bar, .katex-mathml, .f-mermaid__view'
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
 

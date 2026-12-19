@@ -1950,6 +1950,37 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   animation: yl-th-in 280ms var(--nd-glide) backwards;
 }
 
+/* A visual or a diagram block in a reply walks to a new height (chat/glide.tsx). The wrapper
+   takes over the margins of what it holds, so the spacing is the one without it. It clips what
+   is past its height (in the frame a drawing comes, before it starts to walk, too): never
+   drawn over the text under it, nor making the chat longer for a frame. */
+.yl-glide {
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.yl-glide[data-of='visual'] {
+  margin: 14px 0;
+}
+
+.yl-glide[data-of='code'] {
+  margin: 0 0 12px;
+}
+
+.yl-md > .yl-glide[data-of='visual']:first-child {
+  margin-top: 0;
+}
+
+.yl-md > .yl-glide[data-of='visual']:last-child {
+  margin-bottom: 0;
+}
+
+.yl-glide > div > .yl-vis,
+.yl-glide > div > .f-mermaid-at > .yl-md__code {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
 .yl-vis__card {
   position: relative;
   padding: 16px 18px 18px;

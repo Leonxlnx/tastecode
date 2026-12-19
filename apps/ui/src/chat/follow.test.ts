@@ -1,0 +1,149 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { followEnd, GREW, walks } from './follow'
+
+/** ResizeObservers the follower makes: run by the test, as the browser runs them after layout. */
+const resized = new Set<() => void>()
+/** Animation frames asked for: run by the test, one frame at a time. */
+let frames: FrameRequestCallback[] = []
+let clock = 0
+
+beforeEach(() => {
+  resized.clear()
+  frames = []
+  clock = performance.now()
+  walks.held = false
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly then: () => void) {
+        resized.add(then)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        resized.delete(this.then)
+      }
+    },
+  )
+  vi.stubGlobal('requestAnimationFrame', (then: FrameRequestCallback) => {
+    frames.push(then)
+    return frames.length
+  })
+  vi.stubGlobal('cancelAnimationFrame', () => {})
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+/** A scroller of `view` px showing a column of `tall` px, as far as the follower reads one. */
+function scroller(tall: number, view: number) {
+  const box = document.createElement('div')
+  const inner = document.createElement('div')
+  box.append(inner)
+  document.body.append(box)
+  const size = { tall, view, top: 0 }
+  Object.defineProperty(box, 'scrollHeight', { get: () => size.tall })
+  Object.defineProperty(box, 'clientHeight', { get: () => size.view })
+  Object.defineProperty(box, 'scrollTop', {
+    get: () => size.top,
+    set: (top: number) => {
+      size.top = Math.max(0, Math.min(top, size.tall - size.view))
+    },
+  })
+  return { box, inner, size }
+}
+
+const layout = () => {
+  for (const then of resized) then()
+}
+const frame = () => {
+  const now = frames
+  frames = []
+  clock += 16
+  for (const then of now) then(clock)
+}
+
+describe('followEnd', () => {
+  it('moves the view with a block that grows above the end, in the same frame', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    expect(size.top).toBe(500)
+    const block = document.createElement('div')
+    inner.append(block)
+    block.dispatchEvent(new CustomEvent(GREW, { bubbles: true, detail: 16 }))
+    size.tall += 16
+    layout()
+    // No frame has run yet: the view moved before the frame was drawn.
+    expect(size.top).toBe(516)
+    follower.stop()
+  })
+
+  it('moves the view as far as the chat box grew', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.view = 450
+    layout()
+    expect(size.top).toBe(550)
+    follower.stop()
+  })
+
+  it('glides to new text near the end at most 20 px a frame', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 50
+    layout()
+    let was = size.top
+    for (let i = 0; i < 60; i++) {
+      frame()
+      expect(size.top - was).toBeLessThanOrEqual(20.001)
+      was = size.top
+    }
+    expect(size.top).toBe(550)
+    follower.stop()
+  })
+
+  it('has walking blocks wait while it is far behind, and takes their share then', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 150
+    layout()
+    let was = size.top
+    frame()
+    expect(walks.held).toBe(true)
+    expect(size.top - was).toBeLessThanOrEqual(20.001)
+    was = size.top
+    frame()
+    expect(size.top - was).toBeGreaterThan(20)
+    expect(size.top - was).toBeLessThanOrEqual(36.001)
+    for (let i = 0; i < 60; i++) frame()
+    expect(walks.held).toBe(false)
+    follower.stop()
+  })
+
+  it('leaves the reader who scrolled up where they are', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.top = 200
+    box.dispatchEvent(new Event('scroll'))
+    inner.dispatchEvent(new CustomEvent(GREW, { bubbles: true, detail: 16 }))
+    size.tall += 16
+    size.view = 450
+    layout()
+    frame()
+    expect(size.top).toBe(200)
+    follower.stop()
+  })
+
+  it('goes to the end at the old pace when sent there', () => {
+    const { box, inner, size } = scroller(5000, 500)
+    const follower = followEnd(box, inner)
+    size.top = 0
+    box.dispatchEvent(new Event('scroll'))
+    follower.toEnd(true)
+    frame()
+    expect(size.top).toBeGreaterThan(500)
+    follower.stop()
+  })
+})

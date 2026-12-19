@@ -16,7 +16,15 @@ const clip = (hidden: number) => `inset(0 0 0 ${hidden}px round 8px 0 0 8px)`
 
 function findIn(root: HTMLElement, query: string): Range[] {
   const found: Range[] = []
-  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  // Text in a hidden element (a drawn diagram's source, Mermaid.tsx) is not on the screen.
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+    acceptNode: (node) =>
+      node.nodeType === Node.TEXT_NODE
+        ? NodeFilter.FILTER_ACCEPT
+        : (node as Element).hasAttribute('hidden')
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_SKIP,
+  })
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
     const text = node.nodeValue?.toLowerCase() ?? ''
     for (let at = text.indexOf(query); at >= 0; at = text.indexOf(query, at + query.length)) {

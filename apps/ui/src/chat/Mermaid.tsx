@@ -131,6 +131,10 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
       ) : (
         <div className="yl-md__code f-mermaid">
           <div className="f-mermaid__view" ref={view} role="img" aria-label="Diagram" />
+          {/* The source stays, unseen: a streaming reply's reveal counts its characters
+              (smooth.tsx), and a drawing that took their place made it lose its place and race
+              ahead through the text under the diagram. */}
+          <span hidden>{text}</span>
           <span className="f-code-bar">
             <span className="f-code-lang">{labelOf('mermaid')}</span>
             {toggle('Source', true)}
