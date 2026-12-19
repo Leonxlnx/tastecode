@@ -55,7 +55,16 @@ import {
   type ToolRow,
   type UserRow,
 } from './items'
-import { allowedBy, ALWAYS, doingOf, EXTRA_ACCESS, risk, TOOL, turnScoped, turnSiteOf } from './words'
+import {
+  allowedBy,
+  ALWAYS,
+  doingOf,
+  EXTRA_ACCESS,
+  risk,
+  TOOL,
+  turnScoped,
+  turnSiteOf,
+} from './words'
 
 export type Entry = { seq?: number | undefined; event: DomainEvent }
 
