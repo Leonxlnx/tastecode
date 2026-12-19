@@ -511,7 +511,8 @@ behind project-enabled Grok MCP sessions. The decisions below still bind both br
 **Each build offers the providers of its edition (2026-11-01).** Promotions `dev` → `nightly`
 → `main` merge whole branches, so the provider code on `dev` reaches `main` with a promotion;
 the build, not the branch, decides what a user is offered. A release build offers exactly Claude Code, Codex,
-Grok, Cursor and Antigravity; a dev build offers every provider. The edition is decided at
+Grok and Cursor (Antigravity left it on 2026-11-03: its consumer plans do not allow wrapping
+`agy` in another app); a dev build offers every provider. The edition is decided at
 package time through electron-builder `extraMetadata`: `dist` and `dist:dir` write
 `tastecodeEdition=dev` into the packaged `package.json`, and `dist:release` writes nothing.
 Desktop main reads that field; a missing, unknown or unreadable value means release, so a
