@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { openProjectFile, opensForLooking } from './open-project-file.js'
+import { openProjectFile, opensForLooking, tooWide } from './open-project-file.js'
 
 /** The desktop handler of harness:openProjectFile: the shell's two calls recorded, the home folder elsewhere. */
 const recorders = () => ({
@@ -44,8 +44,8 @@ describe('openProjectFile', () => {
     await mkdir(at('docs.pdf'))
   })
 
-  it('opens pictures, PDF, pages, office documents without macros and media with their app', async () => {
-    for (const name of ['report.pdf', 'photo.PNG', 'page.html', 'tune.mp3', 'notes.docx']) {
+  it('opens pictures, PDF, pages and media with their app', async () => {
+    for (const name of ['report.pdf', 'photo.PNG', 'page.html', 'tune.mp3']) {
       deps.openPath.mockClear()
       await expect(openProjectFile(at(name), root, deps)).resolves.toBe('')
       expect(deps.openPath).toHaveBeenCalledWith(at(name))
@@ -55,6 +55,7 @@ describe('openProjectFile', () => {
 
   it('shows every other type in its folder instead, unknown types and no extension included', async () => {
     for (const name of [
+      'notes.docx',
       'guide.chm',
       'check.py',
       'macro.docm',
@@ -92,6 +93,18 @@ describe('openProjectFile', () => {
     deps.homedir = () => root
     await expect(openProjectFile(at('report.pdf'), root, deps)).resolves.toBe('shown')
     expect(deps.openPath).not.toHaveBeenCalled()
+  })
+
+  it('opens nothing when the chat folder holds the home folder: home, above it, a drive root', async () => {
+    deps.homedir = () => path.join(root, 'someone')
+    await expect(openProjectFile(at('report.pdf'), root, deps)).resolves.toBe('shown')
+    expect(deps.openPath).not.toHaveBeenCalled()
+    const home = path.join(path.parse(root).root, 'Users', 'someone')
+    expect(tooWide(path.join(path.parse(root).root, 'Users'), home)).toBe(true)
+    expect(tooWide(home, home)).toBe(true)
+    expect(tooWide(path.parse(root).root, home)).toBe(true)
+    expect(tooWide(path.join(home, 'work', 'site'), home)).toBe(false)
+    expect(tooWide(path.join(path.parse(root).root, 'Users', 'someone-else'), home)).toBe(false)
   })
 
   it('reads only the last extension, in any case', () => {

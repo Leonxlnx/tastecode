@@ -96,15 +96,17 @@ export function parseFileRef(words: string, link = false): FileRef | null {
 }
 
 /**
- * Paths in running text (not in code or a link): only ones with a folder in them
- * (`src/a.ts`) or a line after them (`a.ts:12`), so words like "Node.js" stay words.
+ * Paths in running text (not in code or a link): ones with a folder in them (`src/a.ts`), a line
+ * after them (`a.ts:12`), or a bare name ending in a common file type in lower case (`run.cmd`,
+ * `page.html`). A bare name becomes a link only when the chat's folder has that file
+ * (resolve.ts), so words like "Node.js" stay words.
  */
 const IN_PROSE =
-  /(?<![\w.\\/@:-])(?:(?:[a-zA-Z]:[\\/]|\.{1,2}\/|\/)?(?:[\w@.+-]+[\\/])+[\w@.+-]*\.[A-Za-z][\w-]{0,11}|[\w@+-][\w.@+-]*\.[A-Za-z][\w-]{0,11}(?=:\d|#L\d))(?::\d{1,7}(?::\d{1,7})?(?:-\d{1,7})?|#L\d{1,7}(?:C\d{1,7})?(?:-L?\d{1,7})?)?(?![\w\\/-]|\.\w|:\d)/g
+  /(?<![\w.\\/@:-])(?:(?:[a-zA-Z]:[\\/]|\.{1,2}\/|\/)?(?:[\w@.+-]+[\\/])+[\w@.+-]*\.[A-Za-z][\w-]{0,11}|[\w@+-][\w.@+-]*\.[A-Za-z][\w-]{0,11}(?=:\d|#L\d)|[\w@+-][\w.@+-]*\.(?:html?|css|scss|m?js|cjs|jsx|tsx?|json|md|mdx|txt|csv|ya?ml|toml|xml|svg|png|jpe?g|gif|webp|ico|pdf|docx?|xlsx?|pptx?|py|rb|go|rs|java|kt|swift|cs|cpp|c|h|php|sh|ps1|cmd|bat|sql|log|ini|lock|vue|svelte)(?![\w-]))(?::\d{1,7}(?::\d{1,7})?(?:-\d{1,7})?|#L\d{1,7}(?:C\d{1,7})?(?:-L?\d{1,7})?)?(?![\w\\/-]|\.\w|:\d)/g
 
 /** Each place in running text that names a file: where it starts, its words, what it names. */
 export function filesInProse(text: string): { at: number; words: string; ref: FileRef }[] {
-  if (!/[\\/:#]/.test(text)) return []
+  if (!/[\\/:#]|\.[a-z]/.test(text)) return []
   const out: { at: number; words: string; ref: FileRef }[] = []
   for (const match of text.matchAll(IN_PROSE)) {
     const ref = parseFileRef(match[0])

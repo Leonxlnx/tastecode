@@ -259,7 +259,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
     useContext(FilesRoot),
     item.file?.path ?? (item.tool === 'read' ? item.detail : undefined),
   )
-  const { menuOn, keyedClick, open: openAs, menu } = useFileMenu()
+  const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
   return (
     <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
       <div className="yl-tl__paper">
@@ -979,7 +979,7 @@ function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatH
   const has = hunks.length > 0
   // The file in the chat's folder: Ctrl, Shift and the right button open it (features/links).
   const named = inFolder(useContext(FilesRoot), file.path)
-  const { menuOn, keyedClick, open: openAs, menu } = useFileMenu()
+  const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !has)
   return (
     <>
       <button

@@ -73,10 +73,17 @@ describe('filesInProse', () => {
     ])
   })
 
-  it('leaves words, bare names and numbers alone', () => {
-    expect(filesInProse('Built with Node.js and React, version 1.2/3, and/or more.')).toEqual([])
-    expect(filesInProse('Markdown.tsx has it.')).toEqual([])
+  it('leaves words and numbers alone', () => {
+    expect(filesInProse('version 1.2/3, and/or more, e.g. this.')).toEqual([])
     expect(filesInProse('no slash at all')).toEqual([])
+    expect(filesInProse('Upper.CASE and v1.2.3 and a.zzz')).toEqual([])
+  })
+
+  it('takes a bare name of a common file type: a link only if the folder has it (resolve.ts)', () => {
+    expect(
+      filesInProse('I wrote run.cmd, page.html and notes.docx.').map((one) => one.words),
+    ).toEqual(['run.cmd', 'page.html', 'notes.docx'])
+    expect(filesInProse('Markdown.tsx has it.').map((one) => one.words)).toEqual(['Markdown.tsx'])
   })
 
   it('does not stop inside a longer word', () => {

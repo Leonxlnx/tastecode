@@ -966,7 +966,16 @@ export function ChatView({
                 {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
               </span>
               <span className="yl-now__doing">
-                {waiting ? 'Waiting for you' : info?.doing ? info.doing : <SwapText text={word} />}
+                {/* `still`: a new word mid-turn (the agent's text arrived) swapped letter by
+                    letter, the old word's letters flying out over the new one's: the line
+                    read "Th" doubled and blurred for most of a second. */}
+                {waiting ? (
+                  'Waiting for you'
+                ) : info?.doing ? (
+                  info.doing
+                ) : (
+                  <SwapText text={word} still />
+                )}
               </span>
               {info?.since ? <Clock since={info.since} /> : null}
               {!waiting && <Stuck key={quietSince} since={quietSince} />}

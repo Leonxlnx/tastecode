@@ -146,6 +146,16 @@ export const browserShowsFiles = () => typeof shell()?.pageForProjectFile === 'f
 export const opensInBrowser = (file: Pick<OpenFile, 'path' | 'dir'>) =>
   !file.dir && browsable(file.path) && browserShowsFiles()
 
+/**
+ * What the desktop opens with the default app (apps/desktop/src/open-project-file.ts keeps the
+ * list and decides): here only so the menu offers what will happen. Anything else, Ctrl+click
+ * included, is shown in its folder.
+ */
+const WITH_APP =
+  /\.(?:png|jpe?g|gif|webp|avif|bmp|tiff?|heic|heif|ico|svg|pdf|html?|mp3|wav|m4a|aac|flac|ogg|opus|mp4|m4v|mov|webm|mkv|avi)$/i
+export const opensWithApp = (file: Pick<OpenFile, 'path' | 'dir' | 'masked'>) =>
+  !file.dir && !file.masked && WITH_APP.test(file.path)
+
 /** Which way a click goes, by its keys. */
 export function targetOf(e: Keys): OpenTarget {
   const system = wantsSystem(e)

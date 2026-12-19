@@ -127,6 +127,17 @@ export const SubagentSettingsSchema = z.object({
 export type SubagentSettings = z.infer<typeof SubagentSettingsSchema>
 
 /**
+ * The notes the app adds to what a chat's agent is told when its session
+ * starts. `replyFirst`: the agent first answers in a sentence or two what it
+ * understood and what it will do, then works; on unless the user turned it off.
+ * A change applies to sessions that start after it.
+ */
+export const AgentNoteSettingsSchema = z.object({
+  replyFirst: z.boolean(),
+})
+export type AgentNoteSettings = z.infer<typeof AgentNoteSettingsSchema>
+
+/**
  * The chat moved to another provider, agent or account; the turns after it run
  * there. The conversation before it went along as context.
  */
