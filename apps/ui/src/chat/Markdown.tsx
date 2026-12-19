@@ -23,7 +23,7 @@ import {
 } from '../features/links/ChatLinks'
 import { parseFileRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
-import { MermaidBlock, ReplyLive } from './Mermaid'
+import { MermaidBlock } from './Mermaid'
 import {
   displayMathAt,
   DISPLAY_OPEN,
@@ -377,13 +377,11 @@ export function Markdown({ text, chat, live }: { text: string; chat?: string; li
   return (
     <PictureChat value={chat}>
       <FilesRoot value={live ? null : folder}>
-        <ReplyLive value={!!live}>
-          <div className="yl-md">
-            {chunks(text).map((source, i) => (
-              <Chunk key={i} source={source} />
-            ))}
-          </div>
-        </ReplyLive>
+        <div className="yl-md">
+          {chunks(text).map((source, i) => (
+            <Chunk key={i} source={source} />
+          ))}
+        </div>
       </FilesRoot>
     </PictureChat>
   )

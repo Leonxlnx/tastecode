@@ -4,29 +4,14 @@
  * doesn't parse stays its source, quietly (no error box). The source is a click away
  * (Source / Diagram in the block's corner, beside Copy), and the diagram is drawn again in
  * the other look when the theme changes. A diagram wider than the column scrolls inside its
- * card. While the reply is still being written a finished block stays its source too (its box keeps its
- * height, so nothing jumps); when the reply is done the drawing takes its place and the box grows
- * to it over a moment (at once with reduced motion). Drawing: mermaid-engine.ts. Styles: styles/features/code.css (`.f-mermaid`).
+ * card. Drawing: mermaid-engine.ts. Styles: styles/features/code.css (`.f-mermaid`).
  */
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { copyText } from '../clipboard'
 import { onLook, shownLook } from '../theme'
 import { CodeBlock } from './CodeBlock'
 import { labelOf } from './highlight'
 import { drawDiagram, keptDiagram, type Inks } from './mermaid-engine'
-
-/** Whether the reply a block is in is still being written (Markdown.tsx provides it). */
-export const ReplyLive = createContext(false)
-
-const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** A colour token as a plain rgb()/rgba() Mermaid can compute with. */
 function resolve(
@@ -90,9 +75,6 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
   const look = useSyncExternalStore(onLook, shownLook)
   const where = useRef<HTMLDivElement>(null)
   const view = useRef<HTMLDivElement>(null)
-  const live = useContext(ReplyLive)
-  // The code block's height while a finished block waits for its reply to end.
-  const codeHeight = useRef(0)
   // A diagram drawn before (the chat opened again) is there at once.
   const [drawn, setDrawn] = useState<{ look: string; text: string; svg: Drawn }>(() => ({
     look,
@@ -119,16 +101,6 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
     }
   }, [due, look, text])
 
-  const ready = svg !== null && svg !== 'failed'
-  const shown = ready && !source && !live
-
-  // Read once the block is complete and waits (it doesn't change then), never per delta.
-  useLayoutEffect(() => {
-    if (!closed || shown) return
-    const block = where.current?.firstElementChild
-    codeHeight.current = block instanceof HTMLElement ? block.offsetHeight : 0
-  })
-
   useLayoutEffect(() => {
     const box = view.current
     if (!box || !svg || svg === 'failed') return
@@ -144,34 +116,8 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
     }
     svg.style.height = 'auto'
     box.replaceChildren(svg)
-    // From the code block's height to the drawing's, over a moment: the chat follows it
-    // smoothly instead of jumping.
-    const card = box.parentElement
-    const from = codeHeight.current
-    codeHeight.current = 0
-    let timer = 0
-    if (card && from > 0 && !still()) {
-      const to = card.offsetHeight
-      if (Math.abs(to - from) > 4) {
-        const settle = () => {
-          card.style.removeProperty('height')
-          card.style.removeProperty('overflow')
-          card.style.removeProperty('transition')
-        }
-        card.style.height = `px`
-        card.style.overflow = 'hidden'
-        void card.offsetHeight
-        card.style.transition = 'height 320ms cubic-bezier(0.2, 0, 0, 1)'
-        card.style.height = `px`
-        card.addEventListener('transitionend', settle, { once: true })
-        timer = window.setTimeout(settle, 500)
-      }
-    }
-    return () => {
-      clearTimeout(timer)
-      box.replaceChildren()
-    }
-  }, [svg, shown])
+    return () => box.replaceChildren()
+  }, [svg, source])
 
   useEffect(() => {
     if (!copied) return
@@ -179,6 +125,7 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
     return () => clearTimeout(timer)
   }, [copied])
 
+  const ready = svg !== null && svg !== 'failed'
   const toggle = (label: string, next: boolean) => (
     <button className="f-code-pill" onClick={() => setSource(next)}>
       {label}
@@ -186,12 +133,12 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
   )
   return (
     <div ref={where} className="f-mermaid-at">
-      {!shown ? (
+      {!ready || source ? (
         <CodeBlock
           lang="mermaid"
           text={text}
           closed={closed}
-          extra={ready && !live ? toggle('Diagram', false) : undefined}
+          extra={ready ? toggle('Diagram', false) : undefined}
         />
       ) : (
         <div className="yl-md__code f-mermaid">
