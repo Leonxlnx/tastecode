@@ -1858,6 +1858,23 @@ describe('protocol envelopes', () => {
     ).toBe(true)
   })
 
+  it('lists, stops and pushes a chat’s background tasks', () => {
+    const task = { threadId: 'th1', id: 'b1', description: 'python -m http.server', startedAt: 5 }
+    expect(methods['backgroundTasks.list'].result.parse({ tasks: [task] })).toEqual({
+      tasks: [task],
+    })
+    expect(channels['backgroundTasks.changed'].parse({ tasks: [] })).toEqual({ tasks: [] })
+    expect(methods['backgroundTasks.stop'].params.parse({ threadId: 'th1', taskId: 'b1' })).toEqual(
+      { threadId: 'th1', taskId: 'b1' },
+    )
+    expect(
+      methods['backgroundTasks.stop'].params.safeParse({ threadId: 'th1', taskId: '' }).success,
+    ).toBe(false)
+    expect(
+      channels['backgroundTasks.changed'].safeParse({ tasks: [{ ...task, threadId: '' }] }).success,
+    ).toBe(false)
+  })
+
   it('validates data for every declared channel', () => {
     expect(
       channels['thread.event'].parse({
