@@ -45,6 +45,14 @@ describe('Settings › Skills on a first start', () => {
       agentsKnown: true,
       agent: 'codex',
       cwd: '',
+      known: false,
+      loading: false,
+      listed: true,
+      can: { toggle: true, install: true },
+      picker: true,
+      skills: [],
+      included: [],
+      problems: [],
     } as unknown as AgentSkillsState
     act(() => root.render(<SkillList cwd="" project={null} />))
     expect(page.textContent).toContain('Open a project first.')
