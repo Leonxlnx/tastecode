@@ -96,6 +96,10 @@ const CARD_IN = {
 } as const
 const CARD_FADE_IN = { duration: 180, easing: 'ease', fill: 'backwards' } as const
 const BACK_MS = 300
+/** A path as the change letters are kept: one separator, one case (git writes / on Windows). */
+const changeKey = (path: string) =>
+  (WINDOWS ? path.toLowerCase() : path).replace(/[\\/]+/g, '/').replace(/\/$/, '')
+
 /** The pictures the viewer shows as pictures (and the tree marks as such). */
 const PICTURE = /\.(?:png|jpe?g|gif|webp|avif|svg|ico)$/i
 
@@ -327,13 +331,15 @@ export function FilesPane({ active }: PaneProps) {
       .then((data) => {
         if (!alive) return
         if (!data.repo) return setChanges(null)
+        // git names its top folder with / on Windows too: keys are written one way.
         const files = new Map<string, Change['status']>()
         const dirs = new Set<string>()
+        const top = changeKey(root)
         for (const change of data.files) {
-          const path = join(data.root, change.file)
-          files.set(path, change.status)
-          for (let dir = parentOf(path); inside(dir, root) && dir !== root; dir = parentOf(dir))
-            dirs.add(dir)
+          const key = changeKey(`${data.root}/${change.file}`)
+          files.set(key, change.status)
+          for (let at = key.lastIndexOf('/'); at > top.length; at = key.lastIndexOf('/', at - 1))
+            if (key.startsWith(`${top}/`)) dirs.add(key.slice(0, at))
         }
         setChanges({ files, dirs })
       })
@@ -842,14 +848,14 @@ export function FilesPane({ active }: PaneProps) {
               {icon}
               <span className="yl-tree__name">{entry.name}</span>
               {(() => {
-                const status = !entry.dir ? changes?.files.get(path) : undefined
+                const status = !entry.dir ? changes?.files.get(changeKey(path)) : undefined
                 if (status)
                   return (
                     <span className="yl-tree__mark" data-status={status} title={WORD[status]}>
                       {LETTER[status]}
                     </span>
                   )
-                return entry.dir && changes?.dirs.has(path) ? (
+                return entry.dir && changes?.dirs.has(changeKey(path)) ? (
                   <span className="yl-tree__dot" title="Holds changes" />
                 ) : null
               })()}
@@ -1349,7 +1355,7 @@ function Viewer({
               view.kind !== 'missing' && (
                 <span className="yl-view__size" data-hidden={dirty || undefined}>
                   {size && `${size.w} × ${size.h} · `}
-                  {text ? `${lines.toLocaleString()} lines · ` : ''}
+                  {text ? `${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'} · ` : ''}
                   {bytes(view.size)}
                 </span>
               )
@@ -1501,7 +1507,7 @@ function Filtered({
     <div className="yl-tree yl-filter__list" role="list">
       {found.map((one) => {
         const nameAt = one.path.lastIndexOf('/') + 1
-        const change = status?.get(joinPath(root, one.path))
+        const change = status?.get(changeKey(`${root}/${one.path}`))
         return (
           <button
             key={one.path}

@@ -1540,7 +1540,7 @@
 
 .yl-view__sep {
   flex: none;
-  padding: 0 1px;
+  padding: 0 5px 0 1px;
   color: var(--nd-text-3);
   opacity: 0.6;
   font: 400 13px / 16px var(--font-ui);
