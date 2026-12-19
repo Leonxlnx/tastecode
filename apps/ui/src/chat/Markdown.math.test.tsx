@@ -1,0 +1,118 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GRADIENT_DISPLAY, GRADIENT_INLINE, GRADIENT_REPLY } from './math.fixture'
+
+vi.mock('../host', () => ({
+  host: { available: false, engine: false, send: () => {}, on: () => () => {} },
+  listAllFiles: async () => ({ files: [] }),
+  listFolder: async () => ({ entries: [] }),
+}))
+vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+
+const { Markdown } = await import('./Markdown')
+const { loadMath } = await import('./MathFormula')
+
+let box: HTMLDivElement
+let root: Root
+
+beforeAll(async () => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  await loadMath()
+})
+beforeEach(() => {
+  box = document.createElement('div')
+  document.body.append(box)
+  root = createRoot(box)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  box.remove()
+})
+
+const show = (text: string, live = false) =>
+  act(() => root.render(<Markdown text={text} live={live} />))
+const drawn = (scope: ParentNode = box) => [
+  ...scope.querySelectorAll('.yl-math:not(.yl-math--source)'),
+]
+const sources = () => [...box.querySelectorAll('.yl-math--source')].map((node) => node.textContent)
+/** The TeX KaTeX kept for screen readers and copying, one per drawn formula. */
+const tex = (node: Element) =>
+  node.querySelector('annotation[encoding="application/x-tex"]')?.textContent
+
+describe('formulas in a reply', () => {
+  it('draws every formula of the gradient-descent reply and leaves no TeX as text', () => {
+    show(GRADIENT_REPLY)
+    const inline = drawn().filter((node) => !node.classList.contains('yl-math--display'))
+    const display = drawn().filter((node) => node.classList.contains('yl-math--display'))
+    expect(inline.map(tex)).toEqual(GRADIENT_INLINE)
+    expect(display).toHaveLength(GRADIENT_DISPLAY)
+    expect(display.every((node) => node.querySelector('.katex-display'))).toBe(true)
+    expect(tex(display[1]!)).toContain(String.raw`\qquad\Longrightarrow\qquad`)
+    expect(sources()).toEqual([])
+    const text = [...box.querySelectorAll('p, h3')].map((node) => node.textContent).join('\n')
+    expect(text).not.toContain('$')
+    expect(text).toContain('(factor ')
+    // A screen reader gets MathML for each formula.
+    expect(box.querySelectorAll('.katex-mathml math')).toHaveLength(
+      GRADIENT_INLINE.length + GRADIENT_DISPLAY,
+    )
+  })
+
+  it('draws the four notations', () => {
+    show(String.raw`In a line \(a^2 + b^2\) and $c^2$ and $$e^{i\pi}$$.
+
+\[
+\sum_{k=1}^{n} k = \frac{n(n+1)}{2}
+\]
+
+$$\int_0^1 x\,dx$$`)
+    expect(drawn()).toHaveLength(5)
+    expect(sources()).toEqual([])
+  })
+
+  it('leaves prices, variables and code alone', () => {
+    show(
+      'It costs $5 and $10, or US$5; cost $3 today. Set $HOME and $PATH.\n\n' +
+        'In code `$x^2$` and `\\(y\\)` stay code.\n\n```tex\n$$a^2$$\n```',
+    )
+    expect(drawn()).toHaveLength(0)
+    expect(box.textContent).toContain(
+      'It costs $5 and $10, or US$5; cost $3 today. Set $HOME and $PATH.',
+    )
+    expect([...box.querySelectorAll('code')].map((node) => node.textContent)).toContain('$x^2$')
+    expect(box.querySelector('pre')?.textContent).toContain('$$a^2$$')
+  })
+
+  it('shows a formula KaTeX cannot read as its source, quietly', () => {
+    show('Broken: $\\frac{1}{$ and\n\n$$\n\\begin{matrix} a \\\\ b\n$$\n\nafter')
+    expect(drawn()).toHaveLength(0)
+    expect(sources()).toEqual(['$\\frac{1}{$', '$$\n\\begin{matrix} a \\\\ b\n$$'])
+    expect(box.querySelector('.katex-error')).toBeNull()
+    expect(box.textContent).toContain('after')
+  })
+
+  it('keeps a half-arrived formula as text until it closes, then draws it once', () => {
+    const at = GRADIENT_REPLY.indexOf('$$\nx_n = (1')
+    const cut = GRADIENT_REPLY.indexOf('\\qquad\\Longrightarrow', at)
+    show(GRADIENT_REPLY.slice(0, cut), true)
+    // The first display formula is closed and drawn; the second is still open: its source shows.
+    expect(drawn().filter((node) => node.classList.contains('yl-math--display'))).toHaveLength(1)
+    expect(box.textContent).toContain('$$\nx_n = (1 - 2\\eta)^n \\, x_0')
+    const above = [...box.querySelectorAll('.yl-md > *')].slice(0, 4)
+
+    // Half an inline formula stays text too.
+    show(GRADIENT_REPLY.slice(0, GRADIENT_REPLY.indexOf('\\varepsilon$') + 4), true)
+    expect(box.textContent).toContain('tolerance $\\var')
+
+    show(GRADIENT_REPLY, true)
+    expect(drawn().filter((node) => node.classList.contains('yl-math--display'))).toHaveLength(
+      GRADIENT_DISPLAY,
+    )
+    expect(sources()).toEqual([])
+    // What was above the open formula is the same elements: nothing above it was drawn again.
+    expect([...box.querySelectorAll('.yl-md > *')].slice(0, 4)).toEqual(above)
+  })
+})
