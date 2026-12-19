@@ -79,6 +79,9 @@ const PAGE_HEADERS = {
 /** A part of a path no page is ever given: a dot-file or dot-folder (.env, .git, .ssh). */
 const hidden = (part: string) => part.startsWith('.')
 
+/** How long a page's address waits for its first load before it is dropped. */
+const UNUSED_MS = 120_000
+
 /**
  * A chat folder that holds a whole home folder (home itself or a folder above it, such as
  * C:\Users, /Users or /home) or is a drive's root: no page is ever served from it.
@@ -103,6 +106,7 @@ export function tooWide(root: string, home: string): boolean {
  */
 export class ProjectPages {
   private readonly roots = new Map<string, string>()
+  private readonly served = new Set<string>()
 
   constructor(private readonly home: () => string = os.homedir) {}
 
@@ -125,12 +129,18 @@ export class ProjectPages {
     }
     const grant = randomBytes(16).toString('hex')
     this.roots.set(grant, path.dirname(file))
+    // A page that is never loaded does not keep its address: dropped unless served in time.
+    const unused = setTimeout(() => {
+      if (!this.served.has(grant)) this.roots.delete(grant)
+    }, UNUSED_MS)
+    unused.unref?.()
     return `${PAGE_SCHEME}://${grant}/${encodeURIComponent(path.basename(file))}`
   }
 
   /** The tab that showed a grant's page closed: its address answers nothing any more. */
   revoke(grant: string): void {
     this.roots.delete(grant)
+    this.served.delete(grant)
   }
 
   /** What the scheme answers: a plain, not hidden file inside the grant's folder, or 404. */
@@ -167,7 +177,10 @@ export class ProjectPages {
       return missing()
     try {
       const file = await projectFilePath(path.join(root, ...parts), root)
+      // The real file counts, not the name in the address: a visible link to .env is hidden too.
+      if (path.relative(root, file).split(path.sep).some(hidden)) return missing()
       if (!(await lstat(file)).isFile()) return missing()
+      this.served.add(url.hostname)
       const body = await readFile(file)
       const headers = {
         ...PAGE_HEADERS,

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { isPageUrl, ProjectPages, refuseFileRequest, tooWide } from './project-pages.js'
 
@@ -106,6 +106,28 @@ describe('a chat’s own pages in the Browser', () => {
     const address = (await pages.address(path.join(root, 'site', 'index.html'), root))!
     expect((await get(new URL('leak.html', address).href)).status).toBe(404)
     expect(await pages.address(path.join(root, 'site', 'leak.html'), root)).toBeNull()
+  })
+
+  it.skipIf(!canSymlink)('serves no visible link to a hidden file', async () => {
+    await symlink(path.join(root, 'site', '.env'), path.join(root, 'site', 'env.txt'))
+    const address = (await pages.address(path.join(root, 'site', 'index.html'), root))!
+    expect((await get(new URL('env.txt', address).href)).status).toBe(404)
+  })
+
+  describe('an address never loaded', () => {
+    afterEach(() => vi.useRealTimers())
+    it('is dropped after two minutes; one that loaded stays', async () => {
+      const unused = (await pages.address(path.join(root, 'other.html'), root))!
+      const used = (await pages.address(path.join(root, 'site', 'index.html'), root))!
+      expect((await get(used)).status).toBe(200)
+      vi.useFakeTimers()
+      const late = (await pages.address(path.join(root, 'other.html'), root))!
+      vi.advanceTimersByTime(121_000)
+      vi.useRealTimers()
+      expect((await get(late)).status).toBe(404)
+      expect((await get(used)).status).toBe(200)
+      expect(unused).not.toBe(late)
+    })
   })
 
   it('refuses every file: request, a share on another machine included', () => {

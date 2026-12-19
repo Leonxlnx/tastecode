@@ -398,6 +398,11 @@ export function guardBrowserContents(
       return
     }
     if (isPageUrl(url)) shown.add(new URL(url).host)
+    else {
+      // The tab moved on to the web: the chat pages it showed answer nothing any more.
+      for (const grant of shown) projectPages.revoke(grant)
+      shown.clear()
+    }
   })
   // The chat pages this tab showed answer nothing once it closes (project-pages.ts).
   const shown = new Set<string>()

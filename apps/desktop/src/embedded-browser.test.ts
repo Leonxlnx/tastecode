@@ -15,6 +15,7 @@ import {
   setAgentDrivenGuest,
 } from './embedded-browser.js'
 import { KEY_HELD_MS, MAX_OPEN_POPUPS, POPUP_GESTURE_MS } from './browser-popups.js'
+import { projectPages } from './project-pages.js'
 
 describe('embedded browser guest', () => {
   it('accepts HTTPS pages, loopback HTTP and a blank bootstrap document', () => {
@@ -424,6 +425,11 @@ describe('embedded browser guest', () => {
 
     pageTab.listeners.get('did-navigate')?.({}, page)
     expect(pageTab.guest.loadURL).not.toHaveBeenCalled()
+    // The tab moving on to the web drops the page's grant.
+    const revoke = vi.spyOn(projectPages, 'revoke')
+    pageTab.listeners.get('did-navigate')?.({}, 'https://example.com/')
+    expect(revoke).toHaveBeenCalledWith(grant)
+    revoke.mockRestore()
     agentTab.listeners.get('did-navigate')?.({}, page)
     expect(agentTab.guest.loadURL).toHaveBeenCalledWith('about:blank')
 
