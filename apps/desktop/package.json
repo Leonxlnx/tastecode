@@ -172,7 +172,8 @@
       "deleteAppDataOnUninstall": false
     },
     "dmg": {
-      "format": "UDZO"
+      "format": "UDZO",
+      "sign": true
     },
     "linux": {
       "icon": "assets/tastecode-app-icon.png"
