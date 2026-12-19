@@ -65,15 +65,19 @@ export function FileLink({
   file: FileRef
   children: ReactNode
 }) {
-  const path = useFile(root, file.path)
+  const found = useFile(root, file.path)
   const { menuOn, menu } = useFileMenu()
-  if (!path) return <>{children}</>
-  const at = file.line ? `:${file.line}${file.col ? `:${file.col}` : ''}` : ''
+  if (!found) return <>{children}</>
+  // A folder's answer ends in a slash: it opens in Files' tree (or in Explorer/Finder).
+  const dir = found.endsWith('/')
+  const path = dir ? found.slice(0, -1) : found
+  const at = file.line && !dir ? `:${file.line}${file.col ? `:${file.col}` : ''}` : ''
   const named = (el: HTMLElement) => ({
     root,
     path,
-    ...(file.line ? { line: file.line } : {}),
-    ...(file.col ? { col: file.col } : {}),
+    ...(dir ? { dir: true } : {}),
+    ...(file.line && !dir ? { line: file.line } : {}),
+    ...(file.col && !dir ? { col: file.col } : {}),
     ...(masks(el.textContent ?? '', path) ? { masked: true } : {}),
   })
   const open = (e: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) =>
@@ -124,6 +128,7 @@ export function masks(words: string, path: string): boolean {
       .trim()
       .replace(/:\d+(?::\d+)?$/, '')
       .replace(/[.\s]+$/, '')
+      .replace(/[\\/]+$/, '')
       .toLowerCase()
   const last = (text: string) => seen(text).split(/[\\/]/).pop() ?? ''
   return last(words) !== last(path)

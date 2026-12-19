@@ -96,6 +96,25 @@ export function parseFileRef(words: string, link = false): FileRef | null {
 }
 
 /**
+ * A folder some words name (`docs/`, `src/parts`, `./src/`): parts of letters, digits and
+ * `_ @ . + -`, each with a letter in it, and either a slash at the end or more than one part.
+ * Null for anything else (a file's name is `parseFileRef`'s). Whether there is such a folder,
+ * and whether it is a folder at all, is `resolve.ts`'s question.
+ */
+export function parseFolderRef(words: string, link = false): FileRef | null {
+  let text = words.trim()
+  if (link) text = decoded(text)
+  if (text.length < 2 || text.length > 400 || text.startsWith('~')) return null
+  if (/^[a-z][a-z\d+.-]+:/i.test(text) || /^(?:\\\\|\/\/)/.test(text)) return null
+  const parts = text.replace(/^\.\//, '').split('/')
+  const trailing = parts.at(-1) === ''
+  if (trailing) parts.pop()
+  if (!parts.length || (!trailing && parts.length < 2)) return null
+  if (!parts.every((part) => /^[\w@.+-]+$/.test(part) && /[A-Za-z]/.test(part))) return null
+  return { path: text }
+}
+
+/**
  * Paths in running text (not in code or a link): ones with a folder in them (`src/a.ts`), a line
  * after them (`a.ts:12`), or a bare name ending in a common file type in lower case (`run.cmd`,
  * `page.html`). A bare name becomes a link only when the chat's folder has that file
@@ -104,7 +123,11 @@ export function parseFileRef(words: string, link = false): FileRef | null {
 const IN_PROSE =
   /(?<![\w.\\/@:-])(?:(?:[a-zA-Z]:[\\/]|\.{1,2}\/|\/)?(?:[\w@.+-]+[\\/])+[\w@.+-]*\.[A-Za-z][\w-]{0,11}|[\w@+-][\w.@+-]*\.[A-Za-z][\w-]{0,11}(?=:\d|#L\d)|[\w@+-][\w.@+-]*\.(?:html?|css|scss|m?js|cjs|jsx|tsx?|json|md|mdx|txt|csv|ya?ml|toml|xml|svg|png|jpe?g|gif|webp|ico|pdf|docx?|xlsx?|pptx?|py|rb|go|rs|java|kt|swift|cs|cpp|c|h|php|sh|ps1|cmd|bat|sql|log|ini|lock|vue|svelte)(?![\w-]))(?::\d{1,7}(?::\d{1,7})?(?:-\d{1,7})?|#L\d{1,7}(?:C\d{1,7})?(?:-L?\d{1,7})?)?(?![\w\\/-]|\.\w|:\d)/g
 
-/** Each place in running text that names a file: where it starts, its words, what it names. */
+/** A folder in running text: `docs/`, `src/parts`, `./src/` (`parseFolderRef` says which). */
+const FOLDER_IN_PROSE =
+  /(?<![\w.\\/@:-])(?:\.\/)?(?:[\w@+-][\w@.+-]*\/)+(?:[\w@+-][\w@.+-]*)?(?![\w\\/-]|\.\w|:\d)/g
+
+/** Each place in running text that names a file or a folder: where it starts, its words, what it names. */
 export function filesInProse(text: string): { at: number; words: string; ref: FileRef }[] {
   if (!/[\\/:#]|\.[a-z]/.test(text)) return []
   const out: { at: number; words: string; ref: FileRef }[] = []
@@ -112,7 +135,18 @@ export function filesInProse(text: string): { at: number; words: string; ref: Fi
     const ref = parseFileRef(match[0])
     if (ref) out.push({ at: match.index, words: match[0], ref })
   }
-  return out
+  if (!text.includes('/')) return out
+  const taken = (at: number, end: number) =>
+    out.some((one) => at < one.at + one.words.length && one.at < end)
+  const folders: typeof out = []
+  for (const match of text.matchAll(FOLDER_IN_PROSE)) {
+    // A sentence's full stop after a folder isn't part of it.
+    const words = match[0].replace(/\.+$/, '')
+    if (taken(match.index, match.index + words.length)) continue
+    const ref = parseFolderRef(words)
+    if (ref) folders.push({ at: match.index, words, ref })
+  }
+  return folders.length ? [...out, ...folders].sort((a, b) => a.at - b.at) : out
 }
 
 /* ---------- Inside the chat's folder ---------- */

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { filesInProse, insideRoot, looksLikePath, parseFileRef, webLinkKind } from './refs'
+import {
+  filesInProse,
+  insideRoot,
+  looksLikePath,
+  parseFileRef,
+  parseFolderRef,
+  webLinkKind,
+} from './refs'
 
 describe('parseFileRef', () => {
   it('reads a path and the line and column after it, as agents write them', () => {
@@ -52,6 +59,30 @@ describe('parseFileRef', () => {
   })
 })
 
+describe('parseFolderRef', () => {
+  it('reads a folder with a slash at its end or with more than one part', () => {
+    expect(parseFolderRef('docs/')).toEqual({ path: 'docs/' })
+    expect(parseFolderRef('src/parts')).toEqual({ path: 'src/parts' })
+    expect(parseFolderRef('./src/')).toEqual({ path: './src/' })
+    expect(parseFolderRef('my%20docs/', true)).toBeNull()
+    expect(parseFolderRef('src/my-parts/', true)).toEqual({ path: 'src/my-parts/' })
+  })
+  it('is not a folder: one bare word, numbers, addresses, home and network paths', () => {
+    for (const words of [
+      'docs',
+      '1/2',
+      '/',
+      'https://a.io/b/',
+      '~/docs/',
+      '//host/share/',
+      'a b/',
+      '../up/',
+      '',
+    ])
+      expect(parseFolderRef(words), words).toBeNull()
+  })
+})
+
 describe('looksLikePath', () => {
   it('lets a path with a folder through for the check to decide', () => {
     expect(looksLikePath('bin/run')).toBe(true)
@@ -73,8 +104,25 @@ describe('filesInProse', () => {
     ])
   })
 
+  it('finds folders: a slash at the end or more than one part, a link only if the folder has it', () => {
+    const text = 'Look in docs/, then src/parts and ./tools/. Not src/a.ts twice.'
+    expect(filesInProse(text).map((one) => [one.at, one.words, one.ref])).toEqual([
+      [8, 'docs/', { path: 'docs/' }],
+      [20, 'src/parts', { path: 'src/parts' }],
+      [34, './tools/', { path: './tools/' }],
+      [48, 'src/a.ts', { path: 'src/a.ts' }],
+    ])
+    expect(filesInProse('A sentence ends at src/parts.').map((one) => one.words)).toEqual([
+      'src/parts',
+    ])
+  })
+
   it('leaves words and numbers alone', () => {
-    expect(filesInProse('version 1.2/3, and/or more, e.g. this.')).toEqual([])
+    // and/or is asked for as a folder, and stays words where the chat's folder has none.
+    expect(filesInProse('version 1.2/3, and/or more, e.g. this.').map((one) => one.words)).toEqual([
+      'and/or',
+    ])
+    expect(filesInProse('12/19/2026 and 3/4 and a/1 and https://x.io/a/')).toEqual([])
     expect(filesInProse('no slash at all')).toEqual([])
     expect(filesInProse('Upper.CASE and v1.2.3 and a.zzz')).toEqual([])
   })
