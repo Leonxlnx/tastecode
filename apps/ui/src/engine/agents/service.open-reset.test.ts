@@ -25,7 +25,12 @@ const window = (usedPercent: number, resetsAt: number | undefined = AHEAD) => ({
  * `declared` is false, with `limits` as its account's readings. Codex is full too, and
  * declares none.
  */
-function start(limits: ReturnType<typeof window>[], declared = true, refuse?: string) {
+function start(
+  limits: ReturnType<typeof window>[],
+  declared = true,
+  refuse?: string,
+  resetRereadMs?: number,
+) {
   const state = serverState()
   const claude = state.providers.find((one) => one.id === 'claude-code')!
   claude.capabilities = caps({
@@ -44,7 +49,12 @@ function start(limits: ReturnType<typeof window>[], declared = true, refuse?: st
   const connection = createConnection(server.transport)
   const roster = createRosterStore(connection)
   const heard: HostMessage[] = []
-  const service = createAgentsService({ connection, roster, emit: (one) => heard.push(one) })
+  const service = createAgentsService({
+    connection,
+    roster,
+    emit: (one) => heard.push(one),
+    ...(resetRereadMs === undefined ? {} : { resetRereadMs }),
+  })
   const agents = (): Agent[] => {
     const last = heard.filter((one) => one.type === 'agents.state').at(-1)
     return last?.type === 'agents.state' ? last.agents : []
@@ -139,6 +149,47 @@ describe('a limit reset in the agent itself', () => {
     service.handle({ type: 'agents.openReset', agent, account: 'default' })
     await settle()
     expect(asked('usage.openLimitReset')).toHaveLength(2)
+  })
+
+  const refreshes = (asked: (method: string) => unknown[]) =>
+    asked('usage.summary').filter((one) => (one as { intent?: string }).intent === 'refresh').length
+
+  it('does not read the limits on every byte an open dialog prints', async () => {
+    const { service, transport, claudeAgent, asked } = start([window(100)])
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.openReset', agent: claudeAgent()!.id, account: 'default' })
+    await settle()
+    const before = refreshes(asked)
+    transport.emit('terminal.output', { terminalId: 'reset-term', data: 'x', outputOffset: 0 })
+    await settle()
+    // At most every 15 s.
+    expect(refreshes(asked)).toBe(before)
+  })
+
+  it('reads the limits again while the agent stays open after its dialog', async () => {
+    // Claude Code's `/limit-reset` is a whole session: it stays open after the dialog until the
+    // person quits it, so a reset spent there must show before the terminal ends.
+    const { service, transport, claudeAgent, account, asked } = start(
+      [window(100)],
+      true,
+      undefined,
+      0,
+    )
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.openReset', agent: claudeAgent()!.id, account: 'default' })
+    await settle()
+    const opened = refreshes(asked)
+    transport.emit('terminal.output', {
+      terminalId: 'reset-term',
+      data: '5-hour limit reset · your weekly limit still applies\r\n',
+      outputOffset: 0,
+    })
+    await settle()
+    expect(account()?.resetTerminal).toBeDefined()
+    expect(refreshes(asked)).toBeGreaterThan(opened)
+    expect(asked('terminal.input')).toEqual([])
   })
 
   it('says why when the server refuses, and may be asked again', async () => {
