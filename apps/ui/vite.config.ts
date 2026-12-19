@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
@@ -48,5 +49,8 @@ export default defineConfig({
     // The CSP has no data: fonts, so a font is never inlined; other assets keep the default.
     assetsInlineLimit: (filePath) =>
       /\.(?:woff2?|ttf|otf|eot)(?:[?#].*)?$/i.test(filePath) ? false : undefined,
+  },
+  test: {
+    setupFiles: ['./src/test-setup.ts'],
   },
 })
