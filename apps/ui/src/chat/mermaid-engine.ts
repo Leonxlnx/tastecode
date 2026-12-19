@@ -187,7 +187,9 @@ export function configFor(look: Look, inks: Inks, width: number): MermaidConfig 
       relationLabelColor: text,
       relationLabelBackground: ground,
       git0: shades[0],
-      gitBranchLabel0: paper,
+      // Also the mindmap centre's text (on git0): the text ink reads on every shade, the paper
+      // did not (dark grey on grey in dark).
+      gitBranchLabel0: text,
     },
     flowchart: { ...off, htmlLabels: false, curve: 'basis', padding: 12 },
     sequence: {
@@ -321,6 +323,24 @@ function decodeText(root: Element) {
 }
 
 /**
+ * A label inside a circle (the mindmap's centre, `((…))`) comes back from Mermaid placed at the
+ * circle's middle but drawn from its first letter, so it ran out of the circle on the right
+ * ("Synta"). Such a label is centred on that middle instead; the circle was already sized for it.
+ */
+function centreCircleLabels(root: Element) {
+  for (const node of Array.from(root.querySelectorAll('g.node'))) {
+    const shape = Array.from(node.children).find((child) => child.localName !== 'g')
+    const label = Array.from(node.children).find(
+      (child) => child.localName === 'g' && child.classList.contains('label'),
+    )
+    if (shape?.localName !== 'circle' || !label) continue
+    if (!/^\s*translate\(\s*0\s*[, ]/.test(label.getAttribute('transform') ?? '')) continue
+    for (const text of Array.from(label.querySelectorAll('text')))
+      text.setAttribute('text-anchor', 'middle')
+  }
+}
+
+/**
  * Takes out of an SVG whatever could run, load or link: scripts, embedded HTML, pictures,
  * animations (they can rewrite a link), every `on…` handler, every reference that leaves the
  * drawing, and links (their text stays). Returns the cleaned root, or null if it isn't an SVG.
@@ -353,6 +373,7 @@ export function clean(markup: string): SVGSVGElement | null {
   }
   walk(root)
   decodeText(root)
+  centreCircleLabels(root)
   return root as unknown as SVGSVGElement
 }
 

@@ -205,3 +205,42 @@ describe('a mermaid block in a reply', () => {
     expect(page.querySelector('.f-mermaid')).toBeNull()
   })
 })
+
+describe('a label in a circle', () => {
+  const node = (transform: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg"><g class="node mindmap-node section-root"><circle r="29"/><g class="label" transform="${transform}"><rect/><g><text y="-10"><tspan x="0">Syntax</tspan></text></g></g></g><g class="node"><path d="M0 0"/><g class="label" transform="translate(0, -8.5)"><text>Chats</text></g></g></svg>`
+
+  it('is centred on the circle when Mermaid hands it back drawn from its first letter', () => {
+    const svg = clean(node('translate(0, -8.5)'))!
+    const [centre, box] = Array.from(svg.querySelectorAll('text'))
+    expect(centre!.getAttribute('text-anchor')).toBe('middle')
+    expect(centre!.textContent).toBe('Syntax')
+    // Labels in other shapes are placed by Mermaid itself and stay as they are.
+    expect(box!.hasAttribute('text-anchor')).toBe(false)
+  })
+
+  it('is left alone when Mermaid already placed it', () => {
+    const svg = clean(node('translate(-20, -8.5)'))!
+    expect(svg.querySelector('text')!.hasAttribute('text-anchor')).toBe(false)
+  })
+
+  it('is written in the text ink on the mindmap centre, which reads on its shade', () => {
+    const text = 'rgb(230, 230, 231)'
+    const config = configFor(
+      'dark',
+      {
+        text,
+        text2: 'rgb(2, 2, 2)',
+        text3: 'rgb(3, 3, 3)',
+        line: 'rgb(4, 4, 4)',
+        paper: 'rgb(31, 31, 33)',
+        ground: 'rgb(23, 23, 24)',
+        warn: 'rgb(7, 7, 7)',
+        font: 'Inter',
+        shades: ['rgb(110, 110, 111)'],
+      },
+      600,
+    )
+    expect((config.themeVariables as Record<string, string>)['gitBranchLabel0']).toBe(text)
+  })
+})
