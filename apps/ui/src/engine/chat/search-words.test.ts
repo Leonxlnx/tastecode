@@ -1,5 +1,6 @@
 import { describe as group, expect, it } from 'vitest'
 import { describe } from './items'
+import { ChatMirror } from './mirror'
 import { folderWords, globWords, grepWords } from './search-words'
 
 const CWD = 'E:\\work\\app'
@@ -58,5 +59,32 @@ group('search words', () => {
     expect(folderWords('E:\\work\\app-two', CWD)).toBe(
       "outside the chat's folder, in E:\\work\\app-two",
     )
+  })
+})
+
+group('a chat with no project', () => {
+  // The day tester's cards of 19 Dec: a chat with no project named its own src by the full
+  // path, because the chat's rows had no folder to read paths from.
+  it('reads paths from the folder the server made for it', () => {
+    const chat = new ChatMirror({
+      cwd: '',
+      setup: { agent: 'claude-code', model: '', effort: '', mode: 'ask' },
+    })
+    chat.useFolder('E:\\data\\threads\\golden-valley')
+    chat.apply(
+      {
+        type: 'item.completed',
+        item: {
+          id: 'g1',
+          turnId: 't1',
+          type: 'tool_call',
+          status: 'completed',
+          text: 'Grep\n{"pattern":"useState","glob":"*.tsx","path":"E:\\\\data\\\\threads\\\\golden-valley\\\\src"}',
+          createdAt: 1,
+        },
+      },
+      1,
+    )
+    expect(chat.history().items[0]).toMatchObject({ detail: '"useState" in .tsx files in src' })
   })
 })

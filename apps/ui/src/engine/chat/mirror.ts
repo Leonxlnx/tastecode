@@ -165,7 +165,7 @@ export class ChatMirror {
   /** The newest change a turn reported (a patch; empty once undone), for its Undo. */
   lastDiff: { turnId: string; diff: string } | undefined
 
-  private readonly cwd: string
+  private cwd: string
   private readonly now: () => number
   private readonly noticeText: (notice: ProviderNotice) => string
   private at = new Map<string, number>()
@@ -835,6 +835,12 @@ export class ChatMirror {
       // Why the agent says it needs it, in its words.
       ...(request.kind !== 'permissions' ? clip(request.reason) : {}),
     }
+  }
+
+  /** The folder a new chat's agent works in, once the server made it (a chat with no project
+      starts without one): its rows read paths from it from then on. */
+  useFolder(folder: string): void {
+    if (!this.cwd) this.cwd = folder
   }
 
   private asked(request: ApprovalRequest): void {
