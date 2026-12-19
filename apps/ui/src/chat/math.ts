@@ -5,7 +5,8 @@
  *
  * - `$x$` is read the way Pandoc reads it: the opening dollar is not escaped or glued to a word,
  *   the formula neither starts nor ends with a space, the closing dollar is not followed by a
- *   digit or a letter; and it holds a math sign, is one letter or is a number ($0.095$). So "$5 and $10", "US$5",
+ *   digit or a letter; and it holds a math sign, is one letter, a letter with primes ($f'$), an interval of
+ *   two numbers or letters ($[1, 2]$) or a number ($0.095$). So "$5 and $10", "US$5",
  *   "$HOME" and "cost $3" stay text.
  * - `\[…\]` must hold a math sign, so a bracketed word (`\[1\]`) stays text.
  * - Nothing inside code: fences are read before formulas, and a code span is matched before a
@@ -30,9 +31,18 @@ export const INLINE_MATH = [
   String.raw`(?<![\\$\w])\$(?=[^\s$])([^$\n\x60]+?)(?<=[^\s\\])\$(?![\d$\w])`,
 ].join('|')
 
+/** A letter with primes ($f'$, $y''$): a derivative, which has no other math sign. */
+const PRIMED_LETTER = /^[A-Za-z]'+$/
+/** An interval or a pair of two numbers or letters ($[1, 2]$, $(0, 1]$, $(a, b)$). */
+const INTERVAL = /^[[(]\s*-?(?:\d+(?:\.\d+)?|[A-Za-z])\s*,\s*-?(?:\d+(?:\.\d+)?|[A-Za-z])\s*[\])]$/
+
 /** Whether a `$…$` body is a formula rather than a word between two dollars. */
 export const isDollarFormula = (body: string) =>
-  MATH_SIGNS.test(body) || SINGLE_LETTER.test(body) || NUMBER.test(body)
+  MATH_SIGNS.test(body) ||
+  SINGLE_LETTER.test(body) ||
+  NUMBER.test(body) ||
+  PRIMED_LETTER.test(body) ||
+  INTERVAL.test(body)
 
 /** Whether a `\[…\]` body is a formula rather than a bracketed word. */
 export const isBracketFormula = (body: string) => MATH_SIGNS.test(body)
