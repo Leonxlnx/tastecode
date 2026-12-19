@@ -116,10 +116,39 @@ function loadKept(): Map<string, Demo> {
   }
 }
 
-export function startDemo(tell: (message: HostMessage) => void) {
+/** Stops of every demo started in this module instance; see stopDemos. */
+const stops = new Set<() => void>()
+let ended = false
+
+/**
+ * Ends every running demo and refuses new ones: its timers are cleared and nothing more is
+ * told. The app never calls it (its window outlives the demo); the interface's tests call it
+ * when a test file ends, so a demo started by importing the chat store does not fire into a
+ * test environment that is already torn down.
+ */
+export function stopDemos() {
+  ended = true
+  for (const stop of stops) stop()
+  stops.clear()
+}
+
+export function startDemo(hear: (message: HostMessage) => void) {
+  if (ended) return () => {}
+  let stopped = false
+  const tell = (message: HostMessage) => {
+    if (!stopped) hear(message)
+  }
   const chats = loadKept()
   let saving = 0
+  let first = 0
+  stops.add(() => {
+    stopped = true
+    clearTimeout(saving)
+    clearTimeout(first)
+    for (const chat of chats.values()) chat.timers.forEach(clearTimeout)
+  })
   const keep = () => {
+    if (stopped) return
     clearTimeout(saving)
     saving = window.setTimeout(() => {
       try {
@@ -160,7 +189,7 @@ export function startDemo(tell: (message: HostMessage) => void) {
     let at = 0
     const next = () => {
       const step = steps[at++]
-      if (!step) return
+      if (!step || stopped) return
       chat.timers.push(
         window.setTimeout(async () => {
           await step[1]()
@@ -841,7 +870,7 @@ export function startDemo(tell: (message: HostMessage) => void) {
     run(chat, words)
   }
 
-  window.setTimeout(list, 200)
+  first = window.setTimeout(list, 200)
 
   return (message: ClientMessage) => {
     if (message.type === 'chat.commands')
