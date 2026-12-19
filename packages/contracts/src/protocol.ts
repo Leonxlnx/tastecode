@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { AppCommandSchema, AppResultSchema } from './app-control.js'
 import { ChatImportJobSchema, ChatImportScanSchema } from './chat-import.js'
 import { ComputerUseStatusSchema } from './computer.js'
 import {
@@ -1278,7 +1279,13 @@ export const methods = {
        * again whenever that changes, so a command for a chat no window shows fails at once.
        */
       browserThreads: z.array(z.string().min(1)).max(16).optional(),
+      /** The client answers `app.command`: it reads and changes its look and comfort settings. */
+      appTools: z.boolean().optional(),
     }),
+    result: z.object({}),
+  },
+  'app.result': {
+    params: AppResultSchema,
     result: z.object({}),
   },
   'preview.captureResult': {
@@ -3013,6 +3020,7 @@ export const channels = {
   'browser.command': BrowserCommandSchema,
   /** The agent's call ended (its time ran out, or its turn stopped) before an answer came. */
   'browser.commandCancelled': z.object({ commandId: z.string().uuid() }),
+  'app.command': AppCommandSchema,
   'server.welcome': z.object({
     serverVersion: z.string(),
     protocolVersion: z.number(),
