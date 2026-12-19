@@ -2403,10 +2403,11 @@ describe('visual format', () => {
   it('shows the format with an example the chat can draw', () => {
     const example = /```visual\n(.+)\n```/.exec(VISUAL_FORMAT_INSTRUCTIONS)?.[1]
     expect(JSON.parse(example ?? '')).toEqual({
-      type: 'checks',
+      type: 'stats',
+      title: 'Checkout, last 7 days',
       items: [
-        ['lint', 'pass'],
-        ['tests', 'fail', '3 failed'],
+        ['Requests', 1284000, '+12%', [820, 910, 1010, 1180, 1284], 'higher'],
+        ['p95 latency', '182 ms', '-9%', [240, 221, 205, 190, 182], 'lower'],
       ],
     })
     // Every kind the renderer draws (`CORE` and `MORE_KINDS` in apps/ui/src/chat/visualSpec.ts).

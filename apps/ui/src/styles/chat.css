@@ -1890,7 +1890,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__card {
   position: relative;
-  padding: 14px 16px 16px;
+  padding: 16px 18px 18px;
   border-radius: calc(var(--yl-r-panel) - 1px);
   corner-shape: squircle;
   background: var(--yl-paper);
@@ -1903,14 +1903,15 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__title {
-  margin: 0 0 12px;
+  margin: 0 0 14px;
   color: var(--nd-text);
-  font: 500 13px / 18px var(--font-ui);
+  font: 600 13.5px / 18px var(--font-ui);
+  letter-spacing: -0.006em;
 }
 
 .yl-vis__foot {
   margin: 0;
-  padding: 9px 16px 10px;
+  padding: 10px 18px 11px;
   color: var(--nd-text-2);
   font: 400 12.5px / 18px var(--font-ui);
 }
@@ -1924,23 +1925,65 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   text-overflow: ellipsis;
 }
 
+/* Bars: one row each, the bar a soft fill behind its own label, the figure at the row's end. */
 .yl-vis__bars {
-  display: grid;
-  grid-template-columns: minmax(0, max-content) 1fr auto;
-  gap: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0 -4px;
 }
 
 .yl-vis__bar {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
+  position: relative;
+  display: flex;
   align-items: center;
-  animation: yl-vis-rise 360ms var(--nd-glide) backwards;
+  gap: 16px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  corner-shape: squircle;
+  isolation: isolate;
+  animation: yl-vis-fade 280ms ease backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
 
+.yl-vis__bar > .yl-vis__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: -1;
+  min-width: 3px;
+  height: auto;
+  border-radius: inherit;
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 7%);
+  transition: background 160ms ease;
+  animation-name: yl-vis-grow;
+  animation-duration: 760ms;
+}
+
+.yl-vis__bar > .yl-vis__fill[data-top] {
+  background: rgb(var(--yl-fg) / 11%);
+}
+
+.yl-vis__bar:hover > .yl-vis__fill {
+  background: rgb(var(--yl-fg) / 15%);
+}
+
+.yl-vis__bar > .yl-vis__fill[data-neg] {
+  background: rgb(var(--yl-fg) / 4%);
+  box-shadow: inset 2px 0 rgb(var(--yl-fg) / 18%);
+}
+
 .yl-vis__bar .yl-vis__label {
-  max-width: 180px;
+  flex: 1;
+  max-width: none;
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.yl-vis__bar .yl-vis__value {
+  color: var(--nd-text-2);
+  font: 450 12.5px / 18px var(--font-ui);
 }
 
 .yl-vis__track {
@@ -1967,29 +2010,129 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   text-align: right;
 }
 
+/* Stats: no tiles; the figure leads, its name above it, the change and the trend under it. */
 .yl-vis__stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 18px 28px;
+  padding: 2px 0;
+}
+
+/* Four or eight figures never break three and one: four across when they fit, otherwise two by two. */
+.yl-vis__body:has(> .yl-vis__stats:is([data-n='4'], [data-n='8'])) {
+  container-type: inline-size;
+}
+
+.yl-vis__stats:is([data-n='4'], [data-n='8']) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container (min-width: 600px) {
+  .yl-vis__stats:is([data-n='4'], [data-n='8']) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .yl-vis__stat {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px 11px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  background: var(--yl-soft);
+  align-items: flex-start;
+  min-width: 0;
   animation: yl-vis-rise 360ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
+}
+
+.yl-vis__stat > .yl-vis__label {
+  max-width: 100%;
+  margin-bottom: 4px;
+}
+
+.yl-vis__stat > .yl-vis__big {
+  max-width: 100%;
+  overflow: hidden;
+  font: 600 26px / 32px var(--font-ui);
+  letter-spacing: -0.022em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.yl-vis__stat > .yl-vis__change {
+  margin-top: 4px;
+}
+
+.yl-vis__stat > .yl-vis__spark {
+  align-self: stretch;
+  margin-top: 10px;
 }
 
 .yl-vis__big {
   color: var(--nd-text);
   font: 600 22px / 28px var(--font-ui);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.016em;
+}
+
+/* A change: its arrow drawn, in ink; green or red only when the visual says which way is better. */
+.yl-vis__change {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--nd-text-2);
+  font: 500 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.yl-vis__change svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.yl-vis__change[data-good] {
+  color: var(--yl-add);
+}
+
+.yl-vis__change[data-bad] {
+  color: var(--yl-del);
+}
+
+.yl-vis__spark svg {
+  display: block;
+  overflow: visible;
+}
+
+.yl-vis__spark-line {
+  fill: none;
+  stroke: rgb(var(--yl-ink-rgb) / 70%);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  animation: yl-vis-draw 900ms var(--nd-glide) 120ms backwards;
+}
+
+.yl-vis__spark-area {
+  fill: rgb(var(--yl-fg) / 4%);
+  animation: yl-vis-fade 600ms ease 500ms backwards;
+}
+
+.yl-vis__spark-end {
+  fill: var(--nd-text);
+  stroke: var(--yl-paper);
+  stroke-width: 1.5;
+  animation: yl-vis-fade 200ms ease 900ms backwards;
+}
+
+@keyframes yl-vis-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
 }
 
 .yl-vis__delta {
@@ -2008,7 +2151,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-vis__steps {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2026,31 +2169,28 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-vis__step:not(:last-child)::before {
   content: '';
   position: absolute;
-  top: 26px;
-  bottom: -6px;
+  top: 25px;
+  bottom: -11px;
   left: 10.5px;
   width: 1px;
-  background: var(--yl-th-edge);
+  background: rgb(var(--yl-fg) / 10%);
   transform-origin: top;
   animation: yl-vis-line 420ms var(--nd-glide) backwards;
   animation-delay: calc(120ms + var(--yl-vis-i) * var(--yl-vis-step));
 }
 
 .yl-vis__num {
+  position: relative;
   display: grid;
   place-items: center;
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--yl-soft);
-  color: var(--nd-text);
-  font: 600 11.5px / 1 var(--font-ui);
+  background: none;
+  box-shadow: inset 0 0 0 1px rgb(var(--yl-fg) / 16%);
+  color: var(--nd-text-2);
+  font: 500 11px / 1 var(--font-ui);
   font-variant-numeric: tabular-nums;
-}
-
-.yl-vis__step:last-child .yl-vis__num {
-  background: var(--nd-text);
-  color: var(--yl-on-ink);
 }
 
 .yl-vis__says {
@@ -2084,29 +2224,75 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__table th,
 .yl-vis__table td {
-  padding: 7px 10px;
+  padding: 8px 10px;
   text-align: left;
   vertical-align: middle;
 }
 
 .yl-vis__table thead th {
+  padding-top: 2px;
+  padding-bottom: 8px;
+  border-bottom: 0.5px solid rgb(var(--yl-fg) / 12%);
   color: var(--nd-text-3);
   font: 500 12px / 16px var(--font-ui);
+  white-space: nowrap;
+}
+
+.yl-vis__table tbody :is(th, td) {
+  border-bottom: 0;
 }
 
 .yl-vis__table tbody tr {
-  border-top: 0.5px solid rgb(var(--yl-fg) / 8%);
-  animation: yl-vis-rise 320ms var(--nd-glide) backwards;
+  animation: yl-vis-fade 280ms ease backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
+  transition: background 120ms ease;
+}
+
+.yl-vis__table tbody tr + tr {
+  border-top: 0.5px solid rgb(var(--yl-fg) / 6%);
+}
+
+.yl-vis__table tbody tr:hover {
+  background: rgb(var(--yl-fg) / 3%);
 }
 
 .yl-vis__table tbody th {
-  color: var(--nd-text-2);
-  font-weight: 400;
+  color: var(--nd-text);
+  font-weight: 500;
 }
 
 .yl-vis__table td {
   color: var(--nd-text);
+}
+
+.yl-vis__table :is(td, th)[data-num] {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.yl-vis__table th[data-num] .yl-vis__sort {
+  flex-direction: row-reverse;
+  margin-left: auto;
+}
+
+/* A comparison: options as columns, each cell under its option's name. */
+.yl-vis[data-type='compare'] :is(thead th, td) {
+  text-align: center;
+}
+
+.yl-vis[data-type='compare'] thead th {
+  color: var(--nd-text);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.yl-vis[data-type='compare'] tbody th {
+  color: var(--nd-text-2);
+  font-weight: 400;
+}
+
+.yl-vis[data-type='compare'] td {
+  font-variant-numeric: tabular-nums;
 }
 
 .yl-vis__yes {
@@ -2233,14 +2419,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   background: var(--nd-text-3);
 }
 
-.yl-vis__bar .yl-vis__label {
-  display: -webkit-box;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
 .yl-vis-broken {
   margin: 14px 0;
 }
@@ -2277,37 +2455,55 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-vis__spark {
   display: block;
   width: 100%;
-  height: 22px;
-  margin: 2px 0;
-  overflow: visible;
-}
-
-.yl-vis__spark polyline {
-  fill: none;
-  stroke: var(--nd-text-3);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
+  height: 30px;
 }
 
 .yl-vis__steps[data-states] .yl-vis__step:last-child .yl-vis__num {
-  background: var(--yl-soft);
-  color: var(--nd-text);
+  background: none;
+  color: var(--nd-text-3);
 }
 
 .yl-vis__steps[data-states] .yl-vis__step[data-state='done'] .yl-vis__num {
-  color: var(--nd-text-2);
+  background: var(--nd-text);
+  box-shadow: none;
+  color: var(--yl-on-ink);
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='done']::before {
+  background: rgb(var(--yl-fg) / 32%);
 }
 
 .yl-vis__steps[data-states] .yl-vis__step[data-state='now'] .yl-vis__num {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--nd-text);
+  color: transparent;
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='now'] .yl-vis__num::after {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
   background: var(--nd-text);
-  color: var(--yl-on-ink);
+  animation: yl-vis-breathe 1800ms ease-in-out infinite;
+}
+
+@keyframes yl-vis-breathe {
+  50% {
+    scale: 0.6;
+    opacity: 0.55;
+  }
+}
+
+.yl-vis__steps[data-states] .yl-vis__step[data-state='now'] .yl-vis__head {
+  font-weight: 600;
 }
 
 .yl-vis__steps[data-states]
   .yl-vis__step:is([data-state='next'], [data-state='skip'])
   .yl-vis__num {
+  background: none;
   color: var(--nd-text-3);
 }
 
@@ -2321,10 +2517,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--yl-warn-2);
 }
 
+/* Before and after: the two figures, the change, and a pair of thin bars that shows its size. */
 .yl-vis__deltas {
   display: grid;
-  grid-template-columns: minmax(0, max-content) auto auto auto 1fr;
-  gap: 8px 10px;
+  grid-template-columns: minmax(0, 1fr) auto auto auto minmax(52px, auto);
+  column-gap: 10px;
 }
 
 .yl-vis__dlt {
@@ -2332,38 +2529,83 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
   align-items: baseline;
+  padding: 10px 0 12px;
   animation: yl-vis-rise 360ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
 
+.yl-vis__dlt + .yl-vis__dlt {
+  border-top: 0.5px solid rgb(var(--yl-fg) / 7%);
+}
+
+.yl-vis__dlt:first-child {
+  padding-top: 0;
+}
+
+.yl-vis__dlt:last-child {
+  padding-bottom: 0;
+}
+
 .yl-vis__dlt .yl-vis__label {
-  max-width: 220px;
+  color: var(--nd-text);
+  font-size: 13px;
 }
 
 .yl-vis__was {
   color: var(--nd-text-3);
-  font: 400 12.5px / 18px var(--font-ui);
+  font: 400 13px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
 .yl-vis__to {
+  align-self: center;
   color: var(--nd-text-3);
-  font: 400 12px / 18px var(--font-ui);
 }
 
-.yl-vis__dlt .yl-vis__delta {
-  justify-self: end;
-  color: var(--nd-text-3);
-  font-variant-numeric: tabular-nums;
+.yl-vis__to svg {
+  display: block;
+  width: 12px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-.yl-vis__dlt .yl-vis__delta[data-good] {
+.yl-vis__dlt .yl-vis__value {
   color: var(--nd-text);
+  font: 600 13px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
-.yl-vis__dlt .yl-vis__delta[data-bad] {
-  color: var(--yl-warn-2);
+.yl-vis__dlt .yl-vis__change {
+  justify-self: end;
+}
+
+.yl-vis__pair {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 8px;
+}
+
+.yl-vis__pair span {
+  display: block;
+  min-width: 2px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgb(var(--yl-fg) / 14%);
+  transform-origin: left;
+  animation: yl-vis-grow 760ms var(--nd-glide) backwards;
+  animation-delay: calc(80ms + var(--yl-vis-i) * var(--yl-vis-step));
+}
+
+.yl-vis__pair span + span {
+  background: var(--nd-text);
 }
 
 .yl-vis__body {
@@ -2512,26 +2754,58 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-vis__line-head {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 10px;
+  margin: -2px 0 14px;
 }
 
-.yl-vis__plot {
+.yl-vis__line-head > .yl-vis__big {
+  font-size: 26px;
+  line-height: 32px;
+  letter-spacing: -0.022em;
+}
+
+.yl-vis__since {
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+}
+
+/* The chart frame (visualChart.tsx): drawn in real pixels, so nothing here scales a stroke. */
+.yl-vis__chart {
   position: relative;
-  height: 96px;
-  clip-path: inset(-6px -6px -6px -6px);
-  animation: yl-vis-wipe 900ms var(--nd-glide) 80ms backwards;
+  outline: none;
+  user-select: none;
 }
 
-.yl-vis__plot svg {
+.yl-vis__chart > svg {
   display: block;
-  width: 100%;
-  height: 100%;
   overflow: visible;
 }
 
+.yl-vis__chart:focus-visible {
+  border-radius: 6px;
+  box-shadow: 0 0 0 1.5px rgb(var(--yl-fg) / 30%);
+}
+
+.yl-vis__grid line {
+  stroke: rgb(var(--yl-fg) / 6%);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.yl-vis__grid line[data-zero] {
+  stroke: rgb(var(--yl-fg) / 14%);
+}
+
+.yl-vis__grid text,
+.yl-vis__xs text {
+  fill: var(--nd-text-3);
+  font: 400 11px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
 .yl-vis__area {
-  fill: rgb(var(--yl-fg) / 4%);
+  fill: rgb(var(--yl-fg) / 4.5%);
+  animation: yl-vis-fade 700ms ease 450ms backwards;
 }
 
 .yl-vis__stroke {
@@ -2540,19 +2814,80 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   stroke-width: 1.75;
   stroke-linejoin: round;
   stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
 }
 
-.yl-vis__dot {
-  position: absolute;
-  width: 8px;
-  height: 8px;
-  margin: -4px 0 0 -4px;
-  border: 2px solid var(--yl-paper);
-  border-radius: 50%;
-  background: var(--nd-text);
-  box-sizing: content-box;
-  translate: -2px -2px;
+.yl-vis__series .yl-vis__stroke {
+  stroke-dasharray: 1;
+  animation: yl-vis-draw 1000ms var(--nd-glide) 80ms backwards;
+}
+
+.yl-vis__series[data-i='1'] .yl-vis__stroke {
+  stroke-opacity: 0.5;
+}
+
+.yl-vis__series[data-i='2'] .yl-vis__stroke {
+  stroke-dasharray: 0.012 0.008;
+  stroke-opacity: 0.8;
+  animation-name: yl-vis-fade;
+}
+
+.yl-vis__series[data-i='3'] .yl-vis__stroke {
+  stroke-dasharray: 0.003 0.007;
+  stroke-opacity: 0.55;
+  animation-name: yl-vis-fade;
+}
+
+.yl-vis__end {
+  fill: var(--nd-text);
+  stroke: var(--yl-paper);
+  stroke-width: 2;
+  animation: yl-vis-fade 200ms ease 1000ms backwards;
+}
+
+.yl-vis__pick line {
+  stroke: rgb(var(--yl-fg) / 22%);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.yl-vis__pick circle {
+  fill: var(--nd-text);
+  stroke: var(--yl-paper);
+  stroke-width: 2;
+}
+
+.yl-vis__pick circle[data-i='1'],
+.yl-vis__pick circle[data-i='3'] {
+  fill: rgb(var(--yl-ink-rgb) / 55%);
+}
+
+.yl-vis__colbar {
+  fill: rgb(var(--yl-ink-rgb) / 88%);
+  transform-box: fill-box;
+  transform-origin: bottom;
+  transition: fill-opacity 160ms ease;
+  animation: yl-vis-rise-up 640ms var(--nd-glide) backwards;
+  animation-delay: calc(60ms + var(--yl-vis-i) * 35ms);
+}
+
+.yl-vis__colbar[data-neg] {
+  transform-origin: top;
+}
+
+.yl-vis__columns[data-pick] g:not([data-on]) .yl-vis__colbar {
+  fill-opacity: 0.32;
+}
+
+.yl-vis__colvalue {
+  fill: var(--nd-text-2);
+  font: 500 11px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  animation: yl-vis-fade 300ms ease backwards;
+  animation-delay: calc(420ms + var(--yl-vis-i) * 35ms);
+}
+
+.yl-vis__columns g[data-on] .yl-vis__colvalue {
+  fill: var(--nd-text);
 }
 
 .yl-vis__axis {
@@ -2566,7 +2901,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-vis__times {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2615,10 +2950,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   content: '';
   position: absolute;
   top: 16px;
-  bottom: -10px;
+  bottom: -12px;
   left: 4.5px;
   width: 1px;
-  background: var(--yl-th-edge);
+  background: rgb(var(--yl-fg) / 10%);
 }
 
 .yl-vis__checks {
@@ -2925,13 +3260,14 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__readout {
   position: absolute;
-  top: -4px;
+  top: 0;
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  margin-left: 8px;
-  padding: 6px 9px;
+  gap: 2px;
+  min-width: 96px;
+  margin-left: 12px;
+  padding: 7px 10px 8px;
   border: 0.5px solid var(--yl-menu-edge);
   border-radius: 10px;
   corner-shape: squircle;
@@ -2945,18 +3281,44 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-vis__readout[data-right] {
-  translate: calc(-100% - 16px) 0;
+  translate: calc(-100% - 24px) 0;
 }
 
 .yl-vis__readout b {
+  margin-bottom: 2px;
   color: var(--nd-text);
   font-weight: 600;
 }
 
+.yl-vis__readrow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.yl-vis__readrow .yl-vis__stroke-key {
+  width: 10px;
+}
+
+.yl-vis__readrow[data-i='1'] .yl-vis__stroke-key {
+  opacity: 0.5;
+}
+
+.yl-vis__readrow[data-i='2'] .yl-vis__stroke-key {
+  background: repeating-linear-gradient(90deg, var(--nd-text) 0 4px, transparent 4px 6px);
+}
+
+.yl-vis__readrow[data-i='3'] .yl-vis__stroke-key {
+  background: repeating-linear-gradient(90deg, var(--nd-text) 0 2px, transparent 2px 4px);
+  opacity: 0.6;
+}
+
 .yl-vis__readout em {
-  margin-left: 6px;
+  margin-left: auto;
+  padding-left: 12px;
   color: var(--nd-text);
   font-style: normal;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3885,21 +4247,74 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
 
+.yl-vis__choice + .yl-vis__choice::before {
+  content: '';
+  position: absolute;
+  top: -2.5px;
+  right: 10px;
+  left: 40px;
+  height: 0.5px;
+  background: rgb(var(--yl-fg) / 7%);
+}
+
+.yl-vis__choice:hover:not(:disabled) {
+  background: rgb(var(--yl-fg) / 4%);
+}
+
+.yl-vis__choice:hover::before,
+.yl-vis__choice:hover + .yl-vis__choice::before {
+  opacity: 0;
+}
+
 .yl-vis__choices[data-picked] .yl-vis__choice:not([data-on]) {
-  opacity: 0.4;
+  opacity: 0.45;
 }
 
 .yl-vis__choice:disabled {
   cursor: default;
 }
 
-.yl-vis__choice[data-on] .yl-vis__num {
-  background: var(--nd-text);
-  color: var(--yl-on-ink);
+/* The app's own radio: a ring that fills on hover a little and with ink when picked. */
+.yl-vis__radio {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px rgb(var(--yl-fg) / 24%);
+  transition: box-shadow 160ms ease;
 }
 
-.yl-vis__choice > svg {
+.yl-vis__radio::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--yl-on-ink);
+  scale: 0;
+  transition: scale 200ms var(--nd-glide);
+}
+
+.yl-vis__choice:hover:not(:disabled) .yl-vis__radio {
+  box-shadow: inset 0 0 0 1.5px rgb(var(--yl-fg) / 50%);
+}
+
+.yl-vis__choice[data-on] .yl-vis__radio {
+  background: var(--nd-text);
+  box-shadow: none;
+}
+
+.yl-vis__choice[data-on] .yl-vis__radio::after {
+  scale: 1;
+}
+
+.yl-vis__sent {
+  flex: none;
   margin-left: auto;
+  color: var(--nd-text-3);
+  font: 500 12px / 16px var(--font-ui);
 }
 
 .yl-vis__todo {
@@ -3937,12 +4352,37 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   text-decoration-color: rgb(var(--yl-fg) / 25%);
 }
 
-.yl-vis__todo-row .yl-vis__mark {
-  color: var(--nd-text-3);
+.yl-vis__todo-row:hover {
+  background: rgb(var(--yl-fg) / 4%);
 }
 
-.yl-vis__todo-row[aria-checked='true'] .yl-vis__mark {
-  color: var(--nd-text);
+/* The app's own checkbox: a rounded square that fills with ink, the tick in the paper's colour. */
+.yl-vis__tick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  corner-shape: squircle;
+  box-shadow: inset 0 0 0 1.5px rgb(var(--yl-fg) / 24%);
+  color: var(--yl-on-ink);
+  transition:
+    background 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.yl-vis__todo-row:hover .yl-vis__tick {
+  box-shadow: inset 0 0 0 1.5px rgb(var(--yl-fg) / 50%);
+}
+
+.yl-vis__todo-row[aria-checked='true'] .yl-vis__tick {
+  background: var(--nd-text);
+  box-shadow: none;
+}
+
+.yl-vis__tick svg {
+  animation: yl-vis-pop 220ms var(--nd-glide);
 }
 
 .yl-vis__sort {
@@ -4256,4 +4696,110 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: 12px;
   background: var(--nd-text);
   opacity: 0.85;
+}
+
+/* A form: a few questions answered at once, sent as the user's reply. */
+.yl-vis__form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+}
+
+.yl-vis__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: yl-vis-fade 260ms ease backwards;
+  animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
+}
+
+.yl-vis__field > .yl-vis__label {
+  color: var(--nd-text);
+  font-weight: 500;
+}
+
+.yl-vis__input {
+  height: 32px;
+  padding: 0 10px;
+  border: 0.5px solid rgb(var(--yl-fg) / 16%);
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  outline: none;
+  background: rgb(var(--yl-fg) / 3%);
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+  transition: border-color 140ms ease;
+}
+
+.yl-vis__input::placeholder {
+  color: var(--nd-text-3);
+}
+
+.yl-vis__input:hover {
+  border-color: rgb(var(--yl-fg) / 26%);
+}
+
+.yl-vis__input:focus {
+  border-color: rgb(var(--yl-fg) / 45%);
+}
+
+.yl-vis__seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.yl-vis__opt {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 5%);
+  box-shadow: inset 0 0 0 0.5px rgb(var(--yl-fg) / 10%);
+  color: var(--nd-text);
+  font: 450 12.5px / 1 var(--font-ui);
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.yl-vis__opt:hover:not(:disabled) {
+  background: rgb(var(--yl-fg) / 9%);
+}
+
+.yl-vis__opt[aria-checked='true'] {
+  background: var(--nd-text);
+  box-shadow: none;
+  color: var(--yl-on-ink);
+}
+
+.yl-vis__opt:disabled:not([aria-checked='true']) {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.yl-vis__formfoot {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 30px;
+  align-items: center;
+}
+
+.yl-vis__send {
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--nd-text);
+  color: var(--yl-on-ink);
+  font: 550 12.5px / 1 var(--font-ui);
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.yl-vis__send:disabled {
+  opacity: 0.35;
+  cursor: default;
 }

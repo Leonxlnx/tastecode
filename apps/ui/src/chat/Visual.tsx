@@ -9,6 +9,7 @@ import {
 import { FailedIcon, FileIcon, RunningIcon, SkippedIcon, TaskDoneIcon } from '../icons'
 import { CheckIcon, FolderIcon } from '../pages/NavIcons'
 import { CodeBlock } from './CodeBlock'
+import { Change, LineChart, Spark } from './visualChart'
 import { beyond, lag, lookup, number, pairs, SHADES, toNumber, words } from './visualKit'
 import { MORE } from './VisualKinds'
 import { parseVisual, visualLines, type Spec } from './visualSpec'
@@ -31,14 +32,13 @@ function Bars({ spec }: Of<{ items: unknown }>) {
       <div className="yl-vis__bars">
         {items.slice(0, 16).map(([label, n], i) => (
           <div key={i} className="yl-vis__bar" style={lag(i, 45)}>
+            <span
+              className="yl-vis__fill"
+              data-neg={n < 0 || undefined}
+              data-top={Math.abs(n) === top || undefined}
+              style={{ width: `${(Math.abs(n) / top) * 100}%` }}
+            />
             <span className="yl-vis__label">{label}</span>
-            <span className="yl-vis__track">
-              <span
-                className="yl-vis__fill"
-                data-neg={n < 0 || undefined}
-                style={{ width: `${(Math.abs(n) / top) * 100}%` }}
-              />
-            </span>
             <span className="yl-vis__value">{number(n, spec.unit)}</span>
           </div>
         ))}
@@ -48,47 +48,40 @@ function Bars({ spec }: Of<{ items: unknown }>) {
   )
 }
 
-function spark(trend: unknown) {
-  const values = (Array.isArray(trend) ? trend : [])
+const trendOf = (trend: unknown) =>
+  (Array.isArray(trend) ? trend : [])
     .map(toNumber)
     .filter((n): n is number => n !== null)
     .slice(-40)
-  if (values.length < 2) return ''
-  const low = Math.min(...values)
-  const span = Math.max(...values) - low || 1
-  return values
-    .map((n, i) => `${(i / (values.length - 1)) * 100},${22 - ((n - low) / span) * 20}`)
-    .join(' ')
-}
 
 function Stats({ spec }: Of<{ items: unknown[] }>) {
-  const items = spec.items.filter(Array.isArray) as [unknown, unknown, unknown?, unknown?][]
+  const items = spec.items.filter(Array.isArray) as [
+    unknown,
+    unknown,
+    unknown?,
+    unknown?,
+    unknown?,
+  ][]
+  const shown = items.slice(0, 8)
   return (
-    <div className="yl-vis__stats">
-      {items.slice(0, 8).map(([label, value, change, trend], i) => {
+    <div className="yl-vis__stats" data-n={shown.length}>
+      {shown.map(([label, value, change, trend, better], i) => {
         const note = words(change)
-        const way = /^\s*[+↑]/.test(note) ? 'up' : /^\s*[-−↓]/.test(note) ? 'down' : ''
+          .replace(/^\s*[↑↓]\s*/, (m) => (m.includes('↓') ? '-' : '+'))
+          .trim()
+        const way = /^[+]/.test(note) ? 'up' : /^[-−]/.test(note) ? 'down' : ''
         const n = typeof value === 'number' ? toNumber(value) : null
-        const path = spark(trend)
+        const values = trendOf(trend)
         return (
           <div key={i} className="yl-vis__stat" style={lag(i, 50)}>
-            <span className="yl-vis__big">{n === null ? words(value) || '–' : number(n)}</span>
-            {path && (
-              <svg
-                className="yl-vis__spark"
-                viewBox="0 0 100 24"
-                preserveAspectRatio="none"
-                aria-hidden
-              >
-                <polyline points={path} />
-              </svg>
-            )}
             <span className="yl-vis__label">{words(label)}</span>
+            <span className="yl-vis__big">{n === null ? words(value) || '–' : number(n)}</span>
             {note && (
-              <span className="yl-vis__delta" data-way={way || undefined}>
-                {note}
-              </span>
+              <Change way={way} better={better ?? spec['better']}>
+                {way ? note.replace(/^[+\-−]\s*/, '') : note}
+              </Change>
             )}
+            {values.length > 1 && <Spark values={values} />}
           </div>
         )
       })}
@@ -263,34 +256,23 @@ function Line({ spec }: Of<{ items: unknown }>) {
         </div>
       </div>
     )
-  const low = Math.min(...values)
-  const high = Math.max(...values)
-  const span = high - low || 1
-  const at = values.map((n, i) => [(i / (values.length - 1)) * 100, 36 - ((n - low) / span) * 32])
-  const line = at.map(([x, y]) => `${x},${y}`).join(' ')
-  const [endX, endY] = at[at.length - 1]!
   const change = first ? ((last - first) / Math.abs(first)) * 100 : 0
   return (
     <div className="yl-vis__line">
       <div className="yl-vis__line-head">
         <span className="yl-vis__big">{number(last, spec.unit)}</span>
         {first !== 0 && Math.round(change) !== 0 && (
-          <span className="yl-vis__delta" data-way={change > 0 ? 'up' : 'down'}>
-            {change > 0 ? '↑' : '↓'} {number(Math.abs(Math.round(change)))}%
-          </span>
+          <Change way={change > 0 ? 'up' : 'down'} better={spec['better']}>
+            {number(Math.abs(Math.round(change)))}%
+          </Change>
         )}
+        <span className="yl-vis__since">since {items[0]![0]}</span>
       </div>
-      <div className="yl-vis__plot">
-        <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden>
-          <polygon className="yl-vis__area" points={`0,40 ${line} 100,40`} />
-          <polyline className="yl-vis__stroke" points={line} />
-        </svg>
-        <span className="yl-vis__dot" style={{ left: `${endX}%`, top: `${(endY! / 40) * 100}%` }} />
-      </div>
-      <div className="yl-vis__axis">
-        <span>{items[0]![0]}</span>
-        <span>{items[items.length - 1]![0]}</span>
-      </div>
+      <LineChart
+        labels={items.map(([label]) => label)}
+        series={[{ name: spec.title || 'Value', values }]}
+        unit={spec.unit}
+      />
     </div>
   )
 }
