@@ -517,7 +517,15 @@ export function ModelPicker({
     const row = sheet.current?.querySelector<HTMLElement>(`[data-row="${card.key}"]`)
     const edge = sheet.current?.getBoundingClientRect()
     if (!row || !edge) return
-    const right = edge.right + CARD_GAP + CARD_W <= innerWidth - EDGE
+    // The card stays over the chat's own column (the card the box sits in), never over a side
+    // panel beside it: with no room on either side of the menu there, it is left out (the menu
+    // names the model; the card only adds its facts and keys).
+    const column = anchor.current?.closest('.nd-main')?.getBoundingClientRect()
+    const lo = column ? column.left : 0
+    const hi = column ? column.right : innerWidth
+    const right = edge.right + CARD_GAP + CARD_W <= hi - EDGE
+    const roomLeft = edge.left - CARD_GAP - CARD_W >= lo + EDGE
+    box.toggleAttribute('data-no-room', !right && !roomLeft)
     const left = right ? edge.right + CARD_GAP : edge.left - CARD_GAP - CARD_W
     const sliding = getComputedStyle(row).translate.split(' ')[1]
     const rests = row.getBoundingClientRect().top - (sliding ? parseFloat(sliding) : 0)
