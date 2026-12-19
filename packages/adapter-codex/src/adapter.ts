@@ -22,7 +22,7 @@ import type {
 } from '@harness/contracts'
 import { UserInputRequestSchema, PRODUCT_NAME } from '@harness/contracts'
 import { mapThreadItem, type CodexThreadItem } from './map-item.js'
-import { orderCodexModels } from './model-order.js'
+import { codexLineage, orderCodexModels } from './model-order.js'
 import {
   JsonRpcError,
   spawnCli,
@@ -1179,6 +1179,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
               defaultServiceTier: String(model.defaultServiceTier),
             }
           : {}),
+        ...codexLineage(model.id),
       }))
 
     // Every listed model appears, so a release needs no change here. Untiered

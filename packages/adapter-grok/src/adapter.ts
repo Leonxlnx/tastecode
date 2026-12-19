@@ -1272,9 +1272,26 @@ export function parseGrokModels(output: string): Model[] {
           }
         : {}),
       serviceTiers: [],
+      ...grokLineage(id),
     })
   }
   return models
+}
+
+/**
+ * The line a Grok id belongs to and its generation there, so a client can
+ * tell the newest generation of each line from the ones it replaced: the
+ * first dotted number is the generation and the other words name the line
+ * (`grok-4.6` is "4.6" of `grok`, `grok-4.7-build-fast` is "4.7" of
+ * `grok-build-fast`). An id without such a number declares none.
+ */
+export function grokLineage(id: string): Pick<Model, 'family' | 'generation'> {
+  const words = id.split('-').filter(Boolean)
+  // Four or more digits in a row is a date or a size, never a generation.
+  const at = words.findIndex((word) => /^\d{1,3}(?:\.\d+)*$/.test(word))
+  if (at < 0) return {}
+  const family = words.filter((_, index) => index !== at).join('-')
+  return /[a-z]/i.test(family) ? { family, generation: words[at]! } : {}
 }
 
 /** `grok-4.5` -> "Grok 4.5" while keeping future catalog ids readable. */
