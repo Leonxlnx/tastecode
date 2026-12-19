@@ -1,0 +1,186 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Markdown } from './Markdown'
+import { loadMath } from './MathFormula'
+import { clean, configFor, type Inks } from './mermaid-engine'
+
+vi.mock('./store', () => ({ openLink: () => {} }))
+vi.mock('../host', () => ({
+  host: { available: false, engine: false, send: () => {}, on: () => () => {} },
+  listAllFiles: async () => ({ files: [] }),
+  listFolder: async () => ({ entries: [] }),
+}))
+vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
+vi.mock('../Tip', () => ({ Tip: () => null }))
+
+/** What a hostile diagram could make a careless renderer hand back. */
+const HOSTILE = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 200 100" onload="window.hit=1">
+  <style>@import url(https://evil.example/x.css); .n{fill:url(https://evil.example/p.png)} .m{marker-end:url(#arrow)}</style>
+  <script>window.hit=2</script>
+  <defs><marker id="arrow"><path d="M0 0L5 5"/></marker></defs>
+  <a href="javascript:window.hit=3" xlink:href="https://evil.example"><text class="n">Go</text></a>
+  <foreignObject width="50" height="20"><div xmlns="http://www.w3.org/1999/xhtml"><img src="x" onerror="window.hit=4"/></div></foreignObject>
+  <image href="https://evil.example/track.png" width="1" height="1"/>
+  <g onclick="window.hit=5" style="fill:url(http://evil.example/a)"><rect width="10" height="10" fill="url(https://evil.example/f)"/></g>
+  <animate attributeName="href" to="javascript:window.hit=6"/>
+  <set attributeName="onclick" to="window.hit=7"/>
+  <use href="#arrow"/><use href="https://evil.example/s.svg#x"/>
+  <path marker-end="url(#arrow)" d="M0 0L10 10"/>
+</svg>`
+
+const drawn = vi.hoisted(() => ({
+  config: [] as unknown[],
+  renders: 0,
+  svg: '',
+}))
+
+vi.mock('mermaid', () => ({
+  default: {
+    initialize: (config: unknown) => drawn.config.push(config),
+    parse: async (source: string) => !source.includes('broken'),
+    render: async () => {
+      drawn.renders++
+      return { svg: drawn.svg }
+    },
+  },
+}))
+
+describe('clean', () => {
+  it('takes out everything that could run, load or link, and keeps the drawing', () => {
+    const svg = clean(HOSTILE)!
+    const markup = new XMLSerializer().serializeToString(svg)
+    for (const bad of ['script', 'foreignObject', 'image', 'animate', '<set', 'onload', 'onclick'])
+      expect(markup).not.toContain(bad)
+    expect(markup).not.toMatch(/evil\.example|javascript:|@import/)
+    // The drawing itself stays: the link's text, in-drawing references, markers.
+    expect(svg.querySelector('text')?.textContent).toBe('Go')
+    expect(svg.querySelector('a')).toBeNull()
+    expect(markup).toContain('marker-end="url(#arrow)"')
+    expect(markup).toContain('href="#arrow"')
+    expect(svg.querySelectorAll('use')).toHaveLength(2)
+    expect(svg.querySelectorAll('use')[1]!.getAttribute('href')).toBeNull()
+  })
+
+  it('reads a link whose xlink prefix is never declared (as Mermaid writes them) and takes it out', () => {
+    const svg = clean(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><a xlink:href="javascript:window.hit=8"><g><text>Click me</text></g></a></svg>',
+    )!
+    expect(svg).not.toBeNull()
+    expect(svg.querySelector('text')?.textContent).toBe('Click me')
+    expect(svg.querySelector('a')).toBeNull()
+    expect(svg.outerHTML).not.toContain('javascript:')
+  })
+
+  it('refuses what is not an SVG', () => {
+    expect(clean('<div>hi</div>')).toBeNull()
+    expect(clean('not markup')).toBeNull()
+  })
+})
+
+describe('configFor', () => {
+  const inks: Inks = {
+    text: 'rgb(1, 1, 1)',
+    text2: 'rgb(2, 2, 2)',
+    text3: 'rgb(3, 3, 3)',
+    line: 'rgb(4, 4, 4)',
+    paper: 'rgb(5, 5, 5)',
+    ground: 'rgb(6, 6, 6)',
+    warn: 'rgb(7, 7, 7)',
+    font: 'Inter',
+    shades: ['rgb(8, 8, 8)'],
+  }
+
+  it('is strict, draws labels as SVG text, and a diagram cannot change that or the look', () => {
+    const config = configFor('dark', inks, 600)
+    expect(config.securityLevel).toBe('strict')
+    expect(config.htmlLabels).toBe(false)
+    expect(config.flowchart?.htmlLabels).toBe(false)
+    expect(config.startOnLoad).toBe(false)
+    for (const key of ['securityLevel', 'htmlLabels', 'themeCSS', 'themeVariables', 'theme'])
+      expect(config.secure).toContain(key)
+    expect(config.themeVariables).toMatchObject({
+      primaryTextColor: 'rgb(1, 1, 1)',
+      pie1: 'rgb(8, 8, 8)',
+    })
+  })
+})
+
+describe('a mermaid block in a reply', () => {
+  let page: HTMLDivElement
+  let root: Root
+
+  beforeAll(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    vi.stubGlobal('IntersectionObserver', undefined)
+  })
+
+  beforeEach(() => {
+    page = document.createElement('div')
+    document.body.append(page)
+    root = createRoot(page)
+    drawn.renders = 0
+    drawn.svg = HOSTILE
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    page.remove()
+  })
+
+  const show = async (text: string, live = false) => {
+    await act(async () => root.render(<Markdown text={text} live={live} />))
+    // The engine loads and draws in later turns of the event loop.
+    for (let i = 0; i < 5; i++) await act(async () => new Promise((done) => setTimeout(done, 0)))
+  }
+
+  it('is its source while the block still streams, and is not drawn yet', async () => {
+    await show('Here:\n\n```mermaid\ngraph TD\n  A-->B', true)
+    expect(page.querySelector('.yl-md__code pre')?.textContent).toContain('A-->B')
+    expect(page.querySelector('.f-mermaid')).toBeNull()
+    expect(drawn.renders).toBe(0)
+  })
+
+  it('is drawn once complete, cleaned, with Source and Copy in its corner', async () => {
+    await show('```mermaid\ngraph TD\n  A-->Done\n```')
+    const view = page.querySelector('.f-mermaid__view')!
+    expect(view.querySelector('svg')).not.toBeNull()
+    expect(view.innerHTML).not.toMatch(/script|onload|onclick|evil\.example|foreignObject/)
+    expect((globalThis as { hit?: number }).hit).toBeUndefined()
+    const pills = [...page.querySelectorAll('.f-code-pill')].map((b) => b.textContent)
+    expect(pills).toEqual(['Source', 'Copy'])
+    // Source shows the text as code, with a way back.
+    await act(async () => (page.querySelector('.f-code-pill') as HTMLButtonElement).click())
+    expect(page.querySelector('pre')?.textContent).toContain('A-->Done')
+    expect([...page.querySelectorAll('.f-code-pill')].map((b) => b.textContent)).toContain(
+      'Diagram',
+    )
+  })
+
+  it('stays its source, quietly, when it does not parse', async () => {
+    await show('```mermaid\nbroken diagram\n```')
+    expect(page.querySelector('.f-mermaid')).toBeNull()
+    expect(page.querySelector('pre')?.textContent).toContain('broken diagram')
+    expect(page.textContent).not.toMatch(/error/i)
+  })
+
+  it('draws formulas and a diagram in the same reply', async () => {
+    await loadMath()
+    await show(
+      "The step is $x_{n+1} = x_n - \\eta f'(x_n)$, and in full:\n\n$$\nE = mc^2\n$$\n\n```mermaid\ngraph LR\n  Step-->Next\n```\n\nDone.",
+    )
+    expect(page.querySelectorAll('.yl-math:not(.yl-math--source)').length).toBeGreaterThanOrEqual(2)
+    expect(page.querySelector('.f-mermaid__view svg')).not.toBeNull()
+    expect(page.textContent).toContain('Done.')
+  })
+
+  it('leaves a plain code block with an ASCII drawing as it is', async () => {
+    const ascii = '```\n+---+   +---+\n| A |-->| B |\n+---+   +---+\n```'
+    await show(ascii)
+    expect(page.querySelector('pre')?.textContent).toBe(
+      '+---+   +---+\n| A |-->| B |\n+---+   +---+',
+    )
+    expect(page.querySelector('.f-mermaid')).toBeNull()
+  })
+})

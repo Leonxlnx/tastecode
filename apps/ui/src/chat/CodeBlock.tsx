@@ -10,7 +10,15 @@
  * Wrap is one choice for every block, kept. Download saves the block as a file named for its
  * language (`code.ts`). Styles: his chat.css (`.yl-md__code`), styles/features/code.css.
  */
-import { Fragment, memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import { GROUP_LINES, mergePaint, splitLines, type Coloured, type Line } from './code-lines'
 import {
   fileOf,
@@ -95,7 +103,19 @@ function download(text: string, file: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export function CodeBlock({ lang, text, closed }: { lang: string; text: string; closed: boolean }) {
+/** `extra`: a control of the block's owner, first among the block's own (a diagram's
+    "Diagram", Mermaid.tsx). */
+export function CodeBlock({
+  lang,
+  text,
+  closed,
+  extra,
+}: {
+  lang: string
+  text: string
+  closed: boolean
+  extra?: ReactNode
+}) {
   const root = useRef<HTMLDivElement>(null)
   const painter = useRef<Painter | null>(null)
   // A block painted before (the chat opened again) has its colours at once.
@@ -142,6 +162,7 @@ export function CodeBlock({ lang, text, closed }: { lang: string; text: string; 
       </pre>
       <span className="f-code-bar">
         <span className="f-code-lang">{labelOf(lang)}</span>
+        {extra}
         <button className="f-code-pill" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
           Wrap
         </button>

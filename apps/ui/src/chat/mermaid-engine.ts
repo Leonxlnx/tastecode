@@ -1,0 +1,348 @@
+/**
+ * Draws a ```mermaid block's source into an SVG element (Mermaid.tsx shows it). Mermaid is
+ * big, so it's loaded the first time a finished block asks for it, never with the app and
+ * never while a reply streams; one drawing runs at a time (Mermaid keeps global state), and
+ * what was drawn is kept, so a chat opened again shows its diagrams at once.
+ *
+ * Nothing in a diagram's text may run or reach out: Mermaid runs with securityLevel strict
+ * (labels as plain SVG text, no links, no click handlers) and the diagram can't change that
+ * or the look from inside (`secure` below); what it hands back is cleaned once more here
+ * (`clean`) before it is put into the page as elements, never as HTML.
+ */
+import type { MermaidConfig } from 'mermaid'
+
+export type Look = 'light' | 'dark'
+
+/** The app's inks, as plain colours Mermaid can compute with. */
+export type Inks = {
+  text: string
+  text2: string
+  text3: string
+  line: string
+  paper: string
+  ground: string
+  warn: string
+  font: string
+  /** Mixes of the text over the ground, strongest first: pie slices and the like. */
+  shades: string[]
+}
+
+type Engine = (typeof import('mermaid'))['default']
+
+let engine: Promise<Engine> | null = null
+const load = () => (engine ??= import('mermaid').then((module) => module.default))
+
+let turn: Promise<unknown> = Promise.resolve()
+let made = 0
+
+const KEPT = 60
+const kept = new Map<string, SVGSVGElement | 'failed'>()
+
+const keyOf = (look: Look, source: string) => `${look}\n${source}`
+
+/** What was drawn for this source and look before, if anything (a copy to put in a page). */
+export function keptDiagram(look: Look, source: string): SVGSVGElement | 'failed' | undefined {
+  const found = kept.get(keyOf(look, source))
+  return found === undefined || found === 'failed'
+    ? found
+    : (found.cloneNode(true) as SVGSVGElement)
+}
+
+function keep(key: string, value: SVGSVGElement | 'failed') {
+  kept.delete(key)
+  kept.set(key, value)
+  while (kept.size > KEPT) kept.delete(kept.keys().next().value!)
+}
+
+/** Keys a diagram's own `%%{init}%%` or front matter may not set: how safe it is and how it looks. */
+const SECURE = [
+  'secure',
+  'securityLevel',
+  'startOnLoad',
+  'maxTextSize',
+  'suppressErrorRendering',
+  'maxEdges',
+  'theme',
+  'themeVariables',
+  'themeCSS',
+  'darkMode',
+  'fontFamily',
+  'altFontFamily',
+  'htmlLabels',
+  'dompurifyConfig',
+  'look',
+  'handDrawnSeed',
+  'layout',
+  'elk',
+  'deterministicIds',
+  'deterministicIDSeed',
+  'legacyMathML',
+  'forceLegacyMathML',
+]
+
+export function configFor(look: Look, inks: Inks, width: number): MermaidConfig {
+  const { text, text2, text3, line, paper, ground, warn, font, shades } = inks
+  const pie = Object.fromEntries(shades.map((shade, i) => [`pie${i + 1}`, shade]))
+  const scale = Object.fromEntries(
+    shades.flatMap((shade, i) => [
+      [`cScale${i}`, shade],
+      [`cScaleLabel${i}`, text],
+    ]),
+  )
+  const off = { useMaxWidth: false }
+  return {
+    startOnLoad: false,
+    securityLevel: 'strict',
+    suppressErrorRendering: true,
+    secure: SECURE,
+    htmlLabels: false,
+    theme: 'base',
+    darkMode: look === 'dark',
+    fontFamily: font,
+    fontSize: 13,
+    themeVariables: {
+      darkMode: look === 'dark',
+      fontFamily: font,
+      fontSize: '13px',
+      background: ground,
+      primaryColor: paper,
+      primaryTextColor: text,
+      primaryBorderColor: text3,
+      secondaryColor: ground,
+      secondaryTextColor: text,
+      secondaryBorderColor: text3,
+      tertiaryColor: ground,
+      tertiaryTextColor: text,
+      tertiaryBorderColor: line,
+      mainBkg: paper,
+      nodeBorder: text3,
+      nodeTextColor: text,
+      textColor: text,
+      titleColor: text,
+      lineColor: text2,
+      clusterBkg: ground,
+      clusterBorder: line,
+      edgeLabelBackground: ground,
+      noteBkgColor: ground,
+      noteTextColor: text,
+      noteBorderColor: text3,
+      actorBkg: paper,
+      actorBorder: text3,
+      actorTextColor: text,
+      actorLineColor: text3,
+      signalColor: text2,
+      signalTextColor: text,
+      labelBoxBkgColor: paper,
+      labelBoxBorderColor: text3,
+      labelTextColor: text,
+      loopTextColor: text,
+      activationBkgColor: ground,
+      activationBorderColor: text3,
+      sequenceNumberColor: paper,
+      classText: text,
+      attributeBackgroundColorOdd: paper,
+      attributeBackgroundColorEven: ground,
+      transitionColor: text2,
+      transitionLabelColor: text2,
+      stateLabelColor: text,
+      stateBkg: paper,
+      labelBackgroundColor: ground,
+      compositeBackground: ground,
+      compositeTitleBackground: paper,
+      altBackground: ground,
+      innerEndBackground: text3,
+      specialStateColor: text2,
+      ...pie,
+      pieStrokeColor: ground,
+      pieStrokeWidth: '1px',
+      pieOuterStrokeColor: line,
+      pieOuterStrokeWidth: '1px',
+      pieTitleTextColor: text,
+      pieSectionTextColor: text,
+      pieTitleTextSize: '15px',
+      pieSectionTextSize: '12px',
+      pieLegendTextSize: '13px',
+      pieLegendTextColor: text,
+      pieOpacity: '1',
+      ...scale,
+      sectionBkgColor: ground,
+      altSectionBkgColor: paper,
+      sectionBkgColor2: ground,
+      taskBkgColor: shades[2] ?? text3,
+      taskBorderColor: text3,
+      taskTextColor: text,
+      taskTextLightColor: text,
+      taskTextOutsideColor: text,
+      taskTextDarkColor: text,
+      activeTaskBkgColor: shades[3] ?? ground,
+      activeTaskBorderColor: text2,
+      doneTaskBkgColor: shades[4] ?? ground,
+      doneTaskBorderColor: text3,
+      critBkgColor: warn,
+      critBorderColor: warn,
+      todayLineColor: text2,
+      gridColor: line,
+      excludeBkgColor: ground,
+      relationColor: text2,
+      relationLabelColor: text,
+      relationLabelBackground: ground,
+      git0: shades[0],
+      gitBranchLabel0: paper,
+    },
+    flowchart: { ...off, htmlLabels: false, curve: 'basis', padding: 12 },
+    sequence: {
+      ...off,
+      mirrorActors: false,
+      width: 120,
+      height: 36,
+      actorMargin: 48,
+      boxMargin: 8,
+      messageMargin: 32,
+      actorFontSize: 13,
+      messageFontSize: 13,
+      noteFontSize: 12,
+    },
+    class: { ...off, htmlLabels: false },
+    state: { ...off },
+    er: { ...off },
+    gantt: {
+      ...off,
+      useWidth: Math.max(320, Math.round(width)),
+      axisFormat: '%b %-d',
+      tickInterval: '1day',
+      fontSize: 12,
+      sectionFontSize: 12,
+      barHeight: 22,
+      barGap: 6,
+      topPadding: 40,
+    },
+    pie: { ...off },
+    mindmap: { ...off },
+    journey: { ...off },
+    timeline: { ...off },
+    gitGraph: { ...off },
+    quadrantChart: { ...off },
+    requirement: { ...off },
+    sankey: { ...off },
+    xyChart: { ...off },
+    block: { ...off },
+    architecture: { ...off },
+  }
+}
+
+/** Elements that can run something, load something, link somewhere or show HTML. */
+const DROP = new Set([
+  'script',
+  'foreignobject',
+  'iframe',
+  'object',
+  'embed',
+  'image',
+  'audio',
+  'video',
+  'animate',
+  'animatemotion',
+  'animatetransform',
+  'set',
+  'discard',
+  'handler',
+  'listener',
+])
+
+/** `url(...)` that points anywhere but into the drawing itself. */
+const OUTSIDE = /url\(\s*(?!['"]?#)[^)]*\)/gi
+
+const cleanCss = (css: string) => css.replace(/@import[^;]*;?/gi, '').replace(OUTSIDE, 'none')
+
+/**
+ * The SVG element of some markup. As XML first; Mermaid's links can come back with an
+ * `xlink:` prefix it never declares, which XML refuses, so then as HTML, whose parser
+ * reads SVG leniently (a parsed document runs nothing).
+ */
+function readSvg(markup: string): Element | null {
+  const xml = new DOMParser().parseFromString(markup, 'image/svg+xml')
+  if (
+    xml.documentElement.nodeName.toLowerCase() === 'svg' &&
+    !xml.getElementsByTagName('parsererror').length
+  )
+    return xml.documentElement
+  if (!/^\s*<svg[\s>]/i.test(markup)) return null
+  const html = new DOMParser().parseFromString(markup, 'text/html')
+  return html.body.firstElementChild?.localName === 'svg' ? html.body.firstElementChild : null
+}
+
+/**
+ * Takes out of an SVG whatever could run, load or link: scripts, embedded HTML, pictures,
+ * animations (they can rewrite a link), every `on…` handler, every reference that leaves the
+ * drawing, and links (their text stays). Returns the cleaned root, or null if it isn't an SVG.
+ */
+export function clean(markup: string): SVGSVGElement | null {
+  const root = readSvg(markup)
+  if (!root) return null
+  const walk = (el: Element) => {
+    // Copies: both change while they're walked.
+    for (const child of Array.from(el.children)) {
+      const name = child.localName.toLowerCase()
+      if (DROP.has(name)) {
+        child.remove()
+        continue
+      }
+      walk(child)
+      if (name === 'a') child.replaceWith(...child.childNodes)
+    }
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase()
+      const value = attr.value
+      if (name.startsWith('on')) el.removeAttributeNode(attr)
+      else if ((name === 'href' || name.endsWith(':href')) && !value.trim().startsWith('#'))
+        el.removeAttributeNode(attr)
+      else if (name === 'style') el.setAttribute(attr.name, cleanCss(value))
+      else if (/url\(/i.test(value) && OUTSIDE.test(value)) el.removeAttributeNode(attr)
+      OUTSIDE.lastIndex = 0
+    }
+    if (el.localName.toLowerCase() === 'style') el.textContent = cleanCss(el.textContent ?? '')
+  }
+  walk(root)
+  return root as unknown as SVGSVGElement
+}
+
+/**
+ * Draws a source in the given look. Resolves with the SVG (a copy to put in the page), or
+ * 'failed' when it doesn't parse or can't be drawn: then the source is shown as it is.
+ */
+export function drawDiagram(
+  look: Look,
+  source: string,
+  inks: Inks,
+  width: number,
+): Promise<SVGSVGElement | 'failed'> {
+  const key = keyOf(look, source)
+  const before = keptDiagram(look, source)
+  if (before) return Promise.resolve(before)
+  const job = turn.then(async (): Promise<SVGSVGElement | 'failed'> => {
+    const again = keptDiagram(look, source)
+    if (again) return again
+    const id = `yl-mermaid-${++made}`
+    try {
+      const mermaid = await load()
+      mermaid.initialize(configFor(look, inks, width))
+      if (!(await mermaid.parse(source, { suppressErrors: true }))) {
+        keep(key, 'failed')
+        return 'failed'
+      }
+      const { svg } = await mermaid.render(id, source)
+      const drawn = clean(svg)
+      keep(key, drawn ?? 'failed')
+      return drawn ? (drawn.cloneNode(true) as SVGSVGElement) : 'failed'
+    } catch {
+      keep(key, 'failed')
+      return 'failed'
+    } finally {
+      // Mermaid leaves its scratch box behind when a drawing throws.
+      document.getElementById(`d${id}`)?.remove()
+      document.getElementById(id)?.remove()
+    }
+  })
+  turn = job.catch(() => {})
+  return job
+}
