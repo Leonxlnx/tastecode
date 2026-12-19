@@ -1940,6 +1940,21 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   padding: 2px 0;
 }
 
+/* Four or eight figures never break three and one: four across when they fit, otherwise two by two. */
+.yl-vis__body:has(> .yl-vis__stats:is([data-n='4'], [data-n='8'])) {
+  container-type: inline-size;
+}
+
+.yl-vis__stats:is([data-n='4'], [data-n='8']) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container (min-width: 600px) {
+  .yl-vis__stats:is([data-n='4'], [data-n='8']) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 .yl-vis__stat {
   display: flex;
   flex-direction: column;
