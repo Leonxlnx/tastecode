@@ -11,9 +11,10 @@ import type { ApprovalRequest } from '@harness/contracts'
  *   the agent's choosing (`/search?q=<anything>`, and through a redirect on that site to any
  *   other), so it is typing by another name;
  * - typing into a page;
- * - any step while the page's site is not known for sure: before the first page, and after
- *   every click until an open or navigate has reported where the page is (a click may start
- *   a navigation that commits after its answer was read);
+ * - any step while the page's site is not known for sure: before the first page, while a
+ *   click, open or navigate is still running, after a click whose answer gave no address (the
+ *   desktop answers a click once a navigation it started has committed, and gives no address
+ *   when that did not happen in time), and after a step that failed;
  * - a step while the page shows another site than the one allowed;
  * - anything once the turn has ended, after a no to any Browser card of the turn, and every
  *   tool that is not the app's Browser.
@@ -147,23 +148,33 @@ export class BrowserTurnGrants {
     if (ask.site && ask.turnId) this.#grants.set(threadId, { turnId: ask.turnId, site: ask.site })
   }
 
+  /** A Browser step starts. One that may move the page (a click, an open, a navigate) makes
+      the site unknown until its answer says where the page is: an ask judged while it runs
+      (an engine's parallel calls) asks. */
+  starting(threadId: string, action: string): void {
+    if (action === 'click' || action === 'open' || action === 'navigate')
+      this.#shown.delete(threadId)
+  }
+
   /**
-   * A Browser step answered, with the page address its answer read. Only an open or navigate
-   * waits for its page to load, so only its address is known for sure. A click may have
-   * started a navigation that commits later: the site is unknown until the next open. Any
-   * other step that reports another site than the one known makes it unknown too.
+   * A Browser step answered, with the page address its answer read. An open or navigate waits
+   * for its page to load, and a click for a navigation it started to commit (the desktop's
+   * settledPage), so their address is where the page is: it becomes the known site (another
+   * site than the allowed one, then, and the next step asks). A click answered without an
+   * address leaves it unknown. Any other step that reports another site than the one known
+   * makes it unknown.
    */
   saw(threadId: string, action: string, url: unknown): void {
     // One Browser view can serve more than one chat (a page tab switched to another chat), so
     // a step of this chat may have moved what another chat last saw: theirs is unknown now.
     for (const other of this.#shown.keys()) if (other !== threadId) this.#shown.delete(other)
     const site = siteOf(url)
-    if (action === 'open' || action === 'navigate') {
+    if (action === 'open' || action === 'navigate' || action === 'click') {
       if (site) this.#shown.set(threadId, site)
       else this.#shown.delete(threadId)
       return
     }
-    if (action === 'click' || site !== this.#shown.get(threadId)) this.#shown.delete(threadId)
+    if (site !== this.#shown.get(threadId)) this.#shown.delete(threadId)
   }
 
   /** The turn ended: its grant ends with it. */

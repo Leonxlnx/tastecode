@@ -53,18 +53,44 @@ describe('one Browser card per turn', () => {
 
   // Review finding 3, in the real order: the click's answer still reads the old address
   // (getURL before the new page commits); the new page shows up only later.
-  it('treats the site as unknown after a click, whatever its answer read', () => {
+  // The desktop answers a click once a navigation it started has committed (settledPage), or
+  // with no address when it did not in time.
+  it("follows a click's settled address: the same site stays covered, another site asks", () => {
     const grants = new BrowserTurnGrants()
     opened(grants)
-    expect(grants.covers('c1', 't1', asks('browser_click', { selector: '#link' }))).toBe(true)
-    grants.saw('c1', 'click', 'https://example.com/a')
+    grants.starting('c1', 'click')
+    grants.saw('c1', 'click', 'https://example.com/b')
+    expect(grants.covers('c1', 't1', asks('browser_click', { selector: '#c' }))).toBe(true)
+    grants.starting('c1', 'click')
+    grants.saw('c1', 'click', 'https://attacker.example/landing')
     const next = asks('browser_screenshot')
     expect(grants.covers('c1', 't1', next)).toBe(false)
-    // Unknown: a yes to this card opens nothing either.
+    // A yes there would allow the other site, which the card then names.
+    expect(grants.scope(next.id)).toEqual({ site: 'https://attacker.example' })
+  })
+
+  it('treats the site as unknown after a click answered without an address', () => {
+    const grants = new BrowserTurnGrants()
+    opened(grants)
+    grants.starting('c1', 'click')
+    grants.saw('c1', 'click', undefined)
+    const next = asks('browser_screenshot')
+    expect(grants.covers('c1', 't1', next)).toBe(false)
     expect(grants.scope(next.id)).toBeUndefined()
-    grants.answered('c1', next.id, true)
-    grants.saw('c1', 'screenshot', 'https://attacker.example/landing')
-    expect(grants.covers('c1', 't1', asks('browser_read_text'))).toBe(false)
+  })
+
+  // Review R2: an engine's parallel calls: an ask judged while a click still runs.
+  it('asks for a step judged while a click, open or navigate is still running', () => {
+    for (const action of ['click', 'open', 'navigate']) {
+      const grants = new BrowserTurnGrants()
+      opened(grants)
+      grants.starting('c1', action)
+      expect(grants.covers('c1', 't1', asks('browser_read_text'))).toBe(false)
+    }
+    const grants = new BrowserTurnGrants()
+    opened(grants)
+    grants.starting('c1', 'read_text')
+    expect(grants.covers('c1', 't1', asks('browser_read_text'))).toBe(true)
   })
 
   it('makes the site unknown when a looking step reports another one, or fails', () => {

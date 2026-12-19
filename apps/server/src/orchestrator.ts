@@ -1002,6 +1002,7 @@ export class Orchestrator {
             // Each answer says which page the chat's Browser shows, so the turn's grant knows
             // when the page has left the site the user allowed.
             run: async (caller, request, signal) => {
+              this.#browserGrants.starting(caller.threadId, request.action)
               try {
                 const answer = await handlers.browserTools!.run(caller, request, signal)
                 this.#browserGrants.saw(caller.threadId, request.action, answer.url)

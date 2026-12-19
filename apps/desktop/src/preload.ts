@@ -95,6 +95,7 @@ const api = {
     webContentsId: number,
     act:
       | { kind: 'page' }
+      | { kind: 'settled' }
       | { kind: 'script'; code: string }
       | { kind: 'capture' }
       | { kind: 'load'; url: string },
