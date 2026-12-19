@@ -28,8 +28,13 @@ describe('an account at its limit in Settings › Agents', () => {
       account({ standing: 'held', until: NOW + 117 * 60_000 } as Partial<AgentAccount>),
       NOW,
     )
-    expect(state.text).toMatch(/^At its limit, back \d{1,2}:\d{2}/)
+    // Short, as the sidebar's limit card says it; in full on hover.
+    expect(state.text).toMatch(/^Back \d{1,2}:\d{2}/)
+    expect(state.title).toMatch(/^At its limit, back \d{1,2}:\d{2}/)
     expect(state.whole).toBe(true)
+    expect(standingText(account({ standing: 'held' } as Partial<AgentAccount>), NOW).text).toBe(
+      'At its limit',
+    )
   })
 
   it('keeps the whole line and lets the name give way', () => {
