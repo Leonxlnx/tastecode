@@ -128,6 +128,8 @@ export class DemoServer {
   #push: DemoPush
   #now: () => number
   #usageResetAt: number | undefined
+  /** The stand-in limit-reset dialogs open now (`usage.openLimitReset`). */
+  #resetTerminals = new Set<string>()
   #timing: DemoTiming
   #projects: DemoProjectState[] = []
   #threads = new Map<string, DemoThread>()
@@ -919,6 +921,18 @@ export class DemoServer {
       },
       'usage.history': ({ range }) => this.#usageHistory(range),
       'usage.consumeReset': () => ({ outcome: 'nothingToReset' }),
+      // A stand-in for an engine's own limit-reset dialog: it spends nothing and ends on any key.
+      'usage.openLimitReset': () => {
+        const terminalId = `reset-${randomId()}`
+        this.#resetTerminals.add(terminalId)
+        this.#later(this.#timing.stepMs, () =>
+          this.#push('terminal.output', {
+            terminalId,
+            data: 'Design sandbox: a stand-in for the agent’s own limit-reset dialog. Nothing is spent here.\r\nPress any key to close it. ',
+          }),
+        )
+        return { terminalId }
+      },
 
       'sidebar.settings': () => this.#sidebar,
       'sidebar.updateSettings': ({ mode, autoSettleDays }) => {
@@ -1182,6 +1196,10 @@ export class DemoServer {
         return { terminalId }
       },
       'terminal.input': ({ terminalId, data }) => {
+        if (this.#resetTerminals.delete(terminalId)) {
+          this.#push('terminal.exit', { terminalId, exitCode: 0 })
+          return {}
+        }
         this.#push('terminal.output', { terminalId, data: data.replace(/\r/g, '\r\n$ ') })
         return {}
       },
