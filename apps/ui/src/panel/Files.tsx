@@ -72,6 +72,11 @@ const FIRST_ENTRIES = 400
 const PUSH_MS = 420
 const OPEN_ON_HOVER_MS = 650
 const NOTICE_MS = 3200
+
+/** Copies a path; says so in the panel's notice when the clipboard refuses (the window not
+    focused, no clipboard), as the other actions here say when they fail. */
+export const copyPath = (path: string, say: (text: string) => void): Promise<void> =>
+  copyText(path).catch(() => say("Couldn't copy the path."))
 const DRAG_TYPE = 'application/x-yolren-path'
 const FRESH_MS = 1400
 const FIELD_CLOSE_MS = 160
@@ -556,8 +561,8 @@ export function FilesPane({ active }: PaneProps) {
     else if (id === 'new-folder') void startNew(true, path)
     else if (id === 'rename') startRename(path)
     else if (id === 'duplicate') void duplicate(path, dir)
-    else if (id === 'copy-path') void copyText(path).catch(() => {})
-    else if (id === 'copy-relative') void copyText(path.slice(root.length + 1)).catch(() => {})
+    else if (id === 'copy-path') void copyPath(path, say)
+    else if (id === 'copy-relative') void copyPath(path.slice(root.length + 1), say)
     else if (id === 'reveal') revealEntry(path)
     else if (id === 'browser' || id === 'system') openOther(path, dir, id)
   }

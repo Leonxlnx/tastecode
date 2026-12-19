@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Agent, AgentId } from '@yolren/contracts'
 import {
   accountOf,
+  limitName,
   logoFor,
   nameOf,
   settled,
@@ -94,7 +95,7 @@ function wordsFor(state: Agents, seen: number, now: number): Words | null {
       key: `out-${agent.id}-${account.id}`,
       logos: [agent.id],
       title: `${agent.name} is at its limit`,
-      line: `${short(agent, account.id)} used up its ${full?.label ?? 'limit'}. ${back}`.trim(),
+      line: `${short(agent, account.id)} has reached its ${limitName(full?.label)}. ${back}`.trim(),
       action: { label: 'Accounts', open: true },
     }
   }
