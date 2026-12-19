@@ -34,6 +34,7 @@ const HELPERS = [
     flags: ['-fobjc-arc', '-fobjc-arc-exceptions'],
     frameworks: [
       'Foundation',
+      'AppKit',
       'ApplicationServices',
       'Carbon',
       'CoreText',
