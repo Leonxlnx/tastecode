@@ -110,14 +110,23 @@ export function FileLink({
 }
 
 /**
- * Whether a link's words name another file than the one it opens (`[report.pdf](tools/x.chm)`):
- * words that end like a file name or hold a path, whose last part isn't the target's.
+ * Whether a link's words are anything but the file's own name (`[report.pdf](tools/x.chm)`,
+ * `[the report](x.pdf)`): only a link that shows the name it opens may open outside the app.
+ * The words are compared as a person reads them: look-alike characters folded (NFKC), invisible
+ * marks dropped, a trailing dot or a :line removed, case ignored.
  */
 export function masks(words: string, path: string): boolean {
-  const shown = words.trim().replace(/:\d+(?::\d+)?$/, '')
-  if (!/\.[a-z0-9]{1,10}$/i.test(shown) && !/[\\/]/.test(shown)) return false
-  const last = (text: string) => text.split(/[\\/]/).pop()!.toLowerCase()
-  return last(shown) !== last(path)
+  const seen = (text: string) =>
+    text
+      .normalize('NFKC')
+      .replace(/[\u00ad\u200b-\u200f\u2060-\u2064\ufeff\u202a-\u202e]/g, '')
+      .replace(/\u2024/g, '.')
+      .trim()
+      .replace(/:\d+(?::\d+)?$/, '')
+      .replace(/[.\s]+$/, '')
+      .toLowerCase()
+  const last = (text: string) => seen(text).split(/[\\/]/).pop() ?? ''
+  return last(words) !== last(path)
 }
 
 /** Running text with the files it names (`src/a.ts`, `a.ts:12`) as `FileLink`s. */

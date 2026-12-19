@@ -270,7 +270,12 @@ describe('the four ways to open a named file', () => {
     click(link('tools/report.chm'), { ...ctrl, shiftKey: true })
     await settle()
     expect(panel.opened).toEqual([])
-    // Words that are no file name (the guide) mask nothing.
+    // Words that are not the file's own name mask it too; the file's own name opens it.
+    click(link('docs/report.pdf'), ctrl)
+    await settle()
+    expect(shell.openProjectFile).not.toHaveBeenCalled()
+    await draw(reply('Open [report.pdf](docs/report.pdf).'))
+    await settle()
     click(link('docs/report.pdf'), ctrl)
     await settle()
     expect(shell.openProjectFile).toHaveBeenCalledWith(`${ROOT}/docs/report.pdf`, ROOT)
@@ -330,6 +335,21 @@ describe('the four ways to open a named file', () => {
     expect(rows.join('|')).toMatch(/Copy path/)
     expect(shell.openProjectFile).not.toHaveBeenCalled()
     expect(panel.opened).toEqual([])
+  })
+})
+
+describe('a link whose words are not its file', () => {
+  it('is masked for every way out of the app, look-alikes and trailing dots included', async () => {
+    const { masks } = await import('../features/links/ChatLinks')
+    expect(masks('report.pdf', 'docs/report.pdf')).toBe(false)
+    expect(masks('docs/report.pdf', 'docs/report.pdf')).toBe(false)
+    expect(masks('src/a.ts:12:5', 'src/a.ts')).toBe(false)
+    expect(masks('report.pdf.', 'docs/report.pdf')).toBe(false)
+    expect(masks('the report', 'docs/report.pdf')).toBe(true)
+    expect(masks('quarterly-report.pdf', 'tools/report.chm')).toBe(true)
+    expect(masks('report\u2024pdf', 'docs/report.pdf')).toBe(false)
+    expect(masks('report.pdf\u200b', 'docs/report.pdf')).toBe(false)
+    expect(masks('rep\u200bort.pdf', 'docs/other.pdf')).toBe(true)
   })
 })
 
