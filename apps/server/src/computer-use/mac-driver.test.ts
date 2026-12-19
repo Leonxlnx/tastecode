@@ -262,6 +262,7 @@ describe.runIf(process.platform === 'darwin')('macOS computer-use helper', () =>
         '-mmacosx-version-min=14.0',
         ...[
           'Foundation',
+          'AppKit',
           'ApplicationServices',
           'Carbon',
           'CoreText',
