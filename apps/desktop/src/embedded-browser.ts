@@ -9,6 +9,7 @@ import type {
   WebPreferences,
 } from 'electron'
 import { boundConsoleMessages, endFloodingPage, slowDownPage } from './browser-console.js'
+import { isPageUrl, PAGE_SCHEME, projectPages, refuseFileRequest } from './project-pages.js'
 import { tellBrowserPageFlooded, type BrowserEmbedder } from './browser-page-state.js'
 import type { BrowserPermissions } from './browser-permissions.js'
 import {
@@ -187,10 +188,10 @@ export function configureEmbeddedBrowser(
     // opens a pop-up window only under its own rules.
     ;(webPreferences as WebPreferences & { disablePopups?: boolean }).disablePopups = false
 
-    const src = params['src']
-    // A file on this computer only in the user's own tab (the app asks for it: features/links).
+    // A chat's own page (project-pages.ts) only in the user's own tab, never the agent's.
     const userTab = webPreferences.partition === BROWSER_PARTITION
-    if (!isBrowserGuestUrl(src, true) && !(userTab && isLocalFileUrl(src))) event.preventDefault()
+    const src = params['src']
+    if (!isBrowserGuestUrl(src, true) && !(userTab && isPageUrl(src))) event.preventDefault()
   })
 
   owner.on('did-attach-webview', (_event, guest) => {
@@ -369,12 +370,19 @@ export function guardBrowserContents(
     window.destroy()
   })
 
-  // The user's own tab may show a file on this computer, which the app opens there; a page goes
-  // from one such file to another (a link in a local page), never from the web to a file.
+  // A chat's own page stays in the user's own tab: the app opens it there, and a page moves only
+  // to another page of the same chat's folder (same grant). The web never reaches one.
   const userTab = () => browserSessionKind(contents.session) === 'user'
+  const samePages = (url: string) => {
+    try {
+      return new URL(url).host === new URL(contents.getURL()).host && isPageUrl(contents.getURL())
+    } catch {
+      return false
+    }
+  }
   contents.on('will-navigate', (event, url) => {
     if (isBrowserGuestUrl(url)) return
-    if (userTab() && isLocalFileUrl(url) && isLocalFileUrl(contents.getURL())) return
+    if (userTab() && isPageUrl(url) && samePages(url)) return
     event.preventDefault()
   })
   contents.on('will-redirect', (event, url) => {
@@ -385,7 +393,7 @@ export function guardBrowserContents(
     gate.reset()
     pressed.reset()
     // A page that still ends up off the web gets unloaded.
-    if (!isBrowserGuestUrl(url, true) && !(userTab() && isLocalFileUrl(url))) {
+    if (!isBrowserGuestUrl(url, true) && !(userTab() && isPageUrl(url))) {
       void contents.loadURL('about:blank').catch(() => {})
     }
   })
@@ -409,20 +417,6 @@ function isBrowserGuestUrl(value: unknown, allowBlank = false): value is string 
     // page pull link-local metadata endpoints or LAN services into this
     // shared session.
     return url.protocol === 'http:' && isLoopbackHostname(url.hostname)
-  } catch {
-    return false
-  }
-}
-
-/**
- * A file on this computer: a file: address with no host (a share on another machine, \\host\a,
- * is never one).
- */
-export function isLocalFileUrl(value: unknown): value is string {
-  if (typeof value !== 'string') return false
-  try {
-    const url = new URL(value)
-    return url.protocol === 'file:' && url.hostname === ''
   } catch {
     return false
   }
@@ -490,10 +484,16 @@ export function configureBrowserSession(
       cancel:
         details.resourceType === 'mainFrame' &&
         !isBrowserGuestUrl(details.url, true) &&
-        !(kind === 'user' && isLocalFileUrl(details.url)) &&
+        !(kind === 'user' && isPageUrl(details.url)) &&
         !isExtensionBackground(details.url, details.webContents),
     })
   })
+  // No file: request at all, of any kind (page, frame, picture, script) and to any host: a
+  // file://host/... address would reach another machine over the network. A chat's pages come
+  // from the app's own scheme, which only the user's session serves.
+  browserSession.protocol?.handle('file', refuseFileRequest)
+  if (kind === 'user')
+    browserSession.protocol?.handle(PAGE_SCHEME, (request) => projectPages.serve(request))
   if (kind !== 'user') {
     browserSession.setPermissionCheckHandler(() => false)
     browserSession.setPermissionRequestHandler((_contents, _permission, callback) =>

@@ -12,7 +12,6 @@ import {
   configureEmbeddedBrowser,
   guestPartition,
   isAgentSessionGuest,
-  isLocalFileUrl,
   setAgentDrivenGuest,
 } from './embedded-browser.js'
 import { KEY_HELD_MS, MAX_OPEN_POPUPS, POPUP_GESTURE_MS } from './browser-popups.js'
@@ -82,8 +81,7 @@ describe('embedded browser guest', () => {
       webSecurity: false,
     }
 
-    // A file on this computer may open in the user's own tab; a share on another machine never.
-    willAttach(event, preferences, { src: 'file://server/private/data' })
+    willAttach(event, preferences, { src: 'file:///private/data' })
 
     expect(event.preventDefault).toHaveBeenCalledOnce()
     expect(preferences).toMatchObject({
@@ -362,20 +360,14 @@ describe('embedded browser guest', () => {
     expect(guestListeners.has('did-start-navigation')).toBe(false)
   })
 
-  it('shows a file on this computer only in the user’s own tab, never from the web', () => {
-    expect(isLocalFileUrl('file:///C:/work/site/index.html')).toBe(true)
-    expect(isLocalFileUrl('file:///home/a/index.html')).toBe(true)
-    expect(isLocalFileUrl('file://server/share/a.html')).toBe(false)
-    expect(isLocalFileUrl('https://example.com/')).toBe(false)
-    // What an agent's tools may load stays the web.
-    expect(() => browserGuestUrl('file:///C:/work/site/index.html')).toThrow('Invalid browser URL')
-
+  it('shows a chat page of the app scheme only in the user tab and refuses every file: request', () => {
     const owner = ownerHarness()
     const newSession = () => ({
       webRequest: { onBeforeRequest: vi.fn() },
       setPermissionCheckHandler: vi.fn(),
       setPermissionRequestHandler: vi.fn(),
       on: vi.fn(),
+      protocol: { handle: vi.fn() },
     })
     const agentSession = newSession()
     const userSession = newSession()
@@ -383,18 +375,20 @@ describe('embedded browser guest', () => {
       agentSession: () => agentSession as never,
       userSession: () => userSession as never,
     })
+    const grant = 'a'.repeat(32)
+    const page = `syntax-page://${grant}/site/index.html`
+    const other = `syntax-page://${'b'.repeat(32)}/index.html`
 
     const willAttach = owner.listener('will-attach-webview')
-    const page = 'file:///C:/work/site/index.html'
-    const user = { preventDefault: vi.fn() }
-    willAttach(user, {}, { src: page })
-    expect(user.preventDefault).not.toHaveBeenCalled()
-    const agent = { preventDefault: vi.fn() }
-    willAttach(agent, { partition: AGENT_BROWSER_REQUEST }, { src: page })
-    expect(agent.preventDefault).toHaveBeenCalledOnce()
-    const share = { preventDefault: vi.fn() }
-    willAttach(share, {}, { src: 'file://server/share/a.html' })
-    expect(share.preventDefault).toHaveBeenCalledOnce()
+    const attachWith = (prefs: object, src: string) => {
+      const event = { preventDefault: vi.fn() }
+      willAttach(event, prefs as never, { src })
+      return event.preventDefault.mock.calls.length === 0
+    }
+    expect(attachWith({}, page)).toBe(true)
+    expect(attachWith({ partition: AGENT_BROWSER_REQUEST }, page)).toBe(false)
+    expect(attachWith({}, 'file:///C:/work/site/index.html')).toBe(false)
+    expect(attachWith({}, 'file://server/share/a.html')).toBe(false)
 
     const attach = (session: ReturnType<typeof newSession>, at: string) => {
       const listeners = new Map<string, (...args: any[]) => void>()
@@ -418,22 +412,21 @@ describe('embedded browser guest', () => {
       tab.listeners.get('will-navigate')?.(event, url)
       return event.preventDefault.mock.calls.length === 0
     }
-
-    // A local page links to the file beside it; the web never reaches a file.
-    const localTab = attach(userSession, page)
-    expect(navigate(localTab, 'file:///C:/work/site/about.html')).toBe(true)
+    const pageTab = attach(userSession, page)
+    expect(navigate(pageTab, `syntax-page://${grant}/site/about.html`)).toBe(true)
+    expect(navigate(pageTab, other)).toBe(false)
+    expect(navigate(pageTab, 'file:///C:/Users/someone/')).toBe(false)
+    expect(navigate(pageTab, 'file://attacker.example/share/x.png')).toBe(false)
     const webTab = attach(userSession, 'https://example.com/')
-    expect(navigate(webTab, 'file:///C:/work/site/about.html')).toBe(false)
+    expect(navigate(webTab, page)).toBe(false)
     const agentTab = attach(agentSession, page)
-    expect(navigate(agentTab, 'file:///C:/work/site/about.html')).toBe(false)
+    expect(navigate(agentTab, `syntax-page://${grant}/site/about.html`)).toBe(false)
 
-    // A file the app loaded stays in the user's tab; in the agent's it is unloaded.
-    localTab.listeners.get('did-navigate')?.({}, page)
-    expect(localTab.guest.loadURL).not.toHaveBeenCalled()
+    pageTab.listeners.get('did-navigate')?.({}, page)
+    expect(pageTab.guest.loadURL).not.toHaveBeenCalled()
     agentTab.listeners.get('did-navigate')?.({}, page)
     expect(agentTab.guest.loadURL).toHaveBeenCalledWith('about:blank')
 
-    // Page loads: a local file passes only in the user's session.
     const ask = (session: ReturnType<typeof newSession>, url: string) => {
       const callback = vi.fn()
       session.webRequest.onBeforeRequest.mock.calls[0]![1](
@@ -444,7 +437,16 @@ describe('embedded browser guest', () => {
     }
     expect(ask(userSession, page)).toEqual({ cancel: false })
     expect(ask(agentSession, page)).toEqual({ cancel: true })
-    expect(ask(userSession, 'file://server/share/a.html')).toEqual({ cancel: true })
+    expect(ask(userSession, 'file:///C:/a.html')).toEqual({ cancel: true })
+
+    // Both sessions answer every file: request (frames, pictures, scripts, any host) with a
+    // refusal; only the user's serves the chat's pages.
+    const schemes = (session: ReturnType<typeof newSession>) =>
+      session.protocol.handle.mock.calls.map((call) => call[0])
+    expect(schemes(userSession)).toEqual(['file', 'syntax-page'])
+    expect(schemes(agentSession)).toEqual(['file'])
+    const refuse = userSession.protocol.handle.mock.calls[0]![1] as () => Response
+    expect(refuse().status).toBe(403)
   })
 
   it('gives the agent session only for the exact agent request, the user session otherwise', () => {
@@ -671,7 +673,6 @@ describe('embedded browser guest', () => {
       return {
         listeners,
         mainFrame: { origin: 'https://opener.test' },
-        getURL: () => 'https://opener.test/',
         getUserAgent: () => 'Chrome/150 Electron/43.4.0',
         setUserAgent: vi.fn(),
         on: vi.fn((name: string, listener: (...args: any[]) => void) =>

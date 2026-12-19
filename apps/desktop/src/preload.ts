@@ -102,6 +102,9 @@ const api = {
     ipcRenderer.invoke('harness:agentBrowserAct', webContentsId, act).then(agentActAnswer),
   revealProjectFile: (path: string, projectPath: string): Promise<void> =>
     ipcRenderer.invoke('harness:revealProjectFile', path, projectPath),
+  /** The Browser's address of a page of the chat's folder (project-pages.ts), or null. */
+  pageForProjectFile: (path: string, projectPath: string): Promise<string | null> =>
+    ipcRenderer.invoke('harness:pageForProjectFile', path, projectPath),
   savePastedFile: (file: {
     name: string
     type: string
@@ -125,8 +128,6 @@ const api = {
   cancelPreviewCapture: (requestId: string): Promise<void> =>
     ipcRenderer.invoke('harness:cancelPreviewCapture', requestId),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('harness:openExternal', url),
-  /** The Browser panel loads a file on this computer in the user's own tab (embedded-browser.ts). */
-  browserShowsFiles: true,
   getDiagnosticsEnabled: (): Promise<boolean> =>
     ipcRenderer.invoke('harness:getDiagnosticsEnabled'),
   setDiagnosticsEnabled: (enabled: boolean): Promise<boolean> =>
