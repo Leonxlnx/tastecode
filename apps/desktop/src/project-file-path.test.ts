@@ -4,7 +4,7 @@ import path from 'node:path'
 import { mkdtemp, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
-import { projectFilePath, runsWhenOpened } from './project-file-path.js'
+import { projectFilePath } from './project-file-path.js'
 
 const canSymlink = canCreateSymlinks()
 
@@ -55,31 +55,5 @@ describe('projectFilePath', () => {
     }
     await expect(projectFilePath(link, root)).rejects.toThrow(/outside/)
     await expect(projectFilePath(secret, root)).rejects.toThrow(/outside/)
-  })
-})
-
-describe('runsWhenOpened', () => {
-  it('names programs, scripts and shortcuts, in any case', () => {
-    for (const file of [
-      'C:\\a\\setup.EXE',
-      '/a/run.sh',
-      'C:\\a\\go.cmd',
-      '/a/b.ps1',
-      'x.lnk',
-      'tool.js',
-    ])
-      expect(runsWhenOpened(file)).toBe(true)
-  })
-
-  it('leaves documents, pictures, pages and dot-files alone', () => {
-    for (const file of [
-      'C:\\a\\index.html',
-      '/a/logo.svg',
-      'notes.md',
-      '.bat',
-      '/a/.cmd',
-      'C:\\a.exe\\readme',
-    ])
-      expect(runsWhenOpened(file)).toBe(false)
   })
 })

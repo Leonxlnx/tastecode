@@ -29,15 +29,17 @@ const TARGETS: OpenTarget[] = ['files', 'browser', 'reveal', 'system']
 export function fileChoices(file: OpenFile): Choice[] {
   const rows: Record<OpenTarget, Choice | null> = {
     files: file.dir ? null : { id: 'files', label: 'Open', icon: <FileIcon /> },
-    browser: opensInBrowser(file)
-      ? { id: 'browser', label: 'Open in Browser', icon: <BrowserIcon /> }
-      : null,
+    browser:
+      !file.masked && opensInBrowser(file)
+        ? { id: 'browser', label: 'Open in Browser', icon: <BrowserIcon /> }
+        : null,
     reveal: { id: 'reveal', label: REVEAL, icon: <FolderOpenIcon /> },
-    system: {
-      id: 'system',
-      label: file.dir ? 'Open folder' : 'Open with default app',
-      icon: <ExternalIcon />,
-    },
+    // A folder is never opened by its app (on macOS an app is a folder): only shown. Words that
+    // name another file (`masked`) open nothing outside the app either.
+    system:
+      file.dir || file.masked
+        ? null
+        : { id: 'system', label: 'Open with default app', icon: <ExternalIcon /> },
   }
   const ways = TARGETS.flatMap((target) => {
     const row = rows[target]
@@ -55,19 +57,16 @@ export function useFileMenu(onOpened?: (opened: Opened, file: OpenFile) => void)
   const anchor = useRef<HTMLElement | null>(null)
 
   const go = (file: OpenFile, target: OpenTarget) =>
-    void openFile(file, target).then((opened) => {
-      // A program or script isn't run from a click: its folder shows it instead.
-      if (opened === 'runs') void openFile(file, 'reveal')
-      onOpened?.(opened, file)
-    })
+    void openFile(file, target).then((opened) => onOpened?.(opened, file))
 
   /** For the element that names the file: its right button opens the menu. */
-  const menuOn = (file: OpenFile) => ({
+  const menuOn = (file: OpenFile | ((el: HTMLElement) => OpenFile)) => ({
     onContextMenu: (e: MouseEvent<HTMLElement>) => {
       e.preventDefault()
       e.stopPropagation()
       anchor.current = e.currentTarget
-      setShown({ file, point: { x: e.clientX, y: e.clientY }, open: true })
+      const named = typeof file === 'function' ? file(e.currentTarget) : file
+      setShown({ file: named, point: { x: e.clientX, y: e.clientY }, open: true })
     },
   })
 

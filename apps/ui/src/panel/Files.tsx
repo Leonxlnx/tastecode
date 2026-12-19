@@ -584,11 +584,12 @@ export function FilesPane({ active }: PaneProps) {
         icon: <FolderOpenIcon />,
         ...(top ? {} : { end: TARGET_KEYS.reveal }),
       },
-      {
+      // A folder is only ever shown (on macOS an app is a folder), never opened by its app.
+      !dir && {
         id: 'system',
-        label: dir ? 'Open folder' : 'Open with default app',
+        label: 'Open with default app',
         icon: <ExternalIcon />,
-        ...(top ? {} : { end: TARGET_KEYS.system }),
+        end: TARGET_KEYS.system,
       },
     ]
     return all.filter((one): one is Choice => !!one)
@@ -614,13 +615,12 @@ export function FilesPane({ active }: PaneProps) {
 
   const openOther = (path: string, dir: boolean, target: OpenTarget) => {
     const named = asFile(path, dir)
-    if (!named) return target === 'system' || target === 'reveal' ? revealEntry(path) : undefined
+    if (!named || (dir && target === 'system'))
+      return target === 'system' || target === 'reveal' ? revealEntry(path) : undefined
     void openFile(named, target).then((opened) => {
-      if (opened === 'runs') {
-        // A program or script isn't run from here: its folder shows it instead.
-        say('It runs when opened: shown in its folder instead.')
-        revealEntry(path)
-      } else if (opened) say("Couldn't open it.")
+      // The desktop opens only what people open to look at; the rest it shows in its folder.
+      if (opened === 'shown') say('Shown in its folder: this kind of file does not open from here.')
+      else if (opened) say("Couldn't open it.")
     })
   }
 
