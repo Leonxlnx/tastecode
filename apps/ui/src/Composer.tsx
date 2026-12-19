@@ -134,6 +134,7 @@ import {
 } from './models'
 import { cantAsk, cantRun, NO_AGENT, notInBuildNote } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
+import { ModeSwitch } from './features/agentset/modes'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
 import { colorClass } from './projectLook'
@@ -1121,6 +1122,8 @@ export function Composer({
                 />
               </>
             )}
+            {/* A mode the model offers beside its effort (Ultracode): a switch of its own. */}
+            <ModeSwitch value={inUse.id} />
           </div>
         </div>
         {chat && working && !written ? (

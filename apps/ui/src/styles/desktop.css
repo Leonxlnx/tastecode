@@ -1806,6 +1806,23 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text-3);
 }
 
+/* A mode beside the effort (modes.tsx, Ultracode): quiet like the effort while off, the
+   model's own text colour while on. */
+.yl-chat__part--mode {
+  padding: 0 8px;
+  color: var(--nd-text-3);
+  font-weight: 450;
+}
+
+.yl-chat__part--mode:hover {
+  color: var(--nd-text-2);
+}
+
+.yl-chat__part--mode[aria-pressed='true'] {
+  color: var(--nd-text);
+  font-weight: 500;
+}
+
 .yl-chat__model .nd-effort-trigger {
   row-gap: 20px;
   padding: 9px 7px 9px 9px;
