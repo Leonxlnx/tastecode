@@ -19,7 +19,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-foreach ($module in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility', 'CimCmdlets') {
+foreach ($module in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility') {
   try { Import-Module (Join-Path $PSHOME "Modules\$module\$module.psd1") } catch { }
 }
 
@@ -101,7 +101,8 @@ public static class OfficeHold {
       long openedMs = new DateTimeOffset(DateTime.FromFileTimeUtc(creation)).ToUnixTimeMilliseconds();
       if (Math.Abs(openedMs - startedMs) > 1) return "reused " + openedMs;
       if (delayMs > 0) Thread.Sleep(delayMs); // tests only: a check that hangs
-      int size = 1 << 20, needed, status;
+      // Start at the size the last listing needed: each retry lists every handle on the system.
+      int size = Math.Max(LastListSize, 1 << 20), needed, status;
       while (true) {
         buffer = Marshal.AllocHGlobal(size);
         status = NtQuerySystemInformation(64 /* SystemExtendedHandleInformation */, buffer, size, out needed);
@@ -111,20 +112,32 @@ public static class OfficeHold {
         if (size > (1 << 28)) return "error too-many-handles";
       }
       if (status != 0) return "error status-" + status.ToString("X8");
+      LastListSize = size;
       long count = Marshal.ReadIntPtr(buffer).ToInt64();
       int entrySize = Marshal.SizeOf(typeof(HANDLE_ENTRY));
       IntPtr first = new IntPtr(buffer.ToInt64() + 2 * IntPtr.Size);
       int self = System.Diagnostics.Process.GetCurrentProcess().Id;
+      // Read only the two fields the filter needs from each entry (process id at +8, type index at
+      // +26 on 64-bit); the whole entry is read only for the few that match.
+      int pidOffset = IntPtr.Size, typeOffset = 3 * IntPtr.Size + 6, valueOffset = 2 * IntPtr.Size;
+      // One copy of the table into managed memory, then plain array reads (no call per entry).
+      byte[] all = new byte[checked((int)(count * entrySize))];
+      Marshal.Copy(first, all, 0, all.Length);
       int fileType = -1;
       for (long i = 0; i < count; i++) {
-        var entry = (HANDLE_ENTRY)Marshal.PtrToStructure(new IntPtr(first.ToInt64() + i * entrySize), typeof(HANDLE_ENTRY));
-        if (entry.UniqueProcessId.ToInt64() == self && entry.HandleValue == own) { fileType = entry.ObjectTypeIndex; break; }
+        int at = (int)(i * entrySize);
+        if (BitConverter.ToInt64(all, at + pidOffset) != self) continue;
+        if (BitConverter.ToInt64(all, at + valueOffset) != own.ToInt64()) continue;
+        fileType = BitConverter.ToUInt16(all, at + typeOffset);
+        break;
       }
       if (fileType < 0) return "error no-own-handle";
       int checkedCount = 0;
       for (long i = 0; i < count; i++) {
-        var entry = (HANDLE_ENTRY)Marshal.PtrToStructure(new IntPtr(first.ToInt64() + i * entrySize), typeof(HANDLE_ENTRY));
-        if (entry.UniqueProcessId.ToInt64() != pid || entry.ObjectTypeIndex != fileType) continue;
+        int at = (int)(i * entrySize);
+        if (BitConverter.ToInt64(all, at + pidOffset) != pid) continue;
+        if (BitConverter.ToUInt16(all, at + typeOffset) != fileType) continue;
+        var entry = (HANDLE_ENTRY)Marshal.PtrToStructure(new IntPtr(first.ToInt64() + at), typeof(HANDLE_ENTRY));
         IntPtr dup;
         // Only what the identity read needs: FILE_READ_ATTRIBUTES.
         if (!DuplicateHandle(process, entry.HandleValue, GetCurrentProcess(), out dup, 0x0080, false, 0)) continue;
@@ -141,6 +154,7 @@ public static class OfficeHold {
     }
   }
 
+  static int LastListSize;
   static readonly Dictionary<string, Thread> Checks = new Dictionary<string, Thread>();
 
   /**
@@ -159,6 +173,36 @@ public static class OfficeHold {
     thread.Start();
     if (!thread.Join(milliseconds)) return "error timeout";
     return result;
+  }
+  // ---- The process table without WMI: a toolhelp snapshot plus start time and path per process ----
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct PROCESSENTRY32W { public uint dwSize, cntUsage, th32ProcessID; public IntPtr th32DefaultHeapID; public uint th32ModuleID, cntThreads, th32ParentProcessID; public int pcPriClassBase; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile; }
+  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+  public class ProcRow { public int ProcessId; public int ParentProcessId; public string Name; public DateTime CreationDate; public string ExecutablePath; }
+  public static List<ProcRow> Processes() {
+    var rows = new List<ProcRow>();
+    IntPtr snapshot = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
+    if (snapshot == new IntPtr(-1)) return rows;
+    try {
+      var entry = new PROCESSENTRY32W();
+      entry.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
+      for (bool more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry)) {
+        int pid = (int)entry.th32ProcessID;
+        IntPtr process = OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid);
+        if (process == IntPtr.Zero) continue;
+        try {
+          long creation, exit, kernel, user;
+          if (!GetProcessTimes(process, out creation, out exit, out kernel, out user)) continue;
+          var name = new StringBuilder(1024);
+          int size = name.Capacity;
+          string image = QueryFullProcessImageNameW(process, 0, name, ref size) ? name.ToString() : "";
+          rows.Add(new ProcRow { ProcessId = pid, ParentProcessId = (int)entry.th32ParentProcessID, Name = entry.szExeFile, CreationDate = DateTime.FromFileTimeUtc(creation).ToLocalTime(), ExecutablePath = image });
+        } finally { CloseHandle(process); }
+      }
+    } finally { CloseHandle(snapshot); }
+    return rows;
   }
   /** The processes that have the file open, but this one: pid and program path. */
   public static int LastResult = -1;
@@ -224,7 +268,7 @@ try {
     $id = $start
     $childStart = [DateTime]::MaxValue
     for ($step = 0; $step -lt 8 -and $id -gt 0; $step++) {
-      $proc = $script:table[$id]
+      $proc = (Table)[$id]
       if (-not $proc -or $proc.CreationDate -gt $childStart) { break }
       $image = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$proc.ExecutablePath))
       $chain += "$id@$([DateTimeOffset]::new($proc.CreationDate).ToUnixTimeMilliseconds())@$image"
@@ -234,11 +278,19 @@ try {
     if ($chain.Count -gt 0) { $chain -join ',' } else { '-' }
   }
   function Say([string]$text) { [Console]::Out.WriteLine($text); [Console]::Out.Flush() }
+  function Table {
+    if ($null -eq $script:table) {
+      $script:table = @{}
+      try { foreach ($p in [OfficeHold]::Processes()) { $script:table[$p.ProcessId] = $p } } catch { }
+    }
+    $script:table
+  }
 
   $reported = @{}
   $running = @{}
   $lastRm = $null
   $nextScan = [DateTime]::UtcNow
+  $openedAt = [DateTime]::UtcNow
   $identity = [OfficeHold]::Identity($file.SafeFileHandle.DangerousGetHandle())
   $until = [DateTime]::UtcNow.AddMinutes(15)
   while ([DateTime]::UtcNow -lt $until) {
@@ -247,9 +299,10 @@ try {
     } elseif ([OfficeHold]::Lines.IsCompleted) {
       exit 0
     }
-    # One snapshot of the process table per pass: ancestry and names are read from it.
-    $script:table = @{}
-    try { foreach ($p in Get-CimInstance Win32_Process) { $script:table[[int]$p.ProcessId] = $p } } catch { }
+    # The process table is read at most once per pass, and only when something needs it (a scan, a
+    # new holder's ancestry): reading it costs real CPU on a laptop.
+    $script:table = $null
+    if ([DateTime]::UtcNow -lt $nextScan) { continue }
     $holders = [OfficeHold]::Holders($Path)
     # What the Restart Manager answered (0 nobody else, 234 someone, else an error), when it changes.
     $rm = "RM $([OfficeHold]::LastResult) $($holders.Count)"
@@ -263,9 +316,11 @@ try {
     # every running one of the names the app asked for, once, with its ancestry, and then whether it
     # has THIS file open (its handles compared by file identity with the helper's own handle).
     if ([DateTime]::UtcNow -ge $nextScan) {
-      $nextScan = [DateTime]::UtcNow.AddSeconds(1)
+      # Every second for the first 30 s after the open, then every 2 s: a found handle is still
+      # noticed within about 3 s (2 s between scans plus the check).
+      $nextScan = [DateTime]::UtcNow.AddSeconds($(if (([DateTime]::UtcNow - $openedAt).TotalSeconds -lt 30) { 1 } else { 2 }))
       foreach ($name in $Watch) {
-        $found = @($script:table.Values | Where-Object { $_.Name -eq $name })
+        $found = @((Table).Values | Where-Object { $_.Name -eq $name })
         foreach ($proc in $found) {
           $id = [int]$proc.ProcessId
           if ($id -eq $PID) { continue }
