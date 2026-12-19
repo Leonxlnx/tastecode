@@ -341,6 +341,11 @@ class ClaudeCliQuery implements ClaudeQueryRuntime, ClaudeUsageQueryRuntime {
     return this.#request({ subtype: 'mcp_set_servers', servers })
   }
 
+  /** Ends one background task (a shell command, a monitor) by its task id. */
+  async stopTask(taskId: string): Promise<void> {
+    await this.#request({ subtype: 'stop_task', task_id: taskId })
+  }
+
   async reconnectMcpServer(serverName: string): Promise<void> {
     await this.#request({ subtype: 'mcp_reconnect', serverName })
   }
