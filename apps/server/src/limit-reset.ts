@@ -103,17 +103,25 @@ function resetParent(root: string): string {
 /**
  * Removes left-over reset folders of earlier resets under `root` (a removal that failed, a
  * server that ended while one was open): only entries named like ours that are plain folders,
- * never a link or junction, and never a folder in `keep` (a reset still open). Never throws.
- * How many it removed.
+ * never a link or junction, and never a folder in `keep` (a reset still open). The `limit-reset`
+ * folder itself is checked first: when it is a link, a junction or no plain folder, nothing is
+ * listed or removed (a junction put in its place would otherwise lead the sweep into its
+ * target). Never throws. How many it removed.
  */
 export function sweepResetFolders(
   root: string,
   keep: ReadonlySet<string> = new Set(),
   removal: FolderRemoval = {},
 ): number {
+  const parent = path.join(root, 'limit-reset')
   let entries: Dirent[]
   try {
-    entries = readdirSync(path.join(root, 'limit-reset'), { withFileTypes: true })
+    const stat = lstatSync(parent)
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      removal.log?.(`limit reset: ${parent} is not a plain folder; nothing was swept`)
+      return 0
+    }
+    entries = readdirSync(parent, { withFileTypes: true })
   } catch {
     return 0
   }
@@ -121,7 +129,7 @@ export function sweepResetFolders(
   for (const entry of entries) {
     if (!RESET_FOLDER_NAME.test(entry.name) || entry.isSymbolicLink() || !entry.isDirectory())
       continue
-    const folder = path.join(root, 'limit-reset', entry.name)
+    const folder = path.join(parent, entry.name)
     if (keep.has(folder)) continue
     if (removeResetFolder(folder, removal, [])) removed += 1
   }
