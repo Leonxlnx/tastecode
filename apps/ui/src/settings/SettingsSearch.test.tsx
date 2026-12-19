@@ -83,6 +83,8 @@ describe('Settings search index', () => {
     expect(where('wallpaper')).toContain('appearance:Picture background')
     expect(where('mcp')).toContain('connections:Every agent’s servers')
     expect(where('sign in')[0]).toMatch(/^(agents:Add account|github:GitHub)/)
+    // The newer settings too (t-first, 19 Dec: "reply" found nothing).
+    expect(where('reply')).toContain('agents:Reply before working')
     expect(where('xyzzy')).toEqual([])
     expect(where('   ')).toEqual([])
   })
