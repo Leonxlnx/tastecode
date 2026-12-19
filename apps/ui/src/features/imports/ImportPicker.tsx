@@ -370,7 +370,7 @@ export function ImportPicker({
             <div className="yl-limit__top">
               <span>Bringing in chats</span>
               <span className="yl-limit__value">
-                {job.done} of {job.total}
+                {job.done.toLocaleString('en-US')} of {job.total.toLocaleString('en-US')}
               </span>
             </div>
             <span
