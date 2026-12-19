@@ -454,9 +454,25 @@ function hideUpdateWindow(): void {
 let runningAgents = 0
 /** Holds off system sleep while the page reports chats whose agent works. */
 const keepAwake = createKeepAwake(powerSaveBlocker)
+/** The pill's own window: always left out of captures, whatever the shield says. */
+let computerUsePill: BrowserWindow | undefined
+/** While an agent uses the computer, the app's windows are left out of its screenshots. */
+let computerUseShielded = false
+const shieldWindow = (window: BrowserWindow) => {
+  if (window.isDestroyed() || window === computerUsePill) return
+  window.setContentProtection(computerUseShielded)
+}
+// A window opened while an agent uses the computer (a side chat, a pop-up) is left out too.
+app.on('browser-window-created', (_event, window) => {
+  if (computerUseShielded) shieldWindow(window)
+})
 /** Over every app while an agent uses the computer, with the key that stops it. */
 const computerUseOverlay = new ComputerUseOverlay({
   words: `${PRODUCT_NAME} is using your computer · ${COMPUTER_USE_STOP_LABEL} stops it`,
+  shieldWindows: (shielded) => {
+    computerUseShielded = shielded
+    for (const window of BrowserWindow.getAllWindows()) shieldWindow(window)
+  },
   log: (line) => console.warn(`[computer-use] ${line}`),
   workArea: () => screen.getPrimaryDisplay().workArea,
   createWindow: (bounds, page) => {
@@ -487,6 +503,7 @@ const computerUseOverlay = new ComputerUseOverlay({
     // The agent's clicks go to the app under it, and its screenshots do not show it.
     window.setIgnoreMouseEvents(true)
     window.setContentProtection(true)
+    computerUsePill = window
     if (process.platform === 'darwin')
       window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

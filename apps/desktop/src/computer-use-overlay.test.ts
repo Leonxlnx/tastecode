@@ -37,8 +37,10 @@ function setup(options: { keyTaken?: boolean } = {}) {
     }),
     unregisterKey: vi.fn((accelerator: string) => void keys.delete(accelerator)),
     onStop: vi.fn(),
+    shieldWindows: vi.fn((shielded: boolean) => void (shield.now = shielded)),
   }
-  return { overlay: new ComputerUseOverlay(deps), deps, windows, keys }
+  const shield = { now: false }
+  return { overlay: new ComputerUseOverlay(deps), deps, windows, keys, shield }
 }
 
 describe('computer-use overlay', () => {
@@ -124,6 +126,45 @@ describe('computer-use overlay', () => {
     }
     expect(overlay.update(true)).toBe(false)
     expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('no display'))
+  })
+
+  it("leaves the app's own windows out of captures while the pill is up, and only then", () => {
+    const { overlay, deps, windows, shield } = setup()
+    deps.createWindow = (bounds, page) => {
+      // The agent may take a screenshot as soon as the pill is up: the windows are hidden first.
+      expect(shield.now).toBe(true)
+      return setup().deps.createWindow(bounds, page)
+    }
+    expect(overlay.update(true)).toBe(true)
+    expect(shield.now).toBe(true)
+    expect(overlay.update(false)).toBe(false)
+    expect(shield.now).toBe(false)
+    overlay.update(true)
+    overlay.dispose()
+    expect(shield.now).toBe(false)
+    expect(windows).toHaveLength(0)
+  })
+
+  it('shields nothing without the stop key, and puts the windows back when the pill fails', () => {
+    const taken = setup({ keyTaken: true })
+    expect(taken.overlay.update(true)).toBe(false)
+    expect(taken.deps.shieldWindows).not.toHaveBeenCalledWith(true)
+
+    const broken = setup()
+    broken.deps.createWindow = () => {
+      throw new Error('no display')
+    }
+    expect(broken.overlay.update(true)).toBe(false)
+    expect(broken.shield.now).toBe(false)
+  })
+
+  it('still shows the pill when the windows cannot be shielded, and says why', () => {
+    const { overlay, deps } = setup()
+    deps.shieldWindows = () => {
+      throw new Error('window gone')
+    }
+    expect(overlay.update(true)).toBe(true)
+    expect(deps.log).toHaveBeenCalledWith(expect.stringContaining('window gone'))
   })
 
   it('is gone for good on dispose', () => {
