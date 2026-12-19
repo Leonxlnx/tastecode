@@ -104,6 +104,13 @@ describe('the model picker’s older generations', () => {
     expect(visible()).toEqual(['OPUS-5-5', 'SONNET-5-5', 'OPUS-4-8', 'OPUS-4-7', 'SONNET-4-6'])
   })
 
+  it('caps its list by the room it has, so opened older models scroll inside it', () => {
+    open(modelKey('claude-code', 'opus-5-5'))
+    const list = host.querySelector<HTMLElement>('.yl-mp__view')!
+    // Placed with room to spare, it still has a cap: growth later scrolls instead of overflowing.
+    expect(list.style.maxHeight).toMatch(/^min\(336px, \d+px\)$/)
+  })
+
   it('keeps the model in use in view whatever its age', () => {
     open(modelKey('claude-code', 'opus-4-7'))
     expect(visible()).toEqual(['OPUS-5-5', 'SONNET-5-5', 'OPUS-4-7'])
