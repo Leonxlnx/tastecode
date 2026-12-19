@@ -58,6 +58,19 @@ export type ImportPickerProps = {
   onFinished?: (job: ImportJob) => void
   /** The list's height in pixels. Default 360. */
   listHeight?: number
+  /** For a host that draws the main action itself (the first-start flow): the picker leaves
+      out its own buttons and tells the host what Bring in would do, whenever that changes. */
+  onActions?: (actions: PickerActions) => void
+}
+
+export type PickerActions = {
+  /** The main action's words: "Bring in 12 chats", or "Bring in" with nothing chosen. */
+  label: string
+  /** Off while it looks, while it runs and with nothing chosen. */
+  disabled: boolean
+  bring: () => void
+  /** An import this picker started (or found running) has finished. */
+  done: boolean
 }
 
 const plural = (count: number, one: string, many = `${one}s`) =>
@@ -79,6 +92,7 @@ export function ImportPicker({
   skipLabel = 'Not now',
   onFinished,
   listHeight = 360,
+  onActions,
 }: ImportPickerProps) {
   const imports = useImports()
   const groups = useMemo(() => groupsOf(imports), [imports])
@@ -142,6 +156,26 @@ export function ImportPicker({
     scanImports()
   }
 
+  const bringLabel = listing.chosen.length
+    ? `Bring in ${plural(listing.chosen.length, 'chat')}`
+    : 'Bring in'
+  const bringOff = looking || running || listing.chosen.length === 0
+  const bringNow = useRef(bring)
+  bringNow.current = bring
+  const toldActions = useRef('')
+  useEffect(() => {
+    if (!onActions) return
+    const key = `${bringLabel}|${bringOff}|${!!finished}`
+    if (toldActions.current === key) return
+    toldActions.current = key
+    onActions({
+      label: bringLabel,
+      disabled: bringOff,
+      bring: () => bringNow.current(),
+      done: !!finished,
+    })
+  })
+
   const total = groups.reduce((sum, agent) => sum + agent.chats, 0)
   const found = `${plural(total, 'chat')} found`
 
@@ -164,17 +198,19 @@ export function ImportPicker({
             .
           </p>
         )}
-        <div className="yl-ip__foot">
-          <span className="yl-ip__total" />
-          {onSkip && (
-            <button className="yl-set__btn" onClick={onSkip}>
-              {skipLabel}
+        {!onActions && (
+          <div className="yl-ip__foot">
+            <span className="yl-ip__total" />
+            {onSkip && (
+              <button className="yl-set__btn" onClick={onSkip}>
+                {skipLabel}
+              </button>
+            )}
+            <button className="yl-set__btn" onClick={more}>
+              Bring in more
             </button>
-          )}
-          <button className="yl-set__btn" onClick={more}>
-            Bring in more
-          </button>
-        </div>
+          </div>
+        )}
       </div>
     )
   }
@@ -274,21 +310,23 @@ export function ImportPicker({
               'Nothing chosen'
             )}
           </span>
-          {onSkip && (
+          {!onActions && onSkip && (
             <button className="yl-set__btn" onClick={onSkip}>
               {skipLabel}
             </button>
           )}
-          <button
-            className="yl-set__btn"
-            data-ink=""
-            disabled={looking || running || listing.chosen.length === 0}
-            onClick={bring}
-          >
-            {listing.chosen.length
-              ? `Bring in ${plural(listing.chosen.length, 'chat')}`
-              : 'Bring in'}
-          </button>
+          {!onActions && (
+            <button
+              className="yl-set__btn"
+              data-ink=""
+              disabled={looking || running || listing.chosen.length === 0}
+              onClick={bring}
+            >
+              {listing.chosen.length
+                ? `Bring in ${plural(listing.chosen.length, 'chat')}`
+                : 'Bring in'}
+            </button>
+          )}
         </div>
       )}
     </div>

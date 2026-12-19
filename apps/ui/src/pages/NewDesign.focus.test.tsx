@@ -34,7 +34,7 @@ vi.mock('../Welcome', async () => {
       const [gone, setGone] = useState(!welcome.up)
       if (gone || (where ?? 'page') !== 'page') return null
       return (
-        <section className="f-agentset-welcome">
+        <dialog className="f-onboard" open>
           <button
             id="welcome-done"
             onClick={() => {
@@ -45,7 +45,7 @@ vi.mock('../Welcome', async () => {
           >
             Done
           </button>
-        </section>
+        </dialog>
       )
     },
   }

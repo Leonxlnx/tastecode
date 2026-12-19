@@ -92,7 +92,6 @@ const restart = async (withWelcome = false) => {
 
 beforeEach(() => {
   localStorage.clear()
-  localStorage.setItem('yolren.onboard.shell', 'page')
   resetOnboardForTests()
   Object.assign(fake, { known: true, signedIn: true, engine: true, opened: [] })
   host = document.createElement('div')

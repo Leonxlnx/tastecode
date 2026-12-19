@@ -1155,7 +1155,6 @@ export function NewDesign() {
               inert={!on}
             >
               {tab.page === 'new-chat' && <HomeBackdrop />}
-              {tab.page === 'new-chat' && <Welcome onDone={focusBox} />}
               {tab.page === 'new-chat' && <HomeLine />}
               {tab.page === 'new-chat' && <Composer onSent={(sent) => turn(`chat:${sent}`)} />}
               {id && (
@@ -1235,7 +1234,6 @@ export function NewDesign() {
         })}
       </main>
       <Welcome
-        where="window"
         onDone={() => {
           go('new-chat')
           focusBox()

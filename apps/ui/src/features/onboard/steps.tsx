@@ -4,7 +4,7 @@
  * here, and the first project. Nothing here starts a sign-in, an install, an import or a clone
  * by itself: each starts only from its own button.
  */
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Agent, AgentChoice } from '@yolren/contracts'
 import { nameOf, logoFor, signIn, useAgents } from '../../agents'
 import { pickFolder } from '../../host'
@@ -21,9 +21,11 @@ import { PRODUCT_NAME } from '../../product'
 import { openNewProject, useNewProject } from '../../projectDialog'
 import { ProviderLogo } from '../../ProviderLogo'
 import { addFolder, chooseProject, useWorkspace } from '../../workspace'
+import { plainProblem } from '../../settings/problem'
+import logo from '../../assets/logo.png'
 import { installAgent, listAgent, useSetup } from '../agentset/store'
 import { offerOf, useImports } from '../imports/imports'
-import { ImportPicker } from '../imports/ImportPicker'
+import { ImportPicker, type PickerActions } from '../imports/ImportPicker'
 import { answerImportOffer } from '../imports/ImportOffer'
 import type { Step } from './state'
 
@@ -37,7 +39,12 @@ export type StepView = {
   body?: ReactNode
   /** What Enter does; none while there is nothing to go on with yet. */
   primary?: StepAction
+  /** The quiet way past the step, beside the main action. */
   skip?: StepAction
+  /** A quiet line beside the actions (the picker's running total). */
+  note?: string
+  /** Drawn as the welcome: centred, the mark and what the app does. */
+  hero?: boolean
 }
 
 export type StepMoves = {
@@ -52,13 +59,47 @@ export type StepMoves = {
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`
 
+const POINTS: { title: string; text: string }[] = [
+  {
+    title: 'Your agents, side by side',
+    text: 'Claude Code, Codex and more, each on its own account.',
+  },
+  { title: 'Your chats come along', text: 'Bring in what you already have, only what you choose.' },
+  {
+    title: 'Your projects, in reach',
+    text: 'Every chat works in a folder, with its changes in view.',
+  },
+]
+
 function welcomeView(moves: StepMoves): StepView {
   return {
-    title: `Welcome to ${PRODUCT_NAME}`,
-    lead: 'One window for the coding agents on this computer.',
-    primary: { label: 'Continue', run: moves.next },
-    skip: { label: 'Skip', aria: 'Skip setup', run: moves.skipAll },
+    hero: true,
+    title: PRODUCT_NAME,
+    lead: 'A calm place to work with coding agents.',
+    body: (
+      <div className="f-onboard__hero">
+        <ul className="f-onboard__points">
+          {POINTS.map((one, at) => (
+            <li
+              key={one.title}
+              className="f-onboard__point"
+              style={{ '--at': at } as CSSProperties}
+            >
+              <span className="f-onboard__point-title">{one.title}</span>
+              <span className="f-onboard__point-text">{one.text}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ),
+    primary: { label: 'Get started', run: moves.next },
+    skip: { label: 'Skip setup', run: moves.skipAll },
   }
+}
+
+/** The app's mark above the welcome's name. */
+export function WelcomeMark() {
+  return <img className="f-onboard__mark" src={logo} alt="" draggable={false} />
 }
 
 type RowState = { text: string; act?: StepAction; install?: string }
@@ -83,6 +124,7 @@ export function rowState(
   if (!choice.added || !agent)
     return { text: 'Installed', act: { label: 'Add', run: () => listAgent(choice.id, true) } }
   const account = agent.accounts.find((one) => one.id === agent.active)
+  if (account?.problem && !account.signingIn) return { text: plainProblem(account.problem) }
   if (account?.signingIn)
     return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in' }
   if (account?.signedIn) return { text: `Signed in · ${nameOf(agent, account)}` }
@@ -201,51 +243,48 @@ function agentsView(moves: StepMoves): StepView {
 
 function useChatsView(moves: StepMoves): StepView {
   const imports = useImports()
-  const [finished, setFinished] = useState(false)
+  const [actions, setActions] = useState<PickerActions | null>(null)
   const offer = offerOf(imports)
   const looking = !imports.known || imports.scanning
-  const title = 'Your earlier chats'
+  const title = 'Bring your chats along'
   const leave = () => {
     answerImportOffer()
     moves.next()
   }
-  const notNow: StepAction = { label: 'Not now', aria: 'Skip this step', run: leave }
-  if (finished || imports.job?.state === 'running')
+  const skip: StepAction = { label: 'Not now', aria: 'Skip this step', run: leave }
+  if (looking && !actions)
     return {
       title,
-      body: <ImportPicker listHeight={280} onFinished={() => setFinished(true)} />,
-      primary: { label: 'Continue', run: leave, disabled: !finished },
-    }
-  if (looking)
-    return {
-      title,
+      lead: 'Looking for chats other agents saved on this computer.',
       body: (
         <p className="f-onboard__looking" role="status">
           <RunningIcon kind="chase" /> Looking…
         </p>
       ),
-      skip: notNow,
+      skip,
     }
-  if (offer.total === 0)
+  if (offer.total === 0 && !actions?.done && imports.job?.state !== 'running')
     return {
       title,
       lead: 'No chats from other agents on this computer.',
       primary: { label: 'Continue', run: leave },
     }
+  const done = !!actions?.done
   return {
     title,
-    lead: 'Saved by other agents on this computer. Choose what to bring in; the originals stay where they are.',
     body: (
       <ImportPicker
-        listHeight={280}
-        onSkip={leave}
-        skipLabel="Not now"
-        onFinished={() => {
-          answerImportOffer()
-          setFinished(true)
-        }}
+        listHeight={300}
+        onActions={setActions}
+        onFinished={() => answerImportOffer()}
       />
     ),
+    primary: done
+      ? { label: 'Continue', run: leave }
+      : actions
+        ? { label: actions.label, run: actions.bring, disabled: actions.disabled }
+        : undefined,
+    ...(done ? {} : { skip }),
   }
 }
 
@@ -269,33 +308,38 @@ function useProjectView(moves: StepMoves): StepView {
   const imports = useImports()
   const workspace = useWorkspace()
   const dialog = useNewProject()
-  const [waiting, setWaiting] = useState<{ before: string } | null>(null)
+  const [picked, setPicked] = useState<{ id: string; label: string } | null>(null)
+  const [waiting, setWaiting] = useState<{ before: string; kind: string } | null>(null)
   if (waiting && !dialog.open) {
     setWaiting(null)
-    if (workspace.project !== waiting.before && workspace.project !== NO_FOLDER.id) moves.finish()
+    if (workspace.project !== waiting.before && workspace.project !== NO_FOLDER.id)
+      setPicked({
+        id: waiting.kind,
+        label: workspace.project.split(/[\\/]/).filter(Boolean).at(-1) ?? 'project',
+      })
   }
   const recent = recentFolders(imports)
   const viaDialog = (kind: 'empty' | 'clone') => {
-    setWaiting({ before: workspace.project })
+    setWaiting({ before: workspace.project, kind })
     openNewProject(kind)
   }
   const rows: { id: string; label: string; detail: string; icon: ReactNode; run: () => void }[] = [
     {
       id: 'folder',
-      label: 'Existing folder',
+      label: 'Open a folder',
       detail: 'One already on this computer',
       icon: <FolderOpenIcon />,
       run: () =>
         void pickFolder().then(async (path) => {
           if (!path) return
           await addFolder(path)
-          moves.finish()
+          setPicked({ id: 'folder', label: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path })
         }),
     },
     {
       id: 'empty',
-      label: 'Empty folder',
-      detail: 'A new folder, ready for code',
+      label: 'New empty folder',
+      detail: 'A fresh folder, ready for code',
       icon: <NewProjectIcon />,
       run: () => viaDialog('empty'),
     },
@@ -313,32 +357,37 @@ function useProjectView(moves: StepMoves): StepView {
       icon: <ProjectIcon />,
       run: () =>
         void chooseProject(folder.path).then(() => {
-          moves.finish()
+          setPicked({ id: folder.path, label: folder.name })
         }),
     })),
   ]
   return {
-    title: 'Your first project',
-    lead: 'A folder the agents work in.',
+    title: 'Pick a first project',
+    lead: 'The folder your agents work in. You can add more any time.',
     body: (
-      <div className="f-onboard__list">
+      <div className="f-onboard__list" role="radiogroup" aria-label="First project">
         {rows.map((one, at) => (
           <button
             key={one.id}
             className="f-onboard__row f-onboard__choice"
-            data-first={at === 0 || undefined}
+            role="radio"
+            aria-checked={picked?.id === one.id}
+            data-on={picked?.id === one.id || undefined}
             data-recent={at === 3 || undefined}
             onClick={one.run}
           >
             <span className="yl-set__icon">{one.icon}</span>
             <span className="yl-set__words">
-              <span className="yl-set__label">{one.label}</span>
+              <span className="yl-set__label">
+                {picked?.id === one.id ? picked.label : one.label}
+              </span>
               <span className="yl-set__about">{one.detail}</span>
             </span>
           </button>
         ))}
       </div>
     ),
+    primary: { label: 'Start', run: moves.finish, disabled: !picked },
     skip: { label: 'Skip', aria: 'Skip this step', run: moves.finish },
   }
 }
