@@ -1357,6 +1357,55 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  it("names an edit's file while the rest of its input still streams", async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Write it')
+    const query = fake.queries[0]!
+    query.emitMessage(
+      streamEvent('wire-w0', {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'tool_use', id: 'w1', name: 'Write', input: {} },
+      }),
+    )
+    // The pieces as Claude sends them (fixtures/subagent-claude-2.1.296.jsonl): the path's
+    // closing quote arrives in the third, the file's text after it.
+    const pieces = [
+      '',
+      '{"file_path": "C:\\\\site\\\\ind',
+      'ex.html", "content": "<!doctype',
+      ' html>\\n',
+    ]
+    const started = () =>
+      events.filter(
+        (event): event is Extract<DomainEvent, { type: 'item.started' }> =>
+          event.type === 'item.started' && event.item.id === 'w1-call',
+      )
+    for (const [n, piece] of pieces.entries()) {
+      query.emitMessage(
+        streamEvent(`wire-w${n + 1}`, {
+          type: 'content_block_delta',
+          index: 0,
+          delta: { type: 'input_json_delta', partial_json: piece },
+        }),
+      )
+      await tick()
+      // Named once, on the piece that closed the path, never before and never again.
+      expect(started()).toHaveLength(n < 2 ? 1 : 2)
+    }
+    expect(started()[0]!.item).toMatchObject({ type: 'file_change', path: '' })
+    expect(started()[1]!.item).toMatchObject({
+      type: 'file_change',
+      status: 'started',
+      path: 'C:\\site\\index.html',
+    })
+    adapter.dispose()
+  })
+
   it('bridges SDK permission requests to TasteCode approvals', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
