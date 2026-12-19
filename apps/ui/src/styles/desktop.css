@@ -2894,6 +2894,12 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   translate: 8px 0;
 }
 
+/* No room beside the menu inside the chat's column (a side panel open in a narrow window): the
+   card is left out rather than floating over the panel (ModelPicker sets the mark). */
+.yl-mpi[data-no-room] {
+  display: none;
+}
+
 .yl-mpi[data-shown] .yl-mpi__in {
   opacity: 1;
   filter: blur(0);
