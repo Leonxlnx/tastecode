@@ -171,6 +171,10 @@ export const signOut = (agent: AgentId, account: string) =>
 /** Spends one of the account's limit resets: only from ResetButton's confirmed click. */
 export const spendReset = (agent: AgentId, account: string) =>
   send({ type: 'agents.reset', agent, account })
+/** Opens the account's own agent at its limit-reset dialog, in a terminal: only from the
+    person's click on "Reset in <agent>" (ResetInAgent.tsx). The app types nothing into it. */
+export const openReset = (agent: AgentId, account: string) =>
+  send({ type: 'agents.openReset', agent, account })
 
 export const isOut = (account: AgentAccount) =>
   account.standing === 'held' || account.standing === 'spent'

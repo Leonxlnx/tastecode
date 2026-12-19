@@ -2,6 +2,7 @@ import type { ChatSetup } from '@yolren/contracts'
 import { accountOf, nameOf, resets, resetsLeft, tightest, useAgents, useNow, when } from '../agents'
 import { LimitIcon } from '../icons'
 import { ResetButton } from '../ResetButton'
+import { ResetInAgent } from '../ResetInAgent'
 import { PRODUCT_NAME } from '../product'
 import { askSettings } from '../settingsAsk'
 import { armResume, CONTINUE, disarmResume, useArmed } from './resume'
@@ -129,6 +130,7 @@ export function LimitCard({
         {agent && account && (
           <ResetButton agent={agent} account={account} className="yl-set__btn" ink={!spare} />
         )}
+        {agent && account && <ResetInAgent agent={agent} account={account} />}
         {waiting && back && armed ? (
           <button className="yl-set__btn" disabled={busy} onClick={() => disarmResume(chat)}>
             Don’t continue at {when(back, now)}

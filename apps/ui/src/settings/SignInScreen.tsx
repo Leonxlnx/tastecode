@@ -26,10 +26,13 @@ export default function SignInScreen({
   agent,
   account,
   terminal,
+  label,
 }: {
   agent: AgentId
   account: string
   terminal: SignInTerminal
+  /** What the terminal is called for a screen reader. */
+  label?: string
 }) {
   const box = useRef<HTMLDivElement>(null)
   const term = useRef<XTerm | null>(null)
@@ -118,7 +121,7 @@ export default function SignInScreen({
         ref={box}
         className="f-agentset-signin__screen"
         role="group"
-        aria-label="The sign-in’s terminal"
+        aria-label={label ?? 'The sign-in’s terminal'}
       />
     </div>
   )

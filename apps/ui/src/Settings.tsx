@@ -63,6 +63,7 @@ import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
+import { ResetInAgent } from './ResetInAgent'
 import { WINDOWS } from './system'
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from './theme'
 import { Tip } from './Tip'
@@ -87,6 +88,7 @@ import { isRawProblem, plainProblem } from './settings/problem'
 const MAC = navigator.userAgent.includes('Mac')
 
 /** An agent's sign-in terminal: loaded only while one runs (it brings the terminal). */
+
 const SignInScreen = lazy(() => import('./settings/SignInScreen'))
 
 const HIGH = 80
@@ -199,6 +201,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             onBlur={(e) => endRename(e.currentTarget.value)}
           />
         )}
+        <ResetInAgent agent={agent} account={account} />
         {act && (
           <button className="yl-set__btn" data-ink={act.ink ? '' : undefined} onClick={act.run}>
             {act.label}
@@ -209,6 +212,16 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
       {account.signingIn && account.signInTerminal && (
         <Suspense fallback={null}>
           <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
+        </Suspense>
+      )}
+      {!account.signingIn && account.resetTerminal && (
+        <Suspense fallback={null}>
+          <SignInScreen
+            agent={agent.id}
+            account={account.id}
+            terminal={account.resetTerminal}
+            label={`${possessive(agent.name)} limit reset`}
+          />
         </Suspense>
       )}
 
