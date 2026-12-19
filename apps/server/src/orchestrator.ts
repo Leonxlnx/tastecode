@@ -71,6 +71,7 @@ import {
 import { handoverBudget, handoverPrompt } from './handover.js'
 import { agentStartFailure } from './agent-start.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
+import { REPLY_FIRST_INSTRUCTIONS } from './reply-first.js'
 import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
@@ -1865,11 +1866,23 @@ export class Orchestrator {
   #sessionStart(
     provider: ProviderId,
     instructions?: string,
-    { skills = true, threadId }: { skills?: boolean; threadId?: string | undefined } = {},
+    {
+      skills = true,
+      threadId,
+      person = skills,
+    }: {
+      skills?: boolean
+      threadId?: string | undefined
+      /** Whether a person writes to this session and waits for its first reply. */
+      person?: boolean
+    } = {},
   ): Pick<StartOptions, 'instructions' | 'skillPlugin'> {
     const bundled = skills ? this.#bundledSkills() : undefined
     const native = this.#controls.forProvider(provider).capabilities.defaultSkillsPlugin
     const catalog = bundled && !native ? bundled.catalog : ''
+    // Side work nobody writes to has nobody waiting for a first reply.
+    const replyFirst =
+      person && this.#store.agentNoteSettings().replyFirst ? REPLY_FIRST_INSTRUCTIONS : undefined
     const simulatorInstructions =
       threadId !== undefined &&
       (PROVIDER_CAPABILITIES[provider].managedMcp || PROVIDER_CAPABILITIES[provider].agentTools) &&
@@ -1878,7 +1891,13 @@ export class Orchestrator {
         : undefined
     return {
       instructions: composeInstructions(
-        [VISUAL_FORMAT_INSTRUCTIONS, catalog, instructions?.trim(), simulatorInstructions]
+        [
+          replyFirst,
+          VISUAL_FORMAT_INSTRUCTIONS,
+          catalog,
+          instructions?.trim(),
+          simulatorInstructions,
+        ]
           .filter(Boolean)
           .join('\n\n'),
       ),
@@ -3396,6 +3415,7 @@ export class Orchestrator {
       ...(storedParent.agent ? { agent: storedParent.agent } : {}),
       ...this.#sessionStart(provider, sideChatInstructionsFromReplay(parentHistory), {
         skills: false,
+        person: true,
         threadId: parentThreadId,
       }),
       ...this.#mcpRuntimeOptions(provider, storedParent.projectPath, parentThreadId),

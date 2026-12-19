@@ -8,6 +8,8 @@
  * - Sub-agents: whether an agent may start a sub-agent on another agent you use when its
  *   model fits a task better (`subagents.updateSettings`); off, they run on the chat's own
  *   agent unless your message names another (the classic client's Settings › Models).
+ * - Replies: whether agents first answer in a sentence or two what they understood and will
+ *   do, then work (`agentNotes.updateSettings`; sessions started after the change).
  * - API connections (ApiConnection.tsx), where the server keeps them.
  * - Computer use (ComputerUse.tsx), where the server can do it.
  */
@@ -22,6 +24,7 @@ import {
   allowHelperAccounts,
   allowHelpers,
   canSetUp,
+  setReplyFirst,
   useSetup,
 } from '../features/agentset/store'
 import { ApiConnections } from './ApiConnection'
@@ -102,6 +105,24 @@ function Found({ found }: { found: FoundAccount[] }) {
   )
 }
 
+function Replies({ on }: { on: boolean }) {
+  return (
+    <>
+      <Heading title="Replies" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card">
+          <Toggle
+            label="Reply before working"
+            detail="A sentence or two on what the agent understood and will do, then it works"
+            on={on}
+            onChange={setReplyFirst}
+          />
+        </div>
+      </div>
+    </>
+  )
+}
+
 function Helpers({ on, accounts }: { on: boolean; accounts: boolean | undefined }) {
   return (
     <>
@@ -141,6 +162,7 @@ export function AgentGroups() {
   return (
     <>
       {setup.found.length > 0 && <Found found={setup.found} />}
+      {setup.replyFirst !== undefined && <Replies on={setup.replyFirst} />}
       {setup.helpers !== undefined && (
         <Helpers on={setup.helpers} accounts={several ? setup.helperAccounts : undefined} />
       )}
