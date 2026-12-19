@@ -129,7 +129,9 @@ export function followEnd(
     if (stuck && (performance.now() - stalls.at < AFTER_STALL_MS || (!sent && behind > now))) {
       walks.held = false
       place(end())
-      return
+      // With its frame asked for, the scroll this causes is known as its own: text laid out
+      // before that scroll event no longer reads as the reader scrolling away from the end.
+      return toEnd()
     }
     if (stuck && shift > 0 && !reducedMotion())
       place(Math.min(end(), (frame ? at : box.scrollTop) + shift))

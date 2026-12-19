@@ -169,6 +169,11 @@ describe('followEnd', () => {
     size.tall += 800
     layout()
     expect(size.top).toBe(1300)
+    // More text is laid out before the scroll event of that jump comes: still following.
+    size.tall += 300
+    box.dispatchEvent(new Event('scroll'))
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(1600)
     follower.stop()
   })
 
