@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
-import { descendsFrom, holdForOffice, type OfficeHold } from './office-hold.js'
+import { descendsFrom, descendsFromImage, holdForOffice, type OfficeHold } from './office-hold.js'
 import {
   commandParts,
   isLaunchedOffice,
@@ -234,7 +234,7 @@ export async function markFromInternet(file: string): Promise<boolean> {
  * '' once it started, else why not.
  */
 /** A started program: its process id, and whether that very process still runs. */
-export type Started = { pid: number; started: number; running(): boolean }
+export type Started = { pid: number; started: number; program: string; running(): boolean }
 
 /** Our own variables, and anything that looks like a credential: never handed to Office. */
 const OURS =
@@ -267,6 +267,7 @@ export function startProgram(
         resolve({
           pid,
           started: Date.now(),
+          program,
           running: () => child.exitCode === null && child.signalCode === null,
         })
       })
@@ -402,7 +403,11 @@ export async function openProjectFile(
       const extension = lastExtension(held)
       return holdForOffice(held, holdScript, async (program, chain) => {
         const started = launcher
-        if (started && isLaunchedOffice(extension, program) && descendsFrom(chain, started))
+        if (
+          started &&
+          isLaunchedOffice(extension, program) &&
+          (descendsFrom(chain, started) || descendsFromImage(chain, started.program))
+        )
           return true
         return isOfficeHolder(extension, program, await signer(program))
       })

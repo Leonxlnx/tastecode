@@ -327,7 +327,7 @@ describe('openProjectFile', () => {
       const started: string[][] = []
       deps.startProgram = vi.fn(async (program: string, args: string[]) => {
         started.push([program, ...args])
-        return { pid: 1, running: () => true }
+        return { pid: 1, started: 0, program, running: () => true }
       })
       await expect(openProjectFile(at('-n.docx'), root, deps)).resolves.toBe('')
       expect(started).toEqual([['C:\\Office\\WINWORD.EXE', '/n', at('-n.docx')]])

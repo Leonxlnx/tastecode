@@ -122,7 +122,7 @@ try {
     foreach ($holder in [OfficeHold]::Holders($Path)) {
       if ($reported.ContainsKey($holder.Key)) { continue }
       $reported[$holder.Key] = $true
-      # The holder and its ancestors as pid@start (ms since 1970), each parent started before its
+      # The holder and its ancestors as pid@start@image (ms since 1970; the program path in base64), each parent started before its
       # child (a parent id reused by a later process ends the chain), at most eight steps.
       $chain = @()
       $id = $holder.Key
@@ -131,11 +131,13 @@ try {
         $proc = $null
         try { $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$id" } catch { }
         if (-not $proc -or $proc.CreationDate -gt $childStart) { break }
-        $chain += "$id@$([DateTimeOffset]::new($proc.CreationDate).ToUnixTimeMilliseconds())"
+        $image = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$proc.ExecutablePath))
+        $chain += "$id@$([DateTimeOffset]::new($proc.CreationDate).ToUnixTimeMilliseconds())@$image"
         $childStart = $proc.CreationDate
         $id = [int]$proc.ParentProcessId
       }
-      [Console]::Out.WriteLine("HOLDER $($holder.Key) $($chain -join ',') $($holder.Value)")
+      $text = if ($chain.Count -gt 0) { $chain -join ',' } else { '-' }
+      [Console]::Out.WriteLine("HOLDER $($holder.Key) $text $($holder.Value)")
       [Console]::Out.Flush()
     }
   }

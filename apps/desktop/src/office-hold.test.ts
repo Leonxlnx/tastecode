@@ -5,7 +5,14 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnCli } from '@harness/proc'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { ancestry, descendsFrom, holdArgs, holdForOffice, powershell } from './office-hold.js'
+import {
+  ancestry,
+  descendsFrom,
+  descendsFromImage,
+  holdArgs,
+  holdForOffice,
+  powershell,
+} from './office-hold.js'
 
 const script = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -268,5 +275,59 @@ describe('descendsFrom', () => {
 
   it('reads nothing past a malformed part', () => {
     expect(ancestry('19520@1,x,42644@2')).toEqual([{ pid: 19520, started: 1 }])
+  })
+})
+
+// R5O-1: Word Starter already open when the person clicks. Its holder descends from the cvh.exe
+// that started it earlier (the Start menu runs the same file), not from the one the app just started.
+describe('descendsFromImage', () => {
+  const cvh =
+    'C:\\Program Files (x86)\\Common Files\\microsoft shared\\virtualization handler\\cvh.exe'
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64')
+  const word = 'Q:\\140066.deu\\Office14\\WINWORDC.EXE'
+  const earlier = Date.parse('2026-12-19T15:00:00+01:00')
+
+  it('accepts an already-open Word whose running ancestor is the verified launcher file', () => {
+    const chain = ancestry(
+      `19520@${earlier + 2000}@${b64(word)},42644@${earlier}@${b64('C:\\Program Files (x86)\\Common Files\\Microsoft Shared\\Virtualization Handler\\CVH.EXE')}`,
+    )
+    expect(descendsFromImage(chain, cvh)).toBe(true)
+  })
+
+  it('refuses a holder whose ancestors are not that launcher, or whose ancestor exited', () => {
+    const fake = 'C:\\Users\\x\\AppData\\Local\\Temp\\cvh.exe'
+    expect(
+      descendsFromImage(
+        ancestry(`1@${earlier + 2000}@${b64(word)},2@${earlier}@${b64(fake)}`),
+        cvh,
+      ),
+    ).toBe(false)
+    // The launcher that started it has exited: it is not in the process table, so not in the chain.
+    expect(descendsFromImage(ancestry(`19520@${earlier + 2000}@${b64(word)}`), cvh)).toBe(false)
+    // A reused id: the "parent" started after the holder.
+    expect(
+      descendsFromImage(
+        ancestry(`19520@${earlier}@${b64(word)},42644@${earlier + 5000}@${b64(cvh)}`),
+        cvh,
+      ),
+    ).toBe(false)
+  })
+
+  it('keeps holding when the process table could not be read (no chain at all)', () => {
+    expect(ancestry('-')).toEqual([])
+    expect(descendsFromImage(ancestry('-'), cvh)).toBe(false)
+    expect(descendsFrom(ancestry('-'), { pid: 42644, started: earlier, running: () => true })).toBe(
+      false,
+    )
+  })
+
+  it('refuses the launcher rule once the launcher the app started has exited', () => {
+    expect(
+      descendsFrom(ancestry(`19520@${earlier + 2000},42644@${earlier}`), {
+        pid: 42644,
+        started: earlier,
+        running: () => false,
+      }),
+    ).toBe(false)
   })
 })

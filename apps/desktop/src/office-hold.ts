@@ -21,15 +21,20 @@ export type OfficeHold = {
 }
 
 /** A holder and its ancestors, nearest first: process id and start time (ms since 1970). */
-export type Ancestry = { pid: number; started: number }[]
+export type Ancestry = { pid: number; started: number; image?: string }[]
 
-/** Parses `pid@start,parent@start,...`; anything malformed ends the list. */
+/** Parses `pid@start[@image],parent@start[@image],...` (image in base64); anything malformed ends it. */
 export function ancestry(text: string): Ancestry {
   const chain: Ancestry = []
   for (const part of text.split(',')) {
-    const found = /^(\d+)@(\d+)$/.exec(part)
+    const found = /^(\d+)@(\d+)(?:@([A-Za-z0-9+/=]*))?$/.exec(part)
     if (!found) break
-    chain.push({ pid: Number(found[1]), started: Number(found[2]) })
+    const image = found[3] ? Buffer.from(found[3], 'base64').toString('utf8') : ''
+    chain.push({
+      pid: Number(found[1]),
+      started: Number(found[2]),
+      ...(image ? { image } : {}),
+    })
   }
   return chain
 }
@@ -50,6 +55,24 @@ export function descendsFrom(
     const child = chain[i - 1]
     if (!step || !child || step.started > child.started) return false
     if (step.pid === launcher.pid && Math.abs(step.started - launcher.started) <= 2000) return true
+  }
+  return false
+}
+
+/**
+ * Whether a holder descends from a running process whose program file IS the verified launcher
+ * (the same full path whose Microsoft signature was checked for this open): the case of an Office
+ * Starter that was already open, started earlier by that launcher (the Start menu runs the same
+ * cvh.exe). The walk is the same as in `descendsFrom`; only live processes are in the chain, so
+ * an ancestor that has exited is not there and the holder does not pass (the hold stays).
+ */
+export function descendsFromImage(chain: Ancestry, launcherPath: string): boolean {
+  const want = path.win32.normalize(launcherPath).toLowerCase()
+  for (let i = 1; i < chain.length; i++) {
+    const step = chain[i]
+    const child = chain[i - 1]
+    if (!step || !child || step.started > child.started) return false
+    if (step.image && path.win32.normalize(step.image).toLowerCase() === want) return true
   }
   return false
 }
