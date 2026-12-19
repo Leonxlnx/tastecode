@@ -5,7 +5,7 @@ import { FailedIcon, RunningIcon, StopIcon } from '../icons'
 import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
 import { Empty, PaneHead } from './parts'
-import { clearFinished, runningCount, stopTask, useTasks, type Task } from '../tasks'
+import { clearFinished, runningCount, shownLine, stopTask, useTasks, type Task } from '../tasks'
 
 const S = 1000
 const M = 60 * S
@@ -114,6 +114,8 @@ function TaskRow({
 }) {
   const out = useRef<HTMLDivElement>(null)
   const lines = task.output.slice(-40)
+  // A bounded line; the hint carries all of it.
+  const command = shownLine(task.command)
 
   useLayoutEffect(() => {
     const el = out.current
@@ -138,7 +140,9 @@ function TaskRow({
             <ChevronIcon size={14} className="yl-row__chevron" />
           </span>
           <span className="yl-task__text">
-            <span className="yl-task__command">{task.command}</span>
+            <span className="yl-task__command" title={task.command}>
+              {command}
+            </span>
             <span className="yl-task__meta">
               <span className="yl-task__from">{task.from}</span>
               <span className="yl-task__when">{when}</span>
@@ -146,7 +150,7 @@ function TaskRow({
           </span>
         </button>
         {task.status === 'running' && (
-          <button className="yl-task__stop" aria-label={`Stop ${task.command}`} onClick={onStop}>
+          <button className="yl-task__stop" aria-label={`Stop ${command}`} onClick={onStop}>
             <StopIcon size={14} />
           </button>
         )}

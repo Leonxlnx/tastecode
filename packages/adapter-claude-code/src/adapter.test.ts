@@ -15,9 +15,10 @@ import type {
   SDKUserMessage,
   SlashCommand,
 } from '@anthropic-ai/claude-agent-sdk'
-import type { DomainEvent, Item } from '@harness/contracts'
+import { methods, type DomainEvent, type Item } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  boundedTaskDescription,
   ClaudeCodeAdapter,
   CLAUDE_CAPABILITIES,
   CLAUDE_MODELS,
@@ -77,6 +78,12 @@ class FakeQuery implements ClaudeQueryRuntime {
   close(): void {
     this.closed = true
     for (const waiter of this.#waiters.splice(0)) waiter({ value: undefined, done: true })
+  }
+
+  readonly stoppedTasks: string[] = []
+
+  async stopTask(taskId: string): Promise<void> {
+    this.stoppedTasks.push(taskId)
   }
 
   async interrupt(): Promise<SDKControlInterruptResponse | undefined> {
@@ -4333,6 +4340,75 @@ describe('Claude scheduled wake-ups', () => {
     await vi.advanceTimersByTimeAsync(7 * MINUTE)
     expect(adapter.hasBackgroundWork()).toBe(false)
     expect(changes).toEqual([true, false])
+  })
+
+  it('lists the background shells a user can stop, and stops one by its id', async () => {
+    const { adapter, query } = await looping()
+    const told: Array<ReadonlyArray<{ id: string; description: string }>> = []
+    adapter.on('backgroundTasksChanged', () => told.push(adapter.backgroundTaskList()))
+    query.emitMessage({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [
+        { task_id: 'b1', task_type: 'local_bash', description: 'python -m http.server 8765' },
+        // A helper shows as its call's helper; ambient work is no activity.
+        { task_id: 'a1', task_type: 'local_agent', description: 'Explore' },
+        { task_id: 'w1', task_type: 'local_bash', description: 'watch', ambient: true },
+      ],
+      uuid: crypto.randomUUID(),
+      session_id: 'session-1',
+    } as unknown as SDKMessage)
+    await tick()
+    expect(adapter.backgroundTaskList()).toEqual([
+      { id: 'b1', description: 'python -m http.server 8765' },
+    ])
+    await adapter.stopBackgroundTask('b1')
+    // One the process no longer reports is not asked about.
+    await adapter.stopBackgroundTask('gone')
+    expect(query.stoppedTasks).toEqual(['b1'])
+    query.emitMessage({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [],
+      uuid: crypto.randomUUID(),
+      session_id: 'session-1',
+    } as unknown as SDKMessage)
+    await tick()
+    expect(told).toEqual([[{ id: 'b1', description: 'python -m http.server 8765' }], []])
+  })
+
+  it('cuts a background task’s description to the contract’s 2000 characters, and lists no id past 200', async () => {
+    const { adapter, query } = await looping()
+    const long = `node serve.js ${'--flag=value '.repeat(400)}`
+    query.emitMessage({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [
+        { task_id: 'b1', task_type: 'local_bash', description: long },
+        { task_id: 'b2', task_type: 'local_bash', description: 'npm run dev' },
+        { task_id: 'x'.repeat(201), task_type: 'local_bash', description: 'too long an id' },
+      ],
+      uuid: crypto.randomUUID(),
+      session_id: 'session-1',
+    } as unknown as SDKMessage)
+    await tick()
+    const [cut, plain, ...rest] = adapter.backgroundTaskList()
+    expect(rest).toEqual([])
+    expect(plain).toEqual({ id: 'b2', description: 'npm run dev' })
+    expect(cut!.description).toHaveLength(2000)
+    expect(cut!.description).toBe(`${long.slice(0, 1999)}…`)
+    // The list is one the contract accepts whole.
+    expect(
+      methods['backgroundTasks.list'].result.safeParse({
+        tasks: adapter
+          .backgroundTaskList()
+          .map((task) => ({ ...task, threadId: 'th1', startedAt: 1 })),
+      }).success,
+    ).toBe(true)
+    // Never half of a character: an emoji that straddles the cut goes whole.
+    const emoji = `${'a'.repeat(1998)}😀😀`
+    expect(boundedTaskDescription(emoji)).toBe(`${'a'.repeat(1998)}…`)
+    expect(boundedTaskDescription('short')).toBe('short')
   })
 
   it('ends the hold with the process that kept the schedule', async () => {

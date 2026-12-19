@@ -168,6 +168,15 @@ export interface AgentSession {
   onBackgroundWorkChanged?(listener: () => void): (() => void) | void
   /** Final task descriptions from a process that ended, including during dispose or reconfiguration. */
   onBackgroundTasksLost?(listener: (tasks: readonly string[]) => void): void
+  /**
+   * The background work a user can see and stop (a shell command such as a local server, a
+   * monitor; not a helper), as the agent last reported it. Absent: the agent reports none.
+   */
+  backgroundTasks?(): ReadonlyArray<{ id: string; description: string }>
+  /** The answer of `backgroundTasks` changed. */
+  onBackgroundTasksChanged?(listener: () => void): () => void
+  /** Ends one of `backgroundTasks`; one that already ended is no error. */
+  stopBackgroundTask?(taskId: string): Promise<void>
   /** The session cannot accept more work; its terminal events have already been emitted. */
   onDisconnected?(listener: () => void): () => void
   /** Provider reported or rotated the opaque identity needed after a restart. */
@@ -1117,6 +1126,12 @@ function claudeRuntime(
       adapter.on('backgroundWorkChanged', listener)
       return () => adapter.off('backgroundWorkChanged', listener)
     },
+    backgroundTasks: () => adapter.backgroundTaskList(),
+    onBackgroundTasksChanged: (listener) => {
+      adapter.on('backgroundTasksChanged', listener)
+      return () => adapter.off('backgroundTasksChanged', listener)
+    },
+    stopBackgroundTask: (taskId) => adapter.stopBackgroundTask(taskId),
     onDisconnected: (listener) => adapter.onDisconnected(listener),
     onSignedOut: (listener) => adapter.on('signedOut', listener),
     dispose: () => adapter.dispose(),

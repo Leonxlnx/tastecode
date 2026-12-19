@@ -1,10 +1,14 @@
 /**
  * Background tasks, shared: the Tasks tool lists them, and the panel's launcher and + menu
- * count the ones running. TasteCode's server reports no background tasks yet, so in the app
- * the list is empty. Only the designer's demo (a plain browser with no server) shows the
- * examples, two of which keep printing for as long as anything is watching.
+ * count the ones running. In the app they are the work agents left running after a turn (a
+ * local server, a watcher), as TasteCode's server reports it (`tasks.list`); Stop asks the
+ * agent to end one. The server reports no output or exit code for them: one that ends leaves
+ * the list as finished, or stopped when Stop ended it. Only the designer's demo (a plain
+ * browser with no server) shows the examples, two of which keep printing for as long as
+ * anything is watching.
  */
 import { useSyncExternalStore } from 'react'
+import type { BackgroundTaskRow } from '@yolren/contracts'
 import { host } from './host'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -13,6 +17,9 @@ export type Status = 'running' | 'done' | 'failed' | 'stopped'
 
 export type Task = {
   id: string
+  /** A live task's chat and its agent's own id for it: what a Stop names. Never read back
+      out of `id`. */
+  live?: { threadId: string; taskId: string }
   command: string
   from: string
   started: number
@@ -106,6 +113,71 @@ const EXAMPLES: Task[] = [
 let tasks = host.demo ? EXAMPLES : []
 const listeners = new Set<() => void>()
 let feeds: number[] = []
+/** The live tasks' keys (`keyOf`) the user pressed Stop on. */
+const stopping = new Set<string>()
+let watching = false
+
+/** One key for a chat's task. Each half is escaped, so no character of a chat id or a task id
+    (a `:` or a `/` included) can make two different pairs read the same. */
+export const keyOf = (threadId: string, id: string) =>
+  `${encodeURIComponent(threadId)}/${encodeURIComponent(id)}`
+
+/**
+ * What an agent calls its task, as one plain line: control characters, line breaks and the
+ * characters that turn the reading direction become spaces, and runs of spaces one. The text
+ * is the agent's, so a row must not be able to look like another command by them.
+ */
+export const oneLine = (text: string) =>
+  text
+    .replace(/[\p{Cc}\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+/** The longest a task's line is drawn; the row's hint carries all of it. */
+export const SHOWN_MAX = 200
+export const shownLine = (line: string) =>
+  line.length > SHOWN_MAX ? `${line.slice(0, SHOWN_MAX - 1)}…` : line
+
+/** The server's list now: new ones join running, gone ones end (stopped when Stop ended them). */
+export function heardTasks(live: readonly BackgroundTaskRow[], now = Date.now()) {
+  const byKey = new Map(live.map((row) => [keyOf(row.threadId, row.id), row]))
+  const kept = tasks.map((task): Task => {
+    if (task.status !== 'running' || byKey.has(task.id)) return task
+    const stopped = stopping.delete(task.id)
+    return { ...task, status: stopped ? 'stopped' : 'done', ended: now }
+  })
+  const known = new Set(kept.map((task) => task.id))
+  const added = live
+    .filter((row) => !known.has(keyOf(row.threadId, row.id)))
+    .map((row): Task => ({
+      id: keyOf(row.threadId, row.id),
+      live: { threadId: row.threadId, taskId: row.id },
+      command: oneLine(row.description),
+      from: row.chat,
+      started: row.startedAt,
+      status: 'running',
+      output: [],
+    }))
+  // A chat renamed: its running tasks say so.
+  const named = kept.map((task) => {
+    const row = byKey.get(task.id)
+    return row && task.status === 'running' && task.from !== row.chat
+      ? { ...task, from: row.chat }
+      : task
+  })
+  set([...named, ...added])
+}
+
+function watchLive() {
+  if (host.demo || watching) return
+  watching = true
+  host.on((message) => {
+    if (message.type === 'tasks.list') heardTasks(message.tasks)
+    else if (message.type === 'tasks.stopFailed')
+      stopping.delete(keyOf(message.threadId, message.taskId))
+  })
+  host.send({ type: 'tasks.watch' })
+}
 
 function set(next: Task[]) {
   tasks = next
@@ -131,6 +203,7 @@ function startFeeds() {
 }
 
 function subscribe(listener: () => void) {
+  watchLive()
   listeners.add(listener)
   if (listeners.size === 1) startFeeds()
   return () => {
@@ -147,6 +220,14 @@ export const useTasks = () => useSyncExternalStore(subscribe, () => tasks)
 export const runningCount = (all: Task[]) => all.filter((task) => task.status === 'running').length
 
 export function stopTask(id: string) {
+  if (!host.demo) {
+    // The agent ends it; the server's next list takes it off as stopped.
+    const task = tasks.find((one) => one.id === id && one.status === 'running')
+    if (!task?.live) return
+    stopping.add(id)
+    host.send({ type: 'tasks.stop', ...task.live })
+    return
+  }
   set(
     tasks.map((task) =>
       task.id === id
