@@ -463,6 +463,9 @@ the comments in his files are mostly gone; the code was checked to be the same.
   our filter that leaves Creatify's marker out of a message.
 - `chat/Markdown.tsx` (#2778): our `closed` flag and `CodeBlock` stay; a `visual` fence that is
   still streaming (`!closed`) or parses goes to his `Visual`.
+- `chat/Markdown.tsx` and `styles/chat.css` (follow): his `Visual` and our `MermaidBlock` sit in
+  our `chat/glide.tsx` wrapper (`.yl-glide`), which takes over their margins and walks their
+  height, so the chat that follows a streaming reply never jumps or hides its newest line.
 - `chat/ChatView.tsx` (#2788, #2800): queued messages leave the thread for his card over the
   chat box; our queue (`useQueue`, `chat/Queued.tsx`: Edit, Move, Remove) stays wired but has no
   queued rows to draw. The `Turn` drawn by our `ChatRow` gets his `agent` and `account` props.

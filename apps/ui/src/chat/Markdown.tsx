@@ -23,6 +23,7 @@ import {
 } from '../features/links/ChatLinks'
 import { parseFileRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
+import { Glide } from './glide'
 import { MermaidBlock } from './Mermaid'
 import {
   displayMathAt,
@@ -261,9 +262,19 @@ function BlockView({ block }: { block: Block }): ReactNode {
       return <Tag data-level={block.level}>{inline(block.text, '', root)}</Tag>
     }
     case 'code':
-      if (block.lang === 'visual') return <Visual source={block.text} open={!block.closed} />
+      // The two blocks that can change height all at once while the answer streams.
+      if (block.lang === 'visual')
+        return (
+          <Glide of="visual">
+            <Visual source={block.text} open={!block.closed} />
+          </Glide>
+        )
       if (block.lang.toLowerCase() === 'mermaid')
-        return <MermaidBlock text={block.text} closed={block.closed} />
+        return (
+          <Glide of="code">
+            <MermaidBlock text={block.text} closed={block.closed} />
+          </Glide>
+        )
       return <CodeBlock lang={block.lang} text={block.text} closed={block.closed} />
     case 'quote':
       return (
