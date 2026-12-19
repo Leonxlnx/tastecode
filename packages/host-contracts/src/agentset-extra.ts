@@ -89,6 +89,9 @@ export type AgentsSetup = {
   /** Whether a helper may run as another of its agent's accounts than its chat's (the backend
       picks one with room); absent: the backend can't say. */
   helperAccounts?: boolean
+  /** Whether agents first answer in a sentence or two what they understood and will do, then
+      work; absent: the backend can't say. */
+  replyFirst?: boolean
   /** null: the backend keeps no API connections, so none can be made. */
   connections: ApiConnection[] | null
   found: FoundAccount[]
@@ -125,6 +128,8 @@ export type AgentsSetupClientMessage =
   | { type: 'agents.helpers'; on: boolean }
   /** Whether a helper may run as another of its agent's accounts than its chat's. */
   | { type: 'agents.helperAccounts'; on: boolean }
+  /** Whether agents reply in a sentence or two before they work (sessions started after it). */
+  | { type: 'agents.replyFirst'; on: boolean }
   /** Leaves models out of the model picker, or puts them back (`ChatSetup` keys:
       `<agent>:<URI-encoded model id>`). */
   | { type: 'agents.hide'; keys: string[]; hidden: boolean }

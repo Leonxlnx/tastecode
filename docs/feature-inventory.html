@@ -2882,26 +2882,29 @@
                 <span class="d"
                   >New UI (feat/offer-existing-sessions): on the first start of a profile with no
                   chats, a card at the foot of the sidebar says how many Claude Code, Codex and
-                  other sessions it found in how many projects, with Bring in (opens Settings,
-                  Import chats) and Not now (kept; a profile that already had chats is never
-                  offered). Settings, Import chats holds the import picker (feat/import-picker,
-                  features/imports/ImportPicker.tsx, also embeddable in the first start): what was
-                  found by agent with counts and inside an agent by folder with its count and the
-                  day of its newest chat, a folder opening to its single chats; a search; a time
-                  window (Last 7 days, Last 30 days, This year, Everything, starting on Last 30 days
-                  all ticked); ticks on an agent, a folder or a chat; a running total "N chats from
-                  M projects"; a virtual list; no count while the scan still runs; a tool that could
-                  not be read yet is named ("Couldn’t read ... yet. Trying again.") and its chats
-                  are ticked once they come; a done state with Bring in more. Before it (replaced):
-                  each folder with a switch (all on), All folders, Bring in N chats and Look again;
-                  a line per source says whether the next message goes on in the same session or
-                  starts a new one with a copy; progress shows while it runs, and the chats that
-                  could not be read are named. Archived chats stay out. The classic interface's page
-                  had: Settings, Import chats listed what Codex, Claude Code, Grok, T3 Code and
-                  OpenCode saved on this computer, wherever it ran: an app filter with a count per
-                  app, one framed list of folders with a count and last use (each folder names its
-                  apps once), search over titles and paths, and a tick for a whole folder or a
-                  single chat, kept across filters, with the Import bar held at the foot of the
+                  other sessions it found in how many projects (a tool whose listing failed is named
+                  under it, and the list is asked again every 10 s until it is read), with Bring in
+                  (opens Settings, Import chats) and Not now (kept; a profile that already had chats
+                  is never offered). Settings, Import chats holds the import picker
+                  (feat/import-picker, features/imports/ImportPicker.tsx, also embeddable in the
+                  first start): what was found by agent with counts and inside an agent by folder
+                  with its count and the day of its newest chat, a folder opening to its single
+                  chats; a search; a time window (Last 7 days, Last 30 days, This year, Everything,
+                  opening with nothing ticked); quick picks that tick with one click (Last 7 days,
+                  Last 30 days, an agent, a folder); the search narrows what is brought in as the
+                  time window does; ticks on an agent, a folder or a chat; a running total "N chats
+                  from M projects"; a virtual list; no count while the scan still runs; a tool that
+                  could not be read yet is named ("Couldn’t read ... yet. Trying again.") and its
+                  chats are ticked once they come; a done state with Bring in more. Before it
+                  (replaced): each folder with a switch (all on), All folders, Bring in N chats and
+                  Look again; a line per source says whether the next message goes on in the same
+                  session or starts a new one with a copy; progress shows while it runs, and the
+                  chats that could not be read are named. Archived chats stay out. The classic
+                  interface's page had: Settings, Import chats listed what Codex, Claude Code, Grok,
+                  T3 Code and OpenCode saved on this computer, wherever it ran: an app filter with a
+                  count per app, one framed list of folders with a count and last use (each folder
+                  names its apps once), search over titles and paths, and a tick for a whole folder
+                  or a single chat, kept across filters, with the Import bar held at the foot of the
                   pane. Archived chats stay out until asked for. Importing makes each chosen folder
                   a project, brings in only what was chosen, keeps what was left out available for
                   later, and reports progress and how many chats could not be read. A chat a
@@ -2971,7 +2974,9 @@
             <label
               ><input type="checkbox" /><span
                 >Add project by folder, multiple projects at once
-                <span class="ui ui-part" title="Open folder and New project; no folder drop."
+                <span
+                  class="ui ui-part"
+                  title="Open folder, New project, and folders dropped on the sidebar (each becomes a project, one already listed is chosen, then New chat in the first; typed files only are refused; files dropped anywhere on a chat page attach to its box)."
                   >new UI: partial, gap 47</span
                 >
                 <span class="d"
@@ -4116,6 +4121,21 @@
                   kept; a finished task ends with a few plain sentences on what was done and what is
                   left, without file-by-file inventories or pasted logs unless the user asked, and
                   with short lists</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Reply before working
+                <span class="ui ui-yes">new UI</span>
+                <span class="d"
+                  >on by default: every chat and Side chat is told to answer first, in one or two
+                  short plain sentences, what it understood and what it will do, then work (not for
+                  a one-line answer or a slash command; side work nobody writes to leaves it out);
+                  Settings › Agents › Replies turns it off for sessions that start afterwards
+                  (agentNotes.updateSettings, kept by the server)</span
                 ></span
               ></label
             >
