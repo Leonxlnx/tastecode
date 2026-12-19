@@ -21,6 +21,13 @@ export const OWN: (ChatCommand & { chat?: boolean })[] = [
   },
   // TasteCode's plan mode (chat/plan.ts), where the agent in use can plan.
   { name: 'plan', description: 'Turn plan mode on or off', own: true },
+  // Only while the server has parallel runs on (features/parallel); a trial without a surface.
+  {
+    name: 'parallel',
+    description: 'Run one prompt several times, each in its own checkout',
+    hint: '<runs> <prompt>',
+    own: true,
+  },
 ]
 
 /** What the chat box knows about where it runs, for the commands it offers: whether its chat
@@ -30,6 +37,8 @@ export type CommandContext = {
   fork?: boolean
   /** The agent in use can plan first: /plan is offered. */
   plan?: boolean
+  /** The server runs groups of runs (TASTECODE_PARALLEL_RUNS=1); /parallel exists only then. */
+  parallel?: boolean
   models?: readonly string[]
   efforts?: readonly string[]
 }
@@ -46,6 +55,7 @@ function ownFor(inChat: boolean, context: CommandContext = {}) {
       (inChat || !command.chat) &&
       !(command.name === 'fork' && context.fork === false) &&
       !(command.name === 'plan' && context.plan !== true) &&
+      !(command.name === 'parallel' && context.parallel !== true) &&
       !(command.name === 'effort' && efforts !== undefined && efforts.length < 2),
   ).map((command) => {
     if (command.name === 'model' && models?.length)
