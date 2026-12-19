@@ -44,6 +44,26 @@ export function shown(path: string, cwd: string): string {
   return inside ? full.slice(base.length + 1) : path
 }
 
+/** A path as a row shows it: inside the chat's folder from there; outside it (an agent's own
+    folder under the account, say) by its name alone, never the folders above it. */
+export function label(path: string, cwd: string): string {
+  const inside = shown(path, cwd)
+  const absolute = /^([a-zA-Z]:)?[\\/]/.test(path)
+  if (!absolute || (cwd && inside !== path)) return inside
+  return slashes(path).split('/').filter(Boolean).pop() ?? path
+}
+
+/** What a tool search asked for: `select:A,B` loads tools by name, read as their names. */
+const toolQuery = (query: string) =>
+  query.startsWith('select:')
+    ? query
+        .slice('select:'.length)
+        .split(',')
+        .map((name) => plain(name.trim()))
+        .filter(Boolean)
+        .join(', ')
+    : oneLine(query)
+
 /** Whether two paths name the same file, however their slashes and case are written. */
 export const samePath = (a: string, b: string) =>
   slashes(a).toLowerCase() === slashes(b).toLowerCase()
@@ -213,7 +233,7 @@ export function describe(
   cwd: string,
 ): { tool: ChatToolKind; title: string; detail?: string } {
   const fields: Record<string, unknown> = args && !Array.isArray(args) ? args : {}
-  const path = shown(str(fields['file_path'] || fields['notebook_path'] || fields['path']), cwd)
+  const path = label(str(fields['file_path'] || fields['notebook_path'] || fields['path']), cwd)
   const some = (detail: string) => (detail ? { detail } : {})
   switch (name) {
     case 'Read':
@@ -251,7 +271,9 @@ export function describe(
     case 'Skill':
       return { tool: 'other', title: TOOL.skill, ...some(shownSkill(str(fields['skill']))) }
     case 'ToolSearch':
-      return { tool: 'other', title: TOOL.findTools, ...some(oneLine(str(fields['query']))) }
+      return { tool: 'other', title: TOOL.findTools, ...some(toolQuery(str(fields['query']))) }
+    case 'AskUserQuestion':
+      return { tool: 'other', title: TOOL.question }
     case 'ExitPlanMode':
       return { tool: 'other', title: TOOL.plan, ...some(oneLine(str(fields['plan']), 120)) }
   }
@@ -390,7 +412,7 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
       tool: 'edit',
       name: 'edit',
       title: created ? TOOL.write : TOOL.edit,
-      ...(path ? { detail: path } : {}),
+      ...(path ? { detail: label(item.path || files[0]?.path || '', cwd) } : {}),
       state: stateOf(item),
       ...(path ? { file: { path, added, removed, ...(created ? { created } : {}) } } : {}),
       // A file still being written has a header and no lines yet: nothing to open.

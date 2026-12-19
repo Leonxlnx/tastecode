@@ -21,6 +21,8 @@ export const TOOL = {
   webSearch: 'Search the web',
   skill: 'Skill',
   findTools: 'Find tools',
+  /** The agent asking you something (its question card follows). Sable's words. */
+  question: 'Ask a question',
   /** The app's own Browser and computer tools, in what they do. New (they read "Browser open"
       and the like before, after the tool's id). */
   browserOpen: 'Open a page in the Browser',
