@@ -62,6 +62,8 @@ import {
 } from '../features/answers/answers'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
 import { copyText } from '../clipboard'
+import { FilesRoot as ChatFolder } from '../features/links/ChatLinks'
+import { useRepo } from '../features/git/where'
 
 type Of<K extends ChatItem['kind']> = Extract<ChatItem, { kind: K }>
 export type Tool = Of<'tool'>
@@ -1038,6 +1040,11 @@ export function Turn({
   const card = last && !busy && (!!item.cut || limit)
   // The cut card says it all (and has Continue): the line under it would say the same again.
   const cutCard = card && !!item.cut
+  // Commit and Create PR only where the chat's folder is a Git repository (read once for the
+  // last turn's card; a folder without one has nothing to commit to).
+  const folder = useContext(ChatFolder)
+  const repo = useRepo(last && item.files.length > 0 ? folder : null, 0)
+  const git = repo?.repo === true
   const added = item.files.reduce((sum, file) => sum + file.added, 0)
   const removed = item.files.reduce((sum, file) => sum + file.removed, 0)
   return (
@@ -1066,23 +1073,27 @@ export function Turn({
               </button>
               {undo}
               <span className="yl-files__gap" />
-              <button className="yl-set__btn" disabled={busy} onClick={() => onSay(COMMIT)}>
-                Commit
-              </button>
+              {git && (
+                <button className="yl-set__btn" disabled={busy} onClick={() => onSay(COMMIT)}>
+                  Commit
+                </button>
+              )}
               {pr ? (
                 <button className="yl-set__btn" onClick={() => openLink(pr.url)}>
                   Pull request #{pr.number}
                   <ExternalIcon size={12} />
                 </button>
               ) : (
-                <button
-                  className="yl-set__btn"
-                  data-ink=""
-                  disabled={busy}
-                  onClick={() => onSay(PULL_REQUEST)}
-                >
-                  Create PR
-                </button>
+                git && (
+                  <button
+                    className="yl-set__btn"
+                    data-ink=""
+                    disabled={busy}
+                    onClick={() => onSay(PULL_REQUEST)}
+                  >
+                    Create PR
+                  </button>
+                )
               )}
             </div>
           )}
