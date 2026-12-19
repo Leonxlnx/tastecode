@@ -164,6 +164,7 @@ export function holdForOffice(
     let out = ''
     let ceiling: ReturnType<typeof setTimeout> | undefined
     const starters = new Map<string, string>()
+    const seen = new Map<string, { program: string; chain: Ancestry }>()
     let handles = ''
     const stop = (end: HoldEnd) => {
       clearTimeout(ceiling)
@@ -228,24 +229,36 @@ export function holdForOffice(
             if (office && !ended) stop({ reason: 'office', program })
           })
         }
-        // `RUNNING <pid> <pid@start,...> <program path>`: an Office Starter program that Windows
-        // may never report as a holder. Accepted ones are remembered by process id AND start time.
+        // `RUNNING <pid> <pid@start,...> <program path>`: a watched Office program (Starter, which
+        // Windows may never report as a holder, or the regular one). Remembered by id AND start time.
         const running = /^RUNNING (\d+) (\S+) (.+)$/.exec(line)
         if (running?.[1] && running[2] && running[3]) {
           const chain = ancestry(running[2])
           const self = chain[0]
-          if (self && self.pid === Number(running[1]) && options.isStarter?.(running[3], chain))
-            starters.set(`${self.pid}@${self.started}`, running[3])
+          if (self && self.pid === Number(running[1])) {
+            const key = `${self.pid}@${self.started}`
+            seen.set(key, { program: running[3], chain })
+            if (options.isStarter?.(running[3], chain)) starters.set(key, running[3])
+          }
         }
         // `HANDLES <pid>@<start> found|notfound|refused|reused|busy|error ...`: whether that very
-        // process has THIS file open, by file identity. Only an accepted Starter's `found` ends it.
+        // process has THIS file open, by file identity. A `found` ends the hold for an accepted
+        // Starter, or for a process `isOffice` accepts (the regular Office, by its signature).
         const checked = /^HANDLES (\d+@\d+) (\w+)(.*)$/.exec(line)
         if (checked?.[1] && checked[2]) {
-          const program = starters.get(checked[1])
+          const key = checked[1]
+          const process = seen.get(key)
+          const program = starters.get(key) ?? process?.program
           if (program !== undefined) {
             handles = `${path.win32.basename(program)} ${checked[2]}${checked[3] ?? ''}`
-            if (checked[2] === 'found')
-              stop({ reason: 'starter', program, afterMs: Date.now() - openedAt })
+            if (checked[2] === 'found') {
+              if (starters.has(key))
+                stop({ reason: 'starter', program, afterMs: Date.now() - openedAt })
+              else if (process)
+                void isOffice(process.program, process.chain).then((office) => {
+                  if (office && !ended) stop({ reason: 'office', program: process.program })
+                })
+            }
           }
         }
       }
