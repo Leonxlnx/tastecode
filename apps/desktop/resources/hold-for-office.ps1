@@ -6,7 +6,7 @@
 #   A: the file itself, read access, sharing read and write but not delete;
 #   B: its Zone.Identifier stream, read access, sharing read only;
 # and says HELD. After the app says OPENED it reports every other process that has the file open
-# (Windows' Restart Manager), once each, as `HOLDER <pid> <parent pid> <program path>`. The app checks the
+# (Windows' Restart Manager), once each, as `HOLDER <pid> <pid@start,parent@start,...> <program path>`. The app checks the
 # program (office-launcher.ts) and says RELEASE once Office's own program holds the document: it
 # was read with the mark in place. It lets go at once when its input closes (the app quit or
 # gave up), after fifteen minutes at the latest, and Windows closes both handles if it is killed.
@@ -122,9 +122,20 @@ try {
     foreach ($holder in [OfficeHold]::Holders($Path)) {
       if ($reported.ContainsKey($holder.Key)) { continue }
       $reported[$holder.Key] = $true
-      $parent = 0
-      try { $parent = [int](Get-CimInstance Win32_Process -Filter "ProcessId=$($holder.Key)").ParentProcessId } catch { }
-      [Console]::Out.WriteLine("HOLDER $($holder.Key) $parent $($holder.Value)")
+      # The holder and its ancestors as pid@start (ms since 1970), each parent started before its
+      # child (a parent id reused by a later process ends the chain), at most eight steps.
+      $chain = @()
+      $id = $holder.Key
+      $childStart = [DateTime]::MaxValue
+      for ($step = 0; $step -lt 8 -and $id -gt 0; $step++) {
+        $proc = $null
+        try { $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$id" } catch { }
+        if (-not $proc -or $proc.CreationDate -gt $childStart) { break }
+        $chain += "$id@$([DateTimeOffset]::new($proc.CreationDate).ToUnixTimeMilliseconds())"
+        $childStart = $proc.CreationDate
+        $id = [int]$proc.ParentProcessId
+      }
+      [Console]::Out.WriteLine("HOLDER $($holder.Key) $($chain -join ',') $($holder.Value)")
       [Console]::Out.Flush()
     }
   }

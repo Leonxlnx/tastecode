@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnCli } from '@harness/proc'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { holdArgs, holdForOffice, powershell } from './office-hold.js'
+import { ancestry, descendsFrom, holdArgs, holdForOffice, powershell } from './office-hold.js'
 
 const script = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -215,4 +215,58 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
       'EXIT',
     ])
   }, 30000)
+})
+
+// The chain from the real run on 19 Dec 16:22: cvh.exe 42644 (started by the app) -> WINWORDC.EXE 19520.
+describe('descendsFrom', () => {
+  const cvhStart = Date.parse('2026-12-19T16:22:08.300+01:00')
+  const wordStart = Date.parse('2026-12-19T16:22:10.100+01:00')
+  const launcher = {
+    pid: 42644,
+    started: Date.parse('2026-12-19T16:22:08.250+01:00'),
+    running: () => true,
+  }
+
+  it('accepts the recorded holder: WINWORDC 19520, child of the cvh 42644 the app started', () => {
+    expect(
+      descendsFrom(
+        ancestry(`19520@${wordStart},42644@${cvhStart},17744@${cvhStart - 2000}`),
+        launcher,
+      ),
+    ).toBe(true)
+    // A grandchild (WINWORDC 44724, child of 19520) descends too.
+    expect(
+      descendsFrom(
+        ancestry(`44724@${wordStart + 3000},19520@${wordStart},42644@${cvhStart}`),
+        launcher,
+      ),
+    ).toBe(true)
+  })
+
+  it('refuses a holder that is not a descendant of that launcher', () => {
+    expect(descendsFrom(ancestry(`30000@${wordStart},1234@${cvhStart}`), launcher)).toBe(false)
+    expect(descendsFrom(ancestry(`19520@${wordStart}`), launcher)).toBe(false)
+  })
+
+  it('refuses a reused launcher id: same pid, other start time, or a parent started after its child', () => {
+    // The pid 42644 belongs to a process started a minute later than the launcher.
+    expect(
+      descendsFrom(ancestry(`19520@${wordStart + 120000},42644@${cvhStart + 60000}`), launcher),
+    ).toBe(false)
+    // A parent that started after its child is not its parent: the walk stops there.
+    expect(descendsFrom(ancestry(`19520@${wordStart},42644@${wordStart + 5000}`), launcher)).toBe(
+      false,
+    )
+    // The launcher no longer runs, so its id may already be someone else's.
+    expect(
+      descendsFrom(ancestry(`19520@${wordStart},42644@${cvhStart}`), {
+        ...launcher,
+        running: () => false,
+      }),
+    ).toBe(false)
+  })
+
+  it('reads nothing past a malformed part', () => {
+    expect(ancestry('19520@1,x,42644@2')).toEqual([{ pid: 19520, started: 1 }])
+  })
 })

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
-import { holdForOffice, type OfficeHold } from './office-hold.js'
+import { descendsFrom, holdForOffice, type OfficeHold } from './office-hold.js'
 import {
   commandParts,
   isLaunchedOffice,
@@ -233,7 +233,7 @@ export async function markFromInternet(file: string): Promise<boolean> {
  * '' once it started, else why not.
  */
 /** A started program: its process id, and whether that very process still runs. */
-export type Started = { pid: number; running(): boolean }
+export type Started = { pid: number; started: number; running(): boolean }
 
 /** Our own variables, and anything that looks like a credential: never handed to Office. */
 const OURS =
@@ -263,7 +263,11 @@ export function startProgram(
         child.unref()
         const pid = child.pid
         if (pid === undefined) return resolve('no process')
-        resolve({ pid, running: () => child.exitCode === null && child.signalCode === null })
+        resolve({
+          pid,
+          started: Date.now(),
+          running: () => child.exitCode === null && child.signalCode === null,
+        })
       })
     } catch (error) {
       resolve(String(error))
@@ -380,17 +384,13 @@ export async function openProjectFile(
       const { holdScript } = deps
       if (!holdScript) return Promise.resolve(null)
       // Lets go once Office has the document open: its own program signed by Microsoft, or the
-      // Office program the verified launcher started (its child, while that launcher still runs:
-      // Office Starter's WINWORDC.EXE lives on a virtual drive whose files cannot be read outside).
+      // Starter program of the file's type that descends (by id and start time) from the verified
+      // launcher the app started for this file, while it runs. Office Starter's WINWORDC.EXE lives
+      // on a virtual drive whose files cannot be read from outside, so its signature cannot be.
       const extension = lastExtension(held)
-      return holdForOffice(held, holdScript, async (program, _pid, parent) => {
+      return holdForOffice(held, holdScript, async (program, chain) => {
         const started = launcher
-        if (
-          started &&
-          parent === started.pid &&
-          started.running() &&
-          isLaunchedOffice(extension, program)
-        )
+        if (started && isLaunchedOffice(extension, program) && descendsFrom(chain, started))
           return true
         return isOfficeHolder(extension, program, await signer(program))
       })

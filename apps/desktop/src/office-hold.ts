@@ -20,6 +20,40 @@ export type OfficeHold = {
   release(): void
 }
 
+/** A holder and its ancestors, nearest first: process id and start time (ms since 1970). */
+export type Ancestry = { pid: number; started: number }[]
+
+/** Parses `pid@start,parent@start,...`; anything malformed ends the list. */
+export function ancestry(text: string): Ancestry {
+  const chain: Ancestry = []
+  for (const part of text.split(',')) {
+    const found = /^(\d+)@(\d+)$/.exec(part)
+    if (!found) break
+    chain.push({ pid: Number(found[1]), started: Number(found[2]) })
+  }
+  return chain
+}
+
+/**
+ * Whether a holder descends from the launcher the app started: walking up from the holder, each
+ * parent started no later than its child (a reused id belongs to a later process and breaks the
+ * walk), and one ancestor is the launcher, matched by process id AND start time (within two
+ * seconds of when the app started it). The launcher must still run, so its id is not reused.
+ */
+export function descendsFrom(
+  chain: Ancestry,
+  launcher: { pid: number; started: number; running(): boolean },
+): boolean {
+  if (!launcher.running()) return false
+  for (let i = 1; i < chain.length; i++) {
+    const step = chain[i]
+    const child = chain[i - 1]
+    if (!step || !child || step.started > child.started) return false
+    if (step.pid === launcher.pid && Math.abs(step.started - launcher.started) <= 2000) return true
+  }
+  return false
+}
+
 /** How long the helper may take to say HELD before the file is not opened. */
 const HELD_WITHIN_MS = 8000
 
@@ -58,7 +92,7 @@ export const HOLD_CEILING_MS = 10 * 60_000
 export function holdForOffice(
   file: string,
   script: string,
-  isOffice: (program: string, pid: number, parent: number) => Promise<boolean>,
+  isOffice: (program: string, chain: Ancestry) => Promise<boolean>,
   ceilingMs = HOLD_CEILING_MS,
 ): Promise<OfficeHold | null> {
   return new Promise((resolve) => {
@@ -118,10 +152,10 @@ export function holdForOffice(
           })
           continue
         }
-        // `HOLDER <pid> <parent pid> <program path>`: let go once Office has the document.
-        const holder = /^HOLDER (\d+) (\d+) (.+)$/.exec(line)
-        if (holder?.[3]) {
-          void isOffice(holder[3], Number(holder[1]), Number(holder[2])).then((office) => {
+        // `HOLDER <pid> <pid@start,parent@start,...> <program path>`: let go once Office has it.
+        const holder = /^HOLDER (\d+) (\S+) (.+)$/.exec(line)
+        if (holder?.[2] && holder[3]) {
+          void isOffice(holder[3], ancestry(holder[2])).then((office) => {
             if (office) stop()
           })
         }

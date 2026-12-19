@@ -185,9 +185,9 @@ describe('commandWithFile', () => {
 })
 
 describe('isLaunchedOffice', () => {
-  it("names Office Starter's and full Office's programs for their own type only", () => {
+  it("names only Office Starter's program of the file's own type", () => {
     expect(isLaunchedOffice('.docx', 'Q:\\140066.deu\\Office14\\WINWORDC.EXE')).toBe(true)
-    expect(isLaunchedOffice('.docx', 'C:\\Office\\WINWORD.EXE')).toBe(true)
+    expect(isLaunchedOffice('.docx', 'C:\\Office\\WINWORD.EXE')).toBe(false)
     expect(isLaunchedOffice('.xlsx', 'Q:\\x\\EXCELC.EXE')).toBe(true)
     expect(isLaunchedOffice('.docx', 'Q:\\x\\EXCELC.EXE')).toBe(false)
     expect(isLaunchedOffice('.docx', 'C:\\x\\notepad.exe')).toBe(false)

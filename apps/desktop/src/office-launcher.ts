@@ -60,11 +60,11 @@ const HOLDER = {
   '.pptx': 'powerpnt.exe',
 } satisfies Record<string, string>
 
-/** The Office programs a launcher may start for each type (Office Starter adds a C: WINWORDC.EXE). */
+/** Office Starter's programs, by type: the only names a launcher's descendant may have. */
 const LAUNCHED = {
-  '.docx': ['winword.exe', 'winwordc.exe'],
-  '.xlsx': ['excel.exe', 'excelc.exe'],
-  '.pptx': ['powerpnt.exe'],
+  '.docx': ['winwordc.exe'],
+  '.xlsx': ['excelc.exe'],
+  '.pptx': [],
 } satisfies Record<string, string[]>
 
 /** Whether a holder started by the verified launcher is named as the type's Office program. */
