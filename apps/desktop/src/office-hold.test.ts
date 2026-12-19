@@ -1,5 +1,14 @@
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -225,40 +234,92 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
     ])
   }, 30000)
 
-  it('lets go for an accepted running Starter program after the settle time, and says why', async () => {
-    // Stand-in for WINWORDC.EXE that Windows never reports as a holder: a hidden ping.
-    const ping = spawnCli(
-      path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'PING.EXE'),
-      ['-t', '127.0.0.1'],
-    )
+  /** A stand-in for WINWORDC.EXE: a copy of node under its own name that runs `code` with `arg`. */
+  const standIn = async (name: string, code: string, arg: string) => {
+    const exe = path.join(dir, name)
+    await copyFile(process.execPath, exe)
+    return spawnCli(exe, ['-e', code, arg])
+  }
+  const OPEN_AND_WAIT = "require('fs').openSync(process.argv[1], 'r'); setInterval(() => {}, 1000)"
+
+  it('lets go once an accepted Starter has THIS file open, found by file identity', async () => {
     const ends: HoldEnd[] = []
     const lines: string[] = []
+    const hold = await holdForOffice(file, script, never, 60000, {
+      isStarter: (program) => /standin-a\.exe$/i.test(program),
+      watch: ['standin-a.exe'],
+      onEvent: (event) => ('end' in event ? ends.push(event.end) : lines.push(event.line)),
+    })
+    expect(hold).not.toBeNull()
+    hold?.opened()
+    await sleep(2500)
+    expect(await held()).toBe(true)
+    const office = await standIn('standin-a.exe', OPEN_AND_WAIT, file)
     try {
-      const hold = await holdForOffice(file, script, never, 60000, {
-        isStarter: (program) => /ping\.exe$/i.test(program),
-        watch: ['PING.EXE'],
-        settleMs: 3000,
-        onEvent: (event) => ('end' in event ? ends.push(event.end) : lines.push(event.line)),
-      })
-      expect(hold).not.toBeNull()
-      hold?.opened()
-      await sleep(1500)
-      expect(await held()).toBe(true)
       let free = false
       for (let tries = 0; tries < 60 && !free; tries++) {
         await sleep(250)
         free = !(await held())
       }
       expect(free).toBe(true)
-      expect(lines.some((line) => /^RUNNING \d+ \S+ .*PING\.EXE$/i.test(line))).toBe(true)
-      expect(lines.some((line) => /^RM \d+ \d+$/.test(line))).toBe(true)
-      expect(ends).toHaveLength(1)
-      expect(ends[0]?.reason).toBe('starter')
+      expect(lines.some((line) => /^RUNNING \d+ \S+ .*standin-a\.exe$/i.test(line))).toBe(true)
+      expect(lines.some((line) => /^HANDLES \d+ found \d+$/.test(line))).toBe(true)
+      expect(ends.map((end) => end.reason)).toEqual(['starter'])
     } finally {
-      ping.kill()
+      office.kill()
     }
-  }, 40000)
+  }, 60000)
 
+  it('does not let go for a Starter that has another file of the same name open', async () => {
+    const elsewhere = path.join(dir, 'elsewhere')
+    await mkdir(elsewhere)
+    await writeFile(path.join(elsewhere, 'plan.docx'), 'another file, same name')
+    const ends: HoldEnd[] = []
+    const lines: string[] = []
+    const hold = await holdForOffice(file, script, never, 8000, {
+      isStarter: (program) => /standin-b\.exe$/i.test(program),
+      watch: ['standin-b.exe'],
+      onEvent: (event) => ('end' in event ? ends.push(event.end) : lines.push(event.line)),
+    })
+    const other = await standIn('standin-b.exe', OPEN_AND_WAIT, path.join(elsewhere, 'plan.docx'))
+    try {
+      hold?.opened()
+      await sleep(5000)
+      expect(await held()).toBe(true)
+      expect(lines.some((line) => /^HANDLES \d+ notfound \d+$/.test(line))).toBe(true)
+      await sleep(4500)
+      expect(ends).toHaveLength(1)
+      expect(ends[0]).toMatchObject({
+        reason: 'ceiling',
+        handles: expect.stringMatching(/standin-b\.exe notfound/i),
+      })
+    } finally {
+      other.kill()
+    }
+  }, 60000)
+
+  it('never hangs on a Starter that holds only pipes and sockets: the ceiling still ends the hold on time', async () => {
+    const ends: HoldEnd[] = []
+    const hold = await holdForOffice(file, script, never, 7000, {
+      isStarter: (program) => /standin-c\.exe$/i.test(program),
+      watch: ['standin-c.exe'],
+      onEvent: (event) => ('end' in event ? ends.push(event.end) : undefined),
+    })
+    const piper = await standIn(
+      'standin-c.exe',
+      "const net = require('net'); const pipe = '\\\\\\\\.\\\\pipe\\\\office-hold-' + process.pid; net.createServer((s) => s.pipe(s)).listen(pipe, () => { const c = net.connect(pipe); c.write('x') }); net.createServer().listen(0, '127.0.0.1')",
+      'unused',
+    )
+    try {
+      const began = Date.now()
+      hold?.opened()
+      for (let tries = 0; tries < 60 && ends.length === 0; tries++) await sleep(250)
+      expect(ends.map((end) => end.reason)).toEqual(['ceiling'])
+      expect(Date.now() - began).toBeLessThan(12000)
+    } finally {
+      piper.kill()
+    }
+  }, 60000)
   it('says ceiling when no Office program ever takes the file, and released when the app lets go', async () => {
     const ends: HoldEnd[] = []
     const first = await holdForOffice(file, script, never, 2000, {
@@ -388,7 +449,7 @@ describe('holdEndText', () => {
   it('names the reason and the program, never a folder', () => {
     const word = 'Q:\\140066.deu\\Office14\\WINWORDC.EXE'
     expect(holdEndText('.docx', { reason: 'starter', program: word, afterMs: 25300 })).toBe(
-      'Office hold on a .docx ended: Office Starter program WINWORDC.EXE runs from the verified launcher (25 s after the open)',
+      'Office hold on a .docx ended: Office Starter program WINWORDC.EXE from the verified launcher has the file open (25 s after the open)',
     )
     expect(holdEndText('.docx', { reason: 'office', program: 'C:\\O\\WINWORD.EXE' })).toContain(
       'Office program WINWORD.EXE holds the file',

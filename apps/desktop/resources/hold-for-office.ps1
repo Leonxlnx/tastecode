@@ -58,6 +58,83 @@ public static class OfficeHold {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder name, ref int size);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 
+  // ---- Whether one process has this very file open: its handles, by file identity ----
+  [StructLayout(LayoutKind.Sequential)]
+  struct HANDLE_ENTRY { public IntPtr Object; public IntPtr UniqueProcessId; public IntPtr HandleValue; public uint GrantedAccess; public ushort CreatorBackTraceIndex; public ushort ObjectTypeIndex; public uint HandleAttributes; public uint Reserved; }
+  [StructLayout(LayoutKind.Sequential)]
+  struct BY_HANDLE_FILE_INFORMATION { public uint Attributes; public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written; public uint VolumeSerialNumber, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
+  [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int infoClass, IntPtr info, int size, out int needed);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool DuplicateHandle(IntPtr sourceProcess, IntPtr source, IntPtr targetProcess, out IntPtr target, uint access, bool inherit, uint options);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll")] static extern uint GetFileType(IntPtr file);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(IntPtr file, out BY_HANDLE_FILE_INFORMATION info);
+
+  /** The file identity (volume serial, file index) behind a handle of this process, or null. */
+  public static string Identity(IntPtr handle) {
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(handle, out info)) return null;
+    return info.VolumeSerialNumber.ToString("X8") + ":" + info.IndexHigh.ToString("X8") + info.IndexLow.ToString("X8");
+  }
+
+  /**
+   * "found <checked>", "notfound <checked>", "refused <error>" or "error <what>": whether process pid
+   * holds a handle to the file whose identity is given. Only handles of the File object type (the
+   * type of this process's own handle `own` on the document) are duplicated, only disk files are
+   * asked for their identity (never a name), and every duplicate is closed at once.
+   */
+  public static string HasFileOpen(int pid, IntPtr own, string identity) {
+    IntPtr process = OpenProcess(0x0040 /* PROCESS_DUP_HANDLE */, false, pid);
+    if (process == IntPtr.Zero) return "refused " + Marshal.GetLastWin32Error();
+    IntPtr buffer = IntPtr.Zero;
+    try {
+      int size = 1 << 20, needed, status;
+      while (true) {
+        buffer = Marshal.AllocHGlobal(size);
+        status = NtQuerySystemInformation(64 /* SystemExtendedHandleInformation */, buffer, size, out needed);
+        if (status != unchecked((int)0xC0000004)) break;
+        Marshal.FreeHGlobal(buffer); buffer = IntPtr.Zero;
+        size = Math.Max(size * 2, needed + (1 << 16));
+        if (size > (1 << 28)) return "error too-many-handles";
+      }
+      if (status != 0) return "error status-" + status.ToString("X8");
+      long count = Marshal.ReadIntPtr(buffer).ToInt64();
+      int entrySize = Marshal.SizeOf(typeof(HANDLE_ENTRY));
+      IntPtr first = new IntPtr(buffer.ToInt64() + 2 * IntPtr.Size);
+      int self = System.Diagnostics.Process.GetCurrentProcess().Id;
+      int fileType = -1;
+      for (long i = 0; i < count; i++) {
+        var entry = (HANDLE_ENTRY)Marshal.PtrToStructure(new IntPtr(first.ToInt64() + i * entrySize), typeof(HANDLE_ENTRY));
+        if (entry.UniqueProcessId.ToInt64() == self && entry.HandleValue == own) { fileType = entry.ObjectTypeIndex; break; }
+      }
+      if (fileType < 0) return "error no-own-handle";
+      int checkedCount = 0;
+      for (long i = 0; i < count; i++) {
+        var entry = (HANDLE_ENTRY)Marshal.PtrToStructure(new IntPtr(first.ToInt64() + i * entrySize), typeof(HANDLE_ENTRY));
+        if (entry.UniqueProcessId.ToInt64() != pid || entry.ObjectTypeIndex != fileType) continue;
+        IntPtr dup;
+        if (!DuplicateHandle(process, entry.HandleValue, GetCurrentProcess(), out dup, 0, false, 2 /* SAME_ACCESS */)) continue;
+        try {
+          if (GetFileType(dup) != 1 /* FILE_TYPE_DISK */) continue;
+          checkedCount++;
+          if (Identity(dup) == identity) return "found " + checkedCount;
+        } finally { CloseHandle(dup); }
+      }
+      return "notfound " + checkedCount;
+    } finally {
+      if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+      CloseHandle(process);
+    }
+  }
+
+  /** HasFileOpen on a worker thread with a time limit: a stuck handle can never stop the hold's loop. */
+  public static string HasFileOpenWithin(int pid, IntPtr own, string identity, int milliseconds) {
+    string result = "error timeout";
+    var thread = new Thread(() => { try { result = HasFileOpen(pid, own, identity); } catch (Exception e) { result = "error " + e.GetType().Name; } });
+    thread.IsBackground = true;
+    thread.Start();
+    if (!thread.Join(milliseconds)) return "error timeout";
+    return result;
+  }
   /** The processes that have the file open, but this one: pid and program path. */
   public static int LastResult = -1;
   public static List<KeyValuePair<int, string>> Holders(string file) {
@@ -137,6 +214,8 @@ try {
   $reported = @{}
   $running = @{}
   $lastRm = $null
+  $nextScan = [DateTime]::UtcNow
+  $identity = [OfficeHold]::Identity($file.SafeFileHandle.DangerousGetHandle())
   $until = [DateTime]::UtcNow.AddMinutes(15)
   while ([DateTime]::UtcNow -lt $until) {
     if ([OfficeHold]::Lines.TryTake([ref]$line, 500)) {
@@ -153,20 +232,30 @@ try {
       $reported[$holder.Key] = $true
       Say "HOLDER $($holder.Key) $(Chain $holder.Key) $($holder.Value)"
     }
-    # Office Starter's programs run in App-V, where Windows may not report them as holders: report
-    # every running one of the names the app asked for, once, with its ancestry.
-    foreach ($name in $Watch) {
-      $found = @()
-      try { $found = @(Get-CimInstance Win32_Process -Filter "Name='$($name.Replace("'", ''))'") } catch { }
-      foreach ($proc in $found) {
-        $id = [int]$proc.ProcessId
-        if ($running.ContainsKey($id)) { continue }
-        $running[$id] = $true
-        Say "RUNNING $id $(Chain $id) $($proc.ExecutablePath)"
+    # Office Starter's programs run in App-V, where Windows did not report them as holders: report
+    # every running one of the names the app asked for, once, with its ancestry, and then whether it
+    # has THIS file open (its handles compared by file identity with the helper's own handle).
+    if ([DateTime]::UtcNow -ge $nextScan) {
+      $nextScan = [DateTime]::UtcNow.AddSeconds(1)
+      foreach ($name in $Watch) {
+        $found = @()
+        try { $found = @(Get-CimInstance Win32_Process -Filter "Name='$($name.Replace("'", ''))'") } catch { }
+        foreach ($proc in $found) {
+          $id = [int]$proc.ProcessId
+          if ($id -eq $PID) { continue }
+          if (-not $running.ContainsKey($id)) {
+            $running[$id] = ''
+            Say "RUNNING $id $(Chain $id) $($proc.ExecutablePath)"
+          }
+          if ($running[$id] -like 'found*') { continue }
+          $answer = [OfficeHold]::HasFileOpenWithin($id, $file.SafeFileHandle.DangerousGetHandle(), $identity, 3000)
+          $kind = ($answer -split ' ')[0]
+          if ($kind -ne (($running[$id] -split ' ')[0])) { Say "HANDLES $id $answer" }
+          $running[$id] = $answer
+        }
       }
     }
-  }
-  exit 0
+  }  exit 0
 } finally {
   if ($mark) { $mark.Dispose() }
   if ($file) { $file.Dispose() }

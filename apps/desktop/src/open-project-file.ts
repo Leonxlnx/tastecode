@@ -312,6 +312,8 @@ export type OpenFileDeps = {
   signerScript?: string
   /** `startProgram` unless a test replaces it. */
   startProgram?: (program: string, args: string[]) => Promise<Started | string>
+  /** Hears each line the hold helper reports (RM, HOLDER, RUNNING, HANDLES), for proofs. */
+  onHelperLine?: (line: string) => void
   /** One line for the app's own log: when an Office hold starts and why it ends (no folder named). */
   log?: (text: string) => void
   /** Hears each process Windows reports holding the file, and whether it ended the hold (logs, proofs). */
@@ -435,11 +437,13 @@ export async function openProjectFile(
         HOLD_CEILING_MS,
         {
           // Office Starter runs in App-V, where Windows did not report it as a holder in the real
-          // runs: a running Starter program from the verified launcher ends the hold after a while.
+          // runs: a Starter program from the verified launcher ends the hold once the helper finds
+          // this very file among its handles (by file identity, never by name or a clock).
           isStarter: fromLauncher,
           watch: starterNames(extension),
           onEvent: (event) => {
             if ('end' in event) deps.log?.(holdEndText(extension, event.end))
+            else deps.onHelperLine?.(event.line)
           },
         },
       )
