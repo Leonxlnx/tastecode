@@ -147,5 +147,7 @@ describe('the Runs pane', () => {
     )
     expect(buttons('Keep')).toHaveLength(0)
     expect(host.querySelector('.yl-task__from')?.textContent).toBe('Kept')
+    // Its changes went to the chat's folder: the kept row counts none.
+    expect(host.querySelector('.yl-prun')?.querySelector('.yl-task__when')).toBeNull()
   })
 })

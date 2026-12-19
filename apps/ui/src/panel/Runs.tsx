@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from 'react'
 import type { ParallelGroup, ParallelRun } from '@yolren/contracts'
+import { useAgents } from '../agents'
 import { useCurrentChat, useSummary } from '../chat/store'
 import { runningLook } from '../chats'
 import { takeAsk, usePanelAsk } from '../features/links/open'
@@ -26,6 +27,15 @@ function useRunsFolder(): string | null {
   if (summary) return summary.cwd ?? null
   const project = projectOf(workspace)
   return project.opened ? project.id : null
+}
+
+/** A model's own name (Opus 5.5) for its id, from the agents this app knows; else the id. */
+function useModelName(model: string | undefined): string | undefined {
+  const { agents } = useAgents()
+  if (!model) return undefined
+  for (const agent of agents)
+    for (const one of agent.models ?? []) if (one.id === model) return one.name
+  return model
 }
 
 const STATE_WORDS: Record<ParallelRun['state'], string> = {
@@ -193,8 +203,9 @@ function RunRow({
   onKeep: () => void
 }) {
   const name = `Run ${run.number}`
-  const what = run.model ?? run.provider
-  const changes = changeWords(run)
+  const what = useModelName(run.model) ?? run.provider
+  // A kept run's changes are in the chat's folder now; its removed checkout has none to count.
+  const changes = kept ? undefined : changeWords(run)
   const status = kept ? 'done' : run.state === 'done' ? 'done' : run.state
   const files = run.result?.files ?? []
   return (
@@ -246,7 +257,7 @@ function RunRow({
           )}
         </span>
       </div>
-      <div className="yl-acc" data-open={open || undefined}>
+      <div className="yl-acc" data-open={(open && files.length > 0) || undefined}>
         <div className="yl-acc__inner">
           <div className="yl-task__out">
             {files.map((file) => (
