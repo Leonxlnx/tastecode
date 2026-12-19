@@ -180,6 +180,9 @@ const INLINE = new RegExp(
   'g',
 )
 
+/** Punctuation that sits close against a code span before it. */
+const TIGHT_AFTER = /^[,.:;!?)\]]$/
+
 /** `root`: the chat's folder, once the text has settled: files it names become links. */
 function inline(text: string, key = '', root: string | null = null): ReactNode[] {
   const out: ReactNode[] = []
@@ -205,13 +208,17 @@ function inline(text: string, key = '', root: string | null = null): ReactNode[]
     } else if (code !== undefined) {
       const shown = code.trim() || code
       const file = root ? (parseFileRef(shown) ?? parseFolderRef(shown)) : null
+      // Right before a comma, a colon or a full stop the pill's own padding read as a space.
+      const tight = TIGHT_AFTER.test(text.charAt(at + whole.length)) || undefined
       out.push(
         root && file ? (
           <FileLink key={k} root={root} file={file}>
-            <code>{shown}</code>
+            <code data-tight={tight}>{shown}</code>
           </FileLink>
         ) : (
-          <code key={k}>{shown}</code>
+          <code key={k} data-tight={tight}>
+            {shown}
+          </code>
         ),
       )
     } else if (label !== undefined && url !== undefined) {

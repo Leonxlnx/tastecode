@@ -295,6 +295,19 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text);
 }
 
+/* In a narrow chat (a side panel open) the line keeps what is happening whole ("Waiting for you"
+   was cut to "Wai…" beside the hint): the "esc to stop" hint goes first; the box's own Stop
+   button stays, and Escape still stops. */
+.yl-thread__now > .yl-acc__inner {
+  container: yl-now / inline-size;
+}
+
+@container yl-now (width < 340px) {
+  .yl-now__stop {
+    display: none;
+  }
+}
+
 .yl-now__stop kbd {
   display: inline-grid;
   place-items: center;
@@ -778,6 +791,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   font: 400 12.5px / 1 var(--font-mono);
 }
 
+/* Followed by a comma, a colon or a full stop (Markdown.tsx): the punctuation sits close, as
+   after a word, instead of a pill's padding away. */
+.yl-md :not(pre) > code[data-tight] {
+  margin-right: -3px;
+}
+
 .yl-md__code {
   position: relative;
   margin: 0 0 12px;
@@ -1121,6 +1140,43 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-tl__ask {
   box-sizing: border-box;
   overflow: clip;
+}
+
+/* In a narrow chat (a side panel open) the ask's three buttons no longer fit on one line. They
+   used to stack one per line at the right, ragged; now the question takes its line and the
+   buttons fill even lines: Deny and Allow side by side when both fit (each as wide as the other
+   in its line), the session-wide choice across the card under them; each across the card when
+   even two do not fit. */
+.yl-tl[data-card] {
+  container: yl-ask / inline-size;
+}
+
+@container yl-ask (width < 360px) {
+  .yl-tl__ask {
+    padding-left: 12px;
+  }
+
+  .yl-tl__ask > .yl-tl__q {
+    flex-basis: 100%;
+    margin-bottom: 2px;
+  }
+
+  .yl-tl__ask > .yl-set__btn {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: max-content;
+  }
+
+  .yl-tl__ask > .yl-set__btn:nth-of-type(2):not(:last-child) {
+    flex-basis: 100%;
+    order: 1;
+  }
+  /* What it is on goes under the tool's name when it does not fit beside it, instead of being
+     broken letter by letter ("#" over "b"). */
+  .yl-tl[data-card] > .yl-tl__paper > .yl-tl__row .yl-tl__words {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
 }
 
 .yl-tl__q,
