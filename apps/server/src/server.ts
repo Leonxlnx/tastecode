@@ -180,6 +180,18 @@ function reportStartupMilestone(name: string): void {
  * it reaches any logic, and the failure is reported as structured data rather
  * than a stack trace — "invalid message" in a log tells you nothing at 2am.
  */
+export const LIMIT_RESET_WINDOW_ONLY =
+  'A limit reset can be opened and answered only in the app’s own window.'
+
+/** The terminal a `terminal.input` request names, before its parameters are checked. */
+function terminalIdOf(params: unknown): string {
+  const value =
+    typeof params === 'object' && params !== null
+      ? (params as { terminalId?: unknown }).terminalId
+      : undefined
+  return typeof value === 'string' ? value : ''
+}
+
 export function startServer(
   options: {
     port?: number
@@ -1012,6 +1024,8 @@ export function startServer(
   const phoneLinks = new WeakSet<ClientSocket>()
   /** Connections that proved they are this launch's own app window (the instance token). */
   const provenWindows = new WeakSet<ClientSocket>()
+  /** Terminals open at an engine's own limit-reset dialog (`usage.openLimitReset`). */
+  const limitResetTerminals = new Set<string>()
   let provenWindowCount = 0
   /**
    * Where a request came from, for computer use: only a proven window is the desktop. A
@@ -1179,6 +1193,16 @@ export function startServer(
     // app's own window, makes or changes one. See SCHEDULE_WRITES.
     if (SCHEDULE_WRITES.has(method) && clientKind(socket) !== 'desktop') {
       respondError(socket, id, ErrorCode.FORBIDDEN, new ScheduleWindowOnlyError().message)
+      return
+    }
+    // A limit reset spends something of the person's plan: only the app's own window opens
+    // that dialog or types into it, never another program on this computer.
+    if (
+      clientKind(socket) !== 'desktop' &&
+      (method === 'usage.openLimitReset' ||
+        (method === 'terminal.input' && limitResetTerminals.has(terminalIdOf(params))))
+    ) {
+      respondError(socket, id, ErrorCode.FORBIDDEN, LIMIT_RESET_WINDOW_ONLY)
       return
     }
     // Whatever anything but the proven window does to a chat (a prompt, an answer to any
@@ -2155,7 +2179,7 @@ export function startServer(
           throw new Error('No limit of this account is full, so there is nothing to reset.')
         const environment =
           accountId === undefined ? undefined : accounts.environment(p.provider, accountId)
-        return {
+        const resetTerminal = {
           terminalId: setupTerminal(
             orchestrator.launchLimitReset(
               `${p.provider}@${accountId ?? DEFAULT_ACCOUNT_ID}`,
@@ -2171,6 +2195,8 @@ export function startServer(
             ),
           ),
         }
+        limitResetTerminals.add(resetTerminal.terminalId)
+        return resetTerminal
       }
 
       case 'usage.consumeReset': {
