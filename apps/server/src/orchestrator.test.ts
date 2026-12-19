@@ -9359,6 +9359,9 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
       expect(read('other.ts')).toBe('export const b = 2\n')
     } finally {
       await orchestrator.disposeAll()
+    }
+  })
+
   it('gives one prompt to several private checkouts as a group a restart keeps', async () => {
     const database = path.join(path.dirname(repo), 'groups.db')
     const { orchestrator, store, sessions, startedIn } = harness(trees, new Store(database))
@@ -9372,6 +9375,9 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
       status: (threadId: string) => orchestrator.inboxStatus(threadId),
       removeCheckout: (threadId: string, force: boolean) =>
         orchestrator.discardWorktree(threadId, force),
+      interrupt: (threadId: string) => orchestrator.interrupt(threadId),
+      failure: () => undefined,
+      folder: (threadId: string) => from.thread(threadId)?.worktreePath ?? undefined,
     })
     const groups = new RunGroups(store.runGroups, readsOf(store))
     let reopened: Store | undefined
