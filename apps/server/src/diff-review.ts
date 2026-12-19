@@ -8,6 +8,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import { snapshotBase, takeSnapshot } from './checkpoint.js'
+import { indexTrustsWorkingTree } from './checkpoint-index.js'
 import { canonicalCheckoutRoot } from './checkout-access.js'
 import { readFilePatch, readReviewPatches, readWorkingFilePatch } from './review-patches.js'
 import type { Store } from './store.js'
@@ -104,6 +105,14 @@ export async function reviewDiffFile(
   return readSessionDiff(repoPath, threadId, store)
 }
 
+/** Git refused to apply a patch: nothing was written. */
+export class ApplyRefusedError extends Error {
+  constructor(cause: Error) {
+    super('Could not apply diff decision. Check the working tree and retry.', { cause })
+    this.name = 'ApplyRefusedError'
+  }
+}
+
 /** One file a reject wrote: its bytes before and after (null: there was no file). */
 type FileBytes = { path: string; before: Buffer | null; after: Buffer | null }
 
@@ -145,8 +154,11 @@ async function reject(
   const keep = onReject !== undefined && !(await linked())
   const before = keep ? await Promise.all(absolute.map(readBytes)) : []
   await applyUnifiedDiff(repoPath, patch, { reverse: true, keepEndings: true })
-  if (!onReject || !keep || (await linked())) return
-  const after = await Promise.all(absolute.map(readBytes))
+  // Written. Nothing after this may throw: the change is on disk, so the decision is recorded and
+  // the answer read from the disk. Only what puts it back can be lost (then there is no Put back).
+  if (!onReject || !keep) return
+  const after = await readAfterWrite(absolute, () => linked())
+  if (!after) return
   const files = absolute.map((one, i) => ({ path: one, before: before[i]!, after: after[i]! }))
   const size = files.reduce(
     (sum, one) => sum + (one.before?.length ?? 0) + (one.after?.length ?? 0),
@@ -154,6 +166,25 @@ async function reject(
   )
   if (size <= UNDO_BYTES)
     onReject({ target, previous: store.diffDecision(threadId, target), files })
+}
+
+/** Tries to read back what was written a few times (an editor or a scanner can hold a file). */
+const READ_BACK_TRIES = 3
+
+/** The files as a reject left them, or undefined (through a link now, or unreadable). */
+async function readAfterWrite(
+  files: string[],
+  linked: () => Promise<boolean>,
+): Promise<Array<Buffer | null> | undefined> {
+  for (let attempt = 1; attempt <= READ_BACK_TRIES; attempt++) {
+    try {
+      if (await linked()) return undefined
+      return await Promise.all(files.map(readBytes))
+    } catch {
+      if (attempt < READ_BACK_TRIES) await new Promise((done) => setTimeout(done, 50 * attempt))
+    }
+  }
+  return undefined
 }
 
 /** True when `file`, or a folder between `root` and it, is a symbolic link (or it is outside `root`). */
@@ -285,15 +316,37 @@ export function putBackBytes(file: FileBytes, now: Buffer | null): Buffer | null
   const atEnd = suffix < PUT_BACK_CONTEXT
   const expected = prefix - leading.length
 
-  // Where those lines stand now; the nearest to where they stood, as `git apply` picks.
+  // Where those lines stand now. The file's start and end that are as the undo left them carry
+  // the region along exactly: within them it is where it was, counted from that end. Elsewhere
+  // (both sides of it changed since) the lines must stand in one place only; if the file
+  // repeats them, the one meant can't be told and nothing is written. Never "the nearest": with
+  // lines added above, the nearest can be another copy of the same lines.
+  let kept = 0
+  while (kept < after.length && kept < current.length && after[kept] === current[kept]) kept += 1
+  let keptEnd = 0
+  while (
+    keptEnd < after.length - kept &&
+    keptEnd < current.length - kept &&
+    after[after.length - 1 - keptEnd] === current[current.length - 1 - keptEnd]
+  )
+    keptEnd += 1
+  const matches = (start: number) =>
+    start >= 0 &&
+    start + needle.length <= current.length &&
+    needle.every((line, i) => current[start + i] === line)
   let found = -1
-  for (let start = 0; start + needle.length <= current.length; start++) {
-    if (atStart && start !== 0) break
-    if (atEnd && start + needle.length !== current.length) continue
-    if (!needle.every((line, i) => current[start + i] === line)) continue
-    if (found < 0 || Math.abs(start - expected) < Math.abs(found - expected)) found = start
+  if (expected + needle.length <= kept) found = expected
+  else if (expected >= after.length - keptEnd) found = expected + current.length - after.length
+  else {
+    const places: number[] = []
+    for (let start = 0; start + needle.length <= current.length; start++) {
+      if (atStart && start !== 0) break
+      if (atEnd && start + needle.length !== current.length) continue
+      if (matches(start)) places.push(start)
+    }
+    if (places.length === 1) found = places[0]!
   }
-  if (found < 0) return undefined
+  if (found < 0 || !matches(found)) return undefined
   const replaced = [
     ...current.slice(0, found + leading.length),
     ...before.slice(prefix, before.length - suffix),
@@ -336,10 +389,13 @@ async function parseDiff(
   const scope = path.relative(root, realpathSync(repoPath)).split(path.sep).join('/') || '.'
   // Before the first commit, changes are shown against the empty tree.
   // Both only read HEAD; one after the other they cost a read a few git runs more.
-  const [snapshotFrom, snapshot] = await Promise.all([
+  const keeps = store !== undefined && onlyPath === undefined
+  const at = generation
+  const [snapshotFrom, snapshot, , indexTrusted] = await Promise.all([
     snapshotBase(root),
     takeSnapshot(repoPath),
-    store && onlyPath === undefined ? findGitDirs(root) : undefined,
+    keeps ? findGitDirs(root) : undefined,
+    keeps ? indexTrustsWorkingTree(root) : false,
   ])
   const base = snapshotFrom.head ?? snapshotFrom.tree
   repoPath = root
@@ -358,23 +414,32 @@ async function parseDiff(
     value: { threadId, version, files: parsed.map((file) => file.value) },
     files: parsed,
   }
-  if (store && onlyPath === undefined)
-    keepRead(threadId, { root, head: snapshotFrom.head, base, diff })
+  if (keeps)
+    keepRead(threadId, { root, scope, head: snapshotFrom.head, base, indexTrusted, at, diff })
   return diff
 }
 
 /**
  * The last read of a chat's changes the window was answered with. A Keep, Undo or Put back on a
  * plain changed file acts on it instead of taking two snapshots of the whole folder (seconds on
- * a busy Windows machine): the hunk's lines are checked against the disk as they are written
- * (`git apply` refuses lines that changed), that file alone is read again after the write, and
- * the answer is this read with that file replaced. The other files are as the window last saw
- * them; it reads the whole list again after the answer.
+ * a busy Windows machine). The action finds its hunk here by id; that one file is read again
+ * from the disk before anything is written, the patch written is cut from that read, and the
+ * answer is this read with that file read once more after the write. The other files are as
+ * the window last saw them; it reads the whole list again after the answer.
  */
 type LastRead = {
   root: string
+  /** The chat's folder inside the checkout, as Git's pathspec has it. */
+  scope: string
   head: string | undefined
   base: string
+  /**
+   * No index entry hides a working-tree edit (assume-unchanged, skip-worktree, fsmonitor): only
+   * then does `git diff <base> -- file` tell what is on disk, as the full read's snapshot does.
+   */
+  indexTrusted: boolean
+  /** When it was taken (see generation): an older read never replaces a newer answer. */
+  at: number
   diff: ParsedDiff
   /**
    * The versions the window was answered with for this chat lately, this one last. An action
@@ -386,12 +451,27 @@ type LastRead = {
 const lastReads = new Map<string, LastRead>()
 /** Chats whose last read is kept (each holds its patches). */
 const LAST_READS = 4
-/** Versions an action may be taken on, per chat. */
-const RECENT_VERSIONS = 16
+/** Above this many characters of patches a read is not kept: its actions take the full way. */
+const LAST_READ_CHARS = 32 * 1024 * 1024
+/**
+ * Versions an action may be taken on, per chat: the window acts on the last answer it got, and a
+ * list it asked for before that answer can still arrive and be stored after it. Four covers an
+ * answer, a read racing it and a click on either, with room for one more.
+ */
+const RECENT_VERSIONS = 4
+/** Counts reads and answers, so a read taken before an answer is known as older than it. */
+let generation = 0
 
 function keepRead(threadId: string, next: Omit<LastRead, 'versions'>): void {
   const before = lastReads.get(threadId)
-  const versions = [...(before?.root === next.root ? before.versions : []), next.diff.value.version]
+  if (before && before.at > next.at) return
+  const chars = next.diff.files.reduce((sum, file) => sum + file.patch.length, 0)
+  if (chars > LAST_READ_CHARS) {
+    lastReads.delete(threadId)
+    return
+  }
+  const same = before?.root === next.root && before.scope === next.scope
+  const versions = [...(same ? before.versions : []), next.diff.value.version]
   const read = { ...next, versions: versions.slice(-RECENT_VERSIONS) }
   lastReads.delete(threadId)
   lastReads.set(threadId, read)
@@ -409,7 +489,9 @@ async function lastRead(
 ): Promise<LastRead | undefined> {
   const read = lastReads.get(threadId)
   if (!read || (version !== undefined && !read.versions.includes(version))) return undefined
-  if (canonicalCheckoutRoot(repoPath) !== read.root) return undefined
+  if (!read.indexTrusted || canonicalCheckoutRoot(repoPath) !== read.root) return undefined
+  const scope = path.relative(read.root, realpathSync(repoPath)).split(path.sep).join('/') || '.'
+  if (scope !== read.scope) return undefined
   if ((await headOf(read.root)) !== read.head) return undefined
   return read
 }
@@ -509,13 +591,37 @@ function answerWith(threadId: string, read: LastRead, filePath: string, fresh: P
       ? latest.diff.value.version
       : digest(`answer\0${randomUUID()}`)
   const diff = { value: { threadId, version, files: files.map((file) => file.value) }, files }
-  keepRead(threadId, { ...latest, diff })
+  keepRead(threadId, { ...latest, at: ++generation, diff })
   return diff.value
 }
 
 /** Git's order of paths: by bytes. */
 function byPath(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a), Buffer.from(b))
+}
+
+/**
+ * Whether each hunk's lines as they now are (its context and added lines) stand in `file`
+ * exactly at the line its header names. Line endings aside: the patch has the repository's,
+ * the file its own.
+ */
+async function linesStandAt(file: string, hunks: DiffHunk[]): Promise<boolean> {
+  let text: string
+  try {
+    text = await readFile(file, 'utf8')
+  } catch {
+    return false
+  }
+  const plainLine = (line: string) => (line.endsWith('\r') ? line.slice(0, -1) : line)
+  const lines = text.split('\n').map(plainLine)
+  return hunks.every((hunk) => {
+    const now = hunk.lines
+      .filter((line) => line.kind !== 'deletion')
+      .map((line) => plainLine(line.text))
+    if (now.length !== hunk.newLines) return false
+    const start = hunk.newLines === 0 ? hunk.newStart : hunk.newStart - 1
+    return now.every((line, i) => lines[start + i] === line)
+  })
 }
 
 /** A file the quick way can act on: modified in place, as Git tracks it. */
@@ -556,16 +662,29 @@ async function quickReview(
     return answerWith(threadId, read, filePath, now)
   }
 
+  // The file as it is on disk now (the caller holds the chat's review lock): the patch written
+  // is cut from this read, so its line numbers are where the lines are. One from the last read
+  // could be off when lines above changed since, and git apply would then take the nearest
+  // place where the same lines stand, which may be another copy of them.
+  const now = await readOneFile(read, threadId, store, filePath)
+  const fresh = hunk ? now?.hunks.find((one) => one.value.id === hunk.value.id) : undefined
+  if (!now || (hunk ? !fresh : now.targetId !== file.targetId)) return undefined
+  const absolute = path.join(read.root, ...filePath.split('/'))
+  // git apply may still move a hunk if the file changed after that read: written only where
+  // its lines stand exactly.
+  if (!(await linesStandAt(absolute, fresh ? [fresh.value] : now.value.hunks))) return undefined
   try {
-    await reject(repoPath, threadId, file, hunk?.patch ?? file.patch, target, store, onReject)
-  } catch {
-    // The lines changed on disk since that read: nothing was written; the full way reads afresh.
-    return undefined
+    await reject(repoPath, threadId, now, fresh?.patch ?? now.patch, target, store, onReject)
+  } catch (error) {
+    // Refused before anything was written: the full way reads afresh and says why.
+    if (error instanceof ApplyRefusedError) return undefined
+    throw error
   }
   store.setDiffDecision(threadId, target, decision)
-  const now = await readOneFile(read, threadId, store, filePath)
-  if (now === undefined) return readSessionDiff(repoPath, threadId, store)
-  return answerWith(threadId, read, filePath, now)
+  // Written: the answer says what is on disk now; when that one file can't be read, a full read.
+  const after = await readOneFile(read, threadId, store, filePath).catch(() => undefined)
+  if (after === undefined) return readSessionDiff(repoPath, threadId, store)
+  return answerWith(threadId, read, filePath, after)
 }
 
 /** Parse the immutable trees captured for this refresh, including patches used by reject. */
@@ -735,6 +854,12 @@ function parseHunks(filePath: string, patch: string, renamed: boolean): ParsedHu
     const body = `${rawLines.slice(1).join('\n')}\n`
     const id = digest(`hunk\0${filePath}\0${match[1]}\0${body}`)
     const applyOldHeader = renamed ? `--- ${newHeader.slice(4)}` : oldHeader
+    // This patch only ever undoes this one hunk. Reversing, git apply starts looking for the
+    // lines at the header's OLD line (the base's): off when other hunks above changed the line
+    // count, and it then takes the nearest place where the same lines stand, which can be
+    // another copy of them. Its old line is set to where the lines are now, so the first place
+    // tried is theirs.
+    const applyRaw = raw.replace(/^@@ -\d+/, `@@ -${match[3]}`)
     return {
       value: {
         id,
@@ -745,7 +870,7 @@ function parseHunks(filePath: string, patch: string, renamed: boolean): ParsedHu
         newLines: Number(match[4] ?? 1),
         lines: values,
       },
-      patch: `${applyOldHeader}\n${newHeader}\n${raw}`,
+      patch: `${applyOldHeader}\n${newHeader}\n${applyRaw}`,
     }
   })
 }
@@ -860,9 +985,7 @@ async function applyUnifiedDiff(
   // Git's own reason stays out of the message the user sees, but goes along as the
   // cause, so a log or a failed test says which file and line did not apply.
   const failure = (result: { code: number | null; stderr: string }) =>
-    new Error('Could not apply diff decision. Check the working tree and retry.', {
-      cause: new Error(result.stderr.trim() || `git apply exited with ${result.code}`),
-    })
+    new ApplyRefusedError(new Error(result.stderr.trim() || `git apply exited with ${result.code}`))
 
   // In a subfolder, Git reads a Git patch's paths from the repository root and
   // skips, without failing, every file outside the folder. Checkpoint diffs and
