@@ -2145,6 +2145,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   white-space: nowrap;
 }
 
+.yl-vis__table tbody :is(th, td) {
+  border-bottom: 0;
+}
+
 .yl-vis__table tbody tr {
   animation: yl-vis-fade 280ms ease backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
@@ -3205,6 +3209,15 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-vis__readrow[data-i='1'] .yl-vis__stroke-key {
   opacity: 0.5;
+}
+
+.yl-vis__readrow[data-i='2'] .yl-vis__stroke-key {
+  background: repeating-linear-gradient(90deg, var(--nd-text) 0 4px, transparent 4px 6px);
+}
+
+.yl-vis__readrow[data-i='3'] .yl-vis__stroke-key {
+  background: repeating-linear-gradient(90deg, var(--nd-text) 0 2px, transparent 2px 4px);
+  opacity: 0.6;
 }
 
 .yl-vis__readout em {
