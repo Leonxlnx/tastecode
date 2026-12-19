@@ -749,6 +749,9 @@
 /* A folder's path (parts.tsx FittedPath): folders drop whole from the front; the right edge's
    fade stays clear of the last letters. */
 .yl-pane__path {
+  /* As wide as the room, not as the text: the room it has is what it fits into, and a wider
+     window is seen (its size changes). */
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   padding-right: 16px;
