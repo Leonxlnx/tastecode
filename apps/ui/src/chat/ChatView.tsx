@@ -80,7 +80,7 @@ import {
 import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { VisualAnswer } from './visualKit'
-import { phaseOf, useThinkingWord } from './words'
+import { nowWord } from './words'
 import { REVEAL } from '../system'
 
 /**
@@ -432,7 +432,7 @@ export function ChatView({
     return () => clearTimeout(timer)
   }, [lingering])
   const plan = (working && fresh) || lingering
-  const word = useThinkingWord(id, phaseOf(data.items))
+  const word = nowWord(data.items)
 
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
   const [length, setLength] = useState(data.items.length)

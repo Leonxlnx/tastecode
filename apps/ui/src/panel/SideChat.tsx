@@ -35,7 +35,7 @@ import { Notice, Question, Steps } from '../chat/items'
 import { runnableMode, runs } from '../chat/outgoing'
 import { followEnd, type Follower } from '../chat/follow'
 import { rowsOf } from '../chat/rows'
-import { phaseOf, useThinkingWord } from '../chat/words'
+import { nowWord } from '../chat/words'
 import {
   deleteChat,
   folderOf,
@@ -258,7 +258,7 @@ export function SideChatPane({
   useLayoutEffect(() => {
     if (lastUser) follower.current?.toEnd(true)
   }, [lastUser])
-  const word = useThinkingWord(current ?? 'side', phaseOf(data.items))
+  const word = nowWord(data.items)
 
   useLayoutEffect(() => {
     const el = list.current

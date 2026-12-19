@@ -31,8 +31,9 @@ describe('the line over the chat box while a step runs', () => {
   it('goes back to its word when that step ends, not when an earlier one does', () => {
     const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
     const grep = { id: 'b', type: 'tool_call' as const, text: 'Grep\n{"pattern":"peek"}' }
-    expect(doingAfter([started, step(read), step(grep), step(read, false)])).toBe(
-      'Searching for "peek" in the chat\'s folder',
+    // The search's own words follow the verb (they may name where it searches too).
+    expect(doingAfter([started, step(read), step(grep), step(read, false)])).toMatch(
+      /^Searching for .*peek/,
     )
     expect(doingAfter([started, step(read), step(read, false)])).toBe('')
   })

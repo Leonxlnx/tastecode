@@ -1,49 +1,12 @@
-import { useState } from 'react'
 import type { ChatItem } from '@yolren/contracts'
 
-const WORDS = [
-  'Thinking',
-  'Pondering',
-  'Mulling it over',
-  'Noodling',
-  'Puzzling',
-  'Musing',
-  'Brewing',
-  'Percolating',
-  'Simmering',
-  'Tinkering',
-  'Untangling',
-  'Scheming',
-  'Conjuring',
-  'Wrangling',
-  'Cogitating',
-  'Ruminating',
-  'Chewing on it',
-  'Sketching it out',
-  'Connecting dots',
-  'Marinating',
-]
-
-const hands = new Map<string, string[]>()
-function handOf(seed: string) {
-  let hand = hands.get(seed)
-  if (!hand) {
-    hand = [...WORDS]
-    for (let i = hand.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1))
-      ;[hand[i], hand[j]] = [hand[j]!, hand[i]!]
-    }
-    hands.set(seed, hand)
-  }
-  return hand
-}
-
-export const phaseOf = (items: ChatItem[]) =>
-  items.findLast((item) => item.kind === 'user' || item.kind === 'text')?.id ?? ''
-
-export function useThinkingWord(seed: string, phase: string) {
-  const [now, setNow] = useState(() => ({ phase, at: Math.floor(Math.random() * WORDS.length) }))
-  if (now.phase !== phase) setNow({ phase, at: now.at + 1 })
-  const hand = handOf(seed)
-  return hand[now.at % hand.length]!
+/**
+ * The word of the line over the chat box between steps (a running step names itself:
+ * ChatInfo.doing): "Writing" while the agent's words arrive, else "Thinking", as Sable says
+ * it. It used to cycle playful words ("Simmering", "Conjuring"), which the owner did not read
+ * as a sign that work goes on. Looks at the last row only, so it costs nothing per delta.
+ */
+export function nowWord(items: ChatItem[]): 'Writing' | 'Thinking' {
+  const last = items[items.length - 1]
+  return last?.kind === 'text' && last.live ? 'Writing' : 'Thinking'
 }

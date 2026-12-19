@@ -21,7 +21,7 @@ import { followEnd, type Follower } from '../chat/follow'
 import { Notice, Question, Steps } from '../chat/items'
 import { rowsOf } from '../chat/rows'
 import { stopChat, took, useChat, useCurrentChat, wordsOf } from '../chat/store'
-import { phaseOf, useThinkingWord } from '../chat/words'
+import { nowWord } from '../chat/words'
 import { ArrowIcon, FailedIcon, RunningIcon, StopIcon, WaitingIcon } from '../icons'
 import { CheckIcon } from '../pages/NavIcons'
 import type { PaneProps } from '../RightPanel'
@@ -334,7 +334,7 @@ function Talk({
   const { rows } = rowsOf(items)
   const last = items.at(-1)
   const writing = last?.kind === 'text' && last.live
-  const word = useThinkingWord(as, phaseOf(items))
+  const word = nowWord(items)
   return (
     <div className="yl-side__rows">
       {rows.map((row, i) => {
