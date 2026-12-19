@@ -36,11 +36,11 @@ export const isBracketFormula = (body: string) => MATH_SIGNS.test(body)
 
 /**
  * Whether a chunk may hold a formula worth loading KaTeX for: a TeX delimiter, a double dollar
- * or a whole `$…$` formula. Prices alone ("$5 and $10") load nothing.
+ * or a dollar before a letter or a backslash, read as soon as it arrives, so KaTeX is usually
+ * there by the time the formula closes and the first one draws without showing its source
+ * first. Prices alone ("$5 and $10") load nothing.
  */
-const MAY_DRAW = new RegExp(
-  String.raw`\\\(|\\\[|\$\$|(?<![\\$\w])\$(?=[^\s$])[^$\n]+?(?<=[^\s\\])\$(?![\d$\w])`,
-)
+const MAY_DRAW = /\\\(|\\\[|\$\$|(?<![\\$\w])\$(?=[A-Za-z\\])/
 export const mayHaveMath = (text: string) =>
   (text.includes('$') || text.includes('\\')) && MAY_DRAW.test(text)
 
