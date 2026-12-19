@@ -150,10 +150,10 @@ export function targetOf(e: Keys): OpenTarget {
   return 'files'
 }
 
-/** The keys of each way, as the menu shows them. */
+/** The keys of each way, as the menu shows them (keys apart, as Settings > Keyboard shortcuts writes them). */
 export const TARGET_KEYS: Record<OpenTarget, string> = MAC
-  ? { files: 'Click', system: '⌘-click', reveal: '⇧-click', browser: '⇧⌘-click' }
-  : { files: 'Click', system: 'Ctrl+click', reveal: 'Shift+click', browser: 'Ctrl+Shift+click' }
+  ? { files: 'Click', system: '⌘ click', reveal: '⇧ click', browser: '⇧⌘ click' }
+  : { files: 'Click', system: 'Ctrl click', reveal: 'Shift click', browser: 'Ctrl Shift click' }
 
 /** A path on this computer as a file: address (the app's Browser loads those, nothing else does). */
 export function fileUrl(path: string) {
