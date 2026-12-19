@@ -6,7 +6,9 @@ import {
   assertPackagedDesignReferences,
   assertPackagedNativeModules,
   proveKeyringBinding,
+  provePhoneLinkCipher,
   provePtyBinding,
+  type PhoneNoiseModule,
 } from './native-binding-proof.js'
 
 const fixtures: string[] = []
@@ -143,5 +145,51 @@ describe('packaged native binding proof', () => {
 
     proveKeyringBinding({ Entry })
     expect(credentials.size).toBe(0)
+  })
+
+  it('drives a phone link handshake and a frame each way', () => {
+    // A stand-in that passes bytes through; the real module runs in the packaged app.
+    const session = {
+      send: { encrypt: (plaintext: Buffer) => plaintext },
+      receive: { decrypt: (ciphertext: Buffer) => ciphertext },
+    }
+    const key = { publicKey: Buffer.from('phone'), privateKey: Buffer.alloc(0) }
+    const noise: PhoneNoiseModule = {
+      generateNoiseKeyPair: () => key,
+      NoiseInitiator: class {
+        writeMessage1 = (payload: Buffer) => payload
+        readMessage2 = (message: Buffer) => ({ payload: message, session })
+      },
+      NoiseResponder: class {
+        readMessage1 = (message: Buffer) => ({ remoteStaticKey: key.publicKey, payload: message })
+        writeMessage2 = (payload: Buffer) => ({ message: payload, session })
+      },
+    }
+    expect(() => provePhoneLinkCipher(noise)).not.toThrow()
+  })
+
+  it('fails when the phone link cipher is missing from the runtime', () => {
+    const noise: PhoneNoiseModule = {
+      generateNoiseKeyPair: () => ({ publicKey: Buffer.alloc(32), privateKey: Buffer.alloc(32) }),
+      NoiseInitiator: class {
+        writeMessage1 = (): Buffer => {
+          throw new Error('Unknown cipher')
+        }
+        readMessage2 = (): never => {
+          throw new Error('unreachable')
+        }
+      },
+      NoiseResponder: class {
+        readMessage1 = (): never => {
+          throw new Error('unreachable')
+        }
+        writeMessage2 = (): never => {
+          throw new Error('unreachable')
+        }
+      },
+    }
+    expect(() => provePhoneLinkCipher(noise)).toThrow(
+      'packaged phone link encryption failed: Unknown cipher',
+    )
   })
 })

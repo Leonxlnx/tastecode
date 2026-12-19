@@ -11,7 +11,7 @@ import {
 } from 'node:crypto'
 
 /**
- * Noise_IK_25519_ChaChaPoly_SHA256 (noiseprotocol.org, revision 34), the
+ * Noise_IK_25519_AESGCM_SHA256 (noiseprotocol.org, revision 34), the
  * handshake of the phone link:
  *
  *   <- s
@@ -26,10 +26,15 @@ import {
  *
  * After the handshake each WebSocket message is one transport message. Unlike
  * Noise's own framing they may be larger than 65535 bytes; the WebSocket
- * delimits them and ChaCha20-Poly1305 has no practical size limit.
+ * delimits them and AES-256-GCM allows far more than the largest frame.
+ *
+ * The cipher is AES-256-GCM, not ChaCha20-Poly1305: packaged builds run this
+ * server inside Electron, whose crypto (BoringSSL) has no 'chacha20-poly1305',
+ * while AES-256-GCM is native, constant time and hardware accelerated there,
+ * in Node and in CryptoKit on the phone.
  */
 
-export const NOISE_PROTOCOL_NAME = 'Noise_IK_25519_ChaChaPoly_SHA256'
+export const NOISE_PROTOCOL_NAME = 'Noise_IK_25519_AESGCM_SHA256'
 export const PHONE_LINK_PROLOGUE = 'tastecode-link/1'
 const KEY_BYTES = 32
 const TAG_BYTES = 16
@@ -112,9 +117,10 @@ function hkdf(chainingKey: Buffer, input: Buffer): [Buffer, Buffer] {
   return [first, second]
 }
 
+/** Noise's AESGCM nonce: 32 zero bits, then the counter big-endian. */
 function nonceBytes(counter: bigint): Buffer {
   const nonce = Buffer.alloc(12)
-  nonce.writeBigUInt64LE(counter, 4)
+  nonce.writeBigUInt64BE(counter, 4)
   return nonce
 }
 
@@ -124,10 +130,10 @@ export function encryptWithKey(
   associatedData: Buffer,
   plaintext: Buffer,
 ): Buffer {
-  const cipher = createCipheriv('chacha20-poly1305', key, nonceBytes(counter), {
+  const cipher = createCipheriv('aes-256-gcm', key, nonceBytes(counter), {
     authTagLength: TAG_BYTES,
   })
-  cipher.setAAD(associatedData, { plaintextLength: plaintext.length })
+  cipher.setAAD(associatedData)
   const body = Buffer.concat([cipher.update(plaintext), cipher.final()])
   return Buffer.concat([body, cipher.getAuthTag()])
 }
@@ -140,10 +146,10 @@ export function decryptWithKey(
 ): Buffer {
   if (ciphertext.length < TAG_BYTES) throw new NoiseError('Message too short')
   const body = ciphertext.subarray(0, ciphertext.length - TAG_BYTES)
-  const decipher = createDecipheriv('chacha20-poly1305', key, nonceBytes(counter), {
+  const decipher = createDecipheriv('aes-256-gcm', key, nonceBytes(counter), {
     authTagLength: TAG_BYTES,
   })
-  decipher.setAAD(associatedData, { plaintextLength: body.length })
+  decipher.setAAD(associatedData)
   decipher.setAuthTag(ciphertext.subarray(ciphertext.length - TAG_BYTES))
   try {
     return Buffer.concat([decipher.update(body), decipher.final()])
@@ -185,8 +191,9 @@ class SymmetricState {
 
   constructor(prologue: Buffer) {
     const name = Buffer.from(NOISE_PROTOCOL_NAME)
-    // Exactly HASHLEN bytes, so the name itself is the initial hash.
-    this.handshakeHash = name.length === KEY_BYTES ? name : hash(name)
+    // Noise §5.2: a name of at most HASHLEN bytes is the initial hash, zero-padded; a longer
+    // one is hashed.
+    this.handshakeHash = name.length <= KEY_BYTES ? Buffer.concat([name], KEY_BYTES) : hash(name)
     this.chainingKey = this.handshakeHash
     this.mixHash(prologue)
   }
