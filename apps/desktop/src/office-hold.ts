@@ -91,7 +91,12 @@ export const powershell = () =>
   )
 
 /** The helper's arguments: the script as a file, the path as its own argument, no profile. */
-export const holdArgs = (file: string, script: string, watch: readonly string[] = []) => [
+export const holdArgs = (
+  file: string,
+  script: string,
+  watch: readonly string[] = [],
+  extra: readonly string[] = [],
+) => [
   '-NoProfile',
   '-NonInteractive',
   '-ExecutionPolicy',
@@ -100,6 +105,7 @@ export const holdArgs = (file: string, script: string, watch: readonly string[] 
   script,
   file,
   ...watch.flatMap((name) => ['-Watch', name]),
+  ...extra,
 ]
 
 /**
@@ -122,6 +128,8 @@ export type HoldOptions = {
   isStarter?: (program: string, chain: Ancestry) => boolean
   /** The program names the helper reports while they run (`RUNNING` lines). */
   watch?: readonly string[]
+  /** Tests only: more helper arguments (-CheckLimitMs, -CheckDelayMs). */
+  helperArgs?: readonly string[]
   /** Hears what the helper reported and why the hold ended. */
   onEvent?: (event: { line: string } | { end: HoldEnd }) => void
 }
@@ -142,7 +150,10 @@ export function holdForOffice(
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawnCli>
     try {
-      child = spawnCli(powershell(), holdArgs(file, script, options.watch ?? []))
+      child = spawnCli(
+        powershell(),
+        holdArgs(file, script, options.watch ?? [], options.helperArgs ?? []),
+      )
     } catch {
       resolve(null)
       return
@@ -152,7 +163,7 @@ export function holdForOffice(
     let openedAt = 0
     let out = ''
     let ceiling: ReturnType<typeof setTimeout> | undefined
-    const starters = new Map<number, string>()
+    const starters = new Map<string, string>()
     let handles = ''
     const stop = (end: HoldEnd) => {
       clearTimeout(ceiling)
@@ -218,18 +229,19 @@ export function holdForOffice(
           })
         }
         // `RUNNING <pid> <pid@start,...> <program path>`: an Office Starter program that Windows
-        // may never report as a holder. Accepted ones are remembered by process id.
+        // may never report as a holder. Accepted ones are remembered by process id AND start time.
         const running = /^RUNNING (\d+) (\S+) (.+)$/.exec(line)
         if (running?.[1] && running[2] && running[3]) {
-          if (options.isStarter?.(running[3], ancestry(running[2])))
-            starters.set(Number(running[1]), running[3])
+          const chain = ancestry(running[2])
+          const self = chain[0]
+          if (self && self.pid === Number(running[1]) && options.isStarter?.(running[3], chain))
+            starters.set(`${self.pid}@${self.started}`, running[3])
         }
-        // `HANDLES <pid> found|notfound|refused|error ...`: whether that process has THIS file
-        // open, by file identity. Only an accepted Starter's `found` ends the hold.
-        const checked = /^HANDLES (\d+) (\w+)(.*)$/.exec(line)
+        // `HANDLES <pid>@<start> found|notfound|refused|reused|busy|error ...`: whether that very
+        // process has THIS file open, by file identity. Only an accepted Starter's `found` ends it.
+        const checked = /^HANDLES (\d+@\d+) (\w+)(.*)$/.exec(line)
         if (checked?.[1] && checked[2]) {
-          const pid = Number(checked[1])
-          const program = starters.get(pid)
+          const program = starters.get(checked[1])
           if (program !== undefined) {
             handles = `${path.win32.basename(program)} ${checked[2]}${checked[3] ?? ''}`
             if (checked[2] === 'found')
