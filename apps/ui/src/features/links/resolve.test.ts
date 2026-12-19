@@ -83,13 +83,27 @@ describe('which named files the folder has', () => {
     expect(fileNow(ROOT, 'a/notes.md')).toBe('a/notes.md')
   })
 
-  it("finds a file git ignores by walking the folders, and a folder isn't a file", async () => {
+  it('finds a file git ignores by walking the folders; a folder answers with a slash', async () => {
     for (const name of ['dist/main.js', 'dist', 'src/gone.ts', 'nowhere/x.ts']) askFile(ROOT, name)
     await settle()
     expect(fileNow(ROOT, 'dist/main.js')).toBe('dist/main.js')
-    expect(fileNow(ROOT, 'dist')).toBeNull()
+    expect(fileNow(ROOT, 'dist')).toBe('dist/')
     expect(fileNow(ROOT, 'src/gone.ts')).toBeNull()
     expect(fileNow(ROOT, 'nowhere/x.ts')).toBeNull()
+  })
+
+  it('finds a folder the listed files are in by its whole path, with no walk', async () => {
+    for (const name of ['src/chat/', 'src/chat', 'SRC/chat/', 'chat/', 'src/nope/', '../src/'])
+      askFile(ROOT, name)
+    await settle()
+    expect(fileNow(ROOT, 'src/chat/')).toBe('src/chat/')
+    expect(fileNow(ROOT, 'src/chat')).toBe('src/chat/')
+    // Not by its tail, and not in another case on a file system that tells cases apart.
+    expect(fileNow(ROOT, 'chat/')).toBeNull()
+    expect(fileNow(ROOT, 'SRC/chat/')).toBeNull()
+    expect(fileNow(ROOT, 'src/nope/')).toBeNull()
+    expect(fileNow(ROOT, '../src/')).toBeNull()
+    expect(disk.reads.every((read) => read === ROOT || read.startsWith(`${ROOT}/`))).toBe(true)
   })
 
   it('an absolute path inside the folder is its file; one outside is never read', async () => {

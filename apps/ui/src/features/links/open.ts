@@ -22,8 +22,9 @@ import { webLinkKind } from './refs'
 
 const MAC = /Mac|iP/.test(navigator.platform)
 
-/** A file to open in the panel's Files: its folder, its path there, where in it. */
-export type FileAsk = { root: string; path: string; line?: number; col?: number }
+/** A file to open in the panel's Files: its folder, its path there, where in it. `dir`: a
+    folder, shown open and selected in Files' tree. */
+export type FileAsk = { root: string; path: string; line?: number; col?: number; dir?: boolean }
 
 export type PanelAsk = { tool: 'browser'; url: string } | ({ tool: 'files' } & FileAsk)
 
@@ -131,7 +132,7 @@ export type OpenTarget = 'files' | 'browser' | 'reveal' | 'system'
  * `masked`: the words shown for it name another file (a Markdown link `[a.pdf](b.chm)`); such a
  * link never opens with the default app or in the Browser, it shows the real file in its folder.
  */
-export type OpenFile = FileAsk & { dir?: boolean; masked?: boolean }
+export type OpenFile = FileAsk & { masked?: boolean }
 
 type Keys = Pick<MouseEvent, 'ctrlKey' | 'metaKey' | 'shiftKey'>
 
@@ -190,7 +191,8 @@ export type Opened = null | 'shown' | 'failed'
 
 /**
  * Opens a file or folder of a chat's folder the way asked. A way that doesn't fit falls back
- * to Files: a folder has no page, a source file no picture.
+ * to Files: a folder has no page, a source file no picture. A folder is shown in Files' tree
+ * on a click and in Explorer/Finder on Shift+click or Ctrl+click.
  */
 export async function openFile(file: OpenFile, target: OpenTarget): Promise<Opened> {
   const full = joinPath(file.root, file.path)
@@ -204,6 +206,8 @@ export async function openFile(file: OpenFile, target: OpenTarget): Promise<Open
       () => 'failed',
     )
   }
+  // A folder is never opened by an app (on macOS an app is a folder): it is shown.
+  if (target === 'system' && file.dir) return openFile(file, 'reveal')
   if (target === 'system') {
     if (!calls?.openProjectFile) return 'failed'
     const said = await calls.openProjectFile(full, file.root).catch(() => 'failed')
@@ -217,9 +221,12 @@ export async function openFile(file: OpenFile, target: OpenTarget): Promise<Open
     if (!url) return openFile(file, 'reveal')
     return askPanel({ tool: 'browser', url }) ? null : 'failed'
   }
-  if (file.dir) return openFile(file, 'reveal')
-  const { dir: _dir, ...ask } = file
-  return askPanel({ tool: 'files', ...ask }) ? null : 'failed'
+  // Files: a file opens at its line, a folder is shown open in the tree.
+  const { dir, masked: _masked, ...ask } = file
+  const shown: PanelAsk = dir
+    ? { tool: 'files', root: ask.root, path: ask.path, dir: true }
+    : { tool: 'files', ...ask }
+  return askPanel(shown) ? null : 'failed'
 }
 
 /** A file in the chat's folder, clicked: the way its keys name. */

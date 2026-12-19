@@ -458,6 +458,8 @@ export function FilesPane({ active }: PaneProps) {
   const asked = usePanelAsk('files')
   useEffect(() => {
     if (!active || !asked || !takeAsk(asked.id) || asked.root !== root) return
+    // A folder: the tree, at it, it and the folders above it open.
+    if (asked.dir) return toFolder(join(root, asked.path))
     const { line, col } = asked
     goTo(asked.path, line ? { line, ...(col ? { col } : {}) } : undefined)
   }, [active, asked, root])

@@ -224,6 +224,38 @@ describe('files named in a reply', () => {
     })
     expect(panel.files).toMatchObject({ path: 'README.md' })
   })
+
+  it('a folder named in a reply shows it in Files; Shift+click or Ctrl+click in the file manager', async () => {
+    host.files = ['docs/guide.pdf', 'src/parts/timer.ts']
+    await draw(
+      reply(
+        'The folder `docs/`, then src/parts in passing, [the parts](src/parts/) and `src/none/`.',
+      ),
+    )
+    await settle()
+    expect(fileLinks()).toEqual([
+      ['docs/', 'docs', 'docs'],
+      ['src/parts', 'src/parts', 'src/parts'],
+      ['the parts', 'src/parts', 'src/parts'],
+    ])
+    click(page.querySelector('a[data-file="docs"]')!)
+    expect(panel.opened).toEqual(['files'])
+    expect(panel.files).toEqual({
+      tool: 'files',
+      root: ROOT,
+      path: 'docs',
+      dir: true,
+      id: expect.any(Number),
+    })
+    click(page.querySelectorAll('a[data-file]')[1]!, { shiftKey: true })
+    await settle()
+    expect(shell.revealProjectFile).toHaveBeenCalledWith(`${ROOT}/src/parts`, ROOT)
+    click(page.querySelectorAll('a[data-file]')[2]!, MAC ? { metaKey: true } : { ctrlKey: true })
+    await settle()
+    // A folder is never handed to its app: shown in the file manager, through the desktop's check.
+    expect(shell.openProjectFile).not.toHaveBeenCalled()
+    expect(shell.revealProjectFile).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('the four ways to open a named file', () => {
@@ -279,6 +311,19 @@ describe('the four ways to open a named file', () => {
     click(link('docs/report.pdf'), ctrl)
     await settle()
     expect(shell.openProjectFile).toHaveBeenCalledWith(`${ROOT}/docs/report.pdf`, ROOT)
+  })
+
+  it('a link whose words name another file still opens inside the app: in Files, at the real file', async () => {
+    host.files = ['src/index.ts']
+    await draw(reply('And [README.md](src/index.ts) opens another file.'))
+    await settle()
+    const masked = link('src/index.ts')
+    expect(masked.textContent).toBe('README.md')
+    expect(masked.title).toBe('src/index.ts')
+    click(masked)
+    expect(panel.opened).toEqual(['files'])
+    expect(panel.files).toMatchObject({ tool: 'files', root: ROOT, path: 'src/index.ts' })
+    expect(shell.openProjectFile).not.toHaveBeenCalled()
   })
 
   it('Ctrl+Shift+click opens a page in the app’s Browser at the address the desktop gives', async () => {
