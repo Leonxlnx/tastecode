@@ -13,6 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  isOfficeCommand,
   isOfficeHandler,
   markFromInternet,
   officeOpens,
@@ -20,7 +21,6 @@ import {
   opensForLooking,
   opensWhenMarked,
   tooWide,
-  zoneOf,
   type OpenFileDeps,
 } from './open-project-file.js'
 
@@ -268,20 +268,56 @@ describe('openProjectFile', () => {
   })
 })
 
-describe('zoneOf', () => {
-  it('reads the zone of a Zone.Identifier text', () => {
-    expect(zoneOf('[ZoneTransfer]\r\nZoneId=3\r\n')).toBe(3)
-    expect(zoneOf('[ZoneTransfer]\nHostUrl=https://x\nZoneId = 4\n')).toBe(4)
-    expect(zoneOf('[ZoneTransfer]\r\n')).toBeNull()
-    expect(zoneOf('')).toBeNull()
+describe('isOfficeCommand and officeOpens', () => {
+  const word = '"C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE" /n "%1" /o "%u"'
+  it("accepts only Office's own program in the class's open command", () => {
+    expect(isOfficeCommand('.docx', word)).toBe(true)
+    expect(isOfficeCommand('.xlsx', 'C:\\Office\\EXCEL.EXE /dde')).toBe(true)
+    expect(isOfficeCommand('.pptx', '"D:\\o\\POWERPNT.EXE" "%1"')).toBe(true)
+    expect(isOfficeCommand('.docx', '"C:\\Suite\\writer.exe" "%1"')).toBe(false)
+    expect(isOfficeCommand('.docx', '"C:\\x\\cvh.exe" "Microsoft Word Starter" /n "%1"')).toBe(
+      false,
+    )
+    expect(isOfficeCommand('.docx', '"C:\\Office\\EXCEL.EXE" "%1"')).toBe(false)
+    expect(isOfficeCommand('.docx', '"C:\\evil\\WINWORD.EXE.bat" "%1"')).toBe(false)
+    expect(isOfficeCommand('.docx', null)).toBe(false)
   })
 
-  it('trusts only a first [ZoneTransfer] section with exactly one ZoneId', () => {
-    expect(zoneOf('[Other]\r\nZoneId=3\r\n[ZoneTransfer]\r\nZoneId=0\r\n')).toBeNull()
-    expect(zoneOf('ZoneId=3\r\n[ZoneTransfer]\r\nZoneId=0\r\n')).toBeNull()
-    expect(zoneOf('[ZoneTransfer]\r\nZoneId=3\r\nZoneId=0\r\n')).toBeNull()
-    expect(zoneOf('[ZoneTransfer]\r\n[Other]\r\nZoneId=3\r\n')).toBeNull()
-    expect(zoneOf('[ZoneTransfer]\r\nZoneId=3\r\n[Other]\r\nZoneId=0\r\n')).toBe(3)
+  it('needs both an Office class and its program; anything unreadable is no', async () => {
+    const registry =
+      (values: Record<string, string>) => async (key: string, value: string | null) =>
+        values[`${key}|${value ?? ''}`] ?? null
+    const exts = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.docx'
+    const office = {
+      [`${exts}\\UserChoice|ProgId`]: 'Word.Document.12',
+      'HKCR\\Word.Document.12\\shell\\open\\command|': word,
+    }
+    await expect(officeOpens('.docx', registry(office))).resolves.toBe(true)
+    // An Office-compatible suite that took over Word's class name.
+    await expect(
+      officeOpens(
+        '.docx',
+        registry({
+          ...office,
+          'HKCR\\Word.Document.12\\shell\\open\\command|': '"C:\\S\\w.exe" "%1"',
+        }),
+      ),
+    ).resolves.toBe(false)
+    // No open command readable.
+    await expect(
+      officeOpens('.docx', registry({ [`${exts}\\UserChoice|ProgId`]: 'Word.Document.12' })),
+    ).resolves.toBe(false)
+    // The machine's class when the person chose nothing.
+    await expect(
+      officeOpens(
+        '.docx',
+        registry({
+          'HKCR\\.docx|': 'Word.Document.12',
+          'HKCR\\Word.Document.12\\shell\\open\\command|': word,
+        }),
+      ),
+    ).resolves.toBe(true)
+    await expect(officeOpens('.docx', registry({}))).resolves.toBe(false)
   })
 })
 
@@ -314,32 +350,22 @@ describe.runIf(process.platform === 'win32')('markFromInternet on NTFS', () => {
 
   it('writes ZoneId=3 and reads it back, the document untouched', async () => {
     await expect(markFromInternet(file)).resolves.toBe(true)
-    expect(zoneOf(await readFile(stream(), 'utf8'))).toBe(3)
+    expect(await readFile(stream(), 'utf8')).toBe('[ZoneTransfer]\r\nZoneId=3\r\n')
     expect(await readFile(file, 'utf8')).toBe('the document')
   })
 
-  it('keeps only a strict ZoneId=4 mark and rewrites everything else whole', async () => {
-    const restricted = '[ZoneTransfer]\r\nZoneId=4\r\nHostUrl=https://example.invalid/\r\n'
-    await writeFile(stream(), restricted)
-    await expect(markFromInternet(file)).resolves.toBe(true)
-    expect(await readFile(stream(), 'utf8')).toBe(restricted)
-    await writeFile(
-      stream(),
+  it('keeps nothing already there and writes the stream whole, any stream', async () => {
+    for (const planted of [
+      '[ZoneTransfer]\r\nZoneId=4\r\nHostUrl=https://example.invalid/\r\n',
+      '\uFEFF[ZoneTransfer]\r\nZoneId=4\r\n',
       '[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://example.invalid/\r\n',
-    )
-    await expect(markFromInternet(file)).resolves.toBe(true)
-    expect(await readFile(stream(), 'utf8')).toBe('[ZoneTransfer]\r\nZoneId=3\r\n')
-  })
-
-  it('is not fooled by a ZoneId=3 in another section before a zone-0 ZoneTransfer', async () => {
-    await writeFile(stream(), '[Other]\r\nZoneId=3\r\n[ZoneTransfer]\r\nZoneId=0\r\n')
-    await expect(markFromInternet(file)).resolves.toBe(true)
-    expect(await readFile(stream(), 'utf8')).toBe('[ZoneTransfer]\r\nZoneId=3\r\n')
-  })
-  it('raises a weaker mark to the internet zone', async () => {
-    await writeFile(stream(), '[ZoneTransfer]\r\nZoneId=1\r\n')
-    await expect(markFromInternet(file)).resolves.toBe(true)
-    expect(zoneOf(await readFile(stream(), 'utf8'))).toBe(3)
+      '[Other]\r\nZoneId=3\r\n[ZoneTransfer]\r\nZoneId=0\r\n',
+      '[ZoneTransfer]\r\nZoneId=1\r\n',
+    ]) {
+      await writeFile(stream(), planted)
+      await expect(markFromInternet(file)).resolves.toBe(true)
+      expect(await readFile(stream(), 'utf8')).toBe('[ZoneTransfer]\r\nZoneId=3\r\n')
+    }
   })
 
   it('fails on a read-only file without a mark, so it is not opened', async () => {

@@ -106,13 +106,32 @@ export function isOfficeHandler(extension: string, progIds: readonly string[]): 
   return !!office && progIds.length > 0 && progIds.every((id) => office.test(id.trim()))
 }
 
+/** The program each type's Office class must start. */
+const OFFICE_PROGRAM = {
+  '.docx': 'winword.exe',
+  '.xlsx': 'excel.exe',
+  '.pptx': 'powerpnt.exe',
+} satisfies Record<keyof typeof OFFICE_PROGID, string>
+
+/** Whether a class's open command starts Office's own program for the type (by its file name). */
+export function isOfficeCommand(extension: string, command: string | null): boolean {
+  const key = extension.toLowerCase()
+  if (command === null || !(key in OFFICE_PROGRAM)) return false
+  const found = /^\s*"([^"]+)"/.exec(command) ?? /^\s*(\S+)/.exec(command)
+  const program = found?.[1] ? path.win32.basename(found[1]).toLowerCase() : ''
+  return program === OFFICE_PROGRAM[key as keyof typeof OFFICE_PROGRAM]
+}
+
+/** Reads one string value of the registry (`null` value: the key's default), or null. */
+export type ReadRegistry = (key: string, value: string | null) => Promise<string | null>
+
 /** The string value reg.exe prints for one key and value, or null (missing, unset, an error). */
-async function registryString(key: string, value: string | null): Promise<string | null> {
+const registryString: ReadRegistry = async (key, value) => {
   const reg = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe')
   const args = ['query', key, ...(value === null ? ['/ve'] : ['/v', value])]
   try {
     const { stdout } = await run(reg, args, { windowsHide: true, timeout: 5000 })
-    const found = /\sREG_SZ\s+(.+?)\s*$/m.exec(stdout)
+    const found = /\sREG_(?:EXPAND_)?SZ\s+(.+?)\s*$/m.exec(stdout)
     return found?.[1] ?? null
   } catch {
     return null
@@ -121,64 +140,45 @@ async function registryString(key: string, value: string | null): Promise<string
 
 /**
  * Whether Windows opens this type with Microsoft Office: the person's own choice (UserChoiceLatest
- * and UserChoice, every one present must be Office's), else the type's class under HKCR. Anything
- * else, an unset value or a registry that cannot be read: false.
+ * and UserChoice, every one present must be Office's), else the type's class under HKCR; and each
+ * such class's open command (HKCR, which holds the per-user classes over the machine's) must start
+ * WINWORD.EXE, EXCEL.EXE or POWERPNT.EXE. Anything else, an unset value or a registry that cannot
+ * be read: false.
  */
-export async function officeOpens(extension: string): Promise<boolean> {
+export async function officeOpens(
+  extension: string,
+  read: ReadRegistry = registryString,
+): Promise<boolean> {
   const exts = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\${extension}`
   const chosen = (
     await Promise.all(
-      ['UserChoiceLatest', 'UserChoice'].map((key) => registryString(`${exts}\\${key}`, 'ProgId')),
+      ['UserChoiceLatest', 'UserChoice'].map((key) => read(`${exts}\\${key}`, 'ProgId')),
     )
   ).filter((id): id is string => id !== null)
-  if (chosen.length > 0) return isOfficeHandler(extension, chosen)
-  const fallback = await registryString(`HKCR\\${extension}`, null)
-  return fallback !== null && isOfficeHandler(extension, [fallback])
+  const fallback = chosen.length > 0 ? null : await read(`HKCR\\${extension}`, null)
+  const ids = chosen.length > 0 ? chosen : fallback === null ? [] : [fallback]
+  if (!isOfficeHandler(extension, ids)) return false
+  const commands = await Promise.all(
+    ids.map((id) => read(`HKCR\\${id.trim()}\\shell\\open\\command`, null)),
+  )
+  return commands.every((command) => isOfficeCommand(extension, command))
 }
-
-/**
- * The zone a Zone.Identifier stream's text gives, read the way Windows reads it and stricter: the
- * first line must be `[ZoneTransfer]`, and that section must hold exactly one ZoneId. Anything
- * else (another section first, two ZoneIds, no ZoneId) is null and is not trusted.
- */
-export function zoneOf(text: string): number | null {
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-  if (lines[0]?.toLowerCase() !== '[zonetransfer]') return null
-  const section = lines.slice(1)
-  const end = section.findIndex((line) => line.startsWith('['))
-  const ids = (end < 0 ? section : section.slice(0, end))
-    .map((line) => /^ZoneId\s*=\s*(\d+)$/i.exec(line))
-    .filter((found) => found !== null)
-  return ids.length === 1 && ids[0] ? Number(ids[0][1]) : null
-}
-
 const MARK = '[ZoneTransfer]\r\nZoneId=3\r\n'
 
 /**
  * Marks a file as downloaded from the internet, the way a browser does: the NTFS stream
- * `<file>:Zone.Identifier`, written whole as `[ZoneTransfer]` and `ZoneId=3`. Only a mark that
- * reads strictly as 4 (restricted, stricter still) is kept; whatever else is there is replaced.
- * True only when the stream reads back strictly as zone 3 or 4; false on any failure (a volume
+ * `<file>:Zone.Identifier`, always written whole as `[ZoneTransfer]` and `ZoneId=3`: nothing
+ * already there is trusted or kept (a planted stream can read one way here and another to Windows).
+ * True only when the stream reads back as exactly those bytes; false on any failure (a volume
  * without named streams, a read-only file, anything else), and then the file must not be opened.
  */
 export async function markFromInternet(file: string): Promise<boolean> {
   const stream = `${file}:Zone.Identifier`
-  const zone = async () => {
-    try {
-      return zoneOf(await readFile(stream, 'utf8'))
-    } catch {
-      return null
-    }
-  }
   try {
     // Writing a stream of a missing file would create the file: only an existing plain file.
     if (!(await lstat(file)).isFile()) return false
-    if ((await zone()) !== 4) await writeFile(stream, MARK)
-    const after = await zone()
-    return after === 3 || after === 4
+    await writeFile(stream, MARK)
+    return (await readFile(stream, 'utf8')) === MARK
   } catch {
     return false
   }
