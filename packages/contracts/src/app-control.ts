@@ -11,12 +11,8 @@ import { z } from 'zod'
 export const AppSettingChangeSchema = z.discriminatedUnion('key', [
   /** Appearance: follow the system, or light or dark. */
   z.object({ key: z.literal('theme'), value: z.enum(['system', 'light', 'dark']) }),
-  /** When a notification says a chat stopped: every chat, only when one needs the person, off. */
-  z.object({ key: z.literal('notifications'), value: z.enum(['all', 'needs-you', 'off']) }),
   /** A "-" at a line's start in the chat box turns into a bullet. */
   z.object({ key: z.literal('bulletLists'), value: z.boolean() }),
-  /** What a message sent while the agent works does: wait for the turn's end, or send now. */
-  z.object({ key: z.literal('whileWorking'), value: z.enum(['queue', 'now']) }),
 ])
 export type AppSettingChange = z.infer<typeof AppSettingChangeSchema>
 export type AppSettingKey = AppSettingChange['key']
@@ -28,9 +24,18 @@ export const APP_SETTING_KEYS = AppSettingChangeSchema.options.map(
 
 const SettingValueSchema = z.union([z.string().max(40), z.boolean()])
 
-/** One setting as `app_read` shows it: its value now and every value it may take. */
+/**
+ * The settings `app_read` shows. Notifications and what sending does while an agent works are
+ * read only: an injected prompt in a chat that does not ask could otherwise silence every
+ * "needs you" notice or make the person's next message stop a running turn.
+ */
+export const APP_READABLE_KEYS = ['theme', 'bulletLists', 'notifications', 'whileWorking'] as const
+export type AppReadableKey = (typeof APP_READABLE_KEYS)[number]
+
+/** One setting as `app_read` shows it: its value now, the values it takes, and whether app_change may set it. */
 export const AppSettingStateSchema = z.object({
-  key: z.enum(APP_SETTING_KEYS as [AppSettingKey, ...AppSettingKey[]]),
+  key: z.enum(APP_READABLE_KEYS),
+  changeable: z.boolean(),
   value: SettingValueSchema,
   allowed: z.array(SettingValueSchema).max(8),
 })
