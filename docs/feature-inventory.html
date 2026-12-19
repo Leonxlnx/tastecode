@@ -2400,6 +2400,27 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Parallel runs of one prompt
+                <span
+                  class="ui ui-yes"
+                  title="/parallel in the chat box and the panel&#8217;s Runs tool (#2806, #2808, #2809). Draft: look and words are Leon&#8217;s call."
+                  >new UI</span
+                >
+                <span class="d"
+                  >/parallel 3 and a prompt (or model names, one run each) starts up to eight runs
+                  at once, each an ordinary chat in its own checkout on its own branch; the
+                  panel&#8217;s Runs shows each run&#8217;s state, failure reason and changed files,
+                  opens a run in a tab, stops all, and keeps one: its changes go to the folder of
+                  the chat the prompt came from, all or nothing, and every run&#8217;s checkout is
+                  removed (branches stay); groups survive a restart; on unless
+                  TASTECODE_PARALLEL_RUNS=0</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Subagent rows for Claude Code, Codex and Grok
                 <span
                   class="ui ui-yes"
