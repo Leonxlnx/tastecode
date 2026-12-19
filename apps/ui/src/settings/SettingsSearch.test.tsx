@@ -85,6 +85,9 @@ describe('Settings search index', () => {
     expect(where('sign in')[0]).toMatch(/^(agents:Add account|github:GitHub)/)
     // The newer settings too (t-first, 19 Dec: "reply" found nothing).
     expect(where('reply')).toContain('agents:Reply before working')
+    // The first start's steps, shown again from Settings (t-first, 19 Dec).
+    expect(where('onboarding')).toContain('general:Welcome steps')
+    expect(where('first start')).toContain('general:Welcome steps')
     expect(where('xyzzy')).toEqual([])
     expect(where('   ')).toEqual([])
   })
