@@ -4,6 +4,7 @@ import {
   contextTokens,
   modelContextWindow,
   toDomainEvents,
+  toolUseItemFields,
   toUsage,
   type ClaudeEvent,
 } from './events.js'
@@ -511,5 +512,16 @@ describe('tool results meant only for the model', () => {
     expect(textOf(toDomainEvents(result('Launching skill: kept'), 't1', tools))).toContain(
       'Launching skill: kept',
     )
+  })
+})
+
+describe('a shell call that has not brought its command yet', () => {
+  it('has no command, never the tool name in its place', () => {
+    // Streamed, content_block_start carries `input: {}`; the command follows.
+    expect(toolUseItemFields('Bash', {})).toEqual({ type: 'command', command: '' })
+    expect(toolUseItemFields('PowerShell', { command: 'Get-ChildItem' })).toEqual({
+      type: 'command',
+      command: 'Get-ChildItem',
+    })
   })
 })

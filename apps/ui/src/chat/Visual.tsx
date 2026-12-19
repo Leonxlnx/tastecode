@@ -460,6 +460,13 @@ const PICTURES = new Set([
   'sequence',
 ])
 
+/**
+ * Charts appear once, whole and at their final size: the drawing fades in as one picture, and
+ * nothing in it grows, draws itself or gains its labels afterwards (a bar caught growing reads
+ * as a wrong value). Styles: chat.css (`.yl-vis[data-whole]`).
+ */
+const WHOLE = new Set([...PICTURES, 'stats'])
+
 function Broken({ source }: { source: string }) {
   const [open, setOpen] = useState(false)
   return (
@@ -494,6 +501,8 @@ const ROW = /\]\s*,\s*\[/g
 
 /** The drawn height of the chart kinds (title, plot and padding), for the ghost while one arrives. */
 const GHOST: Record<string, number> = { line: 244, lines: 278, columns: 264 }
+/** The line's headline (latest value, change, "since"), measured: 288 px drawn against 244. */
+const HEADLINE = 44
 
 function Drawing({ source }: { source: string }) {
   const title = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(source)?.[1]
@@ -501,7 +510,9 @@ function Drawing({ source }: { source: string }) {
   // A chart's height is known before its numbers are: keep it from the start, so the reply
   // below does not jump when the drawing replaces the ghost.
   const kind = /"type"\s*:\s*"(\w+)"/.exec(source)?.[1]?.toLowerCase() ?? ''
-  const tall = Object.hasOwn(GHOST, kind) ? GHOST[kind] : undefined
+  // A line that says which way is better draws its latest value above the plot (Line below).
+  const headline = kind === 'line' && /"better"\s*:\s*"(lower|higher)"/i.test(source)
+  const tall = Object.hasOwn(GHOST, kind) ? GHOST[kind]! + (headline ? HEADLINE : 0) : undefined
   return (
     <div className="yl-vis__card" aria-hidden style={tall ? { minHeight: tall } : undefined}>
       {title && <span className="yl-vis__title">{title.replace(/\\(.)/g, '$1')}</span>}
@@ -558,6 +569,7 @@ export function Visual({ source, open }: { source: string; open: boolean }) {
         ref={box}
         className="yl-vis"
         data-type={spec?.type}
+        data-whole={(spec && WHOLE.has(spec.type)) || undefined}
         data-drawing={spec ? undefined : ''}
         data-still={!born || undefined}
         aria-busy={spec ? undefined : true}

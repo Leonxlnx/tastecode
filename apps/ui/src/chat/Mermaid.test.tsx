@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Markdown } from './Markdown'
 import { loadMath } from './MathFormula'
-import { clean, configFor, protectLabels, type Inks } from './mermaid-engine'
+import { clean, configFor, lightness, protectLabels, shadesOf, type Inks } from './mermaid-engine'
 
 vi.mock('./store', () => ({ openLink: () => {} }))
 vi.mock('../host', () => ({
@@ -126,6 +126,30 @@ describe('configFor', () => {
       pie1: 'rgb(8, 8, 8)',
     })
   })
+
+  it('keeps a gap of the ground between pie slices', () => {
+    const vars = configFor('dark', inks, 600).themeVariables as Record<string, string>
+    expect(vars['pieStrokeColor']).toBe(inks.ground)
+    expect(vars['pieStrokeWidth']).toBe('2px')
+  })
+})
+
+describe('shades', () => {
+  const looks = {
+    dark: ['rgb(230, 230, 231)', 'rgb(23, 23, 24)'],
+    light: ['rgb(31, 31, 34)', 'rgb(250, 250, 251)'],
+  } as const
+
+  it('spaces pie slices evenly by how light they look, at least 6 L* apart, in both looks', () => {
+    for (const [text, ground] of Object.values(looks)) {
+      const steps = shadesOf(text, ground).map(lightness)
+      expect(steps).toHaveLength(6)
+      for (let i = 1; i < steps.length; i++)
+        expect(Math.abs(steps[i - 1]! - steps[i]!)).toBeGreaterThan(6)
+      // The strongest slice stays far enough from the text that its label reads on it.
+      expect(Math.abs(lightness(text) - steps[0]!)).toBeGreaterThan(38)
+    }
+  })
 })
 
 describe('a mermaid block in a reply', () => {
@@ -203,5 +227,44 @@ describe('a mermaid block in a reply', () => {
       '+---+   +---+\n| A |-->| B |\n+---+   +---+',
     )
     expect(page.querySelector('.f-mermaid')).toBeNull()
+  })
+})
+
+describe('a label in a circle', () => {
+  const node = (transform: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg"><g class="node mindmap-node section-root"><circle r="29"/><g class="label" transform="${transform}"><rect/><g><text y="-10"><tspan x="0">Syntax</tspan></text></g></g></g><g class="node"><path d="M0 0"/><g class="label" transform="translate(0, -8.5)"><text>Chats</text></g></g></svg>`
+
+  it('is centred on the circle when Mermaid hands it back drawn from its first letter', () => {
+    const svg = clean(node('translate(0, -8.5)'))!
+    const [centre, box] = Array.from(svg.querySelectorAll('text'))
+    expect(centre!.getAttribute('text-anchor')).toBe('middle')
+    expect(centre!.textContent).toBe('Syntax')
+    // Labels in other shapes are placed by Mermaid itself and stay as they are.
+    expect(box!.hasAttribute('text-anchor')).toBe(false)
+  })
+
+  it('is left alone when Mermaid already placed it', () => {
+    const svg = clean(node('translate(-20, -8.5)'))!
+    expect(svg.querySelector('text')!.hasAttribute('text-anchor')).toBe(false)
+  })
+
+  it('is written in the text ink on the mindmap centre, which reads on its shade', () => {
+    const text = 'rgb(230, 230, 231)'
+    const config = configFor(
+      'dark',
+      {
+        text,
+        text2: 'rgb(2, 2, 2)',
+        text3: 'rgb(3, 3, 3)',
+        line: 'rgb(4, 4, 4)',
+        paper: 'rgb(31, 31, 33)',
+        ground: 'rgb(23, 23, 24)',
+        warn: 'rgb(7, 7, 7)',
+        font: 'Inter',
+        shades: ['rgb(110, 110, 111)'],
+      },
+      600,
+    )
+    expect((config.themeVariables as Record<string, string>)['gitBranchLabel0']).toBe(text)
   })
 })

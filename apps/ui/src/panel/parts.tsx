@@ -1,4 +1,11 @@
-import type { MouseEvent, ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import { FolderOpenIcon } from '../pages/NavIcons'
 import { Tip } from '../Tip'
 import { useCurrentChat, useSummary } from '../chat/store'
@@ -23,6 +30,53 @@ export function PaneHead({
       {detail != null && <span className="yl-pane__detail">{detail}</span>}
       <div className="yl-pane__tools">{children}</div>
     </header>
+  )
+}
+
+/**
+ * A folder's path in a header that may be narrower than it: whole where it fits; else the
+ * folders after the first are dropped from the front, whole, behind an ellipsis
+ * (`E:\…\site\web-app`), down to the last name alone. Never cut inside a name. The full path
+ * is its tooltip.
+ */
+export function FittedPath({ path }: { path: string }) {
+  const el = useRef<HTMLSpanElement>(null)
+  // How many folders are dropped, for the path it was worked out for (another path starts whole).
+  const [fit, setFit] = useState({ path, drop: 0 })
+  const drop = fit.path === path ? fit.drop : 0
+  const setDrop = (next: number) => setFit({ path, drop: next })
+  const sep = path.includes('\\') ? '\\' : '/'
+  const parts = path.split(/[\\/]/)
+  // parts[0] is the drive, `~` or '' (a path from the root); the last one is the folder's name.
+  const most = Math.max(0, parts.length - 2)
+  const shown =
+    drop === 0
+      ? path
+      : drop > most
+        ? parts.at(-1)!
+        : [parts[0], '…', ...parts.slice(1 + drop)].join(sep)
+
+  useLayoutEffect(() => {
+    const span = el.current
+    if (span && drop <= most && span.scrollWidth > span.clientWidth) setDrop(drop + 1)
+  })
+  useEffect(() => {
+    const span = el.current
+    if (!span || typeof ResizeObserver === 'undefined') return
+    let width = span.clientWidth
+    const watch = new ResizeObserver(() => {
+      if (span.clientWidth === width) return
+      width = span.clientWidth
+      setFit((now) => ({ ...now, drop: 0 }))
+    })
+    watch.observe(span)
+    return () => watch.disconnect()
+  }, [])
+
+  return (
+    <span ref={el} className="yl-pane__path" title={path}>
+      {shown}
+    </span>
   )
 }
 

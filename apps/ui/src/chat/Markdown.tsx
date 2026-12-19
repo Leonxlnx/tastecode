@@ -21,7 +21,7 @@ import {
   useSettledReply,
   WebLink,
 } from '../features/links/ChatLinks'
-import { parseFileRef, webLinkKind } from '../features/links/refs'
+import { parseFileRef, parseFolderRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
 import { Glide } from './glide'
 import { MermaidBlock } from './Mermaid'
@@ -204,7 +204,7 @@ function inline(text: string, key = '', root: string | null = null): ReactNode[]
       else words(whole, at)
     } else if (code !== undefined) {
       const shown = code.trim() || code
-      const file = root ? parseFileRef(shown) : null
+      const file = root ? (parseFileRef(shown) ?? parseFolderRef(shown)) : null
       out.push(
         root && file ? (
           <FileLink key={k} root={root} file={file}>
@@ -215,7 +215,8 @@ function inline(text: string, key = '', root: string | null = null): ReactNode[]
         ),
       )
     } else if (label !== undefined && url !== undefined) {
-      const file = root && !webLinkKind(url) ? parseFileRef(url, true) : null
+      const file =
+        root && !webLinkKind(url) ? (parseFileRef(url, true) ?? parseFolderRef(url, true)) : null
       out.push(
         root && file ? (
           <FileLink key={k} root={root} file={file}>

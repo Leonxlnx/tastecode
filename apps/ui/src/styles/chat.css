@@ -2433,6 +2433,18 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   padding: 4px 0;
 }
 
+/* A chart appears once, whole, at its final size (Visual.tsx WHOLE): the drawing fades in as one
+   picture; no bar grows, no line draws itself and no value label arrives after the bars. */
+.yl-vis[data-whole]:not([data-still]) .yl-vis__body {
+  animation: yl-vis-fade 240ms ease backwards;
+}
+
+.yl-vis[data-whole] .yl-vis__body *,
+.yl-vis[data-whole] .yl-vis__body ::before,
+.yl-vis[data-whole] .yl-vis__body ::after {
+  animation: none;
+}
+
 .yl-vis[data-still],
 .yl-vis[data-still] :not(.yl-vis__tabbody),
 .yl-vis[data-still] ::before,

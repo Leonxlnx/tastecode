@@ -8,6 +8,8 @@ describe('plainProblem', () => {
       'agy models exited with code 2',
       'auth.status failed',
       'spawn claude ENOENT',
+      'Codex exited (code 1)',
+      'Codex exited (code 1): CODEX_HOME points to "x", but that path does not exist',
     ])
       expect(plainProblem(raw)).toBe(CHECK_FAILED)
   })

@@ -26,6 +26,7 @@ const line = vi.hoisted(() => ({
   sent: [] as ClientMessage[],
   listeners: new Set<(message: HostMessage) => void>(),
   current: null as string | null,
+  info: null as { since?: number } | null,
 }))
 vi.mock('../host', () => ({
   host: {
@@ -38,7 +39,10 @@ vi.mock('../host', () => ({
     },
   },
 }))
-vi.mock('../chat/store', () => ({ useCurrentChat: () => line.current }))
+vi.mock('../chat/store', () => ({
+  useCurrentChat: () => line.current,
+  useChatInfo: () => line.info,
+}))
 
 const ID = '00000000-0000-4000-8000-000000000001'
 const tell = (message: HostMessage) => {
@@ -435,6 +439,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   vi.useRealTimers()
+  line.info = null
 })
 
 describe('the Browser that’s up runs the agent’s commands', () => {
@@ -701,5 +706,48 @@ describe('the Browser that’s up runs the agent’s commands', () => {
     await act(async () => root.render(<Pane active />))
     await flush()
     expect(answers()).toEqual([])
+  })
+
+  it('takes the bar away when the chat’s turn ends, not 4 s later', async () => {
+    // Seen 2 s after "Worked for 4s": the bar still said the agent was using the Browser,
+    // with its running mark and Stop (w19-gate-a G3-25).
+    line.current = 'chat-1'
+    line.info = { since: 5 }
+    const both = () => (
+      <>
+        <Panel onOpen={() => undefined} />
+        <Pane active={false} />
+      </>
+    )
+    await act(async () => root.render(both()))
+    await act(async () =>
+      tell({ type: 'browser.command', command: command({ action: 'screenshot' }, 'c-40') }),
+    )
+    await act(async () => tell({ type: 'browser.ended', id: 'c-40' }))
+    // Between commands of a running turn it stays, so a run of them reads as one use.
+    expect(host.querySelector('#bar')!.textContent).toBe('using')
+    line.info = { since: 0 }
+    await act(async () => root.render(both()))
+    expect(host.querySelector('#bar')!.textContent).toBe('none')
+  })
+
+  it('keeps the bar for a command still under way when the turn ends, until it is over', async () => {
+    line.current = 'chat-1'
+    line.info = { since: 5 }
+    const both = () => (
+      <>
+        <Panel onOpen={() => undefined} />
+        <Pane active={false} />
+      </>
+    )
+    await act(async () => root.render(both()))
+    await act(async () =>
+      tell({ type: 'browser.command', command: command({ action: 'screenshot' }, 'c-41') }),
+    )
+    line.info = { since: 0 }
+    await act(async () => root.render(both()))
+    expect(host.querySelector('#bar')!.textContent).toBe('using')
+    await act(async () => tell({ type: 'browser.ended', id: 'c-41' }))
+    expect(host.querySelector('#bar')!.textContent).toBe('none')
   })
 })

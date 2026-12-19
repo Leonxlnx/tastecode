@@ -27,6 +27,49 @@ export type Inks = {
   shades: string[]
 }
 
+const parts = (colour: string) => (colour.match(/[\d.]+/g) ?? []).map(Number)
+
+/** The text over the ground at `share`, as one opaque colour. */
+function mix(text: string, ground: string, share: number) {
+  const [tr = 0, tg = 0, tb = 0] = parts(text)
+  const [gr = 0, gg = 0, gb = 0] = parts(ground)
+  const at = (t: number, g: number) => Math.round(g + (t - g) * share)
+  return `rgb(${at(tr, gr)}, ${at(tg, gg)}, ${at(tb, gb)})`
+}
+
+/** How light a colour looks (CIE L*, 0 to 100). */
+export function lightness(colour: string): number {
+  const [r = 0, g = 0, b = 0] = parts(colour).map((c) => {
+    const v = c / 255
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  })
+  const y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+  return y <= 216 / 24389 ? (y * 24389) / 27 : 116 * Math.cbrt(y) - 16
+}
+
+/** Where each shade sits between the ground (0) and the text (1), by how light it looks. */
+const STEPS = [0.5, 0.42, 0.34, 0.26, 0.18, 0.1]
+
+/**
+ * Pie slices and the like: greys between the ground and the text, spaced evenly by how light
+ * they look. Mixed by share instead, the dark end crowded (in dark, four of six slices sat
+ * within 10 L* of each other). The strongest stays far enough from the text that it reads on it.
+ */
+export function shadesOf(text: string, ground: string): string[] {
+  const low = lightness(ground)
+  const high = lightness(text)
+  return STEPS.map((step) => {
+    const want = low + (high - low) * step
+    let [a, b] = [0, 1]
+    for (let i = 0; i < 24; i++) {
+      const m = (a + b) / 2
+      if ((lightness(mix(text, ground, m)) - want) * Math.sign(high - low) < 0) a = m
+      else b = m
+    }
+    return mix(text, ground, (a + b) / 2)
+  })
+}
+
 type Engine = (typeof import('mermaid'))['default']
 
 let engine: Promise<Engine> | null = null
@@ -153,8 +196,9 @@ export function configFor(look: Look, inks: Inks, width: number): MermaidConfig 
       innerEndBackground: text3,
       specialStateColor: text2,
       ...pie,
+      // A gap of the card's own ground between slices: neighbours tell apart without colour.
       pieStrokeColor: ground,
-      pieStrokeWidth: '1px',
+      pieStrokeWidth: '2px',
       pieOuterStrokeColor: line,
       pieOuterStrokeWidth: '1px',
       pieTitleTextColor: text,
@@ -187,7 +231,9 @@ export function configFor(look: Look, inks: Inks, width: number): MermaidConfig 
       relationLabelColor: text,
       relationLabelBackground: ground,
       git0: shades[0],
-      gitBranchLabel0: paper,
+      // Also the mindmap centre's text (on git0): the text ink reads on every shade, the paper
+      // did not (dark grey on grey in dark).
+      gitBranchLabel0: text,
     },
     flowchart: { ...off, htmlLabels: false, curve: 'basis', padding: 12 },
     sequence: {
@@ -321,6 +367,24 @@ function decodeText(root: Element) {
 }
 
 /**
+ * A label inside a circle (the mindmap's centre, `((…))`) comes back from Mermaid placed at the
+ * circle's middle but drawn from its first letter, so it ran out of the circle on the right
+ * ("Synta"). Such a label is centred on that middle instead; the circle was already sized for it.
+ */
+function centreCircleLabels(root: Element) {
+  for (const node of Array.from(root.querySelectorAll('g.node'))) {
+    const shape = Array.from(node.children).find((child) => child.localName !== 'g')
+    const label = Array.from(node.children).find(
+      (child) => child.localName === 'g' && child.classList.contains('label'),
+    )
+    if (shape?.localName !== 'circle' || !label) continue
+    if (!/^\s*translate\(\s*0\s*[, ]/.test(label.getAttribute('transform') ?? '')) continue
+    for (const text of Array.from(label.querySelectorAll('text')))
+      text.setAttribute('text-anchor', 'middle')
+  }
+}
+
+/**
  * Takes out of an SVG whatever could run, load or link: scripts, embedded HTML, pictures,
  * animations (they can rewrite a link), every `on…` handler, every reference that leaves the
  * drawing, and links (their text stays). Returns the cleaned root, or null if it isn't an SVG.
@@ -353,6 +417,7 @@ export function clean(markup: string): SVGSVGElement | null {
   }
   walk(root)
   decodeText(root)
+  centreCircleLabels(root)
   return root as unknown as SVGSVGElement
 }
 

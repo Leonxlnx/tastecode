@@ -30,7 +30,7 @@ import type {
   AgentBrowserCommand,
   AgentBrowserConsoleEntry,
 } from '@yolren/contracts'
-import { useCurrentChat } from '../chat/store'
+import { useChatInfo, useCurrentChat } from '../chat/store'
 import { host } from '../host'
 import { PRODUCT_NAME } from '../product'
 
@@ -353,6 +353,15 @@ export function answerAgent(answer: AgentBrowserAnswer) {
   settle()
 }
 
+/**
+ * The chat's turn ended: the bar goes now rather than lingering with its running mark and
+ * Stop over a turn that's over (seen 2 s after "Worked for 4s", w19-gate-a G3-25). A command
+ * still under way keeps it until its answer or the engine ends it.
+ */
+export function turnEnded(chat: string) {
+  if (use?.chat === chat && !use.command) set(null)
+}
+
 /** Stop: the command under way ends, and the agent can't use the Browser again this turn. */
 export function stopAgent() {
   if (!use || use.stopped) return
@@ -368,6 +377,15 @@ export function stopAgent() {
 export function useAgentBrowserPanel(open: (tool: 'browser') => void) {
   const chat = useCurrentChat()
   useEffect(() => showChat(chat), [chat])
+  // Whether the chat on screen has a turn under way (`since` is set from its start to its end);
+  // a chat this window hasn't read yet says nothing.
+  const info = useChatInfo(chat)
+  const known = info !== null
+  const working = Boolean(info?.since)
+  const using = useAgentUse()
+  useEffect(() => {
+    if (chat && known && !working) turnEnded(chat)
+  }, [chat, known, working, using])
   // The opener's identity changes every render: the latest one is called.
   const latest = useRef(open)
   useEffect(() => {

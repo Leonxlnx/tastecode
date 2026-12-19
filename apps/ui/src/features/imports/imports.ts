@@ -109,7 +109,10 @@ export function offerOf(imports: Pick<ImportsState, 'chats' | 'folders' | 'sourc
 
 /** "12 Claude Code and 3 Codex", "12 Claude Code, 3 Codex and 1 OpenCode". */
 export function countsOf(sources: readonly SourceCount[]): string {
-  const parts = sources.map(({ source, count }) => `${count} ${source.name}`)
+  // Grouped as the picker writes its counts ("1,524").
+  const parts = sources.map(
+    ({ source, count }) => `${count.toLocaleString('en-US')} ${source.name}`,
+  )
   return parts.length < 2
     ? (parts[0] ?? '')
     : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
