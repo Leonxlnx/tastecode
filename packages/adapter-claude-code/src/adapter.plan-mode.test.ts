@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import type {
   ModelInfo,
   SDKControlInitializeResponse,
@@ -89,7 +91,7 @@ class FakeQuery implements ClaudeQueryRuntime {
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
 
-async function session(approval: 'ask' | 'full' = 'ask') {
+async function session(approval: 'ask' | 'full' = 'ask', environment?: NodeJS.ProcessEnv) {
   const queries: FakeQuery[] = []
   const inputs: Parameters<ClaudeQueryFactory>[0][] = []
   const createQuery: ClaudeQueryFactory = (input) => {
@@ -98,7 +100,7 @@ async function session(approval: 'ask' | 'full' = 'ask') {
     queries.push(query)
     return query
   }
-  const adapter = new ClaudeCodeAdapter({ createQuery })
+  const adapter = new ClaudeCodeAdapter({ createQuery, ...(environment ? { environment } : {}) })
   const events: DomainEvent[] = []
   adapter.on('event', (event) => events.push(event))
   const thread = await adapter.startThread('/repo', { approval })
@@ -232,6 +234,27 @@ describe('Claude Code plan mode', () => {
     expect(settled).toBe(false)
     expect(events.filter((event) => event.type === 'approval.requested')).toHaveLength(2)
     expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
+    await adapter.dispose()
+  })
+
+  it('tells its own plan file as the plan, not as an edit, and shows no ToolSearch step', async () => {
+    // The capture wrote the plan to C:\Users\dev\.claude\plans; here that is a folder of
+    // this machine, so the account folder is the one the adapter runs with.
+    const config = path.join(tmpdir(), 'claude-account')
+    const was = JSON.stringify('C:\\Users\\dev\\.claude').slice(1, -1)
+    const now = JSON.stringify(config).slice(1, -1)
+    const turn = JSON.parse(JSON.stringify(PLAN_TURN).split(was).join(now)) as SDKMessage[]
+    const { adapter, thread, query, events } = await session('ask', { CLAUDE_CONFIG_DIR: config })
+    await adapter.sendTurn(thread.id, 'Plan it', [], { plan: true })
+    for (const message of turn) query.emitMessage(message)
+    await tick()
+    const items = finalItems(events)
+    expect(items.filter((item) => item.type === 'file_change')).toEqual([])
+    const plan = items.find((item) => item.text?.startsWith('plan_file'))
+    expect(plan).toMatchObject({ type: 'tool_call', status: 'completed' })
+    expect(plan!.text).toContain(JSON.stringify(path.join(config, 'plans')).slice(1, -1))
+    expect(plan!.text).toContain('# Plan: Add a hello README.md')
+    expect(items.some((item) => item.text?.startsWith('ToolSearch'))).toBe(false)
     await adapter.dispose()
   })
 })

@@ -365,15 +365,22 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-function summary(tools: Tool[]) {
-  const n = (kind: ChatToolKind) => tools.filter((tool) => tool.tool === kind).length
+export function summary(tools: Tool[]) {
+  // A new file is written, not edited; the agent's own plan file is its plan, not a tool.
+  const made = (tool: Tool) => tool.file?.created === true
+  const plan = (tool: Tool) => tool.name === 'plan_file'
+  const n = (kind: ChatToolKind) =>
+    tools.filter((tool) => tool.tool === kind && !made(tool) && !plan(tool)).length
+  const wrote = tools.filter((tool) => tool.tool === 'edit' && made(tool)).length
   const parts = [
     n('read') && `read ${plural(n('read'), 'file')}`,
     n('search') && `searched ${plural(n('search'), 'time')}`,
+    wrote && `wrote ${plural(wrote, 'file')}`,
     n('edit') && `made ${plural(n('edit'), 'edit')}`,
     n('run') && `ran ${plural(n('run'), 'command')}`,
     n('web') && `went online ${plural(n('web'), 'time')}`,
     n('agent') && `started ${plural(n('agent'), 'helper')}`,
+    tools.some(plan) && 'wrote the plan',
     n('other') && `used ${plural(n('other'), 'other tool')}`,
   ].filter(Boolean) as string[]
   const words = parts.join(', ')

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute, relative, resolve } from 'node:path'
 import type { DomainEvent, Item, Usage } from '@harness/contracts'
 import { JsonRpcValueSchema } from '@harness/proc'
 import { z } from 'zod'
@@ -263,6 +263,39 @@ function completedCall(call: Item, rawOutput: string, failed: boolean | undefine
     }
   }
   return { ...call, status, ...(output ? { text: `${call.text ?? ''}\n${output}` } : {}) }
+}
+
+/** Claude Code's steps meant only for the model, which get no row: ToolSearch loads a
+    deferred tool's schema before its first use (claude 2.1.3xx; a plan turn showed "Find
+    tools  Exit plan mode"). */
+const MODEL_ONLY_TOOLS = new Set(['ToolSearch'])
+
+export function isModelOnlyCall(item: Item): boolean {
+  if (item.type !== 'tool_call') return false
+  return MODEL_ONLY_TOOLS.has((item.text ?? '').split('\n', 1)[0]!.trim())
+}
+
+/** The call Claude Code's own plan file is sent as (its row: "Write the plan"). */
+export const PLAN_FILE_CALL = 'plan_file'
+
+/**
+ * Plan mode writes its plan to a file of its own in the account's folder
+ * (`<config>/plans/<name>.md`, fixtures/plan-mode-claude-2.1.332.jsonl), not to the project:
+ * that change is sent as a call that names the file and carries what was written, so it is
+ * neither counted as an edit nor listed with the turn's changed files.
+ */
+export function asPlanFile(item: Item, plansFolder: string): Item {
+  if (item.type !== 'file_change' || !item.path || !plansFolder) return item
+  const inside = relative(plansFolder, item.path)
+  if (!inside || inside.startsWith('..') || isAbsolute(inside)) return item
+  const written = (item.text ?? '')
+    .split('\n')
+    .filter((line) => /^\+(?!\+\+ )/.test(line))
+    .map((line) => line.slice(1))
+    .join('\n')
+  const { path: file, text: _text, linesAdded: _added, linesRemoved: _removed, ...rest } = item
+  const call = `${PLAN_FILE_CALL}\n${JSON.stringify({ file_path: file })}`
+  return { ...rest, type: 'tool_call', text: written ? `${call}\n${written}` : call }
 }
 
 /** A Write's call cannot tell a new file from one it replaced, so its diff starts as new. */
