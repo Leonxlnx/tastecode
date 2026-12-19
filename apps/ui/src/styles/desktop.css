@@ -1738,17 +1738,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
    less room than about four letters and the ellipsis wraps onto a second line the button's
    height cuts off, leaving the chevron (the word stays in the button's label). The chevron is
    first in the flow and drawn last (row-reverse), so it is the one that stays. */
-@container yl-chat (width < 300px) {
-  .yl-chat__model {
-    max-width: 100%;
-    margin-right: 0;
-  }
-
-  /* Three pixels more under the row, so the model's line ends above Send's top. */
-  .yl-chat__row {
-    padding-bottom: 11px;
-  }
-}
 
 .yl-chat__model .yl-chat__part--model,
 .yl-chat__model .nd-effort-trigger {
@@ -2078,20 +2067,20 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     scale 200ms ease-in;
 }
 
-/* In a chat the box is one card with no tray under it (Composer: the chat's header names its
-   folder, branch and where it runs): the text a step smaller, less air around it, and send at
-   the end of the first line inside the card instead of in a notch between card and tray.
-   About 76 px empty, where it was 152 (Sable's box is about 90). */
-.yl-chat[data-docked] {
+/* The box is one card with no tray under it (Composer: the folder, branch and where it runs are
+   quiet items of the first line on the New chat page; in a chat its header names them): the text
+   a step smaller, less air around it, and send at the end of the last line inside the card
+   instead of in a notch between card and tray. About 76 px empty, where it was 152. */
+.yl-chat {
   --yl-send: 32px;
   --yl-send-gap: 6px;
 }
 
-.yl-chat[data-docked]::before {
+.yl-chat::before {
   display: none;
 }
 
-.yl-chat[data-docked] .yl-chat__paper {
+.yl-chat .yl-chat__paper {
   inset: 0;
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
@@ -2100,40 +2089,61 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     0 2px 6px -2px rgb(0 0 0 / 6%);
 }
 
-.yl-chat[data-docked] .yl-chat__paper::before,
-.yl-chat[data-docked] .yl-chat__paper::after {
+.yl-chat .yl-chat__paper::before,
+.yl-chat .yl-chat__paper::after {
   clip-path: none;
   border-radius: calc(var(--yl-r-panel) + var(--g));
   corner-shape: squircle;
 }
 
-.yl-chat[data-docked] .yl-chat__field {
+.yl-chat .yl-chat__field {
   min-height: 34px;
   /* 16 at the sides as before: the transcript lines up with the prompt's text (17 px in). */
   padding: 12px 16px 0;
   font-size: 14px;
 }
 
-.yl-chat[data-docked] .yl-chat__placeholder {
+.yl-chat .yl-chat__placeholder {
   margin-top: 12px;
 }
 
-.yl-chat[data-docked] .yl-chat__ask {
+.yl-chat .yl-chat__ask {
   font-size: 14px;
 }
 
-.yl-chat[data-docked] .yl-chat__row {
+.yl-chat .yl-chat__row {
   padding: 4px 8px 6px;
 }
 
-.yl-chat[data-docked] .yl-chat__btn,
-.yl-chat[data-docked] .yl-chat__model .yl-chat__part--model,
-.yl-chat[data-docked] .yl-chat__model .nd-effort-trigger {
+.yl-chat .yl-chat__btn,
+.yl-chat .yl-chat__model .yl-chat__part--model,
+.yl-chat .yl-chat__model .nd-effort-trigger {
   font-size: 13px;
 }
 
-.yl-chat[data-docked] .yl-chat__send {
+.yl-chat .yl-chat__send {
   bottom: var(--yl-send-gap);
+}
+
+/* The folder, its branch, where it runs and the account: quiet items after the mode and Creatify.
+   They give way first when the line is short (each down to its icon, the word cut with an
+   ellipsis and whole in its tooltip), then go to a line of their own. */
+.yl-chat__where {
+  flex: 0 1 auto;
+  min-width: 33px;
+  overflow: hidden;
+}
+
+.yl-chat__where .yl-chat__chip {
+  flex-shrink: 1;
+  min-width: 33px;
+  overflow: hidden;
+}
+
+.yl-chat__where .yl-chat__chip > .nd-swap {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .yl-chat__tray {
