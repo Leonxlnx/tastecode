@@ -27,6 +27,33 @@ export const TOOL = {
   event: 'Event',
 } as const
 
+/** What the line over the chat box says while a step runs, by the step's name: the verb in
+    the designer's own demo words ("Reading src/sidebar.ts", "Editing src/sidebar.ts",
+    "Running the typecheck", chat/demo.ts). A step with none of these names says its own name
+    and what it's on. New. */
+const DOING: Record<string, string> = {
+  [TOOL.run]: 'Running',
+  [TOOL.edit]: 'Editing',
+  [TOOL.write]: 'Writing',
+  [TOOL.read]: 'Reading',
+  [TOOL.search]: 'Searching for',
+  [TOOL.fetch]: 'Fetching',
+  [TOOL.webSearch]: 'Searching the web for',
+  [TOOL.skill]: 'Using the skill',
+  [TOOL.agent]: 'Helper:',
+}
+
+/** The line's words for a running step: "Editing index.html", "Running npm test". A file
+    is named by its last part; the line ends in an ellipsis when it runs long. */
+export function doingOf(step: { tool: string; title: string; detail?: string }): string {
+  const on =
+    step.detail && (step.tool === 'edit' || step.tool === 'read')
+      ? (step.detail.split(/[\\/]/).pop() ?? step.detail)
+      : step.detail
+  const verb = DOING[step.title] ?? step.title
+  return on ? `${verb} ${on}` : verb
+}
+
 /** How risky the automatic reviewer found a step, over its reasons. New. */
 export const risk = (level: string) => `Risk: ${level}`
 
