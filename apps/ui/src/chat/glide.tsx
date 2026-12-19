@@ -14,7 +14,7 @@
  */
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { reducedMotion } from '../pages/motion'
-import { GREW } from './follow'
+import { GREW, walks } from './follow'
 
 /** The most the blocks' heights change in one frame, all of them together (two diagrams that
     finish close together walk one after the other's step, not twice as fast). */
@@ -43,7 +43,8 @@ export function Glide({ of, children }: { of: 'visual' | 'code'; children: React
       frame = 0
       if (now !== stepAt) {
         stepAt = now
-        left = STEP
+        // The chat that follows the end is far behind it: the walk waits (follow.ts).
+        left = walks.held ? 0 : STEP
       }
       const was = shown
       const take = Math.min(Math.abs(goal - shown), left)

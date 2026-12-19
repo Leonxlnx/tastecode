@@ -15,6 +15,12 @@ const STEP = 20
  */
 export const GREW = 'yl-grew'
 
+/** Far behind the end (a chunk of text laid out at once), the follower has blocks wait with
+    their walk (glide.tsx) and takes their share of the frame itself: FAR_STEP instead of
+    STEP, from the frame after it asked, when no block walks any more. */
+export const walks = { held: false }
+const FAR_STEP = 36
+
 export type Follower = {
   toEnd: (anyway?: boolean) => void
   /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
@@ -46,11 +52,17 @@ export function followEnd(
     frame = 0
     if (!stuck) return
     const gap = end() - at
-    if (gap < 0.5) return place(end())
+    if (gap < 0.5) {
+      walks.held = false
+      return place(end())
+    }
     const passed = Math.min(64, Math.max(1, now - last))
     last = now
     const move = gap * (1 - Math.exp(-passed / FOLLOW_MS))
-    place(at + Math.min(move, Math.max(STEP, gap / 8)))
+    const behind = gap > 3 * STEP
+    const free = behind && walks.held
+    walks.held = behind
+    place(at + Math.min(move, Math.max(free ? FAR_STEP : STEP, gap / 8)))
     frame = requestAnimationFrame(tick)
   }
   const toEnd = (anyway = false) => {
@@ -70,6 +82,7 @@ export function followEnd(
     }
     const far = end() - box.scrollTop
     stuck = far < NEAR
+    if (!stuck) walks.held = false
     onFar?.(far)
   }
   const onGrew = (event: Event) => {
@@ -98,10 +111,12 @@ export function followEnd(
     toEnd,
     hold: () => {
       stuck = false
+      walks.held = false
       cancelAnimationFrame(frame)
       frame = 0
     },
     stop: () => {
+      walks.held = false
       watch.disconnect()
       inner.removeEventListener(GREW, onGrew)
       box.removeEventListener('scroll', onScroll)

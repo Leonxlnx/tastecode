@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { followEnd, GREW } from './follow'
+import { followEnd, GREW, walks } from './follow'
 
 /** ResizeObservers the follower makes: run by the test, as the browser runs them after layout. */
 const resized = new Set<() => void>()
@@ -12,6 +12,7 @@ beforeEach(() => {
   resized.clear()
   frames = []
   clock = performance.now()
+  walks.held = false
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -91,7 +92,7 @@ describe('followEnd', () => {
   it('glides to new text near the end at most 20 px a frame', () => {
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)
-    size.tall += 120
+    size.tall += 50
     layout()
     let was = size.top
     for (let i = 0; i < 60; i++) {
@@ -99,7 +100,25 @@ describe('followEnd', () => {
       expect(size.top - was).toBeLessThanOrEqual(20.001)
       was = size.top
     }
-    expect(size.top).toBe(620)
+    expect(size.top).toBe(550)
+    follower.stop()
+  })
+
+  it('has walking blocks wait while it is far behind, and takes their share then', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 150
+    layout()
+    let was = size.top
+    frame()
+    expect(walks.held).toBe(true)
+    expect(size.top - was).toBeLessThanOrEqual(20.001)
+    was = size.top
+    frame()
+    expect(size.top - was).toBeGreaterThan(20)
+    expect(size.top - was).toBeLessThanOrEqual(36.001)
+    for (let i = 0; i < 60; i++) frame()
+    expect(walks.held).toBe(false)
     follower.stop()
   })
 
