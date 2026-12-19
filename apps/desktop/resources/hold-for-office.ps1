@@ -423,9 +423,10 @@ try {
     $script:fresh = $false
     if ([DateTime]::UtcNow -lt $nextScan) { continue }
     # The Restart Manager costs about a quarter second of processor time per call: first at once,
-    # then every 2 s in the first 10 s and every 15 s after (the handle check is the quick signal).
+    # then every 5 s in the first 10 s and every 20 s after: the handle check of the watched Office
+    # programs (regular and Starter) is the quick signal, the Restart Manager the second way.
     $holders = @()
-    if ([DateTime]::UtcNow -ge $nextRm) { $nextRm = [DateTime]::UtcNow.AddSeconds($(if (([DateTime]::UtcNow - $openedAt).TotalSeconds -lt 10) { 2 } else { 15 })); $holders = [OfficeHold]::Holders($Path) }
+    if ([DateTime]::UtcNow -ge $nextRm) { $nextRm = [DateTime]::UtcNow.AddSeconds($(if (([DateTime]::UtcNow - $openedAt).TotalSeconds -lt 10) { 5 } else { 20 })); $holders = [OfficeHold]::Holders($Path) }
     # What the Restart Manager answered (0 nobody else, 234 someone, else an error), when it changes.
     $rm = "RM $([OfficeHold]::LastResult) $(@($holders).Count)"
     if ($rm -ne $lastRm) { Say $rm; $lastRm = $rm }
