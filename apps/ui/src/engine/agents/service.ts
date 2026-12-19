@@ -45,6 +45,8 @@ const COMPLETE_WITHIN_MS = 20_000
 /** How much of a sign-in terminal's latest output each state carries: a full screen of a
     tool that redraws, with room to spare. */
 const TERMINAL_CHARS = 32_000
+/** How often an open limit-reset dialog's account has its limits read again while it prints. */
+const RESET_REREAD_MS = 15_000
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -75,6 +77,8 @@ export function createAgentsService(deps: {
   emit: Emit
   /** For tests: how long the first full roster is waited for. */
   completeWithinMs?: number
+  /** For tests: how often an open limit-reset dialog's account has its limits read again. */
+  resetRereadMs?: number
 }): {
   handle(message: AgentsClientMessage): void
   /** Reads one account's sign-in now, past the quiet time: a turn of it just failed. */
@@ -90,6 +94,8 @@ export function createAgentsService(deps: {
   const resetting = new Set<string>()
   /** The accounts whose agent is open at its own limit-reset dialog, by `accountKey`. */
   const resetOpen = new Set<string>()
+  /** When each open limit-reset dialog's account last had its limits read, by `accountKey`. */
+  const resetReadAt = new Map<string, number>()
   /** When each account's sign-in was last asked, by `accountKey`. */
   const asked = new Map<string, number>()
   const limitsAsked = new Map<string, number>()
@@ -344,8 +350,20 @@ export function createAgentsService(deps: {
       if (!found) continue
       const reset = resetKeyOf(found.source, found.account)
       const run = installState(reset)
-      if (!run || run.phase === 'running') continue
+      if (!run) continue
+      if (run.phase === 'running') {
+        // Claude Code stays open after its dialog (a whole session; it ends only when the
+        // person quits it), so what it just printed may be a reset spent: read the account's
+        // limits again while it runs, at most every RESET_REREAD_MS.
+        const now = Date.now()
+        if (now - (resetReadAt.get(key) ?? now) >= (deps.resetRereadMs ?? RESET_REREAD_MS)) {
+          resetReadAt.set(key, now)
+          void readLimits(found.source, found.account, 'refresh')
+        } else if (!resetReadAt.has(key)) resetReadAt.set(key, now)
+        continue
+      }
       resetOpen.delete(key)
+      resetReadAt.delete(key)
       clearInstall(reset)
       void readLimits(found.source, found.account, 'refresh')
     }
