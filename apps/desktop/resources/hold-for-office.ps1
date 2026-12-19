@@ -10,7 +10,7 @@
 # program (office-launcher.ts) and says RELEASE once Office's own program holds the document: it
 # was read with the mark in place. It lets go at once when its input closes (the app quit or
 # gave up), after fifteen minutes at the latest, and Windows closes both handles if it is killed.
-param([Parameter(Mandatory = $true)][string]$Path)
+param([Parameter(Mandatory = $true)][string]$Path, [string[]]$Watch = @())
 
 $ErrorActionPreference = 'Stop'
 foreach ($module in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility', 'CimCmdlets') {
@@ -59,14 +59,18 @@ public static class OfficeHold {
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 
   /** The processes that have the file open, but this one: pid and program path. */
+  public static int LastResult = -1;
   public static List<KeyValuePair<int, string>> Holders(string file) {
     var found = new List<KeyValuePair<int, string>>();
     uint session;
-    if (RmStartSession(out session, 0, new StringBuilder(64)) != 0) return found;
+    LastResult = RmStartSession(out session, 0, new StringBuilder(64));
+    if (LastResult != 0) return found;
     try {
-      if (RmRegisterResources(session, 1, new[] { file }, 0, IntPtr.Zero, 0, null) != 0) return found;
+      LastResult = RmRegisterResources(session, 1, new[] { file }, 0, IntPtr.Zero, 0, null);
+      if (LastResult != 0) return found;
       uint needed = 0, count = 0, reasons = 0;
       int result = RmGetList(session, out needed, ref count, null, ref reasons);
+      LastResult = result;
       if (result != 234 || needed == 0) return found; // ERROR_MORE_DATA: someone holds it
       var info = new RM_PROCESS_INFO[needed];
       count = needed;
@@ -111,7 +115,28 @@ try {
   # Blocks until the app says something or goes away (its input closes).
   if (-not [OfficeHold]::Lines.TryTake([ref]$line, -1) -or $line -ne 'OPENED') { exit 0 }
 
+  function Chain([int]$start) {
+    # The process and its ancestors as pid@start@image (ms since 1970; the program path in base64),
+    # each parent started before its child (a reused parent id ends the chain), at most eight steps.
+    $chain = @()
+    $id = $start
+    $childStart = [DateTime]::MaxValue
+    for ($step = 0; $step -lt 8 -and $id -gt 0; $step++) {
+      $proc = $null
+      try { $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$id" } catch { }
+      if (-not $proc -or $proc.CreationDate -gt $childStart) { break }
+      $image = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$proc.ExecutablePath))
+      $chain += "$id@$([DateTimeOffset]::new($proc.CreationDate).ToUnixTimeMilliseconds())@$image"
+      $childStart = $proc.CreationDate
+      $id = [int]$proc.ParentProcessId
+    }
+    if ($chain.Count -gt 0) { $chain -join ',' } else { '-' }
+  }
+  function Say([string]$text) { [Console]::Out.WriteLine($text); [Console]::Out.Flush() }
+
   $reported = @{}
+  $running = @{}
+  $lastRm = $null
   $until = [DateTime]::UtcNow.AddMinutes(15)
   while ([DateTime]::UtcNow -lt $until) {
     if ([OfficeHold]::Lines.TryTake([ref]$line, 500)) {
@@ -119,26 +144,26 @@ try {
     } elseif ([OfficeHold]::Lines.IsCompleted) {
       exit 0
     }
-    foreach ($holder in [OfficeHold]::Holders($Path)) {
+    $holders = [OfficeHold]::Holders($Path)
+    # What the Restart Manager answered (0 nobody else, 234 someone, else an error), when it changes.
+    $rm = "RM $([OfficeHold]::LastResult) $($holders.Count)"
+    if ($rm -ne $lastRm) { Say $rm; $lastRm = $rm }
+    foreach ($holder in $holders) {
       if ($reported.ContainsKey($holder.Key)) { continue }
       $reported[$holder.Key] = $true
-      # The holder and its ancestors as pid@start@image (ms since 1970; the program path in base64), each parent started before its
-      # child (a parent id reused by a later process ends the chain), at most eight steps.
-      $chain = @()
-      $id = $holder.Key
-      $childStart = [DateTime]::MaxValue
-      for ($step = 0; $step -lt 8 -and $id -gt 0; $step++) {
-        $proc = $null
-        try { $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$id" } catch { }
-        if (-not $proc -or $proc.CreationDate -gt $childStart) { break }
-        $image = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$proc.ExecutablePath))
-        $chain += "$id@$([DateTimeOffset]::new($proc.CreationDate).ToUnixTimeMilliseconds())@$image"
-        $childStart = $proc.CreationDate
-        $id = [int]$proc.ParentProcessId
+      Say "HOLDER $($holder.Key) $(Chain $holder.Key) $($holder.Value)"
+    }
+    # Office Starter's programs run in App-V, where Windows may not report them as holders: report
+    # every running one of the names the app asked for, once, with its ancestry.
+    foreach ($name in $Watch) {
+      $found = @()
+      try { $found = @(Get-CimInstance Win32_Process -Filter "Name='$($name.Replace("'", ''))'") } catch { }
+      foreach ($proc in $found) {
+        $id = [int]$proc.ProcessId
+        if ($running.ContainsKey($id)) { continue }
+        $running[$id] = $true
+        Say "RUNNING $id $(Chain $id) $($proc.ExecutablePath)"
       }
-      $text = if ($chain.Count -gt 0) { $chain -join ',' } else { '-' }
-      [Console]::Out.WriteLine("HOLDER $($holder.Key) $text $($holder.Value)")
-      [Console]::Out.Flush()
     }
   }
   exit 0

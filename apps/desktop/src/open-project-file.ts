@@ -3,10 +3,19 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
-import { descendsFrom, descendsFromImage, holdForOffice, type OfficeHold } from './office-hold.js'
+import {
+  type Ancestry,
+  descendsFrom,
+  descendsFromImage,
+  HOLD_CEILING_MS,
+  holdEndText,
+  holdForOffice,
+  type OfficeHold,
+} from './office-hold.js'
 import {
   commandParts,
   isLaunchedOffice,
+  starterNames,
   isOfficeHolder,
   isOfficeLauncher,
   readSigner,
@@ -303,6 +312,8 @@ export type OpenFileDeps = {
   signerScript?: string
   /** `startProgram` unless a test replaces it. */
   startProgram?: (program: string, args: string[]) => Promise<Started | string>
+  /** One line for the app's own log: when an Office hold starts and why it ends (no folder named). */
+  log?: (text: string) => void
   /** Hears each process Windows reports holding the file, and whether it ended the hold (logs, proofs). */
   onHolder?: (program: string, office: boolean) => void
   /** `officeCommand` unless a test replaces it. */
@@ -403,19 +414,42 @@ export async function openProjectFile(
       // launcher the app started for this file, while it runs. Office Starter's WINWORDC.EXE lives
       // on a virtual drive whose files cannot be read from outside, so its signature cannot be.
       const extension = lastExtension(held)
-      return holdForOffice(held, holdScript, async (program, chain) => {
+      const fromLauncher = (program: string, chain: Ancestry) => {
         const started = launcher
-        const office =
-          (!!started &&
-            isLaunchedOffice(extension, program) &&
-            (descendsFrom(chain, started) || descendsFromImage(chain, started.program))) ||
-          isOfficeHolder(extension, program, await signer(program))
-        deps.onHolder?.(program, office)
-        return office
-      })
+        return (
+          !!started &&
+          isLaunchedOffice(extension, program) &&
+          (descendsFrom(chain, started) || descendsFromImage(chain, started.program))
+        )
+      }
+      return holdForOffice(
+        held,
+        holdScript,
+        async (program, chain) => {
+          const office =
+            fromLauncher(program, chain) ||
+            isOfficeHolder(extension, program, await signer(program))
+          deps.onHolder?.(program, office)
+          return office
+        },
+        HOLD_CEILING_MS,
+        {
+          // Office Starter runs in App-V, where Windows did not report it as a holder in the real
+          // runs: a running Starter program from the verified launcher ends the hold after a while.
+          isStarter: fromLauncher,
+          watch: starterNames(extension),
+          onEvent: (event) => {
+            if ('end' in event) deps.log?.(holdEndText(extension, event.end))
+          },
+        },
+      )
     })
   )(real)
-  if (!hold) return show()
+  if (!hold) {
+    deps.log?.(`Office hold on a ${lastExtension(real)} could not start: shown in its folder`)
+    return show()
+  }
+  deps.log?.(`Office hold on a ${lastExtension(real)} started`)
   try {
     const again = await realpath(file)
     await projectFilePath(again, projectRootValue)

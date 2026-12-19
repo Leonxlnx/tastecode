@@ -67,6 +67,14 @@ const LAUNCHED = {
   '.pptx': [],
 } satisfies Record<string, string[]>
 
+/** Office Starter's program names for a type, for the helper to watch (WINWORDC.EXE, EXCELC.EXE). */
+export function starterNames(extension: string): string[] {
+  const key = extension.toLowerCase()
+  return Object.hasOwn(LAUNCHED, key)
+    ? LAUNCHED[key as keyof typeof LAUNCHED].map((name) => name.toUpperCase())
+    : []
+}
+
 /** Whether a holder started by the verified launcher is named as the type's Office program. */
 export function isLaunchedOffice(extension: string, program: string): boolean {
   const key = extension.toLowerCase()

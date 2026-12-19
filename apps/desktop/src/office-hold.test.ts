@@ -7,6 +7,8 @@ import { spawnCli } from '@harness/proc'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   ancestry,
+  holdEndText,
+  type HoldEnd,
   descendsFrom,
   descendsFromImage,
   holdArgs,
@@ -222,6 +224,56 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
       'EXIT',
     ])
   }, 30000)
+
+  it('lets go for an accepted running Starter program after the settle time, and says why', async () => {
+    // Stand-in for WINWORDC.EXE that Windows never reports as a holder: a hidden ping.
+    const ping = spawnCli(
+      path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'PING.EXE'),
+      ['-t', '127.0.0.1'],
+    )
+    const ends: HoldEnd[] = []
+    const lines: string[] = []
+    try {
+      const hold = await holdForOffice(file, script, never, 60000, {
+        isStarter: (program) => /ping\.exe$/i.test(program),
+        watch: ['PING.EXE'],
+        settleMs: 3000,
+        onEvent: (event) => ('end' in event ? ends.push(event.end) : lines.push(event.line)),
+      })
+      expect(hold).not.toBeNull()
+      hold?.opened()
+      await sleep(1500)
+      expect(await held()).toBe(true)
+      let free = false
+      for (let tries = 0; tries < 60 && !free; tries++) {
+        await sleep(250)
+        free = !(await held())
+      }
+      expect(free).toBe(true)
+      expect(lines.some((line) => /^RUNNING \d+ \S+ .*PING\.EXE$/i.test(line))).toBe(true)
+      expect(lines.some((line) => /^RM \d+ \d+$/.test(line))).toBe(true)
+      expect(ends).toHaveLength(1)
+      expect(ends[0]?.reason).toBe('starter')
+    } finally {
+      ping.kill()
+    }
+  }, 40000)
+
+  it('says ceiling when no Office program ever takes the file, and released when the app lets go', async () => {
+    const ends: HoldEnd[] = []
+    const first = await holdForOffice(file, script, never, 2000, {
+      onEvent: (event) => ('end' in event ? ends.push(event.end) : undefined),
+    })
+    first?.opened()
+    await sleep(3500)
+    expect(ends).toEqual([{ reason: 'ceiling' }])
+    const second = await holdForOffice(file, script, never, 60000, {
+      onEvent: (event) => ('end' in event ? ends.push(event.end) : undefined),
+    })
+    second?.opened()
+    second?.release()
+    expect(ends.at(-1)).toEqual({ reason: 'released' })
+  }, 30000)
 })
 
 // The chain from the real run on 19 Dec 16:22: cvh.exe 42644 (started by the app) -> WINWORDC.EXE 19520.
@@ -329,5 +381,25 @@ describe('descendsFromImage', () => {
         running: () => false,
       }),
     ).toBe(false)
+  })
+})
+
+describe('holdEndText', () => {
+  it('names the reason and the program, never a folder', () => {
+    const word = 'Q:\\140066.deu\\Office14\\WINWORDC.EXE'
+    expect(holdEndText('.docx', { reason: 'starter', program: word, afterMs: 25300 })).toBe(
+      'Office hold on a .docx ended: Office Starter program WINWORDC.EXE runs from the verified launcher (25 s after the open)',
+    )
+    expect(holdEndText('.docx', { reason: 'office', program: 'C:\\O\\WINWORD.EXE' })).toContain(
+      'Office program WINWORD.EXE holds the file',
+    )
+    expect(holdEndText('.xlsx', { reason: 'ceiling' })).toContain('ceiling reached')
+    expect(holdEndText('.xlsx', { reason: 'released' })).toContain('released by the app')
+    expect(holdEndText('.xlsx', { reason: 'helper-exited' })).toContain('helper exited')
+    for (const end of [
+      { reason: 'office', program: word },
+      { reason: 'starter', program: word, afterMs: 1 },
+    ] as const)
+      expect(holdEndText('.docx', end)).not.toContain('Q:\\')
   })
 })

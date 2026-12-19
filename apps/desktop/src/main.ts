@@ -1837,6 +1837,12 @@ ipcMain.handle(
     return openProjectFile(value, projectRootValue, {
       openPath: (file) => shell.openPath(file),
       showItemInFolder: (file) => shell.showItemInFolder(file),
+      // When an Office hold starts and why it ends: the app's console and, if the person turned it
+      // on, the local diagnostics log (no folder is named).
+      log: (text) => {
+        console.info(text)
+        void diagnostics?.record('office open', text)
+      },
       // Holds an Office document still while Office opens it (office-hold.ts).
       holdScript: app.isPackaged
         ? path.join(process.resourcesPath, 'hold-for-office.ps1')
