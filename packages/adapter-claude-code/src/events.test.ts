@@ -136,16 +136,17 @@ describe('claude event translation', () => {
       item: {
         type: 'file_change',
         path: 'src/app.ts',
-        linesAdded: 3,
-        linesRemoved: 2,
+        // "a" is kept: the change is one line replaced and one added, as the turn's own
+        // change says afterwards (an approval card read +3 −2 where the row then read +2 −1).
+        linesAdded: 2,
+        linesRemoved: 1,
         text: [
           'diff --git a/src/app.ts b/src/app.ts',
           '--- a/src/app.ts',
           '+++ b/src/app.ts',
           '@@ -1,2 +1,3 @@',
-          '-a',
+          ' a',
           '-b',
-          '+a',
           '+c',
           '+d',
         ].join('\n'),
@@ -170,6 +171,26 @@ describe('claude event translation', () => {
         linesRemoved: 0,
         text: 'diff --git a/notes.md b/notes.md\n--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1,1 @@\n+x',
       },
+    })
+  })
+
+  it('counts an edit by the lines it changes, as the file then shows', () => {
+    const edit = (input: Record<string, unknown>) =>
+      toDomainEvents(
+        { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input }] } },
+        't1',
+      )[0]
+    // A gate's turn: line 2 changed and line 4 added; the checkpoint said +2 −1.
+    expect(
+      edit({ file_path: 'notes.txt', old_string: 'two\nthree', new_string: 'Two\nthree\nfour' }),
+    ).toMatchObject({ item: { linesAdded: 2, linesRemoved: 1 } })
+    // A line only added in the middle removes nothing.
+    expect(edit({ file_path: 'a.ts', old_string: 'a\nc', new_string: 'a\nb\nc' })).toMatchObject({
+      item: { linesAdded: 1, linesRemoved: 0 },
+    })
+    // Nothing in common: every line goes and comes.
+    expect(edit({ file_path: 'a.ts', old_string: 'x\ny', new_string: 'p\nq\nr' })).toMatchObject({
+      item: { linesAdded: 3, linesRemoved: 2 },
     })
   })
 
