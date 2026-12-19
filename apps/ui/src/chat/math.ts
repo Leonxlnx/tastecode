@@ -105,14 +105,19 @@ export const HOLD_LINES = 40
 /** Complete code spans and formulas in a line: an opener inside one opens nothing. */
 const COMPLETE = new RegExp(String.raw`(\x60+)[\s\S]+?\1|` + INLINE_MATH, 'g')
 
+/** A number still arriving after a dollar, up to the line's end: `1`, `1.6`, `1,000`, `3.`. */
+const NUMBER_SO_FAR = /^\d+(?:[.,]\d*)*$/
+
 /** "$HOME", "$PATH,": a dollar before a word and a space or a stop is a variable, not a formula. */
 const WORD_AFTER_DOLLAR = /^[A-Za-z]{2,}(?=[\s,;:.!?)\]]|$)/
 
 /**
  * Where an inline formula opens in `line` and has not closed yet, or -1. Openers are `\(`, `\[`,
  * `$$` and a `$` that may start a formula under the dollar rule (not escaped or glued to a word,
- * followed by neither a space nor a digit nor a dollar), so "$5 and $10" and "cost $3" open
- * nothing; "$HOME" opens nothing once its word has ended. Nothing opens inside a code span.
+ * followed by neither a space nor a dollar). A dollar before a number (`$1.6449$`) holds only while
+ * nothing but the number has arrived after it: the next character decides, so a price ("$5 and
+ * $10", "cost $3") shows the moment the space or word after it arrives. "$HOME" opens nothing
+ * once its word has ended. Nothing opens inside a code span.
  */
 export function openInlineAt(line: string): number {
   if (!line.includes('$') && !line.includes('\\')) return -1
@@ -137,7 +142,11 @@ export function openInlineAt(line: string): number {
     if (before && /[\\$\w]/.test(before)) continue
     const next = line[at + 1]
     if (next === undefined) return at
-    if (/[\s\d$]/.test(next)) continue
+    if (/\d/.test(next)) {
+      if (NUMBER_SO_FAR.test(line.slice(at + 1))) return at
+      continue
+    }
+    if (/[\s$]/.test(next)) continue
     if (WORD_AFTER_DOLLAR.test(line.slice(at + 1))) continue
     return at
   }

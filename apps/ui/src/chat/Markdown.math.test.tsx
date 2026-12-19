@@ -166,8 +166,9 @@ describe('a formula still arriving', () => {
       'It costs $5 and $10, or cost $3 today. Set $HOME and $PATH. In code `$x^2$` and `\\(y` stay.'
     for (let end = 1; end <= text.length; end++) {
       const part = text.slice(0, end)
-      // A dollar that has just arrived, or one before a single letter, may still open a formula.
-      if (/\$[A-Za-z]?$/.test(part)) continue
+      // A dollar that has just arrived, or one before a single letter or a number still arriving,
+      // may still open a formula: the next character decides.
+      if (/\$(?:[A-Za-z]|\d+(?:[.,]\d*)*)?$/.test(part)) continue
       show(part)
       const whole = seen()
       show(part, true)
@@ -180,6 +181,26 @@ describe('a formula still arriving', () => {
     expect(seen()).toBe('The result is')
     show('The result is $\\frac{1}{2')
     expect(seen()).toBe('The result is $\\frac{1}{2')
+  })
+
+  it('holds a number formula while it arrives and lets a price go at the next character', () => {
+    const text =
+      'The partial sums level off near $1.6449$. Stopping early gives an error of about $0.095$.'
+    const raw: string[] = []
+    for (let end = 1; end <= text.length; end++) {
+      show(text.slice(0, end), true)
+      if (seen().includes('$')) raw.push(`${end}: ${seen().slice(-30)}`)
+    }
+    expect(raw).toEqual([])
+    expect(drawn().map(tex)).toEqual(['1.6449', '0.095'])
+    show('It costs $5', true)
+    expect(seen().trim()).toBe('It costs')
+    show('It costs $5 ', true)
+    expect(seen().trim()).toBe('It costs $5')
+    show('It costs $5 and $10,', true)
+    expect(seen().trim()).toBe('It costs $5 and')
+    show('It costs $5 and $10, ', true)
+    expect(seen().trim()).toBe('It costs $5 and $10,')
   })
 
   it('stops holding past the bound', () => {
