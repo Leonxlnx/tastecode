@@ -155,6 +155,7 @@ import {
   type BrowserToolsBroker,
 } from './agent-tools-mcp.js'
 import { ComputerUseBroker, type ApprovalClient } from './computer-use/broker.js'
+import { BROWSER_TURN_SITE, BrowserTurnGrants } from './browser-turn-grant.js'
 import type { ComputerDriver } from './computer-use/driver.js'
 import type { ComputerUseIndicator } from './computer-use/indicator.js'
 import {
@@ -650,6 +651,10 @@ export class Orchestrator {
   #agentToolGrants = new Map<string, AgentToolsGrant>()
   #activeTurns = new Set<string>()
   #activeTurnIds = new Map<string, string>()
+  /** One Browser card per turn and site (browser-turn-grant.ts). */
+  readonly #browserGrants = new BrowserTurnGrants()
+  /** Browser asks the turn's grant answered: their own resolved events are not recorded. */
+  readonly #grantedAsks = new Set<string>()
   /** The turn of each chat that only plans, while it runs (set by #commitRecord). */
   #planTurnIds = new Map<string, string>()
   /**
@@ -992,7 +997,25 @@ export class Orchestrator {
       },
     )
     this.#agentTools = handlers.agentTools
-      ? new AgentToolsEndpoint(this.#subagents, handlers.browserTools, this.#computerUse)
+      ? new AgentToolsEndpoint(
+          this.#subagents,
+          handlers.browserTools && {
+            // Each answer says which page the chat's Browser shows, so the turn's grant knows
+            // when the page has left the site the user allowed.
+            run: async (caller, request, signal) => {
+              try {
+                const answer = await handlers.browserTools!.run(caller, request, signal)
+                this.#browserGrants.saw(caller.threadId, request.action, answer.url)
+                return answer
+              } catch (error) {
+                // A step that failed may still have moved the page: its site is unknown.
+                this.#browserGrants.saw(caller.threadId, request.action, undefined)
+                throw error
+              }
+            },
+          },
+          this.#computerUse,
+        )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
     this.#onLog = handlers.onLog
@@ -4751,6 +4774,7 @@ export class Orchestrator {
       const activeTurnId =
         event.type === 'turn.completed' ? event.turnId : this.#activeTurnIds.get(threadId)
       this.#activeTurnIds.delete(threadId)
+      this.#browserGrants.ended(threadId)
       this.#planTurnIds.delete(threadId)
       this.#activeTurnStopsBefore.delete(threadId)
       if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
@@ -6181,6 +6205,11 @@ export class Orchestrator {
     if (this.#subagents.answer(threadId, approvalId, decision)) return
     // Or about using the computer.
     if (this.#computerUse.answer(threadId, approvalId, decision, client)) return
+    this.#browserGrants.answered(
+      threadId,
+      approvalId,
+      decision === 'approve' || decision === 'approve-session',
+    )
     this.#get(threadId).session.respondToApproval(approvalId, decision)
   }
 
@@ -7411,8 +7440,34 @@ export class Orchestrator {
     }
   }
 
-  #handleSessionEvent(threadId: string, event: DomainEvent): void {
+  #handleSessionEvent(threadId: string, given: DomainEvent): void {
+    let event = given
     this.#watchHandoverTurn(threadId, event)
+    // A further Browser step of a turn whose first Browser step the user allowed, on the same
+    // site: answered here, without a card (browser-turn-grant.ts says what still asks).
+    if (
+      event.type === 'approval.requested' &&
+      this.#browserGrants.covers(threadId, this.#activeTurnIds.get(threadId), event.request)
+    ) {
+      const id = event.request.id
+      this.#grantedAsks.add(id)
+      queueMicrotask(() => this.#threads.get(threadId)?.session.respondToApproval(id, 'approve'))
+      return
+    }
+    if (event.type === 'approval.resolved' && this.#grantedAsks.delete(event.id)) return
+    // A card whose yes would allow the turn's further looking steps names that site, so the
+    // chat can say so on the card (its last line; every reader of the ask skips it).
+    const scope =
+      event.type === 'approval.requested' ? this.#browserGrants.scope(event.request.id) : undefined
+    if (scope && event.type === 'approval.requested') {
+      event = {
+        ...event,
+        request: {
+          ...event.request,
+          reason: `${event.request.reason ?? ''}\n${BROWSER_TURN_SITE}${scope.site}`,
+        },
+      }
+    }
     const suppressedUserItems = this.#suppressedUserItems.get(threadId)
     if (event.type === 'item.delta' && suppressedUserItems?.has(event.itemId)) return
     if (

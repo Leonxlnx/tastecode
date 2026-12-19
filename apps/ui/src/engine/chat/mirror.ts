@@ -55,13 +55,29 @@ import {
   type ToolRow,
   type UserRow,
 } from './items'
-import { allowedBy, ALWAYS, EXTRA_ACCESS, risk, TOOL } from './words'
+import { allowedBy, ALWAYS, EXTRA_ACCESS, risk, TOOL, turnScoped, turnSiteOf } from './words'
 
 export type Entry = { seq?: number | undefined; event: DomainEvent }
 
 /** The tool call a request for access is about, when its words name one (items.ts). */
 const askedCall = (request: ApprovalRequest) =>
   request.kind === 'permissions' ? askedTool(request.reason) : undefined
+
+/**
+ * A card whose yes the server extends to the turn's further looking steps on a site (the ask's
+ * last line names it): it says "Allow this turn" and names the site when its detail doesn't.
+ */
+function turnWide(row: ToolRow, request: ApprovalRequest): ToolRow {
+  const site = turnSiteOf(request.reason)
+  if (!site) {
+    turnScoped.delete(row.id)
+    return row
+  }
+  turnScoped.add(row.id)
+  const host = site.replace(/^https?:\/\//, '')
+  if (row.detail?.includes(host)) return row
+  return { ...row, detail: row.detail ? `${row.detail} · on ${host}` : `on ${host}` }
+}
 
 /** Whether a tool call is the one an ask names: the same tool, and the same input when both
     carry it (a streamed call starts with none). */
@@ -855,8 +871,9 @@ export class ChatMirror {
     this.asks.set(request.id, { request, row, own: step === undefined, state: 'open' })
     this.askRows.set(row, request.id)
     const item = step === undefined ? undefined : this.rowAt(step)
-    if (item?.kind === 'tool') this.put({ ...item, state: 'asking', always: ALWAYS })
-    else this.put(this.ownRow(row, request))
+    if (item?.kind === 'tool')
+      this.put(turnWide({ ...item, state: 'asking', always: ALWAYS }, request))
+    else this.put(turnWide(this.ownRow(row, request), request))
   }
 
   private showOpenAsks(): void {

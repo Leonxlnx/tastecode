@@ -51,6 +51,20 @@ export const EXTRA_ACCESS = 'Grant extra access'
 
 /** The "don't ask again" button on an ask. Classic client (ui/Approval.tsx). */
 export const ALWAYS = 'Always this session'
+/** The yes on a card about a step of the app's Browser whose yes the server extends to the
+    turn's further looking steps on that site (the server's browser-turn-grant.ts). New. */
+export const ALLOW_TURN = 'Allow this turn'
+/** The server's mark for that site, on the ask's last line (BROWSER_TURN_SITE). */
+const TURN_SITE = '@turn-site '
+export const turnSiteOf = (reason: string | undefined): string | undefined =>
+  reason
+    ?.split('\n')
+    .reverse()
+    .find((line) => line.startsWith(TURN_SITE))
+    ?.slice(TURN_SITE.length)
+    .trim() || undefined
+/** The rows whose waiting card a yes extends to the turn: only those say "Allow this turn". */
+export const turnScoped = new Set<string>()
 
 /** A waiting ask the app allowed because the chat moved to a mode that wouldn't have asked,
     named as the mode menu names it (places.ts). New; the words are the owner's call (report
