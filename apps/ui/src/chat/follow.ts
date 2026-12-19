@@ -45,6 +45,8 @@ export function followEnd(
   // What blocks above the end grew since the last layout (GREW), and the box's height then.
   let grew = 0
   let tall = box.clientHeight
+  // Sent to the end (Latest, a message sent): it glides there however far away it is.
+  let sent = false
   const end = () => box.scrollHeight - box.clientHeight
   const place = (top: number) => {
     at = top
@@ -57,6 +59,7 @@ export function followEnd(
     const gap = end() - at
     if (gap < 0.5) {
       walks.held = false
+      sent = false
       return place(end())
     }
     if (now - last > STALL_MS || now - stalls.at < AFTER_STALL_MS) {
@@ -79,7 +82,10 @@ export function followEnd(
     frame = requestAnimationFrame(tick)
   }
   const toEnd = (anyway = false) => {
-    if (anyway) stuck = true
+    if (anyway) {
+      stuck = true
+      sent = true
+    }
     if (!stuck) return
     if (reducedMotion()) return place(end())
     if (frame) return
@@ -111,7 +117,10 @@ export function followEnd(
     grew = 0
     tall = now
     if (inner.querySelector('[data-stay]')) return
-    if (stuck && performance.now() - stalls.at < AFTER_STALL_MS) {
+    // More than the box shows laid out at once while following (what piled up while the window
+    // drew slowly or not at all): at a glide's pace the newest line stayed under the chat box.
+    const behind = end() - (frame ? at : box.scrollTop)
+    if (stuck && (performance.now() - stalls.at < AFTER_STALL_MS || (!sent && behind > now))) {
       walks.held = false
       place(end())
       return
@@ -129,6 +138,7 @@ export function followEnd(
     toEnd,
     hold: () => {
       stuck = false
+      sent = false
       walks.held = false
       cancelAnimationFrame(frame)
       frame = 0

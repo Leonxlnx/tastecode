@@ -163,6 +163,15 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('jumps when more than the box shows was laid out at once while following', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 800
+    layout()
+    expect(size.top).toBe(1300)
+    follower.stop()
+  })
+
   it('goes to the end at the old pace when sent there', () => {
     const { box, inner, size } = scroller(5000, 500)
     const follower = followEnd(box, inner)
