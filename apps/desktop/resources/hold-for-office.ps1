@@ -11,6 +11,10 @@
 param([Parameter(Mandatory = $true)][string]$Path)
 
 $ErrorActionPreference = 'Stop'
+# From Windows PowerShell's own folder: a PSModulePath inherited from PowerShell 7 hides them.
+foreach ($module in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility') {
+  try { Import-Module (Join-Path $PSHOME "Modules\$module\$module.psd1") } catch { }
+}
 $file = $null
 $mark = $null
 try {

@@ -4,6 +4,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
 import { holdForOffice, type OfficeHold } from './office-hold.js'
+import { commandParts, isOfficeLauncher, readSigner, type Signer } from './office-launcher.js'
 import { projectFilePath } from './project-file-path.js'
 
 // reg.exe is a native program started by its full path, with its arguments as a list: no shell.
@@ -149,6 +150,7 @@ const registryString: ReadRegistry = async (key, value) => {
 export async function officeOpens(
   extension: string,
   read: ReadRegistry = registryString,
+  signer: (program: string) => Promise<Signer | null> = async () => null,
 ): Promise<boolean> {
   const exts = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\${extension}`
   const chosen = (
@@ -162,8 +164,16 @@ export async function officeOpens(
   const commands = await Promise.all(
     ids.map((id) => read(`HKCR\\${id.trim()}\\shell\\open\\command`, null)),
   )
-  return commands.every((command) => isOfficeCommand(extension, command))
+  // WINWORD.EXE and its kin by name, or a launcher Microsoft signed for Office (office-launcher.ts).
+  for (const command of commands) {
+    if (isOfficeCommand(extension, command)) continue
+    const parts = command === null ? null : commandParts(command)
+    if (command === null || !parts) return false
+    if (!isOfficeLauncher(extension, command, await signer(parts.program))) return false
+  }
+  return true
 }
+
 const MARK = '[ZoneTransfer]\r\nZoneId=3\r\n'
 
 /**
@@ -207,6 +217,8 @@ export type OpenFileDeps = {
   officeOpens?: (extension: string) => Promise<boolean>
   /** The helper script for `holdForOffice` (without it, and without a replacement, nothing is held and Office files are only shown). */
   holdScript?: string
+  /** The helper script that reads a launcher's signature (office-launcher.ts); without it only WINWORD.EXE and its kin count. */
+  signerScript?: string
   /** `markedExactly` unless a test replaces it. */
   markedExactly?: (file: string) => Promise<boolean>
   /** `holdForOffice` unless a test replaces it. */
@@ -259,7 +271,13 @@ export async function openProjectFile(
   // first, so Office opens it in Protected View. No mark, no open. A file with a second name (a
   // hard link) may be one outside the chat's folder: never marked.
   if (now.nlink !== 1n) return show()
-  if (!(await (deps.officeOpens ?? officeOpens)(lastExtension(real)))) return show()
+  const { signerScript } = deps
+  const signer = signerScript
+    ? (program: string) => readSigner(program, signerScript)
+    : async () => null
+  const officeFor =
+    deps.officeOpens ?? ((extension: string) => officeOpens(extension, undefined, signer))
+  if (!(await officeFor(lastExtension(real)))) return show()
   if (!(await (deps.markFromInternet ?? markFromInternet)(real))) return show()
   // Held still by Windows from here until Office has it open (office-hold.ts): nothing can delete,
   // rename or replace the file, rename its folder or touch the mark. The last checks run while it

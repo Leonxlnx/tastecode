@@ -1841,6 +1841,10 @@ ipcMain.handle(
       holdScript: app.isPackaged
         ? path.join(process.resourcesPath, 'hold-for-office.ps1')
         : path.join(here, '..', 'resources', 'hold-for-office.ps1'),
+      // Reads the signature of an Office launcher such as Office Starter's (office-launcher.ts).
+      signerScript: app.isPackaged
+        ? path.join(process.resourcesPath, 'office-signer.ps1')
+        : path.join(here, '..', 'resources', 'office-signer.ps1'),
     })
   },
 )
