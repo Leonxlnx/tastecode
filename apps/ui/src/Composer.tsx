@@ -1166,9 +1166,61 @@ export function Composer({
               <SwapText text={chip.label} />
             </button>
             {extras.creatify}
-            {chat && accountButton}
-            {chat && runsIn === 'worktree' && workspaceButton}
           </div>
+          {/* Where it runs, as quiet items of this line (no line of its own under the box). In a
+              chat the folder and branch are fixed and its header names them: only what can still
+              change or is worth knowing (the account, when there's more than one; a worktree). */}
+          {(docked ? accountButton || runsIn === 'worktree' : true) && (
+            <div className="yl-chat__group yl-chat__where">
+              {!docked && (
+                <button
+                  ref={projectChip}
+                  type="button"
+                  className="yl-chat__chip"
+                  aria-label={`Project: ${place}`}
+                  aria-haspopup="dialog"
+                  aria-expanded={tray?.which === 'project' || undefined}
+                  title={place}
+                  onClick={openTray('project')}
+                >
+                  <span
+                    key={none ? 'none' : (glyph ?? 'folder')}
+                    className="yl-chat__chip-icon"
+                    data-fresh={iconMoved || undefined}
+                  >
+                    {none ? (
+                      <NoFolderIcon />
+                    ) : (
+                      <ProjectIcon id={glyph} className={colorClass(hue)} />
+                    )}
+                  </span>
+                  <SwapText text={place} />
+                </button>
+              )}
+              {!docked && branched && (
+                <button
+                  ref={branchChip}
+                  type="button"
+                  className="yl-chat__chip"
+                  aria-label={`Branch: ${held?.branch ?? branch}`}
+                  title={held?.branch ?? branch}
+                  aria-haspopup="dialog"
+                  aria-expanded={tray?.which === 'branch' || undefined}
+                  onClick={(e) => {
+                    if (tray?.which !== 'branch') void refreshProject(here.id, false)
+                    if (tray?.which !== 'branch') setReadAt((at) => at + 1)
+                    openTray('branch')(e)
+                  }}
+                >
+                  <BranchIcon />
+                  <SwapText key={opened} text={held?.branch ?? branch} />
+                </button>
+              )}
+              {accountButton}
+              {/* Local only when there is a choice: a folder that can run in a worktree. */}
+              {(docked ? runsIn === 'worktree' : isolates && !none) && workspaceButton}
+            </div>
+          )}
           {extras.voice}
           {/* The model, a hairline, then its effort (.nd-model: the slider fades all three
               in step as it grows over them). */}
@@ -1226,59 +1278,6 @@ export function Composer({
           </button>
         )}
       </div>
-      {/* In a chat the folder, its branch and where it runs are fixed and the chat's header
-          names them: no line of its own for them. What can still change or is worth knowing
-          (the account, when there's more than one; a worktree) joins the first line. */}
-      {!docked && (
-        <div className="yl-chat__tray">
-          <div className="yl-chat__group">
-            <button
-              ref={projectChip}
-              type="button"
-              className="yl-chat__chip"
-              aria-label={`Project: ${place}`}
-              aria-haspopup="dialog"
-              aria-expanded={tray?.which === 'project' || undefined}
-              disabled={!!chat}
-              title={chat?.checkout || chat?.cwd || place}
-              onClick={openTray('project')}
-            >
-              <span
-                key={none ? 'none' : (glyph ?? 'folder')}
-                className="yl-chat__chip-icon"
-                data-fresh={iconMoved || undefined}
-              >
-                {none ? <NoFolderIcon /> : <ProjectIcon id={glyph} className={colorClass(hue)} />}
-              </span>
-              <SwapText text={place} />
-            </button>
-            <span className="yl-chat__fold" data-shown={branched || undefined} inert={!branched}>
-              <button
-                ref={branchChip}
-                type="button"
-                className="yl-chat__chip"
-                aria-label={`Branch: ${chat?.branch ?? branch}`}
-                title={chat?.branch ?? held?.branch ?? branch}
-                aria-haspopup="dialog"
-                aria-expanded={tray?.which === 'branch' || undefined}
-                disabled={!!chat}
-                onClick={(e) => {
-                  if (tray?.which !== 'branch') void refreshProject(here.id, false)
-                  if (tray?.which !== 'branch') setReadAt((at) => at + 1)
-                  openTray('branch')(e)
-                }}
-              >
-                <BranchIcon />
-                <SwapText key={opened} text={chat?.branch ?? held?.branch ?? branch} />
-              </button>
-            </span>
-          </div>
-          <div className="yl-chat__group">
-            {accountButton}
-            {workspaceButton}
-          </div>
-        </div>
-      )}
       <ChoiceMenu
         open={tray?.which === 'project'}
         fromKeys={tray?.fromKeys ?? false}
