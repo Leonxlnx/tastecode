@@ -746,6 +746,15 @@
   mask-image: linear-gradient(to left, transparent, #000 16px);
 }
 
+/* A folder's path (parts.tsx FittedPath): folders drop whole from the front; the right edge's
+   fade stays clear of the last letters. */
+.yl-pane__path {
+  min-width: 0;
+  overflow: hidden;
+  padding-right: 16px;
+  text-overflow: ellipsis;
+}
+
 .yl-pane__detail:has(> .yl-chip:first-child, > .yl-side__crumb) {
   margin-left: -10px;
 }

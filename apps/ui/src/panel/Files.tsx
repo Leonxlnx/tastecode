@@ -63,7 +63,7 @@ import {
   type OpenFile,
   type OpenTarget,
 } from '../features/links/open'
-import { bytes, Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
+import { bytes, Empty, FittedPath, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 import {
   filesFor,
   Marked,
@@ -916,7 +916,7 @@ export function FilesPane({ active }: PaneProps) {
 
   return (
     <>
-      <PaneHead title="Files" detail={root ? folder.display : undefined}>
+      <PaneHead title="Files" detail={root ? <FittedPath path={folder.display} /> : undefined}>
         {root && (
           <Tool
             label="Go to file"
