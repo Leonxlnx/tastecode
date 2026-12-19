@@ -225,6 +225,9 @@ export class ChatMirror {
   private endedOnStop: string | undefined
   /** Whether the newest turn heard of only planned; none heard yet: undefined. */
   private lastTurnPlan: boolean | undefined
+  /** The window turned plan mode on or off since the last turn it saw start: a later read of
+      the log leaves that choice as it is. */
+  private planChosen = false
 
   constructor(options: {
     cwd: string
@@ -257,7 +260,7 @@ export class ChatMirror {
       // A chat whose newest turn planned is still in plan mode when it's opened again. A read
       // with no turn in it leaves plan mode as the window has it.
       if (this.lastTurnPlan === undefined) this.lastTurnPlan = planBefore
-      else if (this.lastTurnPlan !== (this.info.setup.plan === true)) {
+      else if (!this.planChosen && this.lastTurnPlan !== (this.info.setup.plan === true)) {
         const { plan: _plan, ...setup } = this.info.setup
         this.info.setup = this.lastTurnPlan ? { ...setup, plan: true } : setup
       }
@@ -345,6 +348,7 @@ export class ChatMirror {
           ...(plan ? { plan } : {}),
         }
         this.lastTurnPlan = plan !== undefined
+        if (!this.quiet) this.planChosen = false
         // A new turn starts with no plan: the last one's described work that's done.
         this.tell({ since: startedAt, doing: '', tasks: [] })
         break
@@ -1136,7 +1140,19 @@ export class ChatMirror {
     this.put({ id, kind: 'notice', text, ...(warn ? { tone: 'warn' as const } : {}) })
   }
 
+  /** Whether the window turned plan mode on or off since the last turn it saw start. */
+  get planWasChosen(): boolean {
+    return this.planChosen
+  }
+
+  /** A chat read anew keeps the plan choice the window made in the mirror it replaces. */
+  keepPlanChoice(): void {
+    this.planChosen = true
+  }
+
   patchInfo(info: Partial<ChatInfo>): void {
+    if (info.setup && (info.setup.plan === true) !== (this.info.setup.plan === true))
+      this.planChosen = true
     this.tell(info)
   }
 
