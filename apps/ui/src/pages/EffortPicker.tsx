@@ -581,6 +581,16 @@ function EffortPopup(
     raise(false)
   }
 
+  // Every level by its name, where it is chosen, so a level past the usual ones (Codex's
+  // Persistent) can be found without dragging along the slider to read its label.
+  const pick = (i: number) => {
+    if (closing.current) return
+    choose(i)
+    springs.current.x.target = stopAt(i)
+    raise(false)
+  }
+  const note = LEVEL_NOTES[levels[value]?.toLowerCase() ?? '']
+
   const ticks = (on?: number) =>
     levels.map((_, i) => (
       <span
@@ -653,6 +663,30 @@ function EffortPopup(
           </span>
         </div>
       </div>
+      <div className="nd-effort__names" role="group" aria-label="Levels" style={{ minWidth: W }}>
+        {levels.map((level, i) => (
+          <button
+            key={level}
+            type="button"
+            className="nd-effort__name"
+            aria-pressed={i === value}
+            onClick={() => pick(i)}
+          >
+            {level}
+          </button>
+        ))}
+      </div>
+      {note && (
+        <p className="nd-effort__note" style={{ width: W }}>
+          {note}
+        </p>
+      )}
     </div>
   )
+}
+
+/** A few words for the levels whose name does not say what they do. */
+const LEVEL_NOTES: Record<string, string> = {
+  persistent: 'Thinks as hard as Ultra and keeps doing follow-up work until nothing is left.',
+  ultra: 'The most thinking the model offers for one answer.',
 }

@@ -1850,6 +1850,19 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   font-weight: 500;
 }
 
+/* On reads as on at a glance: a filled pill, as a pressed toggle; off is bare. */
+.yl-chat__part--mode {
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.yl-chat__part--mode[aria-pressed='true'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgb(var(--yl-fg) / 9%);
+}
+
 .yl-chat__model .nd-effort-trigger {
   row-gap: 20px;
   padding: 9px 7px 9px 9px;
