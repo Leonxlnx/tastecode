@@ -36,6 +36,7 @@ import { PushBus } from './push-bus.js'
 import { storeLocation } from './data-location.js'
 import { acquireDataLease } from './data-lease.js'
 import { BrowserCommandCoordinator } from './browser-commands.js'
+import { limitWindowFull } from './limit-reset.js'
 import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
 import { chatChangedBy } from './computer-use/chat-changes.js'
 import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
@@ -2136,6 +2137,40 @@ export function startServer(
       case 'profile.stats': {
         const p = parseParams(method, params)
         return store.profileStats(p.timeZone)
+      }
+
+      case 'usage.openLimitReset': {
+        const p = parseParams(method, params)
+        const { limitResetCommandFor } = await import('./providers.js')
+        // Refused for an engine that declares no dialog of its own.
+        const command = limitResetCommandFor(p.provider)
+        const accountId =
+          p.accountId === undefined || p.accountId === DEFAULT_ACCOUNT_ID ? undefined : p.accountId
+        if (
+          !limitWindowFull(
+            orchestrator.heldLimitSource(p.provider, 'background', accountId),
+            Date.now(),
+          )
+        )
+          throw new Error('No limit of this account is full, so there is nothing to reset.')
+        const environment =
+          accountId === undefined ? undefined : accounts.environment(p.provider, accountId)
+        return {
+          terminalId: setupTerminal(
+            orchestrator.launchLimitReset(
+              `${p.provider}@${accountId ?? DEFAULT_ACCOUNT_ID}`,
+              selectedProviderShellCommand(p.provider, command),
+              p.columns,
+              p.rows,
+              environment,
+              // The person may have confirmed a reset there: read the account's limits again.
+              () =>
+                void orchestrator
+                  .usageLimitSource(p.provider, 'refresh', accountId)
+                  .catch(() => undefined),
+            ),
+          ),
+        }
       }
 
       case 'usage.consumeReset': {

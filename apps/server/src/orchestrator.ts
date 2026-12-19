@@ -73,6 +73,7 @@ import { agentStartFailure } from './agent-start.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { REPLY_FIRST_INSTRUCTIONS } from './reply-first.js'
 import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
+import { LimitResets } from './limit-reset.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
 import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint } from './store.js'
@@ -825,6 +826,8 @@ export class Orchestrator {
     string,
     { provider: ProviderId; agent?: string | undefined; accountId?: AccountId }
   >()
+  /** Open limit-reset terminals, one per account (limit-reset.ts). */
+  #limitResets = new LimitResets()
 
   constructor(
     store: Store,
@@ -1015,6 +1018,7 @@ export class Orchestrator {
       onOutput: handlers.onTerminalOutput ?? (() => {}),
       onExit: (terminalId, exitCode) => {
         this.#providerTerminalExited(terminalId)
+        this.#limitResets.exited(terminalId)
         onTerminalExit(terminalId, exitCode)
       },
       onLog: (message) => this.#onLog(message),
@@ -5390,6 +5394,26 @@ export class Orchestrator {
       target,
       this.#terminals.run(key, command, os.homedir(), columns, rows, account?.environment),
       account?.id,
+    )
+  }
+
+  /**
+   * Opens a provider's own limit-reset dialog in a terminal, as the account in its folder,
+   * for the person to read and confirm; the app types nothing into it. `closed` runs when the
+   * terminal exits (the caller reads the account's limits again then).
+   */
+  launchLimitReset(
+    key: string,
+    command: string,
+    columns: number,
+    rows: number,
+    environment: NodeJS.ProcessEnv | undefined,
+    closed: () => void,
+  ): string {
+    return this.#limitResets.open(
+      key,
+      () => this.#terminals.run(`reset:${key}`, command, os.homedir(), columns, rows, environment),
+      closed,
     )
   }
 
