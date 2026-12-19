@@ -9,6 +9,7 @@ import { useSyncExternalStore } from 'react'
 import type { AgentTier } from '@yolren/contracts'
 import { agentsNow } from '../../agents'
 import { parseModelKey } from '../../models'
+import { isFastTier, modeFor } from './modes'
 
 const KEY = 'yolren.models.fast'
 const listeners = new Set<() => void>()
@@ -51,15 +52,13 @@ export function fastTierOf(key: string): AgentTier | undefined {
   if (!named) return undefined
   const agent = agentsNow().agents.find((one) => one.id === named.agent)
   const tiers = agent?.models?.find((model) => model.id === named.model)?.tiers ?? []
-  return tiers.find(
-    (tier) =>
-      ['priority', 'fast'].includes(tier.id.toLowerCase()) || tier.name.toLowerCase() === 'fast',
-  )
+  return tiers.find(isFastTier)
 }
 
-/** The tier a message on this model goes on: the fast one while it's on. */
+/** The tier a message on this model goes on: the fast one while it's on, else the mode beside
+    the effort while its switch is on (modes.tsx). */
 export function tierFor(key: string): { tier?: string } {
-  const tier = fast ? fastTierOf(key) : undefined
+  const tier = (fast ? fastTierOf(key) : undefined) ?? modeFor(key)
   return tier ? { tier: tier.id } : {}
 }
 
