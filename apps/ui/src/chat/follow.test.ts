@@ -184,7 +184,7 @@ describe('followEnd', () => {
     layout()
     const was = size.top
     frame()
-    expect(size.top - was).toBeLessThanOrEqual(24.001)
+    expect(size.top - was).toBeLessThanOrEqual(23.001)
     follower.stop()
   })
 

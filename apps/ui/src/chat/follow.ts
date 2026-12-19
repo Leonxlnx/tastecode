@@ -81,9 +81,10 @@ export function followEnd(
     // display's frame rate (at 120 Hz the curve alone gave 12 px a frame).
     const fast = free ? Math.max(move, Math.min(gap, (FAR_STEP * passed) / 16)) : move
     // While blocks still walk (not held yet), they may add their WALK to this frame after it: its
-    // own step leaves room for that under 40 px (sent to the end, it goes an eighth of the way).
+    // own step leaves room for that under 40 px, and a pixel for the view snapping to the
+    // screen's pixels (sent to the end, it goes an eighth of the way).
     const glide = Math.max(free ? FAR_STEP : STEP, gap / 8)
-    const own = free || sent ? glide : Math.min(40 - WALK, glide)
+    const own = free || sent ? glide : Math.min(40 - WALK - 1, glide)
     place(at + Math.min(fast, own))
     frame = requestAnimationFrame(tick)
   }
