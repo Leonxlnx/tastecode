@@ -2,6 +2,7 @@
 // with CGEvent, the path a person's mouse and keyboard take. Every click, wheel notch, typed
 // character and key combination is checked against the app's own windows first.
 
+#import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 
 #import "computer-helper.h"
@@ -42,6 +43,7 @@ static pid_t accessibilityPid(AXUIElementRef element) {
 static void guardPoint(CGPoint point) {
   requireProtect(@"input was sent");
   AXUIElementRef system = AXUIElementCreateSystemWide();
+  AXUIElementSetMessagingTimeout(system, 1.0);
   AXUIElementRef hit = NULL;
   AXError error = AXUIElementCopyElementAtPosition(system, point.x, point.y, &hit);
   CFRelease(system);
@@ -59,17 +61,39 @@ static void guardPoint(CGPoint point) {
   }
 }
 
+// Refuses keyboard input while the app is in front. Asks Accessibility which app has the
+// keyboard focus, and asks each of the app's own processes that is an app whether it is in
+// front: a front app whose accessibility does not answer cannot hide the app that way.
 static void guardFocus(void) {
   requireProtect(@"input was sent");
   AXUIElementRef system = AXUIElementCreateSystemWide();
-  CFTypeRef app = NULL;
-  AXError error = AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute, &app);
+  AXUIElementSetMessagingTimeout(system, 1.0);
+  CFTypeRef focused = NULL;
+  AXError error = AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute, &focused);
   CFRelease(system);
-  if (error != kAXErrorSuccess || !app) fail(@"No app has the keyboard focus. Click into the app first.");
-  pid_t pid = accessibilityPid((AXUIElementRef)app);
-  CFRelease(app);
-  if (pid == 0) fail(@"No app has the keyboard focus. Click into the app first.");
-  if (isProtectedPid(pid)) fail(@"OWN_WINDOW");
+  if (error == kAXErrorSuccess && focused) {
+    pid_t pid = accessibilityPid((AXUIElementRef)focused);
+    CFRelease(focused);
+    if (isProtectedPid(pid)) fail(@"OWN_WINDOW");
+  }
+  for (NSNumber *pid in protectedPids) {
+    NSRunningApplication *running =
+        [NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
+    if (!running || running.activationPolicy == NSApplicationActivationPolicyProhibited) continue;
+    AXUIElementRef app = AXUIElementCreateApplication(pid.intValue);
+    AXUIElementSetMessagingTimeout(app, 1.0);
+    CFTypeRef front = NULL;
+    error = AXUIElementCopyAttributeValue(app, kAXFrontmostAttribute, &front);
+    CFRelease(app);
+    if (error != kAXErrorSuccess || !front || CFGetTypeID(front) != CFBooleanGetTypeID()) {
+      if (front) CFRelease(front);
+      fail(@"Whether the app itself has the keyboard focus could not be checked, so nothing was "
+           @"sent. Try again.");
+    }
+    BOOL inFront = CFBooleanGetValue(front);
+    CFRelease(front);
+    if (inFront) fail(@"OWN_WINDOW");
+  }
 }
 
 static void post(CGEventRef event) {
