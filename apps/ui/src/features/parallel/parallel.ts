@@ -1,17 +1,29 @@
 /**
- * Several runs of one prompt, as a way to try it before it has a designed surface: the
- * `/parallel` command, which exists only while TasteCode's server has the feature on
- * (`TASTECODE_PARALLEL_RUNS=1`). It answers in a plain note under the chat box; the runs
- * themselves are ordinary chats and show in the chat list like any other.
+ * Several runs of one prompt: the `/parallel` command, which exists while TasteCode's server
+ * has the feature on (it is, unless `TASTECODE_PARALLEL_RUNS=0`). Starting a group brings up
+ * the right panel's Runs, where the runs are followed, compared, stopped and one is kept; the
+ * runs themselves are ordinary chats and show in the chat list like any other.
  *
- *   /parallel <runs> <prompt>        start that many runs of the prompt here
+ *   /parallel <runs> <prompt>        start that many runs of the prompt here, or one run per
+ *                                    model when <runs> names models: opus,sonnet
  *   /parallel                        this folder's latest group and its runs
  *   /parallel remove <run> [force]   remove that run's checkout (force: throw away its
  *                                    uncommitted work); its branch and chat stay
  */
 import { useEffect, useState } from 'react'
-import type { ChatSetup, ChatWhere, ParallelGroup, ParallelRun } from '@yolren/contracts'
+import type {
+  AgentModel,
+  ChatSetup,
+  ChatWhere,
+  ParallelGroup,
+  ParallelRun,
+} from '@yolren/contracts'
 import { host, request } from '../../host'
+import { askPanel } from '../links/open'
+import { putGroup } from './store'
+
+/** What a run named by model is matched on. */
+type ModelName = Pick<AgentModel, 'id' | 'name'>
 
 let asked: Promise<boolean> | undefined
 
@@ -37,7 +49,8 @@ export function useParallelEnabled(): boolean {
   return enabled
 }
 
-export const USAGE = 'Use /parallel <runs> <prompt>, /parallel, or /parallel remove <run> [force].'
+export const USAGE =
+  'Use /parallel <runs> <prompt> (runs: a number, or models such as opus,sonnet), /parallel, or /parallel remove <run> [force].'
 
 /** Said when the chat box has no folder or no agent to run in. */
 export const NEEDS_FOLDER =
@@ -68,7 +81,15 @@ export function groupLines(group: ParallelGroup): string {
 /** Runs one `/parallel` command; what it says back. */
 export async function runParallel(
   rest: string,
-  here: { cwd: string; setup: ChatSetup; where?: ChatWhere },
+  here: {
+    cwd: string
+    setup: ChatSetup
+    where?: ChatWhere
+    /** The chat the command was typed in. */
+    source?: string
+    /** The chat box agent's models, for runs named by model. */
+    models?: readonly ModelName[]
+  },
 ): Promise<string> {
   const words = rest.trim()
   if (!words) {
@@ -101,19 +122,49 @@ export async function runParallel(
     )
     return removed.group ? groupLines(removed.group) : (removed.error ?? '')
   }
-  const starting = /^(\d+)\s+([\s\S]+)$/.exec(words)
+  const starting = /^(\S+)\s+([\s\S]+)$/.exec(words)
   if (!starting) return USAGE
+  const runs = starting[1]!
+  let count = Number(runs)
+  let models: string[] | undefined
+  if (!/^\d+$/.test(runs)) {
+    const named = runs.split(',').filter(Boolean)
+    const known = named.map((name) => modelNamed(name, here.models ?? []))
+    const unknown = named.filter((_, at) => !known[at])
+    if (unknown.length) return `${unknown.join(', ')}: not a model of this agent. ${USAGE}`
+    models = known.map((model) => model!.id)
+    count = models.length
+  }
   const started = await request(
     (id) => ({
       type: 'parallel.start',
       id,
       cwd: here.cwd,
       prompt: starting[2]!.trim(),
-      count: Number(starting[1]),
+      count,
       setup: here.setup,
+      ...(models ? { models } : {}),
       ...(here.where ? { where: here.where } : {}),
+      ...(here.source ? { source: here.source } : {}),
     }),
     'parallel.started',
   )
-  return started.group ? groupLines(started.group) : (started.error ?? '')
+  if (!started.group) return started.error ?? ''
+  putGroup(started.group)
+  // Followed, compared and kept in the panel's Runs; the note stays short.
+  const shown = askPanel({ tool: 'runs' })
+  const n = started.group.runs.length
+  return shown
+    ? `${n} ${n === 1 ? 'run' : 'runs'} started. Follow them in Runs.`
+    : groupLines(started.group)
+}
+
+/** A model of the agent by its id or its name, without regard to case. */
+function modelNamed(name: string, models: readonly ModelName[]): ModelName | undefined {
+  const want = name.trim().toLowerCase()
+  return (
+    models.find((model) => model.id.toLowerCase() === want) ??
+    models.find((model) => model.name.toLowerCase() === want) ??
+    models.find((model) => model.name.toLowerCase().replace(/\s+/g, '-') === want)
+  )
 }

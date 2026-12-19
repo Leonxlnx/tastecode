@@ -22,6 +22,8 @@ export const PARALLEL_WORDS = {
   start: 'The runs couldn’t be started.',
   list: 'The runs couldn’t be read.',
   remove: 'Its checkout couldn’t be removed.',
+  stop: 'The runs couldn’t be stopped.',
+  keep: 'This run couldn’t be kept.',
   count: `Between 1 and ${MAX_RUNS} runs.`,
   agent: 'No agent is set up to run this.',
   folder: 'Open a project folder first.',
@@ -62,6 +64,8 @@ export function groupOf(group: ServerGroup): ParallelGroup {
     ...(group.baseRef ? { base: group.baseRef } : {}),
     prompt: group.prompt,
     created: group.createdAt,
+    ...(group.sourceThreadId ? { source: group.sourceThreadId } : {}),
+    ...(group.keptThreadId ? { kept: group.keptThreadId } : {}),
     runs: group.runs.map(runOf),
   }
 }
@@ -87,13 +91,24 @@ export function createParallelService(deps: {
   }
 
   async function start(message: Extract<ParallelClientMessage, { type: 'parallel.start' }>) {
-    const { id, cwd, prompt, count, setup, where } = message
+    const { id, cwd, prompt, setup, where, models, source } = message
+    const count = models?.length ? models.length : message.count
     const fail = (error: string) => emit({ type: 'parallel.started', id, error })
     if (!Number.isInteger(count) || count < 1 || count > MAX_RUNS) return fail(PARALLEL_WORDS.count)
     if (!cwd) return fail(PARALLEL_WORDS.folder)
     const run = runSetup(setup)
     if (!run) return fail(PARALLEL_WORDS.agent)
-    const { approval, ...each } = run
+    const { approval } = run
+    // One setup per run: the chat box's, or the chat box's with each named model.
+    const setups = models?.length
+      ? models.map((model) => runSetup({ ...setup, model }))
+      : Array.from({ length: count }, () => run)
+    if (setups.some((one) => !one)) return fail(PARALLEL_WORDS.agent)
+    const runs = setups.map((one) => {
+      const { approval: _approval, ...each } = one!
+      return each
+    })
+    const sourceThreadId = source ? (threadOf(source) ?? undefined) : undefined
     const { baseRef } = startOptions({ ...where, isolate: true })
     try {
       const { group } = await request('runGroups.start', {
@@ -101,7 +116,8 @@ export function createParallelService(deps: {
         prompt,
         ...(baseRef ? { baseRef } : {}),
         approval,
-        runs: Array.from({ length: count }, () => each),
+        runs,
+        ...(sourceThreadId ? { sourceThreadId } : {}),
       })
       emit({ type: 'parallel.started', id, group: groupOf(group) })
     } catch (error) {
@@ -132,6 +148,29 @@ export function createParallelService(deps: {
     }
   }
 
+  async function stop(message: Extract<ParallelClientMessage, { type: 'parallel.stop' }>) {
+    const { id, group } = message
+    try {
+      const answer = await request('runGroups.stop', { groupId: group })
+      emit({ type: 'parallel.stopped', id, group: groupOf(answer.group) })
+    } catch (error) {
+      emit({ type: 'parallel.stopped', id, error: said(error, PARALLEL_WORDS.stop) })
+    }
+  }
+
+  async function keep(message: Extract<ParallelClientMessage, { type: 'parallel.keep' }>) {
+    const { id, group, chat } = message
+    try {
+      const answer = await request('runGroups.keep', {
+        groupId: group,
+        threadId: threadOf(chat) ?? chat,
+      })
+      emit({ type: 'parallel.kept', id, group: groupOf(answer.group) })
+    } catch (error) {
+      emit({ type: 'parallel.kept', id, error: said(error, PARALLEL_WORDS.keep) })
+    }
+  }
+
   return {
     handle(message) {
       switch (message.type) {
@@ -143,6 +182,10 @@ export function createParallelService(deps: {
           return void list(message.id, message.cwd)
         case 'parallel.remove':
           return void remove(message)
+        case 'parallel.stop':
+          return void stop(message)
+        case 'parallel.keep':
+          return void keep(message)
       }
     },
   }

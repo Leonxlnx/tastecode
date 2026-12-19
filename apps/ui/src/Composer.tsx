@@ -618,6 +618,8 @@ export function Composer({
           ...(account ? { account } : {}),
         },
         ...(branch ? { where: { base: branch } } : {}),
+        ...(chat ? { source: chat.id } : {}),
+        ...(runner?.models ? { models: runner.models } : {}),
       }).then(
         (said) => setParallelNote(said || null),
         (error: unknown) => setParallelNote(error instanceof Error ? error.message : String(error)),

@@ -208,4 +208,69 @@ describe('parallel runs in the engine', () => {
       },
     ])
   })
+
+  it('starts one run per named model and names the chat the prompt came from', async () => {
+    const { service, asked, answered } = engine(
+      {
+        'runGroups.start': () => ({
+          group: { ...group([run(0), run(1, { model: 'gpt-5.4' })]), sourceThreadId: 'th-1' },
+        }),
+      },
+      (setup) => ({ ...RUN, model: setup.model }),
+    )
+    service.handle({
+      type: 'parallel.start',
+      id: 'm',
+      cwd: 'E:/work/shop',
+      prompt: 'Keep the cart.',
+      count: 0,
+      models: ['gpt-5.5', 'gpt-5.4'],
+      setup: SETUP,
+      source: 'ui-1',
+    })
+    const [message] = await answered()
+    expect(asked[0]?.params).toMatchObject({
+      runs: [
+        { provider: 'codex', model: 'gpt-5.5' },
+        { provider: 'codex', model: 'gpt-5.4' },
+      ],
+      sourceThreadId: 'th-1',
+    })
+    expect(message).toMatchObject({ type: 'parallel.started', group: { source: 'th-1' } })
+  })
+
+  it('stops a group and keeps one run, with the server words when it refuses', async () => {
+    const { service, asked, told, answered } = engine({
+      'runGroups.stop': () => ({
+        group: group([run(0, { state: 'done' }), run(1, { state: 'stopped' })]),
+      }),
+      'runGroups.keep': (params: { threadId: string }) => {
+        if (params.threadId === 'th-2') throw new Error('Some runs are still working.')
+        return {
+          group: {
+            ...group([run(0, { state: 'done', checkoutRemoved: true, checkout: undefined })]),
+            keptThreadId: 'th-1',
+            keptAt: 9,
+          },
+        }
+      },
+    })
+    service.handle({ type: 'parallel.stop', id: 'st', group: 'g1' })
+    await answered(1)
+    expect(told[0]).toMatchObject({ type: 'parallel.stopped', id: 'st' })
+    const stopped = told[0]?.type === 'parallel.stopped' ? told[0].group : undefined
+    expect(stopped?.runs.map((one) => one.state)).toEqual(['done', 'stopped'])
+    service.handle({ type: 'parallel.keep', id: 'k1', group: 'g1', chat: 'ui-1' })
+    await answered(2)
+    expect(asked[1]).toEqual({
+      method: 'runGroups.keep',
+      params: { groupId: 'g1', threadId: 'th-1' },
+    })
+    expect(told[1]).toMatchObject({ type: 'parallel.kept', id: 'k1', group: { kept: 'th-1' } })
+    service.handle({ type: 'parallel.keep', id: 'k2', group: 'g1', chat: 'th-2' })
+    await answered(3)
+    expect(told[2]).toMatchObject({ type: 'parallel.kept', id: 'k2' })
+    expect(told[2]).toHaveProperty('error')
+    expect(told[2]).not.toHaveProperty('group')
+  })
 })

@@ -1,13 +1,13 @@
 /**
  * Several runs of one prompt (TasteCode's server's `runGroups.*`): each run a chat of its own
- * in a private checkout on its own branch. Off unless the server has the feature on; the
+ * in a private checkout on its own branch. On unless the server has the feature off; the
  * window shows no entry point while `parallel.state` says it is off.
  */
 import type { ChatSetup } from './index'
 import type { ChatWhere } from './workspace-extra'
 
 /** Where one run stands, read from its chat whenever the group is read. */
-export type ParallelRunState = 'starting' | 'working' | 'needs_you' | 'done' | 'failed'
+export type ParallelRunState = 'starting' | 'working' | 'needs_you' | 'done' | 'failed' | 'stopped'
 
 export type ParallelRun = {
   /** From 1, in the order the runs were asked for. */
@@ -19,7 +19,7 @@ export type ParallelRun = {
   model?: string
   account?: string
   state: ParallelRunState
-  /** Why it could not start. */
+  /** Why it could not start, or why its turn failed. */
   error?: string
   branch?: string
   /** Its private checkout's folder, while it exists. */
@@ -36,6 +36,10 @@ export type ParallelGroup = {
   base?: string
   prompt: string
   created: number
+  /** The chat the prompt was typed in. */
+  source?: string
+  /** The run the person kept, once they kept one. */
+  kept?: string
   runs: ParallelRun[]
 }
 
@@ -50,11 +54,19 @@ export type ParallelClientMessage =
       prompt: string
       count: number
       setup: ChatSetup
+      /** Several models of the chat box's agent, one run each, instead of `count` alike. */
+      models?: string[]
       where?: ChatWhere
+      /** The chat the prompt was typed in; a kept run's changes go to its folder. */
+      source?: string
     }
   | { type: 'parallel.list'; id: string; cwd?: string }
   /** Remove one run's checkout; `force` is the person saying to throw uncommitted work away. */
   | { type: 'parallel.remove'; id: string; group: string; chat: string; force?: boolean }
+  /** Stop every run of the group that still works. */
+  | { type: 'parallel.stop'; id: string; group: string }
+  /** Keep one run: its changes go to the source chat's folder, every checkout is removed. */
+  | { type: 'parallel.keep'; id: string; group: string; chat: string }
 
 /** Engine → window. */
 export type ParallelHostMessage =
@@ -62,3 +74,5 @@ export type ParallelHostMessage =
   | { type: 'parallel.started'; id: string; group?: ParallelGroup; error?: string }
   | { type: 'parallel.groups'; id: string; groups: ParallelGroup[]; error?: string }
   | { type: 'parallel.removed'; id: string; group?: ParallelGroup; error?: string }
+  | { type: 'parallel.stopped'; id: string; group?: ParallelGroup; error?: string }
+  | { type: 'parallel.kept'; id: string; group?: ParallelGroup; error?: string }

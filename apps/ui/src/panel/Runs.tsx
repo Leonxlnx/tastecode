@@ -1,0 +1,265 @@
+/**
+ * The right panel's Runs: the groups of parallel runs started in this folder (`/parallel` in
+ * the chat box), newest first. Each run is a row in the Background tasks' pattern: where it
+ * stands, what it changed (open the row for the files), Open brings its chat up in a tab, and
+ * Keep takes its changes into the chat the prompt came from and removes every run's checkout.
+ * Stop all stops the runs that still work.
+ */
+import { useEffect, useState } from 'react'
+import type { ParallelGroup, ParallelRun } from '@yolren/contracts'
+import { useCurrentChat, useSummary } from '../chat/store'
+import { runningLook } from '../chats'
+import { takeAsk, usePanelAsk } from '../features/links/open'
+import { useParallelEnabled } from '../features/parallel/parallel'
+import { groupBusy, keepRun, runBusy, stopGroup, useRunGroups } from '../features/parallel/store'
+import { FailedIcon, RunningIcon, StopIcon, WaitingIcon } from '../icons'
+import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
+import type { PaneProps } from '../RightPanel'
+import { askTab } from '../tabAsk'
+import { projectOf, useWorkspace } from '../workspace'
+import { Empty, PaneHead } from './parts'
+
+/** The project folder groups are kept under: the chat's own folder, else the chat box's. */
+function useRunsFolder(): string | null {
+  const workspace = useWorkspace()
+  const summary = useSummary(useCurrentChat())
+  if (summary) return summary.cwd ?? null
+  const project = projectOf(workspace)
+  return project.opened ? project.id : null
+}
+
+const STATE_WORDS: Record<ParallelRun['state'], string> = {
+  starting: 'Starting',
+  working: 'Working',
+  needs_you: 'Needs you',
+  done: 'Done',
+  failed: 'Failed',
+  stopped: 'Stopped',
+}
+
+/** What a run changed, in a few words: files and commits. */
+export function changeWords(run: ParallelRun): string | undefined {
+  const result = run.result
+  if (!result) return undefined
+  if (result.fileCount === 0 && result.commits === 0) return 'No changes'
+  const parts = [`${result.fileCount} ${result.fileCount === 1 ? 'file' : 'files'}`]
+  if (result.commits) parts.push(`${result.commits} ${result.commits === 1 ? 'commit' : 'commits'}`)
+  return parts.join(', ')
+}
+
+/** Whether a run can be kept now: the group is quiet, nothing was kept, the run has a chat
+    and left something to keep. */
+export function canKeep(group: ParallelGroup, run: ParallelRun): boolean {
+  return (
+    !group.kept &&
+    !groupBusy(group) &&
+    !!run.chat &&
+    !!run.result &&
+    (run.result.fileCount > 0 || run.result.commits > 0)
+  )
+}
+
+export function RunsPane({ active }: PaneProps) {
+  const cwd = useRunsFolder()
+  const enabled = useParallelEnabled()
+  const { groups, error } = useRunGroups(enabled ? cwd : null, active)
+  const asked = usePanelAsk('runs')
+  useEffect(() => {
+    if (asked && active) takeAsk(asked.id)
+  }, [asked, active])
+
+  const working = groups.reduce(
+    (sum, group) => sum + group.runs.filter((run) => runBusy(run.state)).length,
+    0,
+  )
+
+  return (
+    <>
+      <PaneHead title="Parallel runs" detail={working ? `${working} working` : undefined} />
+      <div className="yl-pane__body">
+        {!enabled ? (
+          <Empty title="Parallel runs are off" detail="This app's server has them turned off." />
+        ) : groups.length === 0 ? (
+          <Empty
+            title="No parallel runs here"
+            detail={
+              error ??
+              'Type /parallel 3 and a prompt in the chat box: three runs at once, each in its own checkout. Keep the one you like.'
+            }
+          />
+        ) : (
+          groups.map((group) => <GroupBlock key={group.id} group={group} />)
+        )}
+      </div>
+    </>
+  )
+}
+
+function GroupBlock({ group }: { group: ParallelGroup }) {
+  const [open, setOpen] = useState<number[]>([])
+  const [problem, setProblem] = useState<string | null>(null)
+  const [asking, setAsking] = useState<number | null>(null)
+  const [pending, setPending] = useState(false)
+  const busy = groupBusy(group)
+  const kept = group.kept ? group.runs.find((run) => run.chat === group.kept) : undefined
+
+  const stop = () => {
+    setPending(true)
+    void stopGroup(group.id).then((error) => {
+      setPending(false)
+      setProblem(error ?? null)
+    })
+  }
+  const keep = (run: ParallelRun) => {
+    if (asking !== run.number) return setAsking(run.number)
+    setAsking(null)
+    setPending(true)
+    void keepRun(group.id, run.chat!).then((error) => {
+      setPending(false)
+      setProblem(error ?? null)
+    })
+  }
+
+  return (
+    <section className="yl-runs__group" aria-label={`Runs of ${group.prompt}`}>
+      <div className="yl-runs__head">
+        <span className="yl-runs__prompt" title={group.prompt}>
+          {group.prompt}
+        </span>
+        {busy && (
+          <button className="yl-textbtn" disabled={pending} onClick={stop}>
+            Stop all
+          </button>
+        )}
+      </div>
+      {kept && (
+        <p className="yl-runs__said" role="status">
+          Kept run {kept.number}. Its changes are in this chat’s folder.
+        </p>
+      )}
+      {problem && (
+        <p className="yl-runs__said" role="alert" data-tone="bad">
+          {problem}
+        </p>
+      )}
+      <div className="yl-tasks">
+        {group.runs.map((run) => (
+          <RunRow
+            key={run.number}
+            run={run}
+            kept={group.kept === run.chat && !!run.chat}
+            open={open.includes(run.number)}
+            onToggle={() =>
+              setOpen((all) =>
+                all.includes(run.number)
+                  ? all.filter((one) => one !== run.number)
+                  : [...all, run.number],
+              )
+            }
+            keepable={canKeep(group, run) && !pending}
+            asking={asking === run.number}
+            onKeep={() => keep(run)}
+          />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function Mark({ run }: { run: ParallelRun }) {
+  if (run.state === 'starting' || run.state === 'working')
+    return <RunningIcon {...runningLook(`run:${run.chat ?? run.number}`)} />
+  if (run.state === 'needs_you') return <WaitingIcon />
+  if (run.state === 'failed') return <FailedIcon />
+  if (run.state === 'stopped') return <StopIcon size={14} />
+  return <CheckIcon size={14} />
+}
+
+function RunRow({
+  run,
+  kept,
+  open,
+  onToggle,
+  keepable,
+  asking,
+  onKeep,
+}: {
+  run: ParallelRun
+  kept: boolean
+  open: boolean
+  onToggle: () => void
+  keepable: boolean
+  asking: boolean
+  onKeep: () => void
+}) {
+  const name = `Run ${run.number}`
+  const what = run.model ?? run.provider
+  const changes = changeWords(run)
+  const status = kept ? 'done' : run.state === 'done' ? 'done' : run.state
+  const files = run.result?.files ?? []
+  return (
+    <div className="yl-task yl-run" data-status={status}>
+      <div className="yl-task__row">
+        <button
+          className="yl-task__main"
+          aria-expanded={open}
+          onClick={onToggle}
+          disabled={files.length === 0}
+        >
+          <span className="yl-row__icon yl-task__mark">
+            <Mark run={run} />
+            {files.length > 0 && <ChevronIcon size={14} className="yl-row__chevron" />}
+          </span>
+          <span className="yl-task__text">
+            <span className="yl-run__name">
+              {name}
+              <span className="yl-run__what"> · {what}</span>
+            </span>
+            <span className="yl-task__meta">
+              <span className="yl-task__from" title={run.error}>
+                {kept ? 'Kept' : STATE_WORDS[run.state]}
+                {run.error ? ` · ${run.error}` : ''}
+              </span>
+              {changes && <span className="yl-task__when">{changes}</span>}
+            </span>
+          </span>
+        </button>
+        <span className="yl-run__acts">
+          {run.chat && (
+            <button
+              className="yl-textbtn"
+              aria-label={`Open ${name}`}
+              onClick={() => askTab({ page: `chat:${run.chat}` })}
+            >
+              Open
+            </button>
+          )}
+          {keepable && (
+            <button
+              className="yl-textbtn"
+              data-asking={asking || undefined}
+              aria-label={asking ? `Keep ${name} and remove the others` : `Keep ${name}`}
+              onClick={onKeep}
+            >
+              {asking ? 'Keep this one?' : 'Keep'}
+            </button>
+          )}
+        </span>
+      </div>
+      <div className="yl-acc" data-open={open || undefined}>
+        <div className="yl-acc__inner">
+          <div className="yl-task__out">
+            {files.map((file) => (
+              <div key={file} className="yl-task__line">
+                {file}
+              </div>
+            ))}
+            {run.result && run.result.fileCount > files.length && (
+              <div className="yl-task__line">and {run.result.fileCount - files.length} more</div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
