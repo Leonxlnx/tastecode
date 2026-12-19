@@ -72,6 +72,7 @@ import { handoverBudget, handoverPrompt } from './handover.js'
 import { agentStartFailure } from './agent-start.js'
 import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { REPLY_FIRST_INSTRUCTIONS } from './reply-first.js'
+import { ABOUT_APP_INSTRUCTIONS } from './about-app.js'
 import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
@@ -1839,7 +1840,8 @@ export class Orchestrator {
   }
 
   /**
-   * The instructions a session starts with: reply style, the format of the
+   * The instructions a session starts with: reply style, what the app is and
+   * reply first (for sessions a person writes to), the format of the
    * visuals the chat draws, then the default skills (as a plugin where the
    * provider loads them itself, as a short catalog everywhere else), then any
    * instructions of the caller. Side work that is not a chat of its own leaves
@@ -1875,6 +1877,7 @@ export class Orchestrator {
     return {
       instructions: composeInstructions(
         [
+          person ? ABOUT_APP_INSTRUCTIONS : undefined,
           replyFirst,
           VISUAL_FORMAT_INSTRUCTIONS,
           catalog,
