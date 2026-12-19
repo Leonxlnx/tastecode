@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type {
   ModelInfo,
   McpServerConfig,
@@ -1403,6 +1404,42 @@ describe('Claude Agent SDK session', () => {
       status: 'started',
       path: 'C:\\site\\index.html',
     })
+    // A Write of a file that isn't there reads as a new file from its first moment.
+    expect(started()[0]!.item.text).toContain('--- /dev/null')
+    expect(started()[1]!.item.text).toContain('+++ b/C:\\site\\index.html')
+    expect(started()[1]!.item.linesAdded).toBe(0)
+    adapter.dispose()
+  })
+
+  it('names a Write over a file that is there as an edit, with nothing counted yet', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    const thread = await adapter.startThread('/repo')
+    await adapter.sendTurn(thread.id, 'Write it')
+    const query = fake.queries[0]!
+    const there = JSON.stringify(fileURLToPath(import.meta.url))
+    query.emitMessage(
+      streamEvent('wire-x0', {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'tool_use', id: 'x1', name: 'Write', input: {} },
+      }),
+    )
+    query.emitMessage(
+      streamEvent('wire-x1', {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'input_json_delta', partial_json: `{"file_path": ${there}, "content": "a` },
+      }),
+    )
+    await tick()
+    const last = events.filter((event) => event.type === 'item.started').at(-1)
+    expect(last).toMatchObject({
+      item: { type: 'file_change', path: fileURLToPath(import.meta.url) },
+    })
+    expect((last as { item: Item }).item.text).toBeUndefined()
     adapter.dispose()
   })
 
