@@ -778,6 +778,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   font: 400 12.5px / 1 var(--font-mono);
 }
 
+/* Followed by a comma, a colon or a full stop (Markdown.tsx): the punctuation sits close, as
+   after a word, instead of a pill's padding away. */
+.yl-md :not(pre) > code[data-tight] {
+  margin-right: -3px;
+}
+
 .yl-md__code {
   position: relative;
   margin: 0 0 12px;
