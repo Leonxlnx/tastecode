@@ -904,8 +904,8 @@ describe('groups of parallel runs', () => {
     vi.unstubAllEnvs()
   })
 
-  it('is off by default and answers like a server without the methods', async () => {
-    vi.stubEnv('TASTECODE_PARALLEL_RUNS', '')
+  it('is off with the switch at 0 and answers like a server without the methods', async () => {
+    vi.stubEnv('TASTECODE_PARALLEL_RUNS', '0')
     const { port } = await listen()
     expect(await ask(port, 'runGroups.status', {})).toEqual({
       id: 'runs',
@@ -915,6 +915,8 @@ describe('groups of parallel runs', () => {
       ['runGroups.start', start],
       ['runGroups.list', {}],
       ['runGroups.removeCheckout', { groupId: 'g', threadId: 't' }],
+      ['runGroups.stop', { groupId: 'g' }],
+      ['runGroups.keep', { groupId: 'g', threadId: 't' }],
     ] as const) {
       expect(await ask(port, method, params)).toEqual({
         id: 'runs',
@@ -923,8 +925,8 @@ describe('groups of parallel runs', () => {
     }
   })
 
-  it('says it is on only when the server runs with the switch', async () => {
-    vi.stubEnv('TASTECODE_PARALLEL_RUNS', '1')
+  it('is on by default', async () => {
+    vi.stubEnv('TASTECODE_PARALLEL_RUNS', '')
     const { port } = await listen()
     expect(await ask(port, 'runGroups.status', {})).toEqual({
       id: 'runs',

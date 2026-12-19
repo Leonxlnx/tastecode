@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { ThreadInboxStatus } from '@harness/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   RUN_INTERRUPTED,
+  RUN_STOPPED_BEFORE_START,
   RunGroups,
   runGroupsEnabled,
   type RunCheckout,
@@ -36,6 +38,8 @@ function fixture() {
   git(repo, 'config', 'user.email', 'test@example.com')
   git(repo, 'config', 'user.name', 'Test')
   git(repo, 'config', 'gc.auto', '0')
+  // Files keep the line ends they were written with, whatever the machine's git says.
+  git(repo, 'config', 'core.autocrlf', 'false')
   writeFileSync(path.join(repo, 'file.txt'), 'original\n')
   git(repo, 'add', '.')
   git(repo, 'commit', '-m', 'first')
@@ -67,7 +71,16 @@ function chats(repo: string, trees: string) {
       statuses.set(threadId, 'working')
     },
   }
+  const interrupted: string[] = []
+  const failures = new Map<string, string>()
+  const folders = new Map<string, string>()
   const reads = {
+    async interrupt(threadId: string) {
+      interrupted.push(threadId)
+      statuses.set(threadId, 'idle')
+    },
+    failure: (threadId: string) => failures.get(threadId),
+    folder: (threadId: string) => folders.get(threadId),
     checkout: (threadId: string) => {
       const checkout = checkouts.get(threadId)
       return checkout ? { path: checkout.path, branch: checkout.branch } : undefined
@@ -80,7 +93,17 @@ function chats(repo: string, trees: string) {
       checkouts.delete(threadId)
     },
   }
-  return { starts, reads, prompts, statuses, failing, checkouts }
+  return {
+    starts,
+    reads,
+    prompts,
+    statuses,
+    failing,
+    checkouts,
+    interrupted,
+    failures,
+    folders,
+  }
 }
 
 function open(database: string): Store {
@@ -91,11 +114,27 @@ function open(database: string): Store {
 
 const PROMPT = 'Keep the cart when a signed-out person checks out.'
 
+/** Every file under a folder (its .git left out) with a hash of its bytes. */
+function hashFolder(folder: string): string {
+  const hash = createHash('sha256')
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    )) {
+      if (entry.name === '.git') continue
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else hash.update(`${path.relative(folder, full)}\0`).update(readFileSync(full))
+    }
+  }
+  walk(folder)
+  return hash.digest('hex')
+}
+
 describe('groups of runs', { timeout: 60_000 }, () => {
-  it('is off unless the server environment turns it on', () => {
-    expect(runGroupsEnabled({})).toBe(false)
+  it('is on unless the server environment turns it off', () => {
+    expect(runGroupsEnabled({})).toBe(true)
     expect(runGroupsEnabled({ TASTECODE_PARALLEL_RUNS: '0' })).toBe(false)
-    expect(runGroupsEnabled({ TASTECODE_PARALLEL_RUNS: 'true' })).toBe(false)
     expect(runGroupsEnabled({ TASTECODE_PARALLEL_RUNS: '1' })).toBe(true)
   })
 
@@ -309,5 +348,132 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const [latest] = await new RunGroups(open(database).runGroups, fake.reads).list()
     expect(latest?.id).toBe('closed-midway')
     expect(latest?.runs[1]).toMatchObject({ state: 'failed', error: RUN_INTERRUPTED })
+  })
+
+  it('stops the runs still working, marks them stopped and leaves finished runs alone', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    const started = await groups.start(
+      {
+        projectPath: repo,
+        prompt: PROMPT,
+        runs: [{ provider: 'codex' }, { provider: 'codex' }, { provider: 'codex' }],
+      },
+      fake.starts,
+    )
+    const [first, second, third] = started.runs.map((run) => run.threadId!)
+    fake.statuses.set(first!, 'ready')
+    fake.statuses.set(third!, 'failed')
+    fake.failures.set(third!, 'Your Codex account reached its usage limit.')
+    const stopped = await groups.stop(started.id)
+    expect(fake.interrupted).toEqual([second])
+    expect(stopped.runs.map((run) => run.state)).toEqual(['done', 'stopped', 'failed'])
+    expect(stopped.runs[2]?.error).toBe('Your Codex account reached its usage limit.')
+    // A restart keeps the stop.
+    const again = new RunGroups(open(database).runGroups, fake.reads)
+    expect((await again.get(started.id))?.runs[1]?.state).toBe('stopped')
+  })
+
+  it('does not start the runs left when the group is stopped while it starts', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    let groupId = ''
+    const starts: RunGroupStarts = {
+      startChat: fake.starts.startChat,
+      async sendPrompt(threadId, prompt) {
+        await fake.starts.sendPrompt(threadId, prompt)
+        if (!groupId) {
+          groupId = (await groups.list(repo))[0]!.id
+          await groups.stop(groupId)
+        }
+      },
+    }
+    const started = await groups.start(
+      { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
+      starts,
+    )
+    expect(started.runs.map((run) => run.state)).toEqual(['stopped', 'failed'])
+    expect(started.runs[1]?.error).toBe(RUN_STOPPED_BEFORE_START)
+    expect(fake.prompts).toHaveLength(1)
+  })
+
+  it('writes nothing to the project until one run is kept, then only that run and every checkout goes', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    const before = hashFolder(repo)
+    const started = await groups.start(
+      {
+        projectPath: repo,
+        prompt: PROMPT,
+        sourceThreadId: 'source',
+        runs: [{ provider: 'codex' }, { provider: 'codex' }, { provider: 'codex' }],
+      },
+      fake.starts,
+    )
+    expect(started.sourceThreadId).toBe('source')
+    const [first, second, third] = started.runs
+    // Each run writes in its own checkout: a commit, an edit plus a new file, a new folder.
+    writeFileSync(path.join(first!.checkout!, 'first.ts'), 'export const one = 1\n')
+    git(first!.checkout!, 'add', '.')
+    git(first!.checkout!, 'commit', '-m', 'first')
+    writeFileSync(path.join(second!.checkout!, 'file.txt'), 'second\n')
+    writeFileSync(path.join(second!.checkout!, 'second.md'), 'new\n')
+    writeFileSync(path.join(third!.checkout!, 'third.ts'), 'export const three = 3\n')
+    expect(hashFolder(repo)).toBe(before)
+
+    // Not while a run still works.
+    fake.statuses.set(third!.threadId!, 'working')
+    await expect(groups.keep(started.id, second!.threadId!)).rejects.toThrow('still working')
+    fake.statuses.set(third!.threadId!, 'ready')
+    for (const run of started.runs) fake.statuses.set(run.threadId!, 'ready')
+    expect(hashFolder(repo)).toBe(before)
+
+    const kept = await groups.keep(started.id, second!.threadId!)
+    expect(kept.keptThreadId).toBe(second!.threadId)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('second\n')
+    expect(readFileSync(path.join(repo, 'second.md'), 'utf8')).toBe('new\n')
+    expect(existsSync(path.join(repo, 'first.ts'))).toBe(false)
+    expect(existsSync(path.join(repo, 'third.ts'))).toBe(false)
+    expect(kept.runs.map((run) => run.checkoutRemoved)).toEqual([true, true, true])
+    for (const run of started.runs) expect(existsSync(run.checkout!)).toBe(false)
+    // The first run's commit stays on its branch.
+    expect(git(repo, 'log', '--format=%s', '-1', first!.branch!)).toBe('first')
+    await expect(groups.keep(started.id, first!.threadId!)).rejects.toThrow('kept already')
+  })
+
+  it('keeps into the source chat checkout and changes nothing when the changes do not fit', async () => {
+    const { repo, trees, database } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads)
+    const source = await createWorktree(repo, 'source', trees)
+    fake.folders.set('source', source.workPath)
+    const started = await groups.start(
+      {
+        projectPath: repo,
+        prompt: PROMPT,
+        sourceThreadId: 'source',
+        runs: [{ provider: 'codex' }, { provider: 'codex' }],
+      },
+      fake.starts,
+    )
+    for (const run of started.runs) fake.statuses.set(run.threadId!, 'ready')
+    writeFileSync(path.join(started.runs[0]!.checkout!, 'file.txt'), 'run\n')
+    // The source chat changed the same line meanwhile: nothing is applied, nothing removed.
+    writeFileSync(path.join(source.workPath, 'file.txt'), 'source\n')
+    const sourceBefore = hashFolder(source.workPath)
+    await expect(groups.keep(started.id, started.runs[0]!.threadId!)).rejects.toThrow(
+      'Nothing was changed',
+    )
+    expect(hashFolder(source.workPath)).toBe(sourceBefore)
+    expect(existsSync(started.runs[0]!.checkout!)).toBe(true)
+
+    writeFileSync(path.join(source.workPath, 'file.txt'), 'original\n')
+    const repoBefore = hashFolder(repo)
+    await groups.keep(started.id, started.runs[0]!.threadId!)
+    expect(readFileSync(path.join(source.workPath, 'file.txt'), 'utf8')).toBe('run\n')
+    expect(hashFolder(repo)).toBe(repoBefore)
   })
 })

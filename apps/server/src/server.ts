@@ -599,6 +599,17 @@ export function startServer(
     },
     status: (threadId) => orchestrator.inboxStatus(threadId),
     removeCheckout: (threadId, force) => orchestrator.discardWorktree(threadId, force),
+    interrupt: (threadId) => orchestrator.interrupt(threadId),
+    failure: (threadId) => {
+      const history = store.history(threadId)
+      for (let at = history.length - 1; at >= 0; at -= 1) {
+        const event = history[at]!.event
+        if (event.type === 'thread.error') return event.message.trim() || undefined
+        if (event.type === 'turn.started') return undefined
+      }
+      return undefined
+    },
+    folder: (threadId) => store.thread(threadId)?.worktreePath ?? undefined,
   })
   const chatFolders = chatFoldersRoot()
   const projectList = createProjectListProjector({
@@ -2413,6 +2424,21 @@ export function startServer(
         if (!runGroupsEnabled()) throw new UnknownMethodError(method)
         const p = parseParams(method, params)
         return { groups: await runGroups.list(p.projectPath) }
+      }
+
+      case 'runGroups.stop': {
+        if (!runGroupsEnabled()) throw new UnknownMethodError(method)
+        const p = parseParams(method, params)
+        return { group: await runGroups.stop(p.groupId) }
+      }
+
+      case 'runGroups.keep': {
+        if (!runGroupsEnabled()) throw new UnknownMethodError(method)
+        const p = parseParams(method, params)
+        const group = await runGroups.keep(p.groupId, p.threadId)
+        // Keeping removes the runs' checkouts, which closes their chats.
+        announceListChange()
+        return { group }
       }
 
       case 'runGroups.removeCheckout': {

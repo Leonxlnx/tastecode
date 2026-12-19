@@ -23,15 +23,24 @@ import { runGitCommand, type GitCommand } from './workspace-git.js'
  * remembers which chats belong together and reads where each one stands.
  */
 
-/** The server's environment switch; anything but `1` leaves the feature off. */
+/** The server's environment switch; `0` turns the feature off. */
 export const RUN_GROUPS_FLAG = 'TASTECODE_PARALLEL_RUNS'
 
+/** On unless the server was started with the switch set to `0`. */
 export function runGroupsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[RUN_GROUPS_FLAG] === '1'
+  return env[RUN_GROUPS_FLAG] !== '0'
 }
 
 /** Why a run has no chat or no prompt after a restart: the app closed while it started. */
 export const RUN_INTERRUPTED = `${PRODUCT_NAME} closed before this run started.`
+
+/** Columns added after the first draft's tables; a database that has those tables gains them. */
+const ADDED_COLUMNS = [
+  'ALTER TABLE run_groups ADD COLUMN source_thread_id TEXT',
+  'ALTER TABLE run_groups ADD COLUMN kept_thread_id TEXT',
+  'ALTER TABLE run_groups ADD COLUMN kept_at INTEGER',
+  'ALTER TABLE run_group_runs ADD COLUMN stopped_at INTEGER',
+]
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS run_groups (
@@ -40,7 +49,10 @@ CREATE TABLE IF NOT EXISTS run_groups (
   base_ref     TEXT,
   prompt       TEXT NOT NULL,
   approval     TEXT,
-  created_at   INTEGER NOT NULL
+  created_at   INTEGER NOT NULL,
+  source_thread_id TEXT,
+  kept_thread_id   TEXT,
+  kept_at          INTEGER
 );
 CREATE TABLE IF NOT EXISTS run_group_runs (
   group_id            TEXT NOT NULL REFERENCES run_groups(id) ON DELETE CASCADE,
@@ -51,6 +63,7 @@ CREATE TABLE IF NOT EXISTS run_group_runs (
   branch              TEXT,
   base_commit         TEXT,
   prompt_sent_at      INTEGER,
+  stopped_at          INTEGER,
   PRIMARY KEY (group_id, position)
 );
 CREATE INDEX IF NOT EXISTS run_group_runs_by_thread ON run_group_runs (thread_id);
@@ -63,6 +76,9 @@ type GroupRow = {
   prompt: string
   approval: string | null
   created_at: number
+  source_thread_id: string | null
+  kept_thread_id: string | null
+  kept_at: number | null
 }
 
 type RunRow = {
@@ -74,6 +90,7 @@ type RunRow = {
   branch: string | null
   base_commit: string | null
   prompt_sent_at: number | null
+  stopped_at: number | null
 }
 
 /** One run as stored: what it was asked to use and what happened when it started. */
@@ -85,6 +102,7 @@ export type StoredRun = {
   branch?: string
   baseCommit?: string
   promptSentAt?: number
+  stoppedAt?: number
 }
 
 export type StoredGroup = {
@@ -94,6 +112,9 @@ export type StoredGroup = {
   prompt: string
   approval?: ApprovalMode
   createdAt: number
+  sourceThreadId?: string
+  keptThreadId?: string
+  keptAt?: number
   runs: StoredRun[]
 }
 
@@ -109,9 +130,16 @@ export class RunGroupTable {
   constructor(db: DatabaseSync) {
     this.#db = db
     db.exec(SCHEMA)
+    for (const statement of ADDED_COLUMNS) {
+      try {
+        db.exec(statement)
+      } catch {
+        // The column is there already.
+      }
+    }
     this.#insertGroup = db.prepare(
-      `INSERT INTO run_groups (id, project_path, base_ref, prompt, approval, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO run_groups (id, project_path, base_ref, prompt, approval, created_at, source_thread_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
     this.#insertRun = db.prepare(
       `INSERT INTO run_group_runs (group_id, position, setup_json) VALUES (?, ?, ?)`,
@@ -131,6 +159,7 @@ export class RunGroupTable {
         group.prompt,
         group.approval ?? null,
         group.createdAt,
+        group.sourceThreadId ?? null,
       )
       group.runs.forEach((setup, position) =>
         this.#insertRun.run(group.id, position, JSON.stringify(setup)),
@@ -154,6 +183,7 @@ export class RunGroupTable {
       branch: 'branch',
       baseCommit: 'base_commit',
       promptSentAt: 'prompt_sent_at',
+      stoppedAt: 'stopped_at',
     } satisfies Record<keyof typeof fields, string>
     const entries = Object.entries(fields).filter(([, value]) => value !== undefined) as Array<
       [keyof typeof fields, string | number]
@@ -163,6 +193,13 @@ export class RunGroupTable {
     this.#db
       .prepare(`UPDATE run_group_runs SET ${assignments} WHERE group_id = ? AND position = ?`)
       .run(...entries.map(([, value]) => value), groupId, position)
+  }
+
+  /** Remember the run the person kept. */
+  keep(groupId: string, threadId: string, at: number): void {
+    this.#db
+      .prepare(`UPDATE run_groups SET kept_thread_id = ?, kept_at = ? WHERE id = ?`)
+      .run(threadId, at, groupId)
   }
 
   get(groupId: string): StoredGroup | undefined {
@@ -187,6 +224,9 @@ export class RunGroupTable {
       ...(run.branch ? { branch: run.branch } : {}),
       ...(run.base_commit ? { baseCommit: run.base_commit } : {}),
       ...(run.prompt_sent_at !== null ? { promptSentAt: run.prompt_sent_at } : {}),
+      ...(run.stopped_at !== null && run.stopped_at !== undefined
+        ? { stoppedAt: run.stopped_at }
+        : {}),
     }))
     return {
       id: row.id,
@@ -195,6 +235,9 @@ export class RunGroupTable {
       prompt: row.prompt,
       ...(row.approval ? { approval: row.approval as ApprovalMode } : {}),
       createdAt: row.created_at,
+      ...(row.source_thread_id ? { sourceThreadId: row.source_thread_id } : {}),
+      ...(row.kept_thread_id ? { keptThreadId: row.kept_thread_id } : {}),
+      ...(row.kept_at !== null && row.kept_at !== undefined ? { keptAt: row.kept_at } : {}),
       runs,
     }
   }
@@ -210,6 +253,12 @@ export type RunGroupReads = {
   status(threadId: string): ThreadInboxStatus
   /** The same removal as `thread.discardWorktree`: refuses uncommitted work unless `force`. */
   removeCheckout(threadId: string, force: boolean): Promise<void>
+  /** Stop the chat's turn, the way Stop does. */
+  interrupt(threadId: string): Promise<void>
+  /** Why the chat's last turn failed, in words to show, when that is known. */
+  failure(threadId: string): string | undefined
+  /** The chat's own checkout, when it has one; a kept run's changes go there, else to the project. */
+  folder(threadId: string): string | undefined
   /** Absent means the project folder itself, which is where a removed run's branch is read. */
   git?: GitCommand
 }
@@ -230,6 +279,7 @@ export type RunGroupStart = {
   prompt: string
   baseRef?: string | undefined
   approval?: ApprovalMode | undefined
+  sourceThreadId?: string | undefined
   runs: RunGroupRunSetup[]
 }
 
@@ -249,12 +299,19 @@ const messageOf = (error: unknown): string => {
   return text.trim() || 'This run could not start.'
 }
 
+/** Why a run has no chat: the person stopped the group before its turn came. */
+export const RUN_STOPPED_BEFORE_START = 'Stopped before this run started.'
+
+const BUSY: ReadonlySet<RunGroupRunState> = new Set(['starting', 'working', 'needs_you'])
+
 export class RunGroups {
   readonly #table: RunGroupTable
   readonly #reads: RunGroupReads
   readonly #git: GitCommand
   /** Groups whose runs are being started now; their unstarted runs are `starting`, not lost. */
   readonly #starting = new Set<string>()
+  /** Groups the person stopped while their runs were still being started. */
+  readonly #cancelled = new Set<string>()
 
   constructor(table: RunGroupTable, reads: RunGroupReads) {
     this.#table = table
@@ -276,11 +333,16 @@ export class RunGroups {
       prompt: request.prompt,
       ...(request.approval ? { approval: request.approval } : {}),
       createdAt: Date.now(),
+      ...(request.sourceThreadId ? { sourceThreadId: request.sourceThreadId } : {}),
       runs: request.runs,
     })
     this.#starting.add(id)
     try {
       for (const [position, setup] of request.runs.entries()) {
+        if (this.#cancelled.has(id)) {
+          this.#table.update(id, position, { error: RUN_STOPPED_BEFORE_START })
+          continue
+        }
         let threadId: string | undefined
         try {
           threadId = await starts.startChat({
@@ -304,6 +366,7 @@ export class RunGroups {
       }
     } finally {
       this.#starting.delete(id)
+      this.#cancelled.delete(id)
     }
     return this.#view(this.#table.get(id)!)
   }
@@ -332,6 +395,99 @@ export class RunGroups {
     return this.#view(this.#table.get(groupId)!)
   }
 
+  /**
+   * Stop every run that is still starting, working or waiting for the person.
+   * Runs not started yet are not started; finished runs stay as they are.
+   */
+  async stop(groupId: string): Promise<RunGroup> {
+    const group = this.#table.get(groupId)
+    if (!group) throw new Error('This group of runs no longer exists.')
+    if (this.#starting.has(groupId)) this.#cancelled.add(groupId)
+    const view = await this.#view(group)
+    await Promise.all(
+      view.runs.map(async (run) => {
+        if (!run.threadId || !BUSY.has(run.state)) return
+        this.#table.update(groupId, run.position, { stoppedAt: Date.now() })
+        await this.#reads.interrupt(run.threadId).catch(() => undefined)
+      }),
+    )
+    return this.#view(this.#table.get(groupId)!)
+  }
+
+  /**
+   * Keep one run: apply what it changed since its start commit to the folder of
+   * the chat the prompt came from, then remove every run's checkout (branches
+   * stay). Nothing is applied, and nothing removed, when the folder cannot take
+   * the changes cleanly.
+   */
+  async keep(groupId: string, threadId: string): Promise<RunGroup> {
+    const stored = this.#table.get(groupId)
+    if (!stored) throw new Error('This group of runs no longer exists.')
+    if (stored.keptThreadId) throw new Error('A run of this group was kept already.')
+    const group = await this.#view(stored)
+    const run = group.runs.find((entry) => entry.threadId === threadId)
+    if (!run) throw new Error('That chat is not a run of this group.')
+    if (group.runs.some((entry) => BUSY.has(entry.state))) {
+      throw new Error('Some runs are still working. Stop them or wait for them first.')
+    }
+    if (!run.baseCommit || !run.branch) throw new Error('This run has no changes to keep.')
+    const patch = await this.#patch(group.projectPath, run.baseCommit, run.branch, run.checkout)
+    const folder =
+      (stored.sourceThreadId ? this.#reads.folder(stored.sourceThreadId) : undefined) ??
+      group.projectPath
+    if (patch.trim()) await this.#apply(folder, patch)
+    this.#table.keep(groupId, threadId, Date.now())
+    for (const entry of group.runs) {
+      if (!entry.threadId || !entry.checkout) continue
+      await this.#reads.removeCheckout(entry.threadId, true).catch(() => undefined)
+    }
+    return this.#view(this.#table.get(groupId)!)
+  }
+
+  /** Everything the run changed since `base`, committed or not, as a binary patch. */
+  async #patch(
+    projectPath: string,
+    base: string,
+    branch: string,
+    checkout: string | undefined,
+  ): Promise<string> {
+    if (checkout) {
+      // The run's private index takes its untracked files too; the checkout is removed next.
+      const add = await this.#git(checkout, ['add', '-A', ':/'])
+      if (add.code !== 0)
+        throw new Error(`This run's changes could not be read: ${firstLine(add.stderr)}`)
+      const diff = await this.#git(checkout, ['diff', '--cached', '--binary', '--no-color', base])
+      if (diff.code !== 0)
+        throw new Error(`This run's changes could not be read: ${firstLine(diff.stderr)}`)
+      return diff.stdout
+    }
+    const diff = await this.#git(projectPath, [
+      'diff',
+      '--binary',
+      '--no-color',
+      base,
+      `refs/heads/${branch}`,
+    ])
+    if (diff.code !== 0)
+      throw new Error(`This run's changes could not be read: ${firstLine(diff.stderr)}`)
+    return diff.stdout
+  }
+
+  /** Apply a patch at the folder's repository root, all of it or none of it. */
+  async #apply(folder: string, patch: string): Promise<void> {
+    const top = await this.#git(folder, ['rev-parse', '--show-toplevel'])
+    const root = top.code === 0 && top.stdout.trim() ? top.stdout.trim() : folder
+    const check = await this.#git(root, ['apply', '--check', '--binary', '-'], { stdin: patch })
+    if (check.code !== 0) {
+      throw new Error(
+        `These changes do not fit the folder as it is now: ${firstLine(check.stderr)} Nothing was changed.`,
+      )
+    }
+    const apply = await this.#git(root, ['apply', '--binary', '-'], { stdin: patch })
+    if (apply.code !== 0)
+      throw new Error(`These changes could not be applied: ${firstLine(apply.stderr)}`)
+  }
+
   async #view(group: StoredGroup): Promise<RunGroup> {
     const starting = this.#starting.has(group.id)
     const runs = await Promise.all(group.runs.map((run) => this.#runView(group, run, starting)))
@@ -342,6 +498,9 @@ export class RunGroups {
       prompt: group.prompt,
       ...(group.approval ? { approval: group.approval } : {}),
       createdAt: group.createdAt,
+      ...(group.sourceThreadId ? { sourceThreadId: group.sourceThreadId } : {}),
+      ...(group.keptThreadId ? { keptThreadId: group.keptThreadId } : {}),
+      ...(group.keptAt !== undefined ? { keptAt: group.keptAt } : {}),
       runs,
     }
   }
@@ -350,11 +509,18 @@ export class RunGroups {
     const checkout = run.threadId ? this.#reads.checkout(run.threadId) : undefined
     const unfinishedStart = !run.error && run.promptSentAt === undefined
     const error = run.error ?? (unfinishedStart && !starting ? RUN_INTERRUPTED : undefined)
-    const state: RunGroupRunState = error
+    const derived: RunGroupRunState = error
       ? 'failed'
       : unfinishedStart || !run.threadId
         ? 'starting'
         : STATES[this.#reads.status(run.threadId)]
+    // A stopped run that has not been given a new turn since stays stopped.
+    const state: RunGroupRunState =
+      run.stoppedAt !== undefined && (derived === 'done' || derived === 'failed') && !run.error
+        ? 'stopped'
+        : derived
+    const failure =
+      !error && state === 'failed' && run.threadId ? this.#reads.failure(run.threadId) : undefined
     const branch = checkout?.branch ?? run.branch
     const result =
       run.threadId && run.baseCommit && branch
@@ -365,7 +531,7 @@ export class RunGroups {
       position: run.position,
       ...(run.threadId ? { threadId: run.threadId } : {}),
       state,
-      ...(error ? { error } : {}),
+      ...(error ? { error } : failure ? { error: failure } : {}),
       ...(branch ? { branch } : {}),
       ...(run.baseCommit ? { baseCommit: run.baseCommit } : {}),
       ...(checkout ? { checkout: checkout.path } : {}),
@@ -429,3 +595,5 @@ export class RunGroups {
     }
   }
 }
+
+const firstLine = (text: string): string => text.trim().split(/\r?\n/)[0] ?? ''
