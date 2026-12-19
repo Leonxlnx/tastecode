@@ -35,7 +35,7 @@ const claude: Agent = {
   can: { accounts: true },
   accounts: [
     account('default', { signedIn: false, standing: 'off' }),
-    account('acc-2', { label: 'Work', signedIn: false, signingIn: 'terminal' }),
+    account('acc-2', { label: 'Work', signedIn: false, signingIn: 'starting' }),
   ],
 }
 vi.mock('../agents', async (original) => ({
