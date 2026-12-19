@@ -520,4 +520,14 @@ describe('ghost', () => {
     await draw(<Visual source={'{"type":"line","title":"Memory","items":[["a",1],'} open />)
     expect((page.querySelector('.yl-vis__card') as HTMLElement).style.minHeight).toBe('244px')
   })
+
+  it('keeps room for a line headline that will be drawn above the plot', async () => {
+    await draw(
+      <Visual
+        source={'{"type":"line","title":"Cold start","better":"lower","items":[["a",1],'}
+        open
+      />,
+    )
+    expect((page.querySelector('.yl-vis__card') as HTMLElement).style.minHeight).toBe('288px')
+  })
 })
