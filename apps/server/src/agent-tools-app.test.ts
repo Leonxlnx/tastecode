@@ -27,7 +27,14 @@ const appBroker = (): AppToolsBroker & {
     commandId: '00000000-0000-4000-8000-000000000001',
     ok: true as const,
     state: {
-      settings: [{ key: 'theme' as const, value: 'dark', allowed: ['system', 'light', 'dark'] }],
+      settings: [
+        {
+          key: 'theme' as const,
+          changeable: true,
+          value: 'dark',
+          allowed: ['system', 'light', 'dark'],
+        },
+      ],
       page: 'chat',
       chatShown: true,
     },
@@ -109,6 +116,7 @@ describe('app tools', () => {
     const read = JSON.parse(result.content[0]!.text)
     expect(read.window.settings[0]).toEqual({
       key: 'theme',
+      changeable: true,
       value: 'dark',
       allowed: ['system', 'light', 'dark'],
     })
@@ -128,9 +136,7 @@ describe('app tools', () => {
 
   it.each([
     ['theme', 'light'],
-    ['notifications', 'needs-you'],
     ['bulletLists', false],
-    ['whileWorking', 'now'],
   ])('changes %s, the before value coming back for Undo', async (key, value) => {
     const app = appBroker()
     const { call } = await open(app)
@@ -162,6 +168,8 @@ describe('app tools', () => {
     ['another chat', 'thread', 'chat-2'],
     ['sub-agents', 'subagents', true],
     ['a prototype key', '__proto__', 'x'],
+    ['notifications (read only since the review)', 'notifications', 'off'],
+    ['what sending does while the agent works', 'whileWorking', 'now'],
   ])('refuses %s', async (_what, key, value) => {
     const app = appBroker()
     const { call } = await open(app)
@@ -180,6 +188,25 @@ describe('app tools', () => {
       (await call('app_change', { key: 'theme', value: 'dark', threadId: 'chat-2' })).isError,
     ).toBe(true)
     expect(app.change).not.toHaveBeenCalled()
+  })
+})
+
+describe('app_change in a turn that only plans', () => {
+  it('is refused for every engine, before any window hears of it', async () => {
+    const app = appBroker()
+    const planning = vi.fn(() => true)
+    const { call } = await open({ ...app, planning })
+    const result = await call('app_change', { key: 'theme', value: 'dark' })
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toMatch(/only plans/)
+    expect(planning).toHaveBeenCalledWith({ threadId: 'chat-1' })
+    expect(app.change).not.toHaveBeenCalled()
+  })
+
+  it('still lets a plan turn read the app', async () => {
+    const app = appBroker()
+    const { call } = await open({ ...app, planning: () => true })
+    expect((await call('app_read', {})).isError).toBeUndefined()
   })
 })
 
@@ -223,9 +250,18 @@ describe('app command coordinator', () => {
     await expect(asked).rejects.toThrow('Not now.')
   })
 
+  it('sends a change only to the window that shows the chat', async () => {
+    const { c, sent } = coordinator()
+    c.setCapability({}, true, ['other-chat'])
+    await expect(c.change('chat-1', { key: 'theme', value: 'dark' })).rejects.toThrow(
+      /No .* window shows this chat/,
+    )
+    expect(sent).toHaveLength(0)
+  })
+
   it('never sends a key outside the closed list, even when called directly', () => {
     const { c } = coordinator()
-    c.setCapability({}, true)
+    c.setCapability({}, true, ['chat-1'])
     expect(() => c.change('chat-1', { key: 'mode', value: 'full' } as never)).toThrow()
   })
 

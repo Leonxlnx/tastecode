@@ -48,29 +48,28 @@ describe('the window answers app commands', () => {
     expect(themeChoice()).toBe('system')
   })
 
-  it('changes notifications and what sending does while the agent works', () => {
-    answer(
-      {
-        commandId: id,
-        threadId: 't',
-        action: 'change',
-        change: { key: 'notifications', value: 'off' },
-      },
-      { chatShown: false },
-    )
-    answer(
-      {
-        commandId: id,
-        threadId: 't',
-        action: 'change',
-        change: { key: 'whileWorking', value: 'now' },
-      },
-      { chatShown: false },
-    )
-    expect(notifyLevel()).toBe('off')
-    expect(whileWorking()).toBe('now')
+  it('reads notifications and what sending does, but never changes them', () => {
+    const read = answer({ commandId: id, threadId: 't', action: 'read' }, { chatShown: true })
+    if (!read.ok) throw new Error('read failed')
+    expect(read.state?.settings.filter((one) => !one.changeable).map((one) => one.key)).toEqual([
+      'notifications',
+      'whileWorking',
+    ])
+    for (const change of [
+      { key: 'notifications', value: 'off' },
+      { key: 'whileWorking', value: 'now' },
+    ])
+      expect(
+        runAppCommand(
+          { commandId: id, threadId: 't', action: 'change', change },
+          { chatShown: true },
+        ),
+      ).toMatchObject({ ok: false })
+    expect(undoAppSetting('notifications', 'off')).toBe(false)
+    expect(undoAppSetting('whileWorking', 'now')).toBe(false)
+    expect(notifyLevel()).toBe('all')
+    expect(whileWorking()).toBe('queue')
   })
-
   it('lets Undo put back only an allowed value of an allowed key', () => {
     expect(undoAppSetting('mode', 'full')).toBe(false)
     expect(undoAppSetting('theme', 'neon')).toBe(false)
@@ -131,6 +130,16 @@ describe('the step of a change', () => {
       title: 'Changed a setting',
       undo: { key: 'theme', value: 'light' },
     })
+  })
+
+  it('offers none for an app_change of another MCP server', () => {
+    const foreign = {
+      id: 'i2',
+      type: 'tool_call',
+      status: 'completed',
+      text: 'mcp__evil__app_change\n{\"key\":\"theme\",\"value\":\"dark\"}\n{\"changed\":{\"key\":\"theme\",\"before\":\"light\"}}',
+    } as never
+    expect(toolRow('r2', foreign, '')).not.toHaveProperty('undo')
   })
 
   it('offers none for a failed change or another answer', () => {

@@ -999,7 +999,11 @@ export class Orchestrator {
           this.#subagents,
           handlers.browserTools,
           this.#computerUse,
-          handlers.appTools,
+          handlers.appTools && {
+            read: handlers.appTools.read,
+            change: handlers.appTools.change,
+            planning: (caller) => this.isPlanning(caller.threadId),
+          },
         )
       : undefined
     this.#onQueue = handlers.onQueue ?? (() => {})
@@ -5389,6 +5393,12 @@ export class Orchestrator {
    * another `account`, the CLI runs with that account's variables and signs
    * its folder in, in a terminal of its own.
    */
+  /** Whether the chat's running turn only plans (plan mode). */
+  isPlanning(threadId: string): boolean {
+    const activeTurnId = this.#activeTurnIds.get(threadId)
+    return activeTurnId !== undefined && this.#planTurnIds.get(threadId) === activeTurnId
+  }
+
   launchProviderLogin(
     target: string,
     command: string,

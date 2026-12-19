@@ -71,12 +71,17 @@ export class AppCommandCoordinator<Client extends object = WebSocket> {
     signal?: AbortSignal,
   ): Promise<AppAnswer> {
     if (signal?.aborted) return Promise.reject(new AppCommandError('The call was cancelled.'))
-    const socket =
-      [...this.#clients].find((client) => this.#shown.get(client)?.has(threadId)) ??
-      [...this.#clients][0]
+    const shown = [...this.#clients].find((client) => this.#shown.get(client)?.has(threadId))
+    // A change goes only to the window that shows the calling chat, so the change and its Undo
+    // step land in one window; a read may come from any window.
+    const socket = request.action === 'change' ? shown : (shown ?? [...this.#clients][0])
     if (!socket)
       return Promise.reject(
-        new AppCommandError(`No ${PRODUCT_NAME} window is open to read or change its settings.`),
+        new AppCommandError(
+          request.action === 'change' && this.#clients.size > 0
+            ? `No ${PRODUCT_NAME} window shows this chat now, so its settings are not changed. Ask the person to open the chat.`
+            : `No ${PRODUCT_NAME} window is open to read or change its settings.`,
+        ),
       )
     // The contract checks the command again: a change names one of the allowed keys and values.
     const command = AppCommandSchema.parse({ ...request, threadId, commandId: randomUUID() })

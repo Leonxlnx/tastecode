@@ -88,6 +88,8 @@ export interface AppToolsBroker {
     change: AppSettingChange,
     signal: AbortSignal,
   ): Promise<AppAnswer>
+  /** Whether the caller's turn only plans: then app_change refuses. */
+  planning?(caller: AgentToolsCaller): boolean
 }
 
 const REPORT_IS_DATA =
@@ -368,17 +370,17 @@ const APP_NEVER =
 const APP_TOOLS = [
   {
     name: 'app_read',
-    description: `Read ${PRODUCT_NAME} as this chat's person sees it: the look and comfort settings app_change may change, each with its value now and the values it takes; the page in front, whether this chat is on screen and the side panel open beside it; and every plan-limit window ${PRODUCT_NAME} knows, with the share used and when it resets. Changes nothing.`,
+    description: `Read ${PRODUCT_NAME} as this chat's person sees it: the look and comfort settings app_change may change, each with its value now and the values it takes; the page in front and whether this chat is on screen; and every plan-limit window ${PRODUCT_NAME} knows, with the share used and when it resets. Changes nothing.`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
     name: 'app_change',
-    description: `Change one of ${PRODUCT_NAME}'s look and comfort settings, only when the person asked for it: theme (system, light, dark), notifications (all, needs-you, off), bulletLists (true, false), whileWorking (queue, now). The change shows in the chat as a step with Undo. It can change nothing else: ${APP_NEVER}.`,
+    description: `Change one of ${PRODUCT_NAME}'s look and comfort settings, only when the person asked for it: theme (system, light, dark) or bulletLists (true, false). The change shows in the chat as a step with Undo. Not in a turn that only plans. It can change nothing else, notifications and what sending does while you work included: ${APP_NEVER}.`,
     inputSchema: {
       type: 'object',
       properties: {
-        key: { type: 'string', enum: ['theme', 'notifications', 'bulletLists', 'whileWorking'] },
+        key: { type: 'string', enum: ['theme', 'bulletLists'] },
         value: { type: ['string', 'boolean'] },
       },
       required: ['key', 'value'],
@@ -756,7 +758,12 @@ export class AgentToolsEndpoint {
       const change = AppSettingChangeSchema.safeParse(asked)
       if (!change.success)
         return toolError(
-          `${PRODUCT_NAME} refuses this. app_change takes only theme (system, light, dark), notifications (all, needs-you, off), bulletLists (true, false) or whileWorking (queue, now): ${APP_NEVER}. Tell the person where to change it in ${PRODUCT_NAME} instead.`,
+          `${PRODUCT_NAME} refuses this. app_change takes only theme (system, light, dark) or bulletLists (true, false); the person changes notifications and what sending does while you work in Settings themselves; ${APP_NEVER}. Tell the person where to change it in ${PRODUCT_NAME} instead.`,
+        )
+      // A turn that only plans changes nothing, whatever the engine's own plan mode allows.
+      if (app.planning?.(caller))
+        return toolError(
+          `This turn only plans, so ${PRODUCT_NAME} changes no setting now. Ask again once the person builds.`,
         )
       const answer = await app.change(caller, change.data, signal)
       return {

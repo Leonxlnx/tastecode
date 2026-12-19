@@ -4134,14 +4134,15 @@
                 >Agents read the app and change its look when asked (app_read, app_change)
                 <span class="ui ui-yes">new UI</span>
                 <span class="d"
-                  >two agent tools where a window is open: app_read gives the four look and comfort
-                  settings with their values and allowed values, what is in front and whether the
-                  chat is on screen, and the plan limits the server holds; app_change sets theme,
-                  notifications, bullet lists or what sending does while an agent works, and nothing
-                  else (a closed list in contracts app-control.ts: never modes, approvals, computer
-                  use, accounts, connections, MCP servers, skills, paid tiers, updates or another
-                  chat); it is not read-only, so Ask first asks for it; its step shows "The agent
-                  changed this setting" with Undo, which puts the value before back</span
+                  >two agent tools where a window is open: app_read gives four look and comfort
+                  settings with their values, allowed values and whether they may be changed, what
+                  is in front and whether the chat is on screen, and the plan limits with reset
+                  times the server holds; app_change sets only theme or bullet lists (notifications
+                  and what sending does while an agent works are read only), never in a turn that
+                  only plans, only in the window that shows the chat, and nothing else (a closed
+                  list in contracts app-control.ts); it is not read-only, so Ask first asks for it
+                  in Claude Code; its step shows "The agent changed this setting" with Undo, which
+                  puts the value before back</span
                 ></span
               ></label
             >
