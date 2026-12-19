@@ -12,7 +12,6 @@ import { onLook, shownLook } from '../theme'
 import { CodeBlock } from './CodeBlock'
 import { labelOf } from './highlight'
 import { drawDiagram, keptDiagram, type Inks } from './mermaid-engine'
-import { SHADES } from './visualKit'
 
 /** A colour token as a plain rgb()/rgba() Mermaid can compute with. */
 function resolve(
@@ -61,11 +60,14 @@ function inksAt(where: HTMLElement): Inks {
     ground,
     warn: ink('--yl-warn', '#b77f00'),
     font: getComputedStyle(where).getPropertyValue('--font-ui').trim() || 'system-ui',
-    shades: SHADES.map((share) => mix(text, ground, Math.max(share, 0.1))),
+    shades: SHARES.map((share) => mix(text, ground, share)),
   }
   probe.remove()
   return inks
 }
+
+/** Pie slices and the like: the text over the ground, light enough that the text reads on each. */
+const SHARES = [0.42, 0.32, 0.24, 0.17, 0.12, 0.08]
 
 type Drawn = SVGSVGElement | 'failed' | null
 
@@ -102,7 +104,9 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
   useLayoutEffect(() => {
     const box = view.current
     if (!box || !svg || svg === 'failed') return
-    const width = svg.viewBox?.baseVal?.width || parseFloat(svg.getAttribute('width') ?? '') || 0
+    const own = svg.viewBox?.baseVal?.width || parseFloat(svg.getAttribute('width') ?? '') || 0
+    // A pie is drawn on a large fixed canvas: no larger than a reply's picture.
+    const width = svg.getAttribute('aria-roledescription') === 'pie' ? Math.min(own, 520) : own
     svg.removeAttribute('height')
     svg.style.removeProperty('max-width')
     if (width) {
