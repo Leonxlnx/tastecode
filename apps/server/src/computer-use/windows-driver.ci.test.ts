@@ -65,7 +65,7 @@ $form.Add_Shown({
  * Arguments: x y width height, in physical pixels.
  */
 const PILL = String.raw`
-param([int]$x, [int]$y, [int]$w, [int]$h)
+param([int]$x, [int]$y, [int]$w, [int]$h, [int]$plain = 0)
 $ErrorActionPreference = 'Stop'
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
 using System;
@@ -73,6 +73,8 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 public class TestPill : Form {
+  // A plain window of another program instead: opaque, captured, not click-through.
+  public static bool Plain;
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
   [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
@@ -90,24 +92,25 @@ public class TestPill : Form {
     get {
       CreateParams p = base.CreateParams;
       // WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST
-      p.ExStyle |= 0x20 | 0x80000 | 0x08000000 | 0x8;
+      p.ExStyle |= Plain ? (0x08000000 | 0x8) : (0x20 | 0x80000 | 0x08000000 | 0x8);
       return p;
     }
   }
   protected override void OnHandleCreated(EventArgs e) {
     base.OnHandleCreated(e);
-    SetLayeredWindowAttributes(Handle, 0, 255, 2);
+    if (!Plain) SetLayeredWindowAttributes(Handle, 0, 255, 2);
   }
   protected override void OnShown(EventArgs e) {
     base.OnShown(e);
     // WDA_EXCLUDEFROMCAPTURE
-    bool excluded = SetWindowDisplayAffinity(Handle, 0x11);
+    bool excluded = Plain ? false : SetWindowDisplayAffinity(Handle, 0x11);
     Console.Out.WriteLine("PILL:" + excluded);
     Console.Out.Flush();
   }
 }
 '@
 [TestPill]::SetProcessDPIAware() | Out-Null
+[TestPill]::Plain = $plain -eq 1
 [System.Windows.Forms.Application]::Run((New-Object TestPill($x, $y, $w, $h)))
 `
 
@@ -212,7 +215,7 @@ describe.runIf(ON_CI_RUNNER)('Windows computer use on a CI runner', () => {
     return { form, next, shown: shown as [number, number, number, number] }
   }
 
-  async function openPill(x: number, y: number, width: number, height: number) {
+  async function openPill(x: number, y: number, width: number, height: number, plain = false) {
     const script = path.join(folder, 'test-pill.ps1')
     writeFileSync(script, `﻿${PILL}`, 'utf8')
     const pill = spawn(
@@ -228,6 +231,7 @@ describe.runIf(ON_CI_RUNNER)('Windows computer use on a CI runner', () => {
         String(y),
         String(width),
         String(height),
+        plain ? '1' : '0',
       ],
       { stdio: ['pipe', 'pipe', 'pipe'] },
     )
@@ -279,6 +283,44 @@ describe.runIf(ON_CI_RUNNER)('Windows computer use on a CI runner', () => {
     await own.key({ modifiers: [], key: 'enter' }, signal)
     expect(Buffer.from(await reported, 'base64').toString('utf8')).toBe('through the pill')
     pill.kill()
+  }, 90_000)
+
+  it("covers the app's own windows in the agent's picture, and only those", async () => {
+    const signal = new AbortController().signal
+    const { form, next, shown } = await openForm()
+    const [, , fillX, fillY] = shown
+    // Another program's window beside the test window (the form is at 60,60, 520 x 360).
+    const other = await openPill(700, 100, 300, 200, true)
+    expect(other.excluded).toBe('False')
+    // The test window's process stands in for the app.
+    const own = new WindowsComputerDriver({ helperDir: folder, protectedPids: [form.pid!] })
+    guarded.push(own)
+    const screen = await own.screen(signal)
+    const picture = pictureSize(screen)
+    const scale = screen.width / picture.width
+    const shot = Buffer.from((await own.screenshot(picture, signal)).png, 'base64')
+    // The app's window is a plain grey box in the picture, no magenta left.
+    const [r, g, b] = pixelOf(shot, Math.floor(fillX / scale), Math.floor(fillY / scale))
+    expect([r, g, b]).toEqual([40, 40, 40])
+    // The other program's window is seen as it is.
+    const [lr, lg, lb] = pixelOf(shot, Math.floor(850 / scale), Math.floor(200 / scale))
+    expect(lr).toBeLessThan(60)
+    expect(lg).toBeGreaterThan(200)
+    expect(lb).toBeLessThan(60)
+    // The same request from a driver that protects nothing else shows the window: the cover is
+    // the app's, not the screen's.
+    const plain = Buffer.from((await driver.screenshot(picture, signal)).png, 'base64')
+    const [mr, mg, mb] = pixelOf(plain, Math.floor(fillX / scale), Math.floor(fillY / scale))
+    expect(mr).toBeGreaterThan(200)
+    expect(mg).toBeLessThan(60)
+    expect(mb).toBeGreaterThan(200)
+    // For the review: the agent's picture, small, in the log.
+    const small = { width: 640, height: Math.round((640 * screen.height) / screen.width) }
+    console.log(`AGENT-PICTURE:${(await own.screenshot(small, signal)).png}`)
+    const reported = next('TEXT:')
+    await driver.key({ modifiers: [], key: 'enter' }, signal)
+    await reported
+    other.pill.kill()
   }, 90_000)
 
   it("sends no input to a window of the app's own processes", async () => {
