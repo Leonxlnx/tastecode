@@ -316,6 +316,27 @@ describe('the earlier chats step', () => {
     press('Continue')
     expect(title()).toBe('Pick a first project')
   })
+
+  it('with no agent on this computer, the agents step does not say they were found', () => {
+    const roster = [
+      { id: 'claude', name: 'Claude Code', installed: false, canInstall: true },
+      { id: 'codex', name: 'Codex', installed: false, canInstall: true },
+    ]
+    const was = fake.setup
+    try {
+      fake.setup = { ...was, roster }
+      state.goToStep('agents')
+      draw()
+      expect(host.textContent).not.toContain('Found on this computer.')
+      expect(host.textContent).toContain('None found on this computer yet. Install one below.')
+      expect(host.textContent).toContain('Not installed')
+      fake.setup = { ...was, roster: [{ ...roster[0]!, installed: true }, roster[1]!] }
+      draw()
+      expect(host.textContent).toContain('Found on this computer.')
+    } finally {
+      fake.setup = was
+    }
+  })
 })
 
 describe('an agent row says what Settings › Agents says', () => {
