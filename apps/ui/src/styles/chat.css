@@ -936,10 +936,14 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 /* In a narrow chat (the right panel open) the title gives way too, after what it's on, and
-   ends in an ellipsis: kept whole, it ran under the row's "Failed" (the QA run's bug 22). */
+   ends in an ellipsis: kept whole, it ran under the row's "Failed" (the QA run's bug 22).
+   It never shrinks beside a long detail, only when it alone is wider than the row: with
+   flex-shrink 1 a long command took a fraction of a pixel off "Run", and the ellipsis then
+   cut the verb to "R…". */
 .yl-tl__title {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   color: var(--nd-text);
   white-space: nowrap;

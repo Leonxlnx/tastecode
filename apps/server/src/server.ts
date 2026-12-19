@@ -2416,6 +2416,12 @@ export function startServer(
           : store.setSubagentAccounts(p.accounts)
       }
 
+      case 'agentNotes.settings':
+        return store.agentNoteSettings()
+
+      case 'agentNotes.updateSettings':
+        return store.updateAgentNoteSettings(parseParams(method, params))
+
       case 'phone.status':
         return phoneAccess.status()
 

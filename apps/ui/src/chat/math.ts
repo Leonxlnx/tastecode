@@ -5,7 +5,7 @@
  *
  * - `$x$` is read the way Pandoc reads it: the opening dollar is not escaped or glued to a word,
  *   the formula neither starts nor ends with a space, the closing dollar is not followed by a
- *   digit or a letter; and it holds a math sign or is one letter. So "$5 and $10", "US$5",
+ *   digit or a letter; and it holds a math sign, is one letter or is a number ($0.095$). So "$5 and $10", "US$5",
  *   "$HOME" and "cost $3" stay text.
  * - `\[…\]` must hold a math sign, so a bracketed word (`\[1\]`) stays text.
  * - Nothing inside code: fences are read before formulas, and a code span is matched before a
@@ -19,6 +19,8 @@
 /** A math sign: `\[1\]` and `$HOME$` are not formulas. */
 const MATH_SIGNS = /[\\^_{}=+\-*/<>|]/
 const SINGLE_LETTER = /^[A-Za-z]$/
+/** A bare number between two dollars with no space at its edges ($1.6449$): agents write results so. */
+const NUMBER = /^\d+(?:[.,]\d+)*$/
 
 /** In a line: `$$…$$`, `\[…\]`, `\(…\)` and Pandoc's `$…$`, as the regular expression's parts. */
 export const INLINE_MATH = [
@@ -29,7 +31,8 @@ export const INLINE_MATH = [
 ].join('|')
 
 /** Whether a `$…$` body is a formula rather than a word between two dollars. */
-export const isDollarFormula = (body: string) => MATH_SIGNS.test(body) || SINGLE_LETTER.test(body)
+export const isDollarFormula = (body: string) =>
+  MATH_SIGNS.test(body) || SINGLE_LETTER.test(body) || NUMBER.test(body)
 
 /** Whether a `\[…\]` body is a formula rather than a bracketed word. */
 export const isBracketFormula = (body: string) => MATH_SIGNS.test(body)
