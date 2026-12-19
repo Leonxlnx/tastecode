@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Markdown } from './Markdown'
 import { loadMath } from './MathFormula'
-import { clean, configFor, type Inks } from './mermaid-engine'
+import { clean, configFor, protectLabels, type Inks } from './mermaid-engine'
 
 vi.mock('./store', () => ({ openLink: () => {} }))
 vi.mock('../host', () => ({
@@ -76,6 +76,27 @@ describe('clean', () => {
   it('refuses what is not an SVG', () => {
     expect(clean('<div>hi</div>')).toBeNull()
     expect(clean('not markup')).toBeNull()
+  })
+})
+
+describe('label characters', () => {
+  it('hands < and > in flowchart labels to Mermaid in the form it keeps, and leaves arrows alone', () => {
+    const source =
+      'flowchart LR\n  A["Pick x₀ > 0"] --> B[a < b]\n  B -->|x > y| C{"5 > 3 & \'q\'"}\n  C -.-> D'
+    expect(protectLabels(source)).toBe(
+      'flowchart LR\n  A["Pick x₀ #gt; 0"] --> B[a #lt; b]\n  B -->|x #gt; y| C{"5 #gt; 3 & \'q\'"}\n  C -.-> D',
+    )
+    // Other diagrams are handed over as written.
+    expect(protectLabels('sequenceDiagram\n  A->>B: x > y')).toBe('sequenceDiagram\n  A->>B: x > y')
+  })
+
+  it('draws <, >, & and quotes in a label as written, as text, never as markup', () => {
+    const svg = clean(
+      '<svg xmlns="http://www.w3.org/2000/svg"><text><tspan>Pick x₀ &amp;gt; 0 &amp;lt;b&amp;gt; &amp;amp; &amp;quot;q&amp;quot; &amp;#39;s&amp;#39;</tspan></text></svg>',
+    )!
+    expect(svg.querySelector('tspan')?.textContent).toBe('Pick x₀ > 0 <b> & "q" \'s\'')
+    expect(svg.querySelector('b')).toBeNull()
+    expect(svg.querySelectorAll('tspan')).toHaveLength(1)
   })
 })
 

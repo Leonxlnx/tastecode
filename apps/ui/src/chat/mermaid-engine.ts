@@ -272,6 +272,47 @@ function readSvg(markup: string): Element | null {
 }
 
 /**
+ * Mermaid drops a bare `>` from a flowchart label (and, with labels drawn as SVG text, leaves
+ * its own `#quot;` as the literal "&quot;"), while its entity forms survive. So inside a
+ * flowchart's node shapes and edge labels `<` and `>` are handed over as `#lt;` / `#gt;`, and
+ * `decodeText` below turns entities left in the drawing's text back into characters. Text stays
+ * text: nothing here can make markup.
+ */
+export function protectLabels(source: string): string {
+  const first = source.split('\n').find((line) => line.trim() && !line.trim().startsWith('%%'))
+  if (!first || !/^\s*(flowchart|graph)\b/i.test(first)) return source
+  const swap = (inner: string) => inner.replaceAll('<', '#lt;').replaceAll('>', '#gt;')
+  return source
+    .split('\n')
+    .map((line) =>
+      line.trim().startsWith('%%')
+        ? line
+        : line
+            .replace(/"([^"\n]*)"/g, (_, inner: string) => `"${swap(inner)}"`)
+            .replace(/\|([^|\n]*)\|/g, (_, inner: string) => `|${swap(inner)}|`)
+            .replace(/\[([^[\]"\n]*)\]/g, (_, inner: string) => `[${swap(inner)}]`)
+            .replace(/\{([^{}"\n]*)\}/g, (_, inner: string) => `{${swap(inner)}}`),
+    )
+    .join('\n')
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+
+/** Entities left as literal text in the drawing's labels, back to the characters they name. */
+function decodeText(root: Element) {
+  const walker = root.ownerDocument.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.nodeValue ?? ''
+    if (!text.includes('&')) continue
+    node.nodeValue = text.replace(/&(amp|lt|gt|quot|apos|#\d{1,6}|#x[\da-f]{1,6});/gi, (whole, name: string) => {
+      if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole
+      const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10)
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+    })
+  }
+}
+
+/**
  * Takes out of an SVG whatever could run, load or link: scripts, embedded HTML, pictures,
  * animations (they can rewrite a link), every `on…` handler, every reference that leaves the
  * drawing, and links (their text stays). Returns the cleaned root, or null if it isn't an SVG.
@@ -303,6 +344,7 @@ export function clean(markup: string): SVGSVGElement | null {
     if (el.localName.toLowerCase() === 'style') el.textContent = cleanCss(el.textContent ?? '')
   }
   walk(root)
+  decodeText(root)
   return root as unknown as SVGSVGElement
 }
 
@@ -326,11 +368,12 @@ export function drawDiagram(
     try {
       const mermaid = await load()
       mermaid.initialize(configFor(look, inks, width))
-      if (!(await mermaid.parse(source, { suppressErrors: true }))) {
+      const handed = protectLabels(source)
+      if (!(await mermaid.parse(handed, { suppressErrors: true }))) {
         keep(key, 'failed')
         return 'failed'
       }
-      const { svg } = await mermaid.render(id, source)
+      const { svg } = await mermaid.render(id, handed)
       const drawn = clean(svg)
       keep(key, drawn ?? 'failed')
       return drawn ? (drawn.cloneNode(true) as SVGSVGElement) : 'failed'
