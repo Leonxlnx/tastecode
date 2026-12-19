@@ -4604,3 +4604,109 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   background: var(--nd-text);
   opacity: 0.85;
 }
+
+/* A form: a few questions answered at once, sent as the user's reply. */
+.yl-vis__form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+}
+
+.yl-vis__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: yl-vis-fade 260ms ease backwards;
+  animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
+}
+
+.yl-vis__field > .yl-vis__label {
+  color: var(--nd-text);
+  font-weight: 500;
+}
+
+.yl-vis__input {
+  height: 32px;
+  padding: 0 10px;
+  border: 0.5px solid rgb(var(--yl-fg) / 16%);
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  outline: none;
+  background: rgb(var(--yl-fg) / 3%);
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+  transition: border-color 140ms ease;
+}
+
+.yl-vis__input::placeholder {
+  color: var(--nd-text-3);
+}
+
+.yl-vis__input:hover {
+  border-color: rgb(var(--yl-fg) / 26%);
+}
+
+.yl-vis__input:focus {
+  border-color: rgb(var(--yl-fg) / 45%);
+}
+
+.yl-vis__seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.yl-vis__opt {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 5%);
+  box-shadow: inset 0 0 0 0.5px rgb(var(--yl-fg) / 10%);
+  color: var(--nd-text);
+  font: 450 12.5px / 1 var(--font-ui);
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.yl-vis__opt:hover:not(:disabled) {
+  background: rgb(var(--yl-fg) / 9%);
+}
+
+.yl-vis__opt[aria-checked='true'] {
+  background: var(--nd-text);
+  box-shadow: none;
+  color: var(--yl-on-ink);
+}
+
+.yl-vis__opt:disabled:not([aria-checked='true']) {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.yl-vis__formfoot {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 30px;
+  align-items: center;
+}
+
+.yl-vis__send {
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: var(--nd-text);
+  color: var(--yl-on-ink);
+  font: 550 12.5px / 1 var(--font-ui);
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.yl-vis__send:disabled {
+  opacity: 0.35;
+  cursor: default;
+}

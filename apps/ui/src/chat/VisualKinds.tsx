@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { glideHeight } from '../glide'
 import { CopyIcon, TaskDoneIcon, WarningIcon, InfoIcon } from '../icons'
 import { CheckIcon, ChevronIcon } from '../pages/NavIcons'
@@ -813,6 +813,95 @@ export function Choices({ spec }: Props) {
   )
 }
 
+/**
+ * A few questions answered at once: each field a short text box or, with options, one pick of
+ * them. Send puts "Label: answer" lines in the chat as the user's own reply (the same one action
+ * a choices visual has); after that, or once the user said anything, it is closed.
+ */
+export function Form({ spec }: Props) {
+  const answer = useContext(VisualAnswer)
+  const id = useId()
+  const fields = list<unknown[]>(spec['items'], 8)
+    .filter(Array.isArray)
+    .map((field) => ({
+      label: words(field[0]),
+      options: Array.isArray(field[1])
+        ? field[1].map(words).filter(Boolean).slice(0, 6)
+        : Array.isArray(field[2])
+          ? field[2].map(words).filter(Boolean).slice(0, 6)
+          : [],
+      hint: typeof field[1] === 'string' ? field[1] : '',
+    }))
+  const [values, setValues] = useState<string[]>(() => fields.map(() => ''))
+  const [sent, setSent] = useState(false)
+  const closed = sent || answer !== undefined
+  const set = (i: number, value: string) =>
+    setValues((was) => was.map((one, j) => (j === i ? value : one)))
+  const ready = values.some((value) => value.trim())
+  return (
+    <form
+      className="yl-vis__form"
+      data-sent={closed || undefined}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (closed || !ready) return
+        setSent(true)
+        reply(
+          e.currentTarget,
+          fields
+            .map((field, i) => (values[i]?.trim() ? `${field.label}: ${values[i]!.trim()}` : ''))
+            .filter(Boolean)
+            .join('\n'),
+        )
+      }}
+    >
+      {fields.map((field, i) => (
+        <div key={i} className="yl-vis__field" style={lag(i, 40)}>
+          <span className="yl-vis__label" id={`${id}-${i}`}>
+            {field.label}
+          </span>
+          {field.options.length ? (
+            <span className="yl-vis__seg" role="radiogroup" aria-labelledby={`${id}-${i}`}>
+              {field.options.map((option, j) => (
+                <button
+                  key={j}
+                  type="button"
+                  role="radio"
+                  aria-checked={values[i] === option}
+                  className="yl-vis__opt"
+                  disabled={closed}
+                  onClick={() => set(i, values[i] === option ? '' : option)}
+                >
+                  {option}
+                </button>
+              ))}
+            </span>
+          ) : (
+            <input
+              className="yl-vis__input"
+              aria-labelledby={`${id}-${i}`}
+              placeholder={field.hint}
+              value={values[i] ?? ''}
+              disabled={closed}
+              maxLength={400}
+              onChange={(e) => set(i, e.currentTarget.value)}
+            />
+          )}
+        </div>
+      ))}
+      <div className="yl-vis__formfoot">
+        {closed ? (
+          <span className="yl-vis__sent">Sent</span>
+        ) : (
+          <button type="submit" className="yl-vis__send" disabled={!ready}>
+            Send
+          </button>
+        )}
+      </div>
+    </form>
+  )
+}
+
 export function Checklist({ spec }: Props) {
   const items = list<string | [string, boolean]>(spec['items'], 16)
   const [done, setDone] = useState(() =>
@@ -999,6 +1088,7 @@ export function Delta({ spec }: Props) {
 
 export const MORE = {
   delta: Delta,
+  form: Form,
   columns: Columns,
   lines: Lines,
   donut: Donut,

@@ -122,6 +122,7 @@ const HARD: Record<string, unknown> = {
   tabs: { items: [[L80, { a: 1 }], ['array', ['one', 2]], 'bad'] },
   faq: { items: [[L80, { a: 1 }], 'bad'] },
   choices: { items: [[L80, { a: 1 }], 42, null] },
+  form: { items: [[L80, { a: 1 }], [L80, [L80, { a: 1 }, null]], 42, null, ['only']] },
   checklist: { items: [[L80, 'yes'], 42, null] },
   table: { cols: [L80, 'B'], rows: [[L80, { a: 1 }], 'bad', { [L80]: 1, B: 2 }] },
   delta: {
@@ -446,5 +447,47 @@ describe('Copy as Markdown', () => {
       expect(out, type).not.toContain('[object Object]')
       expect(out.trim().length, type).toBeGreaterThan(0)
     }
+  })
+})
+
+describe('form', () => {
+  const form = JSON.stringify({
+    type: 'form',
+    title: 'Before I start',
+    items: [
+      ['Project name', 'e.g. atlas'],
+      ['Database', ['Postgres', 'SQLite']],
+    ],
+  })
+  it('sends the answers as one reply and closes', async () => {
+    const sent: string[] = []
+    page.addEventListener('yl-visual-reply', (e) => sent.push((e as CustomEvent<string>).detail))
+    await draw(<Visual source={form} open={false} />)
+    const input = page.querySelector<HTMLInputElement>('.yl-vis__input')!
+    const send = page.querySelector<HTMLButtonElement>('.yl-vis__send')!
+    expect(send.disabled).toBe(true)
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      set.call(input, 'atlas')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const [, sqlite] = page.querySelectorAll<HTMLButtonElement>('.yl-vis__opt')
+    await act(async () => sqlite!.click())
+    await act(async () => page.querySelector<HTMLButtonElement>('.yl-vis__send')!.click())
+    expect(sent).toEqual(['Project name: atlas\nDatabase: SQLite'])
+    expect(page.querySelector('.yl-vis__send')).toBeNull()
+    expect(page.querySelector<HTMLInputElement>('.yl-vis__input')!.disabled).toBe(true)
+  })
+
+  it('is closed once you said something after it', async () => {
+    await draw(
+      <VisualAnswer value="anything">
+        <Visual source={form} open={false} />
+      </VisualAnswer>,
+    )
+    expect(page.querySelector('.yl-vis__send')).toBeNull()
+    expect(
+      [...page.querySelectorAll<HTMLButtonElement>('.yl-vis__opt')].every((b) => b.disabled),
+    ).toBe(true)
   })
 })

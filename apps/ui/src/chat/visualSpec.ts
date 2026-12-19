@@ -47,6 +47,7 @@ export const MORE_KINDS = [
   'tabs',
   'faq',
   'choices',
+  'form',
   'checklist',
   'table',
   'palette',

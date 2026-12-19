@@ -18,6 +18,7 @@ Kinds, with their "items" unless other fields are named:
 - compare: "cols", "rows":[[label, cell, ...]] (true and false show as marks); table: "cols", "rows"
 - steps: [head, detail, done|now|next|fail], the last two optional; flow, layers: [head, detail]
 - choices: [head, detail], the user's pick is sent as their reply; checklist: [item, done]
+- form: [label, hint] or [label, [options]], a few questions answered at once, sent as one reply
 - timeline: [time, event, detail]; progress: [label, done, total]; range: [label, low, high]
 - scores: [label, score, note] with "max"; gauge: "value", "max", "label"; heat: numbers with "cols"
 - lines: "cols", "series":[[name, [numbers]]]; tree: indented lines, folders end in /

@@ -16,8 +16,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 /** Characters, today's sizes. */
 const BUDGET = {
   replyStyle: 904,
-  /** Grew on purpose (19 Dec): what makes a good visual, and a "better" per stat and a unit per delta. */
-  visualFormat: 2_176,
+  /** Grew on purpose (19 Dec): what makes a good visual, and a "better" per stat and a unit per delta; +97 for the form kind. */
+  visualFormat: 2_273,
   subagent: 388,
   catalogPerSkill: 160,
   /** The lines of the skills packages/default-skills ships (five since cinetic v3; the
