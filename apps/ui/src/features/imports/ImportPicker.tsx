@@ -14,8 +14,8 @@
  * Styles: styles/features/import-picker.css; the field, buttons and segments are Settings'.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import type { ImportJob } from '@yolren/contracts'
-import { logoFor } from '../../agents'
+import type { Agent, ImportJob } from '@yolren/contracts'
+import { logoFor, useAgents } from '../../agents'
 import { RunningIcon, SearchIcon } from '../../icons'
 import { CheckIcon, ChevronIcon } from '../../pages/NavIcons'
 import { possessive } from '../../possessive'
@@ -65,6 +65,14 @@ const plural = (count: number, one: string, many = `${one}s`) =>
 
 const OVERSCAN = 6
 
+/** "Couldn’t read Claude Code’s chats yet. Trying again." The engine asks again by itself. */
+export function unreadLine(names: readonly string[]): string {
+  const whose =
+    names.length === 1
+      ? `${possessive(names[0]!)} chats`
+      : `the chats of ${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+  return `Couldn’t read ${whose} yet. Trying again.`
+}
 export function ImportPicker({
   preset = 'recent',
   onSkip,
@@ -80,12 +88,20 @@ export function ImportPicker({
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
   // Ids ticked; filled once with the preset as soon as the scan has finished.
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set())
-  const seeded = useRef(false)
+  // Per source, once its listing is in: a source that could not be read at first and lists
+  // later gets the preset too.
+  const seeded = useRef<ReadonlySet<string>>(new Set())
   const looking = !imports.known || imports.scanning
-  if (!seeded.current && !looking) {
-    seeded.current = true
-    if (preset !== 'none') setChosen(new Set(idsIn(groups, -Infinity)))
+  if (!looking) {
+    const fresh = groups.filter(
+      (agent) => agent.source.state === 'ready' && !seeded.current.has(agent.source.id),
+    )
+    if (fresh.length) {
+      seeded.current = new Set([...seeded.current, ...fresh.map((agent) => agent.source.id)])
+      if (preset !== 'none') setChosen((was) => flipped(was, idsIn(fresh, -Infinity), true))
+    }
   }
+  const unread = imports.sources.filter((source) => source.state === 'failed')
 
   // Opened again: look again, so what came in elsewhere drops out of the list.
   const asked = useRef(false)
@@ -169,7 +185,7 @@ export function ImportPicker({
         Chosen chats appear in your chat list, each under a project for its folder. {PRODUCT_NAME}{' '}
         only reads the originals; nothing changes where they are.
       </p>
-      <div className="yl-ip__tools">
+      <div className="yl-ip__tools" inert={running}>
         <label className="yl-ip__find">
           <SearchIcon size={14} />
           <input
@@ -215,13 +231,11 @@ export function ImportPicker({
       />
 
       {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
-      {imports.sources
-        .filter((source) => source.state === 'failed')
-        .map((source) => (
-          <p key={source.id} className="yl-set__note yl-set__note--error">
-            {possessive(source.name)} chats could not be read.
-          </p>
-        ))}
+      {unread.length > 0 && (
+        <p className="yl-ip__unread" aria-live="polite">
+          <RunningIcon kind="chase" /> {unreadLine(unread.map((source) => source.name))}
+        </p>
+      )}
 
       {running && job ? (
         <div className="yl-ip__run" aria-live="polite">
@@ -316,6 +330,10 @@ function VirtualRows({
   onChat: (id: string, on: boolean) => void
   onOpen: (key: string) => void
 }) {
+  const agents = useAgents()
+  // The agent's own entry carries its logo key; an agent not listed gets its mark by id.
+  const logoOf = (id: string) =>
+    logoFor(agents.agents.find((agent) => agent.id === id) ?? { id: id as Agent['id'] })
   const box = useRef<HTMLDivElement>(null)
   const [top, setTop] = useState(0)
   const frame = useRef(0)
@@ -353,7 +371,7 @@ function VirtualRows({
             <Tick mark={row.mark} />
             {row.agent.source.agent && (
               <span className="yl-ip__logo">
-                <ProviderLogo src={logoFor({ id: row.agent.source.agent })} />
+                <ProviderLogo src={logoOf(row.agent.source.agent)} />
               </span>
             )}
             <span className="yl-ip__name">{row.agent.source.name}</span>
