@@ -1,10 +1,16 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
 import { holdForOffice, type OfficeHold } from './office-hold.js'
-import { commandParts, isOfficeLauncher, readSigner, type Signer } from './office-launcher.js'
+import {
+  commandParts,
+  isOfficeHolder,
+  isOfficeLauncher,
+  readSigner,
+  type Signer,
+} from './office-launcher.js'
 import { projectFilePath } from './project-file-path.js'
 
 // reg.exe is a native program started by its full path, with its arguments as a list: no shell.
@@ -152,6 +158,15 @@ export async function officeOpens(
   read: ReadRegistry = registryString,
   signer: (program: string) => Promise<Signer | null> = async () => null,
 ): Promise<boolean> {
+  return (await officeCommand(extension, read, signer)) !== null
+}
+
+/** The verified open command of `officeOpens` (the person's choice first), or null. */
+export async function officeCommand(
+  extension: string,
+  read: ReadRegistry = registryString,
+  signer: (program: string) => Promise<Signer | null> = async () => null,
+): Promise<string | null> {
   const exts = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\${extension}`
   const chosen = (
     await Promise.all(
@@ -160,7 +175,7 @@ export async function officeOpens(
   ).filter((id): id is string => id !== null)
   const fallback = chosen.length > 0 ? null : await read(`HKCR\\${extension}`, null)
   const ids = chosen.length > 0 ? chosen : fallback === null ? [] : [fallback]
-  if (!isOfficeHandler(extension, ids)) return false
+  if (!isOfficeHandler(extension, ids)) return null
   const commands = await Promise.all(
     ids.map((id) => read(`HKCR\\${id.trim()}\\shell\\open\\command`, null)),
   )
@@ -168,10 +183,26 @@ export async function officeOpens(
   for (const command of commands) {
     if (isOfficeCommand(extension, command)) continue
     const parts = command === null ? null : commandParts(command)
-    if (command === null || !parts) return false
-    if (!isOfficeLauncher(extension, command, await signer(parts.program))) return false
+    if (command === null || !parts) return null
+    if (!isOfficeLauncher(extension, command, await signer(parts.program))) return null
   }
-  return true
+  return commands[0] ?? null
+}
+
+/**
+ * The program and arguments of a verified open command with the file in place of %1 (and %L), or
+ * null when the command takes the file another way (DDE) and must go through the shell.
+ */
+export function commandWithFile(command: string, file: string): [string, string[]] | null {
+  const words = [...command.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2] ?? '')
+  const [program, ...rest] = words
+  if (!program || !rest.some((word) => /%[1L]/i.test(word))) return null
+  const kept = rest.filter((word) => !/^%(?:[02-9*]|u)$/i.test(word))
+  if (kept.some((word) => word.includes('%') && !/^%[1L]$/i.test(word))) return null
+  const args = kept.map((word) => (/^%[1L]$/i.test(word) ? file : word))
+  const expand = (value: string) =>
+    value.replace(/%([^%]+)%/g, (whole, name: string) => process.env[name] ?? whole)
+  return [expand(program), args]
 }
 
 const MARK = '[ZoneTransfer]\r\nZoneId=3\r\n'
@@ -193,6 +224,27 @@ export async function markFromInternet(file: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/**
+ * Starts a verified Office program (or its launcher) with its arguments: by its full path, no shell,
+ * its window shown (`spawnCli` hides windows, which is right for command-line tools, not for Word).
+ * '' once it started, else why not.
+ */
+export function startProgram(program: string, args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    if (!path.isAbsolute(program)) return resolve('not a full path')
+    try {
+      const child = spawn(program, args, { detached: true, stdio: 'ignore', shell: false })
+      child.once('error', (error) => resolve(String(error)))
+      child.once('spawn', () => {
+        child.unref()
+        resolve('')
+      })
+    } catch (error) {
+      resolve(String(error))
+    }
+  })
 }
 
 /** Whether the file's Zone.Identifier stream is exactly the mark this file writes. */
@@ -219,6 +271,8 @@ export type OpenFileDeps = {
   holdScript?: string
   /** The helper script that reads a launcher's signature (office-launcher.ts); without it only WINWORD.EXE and its kin count. */
   signerScript?: string
+  /** `startProgram` unless a test replaces it. */
+  startProgram?: (program: string, args: string[]) => Promise<string>
   /** `markedExactly` unless a test replaces it. */
   markedExactly?: (file: string) => Promise<boolean>
   /** `holdForOffice` unless a test replaces it. */
@@ -275,16 +329,30 @@ export async function openProjectFile(
   const signer = signerScript
     ? (program: string) => readSigner(program, signerScript)
     : async () => null
-  const officeFor =
-    deps.officeOpens ?? ((extension: string) => officeOpens(extension, undefined, signer))
-  if (!(await officeFor(lastExtension(real)))) return show()
+  // The verified open command: started directly below where it takes the file as %1, so the
+  // program that opens is the one checked here (ShellExecute may pick another or ask).
+  let command: string | null = null
+  if (deps.officeOpens) {
+    if (!(await deps.officeOpens(lastExtension(real)))) return show()
+  } else {
+    command = await officeCommand(lastExtension(real), undefined, signer)
+    if (command === null) return show()
+  }
   if (!(await (deps.markFromInternet ?? markFromInternet)(real))) return show()
   // Held still by Windows from here until Office has it open (office-hold.ts): nothing can delete,
   // rename or replace the file, rename its folder or touch the mark. The last checks run while it
   // is held, so the file they pass is the file Office opens. No hold, no open.
   const hold = await (
     deps.holdForOffice ??
-    ((file) => (deps.holdScript ? holdForOffice(file, deps.holdScript) : Promise.resolve(null)))
+    ((held: string) => {
+      const { holdScript } = deps
+      if (!holdScript) return Promise.resolve(null)
+      // Lets go once Office's own program, signed by Microsoft, has the document open.
+      const extension = lastExtension(held)
+      return holdForOffice(held, holdScript, async (program) =>
+        isOfficeHolder(extension, program, await signer(program)),
+      )
+    })
   )(real)
   if (!hold) return show()
   try {
@@ -306,7 +374,10 @@ export async function openProjectFile(
     hold.release()
     throw error
   }
-  const opened = await deps.openPath(real).catch(() => 'failed')
+  const direct = command === null ? null : commandWithFile(command, real)
+  const opened = await (
+    direct ? (deps.startProgram ?? startProgram)(...direct) : deps.openPath(real)
+  ).catch(() => 'failed')
   if (opened !== '') {
     hold.release()
     return 'failed'

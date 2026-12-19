@@ -14,6 +14,8 @@ const script = path.join(
   'hold-for-office.ps1',
 )
 const MARK = '[ZoneTransfer]\r\nZoneId=3\r\n'
+const never = async () => false
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Whether an operation is refused by Windows right now. */
 const refused = async (operation: () => Promise<unknown>) => {
@@ -59,7 +61,7 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
   })
 
   it('while held, Windows refuses every swap and keeps the mark; reading still works', async () => {
-    const hold = await holdForOffice(file, script)
+    const hold = await holdForOffice(file, script, never)
     expect(hold).not.toBeNull()
     try {
       expect(await attempts()).toEqual({
@@ -78,7 +80,7 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
   }, 30000)
 
   it('lets go when released, and everything works again', async () => {
-    const hold = await holdForOffice(file, script)
+    const hold = await holdForOffice(file, script, never)
     expect(hold).not.toBeNull()
     hold?.release()
     // The helper ends as its input closes; give Windows a moment to close the handles.
@@ -107,10 +109,89 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
 
   it('holds nothing for a file without the mark: no hold, so no open', async () => {
     await unlink(stream())
-    await expect(holdForOffice(file, script)).resolves.toBeNull()
+    await expect(holdForOffice(file, script, never)).resolves.toBeNull()
   }, 30000)
 
   it('holds nothing when the helper cannot start', async () => {
-    await expect(holdForOffice(file, path.join(dir, 'no-such-script.ps1'))).resolves.toBeNull()
+    await expect(
+      holdForOffice(file, path.join(dir, 'no-such-script.ps1'), never),
+    ).resolves.toBeNull()
   }, 30000)
+
+  /** A stand-in for Office: another process that keeps the file open (read, sharing read and write). */
+  const holder = async () => {
+    const opener = path.join(dir, 'open-and-wait.ps1')
+    await writeFile(
+      opener,
+      "param([string]$Path)\n$f = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')\nStart-Sleep -Seconds 30\n",
+    )
+    return spawnCli(powershell(), [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      opener,
+      file,
+    ])
+  }
+  /** Whether the hold still stands: the mark cannot be written while it does. */
+  const held = () => refused(() => writeFile(stream(), MARK))
+
+  it('lets go once a process the app accepts as Office has the file open', async () => {
+    const seen: string[] = []
+    const hold = await holdForOffice(file, script, async (program) => {
+      seen.push(program)
+      return path.basename(program).toLowerCase() === 'powershell.exe'
+    })
+    expect(hold).not.toBeNull()
+    hold?.opened()
+    expect(await held()).toBe(true)
+    const other = await holder()
+    try {
+      let free = false
+      for (let tries = 0; tries < 60 && !free; tries++) {
+        await sleep(250)
+        free = !(await held())
+      }
+      expect(free).toBe(true)
+      expect(seen.some((program) => /powershell\.exe$/i.test(program))).toBe(true)
+      // The helper never reports itself.
+      expect(seen).toHaveLength(1)
+    } finally {
+      other.kill()
+    }
+  }, 40000)
+
+  it('keeps holding a file named Word.docx while a holder that is not Office has it open, until the ceiling', async () => {
+    const word = path.join(folder, 'Word.docx')
+    await writeFile(word, 'named like the program')
+    await writeFile(`${word}:Zone.Identifier`, MARK)
+    file = word
+    const seen: string[] = []
+    const hold = await holdForOffice(
+      file,
+      script,
+      async (program) => {
+        seen.push(program)
+        return false
+      },
+      9000,
+    )
+    expect(hold).not.toBeNull()
+    hold?.opened()
+    const other = await holder()
+    try {
+      await sleep(5000)
+      expect(seen.length).toBe(1)
+      expect(await held()).toBe(true)
+      let free = false
+      for (let tries = 0; tries < 40 && !free; tries++) {
+        await sleep(250)
+        free = !(await held())
+      }
+      expect(free).toBe(true)
+    } finally {
+      other.kill()
+    }
+  }, 40000)
 })

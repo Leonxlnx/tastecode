@@ -9,8 +9,7 @@ import { powershell } from './office-hold.js'
  * command instead of WINWORD.EXE: `cvh.exe` (Microsoft Office Client Virtualization Handler) or
  * `sftdde.exe` (Microsoft Application Virtualization DDE Launcher), followed by the package's
  * name, such as "Microsoft Word Starter 2010 ...". Such a launcher counts as Office only when:
- * - its Authenticode signature is Valid (Windows checked the chain to a trusted root), the
- *   signer's subject has O=Microsoft Corporation and the issuer names Microsoft;
+ * - it is signed by Microsoft (`microsoftSigned`);
  * - its file description or product name names Microsoft Office, or its product name is
  *   Microsoft Application Virtualization (that launcher starts whatever package it is told to);
  * - and the command's first argument names the type's own program: Microsoft Word for .docx,
@@ -23,6 +22,52 @@ export type Signer = {
   issuer: string
   description: string
   product: string
+  /** The subject's O= fields as Windows parsed them, joined by | when there are several. */
+  organization: string
+  /** The thumbprint of the root certificate the signer's chain ends in. */
+  root: string
+}
+
+/**
+ * Microsoft's own code-signing roots, by thumbprint: Microsoft Root Certificate Authority (2001;
+ * Office 2010's launchers on this machine end there), Microsoft Root Certificate Authority 2010
+ * (Windows PowerShell here ends there) and Microsoft Root Certificate Authority 2011.
+ */
+const MICROSOFT_ROOTS = new Set([
+  'CDD4EEAE6000AC7F40C3802C171E30148030C072',
+  '3B1EFD3A66EA28B16697394703A72CA340A05BD5',
+  '8F43288AD272F3103B6FB1428485EA3014C0BCFE',
+])
+
+/**
+ * Signed by Microsoft: the Authenticode status is Valid (Windows checked the signature and the
+ * chain), the subject's organization field is exactly Microsoft Corporation (one O=, parsed by
+ * Windows, not matched in the text), and the chain ends in one of Microsoft's own roots.
+ */
+export function microsoftSigned(signer: Signer | null): boolean {
+  return (
+    !!signer &&
+    signer.status === 'Valid' &&
+    signer.organization === 'Microsoft Corporation' &&
+    MICROSOFT_ROOTS.has(signer.root.trim().toUpperCase())
+  )
+}
+
+/** The program each type's document is held open by. */
+const HOLDER = {
+  '.docx': 'winword.exe',
+  '.xlsx': 'excel.exe',
+  '.pptx': 'powerpnt.exe',
+} satisfies Record<string, string>
+
+/**
+ * Whether a process that holds the document open is Office's own program for the type: its program
+ * file is WINWORD.EXE, EXCEL.EXE or POWERPNT.EXE (virtualized or not) and signed by Microsoft.
+ */
+export function isOfficeHolder(extension: string, program: string, signer: Signer | null) {
+  const key = extension.toLowerCase()
+  const want = Object.hasOwn(HOLDER, key) ? HOLDER[key as keyof typeof HOLDER] : null
+  return !!want && path.win32.basename(program).toLowerCase() === want && microsoftSigned(signer)
 }
 
 const APP = {
@@ -47,10 +92,7 @@ export function isOfficeLauncher(extension: string, command: string, signer: Sig
   const app = Object.hasOwn(APP, key) ? APP[key as keyof typeof APP] : null
   const parts = commandParts(command)
   if (!app || !parts || !signer) return false
-  const microsoft =
-    signer.status === 'Valid' &&
-    /(?:^|,\s*)O=Microsoft Corporation(?:,|$)/.test(signer.subject) &&
-    /(?:^|,\s*)O=Microsoft Corporation(?:,|$)/.test(signer.issuer)
+  const microsoft = microsoftSigned(signer)
   const office =
     /\bMicrosoft Office\b/i.test(signer.description) ||
     /\bMicrosoft Office\b/i.test(signer.product) ||
@@ -102,6 +144,8 @@ export function readSigner(program: string, script: string): Promise<Signer | nu
           issuer: text('issuer'),
           description: text('description'),
           product: text('product'),
+          organization: text('organization'),
+          root: text('root'),
         })
       } catch {
         resolve(null)

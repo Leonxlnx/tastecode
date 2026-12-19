@@ -5,7 +5,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { powershell } from './office-hold.js'
-import { commandParts, isOfficeLauncher, readSigner, type Signer } from './office-launcher.js'
+import {
+  commandParts,
+  isOfficeHolder,
+  isOfficeLauncher,
+  microsoftSigned,
+  readSigner,
+  type Signer,
+} from './office-launcher.js'
+import { commandWithFile } from './open-project-file.js'
 import { officeOpens } from './open-project-file.js'
 
 const script = path.join(
@@ -26,6 +34,8 @@ const microsoft = (description: string, product: string): Signer => ({
   issuer: 'CN=Microsoft Code Signing PCA, O=Microsoft Corporation, L=Redmond, C=US',
   description,
   product,
+  organization: 'Microsoft Corporation',
+  root: 'CDD4EEAE6000AC7F40C3802C171E30148030C072',
 })
 const handler = microsoft('Microsoft Office Client Virtualization Handler', 'Microsoft Office 2010')
 const appV = microsoft(
@@ -60,12 +70,33 @@ describe('isOfficeLauncher', () => {
         ...handler,
         subject: 'CN=Microsoft Corporation, O=Someone Else',
         issuer: 'CN=Someone Else CA, O=Someone Else',
+        organization: 'Someone Else',
+        root: '1111111111111111111111111111111111111111',
       }),
     ).toBe(false)
     expect(
       isOfficeLauncher('.docx', STARTER_WORD, microsoft('Windows PowerShell', 'Microsoft Windows')),
     ).toBe(false)
     expect(isOfficeLauncher('.docx', STARTER_WORD, null)).toBe(false)
+    // A crafted name: the subject text says Microsoft, the parsed organization does not.
+    expect(
+      isOfficeLauncher('.docx', STARTER_WORD, {
+        ...handler,
+        subject: 'CN=x, OU=a\, O=Microsoft Corporation, O=Evil Ltd',
+        organization: 'Evil Ltd',
+      }),
+    ).toBe(false)
+    expect(microsoftSigned({ ...handler, organization: 'Microsoft Corporation|Evil Ltd' })).toBe(
+      false,
+    )
+    // Valid, named Microsoft, but the chain ends in someone else's root.
+    expect(microsoftSigned({ ...handler, root: '0000000000000000000000000000000000000000' })).toBe(
+      false,
+    )
+    expect(microsoftSigned(handler)).toBe(true)
+    expect(microsoftSigned({ ...handler, root: '3b1efd3a66ea28b16697394703a72ca340a05bd5' })).toBe(
+      true,
+    )
     expect(isOfficeLauncher('.odt', STARTER_WORD, handler)).toBe(false)
   })
 })
@@ -117,3 +148,32 @@ function registry(command: string, progId = 'Word.Document.12', extension = '.do
         ? command
         : null
 }
+
+describe('isOfficeHolder', () => {
+  it("accepts only the type's own Office program, signed by Microsoft", () => {
+    const word = microsoft('Microsoft Word', 'Microsoft Office 2010')
+    expect(isOfficeHolder('.docx', 'Q:\\Office\\WINWORD.EXE', word)).toBe(true)
+    expect(isOfficeHolder('.xlsx', 'C:\\Office\\EXCEL.EXE', word)).toBe(true)
+    expect(isOfficeHolder('.docx', 'C:\\Office\\EXCEL.EXE', word)).toBe(false)
+    expect(isOfficeHolder('.docx', 'C:\\x\\winword.exe', { ...word, status: 'NotSigned' })).toBe(
+      false,
+    )
+    expect(isOfficeHolder('.docx', 'C:\\x\\notepad.exe', word)).toBe(false)
+    expect(isOfficeHolder('.docx', 'C:\\x\\WINWORD.EXE', null)).toBe(false)
+  })
+})
+
+describe('commandWithFile', () => {
+  it('puts the file in place of %1 and keeps the rest as separate arguments', () => {
+    expect(commandWithFile(STARTER_WORD, 'C:\\chat\\plan.docx')).toEqual([
+      CVH,
+      ['Microsoft Word Starter 2010 9014006604070000', '/n', 'C:\\chat\\plan.docx'],
+    ])
+    expect(
+      commandWithFile('"C:\\Office\\WINWORD.EXE" /n "%1" /o "%u"', 'C:\\a b\\x&y.docx'),
+    ).toEqual(['C:\\Office\\WINWORD.EXE', ['/n', 'C:\\a b\\x&y.docx', '/o']])
+    // DDE: the command takes no file, so it goes through the shell instead.
+    expect(commandWithFile(STARTER_EXCEL, 'C:\\chat\\budget.xlsx')).toBeNull()
+    expect(commandWithFile('"C:\\x\\a.exe" "%1" %ODD%', 'C:\\f.docx')).toBeNull()
+  })
+})
