@@ -6,6 +6,7 @@ import path from 'node:path'
 import type { ThreadInboxStatus } from '@harness/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  lastTurnFailure,
   RUN_INTERRUPTED,
   RUN_STOPPED_BEFORE_START,
   RunGroups,
@@ -475,5 +476,33 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     await groups.keep(started.id, started.runs[0]!.threadId!)
     expect(readFileSync(path.join(source.workPath, 'file.txt'), 'utf8')).toBe('run\n')
     expect(hashFolder(repo)).toBe(repoBefore)
+  })
+
+  it('says why the last turn failed: the server error or the agent error row, first line', () => {
+    const started = {
+      type: 'turn.started',
+      turn: { id: 't', threadId: 'c', status: 'running', createdAt: 1 },
+    }
+    const row = (text: string) => ({
+      type: 'item.completed',
+      item: { id: 'i', turnId: 't', type: 'error', status: 'completed', role: 'assistant', text },
+    })
+    const failed = { type: 'turn.completed', turnId: 't', status: 'failed' }
+    type Events = Parameters<typeof lastTurnFailure>[0]
+    expect(
+      lastTurnFailure([
+        started,
+        row('Claude reached its usage limit.\nBack at 22:10.'),
+        failed,
+      ] as Events),
+    ).toBe('Claude reached its usage limit.')
+    expect(
+      lastTurnFailure([
+        started,
+        { type: 'thread.error', threadId: 'c', message: 'Not installed.' },
+      ] as Events),
+    ).toBe('Not installed.')
+    // An error of an earlier turn is not this turn's reason.
+    expect(lastTurnFailure([row('old'), started, failed] as Events)).toBeUndefined()
   })
 })

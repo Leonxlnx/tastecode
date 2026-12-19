@@ -6,6 +6,7 @@ import {
 } from '@harness/contracts'
 import type {
   ApprovalMode,
+  DomainEvent,
   RunGroup,
   RunGroupRun,
   RunGroupRunResult,
@@ -297,6 +298,22 @@ const STATES = {
 const messageOf = (error: unknown): string => {
   const text = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
   return text.trim() || 'This run could not start.'
+}
+
+/**
+ * Why a chat's last turn failed, in words to show: the server's error for it, or the error
+ * row an agent sent (a usage limit, an API error), first line only. Nothing when the last
+ * turn left neither.
+ */
+export function lastTurnFailure(history: readonly DomainEvent[]): string | undefined {
+  for (let at = history.length - 1; at >= 0; at -= 1) {
+    const event = history[at]!
+    if (event.type === 'thread.error') return event.message.trim() || undefined
+    if (event.type === 'item.completed' && event.item.type === 'error')
+      return event.item.text?.trim().split(/\r?\n/)[0] || undefined
+    if (event.type === 'turn.started') return undefined
+  }
+  return undefined
 }
 
 /** Why a run has no chat: the person stopped the group before its turn came. */

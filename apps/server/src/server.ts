@@ -70,7 +70,7 @@ import type { UsageHistoryService } from './usage-history.js'
 import { usageSummaryWithLimits } from './usage-summary.js'
 import { listWorkspaceBranches, readWorkspace } from './workspace.js'
 import { commitCheckout, createCheckoutBranch, pushCheckout } from './workspace-git.js'
-import { RunGroups, runGroupsEnabled } from './run-groups.js'
+import { lastTurnFailure, RunGroups, runGroupsEnabled } from './run-groups.js'
 import { LifecycleScheduler } from './lifecycle-scheduler.js'
 import {
   localTimeZone,
@@ -600,15 +600,7 @@ export function startServer(
     status: (threadId) => orchestrator.inboxStatus(threadId),
     removeCheckout: (threadId, force) => orchestrator.discardWorktree(threadId, force),
     interrupt: (threadId) => orchestrator.interrupt(threadId),
-    failure: (threadId) => {
-      const history = store.history(threadId)
-      for (let at = history.length - 1; at >= 0; at -= 1) {
-        const event = history[at]!.event
-        if (event.type === 'thread.error') return event.message.trim() || undefined
-        if (event.type === 'turn.started') return undefined
-      }
-      return undefined
-    },
+    failure: (threadId) => lastTurnFailure(store.history(threadId).map(({ event }) => event)),
     folder: (threadId) => store.thread(threadId)?.worktreePath ?? undefined,
   })
   const chatFolders = chatFoldersRoot()
