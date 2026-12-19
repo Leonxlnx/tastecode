@@ -20,7 +20,7 @@ vi.mock('./host', () => ({
   },
 }))
 
-const { stopTask, useTasks } = await import('./tasks')
+const { keyOf, oneLine, shownLine, SHOWN_MAX, stopTask, useTasks } = await import('./tasks')
 const { TasksPane } = await import('./panel/Tasks')
 
 const tell = (message: HostMessage) => act(() => listeners.forEach((listener) => listener(message)))
@@ -82,7 +82,72 @@ describe('the Background tasks tool in the app', () => {
     })
     // A stop for a task that is not running asks nothing.
     const before = sent.length
-    stopTask('th1:b2')
+    stopTask(keyOf('th1', 'b2'))
     expect(sent).toHaveLength(before)
+  })
+
+  it('draws the agent’s text as one bounded plain line, with all of it on hover', () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    // A command padded by 300 spaces and a newline, so a second command would stand apart;
+    // a tab, an escape and a right-to-left override ride along.
+    const padded = `npm run dev${' '.repeat(300)}\nrm -rf ./build\t\u001b[31m\u202egnp.exe`
+    const long = `node serve.js ${'--flag=value '.repeat(60)}`
+    tell({
+      type: 'tasks.list',
+      tasks: [
+        { ...row, id: 'pad', description: padded },
+        { ...row, id: 'long', description: long },
+      ],
+    })
+    const box = document.createElement('div')
+    document.body.append(box)
+    root = createRoot(box)
+    act(() => root!.render(<TasksPane active={false} />))
+    const lines = [...box.querySelectorAll<HTMLElement>('.yl-task[data-status="running"]')].map(
+      (task) => task.querySelector<HTMLElement>('.yl-task__command')!,
+    )
+    const [first, second] = lines.slice(-2)
+    // One line, single spaces, nothing that steers the eye; as text, never as markup.
+    expect(first!.textContent).toBe('npm run dev rm -rf ./build [31m gnp.exe')
+    expect(first!.children).toHaveLength(0)
+    expect(first!.getAttribute('title')).toBe('npm run dev rm -rf ./build [31m gnp.exe')
+    // A long one is drawn up to its bound; the hint carries all of it.
+    const whole = oneLine(long)
+    expect(whole.length).toBeGreaterThan(SHOWN_MAX)
+    expect(second!.textContent).toHaveLength(SHOWN_MAX)
+    expect(second!.textContent).toBe(shownLine(whole))
+    expect(second!.textContent!.endsWith('…')).toBe(true)
+    expect(second!.getAttribute('title')).toBe(whole)
+    const stops = [...box.querySelectorAll<HTMLElement>('.yl-task__stop')].slice(-2)
+    expect(stops[1]!.getAttribute('aria-label')).toBe(`Stop ${shownLine(whole)}`)
+    tell({ type: 'tasks.list', tasks: [] })
+  })
+
+  it('stops the right task when a chat id or a task id holds a colon', () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    // Two pairs that read the same when joined by a colon.
+    const one = { ...row, threadId: 'imported:chat:7', id: 'b:1', description: 'first server' }
+    const two = { ...row, threadId: 'imported', id: 'chat:7:b:1', description: 'second server' }
+    expect(keyOf(one.threadId, one.id)).not.toBe(keyOf(two.threadId, two.id))
+    tell({ type: 'tasks.list', tasks: [one, two] })
+    const box = document.createElement('div')
+    document.body.append(box)
+    root = createRoot(box)
+    act(() => root!.render(<TasksPane active={false} />))
+    const stop = (label: string) =>
+      act(() => box.querySelector<HTMLButtonElement>(`[aria-label="Stop ${label}"]`)!.click())
+    stop('second server')
+    expect(sent.at(-1)).toEqual({ type: 'tasks.stop', threadId: 'imported', taskId: 'chat:7:b:1' })
+    stop('first server')
+    expect(sent.at(-1)).toEqual({ type: 'tasks.stop', threadId: 'imported:chat:7', taskId: 'b:1' })
+    // Only the one the server took off reads stopped.
+    tell({ type: 'tasks.list', tasks: [one] })
+    const states = [...box.querySelectorAll<HTMLElement>('.yl-task')]
+      .filter((task) => task.querySelector('.yl-task__command')!.textContent!.endsWith('server'))
+      .map(
+        (task) =>
+          `${task.querySelector('.yl-task__command')!.textContent}:${task.dataset['status']}`,
+      )
+    expect(states).toEqual(['first server:running', 'second server:stopped'])
   })
 })

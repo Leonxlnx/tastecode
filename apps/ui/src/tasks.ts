@@ -17,6 +17,9 @@ export type Status = 'running' | 'done' | 'failed' | 'stopped'
 
 export type Task = {
   id: string
+  /** A live task's chat and its agent's own id for it: what a Stop names. Never read back
+      out of `id`. */
+  live?: { threadId: string; taskId: string }
   command: string
   from: string
   started: number
@@ -110,11 +113,30 @@ const EXAMPLES: Task[] = [
 let tasks = host.demo ? EXAMPLES : []
 const listeners = new Set<() => void>()
 let feeds: number[] = []
-/** The live tasks' keys (`thread:id`) the user pressed Stop on. */
+/** The live tasks' keys (`keyOf`) the user pressed Stop on. */
 const stopping = new Set<string>()
 let watching = false
 
-const keyOf = (threadId: string, id: string) => `${threadId}:${id}`
+/** One key for a chat's task. Each half is escaped, so no character of a chat id or a task id
+    (a `:` or a `/` included) can make two different pairs read the same. */
+export const keyOf = (threadId: string, id: string) =>
+  `${encodeURIComponent(threadId)}/${encodeURIComponent(id)}`
+
+/**
+ * What an agent calls its task, as one plain line: control characters, line breaks and the
+ * characters that turn the reading direction become spaces, and runs of spaces one. The text
+ * is the agent's, so a row must not be able to look like another command by them.
+ */
+export const oneLine = (text: string) =>
+  text
+    .replace(/[\p{Cc}\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+/** The longest a task's line is drawn; the row's hint carries all of it. */
+export const SHOWN_MAX = 200
+export const shownLine = (line: string) =>
+  line.length > SHOWN_MAX ? `${line.slice(0, SHOWN_MAX - 1)}…` : line
 
 /** The server's list now: new ones join running, gone ones end (stopped when Stop ended them). */
 export function heardTasks(live: readonly BackgroundTaskRow[], now = Date.now()) {
@@ -129,7 +151,8 @@ export function heardTasks(live: readonly BackgroundTaskRow[], now = Date.now())
     .filter((row) => !known.has(keyOf(row.threadId, row.id)))
     .map((row): Task => ({
       id: keyOf(row.threadId, row.id),
-      command: row.description,
+      live: { threadId: row.threadId, taskId: row.id },
+      command: oneLine(row.description),
       from: row.chat,
       started: row.startedAt,
       status: 'running',
@@ -200,10 +223,9 @@ export function stopTask(id: string) {
   if (!host.demo) {
     // The agent ends it; the server's next list takes it off as stopped.
     const task = tasks.find((one) => one.id === id && one.status === 'running')
-    const at = id.indexOf(':')
-    if (!task || at < 0) return
+    if (!task?.live) return
     stopping.add(id)
-    host.send({ type: 'tasks.stop', threadId: id.slice(0, at), taskId: id.slice(at + 1) })
+    host.send({ type: 'tasks.stop', ...task.live })
     return
   }
   set(
