@@ -59,6 +59,9 @@ type Dependencies = {
   providerNames: ReadonlyMap<ProviderId, string>
   /** Providers whose saved sessions TasteCode cannot reopen: their chats go on as copies. */
   copiedProviders?: ReadonlySet<ProviderId>
+  /** Whether this build offers a provider (provider-edition.ts). Absent: every one. A release
+      build lists no chats of the agents it leaves out, so it never offers to bring them in. */
+  offered?(provider: ProviderId): boolean
   readers: readonly ChatImportReader[]
   changed(threadIds: string[]): void
   progress(job: ChatImportJob): void
@@ -107,7 +110,9 @@ export class ChatImportService {
       return spelled
     }
     const saved = new Map<ProviderId, Map<string, ProviderHistorySession>>()
+    const offered = (provider: ProviderId) => this.deps.offered?.(provider) ?? true
     for (const [provider, name] of this.deps.providerNames) {
+      if (!offered(provider)) continue
       const sessions = history?.providers().includes(provider)
         ? history.savedSessions(provider)
         : undefined
@@ -149,8 +154,9 @@ export class ChatImportService {
         sources.push({ ...named, state: 'failed' })
         continue
       }
-      if (chats.length) sources.push({ ...named, state: 'ready' })
-      for (const found of chats) {
+      const kept = chats.filter((found) => offered(found.provider))
+      if (kept.length) sources.push({ ...named, state: 'ready' })
+      for (const found of kept) {
         const saved_ = { ...found, workspacePath: fileUnder(found.workspacePath) }
         const id = `${reader.id}:${saved_.id}`
         const mirrored = saved_.nativeSession

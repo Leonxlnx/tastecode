@@ -193,6 +193,7 @@ async function service(options: {
   source?: ProviderHistorySource
   t3?: string
   opencode?: string
+  offered?: (provider: string) => boolean
 }) {
   const source = options.source ?? codexSource(options.sessions ?? [])
   history = new ProviderHistory(store, [{ provider: 'codex', history: source }], {
@@ -206,6 +207,7 @@ async function service(options: {
     store,
     history: async () => history,
     providerNames: new Map([['codex', 'Codex']]),
+    ...(options.offered ? { offered: options.offered } : {}),
     readers: [
       createT3CodeReader({
         attachmentsDir: path.join(root, 'kept-pictures'),
@@ -248,6 +250,23 @@ describe('chat import scan', () => {
     expect(scan.folders).toEqual([
       { path: site, name: 'site', label: homeLabel(site), isProject: false, missing: false },
     ])
+  })
+
+  it('lists no chats of an agent this build does not offer', async () => {
+    const site = folder('site')
+    const t3 = path.join(root, 't3')
+    t3Database(t3, [
+      { id: 'left-out', folder: site, provider: 'opencode' },
+      { id: 'kept', folder: site, provider: 'claudeAgent' },
+    ])
+    const { service: scanner } = await service({
+      sessions: [session('one', site)],
+      t3,
+      offered: (provider) => provider === 'claude-code',
+    })
+    const scan = await scanner.scan()
+    expect(scan.sources.map(({ id }) => id)).toEqual(['t3-code'])
+    expect(scan.chats.map(({ id }) => id)).toEqual(['t3-code:kept'])
   })
 
   it('leaves out helper sessions and sessions a chat left', async () => {
