@@ -1124,35 +1124,34 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 /* In a narrow chat (a side panel open) the ask's three buttons no longer fit on one line. They
-   used to stack one per line at the right, ragged; now the question takes the line and the
-   buttons share two even columns, Deny and Allow side by side, the session-wide choice under
-   them across both (it comes between them in the page: dense placement moves Allow up). */
+   used to stack one per line at the right, ragged; now the question takes its line and the
+   buttons fill even lines: Deny and Allow side by side when both fit (each as wide as the other
+   in its line), the session-wide choice across the card under them; each across the card when
+   even two do not fit. */
 .yl-tl[data-card] {
   container: yl-ask / inline-size;
 }
 
 @container yl-ask (width < 360px) {
   .yl-tl__ask {
-    display: grid;
-    grid-auto-flow: row dense;
-    grid-template-columns: 1fr 1fr;
     padding-left: 12px;
   }
 
   .yl-tl__ask > .yl-tl__q {
-    grid-column: 1 / -1;
+    flex-basis: 100%;
     margin-bottom: 2px;
   }
 
   .yl-tl__ask > .yl-set__btn {
+    flex: 1 1 0;
     justify-content: center;
-    min-width: 0;
+    min-width: max-content;
   }
 
   .yl-tl__ask > .yl-set__btn:nth-of-type(2):not(:last-child) {
-    grid-column: 1 / -1;
+    flex-basis: 100%;
+    order: 1;
   }
-
   /* What it is on goes under the tool's name when it does not fit beside it, instead of being
      broken letter by letter ("#" over "b"). */
   .yl-tl[data-card] > .yl-tl__paper > .yl-tl__row .yl-tl__words {

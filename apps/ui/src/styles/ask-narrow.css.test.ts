@@ -18,15 +18,15 @@ describe('a permission card in a narrow chat', () => {
     expect(narrow).not.toBe('')
   })
 
-  it('sets its buttons in two even columns instead of a ragged stack', () => {
-    expect(narrow).toMatch(/\.yl-tl__ask \{[^}]*display:\s*grid;[^}]*grid-auto-flow:\s*row dense;/)
-    expect(narrow).toMatch(/grid-template-columns:\s*1fr 1fr;/)
-    expect(narrow).toMatch(/\.yl-tl__ask > \.yl-tl__q \{[^}]*grid-column:\s*1 \/ -1;/)
+  it('sets its buttons in even lines instead of a ragged stack, the session-wide choice last', () => {
+    expect(narrow).toMatch(/\.yl-tl__ask > \.yl-tl__q \{[^}]*flex-basis:\s*100%;/)
     expect(narrow).toMatch(
-      /\.yl-tl__ask > \.yl-set__btn:nth-of-type\(2\):not\(:last-child\) \{[^}]*grid-column:\s*1 \/ -1;/,
+      /\.yl-tl__ask > \.yl-set__btn \{[^}]*flex:\s*1 1 0;[^}]*min-width:\s*max-content;/,
+    )
+    expect(narrow).toMatch(
+      /\.yl-tl__ask > \.yl-set__btn:nth-of-type\(2\):not\(:last-child\) \{[^}]*flex-basis:\s*100%;[^}]*order:\s*1;/,
     )
   })
-
   it('moves what the tool is on under its name rather than breaking it letter by letter', () => {
     expect(narrow).toMatch(/\.yl-tl__words \{[^}]*flex-wrap:\s*wrap;/)
   })
