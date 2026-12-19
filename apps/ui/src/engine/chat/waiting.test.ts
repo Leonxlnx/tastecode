@@ -79,7 +79,7 @@ describe('what waits in a chat', () => {
         createdAt: 10,
       },
     })
-    expect(waiting.of('th')?.[0]?.text).toBe('Browser open · 127.0.0.1:5102')
+    expect(waiting.of('th')?.[0]?.text).toBe('Open a page in the Browser · 127.0.0.1:5102')
   })
 
   it('never lists one twice, and keeps the same list while nothing changes', () => {
