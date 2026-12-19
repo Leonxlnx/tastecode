@@ -663,6 +663,41 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   white-space: pre-line;
 }
 
+/* Formulas (chat/MathFormula.tsx): KaTeX draws in the text's colour (currentColor), so dark and light
+   follow the theme. A display formula wider than the reply scrolls inside itself. Until KaTeX
+   has drawn it, or when it cannot read it, a formula shows its source as plain text. */
+.yl-math {
+  white-space: normal;
+  overflow-wrap: normal;
+}
+
+.yl-math--source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.yl-md__math {
+  margin: 0 0 10px;
+}
+
+.yl-math--display {
+  display: block;
+  max-width: 100%;
+}
+
+/* KaTeX's own 1.21em sets Computer Modern's capitals and digits visibly above the reply's
+   sans-serif; 1.1em matches their height to the prose. */
+.yl-md .katex {
+  font-size: var(--yl-math-size, 1.1em);
+}
+
+.yl-md .katex-display {
+  margin: 0;
+  padding: 4px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
 .yl-md :is(h2, h3, h4, h5, h6) {
   margin: 18px 0 8px;
   color: var(--nd-text);
