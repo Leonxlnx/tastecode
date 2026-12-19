@@ -217,8 +217,26 @@ export function toolUseItemFields(
   return { type: 'tool_call', text: argumentLine ? `${name}\n${argumentLine}` : name }
 }
 
+/**
+ * What of a tool's result is worth showing under its row. Two of Claude Code's tools answer
+ * with words meant only for the model (captured from claude 2.1.3xx): AskUserQuestion repeats
+ * the question and its answer ("Your questions have been answered: ... You can now continue
+ * with these answers in mind."), which the question's own row already shows; Skill says
+ * "Launching skill: <name>", which its row's name already says. Anything else, and any
+ * failure, is kept as it came.
+ */
+export function shownResult(call: Item | undefined, output: string, failed?: boolean): string {
+  if (failed || call?.type !== 'tool_call') return output
+  const name = (call.text ?? '').split('\n', 1)[0]
+  if (name === 'AskUserQuestion' && /^Your questions? (has|have) been answered/.test(output))
+    return ''
+  if (name === 'Skill') return output.replace(/^Launching skill: .*(\n|$)/, '').trim()
+  return output
+}
+
 /** A tool call whose result arrived: same item, finished, output attached. */
-function completedCall(call: Item, output: string, failed: boolean | undefined): Item {
+function completedCall(call: Item, rawOutput: string, failed: boolean | undefined): Item {
+  const output = shownResult(call, rawOutput, failed)
   // The plan is what the call carried. Its result only says whether plan mode ended, which a
   // plan turn refuses on purpose so the user decides: the plan stays as it was handed over.
   if (call.type === 'plan') return { ...call, status: 'completed' }
