@@ -7,13 +7,14 @@ import { describe, expect, it } from 'vitest'
 import { powershell } from './office-hold.js'
 import {
   commandParts,
+  isLaunchedOffice,
   isOfficeHolder,
   isOfficeLauncher,
   microsoftSigned,
   readSigner,
   type Signer,
 } from './office-launcher.js'
-import { commandWithFile } from './open-project-file.js'
+import { commandWithFile, officeEnvironment, startProgram } from './open-project-file.js'
 import { officeOpens } from './open-project-file.js'
 
 const script = path.join(
@@ -172,8 +173,68 @@ describe('commandWithFile', () => {
     expect(
       commandWithFile('"C:\\Office\\WINWORD.EXE" /n "%1" /o "%u"', 'C:\\a b\\x&y.docx'),
     ).toEqual(['C:\\Office\\WINWORD.EXE', ['/n', 'C:\\a b\\x&y.docx', '/o']])
-    // DDE: the command takes no file, so it goes through the shell instead.
+    // A name that starts with - or / stays one argument: the path is always absolute.
+    expect(commandWithFile(STARTER_WORD, 'C:\\chat\\-n.docx')?.[1].at(-1)).toBe('C:\\chat\\-n.docx')
+    expect(commandWithFile('"C:\\Office\\WINWORD.EXE" "%1"', 'C:\\chat\\-o.docx')?.[1]).toEqual([
+      'C:\\chat\\-o.docx',
+    ])
+    // DDE: the command takes no file, so the app shows the file in its folder instead.
     expect(commandWithFile(STARTER_EXCEL, 'C:\\chat\\budget.xlsx')).toBeNull()
     expect(commandWithFile('"C:\\x\\a.exe" "%1" %ODD%', 'C:\\f.docx')).toBeNull()
+  })
+})
+
+describe('isLaunchedOffice', () => {
+  it("names Office Starter's and full Office's programs for their own type only", () => {
+    expect(isLaunchedOffice('.docx', 'Q:\\140066.deu\\Office14\\WINWORDC.EXE')).toBe(true)
+    expect(isLaunchedOffice('.docx', 'C:\\Office\\WINWORD.EXE')).toBe(true)
+    expect(isLaunchedOffice('.xlsx', 'Q:\\x\\EXCELC.EXE')).toBe(true)
+    expect(isLaunchedOffice('.docx', 'Q:\\x\\EXCELC.EXE')).toBe(false)
+    expect(isLaunchedOffice('.docx', 'C:\\x\\notepad.exe')).toBe(false)
+  })
+})
+
+describe('startProgram', () => {
+  it("hands the program none of the app's own variables or credentials", async () => {
+    const env = officeEnvironment({
+      PATH: 'C:\\Windows',
+      SystemRoot: 'C:\\Windows',
+      HARNESS_SERVER_URL: 'x',
+      VITE_HARNESS_SERVER_URL: 'x',
+      ELECTRON_RUN_AS_NODE: '1',
+      NODE_OPTIONS: '--x',
+      ANTHROPIC_API_KEY: 'k',
+      OPENAI_API_KEY: 'k',
+      GH_TOKEN: 't',
+      MY_SECRET: 's',
+    })
+    expect(Object.keys(env).sort()).toEqual(['PATH', 'SystemRoot'])
+    // The real start: a program that writes the names it received.
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'start-program-'))
+    const out = path.join(dir, 'env.json')
+    process.env.HARNESS_PROBE_FOR_TEST = 'must not arrive'
+    try {
+      const started = await startProgram(process.execPath, [
+        '-e',
+        `require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify(Object.keys(process.env)))`,
+      ])
+      expect(typeof started).toBe('object')
+      let names: string[] = []
+      for (let tries = 0; tries < 50 && names.length === 0; tries++) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        names = await import('node:fs/promises')
+          .then(({ readFile }) => readFile(out, 'utf8'))
+          .then((text) => JSON.parse(text) as string[])
+          .catch(() => [])
+      }
+      expect(names.length).toBeGreaterThan(0)
+      expect(names.some((name) => /^HARNESS_|^VITE_|^NODE_OPTIONS$/i.test(name))).toBe(false)
+    } finally {
+      delete process.env.HARNESS_PROBE_FOR_TEST
+    }
+  }, 20000)
+
+  it('refuses a program that is not a full path', async () => {
+    await expect(startProgram('-n.exe', ['/x'])).resolves.toBe('not a full path')
   })
 })

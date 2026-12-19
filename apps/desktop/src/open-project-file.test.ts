@@ -33,7 +33,15 @@ const recorders = () => ({
   platform: 'linux' as NodeJS.Platform,
 })
 type Deps = ReturnType<typeof recorders> &
-  Pick<OpenFileDeps, 'markFromInternet' | 'officeOpens' | 'markedExactly' | 'holdForOffice'>
+  Pick<
+    OpenFileDeps,
+    | 'markFromInternet'
+    | 'officeOpens'
+    | 'markedExactly'
+    | 'holdForOffice'
+    | 'officeCommand'
+    | 'startProgram'
+  >
 
 describe('openProjectFile', () => {
   let root: string
@@ -308,6 +316,35 @@ describe('openProjectFile', () => {
       onWindows()
       delete deps.holdForOffice
       await expect(openProjectFile(at('notes.docx'), root, deps)).resolves.toBe('shown')
+      expect(deps.openPath).not.toHaveBeenCalled()
+    })
+
+    it('starts the verified program itself with the file as its own argument, even a name starting with -', async () => {
+      await writeFile(at('-n.docx'), 'x')
+      const order = onWindows()
+      delete deps.officeOpens
+      deps.officeCommand = vi.fn(async () => '"C:\\Office\\WINWORD.EXE" /n "%1"')
+      const started: string[][] = []
+      deps.startProgram = vi.fn(async (program: string, args: string[]) => {
+        started.push([program, ...args])
+        return { pid: 1, running: () => true }
+      })
+      await expect(openProjectFile(at('-n.docx'), root, deps)).resolves.toBe('')
+      expect(started).toEqual([['C:\\Office\\WINWORD.EXE', '/n', at('-n.docx')]])
+      expect(path.isAbsolute(started[0]?.[2] ?? '')).toBe(true)
+      expect(deps.openPath).not.toHaveBeenCalled()
+      expect(order.at(-1)).toBe('opened')
+    })
+
+    it('shows a file in its folder when the verified command takes it by DDE: no shell, no app chooser', async () => {
+      const order = onWindows()
+      delete deps.officeOpens
+      deps.officeCommand = vi.fn(
+        async () =>
+          '"C:\\AppV\\sftdde.exe" "Microsoft Excel Starter 2010 9014006604070000" Excel /dde',
+      )
+      await expect(openProjectFile(at('sheet.xlsx'), root, deps)).resolves.toBe('shown')
+      expect(order).toEqual([])
       expect(deps.openPath).not.toHaveBeenCalled()
     })
 

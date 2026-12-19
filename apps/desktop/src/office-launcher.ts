@@ -60,6 +60,20 @@ const HOLDER = {
   '.pptx': 'powerpnt.exe',
 } satisfies Record<string, string>
 
+/** The Office programs a launcher may start for each type (Office Starter adds a C: WINWORDC.EXE). */
+const LAUNCHED = {
+  '.docx': ['winword.exe', 'winwordc.exe'],
+  '.xlsx': ['excel.exe', 'excelc.exe'],
+  '.pptx': ['powerpnt.exe'],
+} satisfies Record<string, string[]>
+
+/** Whether a holder started by the verified launcher is named as the type's Office program. */
+export function isLaunchedOffice(extension: string, program: string): boolean {
+  const key = extension.toLowerCase()
+  const names: string[] = Object.hasOwn(LAUNCHED, key) ? LAUNCHED[key as keyof typeof LAUNCHED] : []
+  return names.includes(path.win32.basename(program).toLowerCase())
+}
+
 /**
  * Whether a process that holds the document open is Office's own program for the type: its program
  * file is WINWORD.EXE, EXCEL.EXE or POWERPNT.EXE (virtualized or not) and signed by Microsoft.

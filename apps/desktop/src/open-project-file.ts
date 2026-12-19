@@ -6,6 +6,7 @@ import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
 import { holdForOffice, type OfficeHold } from './office-hold.js'
 import {
   commandParts,
+  isLaunchedOffice,
   isOfficeHolder,
   isOfficeLauncher,
   readSigner,
@@ -231,15 +232,38 @@ export async function markFromInternet(file: string): Promise<boolean> {
  * its window shown (`spawnCli` hides windows, which is right for command-line tools, not for Word).
  * '' once it started, else why not.
  */
-export function startProgram(program: string, args: string[]): Promise<string> {
+/** A started program: its process id, and whether that very process still runs. */
+export type Started = { pid: number; running(): boolean }
+
+/** Our own variables, and anything that looks like a credential: never handed to Office. */
+const OURS =
+  /^(?:HARNESS_|VITE_|ELECTRON|NODE_|NPM_|PNPM_|YOLREN|TASTECODE|SYNTAX_|CLAUDE|CODEX|ANTHROPIC|OPENAI|GROK|XAI_|GEMINI|GOOGLE_|GH_|GITHUB_|CURSOR|OPENCODE|SABLE)|TOKEN|SECRET|PASSWORD|API_?KEY|CREDENTIAL/i
+
+/** The app's environment without its own variables and credentials, for a program it starts. */
+export function officeEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !OURS.test(name)))
+}
+
+/**
+ * Starts a verified Office program (or its launcher) with its arguments: by its full path, no shell,
+ * its window shown (`spawnCli` hides windows, which is right for command-line tools, not for Word),
+ * with `officeEnvironment`. The started process, else why not.
+ */
+export function startProgram(
+  program: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = officeEnvironment(),
+): Promise<Started | string> {
   return new Promise((resolve) => {
     if (!path.isAbsolute(program)) return resolve('not a full path')
     try {
-      const child = spawn(program, args, { detached: true, stdio: 'ignore', shell: false })
+      const child = spawn(program, args, { detached: true, stdio: 'ignore', shell: false, env })
       child.once('error', (error) => resolve(String(error)))
       child.once('spawn', () => {
         child.unref()
-        resolve('')
+        const pid = child.pid
+        if (pid === undefined) return resolve('no process')
+        resolve({ pid, running: () => child.exitCode === null && child.signalCode === null })
       })
     } catch (error) {
       resolve(String(error))
@@ -272,7 +296,9 @@ export type OpenFileDeps = {
   /** The helper script that reads a launcher's signature (office-launcher.ts); without it only WINWORD.EXE and its kin count. */
   signerScript?: string
   /** `startProgram` unless a test replaces it. */
-  startProgram?: (program: string, args: string[]) => Promise<string>
+  startProgram?: (program: string, args: string[]) => Promise<Started | string>
+  /** `officeCommand` unless a test replaces it. */
+  officeCommand?: (extension: string) => Promise<string | null>
   /** `markedExactly` unless a test replaces it. */
   markedExactly?: (file: string) => Promise<boolean>
   /** `holdForOffice` unless a test replaces it. */
@@ -335,9 +361,15 @@ export async function openProjectFile(
   if (deps.officeOpens) {
     if (!(await deps.officeOpens(lastExtension(real)))) return show()
   } else {
-    command = await officeCommand(lastExtension(real), undefined, signer)
-    if (command === null) return show()
+    command = await (
+      deps.officeCommand ?? ((extension: string) => officeCommand(extension, undefined, signer))
+    )(lastExtension(real))
+    // A command that takes the file another way (DDE, as Excel Starter's) would go through the
+    // shell, which may ask which program to use: for a marked file, only shown in its folder.
+    if (command === null || commandWithFile(command, real) === null) return show()
   }
+  // The program the app starts (a launcher such as Office Starter's cvh.exe), once it is started.
+  let launcher: Started | null = null
   if (!(await (deps.markFromInternet ?? markFromInternet)(real))) return show()
   // Held still by Windows from here until Office has it open (office-hold.ts): nothing can delete,
   // rename or replace the file, rename its folder or touch the mark. The last checks run while it
@@ -347,11 +379,21 @@ export async function openProjectFile(
     ((held: string) => {
       const { holdScript } = deps
       if (!holdScript) return Promise.resolve(null)
-      // Lets go once Office's own program, signed by Microsoft, has the document open.
+      // Lets go once Office has the document open: its own program signed by Microsoft, or the
+      // Office program the verified launcher started (its child, while that launcher still runs:
+      // Office Starter's WINWORDC.EXE lives on a virtual drive whose files cannot be read outside).
       const extension = lastExtension(held)
-      return holdForOffice(held, holdScript, async (program) =>
-        isOfficeHolder(extension, program, await signer(program)),
-      )
+      return holdForOffice(held, holdScript, async (program, _pid, parent) => {
+        const started = launcher
+        if (
+          started &&
+          parent === started.pid &&
+          started.running() &&
+          isLaunchedOffice(extension, program)
+        )
+          return true
+        return isOfficeHolder(extension, program, await signer(program))
+      })
     })
   )(real)
   if (!hold) return show()
@@ -376,7 +418,13 @@ export async function openProjectFile(
   }
   const direct = command === null ? null : commandWithFile(command, real)
   const opened = await (
-    direct ? (deps.startProgram ?? startProgram)(...direct) : deps.openPath(real)
+    direct
+      ? (deps.startProgram ?? startProgram)(...direct).then((started) => {
+          if (typeof started === 'string') return started
+          launcher = started
+          return ''
+        })
+      : deps.openPath(real)
   ).catch(() => 'failed')
   if (opened !== '') {
     hold.release()

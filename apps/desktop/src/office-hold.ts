@@ -53,12 +53,12 @@ export const HOLD_CEILING_MS = 10 * 60_000
 /**
  * Holds `file` still, or null when the helper cannot (it did not start, refused, or was slow).
  * After `opened()` it lets go only when a process that has the file open is Office's own program
- * (`isOffice`, given the holder's program path), on `release()`, or after `ceilingMs`.
+ * (`isOffice`, given the holder's program path, process id and parent's process id), on `release()`, or after `ceilingMs`.
  */
 export function holdForOffice(
   file: string,
   script: string,
-  isOffice: (program: string) => Promise<boolean>,
+  isOffice: (program: string, pid: number, parent: number) => Promise<boolean>,
   ceilingMs = HOLD_CEILING_MS,
 ): Promise<OfficeHold | null> {
   return new Promise((resolve) => {
@@ -118,10 +118,10 @@ export function holdForOffice(
           })
           continue
         }
-        // `HOLDER <pid> <program path>`: let go once Office's own program has the document.
-        const holder = /^HOLDER \d+ (.+)$/.exec(line)
-        if (holder?.[1]) {
-          void isOffice(holder[1]).then((office) => {
+        // `HOLDER <pid> <parent pid> <program path>`: let go once Office has the document.
+        const holder = /^HOLDER (\d+) (\d+) (.+)$/.exec(line)
+        if (holder?.[3]) {
+          void isOffice(holder[3], Number(holder[1]), Number(holder[2])).then((office) => {
             if (office) stop()
           })
         }

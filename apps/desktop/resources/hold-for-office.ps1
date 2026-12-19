@@ -6,14 +6,14 @@
 #   A: the file itself, read access, sharing read and write but not delete;
 #   B: its Zone.Identifier stream, read access, sharing read only;
 # and says HELD. After the app says OPENED it reports every other process that has the file open
-# (Windows' Restart Manager), once each, as `HOLDER <pid> <program path>`. The app checks the
+# (Windows' Restart Manager), once each, as `HOLDER <pid> <parent pid> <program path>`. The app checks the
 # program (office-launcher.ts) and says RELEASE once Office's own program holds the document: it
 # was read with the mark in place. It lets go at once when its input closes (the app quit or
 # gave up), after fifteen minutes at the latest, and Windows closes both handles if it is killed.
 param([Parameter(Mandatory = $true)][string]$Path)
 
 $ErrorActionPreference = 'Stop'
-foreach ($module in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility') {
+foreach ($module in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility', 'CimCmdlets') {
   try { Import-Module (Join-Path $PSHOME "Modules\$module\$module.psd1") } catch { }
 }
 
@@ -122,7 +122,9 @@ try {
     foreach ($holder in [OfficeHold]::Holders($Path)) {
       if ($reported.ContainsKey($holder.Key)) { continue }
       $reported[$holder.Key] = $true
-      [Console]::Out.WriteLine("HOLDER $($holder.Key) $($holder.Value)")
+      $parent = 0
+      try { $parent = [int](Get-CimInstance Win32_Process -Filter "ProcessId=$($holder.Key)").ParentProcessId } catch { }
+      [Console]::Out.WriteLine("HOLDER $($holder.Key) $parent $($holder.Value)")
       [Console]::Out.Flush()
     }
   }

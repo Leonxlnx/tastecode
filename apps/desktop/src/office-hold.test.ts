@@ -194,4 +194,25 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
       other.kill()
     }
   }, 40000)
+
+  it('keeps holding when Windows reports no holder at all (a Restart Manager failure), until the ceiling', async () => {
+    // A stand-in helper: says HELD, then reports nothing, and logs what the app tells it.
+    const log = path.join(dir, 'fake.log')
+    const fake = path.join(dir, 'fake-hold.ps1')
+    await writeFile(
+      fake,
+      `param([string]$Path)\n[Console]::Out.WriteLine('HELD')\n[Console]::Out.Flush()\nwhile ($null -ne ($l = [Console]::In.ReadLine())) { Add-Content -LiteralPath '${log}' $l }\nAdd-Content -LiteralPath '${log}' 'EXIT'\n`,
+    )
+    const hold = await holdForOffice(file, fake, async () => true, 4000)
+    expect(hold).not.toBeNull()
+    hold?.opened()
+    await sleep(2500)
+    expect((await readFile(log, 'utf8')).split(/\r?\n/).filter(Boolean)).toEqual(['OPENED'])
+    await sleep(3500)
+    expect((await readFile(log, 'utf8')).split(/\r?\n/).filter(Boolean)).toEqual([
+      'OPENED',
+      'RELEASE',
+      'EXIT',
+    ])
+  }, 30000)
 })
