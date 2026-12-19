@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { CapabilitiesSchema, DomainEventSchema, ItemSchema, ModelSchema } from './domain.js'
+import {
+  ApprovalModeSchema,
+  CapabilitiesSchema,
+  DomainEventSchema,
+  ItemSchema,
+  ModelSchema,
+} from './domain.js'
 import {
   BROWSER_CONSOLE_MAX,
   BROWSER_PNG_MAX,
@@ -179,8 +185,13 @@ describe('domain events', () => {
   })
 
   it('says when the access mode answered a waiting approval, and only that', () => {
-    const byMode = { type: 'approval.resolved', id: 'a1', by: 'mode' }
+    const byMode = { type: 'approval.resolved', id: 'a1', by: 'mode', mode: 'auto' }
     expect(DomainEventSchema.parse(byMode)).toEqual(byMode)
+    // The mode it names is one of the access modes, no other value.
+    const resolved = DomainEventSchema.options.find(
+      (option) => option.shape.type.value === 'approval.resolved',
+    )!
+    expect(resolved.shape.mode.unwrap().options).toEqual(ApprovalModeSchema.options)
     // Older servers and every other ending send no `by`.
     expect(DomainEventSchema.parse({ type: 'approval.resolved', id: 'a1' })).toEqual({
       type: 'approval.resolved',
