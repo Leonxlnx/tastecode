@@ -235,6 +235,8 @@ export function describe(
   const fields: Record<string, unknown> = args && !Array.isArray(args) ? args : {}
   const path = label(str(fields['file_path'] || fields['notebook_path'] || fields['path']), cwd)
   const some = (detail: string) => (detail ? { detail } : {})
+  // A search whose pattern hasn't streamed in yet says what it does, not "for in the folder".
+  const pattern = str(fields['pattern'])
   switch (name) {
     case 'Read':
       return { tool: 'read', title: TOOL.read, ...some(path) }
@@ -242,19 +244,20 @@ export function describe(
       return {
         tool: 'search',
         title: TOOL.search,
-        ...some(oneLine(globWords(str(fields['pattern']), str(fields['path']), cwd))),
+        ...some(pattern && oneLine(globWords(pattern, str(fields['path']), cwd))),
       }
     case 'Grep':
       return {
         tool: 'search',
         title: TOOL.search,
         ...some(
-          oneLine(
-            grepWords(str(fields['pattern']), str(fields['path']), cwd, {
-              glob: str(fields['glob']),
-              type: str(fields['type']),
-            }),
-          ),
+          pattern &&
+            oneLine(
+              grepWords(pattern, str(fields['path']), cwd, {
+                glob: str(fields['glob']),
+                type: str(fields['type']),
+              }),
+            ),
         ),
       }
     case 'WebFetch':
@@ -276,6 +279,8 @@ export function describe(
       return { tool: 'other', title: TOOL.question }
     case 'ExitPlanMode':
       return { tool: 'other', title: TOOL.plan, ...some(oneLine(str(fields['plan']), 120)) }
+    case 'TodoWrite':
+      return { tool: 'other', title: TOOL.todos }
   }
   // Any other agent's tool: told by what its name says it does.
   const lower = name.toLowerCase()

@@ -65,7 +65,7 @@ import {
   type Own,
 } from '../features/answers/answers'
 import { OwnAnswer } from '../features/answers/OwnAnswer'
-import { ALLOW_TURN, turnScoped } from '../engine/chat/words'
+import { ALLOW_TURN, rowTitle, turnScoped } from '../engine/chat/words'
 import { copyText } from '../clipboard'
 import { FilesRoot as ChatFolder } from '../features/links/ChatLinks'
 import { useRepo } from '../features/git/where'
@@ -302,7 +302,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             {item.state === 'running' ? <RunningIcon kind="chase" /> : <Icon size={14} />}
           </span>
           <span className="yl-tl__words">
-            <span className="yl-tl__title">{item.title}</span>
+            <span className="yl-tl__title">{rowTitle(item)}</span>
             {item.detail && (
               <span className="yl-tl__detail" data-mono={item.tool === 'run' || undefined}>
                 {/* A file of the chat's folder by its place in it, never its long full path. */}
