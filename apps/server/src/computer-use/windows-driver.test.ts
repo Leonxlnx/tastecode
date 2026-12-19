@@ -222,9 +222,18 @@ describe('Windows computer-use driver', () => {
   it('never sends a picture without covering the app, and fails when it cannot', () => {
     // Listed before the capture (no list, no picture) and covered before it is encoded.
     expect(WINDOWS_HELPER_SCRIPT).toMatch(
-      /int\[\] before = TopWindows\(\);[\s\S]*CopyFromScreen[\s\S]*Cover\(picture, sw, sh, label, before\);[\s\S]*picture\.Save/,
+      /int\[\] before = OwnWindows\(\);[\s\S]*full = Capture\(sw, sh\);[\s\S]*after = OwnWindows\(\);[\s\S]*SameRects\(before, after\)[\s\S]*Cover\(picture, sw, sh, label, rects\.ToArray\(\)\);[\s\S]*picture\.Save/,
     )
     expect(WINDOWS_HELPER_SCRIPT).toMatch(/no screenshot was taken/)
+    // A window that kept moving: three captures at most, then no picture.
+    expect(WINDOWS_HELPER_SCRIPT).toMatch(
+      /attempt == 2\) throw new Exception\("The app's windows kept moving, so no screenshot was taken/,
+    )
+    // Windows seen in any read of this screenshot, and the previous one's within a second.
+    expect(WINDOWS_HELPER_SCRIPT).toMatch(/rects\.AddRange\(after\);/)
+    expect(WINDOWS_HELPER_SCRIPT).toMatch(
+      /TotalMilliseconds < 1000\) rects\.AddRange\(previousRects\)/,
+    )
   })
 
   it("passes the helper's own refusal on", async () => {
