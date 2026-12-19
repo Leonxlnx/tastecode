@@ -229,7 +229,10 @@ export function ImportPicker({
           looking
             ? null
             : total === 0
-              ? 'No chats left to bring in.'
+              ? // "Left" only once something was brought in; on a first start nothing ever was.
+                job || imports.chats.some((one) => one.imported)
+                ? 'No chats left to bring in.'
+                : 'No chats found on this computer.'
               : query.trim()
                 ? 'Nothing matches the search.'
                 : 'No chats in this time.'

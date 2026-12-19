@@ -276,6 +276,19 @@ describe('Settings › Import chats', () => {
     expect(fake.started.at(-1)).toEqual(['claude-code:c', 'codex:d', 't3-code:t'])
   })
 
+  it('says none were found, not none are left, when nothing was ever brought in', async () => {
+    fake.imports = { ...SCANNED, chats: [] }
+    await draw()
+    expect(text()).toContain('No chats found on this computer.')
+    expect(text()).not.toContain('left to bring in')
+  })
+
+  it('says none are left once everything found was brought in', async () => {
+    fake.imports = { ...SCANNED, chats: SCANNED.chats.map((one) => ({ ...one, imported: true })) }
+    await draw()
+    expect(text()).toContain('No chats left to bring in.')
+  })
+
   it('never shows a part count as final while it is still looking', async () => {
     fake.imports = {
       ...SCANNED,
