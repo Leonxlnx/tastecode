@@ -12,6 +12,7 @@ import {
   configureEmbeddedBrowser,
   guestPartition,
   isAgentSessionGuest,
+  isLocalFileUrl,
   setAgentDrivenGuest,
 } from './embedded-browser.js'
 import { KEY_HELD_MS, MAX_OPEN_POPUPS, POPUP_GESTURE_MS } from './browser-popups.js'
@@ -358,6 +359,91 @@ describe('embedded browser guest', () => {
     beforeRequest({ resourceType: 'image', url: 'https://example.com/image.png' }, subresource)
     expect(subresource).toHaveBeenCalledWith({ cancel: false })
     expect(guestListeners.has('did-start-navigation')).toBe(false)
+  })
+
+  it('shows a file on this computer only in the user’s own tab, never from the web', () => {
+    expect(isLocalFileUrl('file:///C:/work/site/index.html')).toBe(true)
+    expect(isLocalFileUrl('file:///home/a/index.html')).toBe(true)
+    expect(isLocalFileUrl('file://server/share/a.html')).toBe(false)
+    expect(isLocalFileUrl('https://example.com/')).toBe(false)
+    // What an agent's tools may load stays the web.
+    expect(() => browserGuestUrl('file:///C:/work/site/index.html')).toThrow('Invalid browser URL')
+
+    const owner = ownerHarness()
+    const newSession = () => ({
+      webRequest: { onBeforeRequest: vi.fn() },
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      on: vi.fn(),
+    })
+    const agentSession = newSession()
+    const userSession = newSession()
+    configureEmbeddedBrowser(owner.contents, {
+      agentSession: () => agentSession as never,
+      userSession: () => userSession as never,
+    })
+
+    const willAttach = owner.listener('will-attach-webview')
+    const page = 'file:///C:/work/site/index.html'
+    const user = { preventDefault: vi.fn() }
+    willAttach(user, {}, { src: page })
+    expect(user.preventDefault).not.toHaveBeenCalled()
+    const agent = { preventDefault: vi.fn() }
+    willAttach(agent, { partition: AGENT_BROWSER_REQUEST }, { src: page })
+    expect(agent.preventDefault).toHaveBeenCalledOnce()
+    const share = { preventDefault: vi.fn() }
+    willAttach(share, {}, { src: 'file://server/share/a.html' })
+    expect(share.preventDefault).toHaveBeenCalledOnce()
+
+    const attach = (session: ReturnType<typeof newSession>, at: string) => {
+      const listeners = new Map<string, (...args: any[]) => void>()
+      const guest = {
+        getType: () => 'webview',
+        getURL: vi.fn(() => at),
+        getUserAgent: () => '',
+        setUserAgent: vi.fn(),
+        on: vi.fn((name: string, listener: (...args: any[]) => void) =>
+          listeners.set(name, listener),
+        ),
+        loadURL: vi.fn(async () => undefined),
+        setWindowOpenHandler: vi.fn(),
+        session,
+      }
+      owner.listener('did-attach-webview')({}, guest)
+      return { guest, listeners }
+    }
+    const navigate = (tab: ReturnType<typeof attach>, url: string) => {
+      const event = { preventDefault: vi.fn() }
+      tab.listeners.get('will-navigate')?.(event, url)
+      return event.preventDefault.mock.calls.length === 0
+    }
+
+    // A local page links to the file beside it; the web never reaches a file.
+    const localTab = attach(userSession, page)
+    expect(navigate(localTab, 'file:///C:/work/site/about.html')).toBe(true)
+    const webTab = attach(userSession, 'https://example.com/')
+    expect(navigate(webTab, 'file:///C:/work/site/about.html')).toBe(false)
+    const agentTab = attach(agentSession, page)
+    expect(navigate(agentTab, 'file:///C:/work/site/about.html')).toBe(false)
+
+    // A file the app loaded stays in the user's tab; in the agent's it is unloaded.
+    localTab.listeners.get('did-navigate')?.({}, page)
+    expect(localTab.guest.loadURL).not.toHaveBeenCalled()
+    agentTab.listeners.get('did-navigate')?.({}, page)
+    expect(agentTab.guest.loadURL).toHaveBeenCalledWith('about:blank')
+
+    // Page loads: a local file passes only in the user's session.
+    const ask = (session: ReturnType<typeof newSession>, url: string) => {
+      const callback = vi.fn()
+      session.webRequest.onBeforeRequest.mock.calls[0]![1](
+        { resourceType: 'mainFrame', url },
+        callback,
+      )
+      return callback.mock.calls[0]![0]
+    }
+    expect(ask(userSession, page)).toEqual({ cancel: false })
+    expect(ask(agentSession, page)).toEqual({ cancel: true })
+    expect(ask(userSession, 'file://server/share/a.html')).toEqual({ cancel: true })
   })
 
   it('gives the agent session only for the exact agent request, the user session otherwise', () => {

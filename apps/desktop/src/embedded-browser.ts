@@ -187,7 +187,10 @@ export function configureEmbeddedBrowser(
     // opens a pop-up window only under its own rules.
     ;(webPreferences as WebPreferences & { disablePopups?: boolean }).disablePopups = false
 
-    if (!isBrowserGuestUrl(params['src'], true)) event.preventDefault()
+    const src = params['src']
+    // A file on this computer only in the user's own tab (the app asks for it: features/links).
+    const userTab = webPreferences.partition === BROWSER_PARTITION
+    if (!isBrowserGuestUrl(src, true) && !(userTab && isLocalFileUrl(src))) event.preventDefault()
   })
 
   owner.on('did-attach-webview', (_event, guest) => {
@@ -366,8 +369,13 @@ export function guardBrowserContents(
     window.destroy()
   })
 
+  // The user's own tab may show a file on this computer, which the app opens there; a page goes
+  // from one such file to another (a link in a local page), never from the web to a file.
+  const userTab = () => browserSessionKind(contents.session) === 'user'
   contents.on('will-navigate', (event, url) => {
-    if (!isBrowserGuestUrl(url)) event.preventDefault()
+    if (isBrowserGuestUrl(url)) return
+    if (userTab() && isLocalFileUrl(url) && isLocalFileUrl(contents.getURL())) return
+    event.preventDefault()
   })
   contents.on('will-redirect', (event, url) => {
     if (!isBrowserGuestUrl(url)) event.preventDefault()
@@ -377,7 +385,7 @@ export function guardBrowserContents(
     gate.reset()
     pressed.reset()
     // A page that still ends up off the web gets unloaded.
-    if (!isBrowserGuestUrl(url, true)) {
+    if (!isBrowserGuestUrl(url, true) && !(userTab() && isLocalFileUrl(url))) {
       void contents.loadURL('about:blank').catch(() => {})
     }
   })
@@ -401,6 +409,20 @@ function isBrowserGuestUrl(value: unknown, allowBlank = false): value is string 
     // page pull link-local metadata endpoints or LAN services into this
     // shared session.
     return url.protocol === 'http:' && isLoopbackHostname(url.hostname)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A file on this computer: a file: address with no host (a share on another machine, \\host\a,
+ * is never one).
+ */
+export function isLocalFileUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  try {
+    const url = new URL(value)
+    return url.protocol === 'file:' && url.hostname === ''
   } catch {
     return false
   }
@@ -468,6 +490,7 @@ export function configureBrowserSession(
       cancel:
         details.resourceType === 'mainFrame' &&
         !isBrowserGuestUrl(details.url, true) &&
+        !(kind === 'user' && isLocalFileUrl(details.url)) &&
         !isExtensionBackground(details.url, details.webContents),
     })
   })

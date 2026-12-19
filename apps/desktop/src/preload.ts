@@ -125,6 +125,8 @@ const api = {
   cancelPreviewCapture: (requestId: string): Promise<void> =>
     ipcRenderer.invoke('harness:cancelPreviewCapture', requestId),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('harness:openExternal', url),
+  /** The Browser panel loads a file on this computer in the user's own tab (embedded-browser.ts). */
+  browserShowsFiles: true,
   getDiagnosticsEnabled: (): Promise<boolean> =>
     ipcRenderer.invoke('harness:getDiagnosticsEnabled'),
   setDiagnosticsEnabled: (enabled: boolean): Promise<boolean> =>
