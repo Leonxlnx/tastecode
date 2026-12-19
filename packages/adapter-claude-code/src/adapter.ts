@@ -48,6 +48,8 @@ import {
   toolUseItemFields,
   toUsage,
   type ClaudeEvent,
+  newFileDiff,
+  writesNewFile,
 } from './events.js'
 import { readClaudeSessionRecords } from './history.js'
 import type { SavedRecord } from './history-items.js'
@@ -857,7 +859,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #streamMessageId: string | undefined
   readonly #streamBlocks = new Map<number, StreamBlock>()
   /** Edit calls whose input still streams, by block index: their path is read early. */
-  readonly #streamPaths = new Map<number, { itemId: string; path: PartialPath }>()
+  readonly #streamPaths = new Map<number, { itemId: string; tool: string; path: PartialPath }>()
   readonly #streamItems = new Map<string, Item>()
   /** Tool calls awaiting their result, by tool_use id, so the result lands on the call. */
   readonly #toolCalls = new Map<string, Item>()
@@ -2316,7 +2318,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#subagents.spawn(raw.id, raw.name, input)
         this.#streamItems.set(id, item)
         if (item.type === 'file_change' && !item.path)
-          this.#streamPaths.set(index, { itemId: id, path: new PartialPath() })
+          this.#streamPaths.set(index, { itemId: id, tool: raw.name, path: new PartialPath() })
         this.emit('event', { type: 'item.started', item: this.#subagents.withSnapshot(item) })
         return
       }
@@ -2366,7 +2368,13 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         if (!item || item.status !== 'started' || item.path) return
         // The row names its file while the rest of the input (a whole file, for a Write)
         // still streams; the full call replaces this when it arrives.
-        const named: Item = { ...item, path }
+        // A Write names a new file (Write) unless that file is there already (an edit).
+        const named: Item =
+          pending.tool === 'Write'
+            ? writesNewFile(path, this.#workspacePath)
+              ? { ...item, path, text: newFileDiff(path), linesAdded: 0, linesRemoved: 0 }
+              : withoutDiff({ ...item, path })
+            : { ...item, path }
         this.#streamItems.set(named.id, named)
         this.emit('event', { type: 'item.started', item: this.#subagents.withSnapshot(named) })
         return
@@ -2730,6 +2738,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!this.#promptQueue) throw new Error('Claude Code prompt stream is not running')
     return this.#promptQueue
   }
+}
+
+/** An edit with nothing to show yet: its provisional diff and counts dropped. */
+function withoutDiff(item: Item): Item {
+  const { text: _text, linesAdded: _added, linesRemoved: _removed, ...rest } = item
+  return rest
 }
 
 function approvalRequest(

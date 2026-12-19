@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { isAbsolute, resolve } from 'node:path'
 import type { DomainEvent, Item, Usage } from '@harness/contracts'
 import { JsonRpcValueSchema } from '@harness/proc'
 import { z } from 'zod'
@@ -200,7 +202,11 @@ export function toolUseItemFields(
   }
   if (EDIT_TOOLS.has(name)) {
     const path = String(input['file_path'] ?? input['notebook_path'] ?? '')
-    const diff = editDiff(name, path, input)
+    // A Write whose text hasn't arrived yet (its input still streams) is a new file until
+    // shown otherwise: its row says Write from the start, not a bare Edit.
+    const diff =
+      editDiff(name, path, input) ??
+      (name === 'Write' && typeof input['content'] !== 'string' ? newFileDiff(path) : undefined)
     return {
       type: 'file_change',
       path,
@@ -276,6 +282,26 @@ export function writtenOver(item: Item, output: string, result: unknown): Item {
   return { ...item, text: item.text.replace(NEW_FILE_HEADER, `\n--- a/${item.path}\n`) }
 }
 
+/**
+ * A new file with no lines yet: the header of a creation and one empty hunk, so a reader of
+ * the diff sees a file being created (and counts nothing) while a Write's text still streams.
+ */
+export function newFileDiff(path: string): string {
+  return ['--- /dev/null', `+++ ${path ? `b/${path}` : '/dev/null'}`, '@@ -0,0 +0,0 @@'].join('\n')
+}
+
+/**
+ * Whether a Write whose path has just streamed in creates its file: true unless the file is
+ * there already (then the Write is an edit of it). Read once per Write.
+ */
+export function writesNewFile(file: string, cwd: string): boolean {
+  const full = isAbsolute(file) ? file : cwd ? resolve(cwd, file) : ''
+  try {
+    return !full || !existsSync(full)
+  } catch {
+    return true
+  }
+}
 /** The edit tools describe a change as strings; the transcript wants a diff. */
 function editDiff(name: string, path: string, input: ToolInput): string | undefined {
   const lines = (value: unknown) =>

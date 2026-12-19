@@ -7,7 +7,7 @@
  * The words for tools and their details follow the desktop host's (host/chat/describe.ts),
  * which this stands in for.
  */
-import type { ChatItem, ChatToolKind } from '@yolren/contracts'
+import type { ChatHunk, ChatItem, ChatToolKind } from '@yolren/contracts'
 import { PRODUCT_NAME } from '../../product'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
 import { parseJsonSequence } from '../lib/tool-call-text.js'
@@ -354,6 +354,11 @@ function helper(id: string, item: Item, agent: Subagent): ToolRow {
   }
 }
 
+const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
+  const shown = hunks.filter((hunk) => hunk.lines.length > 0)
+  return shown.length > 0 ? { hunks: capped(shown) } : {}
+}
+
 /**
  * A command, a file change, a tool call, or something the adapter didn't recognise, as a
  * tool row under `id`. Anything with no row of its own still shows, by its name with its text.
@@ -388,9 +393,8 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
       ...(path ? { detail: path } : {}),
       state: stateOf(item),
       ...(path ? { file: { path, added, removed, ...(created ? { created } : {}) } } : {}),
-      ...(files.length > 0
-        ? { hunks: capped(files.flatMap((file) => file.hunks)) }
-        : clip(item.text)),
+      // A file still being written has a header and no lines yet: nothing to open.
+      ...(files.length > 0 ? withLines(files.flatMap((file) => file.hunks)) : clip(item.text)),
     }
   }
   if (item.type === 'tool_call') {
