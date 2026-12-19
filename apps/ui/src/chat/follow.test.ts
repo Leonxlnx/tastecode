@@ -172,6 +172,17 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('leaves room for a walking block in the first frame behind a chunk of text', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 250
+    layout()
+    const was = size.top
+    frame()
+    expect(size.top - was).toBeLessThanOrEqual(24.001)
+    follower.stop()
+  })
+
   it('goes to the end at the old pace when sent there', () => {
     const { box, inner, size } = scroller(5000, 500)
     const follower = followEnd(box, inner)
