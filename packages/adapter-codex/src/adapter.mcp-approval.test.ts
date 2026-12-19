@@ -79,7 +79,8 @@ describe('Codex MCP tool approval', () => {
         id: expect.any(String),
         kind: 'permissions',
         command: 'Allow the elicit MCP server to run tool "ask"?\n{\n  "question": "name?"\n}',
-        reason: 'Ask the user for their name',
+        // Named as the call's row is (`server.tool`, then its arguments as a JSON line).
+        reason: 'elicit.ask\nAsk the user for their name\n{"question":"name?"}',
         createdAt: expect.any(Number),
       },
     ])
@@ -110,8 +111,10 @@ describe('Codex MCP tool approval', () => {
     })
     await Promise.resolve()
 
-    expect(requested()[0]).toMatchObject({ command: capturedToolApproval.message })
-    expect(requested()[0]).not.toHaveProperty('reason')
+    expect(requested()[0]).toMatchObject({
+      command: capturedToolApproval.message,
+      reason: 'elicit.ask\n{}',
+    })
     adapter.respondToApproval(requested()[0]!.id, 'approve-session')
 
     await expect(answer).resolves.toEqual({ action: 'accept', content: null, _meta: null })
@@ -131,6 +134,35 @@ describe('Codex MCP tool approval', () => {
     await Promise.resolve()
 
     expect(requested()[0]?.command).toBe(capturedToolApproval.message)
+  })
+
+  it("names the app's own Browser tool as its row does, so the card says what it does", async () => {
+    const { adapter, requested, ask } = await adapterWithRequests()
+    open = adapter
+    void ask({
+      ...capturedToolApproval,
+      serverName: 'tastecode',
+      message: 'Allow the tastecode MCP server to run tool "browser_open"?',
+      _meta: {
+        codex_approval_kind: 'mcp_tool_call',
+        tool_description: 'Open a page in the Browser.',
+        tool_params: { url: 'https://example.com/' },
+      },
+    })
+    await Promise.resolve()
+
+    expect(requested()[0]?.reason).toBe(
+      'tastecode.browser_open\nOpen a page in the Browser.\n{"url":"https://example.com/"}',
+    )
+  })
+
+  it('keeps the description alone when the message names no tool', async () => {
+    const { adapter, requested, ask } = await adapterWithRequests()
+    open = adapter
+    void ask({ ...capturedToolApproval, message: 'Allow this?' })
+    await Promise.resolve()
+
+    expect(requested()[0]?.reason).toBe('Ask the user for their name')
   })
 
   it('stops the turn after Stop the turn, since Codex only skips the cancelled tool', async () => {

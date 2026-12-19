@@ -52,7 +52,7 @@ function tellLimits(was: Agent[], now: Agent[]) {
       const back = account.until ?? full?.resetsAt
       showNotification(
         `${agent.name} reached its limit`,
-        `${nameOf(agent, account)} used up its ${full?.label.toLowerCase() ?? 'limit'}.${back ? ` Back ${when(back)}.` : ''} Chats on it stop until then.`,
+        `${nameOf(agent, account)} has reached its ${limitName(full?.label)}.${back ? ` Back ${when(back)}.` : ''} Chats on it stop until then.`,
         '',
       )
     }
@@ -235,6 +235,18 @@ export function nameOf(agent: Agent, account: AgentAccount) {
       .slice(0, Math.max(at, 0))
       .filter((one) => !one.label && !one.email && plainName(agent, one) === plain).length
   return place > 1 ? `${plain} ${place}` : plain
+}
+
+/**
+ * A limit's name as a sentence has it: "5-hour limit", "session limit", "weekly limit". The
+ * server's labels differ by agent ("5 hours", "Session", "Weekly limit"), so one that has no
+ * "limit" in it gets one, and a bare count of hours is joined with a hyphen.
+ */
+export function limitName(label: string | undefined) {
+  if (!label) return 'usage limit'
+  const hours = /^(\d+) hours?$/i.exec(label.trim())
+  if (hours) return `${hours[1]}-hour limit`
+  return (/limit/i.test(label) ? label : `${label} limit`).toLowerCase()
 }
 
 export function tightest(account: AgentAccount): AgentLimit | undefined {
