@@ -257,3 +257,13 @@
 .yl-ip[data-state='running'] .yl-ip__list {
   opacity: 0.6;
 }
+
+.yl-ip__unread {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 4px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 16px var(--font-ui);
+}

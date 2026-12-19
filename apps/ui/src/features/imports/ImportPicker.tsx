@@ -65,6 +65,14 @@ const plural = (count: number, one: string, many = `${one}s`) =>
 
 const OVERSCAN = 6
 
+/** "Couldn’t read Claude Code’s chats yet. Trying again." The engine asks again by itself. */
+export function unreadLine(names: readonly string[]): string {
+  const whose =
+    names.length === 1
+      ? `${possessive(names[0]!)} chats`
+      : `the chats of ${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+  return `Couldn’t read ${whose} yet. Trying again.`
+}
 export function ImportPicker({
   preset = 'recent',
   onSkip,
@@ -80,12 +88,20 @@ export function ImportPicker({
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
   // Ids ticked; filled once with the preset as soon as the scan has finished.
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set())
-  const seeded = useRef(false)
+  // Per source, once its listing is in: a source that could not be read at first and lists
+  // later gets the preset too.
+  const seeded = useRef<ReadonlySet<string>>(new Set())
   const looking = !imports.known || imports.scanning
-  if (!seeded.current && !looking) {
-    seeded.current = true
-    if (preset !== 'none') setChosen(new Set(idsIn(groups, -Infinity)))
+  if (!looking) {
+    const fresh = groups.filter(
+      (agent) => agent.source.state === 'ready' && !seeded.current.has(agent.source.id),
+    )
+    if (fresh.length) {
+      seeded.current = new Set([...seeded.current, ...fresh.map((agent) => agent.source.id)])
+      if (preset !== 'none') setChosen((was) => flipped(was, idsIn(fresh, -Infinity), true))
+    }
   }
+  const unread = imports.sources.filter((source) => source.state === 'failed')
 
   // Opened again: look again, so what came in elsewhere drops out of the list.
   const asked = useRef(false)
@@ -215,13 +231,11 @@ export function ImportPicker({
       />
 
       {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
-      {imports.sources
-        .filter((source) => source.state === 'failed')
-        .map((source) => (
-          <p key={source.id} className="yl-set__note yl-set__note--error">
-            {possessive(source.name)} chats could not be read.
-          </p>
-        ))}
+      {unread.length > 0 && (
+        <p className="yl-ip__unread" aria-live="polite">
+          <RunningIcon kind="chase" /> {unreadLine(unread.map((source) => source.name))}
+        </p>
+      )}
 
       {running && job ? (
         <div className="yl-ip__run" aria-live="polite">

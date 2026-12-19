@@ -175,6 +175,23 @@ describe('Settings › Import chats', () => {
     expect(text()).toContain('5 chats from 2 projects')
   })
 
+  it('names a source it could not read yet, and ticks its chats once they come', async () => {
+    const failed = SCANNED.sources.map((source) =>
+      source.id === 'codex' ? { ...source, state: 'failed' as const } : source,
+    )
+    setImports({
+      ...SCANNED,
+      sources: failed,
+      chats: SCANNED.chats.filter((one) => one.source !== 'codex'),
+    })
+    await draw()
+    expect(text()).toContain('Couldn’t read Codex’s chats yet. Trying again.')
+    expect(text()).toContain('3 chats from 2 projects')
+    await act(async () => setImports(SCANNED))
+    expect(text()).not.toContain('Couldn’t read')
+    expect(text()).toContain('4 chats from 2 projects')
+  })
+
   it('starts with nothing ticked when told to', async () => {
     const { ImportPicker } = await import('../features/imports/ImportPicker')
     await act(async () => root.render(<ImportPicker preset="none" />))
@@ -236,6 +253,6 @@ describe('Settings › Import chats', () => {
     expect(text()).toContain('Looking for chats… 5 chats found so far')
     expect(text()).not.toContain('chats from')
     expect(button('Bring in').hasAttribute('disabled')).toBe(true)
-    expect(text()).toContain('Codex’s chats could not be read.')
+    expect(text()).toContain('Couldn’t read Codex’s chats yet. Trying again.')
   })
 })
