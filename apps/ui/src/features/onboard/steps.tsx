@@ -231,10 +231,12 @@ function AgentList() {
   )
 }
 
-function agentsView(moves: StepMoves): StepView {
+/** `none`: the look is done and no agent of the roster is on this computer, so the list is
+    only what could be installed; "Found on this computer" would not be true. */
+function agentsView(moves: StepMoves, none: boolean): StepView {
   return {
     title: 'Your agents',
-    lead: 'Found on this computer.',
+    lead: none ? 'None found on this computer yet. Install one below.' : 'Found on this computer.',
     body: <AgentList />,
     primary: { label: 'Continue', run: moves.next },
     skip: { label: 'Skip', aria: 'Skip this step', run: moves.next },
@@ -397,8 +399,13 @@ function useProjectView(moves: StepMoves): StepView {
 export function useStepView(step: Step, moves: StepMoves): StepView {
   const chats = useChatsView(moves)
   const project = useProjectView(moves)
+  const setup = useSetup()
+  const none =
+    setup.known &&
+    setup.roster.length > 0 &&
+    setup.roster.every((choice) => choice.installed === false)
   if (step === 'welcome') return welcomeView(moves)
-  if (step === 'agents') return agentsView(moves)
+  if (step === 'agents') return agentsView(moves, none)
   if (step === 'chats') return chats
   return project
 }
