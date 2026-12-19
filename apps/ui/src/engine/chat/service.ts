@@ -735,6 +735,10 @@ export function createChatService(deps: {
         setup: chat.mirror.info.setup,
         noticeText,
       })
+      // Plan mode switched off (or on) in this window since the last turn stays as picked:
+      // the newest turn's plan doesn't turn it back on (the tester saw the chip go back to
+      // Plan after a switch to Full access in a plan turn).
+      if (chat.mirror.planWasChosen) mirror.keepPlanChoice()
       mirror.replay(history.events)
       if (history.page) mirror.cursor = Math.max(mirror.cursor ?? 0, history.page.snapshotSeq)
       // What happened while the log was read: only what's after it counts.
