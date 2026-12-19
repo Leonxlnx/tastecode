@@ -1,3 +1,5 @@
+import { mkdirSync } from 'node:fs'
+import path from 'node:path'
 import type { ProviderLimitSource } from '@harness/contracts'
 
 /**
@@ -16,6 +18,21 @@ export function limitWindowFull(source: ProviderLimitSource | undefined, now: nu
       limit.usedPercent >= 100 &&
       (limit.resetsAt === undefined || limit.resetsAt > now),
   )
+}
+
+/**
+ * The empty folder of the app's own, under `root` (the data folder), that a limit-reset terminal
+ * starts in. Claude Code runs `claude /limit-reset` as an interactive session in its working
+ * folder and asks first whether it may trust that folder; in the home folder its answer lasts
+ * for that session only ("This is your home folder, so Yes lasts for this session only", from
+ * Claude Code 2.1.332), so the home folder asked on every reset, and the session that stays open
+ * after the dialog could read and change the whole home folder. Here it asks once per account
+ * and the session sees an empty folder.
+ */
+export function limitResetFolder(root: string): string {
+  const folder = path.join(root, 'limit-reset')
+  mkdirSync(folder, { recursive: true })
+  return folder
 }
 
 export class LimitResetError extends Error {}
