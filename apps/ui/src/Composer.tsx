@@ -1068,6 +1068,7 @@ export function Composer({
               ref={permissionButton}
               type="button"
               className="yl-chat__btn yl-chat__btn--mode"
+              data-mode={chip.id}
               aria-label={`Permissions: ${chip.label}`}
               aria-haspopup="dialog"
               aria-expanded={tray?.which === 'permission' || undefined}
@@ -1373,7 +1374,11 @@ export function Composer({
           id: one.id,
           label: one.label,
           detail: one.detail,
-          icon: <one.icon />,
+          icon: (
+            <span className="yl-mode-icon" data-mode={one.id}>
+              <one.icon />
+            </span>
+          ),
         }))}
         actions={
           // Not a mode: a setting on the tray under them, flipped with the menu left open;

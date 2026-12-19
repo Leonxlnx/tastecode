@@ -3044,6 +3044,17 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   display: grid;
 }
 
+/* Full access asks before nothing: its icon in the error tone, on the chip and in the menu, as a
+   reminder rather than an alarm. Its word keeps the row's own tone; the other modes stay neutral. */
+.yl-chat__btn--mode[data-mode='full'] .yl-chat__chip-icon,
+.yl-mode-icon[data-mode='full'] {
+  color: var(--yl-error);
+}
+
+.yl-mode-icon {
+  display: grid;
+}
+
 .yl-chat__chip-icon[data-fresh] {
   animation: yl-chip-icon 260ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
 }
