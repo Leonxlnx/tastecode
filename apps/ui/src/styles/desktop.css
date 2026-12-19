@@ -1770,15 +1770,21 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: none;
 }
 
-/* In a narrow box the model's line sits on its own line, above the band Send stands on, so it
-   takes the row's whole width. Its two buttons' words are readable or absent, never a letter
-   or two and an ellipsis: the effort's word gives way first, then the model's; a word with
-   less room than about four letters and the ellipsis wraps onto a second line the button's
-   height cuts off, leaving the chevron (the word stays in the button's label). The chevron is
-   first in the flow and drawn last (row-reverse), so it is the one that stays. */
+/* In a narrow box the model's line sits on its own line, beside the band Send stands on. The
+   effort always shows its word (a bare chevron read as unfinished, 19 Dec at 903 px with a
+   panel open); when the model, its effort and a mode switch do not fit beside Send, the line
+   wraps (the effort and the switch go under the model, right-aligned beside Send) instead of
+   dropping a word. The model's name is readable or absent, never a letter or two and an
+   ellipsis: with less room than about four letters it wraps onto a second line the button's
+   height cuts off, leaving the chevron (the name stays in the button's label). The chevron
+   is first in the flow and drawn last (row-reverse), so it is the one that stays. */
+.yl-chat__model {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 2px;
+}
 
-.yl-chat__model .yl-chat__part--model,
-.yl-chat__model .nd-effort-trigger {
+.yl-chat__model .yl-chat__part--model {
   flex-direction: row-reverse;
   flex-wrap: wrap;
   justify-content: flex-start;
@@ -1788,13 +1794,11 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   overflow: hidden;
 }
 
-.yl-chat__model .yl-chat__part--model > :not(.nd-swap),
-.yl-chat__model .nd-effort-trigger > :not(.nd-swap) {
+.yl-chat__model .yl-chat__part--model > :not(.nd-swap) {
   order: -1;
 }
 
-.yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]),
-.yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) {
+.yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]) {
   display: block;
   flex: 1 1 3.8em;
   min-width: 0;
@@ -1803,13 +1807,29 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
-.yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) > .nd-swap__word {
-  display: inline;
+.yl-chat__model > .nd-effort-trigger {
+  flex: none;
 }
 
-.yl-chat__model > .nd-effort-trigger {
-  flex: 0 100000 auto;
-  min-width: 30px;
+/* So narrow that the effort may go under the model: no hairline left hanging at a line's end,
+   and the two buttons hold their words more closely, so a short pair (Opus 5.5, High) still
+   shares one line beside Send. */
+@container yl-chat (width < 256px) {
+  .yl-chat__model {
+    column-gap: 2px;
+  }
+
+  .yl-chat__model > .yl-chat__sep {
+    display: none;
+  }
+
+  .yl-chat .yl-chat__model .yl-chat__part--model {
+    padding-inline: 6px 4px;
+  }
+
+  .yl-chat .yl-chat__model .nd-effort-trigger {
+    padding-inline: 6px 4px;
+  }
 }
 
 .yl-chat__part,
@@ -1864,8 +1884,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 }
 
 .yl-chat__model .nd-effort-trigger {
-  row-gap: 20px;
-  padding: 9px 7px 9px 9px;
+  padding: 0 7px 0 9px;
   color: var(--nd-text-3);
   font-weight: 450;
 }
