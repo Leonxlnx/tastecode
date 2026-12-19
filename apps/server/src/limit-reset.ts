@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import type { ProviderLimitSource } from '@harness/contracts'
 
@@ -20,22 +20,57 @@ export function limitWindowFull(source: ProviderLimitSource | undefined, now: nu
   )
 }
 
+export class LimitResetError extends Error {}
+
 /**
- * The empty folder of the app's own, under `root` (the data folder), that a limit-reset terminal
- * starts in. Claude Code runs `claude /limit-reset` as an interactive session in its working
- * folder and asks first whether it may trust that folder; in the home folder its answer lasts
- * for that session only ("This is your home folder, so Yes lasts for this session only", from
- * Claude Code 2.1.332), so the home folder asked on every reset, and the session that stays open
- * after the dialog could read and change the whole home folder. Here it asks once per account
- * and the session sees an empty folder.
+ * Starts a limit-reset terminal only in `folder` while it is empty: nothing planted in it may
+ * be loaded by the agent (its settings, instructions or hooks), so a folder holding anything at
+ * the moment of the start is refused and `start` never runs.
  */
-export function limitResetFolder(root: string): string {
-  const folder = path.join(root, 'limit-reset')
-  mkdirSync(folder, { recursive: true })
-  return folder
+export function startIfEmpty(folder: string, start: (folder: string) => string): string {
+  if (readdirSync(folder).length > 0)
+    throw new LimitResetError('The folder for this limit reset is not empty, so it was not opened.')
+  return start(folder)
 }
 
-export class LimitResetError extends Error {}
+/**
+ * Opens a limit reset for `key` in a NEW, EMPTY folder of the app's own under `root` (the data
+ * folder), made for this reset alone and removed once its terminal has closed. Claude Code runs
+ * `claude /limit-reset` as an interactive session in its working folder and asks first whether
+ * it may trust that folder (Claude Code 2.1.332). A remembered trust would let a later reset
+ * start without that question, and at a full 5-hour limit the bare command resets at once; a
+ * fresh folder brings the question back every time and holds nothing to load. Never the home
+ * folder, whose trust lasts one session and which the open session could read and change.
+ */
+export function openInFreshFolder(
+  resets: LimitResets,
+  key: string,
+  root: string,
+  start: (folder: string) => string,
+  closed: () => void,
+): string {
+  const parent = path.join(root, 'limit-reset')
+  mkdirSync(parent, { recursive: true })
+  const folder = mkdtempSync(path.join(parent, 'reset-'))
+  const remove = () =>
+    rmSync(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 })
+  try {
+    return resets.open(
+      key,
+      () => startIfEmpty(folder, start),
+      () => {
+        try {
+          remove()
+        } finally {
+          closed()
+        }
+      },
+    )
+  } catch (error) {
+    remove()
+    throw error
+  }
+}
 
 /** One open reset terminal per account, until it closes. */
 export class LimitResets {

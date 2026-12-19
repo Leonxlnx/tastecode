@@ -1,11 +1,17 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { ProviderLimitSource } from '@harness/contracts'
 import { AgentToolsEndpoint } from './agent-tools-mcp.js'
-import { LimitResetError, LimitResets, limitWindowFull } from './limit-reset.js'
+import {
+  LimitResetError,
+  LimitResets,
+  limitWindowFull,
+  openInFreshFolder,
+  startIfEmpty,
+} from './limit-reset.js'
 import { McpConfigStore } from './mcp-config.js'
 import { Orchestrator } from './orchestrator.js'
 import { limitResetCommandFor } from './providers.js'
@@ -103,11 +109,64 @@ describe('reset terminals', () => {
       ])
       // Claude Code trusts a home folder for one session only, so it asked on every reset there.
       expect(cwd).not.toBe(os.homedir())
-      expect(cwd).toBe(path.join(root, 'limit-reset'))
+      expect(path.dirname(cwd)).toBe(path.join(root, 'limit-reset'))
       expect(readdirSync(cwd)).toEqual([])
+      // Another account's reset gets a folder of its own.
+      orchestrator.launchLimitReset(
+        'claude-code@acc-3',
+        'claude /limit-reset',
+        100,
+        30,
+        {},
+        () => {},
+      )
+      expect(run.mock.calls[1]![2]).not.toBe(cwd)
     } finally {
       run.mockRestore()
       await orchestrator.disposeAll()
+      rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
+    }
+  })
+
+  it('make a new, empty folder for every reset and remove it once its terminal closed', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'harness-limit-reset-'))
+    try {
+      const resets = new LimitResets()
+      const seen: string[] = []
+      const closed = vi.fn()
+      const start = (folder: string) => {
+        expect(readdirSync(folder)).toEqual([])
+        seen.push(folder)
+        return `t${seen.length}`
+      }
+      expect(openInFreshFolder(resets, 'claude-code@default', root, start, closed)).toBe('t1')
+      // The agent writes into it while it runs; the folder goes with the terminal.
+      writeFileSync(path.join(seen[0]!, 'left-behind.txt'), 'x')
+      resets.exited('t1')
+      expect(closed).toHaveBeenCalledTimes(1)
+      expect(existsSync(seen[0]!)).toBe(false)
+      expect(openInFreshFolder(resets, 'claude-code@default', root, start, closed)).toBe('t2')
+      expect(seen[1]).not.toBe(seen[0])
+      // Refused while one is open: no folder is left behind for it.
+      expect(() => openInFreshFolder(resets, 'claude-code@default', root, start, closed)).toThrow(
+        LimitResetError,
+      )
+      expect(readdirSync(path.join(root, 'limit-reset'))).toEqual([path.basename(seen[1]!)])
+      resets.exited('t2')
+      expect(readdirSync(path.join(root, 'limit-reset'))).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
+    }
+  })
+
+  it('never starts a terminal in a folder that is not empty', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'harness-limit-reset-'))
+    try {
+      writeFileSync(path.join(root, '.claude.json'), '{}')
+      const start = vi.fn(() => 't1')
+      expect(() => startIfEmpty(root, start)).toThrow(/not empty/)
+      expect(start).not.toHaveBeenCalled()
+    } finally {
       rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
     }
   })
