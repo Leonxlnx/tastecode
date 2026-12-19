@@ -450,6 +450,31 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
       office.kill()
     }
   }, 70000)
+  it('lets go within about three seconds once a regular Office (accepted by isOffice) has THIS file open', async () => {
+    const ends: HoldEnd[] = []
+    const hold = await holdForOffice(
+      file,
+      script,
+      async (program) => /standin-w\.exe$/i.test(program),
+      60000,
+      {
+        isStarter: () => false,
+        watch: ['standin-w.exe'],
+        onEvent: (event) => ('end' in event ? ends.push(event.end) : undefined),
+      },
+    )
+    hold?.opened()
+    await sleep(12000) // past the Restart Manager's quick first ten seconds
+    const office = await standIn('standin-w.exe', OPEN_AND_WAIT, file)
+    try {
+      const began = Date.now()
+      for (let tries = 0; tries < 60 && ends.length === 0; tries++) await sleep(100)
+      expect(ends.map((end) => end.reason)).toEqual(['office'])
+      expect(Date.now() - began).toBeLessThan(4500)
+    } finally {
+      office.kill()
+    }
+  }, 60000)
   it('says ceiling when no Office program ever takes the file, and released when the app lets go', async () => {
     const ends: HoldEnd[] = []
     const first = await holdForOffice(file, script, never, 2000, {

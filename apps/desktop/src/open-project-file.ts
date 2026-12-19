@@ -15,6 +15,7 @@ import {
 import {
   commandParts,
   isLaunchedOffice,
+  officeNames,
   starterNames,
   isOfficeHolder,
   isOfficeLauncher,
@@ -440,7 +441,7 @@ export async function openProjectFile(
           // runs: a Starter program from the verified launcher ends the hold once the helper finds
           // this very file among its handles (by file identity, never by name or a clock).
           isStarter: fromLauncher,
-          watch: starterNames(extension),
+          watch: [...starterNames(extension), ...officeNames(extension)],
           onEvent: (event) => {
             if ('end' in event) deps.log?.(holdEndText(extension, event.end))
             else deps.onHelperLine?.(event.line)

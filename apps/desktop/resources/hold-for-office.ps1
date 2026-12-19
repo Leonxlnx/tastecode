@@ -125,15 +125,16 @@ public static class OfficeHold {
     return null;
   }
 
+  static readonly object Gate = new object();
   static long OwnFileType = -1;
   static readonly Dictionary<string, HashSet<long>> Seen = new Dictionary<string, HashSet<long>>();
   static readonly Dictionary<string, DateTime> SeenSince = new Dictionary<string, DateTime>();
 
   /** The File object type index: the type of this process's own handle on the document. */
   static long FileTypeOf(IntPtr own) {
-    if (OwnFileType >= 0) return OwnFileType;
+    lock (Gate) { if (OwnFileType >= 0) return OwnFileType; }
     var mine = ProcessHandles(GetCurrentProcess());
-    if (mine != null) foreach (var h in mine) if (h.Key == own.ToInt64()) { OwnFileType = h.Value; return OwnFileType; }
+    if (mine != null) foreach (var h in mine) if (h.Key == own.ToInt64()) { lock (Gate) { OwnFileType = h.Value; } return h.Value; }
     return -1;
   }
 
@@ -167,15 +168,20 @@ public static class OfficeHold {
         // be reused for this file; then the find comes at the next full pass, never a false one).
         string key = pid + "@" + startedMs;
         HashSet<long> seen;
-        DateTime since;
-        if (!Seen.TryGetValue(key, out seen) || !SeenSince.TryGetValue(key, out since) || (DateTime.UtcNow - since).TotalSeconds >= 30) {
-          seen = new HashSet<long>(); Seen[key] = seen; SeenSince[key] = DateTime.UtcNow;
+        lock (Gate) {
+          HashSet<long> known;
+          DateTime since;
+          if (!Seen.TryGetValue(key, out known) || !SeenSince.TryGetValue(key, out since) || (DateTime.UtcNow - since).TotalSeconds >= 30) {
+            known = new HashSet<long>(); Seen[key] = known; SeenSince[key] = DateTime.UtcNow;
+          }
+          // This thread works on its own copy; what it learns is handed back below.
+          seen = new HashSet<long>(known);
         }
         int checkedCount = 0;
         foreach (var h in handles) {
           if (h.Value != fileType || seen.Contains(h.Key)) continue;
           int result = CheckHandle(process, new IntPtr(h.Key), identity);
-          if (result == 1) seen.Add(h.Key);
+          if (result == 1) { seen.Add(h.Key); lock (Gate) { HashSet<long> known; if (Seen.TryGetValue(key, out known)) known.Add(h.Key); } }
           if (result > 0) checkedCount++;
           if (result == 2) return "found " + checkedCount + " via process";
         }
@@ -192,7 +198,8 @@ public static class OfficeHold {
     IntPtr buffer = IntPtr.Zero;
     try {
       // Start at the size the last listing needed: each retry lists every handle on the system.
-      int size = Math.Max(LastListSize, 1 << 20), needed, status;
+      int size, needed, status;
+      lock (Gate) { size = Math.Max(LastListSize, 1 << 20); }
       while (true) {
         buffer = Marshal.AllocHGlobal(size);
         status = NtQuerySystemInformation(64 /* SystemExtendedHandleInformation */, buffer, size, out needed);
@@ -202,7 +209,7 @@ public static class OfficeHold {
         if (size > (1 << 28)) return "error too-many-handles";
       }
       if (status != 0) return "error status-" + status.ToString("X8");
-      LastListSize = size;
+      lock (Gate) { LastListSize = size; }
       long count = Marshal.ReadIntPtr(buffer).ToInt64();
       int entrySize = Marshal.SizeOf(typeof(HANDLE_ENTRY));
       IntPtr first = new IntPtr(buffer.ToInt64() + 2 * IntPtr.Size);
@@ -259,6 +266,9 @@ public static class OfficeHold {
   [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32W entry);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+  [StructLayout(LayoutKind.Sequential)]
+  struct PROCESS_BASIC_INFORMATION { public IntPtr ExitStatus; public IntPtr PebBaseAddress; public IntPtr AffinityMask; public IntPtr BasePriority; public IntPtr UniqueProcessId; public IntPtr InheritedFromUniqueProcessId; }
+  [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int infoClass, out PROCESS_BASIC_INFORMATION info, int size, out int needed);
   public class ProcRow {
     public int ProcessId; public int ParentProcessId; public string Name; public DateTime CreationDate; public string ExecutablePath;
     bool filled, ok;
@@ -275,6 +285,13 @@ public static class OfficeHold {
         int size = name.Capacity;
         ExecutablePath = QueryFullProcessImageNameW(process, 0, name, ref size) ? name.ToString() : "";
         CreationDate = DateTime.FromFileTimeUtc(creation).ToLocalTime();
+        // One process described by one handle: its parent and its file name read from the handle
+        // just opened; if they differ from the snapshot, the id was taken over meanwhile.
+        PROCESS_BASIC_INFORMATION basic;
+        int got;
+        if (NtQueryInformationProcess(process, 0 /* ProcessBasicInformation */, out basic, Marshal.SizeOf(typeof(PROCESS_BASIC_INFORMATION)), out got) != 0) return false;
+        if (basic.InheritedFromUniqueProcessId.ToInt64() != ParentProcessId) return false;
+        if (!string.Equals(System.IO.Path.GetFileName(ExecutablePath), Name, StringComparison.OrdinalIgnoreCase)) return false;
         ok = true;
         return true;
       } finally { CloseHandle(process); }
@@ -406,9 +423,9 @@ try {
     $script:fresh = $false
     if ([DateTime]::UtcNow -lt $nextScan) { continue }
     # The Restart Manager costs about a quarter second of processor time per call: first at once,
-    # then every 60 s (the handle check of the watched Office programs is the quick signal).
+    # then every 2 s in the first 10 s and every 15 s after (the handle check is the quick signal).
     $holders = @()
-    if ([DateTime]::UtcNow -ge $nextRm) { $nextRm = [DateTime]::UtcNow.AddSeconds(60); $holders = [OfficeHold]::Holders($Path) }
+    if ([DateTime]::UtcNow -ge $nextRm) { $nextRm = [DateTime]::UtcNow.AddSeconds($(if (([DateTime]::UtcNow - $openedAt).TotalSeconds -lt 10) { 2 } else { 15 })); $holders = [OfficeHold]::Holders($Path) }
     # What the Restart Manager answered (0 nobody else, 234 someone, else an error), when it changes.
     $rm = "RM $([OfficeHold]::LastResult) $(@($holders).Count)"
     if ($rm -ne $lastRm) { Say $rm; $lastRm = $rm }
