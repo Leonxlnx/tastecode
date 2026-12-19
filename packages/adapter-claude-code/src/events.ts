@@ -198,7 +198,12 @@ export function toolUseItemFields(
     return { type: 'plan', text: typeof input['plan'] === 'string' ? input['plan'] : '' }
   }
   if (SHELL_TOOLS.has(name)) {
-    return { type: 'command', command: String(input['command'] ?? name) }
+    // Streamed, the call starts before its command arrives: no command yet, never the
+    // tool's own name in its place (a row read "Run Bash" until the command came).
+    return {
+      type: 'command',
+      command: typeof input['command'] === 'string' ? input['command'] : '',
+    }
   }
   if (EDIT_TOOLS.has(name)) {
     const path = String(input['file_path'] ?? input['notebook_path'] ?? '')
