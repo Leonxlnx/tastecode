@@ -39,6 +39,7 @@ import {
   ComputerUseOverlay,
   OVERLAY_BACKGROUND,
 } from './computer-use-overlay.js'
+import { ToastHold } from './toast-hold.js'
 import { applyDesktopPath, desktopPath } from '@harness/proc/desktop-path'
 import { killTree } from '@harness/proc/kill'
 import {
@@ -512,6 +513,14 @@ const computerUseOverlay = new ComputerUseOverlay({
 })
 // Its own listener, so the quit handlers stay as they were.
 app.once('will-quit', () => computerUseOverlay.dispose())
+/** The app's notifications wait while an agent uses the computer (they name chats). */
+const toastHold = new ToastHold()
+/** The pill (and the held notifications) follow the server's word on computer use. */
+function showComputerUse(using: boolean): boolean {
+  const up = computerUseOverlay.update(using)
+  toastHold.setHeld(up)
+  return up
+}
 let waitingForUpdateCleanup = false
 let waitingForServerShutdown = false
 /** The server's and host's output pipes, closed before the app ends. */
@@ -564,13 +573,15 @@ function showChatNotification(
   onClick: () => void,
 ): ShownNotification | undefined {
   if (!Notification.isSupported()) return undefined
-  const notification = new Notification({ title, body })
-  notification.on('click', onClick)
-  notification.on('failed', (_event, error) => {
-    console.warn('[desktop] notification failed:', error)
+  return toastHold.show(() => {
+    const notification = new Notification({ title, body })
+    notification.on('click', onClick)
+    notification.on('failed', (_event, error) => {
+      console.warn('[desktop] notification failed:', error)
+    })
+    notification.show()
+    return notification
   })
-  notification.show()
-  return notification
 }
 
 let overlayIcon: Electron.NativeImage | undefined
@@ -748,7 +759,7 @@ function startOwnedServer(): boolean {
     onStartFailed: setServerStartFailure,
     isReadyLine: (line: string) => line.startsWith(SERVER_READY_LINE),
     // The server says when an agent uses the computer, and acts only once the pill is up.
-    onComputerUse: (using: boolean) => computerUseOverlay.update(using),
+    onComputerUse: (using: boolean) => showComputerUse(using),
   }
   serverSupervisor =
     process.env['HARNESS_LEGACY_SERVER_PROCESS'] === '1'
@@ -923,7 +934,7 @@ function createWindow(): void {
     if (mainWindow === window) {
       mainWindow = undefined
       // Nothing can stop it from here any more, and nothing will say when it ends: it stops.
-      computerUseOverlay.update(false)
+      showComputerUse(false)
       serverSupervisor?.stopComputerUse()
     }
   })
@@ -1226,7 +1237,11 @@ function showLuneriNotification(note: LuneriNote, sender: WebContents): void {
   })
   shown.on('close', forget)
   shown.on('failed', forget)
-  shown.show()
+  // Waits while an agent uses the computer, as the chat notifications do.
+  toastHold.show(() => {
+    shown.show()
+    return shown
+  })
 }
 /** Shown notifications, kept so they are not collected before they are pressed. */
 const luneriNotes = new Set<Notification>()
