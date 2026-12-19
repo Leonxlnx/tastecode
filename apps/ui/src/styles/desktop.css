@@ -2078,6 +2078,64 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
     scale 200ms ease-in;
 }
 
+/* In a chat the box is one card with no tray under it (Composer: the chat's header names its
+   folder, branch and where it runs): the text a step smaller, less air around it, and send at
+   the end of the first line inside the card instead of in a notch between card and tray.
+   About 76 px empty, where it was 152 (Sable's box is about 90). */
+.yl-chat[data-docked] {
+  --yl-send: 32px;
+  --yl-send-gap: 6px;
+}
+
+.yl-chat[data-docked]::before {
+  display: none;
+}
+
+.yl-chat[data-docked] .yl-chat__paper {
+  inset: 0;
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  box-shadow:
+    0 1px 1.5px rgb(0 0 0 / 4%),
+    0 2px 6px -2px rgb(0 0 0 / 6%);
+}
+
+.yl-chat[data-docked] .yl-chat__paper::before,
+.yl-chat[data-docked] .yl-chat__paper::after {
+  clip-path: none;
+  border-radius: calc(var(--yl-r-panel) + var(--g));
+  corner-shape: squircle;
+}
+
+.yl-chat[data-docked] .yl-chat__field {
+  min-height: 34px;
+  /* 16 at the sides as before: the transcript lines up with the prompt's text (17 px in). */
+  padding: 12px 16px 0;
+  font-size: 14px;
+}
+
+.yl-chat[data-docked] .yl-chat__placeholder {
+  margin-top: 12px;
+}
+
+.yl-chat[data-docked] .yl-chat__ask {
+  font-size: 14px;
+}
+
+.yl-chat[data-docked] .yl-chat__row {
+  padding: 4px 8px 6px;
+}
+
+.yl-chat[data-docked] .yl-chat__btn,
+.yl-chat[data-docked] .yl-chat__model .yl-chat__part--model,
+.yl-chat[data-docked] .yl-chat__model .nd-effort-trigger {
+  font-size: 13px;
+}
+
+.yl-chat[data-docked] .yl-chat__send {
+  bottom: var(--yl-send-gap);
+}
+
 .yl-chat__tray {
   display: flex;
   align-items: center;
