@@ -74,6 +74,16 @@ function inksAt(where: HTMLElement): Inks {
 /** Pie slices and the like: the text over the ground, light enough that the text reads on each. */
 const SHARES = [0.42, 0.32, 0.24, 0.17, 0.12, 0.08]
 
+const GROW_MS = 480
+
+/** The nearest box around `el` that scrolls up and down (the chat's). */
+function scrollerOf(el: HTMLElement): HTMLElement | null {
+  for (let at = el.parentElement; at; at = at.parentElement)
+    if (/(auto|scroll)/.test(getComputedStyle(at).overflowY) && at.scrollHeight > at.clientHeight)
+      return at
+  return null
+}
+
 type Drawn = SVGSVGElement | 'failed' | null
 
 export function MermaidBlock({ text, closed }: { text: string; closed: boolean }) {
@@ -134,36 +144,52 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
     }
     svg.style.height = 'auto'
     box.replaceChildren(svg)
-    // From the code block's height to the drawing's, over a moment: the chat follows it
-    // smoothly instead of jumping.
+    // From the code block's height to the drawing's, over a moment, one frame at a time. A
+    // reader at the end of the chat stays there on every frame of it (the newest line never
+    // goes under the chat box); one who has scrolled up is left where they are.
     const card = box.parentElement
     const from = codeHeight.current
     codeHeight.current = 0
-    let timer = 0
     let frame = 0
     if (card && from > 0 && !still()) {
       const to = card.offsetHeight
       if (Math.abs(to - from) > 4) {
-        const settle = () => {
-          card.style.removeProperty('height')
-          card.style.removeProperty('overflow')
-          card.style.removeProperty('transition')
+        const scroller = scrollerOf(card)
+        const end = () => (scroller ? scroller.scrollHeight - scroller.clientHeight : 0)
+        let pinned = !!scroller && end() - scroller.scrollTop < 48
+        let put = scroller?.scrollTop ?? 0
+        const pin = () => {
+          if (!scroller || !pinned) return
+          // A scroll of the reader's own since the last frame: no longer at the end.
+          // (The follow of the streaming answer only ever moves it further down.)
+          if (scroller.scrollTop < put - 2) pinned = false
+          else scroller.scrollTop = put = end()
         }
         card.style.height = `${from}px`
         card.style.overflow = 'hidden'
-        keepQuiet(700)
+        pin()
+        keepQuiet(GROW_MS + 200)
+        let start = 0
+        const step = (now: number) => {
+          if (!start) start = now
+          const t = Math.min(1, (now - start) / GROW_MS)
+          const eased = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2
+          if (t < 1) card.style.height = `${from + (to - from) * eased}px`
+          else {
+            card.style.removeProperty('height')
+            card.style.removeProperty('overflow')
+          }
+          pin()
+          if (t < 1) frame = requestAnimationFrame(step)
+        }
         // From the next frame on, so the first frame painted still shows the code's height.
-        frame = requestAnimationFrame(() => {
-          card.style.transition = 'height 480ms cubic-bezier(0.4, 0, 0.2, 1)'
-          card.style.height = `${to}px`
-          card.addEventListener('transitionend', settle, { once: true })
-          timer = window.setTimeout(settle, 700)
-        })
+        frame = requestAnimationFrame(step)
       }
     }
     return () => {
       cancelAnimationFrame(frame)
-      clearTimeout(timer)
+      card?.style.removeProperty('height')
+      card?.style.removeProperty('overflow')
       box.replaceChildren()
     }
   }, [svg, shown])
