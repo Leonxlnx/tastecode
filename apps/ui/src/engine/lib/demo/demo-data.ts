@@ -76,6 +76,8 @@ function model(
 const DIRECT_SOURCE = { agent: 'optional', connection: false, direct: true } as const
 
 const CLAUDE_CAPABILITIES: Capabilities = {
+  // Its own limit-reset dialog, as the adapter declares it; the sandbox answers with a stand-in.
+  limitResetCommand: { args: ['/limit-reset'] },
   steer: true,
   fork: false,
   interrupt: true,
