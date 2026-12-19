@@ -263,6 +263,18 @@ describe('openProjectFile', () => {
       expect(order).toEqual([])
     })
 
+    it('writes one line to the app log when the hold starts, and when it cannot', async () => {
+      const lines: string[] = []
+      onWindows()
+      deps.log = (text: string) => lines.push(text)
+      await expect(openProjectFile(at('notes.docx'), root, deps)).resolves.toBe('')
+      expect(lines).toEqual(['Office hold on a .docx started'])
+      deps.holdForOffice = vi.fn(async () => null)
+      await expect(openProjectFile(at('notes.docx'), root, deps)).resolves.toBe('shown')
+      expect(lines.at(-1)).toBe('Office hold on a .docx could not start: shown in its folder')
+      expect(lines.join('\n')).not.toContain(root)
+    })
+
     it('opens nothing without a hold, and lets go when a check under the hold fails', async () => {
       for (const name of OFFICE) {
         const order = onWindows()

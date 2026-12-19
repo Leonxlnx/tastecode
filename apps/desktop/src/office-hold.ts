@@ -91,7 +91,7 @@ export const powershell = () =>
   )
 
 /** The helper's arguments: the script as a file, the path as its own argument, no profile. */
-export const holdArgs = (file: string, script: string) => [
+export const holdArgs = (file: string, script: string, watch: readonly string[] = []) => [
   '-NoProfile',
   '-NonInteractive',
   '-ExecutionPolicy',
@@ -99,6 +99,7 @@ export const holdArgs = (file: string, script: string) => [
   '-File',
   script,
   file,
+  ...watch.flatMap((name) => ['-Watch', name]),
 ]
 
 /**
@@ -107,30 +108,56 @@ export const holdArgs = (file: string, script: string) => [
  */
 export const HOLD_CEILING_MS = 10 * 60_000
 
+/** Why a hold ended, for the app's log. */
+export type HoldEnd =
+  | { reason: 'office'; program: string }
+  | { reason: 'starter'; program: string; afterMs: number }
+  | { reason: 'ceiling'; handles?: string }
+  | { reason: 'released' }
+  | { reason: 'helper-exited' }
+
+export type HoldOptions = {
+  /** A running Office Starter program the app accepts (name and ancestry): it ends the hold once
+   * the helper finds this very file among its handles (`HANDLES <pid> found`). */
+  isStarter?: (program: string, chain: Ancestry) => boolean
+  /** The program names the helper reports while they run (`RUNNING` lines). */
+  watch?: readonly string[]
+  /** Hears what the helper reported and why the hold ended. */
+  onEvent?: (event: { line: string } | { end: HoldEnd }) => void
+}
+
 /**
  * Holds `file` still, or null when the helper cannot (it did not start, refused, or was slow).
- * After `opened()` it lets go only when a process that has the file open is Office's own program
- * (`isOffice`, given the holder's program path, process id and parent's process id), on `release()`, or after `ceilingMs`.
+ * After `opened()` it lets go when a process that has the file open is Office's own program
+ * (`isOffice`), when an accepted Office Starter program (`isStarter`) has this very file among its
+ * handles (the helper compares file identities), on `release()`, or after `ceilingMs`.
  */
 export function holdForOffice(
   file: string,
   script: string,
   isOffice: (program: string, chain: Ancestry) => Promise<boolean>,
   ceilingMs = HOLD_CEILING_MS,
+  options: HoldOptions = {},
 ): Promise<OfficeHold | null> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawnCli>
     try {
-      child = spawnCli(powershell(), holdArgs(file, script))
+      child = spawnCli(powershell(), holdArgs(file, script, options.watch ?? []))
     } catch {
       resolve(null)
       return
     }
     let settled = false
+    let ended = false
+    let openedAt = 0
     let out = ''
     let ceiling: ReturnType<typeof setTimeout> | undefined
-    const stop = () => {
+    const starters = new Map<number, string>()
+    let handles = ''
+    const stop = (end: HoldEnd) => {
       clearTimeout(ceiling)
+      if (!ended && openedAt > 0) options.onEvent?.({ end })
+      ended = true
       if (child.exitCode === null && !child.stdin.writableEnded) child.stdin.end('RELEASE\n')
       setTimeout(() => {
         if (child.exitCode === null) child.kill()
@@ -140,12 +167,13 @@ export function holdForOffice(
       if (settled) return
       settled = true
       clearTimeout(timer)
-      if (!hold) stop()
+      if (!hold) stop({ reason: 'helper-exited' })
       resolve(hold)
     }
     const timer = setTimeout(() => finish(null), HELD_WITHIN_MS)
     child.on('error', () => finish(null))
     child.on('exit', () => {
+      if (settled && !ended && openedAt > 0) stop({ reason: 'helper-exited' })
       clearTimeout(ceiling)
       finish(null)
     })
@@ -168,21 +196,64 @@ export function holdForOffice(
             opened: () => {
               if (child.exitCode !== null) return
               child.stdin.write('OPENED\n')
-              ceiling = setTimeout(stop, ceilingMs)
+              openedAt = Date.now()
+              ceiling = setTimeout(
+                () => stop(handles ? { reason: 'ceiling', handles } : { reason: 'ceiling' }),
+                ceilingMs,
+              )
               ceiling.unref()
             },
-            release: stop,
+            release: () => stop({ reason: 'released' }),
           })
           continue
         }
-        // `HOLDER <pid> <pid@start,parent@start,...> <program path>`: let go once Office has it.
+        if (ended) continue
+        options.onEvent?.({ line })
+        // `HOLDER <pid> <pid@start,...> <program path>`: let go once Office has it.
         const holder = /^HOLDER (\d+) (\S+) (.+)$/.exec(line)
         if (holder?.[2] && holder[3]) {
-          void isOffice(holder[3], ancestry(holder[2])).then((office) => {
-            if (office) stop()
+          const program = holder[3]
+          void isOffice(program, ancestry(holder[2])).then((office) => {
+            if (office && !ended) stop({ reason: 'office', program })
           })
+        }
+        // `RUNNING <pid> <pid@start,...> <program path>`: an Office Starter program that Windows
+        // may never report as a holder. Accepted ones are remembered by process id.
+        const running = /^RUNNING (\d+) (\S+) (.+)$/.exec(line)
+        if (running?.[1] && running[2] && running[3]) {
+          if (options.isStarter?.(running[3], ancestry(running[2])))
+            starters.set(Number(running[1]), running[3])
+        }
+        // `HANDLES <pid> found|notfound|refused|error ...`: whether that process has THIS file
+        // open, by file identity. Only an accepted Starter's `found` ends the hold.
+        const checked = /^HANDLES (\d+) (\w+)(.*)$/.exec(line)
+        if (checked?.[1] && checked[2]) {
+          const pid = Number(checked[1])
+          const program = starters.get(pid)
+          if (program !== undefined) {
+            handles = `${path.win32.basename(program)} ${checked[2]}${checked[3] ?? ''}`
+            if (checked[2] === 'found')
+              stop({ reason: 'starter', program, afterMs: Date.now() - openedAt })
+          }
         }
       }
     })
   })
+}
+
+/** One line for the app's log about how a hold ended, naming no folder. */
+export function holdEndText(extension: string, end: HoldEnd): string {
+  const name = (program: string) => path.win32.basename(program)
+  switch (end.reason) {
+    case 'office':
+      return `Office hold on a ${extension} ended: Office program ${name(end.program)} holds the file`
+    case 'starter':
+      return `Office hold on a ${extension} ended: Office Starter program ${name(end.program)} from the verified launcher has the file open (${Math.round(end.afterMs / 1000)} s after the open)`
+    case 'ceiling':
+      return `Office hold on a ${extension} ended: ceiling reached, no Office program took the file${end.handles ? ` (handle check: ${end.handles})` : ''}`
+    case 'released':
+      return `Office hold on a ${extension} ended: released by the app (a check failed, the open failed, or the app is closing)`
+    case 'helper-exited':
+      return `Office hold on a ${extension} ended: the helper exited`
+  }
 }
