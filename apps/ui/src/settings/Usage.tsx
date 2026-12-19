@@ -15,7 +15,8 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import type { UsageAgent, UsageHistory, UsageModel } from '@yolren/contracts'
-import { useNow } from '../agents'
+import { nameOf, useAgents, useNow } from '../agents'
+import { sameSource } from '../engine/core/sources'
 import antigravityLogo from '../assets/providers/antigravity-mono.png'
 import claudeLogo from '../assets/providers/claude-mono.png'
 import cursorLogo from '../assets/providers/cursor.png'
@@ -238,6 +239,13 @@ export function Usage() {
 /** One agent: its name and totals, its tokens over the period, its sign-ins, its models. */
 function AgentSheet({ agent, axis, unit }: { agent: UsageAgent; axis: ChartAxis; unit: string }) {
   const logo = LOGO[agent.id]
+  // Each sign-in by the name Settings › Agents gives it (its address), not "Default" or "Account 2".
+  const { agents } = useAgents()
+  const known = agents.find((one) => sameSource(one.id, agent.id))
+  const accountName = (id: string, label: string) => {
+    const account = known?.accounts.find((one) => one.id === id)
+    return known && account ? nameOf(known, account) : label
+  }
   return (
     <div className="yl-set__sheet">
       <div className="yl-set__card">
@@ -261,7 +269,7 @@ function AgentSheet({ agent, axis, unit }: { agent: UsageAgent; axis: ChartAxis;
               {agent.accounts.map((account) => (
                 <div key={account.id} className="f-usage-table__row" role="row">
                   <span role="cell" className="f-usage-table__name">
-                    {account.label}
+                    {accountName(account.id, account.label)}
                   </span>
                   <span role="cell">{formatTokens(account.tokens)}</span>
                   <span role="cell">{formatValue(account.value)}</span>

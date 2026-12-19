@@ -33,6 +33,15 @@ const REPOSITORY = 'https://github.com/Leonxlnx/tastecode'
 
 const short = (sha: string) => sha.slice(0, 7)
 
+/** A network code (net::ERR_PROXY_CONNECTION_FAILED) says nothing a person can act on: the
+    sentence without it, the code itself on hover. */
+const NET_CODE = /\s*\(?\bnet::ERR_[A-Z_]+\)?/
+export function plainUpdateError(error: string | undefined): string {
+  const plain = (error ?? '').replace(new RegExp(NET_CODE, 'g'), '').trim()
+  if (!plain) return 'Check your connection, then try again.'
+  return /[.!?]$/.test(plain) ? plain : `${plain}.`
+}
+
 /** What the checkout's comparison with GitHub says, on the row's one line. */
 function sourceVerdict(check: SourceCheck | undefined): string | undefined {
   if (!check || check.error) return undefined
@@ -145,7 +154,7 @@ export function About() {
             : sourceVerdict(source)
   const error =
     update?.status === 'error'
-      ? `The update didn’t work. ${update.error ?? 'Check your connection, then try again.'}`
+      ? `The update didn’t work. ${plainUpdateError(update.error)}`
       : source?.error
         ? `GitHub couldn’t be asked. ${source.error}`
         : ready && install.phase === 'idle' && install.failed
@@ -281,7 +290,16 @@ export function About() {
           </div>
           {error && (
             <div className="yl-set__detail">
-              <p className="yl-set__note yl-set__note--error">{error}</p>
+              <p
+                className="yl-set__note yl-set__note--error"
+                title={
+                  update?.status === 'error' && update.error && NET_CODE.test(update.error)
+                    ? update.error
+                    : undefined
+                }
+              >
+                {error}
+              </p>
             </div>
           )}
         </div>

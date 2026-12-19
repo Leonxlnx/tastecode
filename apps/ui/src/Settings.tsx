@@ -93,7 +93,7 @@ const HIGH = 80
 
 function standingText(account: AgentAccount, now: number): { text: string; high?: boolean } {
   if (account.signingIn)
-    return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Starting' }
+    return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in' }
   if (account.problem) return { text: plainProblem(account.problem), high: true }
   if (account.signedIn === null) return { text: 'Checking' }
   if (!account.signedIn) return { text: 'Signed out' }
@@ -254,8 +254,9 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             {account.builtIn ? (
               <>
                 <p className="yl-set__note">
-                  {possessive(agent.name)} own sign-in on this computer. Sign it out in {agent.name}
-                  .
+                  {possessive(agent.name)} own sign-in on this computer.
+                  {/* Only an account that is signed in can be signed out there. */}
+                  {account.signedIn && ` Sign it out in ${agent.name}.`}
                 </p>
                 {canRename && (
                   <div className="yl-set__ask">
