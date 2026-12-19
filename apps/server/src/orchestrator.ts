@@ -6251,6 +6251,8 @@ export class Orchestrator {
         await this.#ensureThread(threadId)
       }
       this.#store.setThreadApproval(threadId, approval)
+      // The app's own question before a sub-agent starts follows the mode as well.
+      this.#subagents.allowWaitingStarts(threadId, approval)
     } catch (error) {
       if (hadPrevious) this.#threadApprovals.set(threadId, previous!)
       else this.#threadApprovals.delete(threadId)

@@ -305,6 +305,8 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
   #pendingApprovals = new Map<string, (result: JsonRpcValue) => void>()
   /** The options the agent offered, kept until the user answers. */
   #optionsById = new Map<string, PermissionOption[]>()
+  /** The tool call each waiting request is about, to judge it again when the mode changes. */
+  #callsById = new Map<string, ToolCallFields>()
   /** The agent's last advertised commands; it sends them right after session/new. */
   #commands: ProviderCommand[] = []
   #commandsKey = '[]'
@@ -563,6 +565,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
     const optionId = optionFor(this.#optionsById.get(approvalId) ?? [], decision)
     this.#optionsById.delete(approvalId)
+    this.#callsById.delete(approvalId)
     respond(
       optionId
         ? { outcome: { outcome: 'selected', optionId } }
@@ -580,7 +583,29 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#setApproval(approval)
     // A plan turn keeps the mode that asks; the new level applies once a turn leaves plan mode.
     if (this.#modeConfigId && this.#rpc && this.#sessionId && !this.#planTurn) {
-      return this.#selectSessionMode(this.#approval)
+      return this.#selectSessionMode(this.#approval).then(() => this.#allowWhatNoLongerAsks())
+    }
+    this.#allowWhatNoLongerAsks()
+  }
+
+  /**
+   * Requests that already wait and that the new mode would not have shown (`#autoDecision`
+   * allows them now) are allowed as it would have allowed them; the rest keep waiting. Only
+   * ever an allow: nothing waiting is refused for the person.
+   */
+  #allowWhatNoLongerAsks(): void {
+    for (const [id, respond] of [...this.#pendingApprovals]) {
+      const call = this.#callsById.get(id)
+      if (!call || this.#autoDecision(call) !== 'allow_once') continue
+      const optionId = this.#optionsById
+        .get(id)
+        ?.find((option) => option.kind === 'allow_once')?.optionId
+      if (!optionId) continue
+      this.#pendingApprovals.delete(id)
+      this.#optionsById.delete(id)
+      this.#callsById.delete(id)
+      respond({ outcome: { outcome: 'selected', optionId } })
+      this.emit('event', { type: 'approval.resolved', id, by: 'mode', mode: this.#approval })
     }
   }
 
@@ -678,6 +703,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     this.#modeValues = []
     this.#loadSession = false
     this.#pendingApprovals.clear()
+    this.#callsById.clear()
     this.#commands = []
     this.#commandsKey = '[]'
     this.#processStop = stopped
@@ -983,6 +1009,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
 
     this.#pendingApprovals.set(id, respond)
     this.#optionsById.set(id, options)
+    this.#callsById.set(id, call)
 
     // Deletes and moves are file work, not commands — typing them as
     // 'command' rendered an approval card with an empty command field.
@@ -1081,6 +1108,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
     }
     this.#pendingApprovals.clear()
     this.#optionsById.clear()
+    this.#callsById.clear()
   }
 }
 

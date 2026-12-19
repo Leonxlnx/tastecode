@@ -6,6 +6,7 @@
  * used (the file and what it's for is named at each); otherwise the desktop host's
  * (apps/desktop/src/host/chat). The few that neither had are marked "new".
  */
+import type { ApprovalMode } from '../core/dev'
 
 /** What a tool row is called. The host's words (host/chat/describe.ts). A tool with none of
     these names is called by its own, made readable ("list_issues" is "List issues"). */
@@ -50,6 +51,18 @@ export const EXTRA_ACCESS = 'Grant extra access'
 
 /** The "don't ask again" button on an ask. Classic client (ui/Approval.tsx). */
 export const ALWAYS = 'Always this session'
+
+/** A waiting ask the app allowed because the chat moved to a mode that wouldn't have asked,
+    named as the mode menu names it (places.ts). New; the words are the owner's call (report
+    w19-modes). A server that doesn't say which mode: the plain form. */
+const MODE_NAMES: Record<ApprovalMode, string> = {
+  ask: 'Ask first',
+  auto: 'Auto-approve',
+  'auto-review': 'Auto-review',
+  full: 'Full access',
+}
+export const allowedBy = (mode: ApprovalMode | undefined) =>
+  mode ? `Allowed by ${MODE_NAMES[mode]}` : 'Allowed by the chosen mode'
 
 /** A chat moved to another provider, agent or model. Classic client (ui/Thread.tsx,
     providerNoticeLabel). `where`: the names, joined with " · ". */

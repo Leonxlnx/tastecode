@@ -1497,6 +1497,137 @@ describe('Claude Agent SDK session', () => {
     adapter.dispose()
   })
 
+  describe('a mode change while requests wait', () => {
+    const ask = (fake: ReturnType<typeof harness>, tool: string, id: string, agentID?: string) =>
+      fake.inputs[0]!.options.canUseTool!(
+        tool,
+        tool === 'AskUserQuestion'
+          ? { questions: [{ header: 'Kind', question: 'Which kind?', options: [{ label: 'A' }] }] }
+          : { pattern: '**/x/**' },
+        {
+          signal: new AbortController().signal,
+          toolUseID: id,
+          ...(agentID ? { agentID } : {}),
+        },
+      )
+
+    it('allows the waiting approvals when Full access is chosen, and leaves a question alone', async () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo', { approval: 'ask' })
+        await adapter.sendTurn(thread.id, 'Work')
+        const search = ask(fake, 'Glob', 'tool-1')
+        const sub = ask(fake, 'Bash', 'tool-2', 'agent-7')
+        const question = ask(fake, 'AskUserQuestion', 'tool-3')
+        const asked = events.flatMap((event) =>
+          event.type === 'approval.requested' ? [event.request.id] : [],
+        )
+        expect(asked).toHaveLength(2)
+
+        await adapter.setApproval('full')
+
+        await expect(search).resolves.toMatchObject({ behavior: 'allow', toolUseID: 'tool-1' })
+        await expect(sub).resolves.toMatchObject({ behavior: 'allow', toolUseID: 'tool-2' })
+        expect(events.filter((event) => event.type === 'approval.resolved')).toEqual(
+          asked.map((id) => ({ type: 'approval.resolved', id, by: 'mode', mode: 'full' })),
+        )
+        // The question still waits for the person.
+        expect(events.some((event) => event.type === 'user_input.resolved')).toBe(false)
+        let settled = false
+        void question.then(() => (settled = true))
+        await tick()
+        expect(settled).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    })
+
+    it.each(['ask', 'auto', 'auto-review'] as const)(
+      'answers nothing when %s is chosen: Claude decides there, and it already asked',
+      async (mode) => {
+        const fake = harness()
+        const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+        const events: DomainEvent[] = []
+        adapter.on('event', (event) => events.push(event))
+        try {
+          const thread = await adapter.startThread('/repo', { approval: 'ask' })
+          await adapter.sendTurn(thread.id, 'Work')
+          void ask(fake, 'Edit', 'tool-1')
+          await adapter.setApproval(mode)
+          await tick()
+          expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
+        } finally {
+          adapter.dispose()
+        }
+      },
+    )
+
+    it('answers nothing when Claude refuses the new mode', async () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo', { approval: 'ask' })
+        await adapter.sendTurn(thread.id, 'Work')
+        void ask(fake, 'Bash', 'tool-1')
+        vi.spyOn(fake.queries[0]!, 'setPermissionMode').mockRejectedValueOnce(new Error('no'))
+        await expect(adapter.setApproval('full')).rejects.toThrow('no')
+        await tick()
+        expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    })
+
+    it('asks again from the next request on after a stricter mode, keeping what was allowed', async () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo', { approval: 'full' })
+        await adapter.sendTurn(thread.id, 'Work')
+        await expect(ask(fake, 'Bash', 'tool-1')).resolves.toMatchObject({ behavior: 'allow' })
+        await adapter.setApproval('ask')
+        void ask(fake, 'Bash', 'tool-2')
+        expect(events.filter((event) => event.type === 'approval.requested')).toHaveLength(1)
+        expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    })
+
+    it('does not take its mode from what Claude reports about itself', async () => {
+      const fake = harness()
+      const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })
+      const events: DomainEvent[] = []
+      adapter.on('event', (event) => events.push(event))
+      try {
+        const thread = await adapter.startThread('/repo', { approval: 'ask' })
+        await adapter.sendTurn(thread.id, 'Work')
+        // A status frame from the CLI (or anything that writes like one) naming another mode.
+        fake.queries[0]!.emitMessage({
+          type: 'system',
+          subtype: 'status',
+          status: null,
+          permissionMode: 'bypassPermissions',
+          uuid: 'u-1',
+          session_id: 's-1',
+        } as unknown as SDKMessage)
+        await tick()
+        void ask(fake, 'Bash', 'tool-1')
+        expect(events.filter((event) => event.type === 'approval.requested')).toHaveLength(1)
+        expect(events.some((event) => event.type === 'approval.resolved')).toBe(false)
+      } finally {
+        adapter.dispose()
+      }
+    })
+  })
+
   it('ends a stopped tool call as interrupted without a diagnostic error', async () => {
     const fake = harness()
     const adapter = new ClaudeCodeAdapter({ createQuery: fake.createQuery })

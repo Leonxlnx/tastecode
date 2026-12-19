@@ -1599,6 +1599,27 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     // Resuming an already-loaded thread ignores configuration overrides.
     // Apply the selected policy on the next turn, including queued turns.
     this.#threadApprovals.set(thread.id, approval)
+    // The running turn keeps the policy it started with, so Codex goes on asking under the
+    // old one: what waits now, and what it asks later in this turn, the app answers by the
+    // new mode where that mode would not have asked (`#asksIn`).
+    for (const [id, pending] of [...this.#approvals]) {
+      if (pending.threadId === thread.id && !this.#asksIn(thread.id, pending)) {
+        this.#approvals.delete(id)
+        pending.respond(approvalReply(pending, 'approve'))
+        this.emit('event', { type: 'approval.resolved', id, by: 'mode', mode: approval })
+      }
+    }
+  }
+
+  /**
+   * Whether this thread's mode puts the request to the person. Full access never asks about
+   * a command, a file change or more access (Codex runs it with approval policy `never` and
+   * no sandbox). A tool call of an MCP server asks by that server's own settings, so it is
+   * always put to the person here. A plan turn stays read-only: the person answers there.
+   */
+  #asksIn(threadId: string, pending: PendingApproval): boolean {
+    if (pending.mcpTool || this.#planThreads.has(threadId)) return true
+    return this.#threadApprovals.get(threadId) !== 'full'
   }
 
   async sendTurn(
@@ -1971,7 +1992,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       previous.respond(approvalReply(previous, 'deny'))
       this.emit('event', { type: 'approval.resolved', id })
     }
-    this.#approvals.set(id, {
+    const pending: PendingApproval = {
       kind,
       respond,
       rpcId,
@@ -1984,7 +2005,15 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
           }
         : {}),
       ...(permission ? { turnId: permission.turnId } : {}),
-    })
+    }
+    // Asked by a turn that started before the chat moved to Full access: that mode would not
+    // have asked, so it is allowed as it would have been, without a card.
+    if (pending.threadId && !this.#asksIn(pending.threadId, pending)) {
+      this.emit('log', `allowed ${kind} request ${id}: the chat is in Full access now`)
+      respond(approvalReply(pending, 'approve'))
+      return
+    }
+    this.#approvals.set(id, pending)
 
     this.emit('event', { type: 'approval.requested', request })
   }

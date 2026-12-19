@@ -661,6 +661,49 @@ describe('asks', () => {
     ])
   })
 
+  it('says so quietly when the mode the person chose allowed a waiting ask', () => {
+    const chat = run([started(), { type: 'approval.requested', request }])
+    chat.apply({ type: 'approval.resolved', id: 'a1', by: 'mode', mode: 'full' }, 10)
+    chat.apply(begin({ id: 'c1', type: 'command', command: 'rm -rf dist' }), 11)
+    expect(chat.approvalOf('ask:a1')).toBeUndefined()
+    expect(chat.history().items).toEqual([
+      expect.objectContaining({ id: 'ask:a1', state: 'running' }),
+      { id: 'mode:a1', kind: 'notice', text: 'Allowed by Full access' },
+    ])
+    // The line names the mode that answered; a server that names none gets the plain form.
+    for (const [mode, text] of [
+      ['auto', 'Allowed by Auto-approve'],
+      ['auto-review', 'Allowed by Auto-review'],
+      [undefined, 'Allowed by the chosen mode'],
+    ] as const) {
+      const one = run([started(), { type: 'approval.requested', request }])
+      one.apply({ type: 'approval.resolved', id: 'a1', by: 'mode', ...(mode ? { mode } : {}) }, 10)
+      expect(one.history().items.at(-1)).toEqual({ id: 'mode:a1', kind: 'notice', text })
+    }
+    // Answered elsewhere without a mode: no line.
+    const other = run([started(), { type: 'approval.requested', request }])
+    other.apply({ type: 'approval.resolved', id: 'a1' }, 10)
+    expect(other.history().items.some((item) => item.kind === 'notice')).toBe(false)
+  })
+
+  it('keeps the line when the chat is read again from its log, after a restart', () => {
+    const events: DomainEvent[] = [
+      started(),
+      { type: 'approval.requested', request },
+      { type: 'approval.resolved', id: 'a1', by: 'mode', mode: 'auto' },
+      begin({ id: 'c1', type: 'command', command: 'rm -rf dist' }),
+      end({ id: 'c1', type: 'command', command: 'rm -rf dist', text: 'ok' }),
+      completed(),
+    ]
+    const replayed = mirror()
+    replayed.replay(log(events))
+    expect(replayed.history().items).toContainEqual({
+      id: 'mode:a1',
+      kind: 'notice',
+      text: 'Allowed by Auto-approve',
+    })
+  })
+
   // F1 of the first real-agent run: Claude Code asks for a tool with its id on the first line,
   // its own explanation, then the input; every such card read "Grant extra access
   // mcp__tastecode__browser_open …".

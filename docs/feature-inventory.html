@@ -2767,6 +2767,22 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >A mode change during a turn applies at once: waiting requests the new mode would
+                not have asked about are allowed (Claude Code and Codex on Full access, ACP by the
+                app's own rule, the sub-agent start question on any mode but Ask first) with a quiet
+                line naming the mode that answered ("Allowed by Full access"); plan turns, questions
+                to the person and stricter modes answer nothing
+                <span
+                  class="ui ui-part"
+                  title="Draft (w19-modes); the line's words are the owner's call."
+                  >new UI: draft</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Auto-review by default where supported; Full access otherwise. Saved choices take
                 priority.
                 <span
