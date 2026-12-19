@@ -113,6 +113,8 @@ function standingText(account: AgentAccount, now: number): { text: string; high?
 function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccount; now: number }) {
   const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
+  /** What "Reset in <agent>" asks while it waits for the confirming click, under the row. */
+  const [resetAsk, setResetAsk] = useState<string | null>(null)
   // TasteCode's: the account's name, changed in place on its row (as a chat's is in the
   // sidebar); nothing typed takes it back to its address.
   const [renaming, setRenaming] = useState(false)
@@ -204,7 +206,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             onBlur={(e) => endRename(e.currentTarget.value)}
           />
         )}
-        <ResetInAgent agent={agent} account={account} />
+        <ResetInAgent agent={agent} account={account} onAsk={setResetAsk} />
         {act && (
           <button className="yl-set__btn" data-ink={act.ink ? '' : undefined} onClick={act.run}>
             {act.label}
@@ -212,6 +214,11 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
         )}
       </div>
 
+      {resetAsk && account.resetInAgent && !account.resetTerminal && (
+        <div className="f-agentset-signin">
+          <p className="yl-set__note f-agentset-signin__step">{resetAsk}</p>
+        </div>
+      )}
       {account.signingIn && account.signInTerminal && (
         <Suspense fallback={null}>
           <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />

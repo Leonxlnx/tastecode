@@ -30,18 +30,25 @@ export function ResetInAgent({
   account,
   className = 'yl-set__btn',
   ink,
+  onAsk,
 }: {
   agent: Agent
   account: AgentAccount
   className?: string
   ink?: boolean
+  /** Shows the question somewhere of the caller's (Settings: under the row); without it, inline. */
+  onAsk?: (question: string | null) => void
 }) {
-  const [asking, setAsking] = useState(false)
+  const [asking, setAskingState] = useState(false)
+  const setAsking = (next: boolean) => {
+    setAskingState(next)
+    onAsk?.(next ? RESET_IN_AGENT_WORDS.ask(agent) : null)
+  }
   if (!account.resetInAgent || account.resetTerminal) return null
   if (asking)
     return (
       <>
-        <span className="yl-set__note">{RESET_IN_AGENT_WORDS.ask(agent)}</span>
+        {!onAsk && <span className="yl-set__note">{RESET_IN_AGENT_WORDS.ask(agent)}</span>}
         <button type="button" className={className} onClick={() => setAsking(false)}>
           {RESET_IN_AGENT_WORDS.cancel}
         </button>
