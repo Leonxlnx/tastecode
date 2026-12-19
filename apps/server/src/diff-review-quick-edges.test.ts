@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionDiff } from '@harness/contracts'
@@ -28,7 +28,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   const readFile = (async (...args: Parameters<typeof actual.readFile>) => {
     const [file] = args
-    if (busy.file && typeof file === 'string' && path.resolve(file) === busy.file) {
+    // By either name: the server reads the checkout by its real path (macOS: /private/var).
+    if (busy.file && typeof file === 'string' && sameFile(file, busy.file)) {
       busy.reads += 1
       if (busy.reads > busy.allow && busy.times > 0) {
         busy.times -= 1
@@ -39,6 +40,18 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   }) as typeof actual.readFile
   return { ...actual, readFile, default: { ...actual, readFile } }
 })
+
+/** Two names of one file, links resolved (called by the mock above, during the tests). */
+function sameFile(a: string, b: string): boolean {
+  const real = (one: string) => {
+    try {
+      return realpathSync.native(one)
+    } catch {
+      return path.resolve(one)
+    }
+  }
+  return real(a).toLowerCase() === real(b).toLowerCase()
+}
 
 const {
   readSessionDiff,
