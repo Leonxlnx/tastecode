@@ -360,6 +360,12 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
     status: z.enum(['completed', 'interrupted', 'failed']),
     /** Server receipt time. Optional so histories written before this field still replay. */
     completedAt: z.number().optional(),
+    /**
+     * An interrupted turn the server ended because the user pressed Stop. Every step that
+     * failed before it failed on its own: the server records nothing the agent sends after
+     * the Stop. Absent on any other end, and in histories written before this field.
+     */
+    stoppedByUser: z.literal(true).optional(),
   }),
   z.object({ type: z.literal('thread.error'), threadId: z.string(), message: z.string() }),
   /** The agent's plan for this turn, replaced wholesale each time it changes. */
