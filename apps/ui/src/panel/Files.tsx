@@ -29,8 +29,10 @@ import {
 } from '../host'
 import {
   ArrowIcon,
+  BrowserIcon,
   CollapseIcon,
   DuplicateIcon,
+  ExternalIcon,
   FileIcon,
   FilePlusIcon,
   FolderPlusIcon,
@@ -48,7 +50,17 @@ import { ChevronIcon, FolderIcon, FolderOpenIcon, NewProjectIcon } from '../page
 import type { PaneProps } from '../RightPanel'
 import { Skeleton } from './Changes'
 import type { EditorAgent, EditorHandle } from './CodeEditor'
-import { takeAsk, usePanelAsk } from '../features/links/open'
+import {
+  openFile,
+  opensInBrowser,
+  opensWithApp,
+  TARGET_KEYS,
+  takeAsk,
+  targetOf,
+  usePanelAsk,
+  type OpenFile,
+  type OpenTarget,
+} from '../features/links/open'
 import { bytes, Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 import { noteOpened, preloadFiles, QuickOpen } from './QuickOpen'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
@@ -62,10 +74,13 @@ const PUSH_MS = 420
 const OPEN_ON_HOVER_MS = 650
 const NOTICE_MS = 3200
 
-/** Copies a path; says so in the panel's notice when the clipboard refuses (the window not
-    focused, no clipboard), as the other actions here say when they fail. */
+/** Copies a path and says so in the panel's notice, also when the clipboard refuses (the window
+    not focused, no clipboard), as the other actions here say what they did. */
 export const copyPath = (path: string, say: (text: string) => void): Promise<void> =>
-  copyText(path).catch(() => say("Couldn't copy the path."))
+  copyText(path).then(
+    () => say('Path copied.'),
+    () => say("Couldn't copy the path."),
+  )
 const DRAG_TYPE = 'application/x-yolren-path'
 const FRESH_MS = 1400
 const FIELD_CLOSE_MS = 160
@@ -512,7 +527,13 @@ export function FilesPane({ active }: PaneProps) {
   const menuChoices = (path: string, dir: boolean): Choice[] => {
     const top = path === root
     const all: (Choice | false)[] = [
-      !dir && { id: 'open', label: 'Open', icon: <FileIcon /> },
+      !dir && { id: 'open', label: 'Open', icon: <FileIcon />, end: TARGET_KEYS.files },
+      opensInBrowser({ path, dir }) && {
+        id: 'browser',
+        label: 'Open in Browser',
+        icon: <BrowserIcon />,
+        end: TARGET_KEYS.browser,
+      },
       dir && { id: 'new-file', label: 'New file', icon: <NewFileIcon /> },
       dir && { id: 'new-folder', label: 'New folder', icon: <NewProjectIcon /> },
       !top && { id: 'rename', label: 'Rename', icon: <PencilIcon />, end: 'F2' },
@@ -523,6 +544,14 @@ export function FilesPane({ active }: PaneProps) {
         id: 'reveal',
         label: REVEAL,
         icon: <FolderOpenIcon />,
+        ...(top ? {} : { end: TARGET_KEYS.reveal }),
+      },
+      // Only what the desktop will open (never a folder: on macOS an app is a folder).
+      opensWithApp({ path, dir }) && {
+        id: 'system',
+        label: 'Open with default app',
+        icon: <ExternalIcon />,
+        end: TARGET_KEYS.system,
       },
     ]
     return all.filter((one): one is Choice => !!one)
@@ -539,6 +568,22 @@ export function FilesPane({ active }: PaneProps) {
     else if (id === 'copy-path') void copyPath(path, say)
     else if (id === 'copy-relative') void copyPath(path.slice(root.length + 1), say)
     else if (id === 'reveal') revealEntry(path)
+    else if (id === 'browser' || id === 'system') openOther(path, dir, id)
+  }
+
+  /** The chat folder's file, the way the links open it (features/links/open.ts). */
+  const asFile = (path: string, dir: boolean): OpenFile | null =>
+    root && inside(path, root) && path !== root ? { root, path: relativeTo(path, root), dir } : null
+
+  const openOther = (path: string, dir: boolean, target: OpenTarget) => {
+    const named = asFile(path, dir)
+    if (!named || (dir && target === 'system'))
+      return target === 'system' || target === 'reveal' ? revealEntry(path) : undefined
+    void openFile(named, target).then((opened) => {
+      // The desktop opens only what people open to look at; the rest it shows in its folder.
+      if (opened === 'shown') say('Shown in its folder: this kind of file does not open from here.')
+      else if (opened) say("Couldn't open it.")
+    })
   }
 
   const openMenu = (
@@ -731,8 +776,11 @@ export function FilesPane({ active }: PaneProps) {
               data-flip={path}
               aria-expanded={entry.dir ? openDirs.includes(path) : undefined}
               style={indent}
-              onClick={() => {
+              onClick={(e) => {
                 setSelected(path)
+                // Ctrl, Shift or both open it elsewhere, as a file named in a chat does.
+                const target = targetOf(e)
+                if (target !== 'files') return openOther(path, entry.dir, target)
                 void (entry.dir ? toggle(path) : show(path))
               }}
               onFocus={() => setSelected(path)}

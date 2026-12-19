@@ -10,6 +10,9 @@ import {
   type RefObject,
 } from 'react'
 import type { ChatFile, ChatHunk, ChatItem, ChatSetup, ChatToolKind } from '@yolren/contracts'
+import { FilesRoot } from '../features/links/ChatLinks'
+import { useFileMenu } from '../features/links/FileMenu'
+import { inFolder } from '../features/links/open'
 import {
   ChangesIcon,
   DuplicateIcon,
@@ -250,14 +253,27 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   const open = asking ? body : opened && body
   const Icon = ICONS[item.tool]
   const note = item.state === 'failed' ? 'Failed' : item.state === 'denied' ? 'Not allowed' : null
+  // The file a read or an edit names, in the chat's folder: Ctrl, Shift and the right button
+  // open it (features/links); a plain click still folds the row.
+  const named = inFolder(
+    useContext(FilesRoot),
+    item.file?.path ?? (item.tool === 'read' ? item.detail : undefined),
+  )
+  const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
   return (
     <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
       <div className="yl-tl__paper">
         <button
           className="yl-tl__row yl-hov"
           aria-expanded={body ? Boolean(open) : undefined}
-          disabled={!body || asking}
-          onClick={() => setOpened(!opened)}
+          disabled={asking || (!body && !named)}
+          onClick={(e) => {
+            if (named && keyedClick(named, e)) return
+            // A row with nothing to unfold opens its file in Files.
+            if (body) setOpened(!opened)
+            else if (named) openAs(named, 'files')
+          }}
+          {...(named ? menuOn(named) : {})}
         >
           <span className="yl-tl__icon">
             {item.state === 'running' ? <RunningIcon kind="chase" /> : <Icon size={14} />}
@@ -275,6 +291,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {note && <span className="yl-tl__note">{note}</span>}
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
         </button>
+        {menu}
         <Fold open={Boolean(open)}>
           {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
           {item.output && (
@@ -957,13 +974,22 @@ const dirOf = dirName
 function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatHunk[] }) {
   const [open, setOpen] = useOpen(id)
   const has = hunks.length > 0
+  // The file in the chat's folder: Ctrl, Shift and the right button open it (features/links).
+  const named = inFolder(useContext(FilesRoot), file.path)
+  const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !has)
   return (
     <>
       <button
         className="yl-files__row yl-hov"
         aria-expanded={has ? open : undefined}
-        disabled={!has}
-        onClick={() => setOpen(!open)}
+        disabled={!has && !named}
+        onClick={(e) => {
+          if (named && keyedClick(named, e)) return
+          // A file with no patch to show opens in Files.
+          if (has) setOpen(!open)
+          else if (named) openAs(named, 'files')
+        }}
+        {...(named ? menuOn(named) : {})}
       >
         <span className="yl-files__name">{nameOf(file.path)}</span>
         <span className="yl-files__dir">{dirOf(file.path)}</span>
@@ -971,6 +997,7 @@ function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatH
         <Counts file={file} />
         {has && <ChevronIcon className="yl-tl__chev" size={14} />}
       </button>
+      {menu}
       <Fold open={open}>
         <Patch hunks={hunks} />
       </Fold>

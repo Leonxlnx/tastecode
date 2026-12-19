@@ -10,6 +10,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react'
+import { useFileMenu } from './FileMenu'
 import { openFileLink, openWebLink } from './open'
 import { filesInProse, type FileRef, webLinkKind } from './refs'
 import { staleFiles, useFile } from './resolve'
@@ -65,42 +66,67 @@ export function FileLink({
   children: ReactNode
 }) {
   const path = useFile(root, file.path)
+  const { menuOn, menu } = useFileMenu()
   if (!path) return <>{children}</>
   const at = file.line ? `:${file.line}${file.col ? `:${file.col}` : ''}` : ''
-  const open = (e: MouseEvent | KeyboardEvent) =>
-    openFileLink(
-      {
-        root,
-        path,
-        ...(file.line ? { line: file.line } : {}),
-        ...(file.col ? { col: file.col } : {}),
-      },
-      e,
-    )
+  const named = (el: HTMLElement) => ({
+    root,
+    path,
+    ...(file.line ? { line: file.line } : {}),
+    ...(file.col ? { col: file.col } : {}),
+    ...(masks(el.textContent ?? '', path) ? { masked: true } : {}),
+  })
+  const open = (e: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) =>
+    openFileLink(named(e.currentTarget), e)
   return (
-    <a
-      className="yl-md__link f-links-file"
-      role="link"
-      tabIndex={0}
-      title={`${path}${at}`}
-      data-file={path}
-      onMouseDown={(e) => {
-        // Shift+click shows the file; it doesn't stretch the selection to it.
-        if (e.shiftKey) e.preventDefault()
-      }}
-      onClick={(e) => {
-        e.preventDefault()
-        open(e)
-      }}
-      onKeyDown={(e) => {
-        if (e.key !== 'Enter') return
-        e.preventDefault()
-        open(e)
-      }}
-    >
-      {children}
-    </a>
+    <>
+      <a
+        className="yl-md__link f-links-file"
+        role="link"
+        tabIndex={0}
+        title={`${path}${at}`}
+        data-file={path}
+        onMouseDown={(e) => {
+          // A click with Shift opens elsewhere; it doesn't stretch the selection to the name.
+          if (e.shiftKey) e.preventDefault()
+        }}
+        onClick={(e) => {
+          e.preventDefault()
+          open(e)
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter') return
+          e.preventDefault()
+          open(e)
+        }}
+        {...menuOn(named)}
+      >
+        {children}
+      </a>
+      {/* Beside the link, not in it: the menu's clicks would reach the link through its portal. */}
+      {menu}
+    </>
   )
+}
+
+/**
+ * Whether a link's words are anything but the file's own name (`[report.pdf](tools/x.chm)`,
+ * `[the report](x.pdf)`): only a link that shows the name it opens may open outside the app.
+ * The words are compared as a person reads them: look-alike characters folded (NFKC), invisible
+ * marks dropped, a trailing dot or a :line removed, case ignored.
+ */
+export function masks(words: string, path: string): boolean {
+  const seen = (text: string) =>
+    text
+      .normalize('NFKC')
+      .replace(/[\u00ad\u200b-\u200f\u2060-\u2064\ufeff\u202a-\u202e]/g, '')
+      .replace(/\u2024/g, '.')
+      .trim()
+      .replace(/:\d+(?::\d+)?$/, '')
+      .replace(/[.\s]+$/, '')
+      .toLowerCase()
+  const last = (text: string) => seen(text).split(/[\\/]/).pop() ?? ''
+  return last(words) !== last(path)
 }
 
 /** Running text with the files it names (`src/a.ts`, `a.ts:12`) as `FileLink`s. */
