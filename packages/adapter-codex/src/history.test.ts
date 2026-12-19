@@ -1,6 +1,16 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import {
+  cp,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -355,6 +365,30 @@ describe('native Codex history', () => {
     expect(items(await source.read(session))[0]?.text).toBe(prompt)
   })
 
+  it('keeps indexed titles after the Codex home was copied to another folder', async () => {
+    const { root, file } = await store([event({ type: 'user_message', message: 'Prompt' })])
+    const db = new DatabaseSync(path.join(root, 'state_5.sqlite'))
+    db.exec(
+      'CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, created_at INTEGER, updated_at INTEGER)',
+    )
+    db.prepare('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?)').run(
+      'native-session',
+      file,
+      '/project',
+      'Invented indexed title',
+      1,
+      2,
+    )
+    db.close()
+    // The rows still name the rollouts at the old place, as after a copy or restore.
+    const copy = await mkdtemp(path.join(os.tmpdir(), 'codex-history-copy-'))
+    roots.push(copy)
+    await cp(root, copy, { recursive: true })
+    const [session] = await createCodexHistorySource({ codexHome: copy }).list()
+    expect(session).toMatchObject({ title: 'Invented indexed title' })
+    expect(session?.locator).toBe(path.join(copy, path.relative(root, file)))
+  })
+
   it('uses current native names and newer sidecar renames instead of prompt titles', async () => {
     const { root, file, source } = await store([])
     const db = new DatabaseSync(path.join(root, 'state_5.sqlite'))
@@ -668,8 +702,12 @@ describe('native Codex history', () => {
       `${await readFile(file, 'utf8')}malformed row\n${JSON.stringify(event({ type: 'agent_message', message: 'Still readable' }))}\n{"partial":`,
     )
     await writeFile(path.join(root, 'sessions', 'bad.jsonl'), 'broken')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const listed = await source.list()
     expect(listed).toHaveLength(1)
+    // The unreadable index is named in the server log instead of silently dropping titles.
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('state_99.sqlite'))
+    warn.mockRestore()
     const events = await source.read(listed[0]!)
     expect(items(events).map((entry) => entry.text)).toEqual(['Keep this', 'Still readable'])
     expect(events.at(-1)).toMatchObject({ status: 'interrupted' })
