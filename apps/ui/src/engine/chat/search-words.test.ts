@@ -18,7 +18,7 @@ group('search words', () => {
       tool: 'search',
       title: 'Search',
       detail:
-        'folders named "lexnlin-voice" in C:\\Users\\User\\.claude\\skills, outside the chat\'s folder',
+        'folders named "lexnlin-voice" outside the chat\'s folder, in C:\\Users\\User\\.claude\\skills',
     })
   })
 
@@ -27,7 +27,7 @@ group('search words', () => {
     ['*.ts', 'E:\\work\\app\\src', '.ts files in src'],
     ['**/*.{ts,tsx}', 'e:/work/app', ".ts and .tsx files in the chat's folder"],
     ['src/**/*.css', '', '.css files in src'],
-    ['src/**/*.css', 'C:\\other', ".css files in C:\\other\\src, outside the chat's folder"],
+    ['src/**/*.css', 'C:\\other', ".css files outside the chat's folder, in C:\\other\\src"],
     ['**/node_modules/**/*', '', 'folders named "node_modules" in the chat\'s folder'],
     ['**/a*/b?.md', '', 'files matching "**/a*/b?.md" in the chat\'s folder'],
   ])('reads the file search %s in %s', (pattern, path, words) => {
@@ -41,7 +41,7 @@ group('search words', () => {
       detail: '"useState" in .tsx files in src',
     })
     expect(grepWords('TODO', '/home/me', CWD, { type: 'rust' })).toBe(
-      '"TODO" in rust files in /home/me, outside the chat\'s folder',
+      '"TODO" in rust files outside the chat\'s folder, in /home/me',
     )
   })
 
@@ -53,10 +53,10 @@ group('search words', () => {
 
   it('reads a relative path from the chat and a parent path as outside it', () => {
     expect(folderWords('./lib', CWD)).toBe('in lib')
-    expect(folderWords('..\\other', CWD)).toBe("in ..\\other, outside the chat's folder")
+    expect(folderWords('..\\other', CWD)).toBe("outside the chat's folder, in ..\\other")
     // A sibling whose name starts like the chat's folder is not inside it.
     expect(folderWords('E:\\work\\app-two', CWD)).toBe(
-      "in E:\\work\\app-two, outside the chat's folder",
+      "outside the chat's folder, in E:\\work\\app-two",
     )
   })
 })

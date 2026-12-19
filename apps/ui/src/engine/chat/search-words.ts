@@ -25,13 +25,14 @@ function where(path: string, cwd: string): { inside: boolean; rest: string } {
   return { inside: false, rest: path }
 }
 
-/** "in src/app", "in the chat's folder", "in C:\x, outside the chat's folder". */
+/** "in src/app", "in the chat's folder", "outside the chat's folder, in C:\x": the note comes
+    before the path, so a row cut short by its width still shows it. */
 export function folderWords(path: string, cwd: string): string {
   const clean = path.trim()
   if (!cwd) return clean ? `in ${clean}` : ''
   if (!clean) return "in the chat's folder"
   const { inside, rest } = where(clean, cwd)
-  if (!inside) return `in ${clean}, outside the chat's folder`
+  if (!inside) return `outside the chat's folder, in ${clean}`
   return rest ? `in ${rest}` : "in the chat's folder"
 }
 
