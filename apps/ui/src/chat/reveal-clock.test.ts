@@ -153,6 +153,11 @@ describe('reveal clock', () => {
     expect(stalls.at).toBe(Number.NEGATIVE_INFINITY)
     fake.frame(6400)
     expect(stalls.at).toBe(fake.time)
+    // What arrived is shown at once, and so is what arrives right after.
+    expect(visibleText(root, fake.ranges())).toHaveLength(3000)
+    text.appendData(prose(500))
+    cursor.appended(500)
+    expect(visibleText(root, fake.ranges())).toHaveLength(3500)
     stalls.at = Number.NEGATIVE_INFINITY
   })
 

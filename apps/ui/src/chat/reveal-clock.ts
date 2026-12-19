@@ -91,12 +91,16 @@ const RAMP_MAX_CHARACTERS = 18
 
 /** Two frames of a running clock this far apart: the window stopped drawing in between (a
     blocked main thread, a window the system stopped drawing). */
-const STALL_MS = 1000
+export const STALL_MS = 1000
+/** How long after a stall text that arrives is shown at once, and the follower jumps. */
+export const AFTER_STALL_MS = 300
 
 /**
- * When the clock last came back from a stall (performance.now time). The follower (follow.ts)
- * goes straight to the end in the frames after it: whatever was laid out meanwhile is shown at
- * once, and gliding to it would leave the newest line under the chat box for many frames.
+ * When the clock last came back from a stall (performance.now time). For AFTER_STALL_MS after
+ * it, what has arrived shows at once (the text that piled up while nothing was drawn, often
+ * hundreds of pixels), and the follower (follow.ts) goes straight to the end: revealing and
+ * gliding to it at the usual pace left a blank stretch, then the newest line under the chat box,
+ * for many frames. Nothing moved on screen meanwhile, so there is no motion for a jump to break.
  */
 export const stalls = { at: Number.NEGATIVE_INFINITY }
 
@@ -469,8 +473,9 @@ class Cursor implements RevealCursor {
     if (this.disposed) return
     this.refind()
     if (characters < 0) this.pace.shrink(-characters)
-    this.pace.arrive(Math.max(0, characters), this.clock.env.now())
-    if (!this.clock.env.motionAllowed()) {
+    const now = this.clock.env.now()
+    this.pace.arrive(Math.max(0, characters), now)
+    if (!this.clock.env.motionAllowed() || now - stalls.at < AFTER_STALL_MS) {
       this.showAll()
       return
     }
@@ -742,7 +747,10 @@ export function createRevealClock(env: RevealEnvironment): RevealClock {
   let previous: number | undefined
   const tick = (now: number) => {
     frame = undefined
-    if (previous !== undefined && now - previous > STALL_MS) stalls.at = now
+    if (previous !== undefined && now - previous > STALL_MS) {
+      stalls.at = now
+      for (const cursor of awake) cursor.revealNow()
+    }
     for (const cursor of awake) if (!cursor.step(now)) awake.delete(cursor)
     if (awake.size > 0) {
       previous = now
