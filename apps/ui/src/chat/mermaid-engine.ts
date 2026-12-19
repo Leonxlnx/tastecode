@@ -33,21 +33,6 @@ let engine: Promise<Engine> | null = null
 const load = () => (engine ??= import('mermaid').then((module) => module.default))
 
 let turn: Promise<unknown> = Promise.resolve()
-
-/** Until when no drawing may start: a diagram that just took its code's place grows over a moment,
-    and drawing the next one (a long task) meanwhile would stop that growth and make it jump. */
-let quietUntil = 0
-
-export function keepQuiet(ms: number) {
-  quietUntil = Math.max(quietUntil, performance.now() + ms)
-}
-
-/** Lets a frame pass (the page commits what the last drawing changed), then waits out a quiet time. */
-async function settled() {
-  await new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 0)))
-  for (let wait = quietUntil - performance.now(); wait > 0; wait = quietUntil - performance.now())
-    await new Promise((done) => setTimeout(done, wait))
-}
 let made = 0
 
 const KEPT = 60
@@ -335,7 +320,6 @@ export function drawDiagram(
   const before = keptDiagram(look, source)
   if (before) return Promise.resolve(before)
   const job = turn.then(async (): Promise<SVGSVGElement | 'failed'> => {
-    await settled()
     const again = keptDiagram(look, source)
     if (again) return again
     const id = `yl-mermaid-${++made}`

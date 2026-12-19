@@ -132,7 +132,7 @@ describe('a mermaid block in a reply', () => {
   const show = async (text: string, live = false) => {
     await act(async () => root.render(<Markdown text={text} live={live} />))
     // The engine loads and draws in later turns of the event loop.
-    for (let i = 0; i < 5; i++) await act(async () => new Promise((done) => setTimeout(done, 25)))
+    for (let i = 0; i < 5; i++) await act(async () => new Promise((done) => setTimeout(done, 0)))
   }
 
   it('is its source while the block still streams, and is not drawn yet', async () => {
@@ -156,6 +156,19 @@ describe('a mermaid block in a reply', () => {
     expect([...page.querySelectorAll('.f-code-pill')].map((b) => b.textContent)).toContain(
       'Diagram',
     )
+  })
+
+  it('waits as its source until the reply is done, so the chat does not jump while it is written', async () => {
+    const text = 'Here:\n\n```mermaid\ngraph TD\n  Wait-->Done\n```\n\nMore text still arriving'
+    await show(text, true)
+    expect(page.querySelector('.f-mermaid')).toBeNull()
+    expect(page.querySelector('pre')?.textContent).toContain('Wait-->Done')
+    // No way to the diagram yet either.
+    expect([...page.querySelectorAll('.f-code-pill')].map((b) => b.textContent)).not.toContain(
+      'Diagram',
+    )
+    await show(text, false)
+    expect(page.querySelector('.f-mermaid__view svg')).not.toBeNull()
   })
 
   it('stays its source, quietly, when it does not parse', async () => {

@@ -4,17 +4,27 @@
  * doesn't parse stays its source, quietly (no error box). The source is a click away
  * (Source / Diagram in the block's corner, beside Copy), and the diagram is drawn again in
  * the other look when the theme changes. A diagram wider than the column scrolls inside its
- * card. When the drawing takes the code's place its card grows from the code block's height to its
- * own over a moment (at once with reduced motion), so a chat that follows the end follows it
- * smoothly instead of jumping. Drawing: mermaid-engine.ts. Styles: styles/features/code.css
- * (`.f-mermaid`).
+ * card. While the reply is still being written a finished block stays its source too (its box keeps its
+ * height, so nothing jumps); when the reply is done the drawing takes its place and the box grows
+ * to it over a moment (at once with reduced motion). Drawing: mermaid-engine.ts. Styles: styles/features/code.css (`.f-mermaid`).
  */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { copyText } from '../clipboard'
 import { onLook, shownLook } from '../theme'
 import { CodeBlock } from './CodeBlock'
 import { labelOf } from './highlight'
-import { drawDiagram, keepQuiet, keptDiagram, type Inks } from './mermaid-engine'
+import { drawDiagram, keptDiagram, type Inks } from './mermaid-engine'
+
+/** Whether the reply a block is in is still being written (Markdown.tsx provides it). */
+export const ReplyLive = createContext(false)
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -80,7 +90,8 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
   const look = useSyncExternalStore(onLook, shownLook)
   const where = useRef<HTMLDivElement>(null)
   const view = useRef<HTMLDivElement>(null)
-  // The code block's height once the block is complete, for the drawing to grow from.
+  const live = useContext(ReplyLive)
+  // The code block's height while a finished block waits for its reply to end.
   const codeHeight = useRef(0)
   // A diagram drawn before (the chat opened again) is there at once.
   const [drawn, setDrawn] = useState<{ look: string; text: string; svg: Drawn }>(() => ({
@@ -109,10 +120,9 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
   }, [due, look, text])
 
   const ready = svg !== null && svg !== 'failed'
-  const shown = ready && !source
+  const shown = ready && !source && !live
 
-  // Read once the block is complete (it doesn't change then, until the drawing is there), never
-  // per delta.
+  // Read once the block is complete and waits (it doesn't change then), never per delta.
   useLayoutEffect(() => {
     if (!closed || shown) return
     const block = where.current?.firstElementChild
@@ -140,7 +150,6 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
     const from = codeHeight.current
     codeHeight.current = 0
     let timer = 0
-    let frame = 0
     if (card && from > 0 && !still()) {
       const to = card.offsetHeight
       if (Math.abs(to - from) > 4) {
@@ -149,20 +158,16 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
           card.style.removeProperty('overflow')
           card.style.removeProperty('transition')
         }
-        card.style.height = `${from}px`
+        card.style.height = `px`
         card.style.overflow = 'hidden'
-        keepQuiet(700)
-        // From the next frame on, so the first frame painted still shows the code's height.
-        frame = requestAnimationFrame(() => {
-          card.style.transition = 'height 480ms cubic-bezier(0.4, 0, 0.2, 1)'
-          card.style.height = `${to}px`
-          card.addEventListener('transitionend', settle, { once: true })
-          timer = window.setTimeout(settle, 700)
-        })
+        void card.offsetHeight
+        card.style.transition = 'height 320ms cubic-bezier(0.2, 0, 0, 1)'
+        card.style.height = `px`
+        card.addEventListener('transitionend', settle, { once: true })
+        timer = window.setTimeout(settle, 500)
       }
     }
     return () => {
-      cancelAnimationFrame(frame)
       clearTimeout(timer)
       box.replaceChildren()
     }
@@ -186,7 +191,7 @@ export function MermaidBlock({ text, closed }: { text: string; closed: boolean }
           lang="mermaid"
           text={text}
           closed={closed}
-          extra={ready ? toggle('Diagram', false) : undefined}
+          extra={ready && !live ? toggle('Diagram', false) : undefined}
         />
       ) : (
         <div className="yl-md__code f-mermaid">
