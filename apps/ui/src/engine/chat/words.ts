@@ -35,6 +35,9 @@ export const TOOL = {
   computerType: 'Type on the computer',
   computerKey: 'Press keys on the computer',
   computerScroll: 'Scroll on the computer',
+  /** The app's own tools app_read and app_change (features/appctl). */
+  appRead: 'Read the app',
+  appChange: 'Changed a setting',
   plan: 'Plan',
   /** An automatic reviewer deciding on a risky step. Classic client: "Auto-review" (ui/approval-modes.ts). */
   review: 'Auto-review',

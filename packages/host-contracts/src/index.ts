@@ -591,6 +591,8 @@ export type ChatItem =
       parent?: string
       /** A helper agent's call: the helper, as it stands. */
       helper?: ChatHelper
+      /** An app setting the agent changed (`app_change`): the value Undo puts back. */
+      undo?: { key: string; value: string | boolean }
     }
   | {
       id: string

@@ -10,6 +10,7 @@
 import type { ChatItem, ChatToolKind } from '@yolren/contracts'
 import { PRODUCT_NAME } from '../../product'
 import { parseToolCall, toolArgumentSnippet, type Item, type Subagent } from '../core/dev'
+import { parseJsonSequence } from '../lib/tool-call-text.js'
 import { capped, parseDiff } from './diff'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
@@ -75,6 +76,12 @@ const OWN_SERVERS = ['tastecode', 'tastecode-simulator']
 const OWN_SKILL_PREFIX = 'tastecode:'
 
 /** A tool of the app's own servers named `<server>.<tool>` or `<server>_<tool>`: the tool. */
+/** The tool's own name when it is one of the app's own servers' tools, else undefined. */
+const ownToolName = (name: string): string | undefined => {
+  const server = name.startsWith('mcp__') ? (name.split('__')[1] ?? '') : ''
+  return ownTool(name) ?? (OWN_SERVERS.includes(server) ? name.split('__')[2] : undefined)
+}
+
 const ownTool = (name: string) => {
   for (const server of OWN_SERVERS) {
     if (name.startsWith(`${server}.`) || name.startsWith(`${server}_`))
@@ -148,6 +155,14 @@ function ownToolWords(
       return words('other', TOOL.computerKey, oneLine(str(fields['keys']), 60))
     case 'computer_scroll':
       return words('other', TOOL.computerScroll, point)
+    case 'app_read':
+      return words('read', TOOL.appRead)
+    case 'app_change':
+      return words(
+        'other',
+        TOOL.appChange,
+        `${oneLine(str(fields['key']), 40)}: ${oneLine(String(fields['value'] ?? ''), 40)}`,
+      )
   }
   return undefined
 }
@@ -250,7 +265,7 @@ export function describe(
         ? 'search'
         : 'other'
   const server = name.startsWith('mcp__') ? (name.split('__')[1] ?? '') : ''
-  const own = ownTool(name) ?? (OWN_SERVERS.includes(server) ? name.split('__')[2] : undefined)
+  const own = ownToolName(name)
   if (own) {
     const words = ownToolWords(own, fields)
     if (words) return words
@@ -261,6 +276,58 @@ export function describe(
     title: plain(name) || name,
     ...some(server || toolArgumentSnippet(args) || ''),
   }
+}
+
+/** The `changed` record of app_change's answer, wherever its envelope put it (text in JSON). */
+function changedIn(value: unknown, depth = 0): { key?: unknown; before?: unknown } | undefined {
+  if (depth > 6 || value === null || value === undefined) return undefined
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined
+    try {
+      return changedIn(JSON.parse(trimmed) as unknown, depth + 1)
+    } catch {
+      return undefined
+    }
+  }
+  if (typeof value !== 'object') return undefined
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = changedIn(entry, depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  const record = value as Record<string, unknown>
+  if (record['changed'] && typeof record['changed'] === 'object')
+    return record['changed'] as { key?: unknown; before?: unknown }
+  for (const entry of Object.values(record)) {
+    const found = changedIn(entry, depth + 1)
+    if (found) return found
+  }
+  return undefined
+}
+
+/**
+ * A finished `app_change` of the app's own tools: the value its Undo puts back, read from the
+ * tool's raw answer (`{"changed":{"key","before","after"}}`). Only this one tool's text is parsed,
+ * once when its call completes.
+ */
+function appUndo(
+  name: string,
+  text: string | undefined,
+  status: Item['status'],
+): { undo?: { key: string; value: string | boolean } } {
+  if (status !== 'completed' || !text || ownToolName(name) !== 'app_change') return {}
+  const rest = text.slice(text.indexOf('\n') + 1)
+  const changed = changedIn(parseJsonSequence(rest) ?? [])
+  const before = changed?.before
+  if (
+    typeof changed?.key === 'string' &&
+    (typeof before === 'string' || typeof before === 'boolean')
+  )
+    return { undo: { key: changed.key, value: before } }
+  return {}
 }
 
 const stateOf = (item: Item): ToolRow['state'] =>
@@ -336,6 +403,7 @@ export function toolRow(id: string, item: Item, cwd: string): ToolRow {
       ...describe(call.name, call.args, cwd),
       state: stateOf(item),
       ...clip(call.output),
+      ...appUndo(call.name, item.text, item.status),
     }
   }
   return {

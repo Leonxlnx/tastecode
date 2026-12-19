@@ -1,7 +1,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { z } from 'zod'
-import { PRODUCT_NAME } from '@harness/contracts'
+import { AppSettingChangeSchema, PRODUCT_NAME, type AppSettingChange } from '@harness/contracts'
+import { AppCommandError, type AppAnswer } from './app-commands.js'
 import type { BrowserAnswer, BrowserRequest } from './browser-commands.js'
 import { BrowserCommandError } from './browser-commands.js'
 import type { ComputerAnswer, ComputerRequest } from './computer-use/broker.js'
@@ -77,6 +78,18 @@ export interface ComputerToolsBroker {
     request: ComputerRequest,
     signal: AbortSignal,
   ): Promise<ComputerAnswer>
+}
+
+/** Reads and changes the app's own look and comfort settings in a window of the app. */
+export interface AppToolsBroker {
+  read(caller: AgentToolsCaller, signal: AbortSignal): Promise<AppAnswer>
+  change(
+    caller: AgentToolsCaller,
+    change: AppSettingChange,
+    signal: AbortSignal,
+  ): Promise<AppAnswer>
+  /** Whether the caller's turn only plans: then app_change refuses. */
+  planning?(caller: AgentToolsCaller): boolean
 }
 
 const REPORT_IS_DATA =
@@ -350,6 +363,35 @@ const COMPUTER_ARGS = {
     .refine((args) => args.dx !== 0 || args.dy !== 0, { message: 'give dx or dy' }),
 } satisfies Record<ComputerToolName, z.ZodType>
 
+/** What app_change may never touch, said once in its description and in every refusal. */
+const APP_NEVER =
+  'never the mode, approvals or permissions, computer use, accounts or signing in or out, connections, MCP servers or skills, anything that costs money, updates, or another chat'
+
+const APP_TOOLS = [
+  {
+    name: 'app_read',
+    description: `Read ${PRODUCT_NAME} as this chat's person sees it: the look and comfort settings app_change may change, each with its value now and the values it takes; the page in front and whether this chat is on screen; and every plan-limit window ${PRODUCT_NAME} knows, with the share used and when it resets. Changes nothing.`,
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: 'app_change',
+    description: `Change one of ${PRODUCT_NAME}'s look and comfort settings, only when the person asked for it: theme (system, light, dark) or bulletLists (true, false). The change shows in the chat as a step with Undo. Not in a turn that only plans. It can change nothing else, notifications and what sending does while you work included: ${APP_NEVER}.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        key: { type: 'string', enum: ['theme', 'bulletLists'] },
+        value: { type: ['string', 'boolean'] },
+      },
+      required: ['key', 'value'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+] as const
+
+type AppToolName = (typeof APP_TOOLS)[number]['name']
+
 /** Each tool's arguments; the command contract checks them again with the page rules. */
 const BROWSER_ARGS = {
   browser_open: z.strictObject({ url: z.string() }),
@@ -413,6 +455,7 @@ export class AgentToolsEndpoint {
 
   #browser: BrowserToolsBroker | undefined
   #computer: ComputerToolsBroker | undefined
+  #app: AppToolsBroker | undefined
 
   /**
    * Without a browser broker the browser tools are not offered at all; the computer tools
@@ -423,10 +466,12 @@ export class AgentToolsEndpoint {
     broker: AgentToolsBroker,
     browser?: BrowserToolsBroker,
     computer?: ComputerToolsBroker,
+    app?: AppToolsBroker,
   ) {
     this.#broker = broker
     this.#browser = browser
     this.#computer = computer
+    this.#app = app
   }
 
   /** The endpoint's URL, listening on first use. */
@@ -599,6 +644,7 @@ export class AgentToolsEndpoint {
             ...TOOLS,
             ...(this.#browser ? BROWSER_TOOLS : []),
             ...(this.#computer?.offered() ? COMPUTER_TOOLS : []),
+            ...(this.#app ? APP_TOOLS : []),
           ],
         })
       case 'tools/call':
@@ -624,6 +670,11 @@ export class AgentToolsEndpoint {
     if (computerTool && this.#computer) {
       if (caller === 'unbound') return toolError('This chat is still starting. Try again shortly.')
       return this.#useComputer(this.#computer, computerTool.name, caller, input, signal)
+    }
+    const appTool = this.#app && APP_TOOLS.find((entry) => entry.name === name)
+    if (appTool && this.#app) {
+      if (caller === 'unbound') return toolError('This chat is still starting. Try again shortly.')
+      return this.#useApp(this.#app, appTool.name, caller, input, signal)
     }
     const tool = TOOLS.find((entry) => entry.name === name)
     if (!tool) return toolError(`Unknown tool: ${String(name)}`)
@@ -677,6 +728,55 @@ export class AgentToolsEndpoint {
       }
       if (error instanceof BrowserCommandError) return toolError(error.message)
       return toolError('The browser tool failed. Try again, or continue without the browser.')
+    }
+  }
+
+  async #useApp(
+    app: AppToolsBroker,
+    name: AppToolName,
+    caller: AgentToolsCaller,
+    input: unknown,
+    signal: AbortSignal,
+  ): Promise<ToolResult> {
+    try {
+      if (name === 'app_read') {
+        z.strictObject({}).parse(input)
+        const [window, limits] = await Promise.all([
+          app.read(caller, signal).then(
+            (answer) => answer.state ?? null,
+            (error: unknown) => ({
+              unavailable:
+                error instanceof AppCommandError ? error.message : 'The window did not answer.',
+            }),
+          ),
+          this.#broker.usageLimits(caller).catch(() => null),
+        ])
+        return { content: [{ type: 'text', text: JSON.stringify({ window, limits }) }] }
+      }
+      // The closed list of the contract: anything else is refused before any window hears of it.
+      const asked = z.strictObject({ key: z.string(), value: z.unknown() }).parse(input)
+      const change = AppSettingChangeSchema.safeParse(asked)
+      if (!change.success)
+        return toolError(
+          `${PRODUCT_NAME} refuses this. app_change takes only theme (system, light, dark) or bulletLists (true, false); the person changes notifications and what sending does while you work in Settings themselves; ${APP_NEVER}. Tell the person where to change it in ${PRODUCT_NAME} instead.`,
+        )
+      // A turn that only plans changes nothing, whatever the engine's own plan mode allows.
+      if (app.planning?.(caller))
+        return toolError(
+          `This turn only plans, so ${PRODUCT_NAME} changes no setting now. Ask again once the person builds.`,
+        )
+      const answer = await app.change(caller, change.data, signal)
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ changed: answer.changed ?? null }) }],
+      }
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return toolError(
+          `Invalid arguments: ${error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; ')}`,
+        )
+      }
+      if (error instanceof AppCommandError) return toolError(error.message)
+      return toolError('The app tool failed. Try again, or tell the person where the setting is.')
     }
   }
 
