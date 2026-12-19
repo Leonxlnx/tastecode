@@ -9,6 +9,7 @@ import {
 import {
   AccountIdSchema,
   AccountSchema,
+  AgentNoteSettingsSchema,
   ApprovalDecisionSchema,
   ApprovalModeSchema,
   BackgroundModelPreferenceSchema,
@@ -2132,6 +2133,14 @@ export const methods = {
     result: ChatImportJobSchema,
   },
   /**
+   * Stops the import under way after the chat it is on; what it brought in stays. The
+   * finished job (with `stopped`) arrives on `chatImport.progress`. No import running: null.
+   */
+  'chatImport.stop': {
+    params: z.object({}),
+    result: ChatImportJobSchema.nullable(),
+  },
+  /**
    * Projects and sessions the server knows about. These replace what the
    * renderer used to keep in localStorage, where a reload could destroy it.
    */
@@ -2821,6 +2830,16 @@ export const methods = {
       accounts: SubagentAccountsSchema.optional(),
     }),
     result: SubagentSettingsSchema,
+  },
+  /** What the app adds to the instructions of every chat's agent (see `AgentNoteSettingsSchema`). */
+  'agentNotes.settings': {
+    params: z.object({}),
+    result: AgentNoteSettingsSchema,
+  },
+  /** An absent field leaves that note as it was. */
+  'agentNotes.updateSettings': {
+    params: AgentNoteSettingsSchema.partial(),
+    result: AgentNoteSettingsSchema,
   },
   /** Current local simulator hub status, platform availability, devices and open sessions. */
   'simulator.state': {
