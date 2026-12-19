@@ -605,7 +605,7 @@ export class AcpAdapter extends EventEmitter<AcpAdapterEvents> {
       this.#optionsById.delete(id)
       this.#callsById.delete(id)
       respond({ outcome: { outcome: 'selected', optionId } })
-      this.emit('event', { type: 'approval.resolved', id, by: 'mode' })
+      this.emit('event', { type: 'approval.resolved', id, by: 'mode', mode: this.#approval })
     }
   }
 

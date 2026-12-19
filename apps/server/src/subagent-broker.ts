@@ -449,7 +449,7 @@ export class SubagentBroker implements AgentToolsBroker {
     if (approval === 'ask') return
     for (const live of new Set(this.#startApprovals.values())) {
       if (live.run.parentThreadId !== parentThreadId) continue
-      const spec = this.#settleAsk(live, 'mode')
+      const spec = this.#settleAsk(live, approval)
       if (!spec) continue
       live.run.state = 'running'
       this.#runs.update(live.run.itemId, { state: 'running' })
@@ -1045,8 +1045,8 @@ export class SubagentBroker implements AgentToolsBroker {
   }
 
   /** Takes a run's start question off the parent; returns the start it asked about. `by`:
-      the access mode answered it, not the person. */
-  #settleAsk(live: LiveRun, by?: 'mode'): SubagentChildSpec | undefined {
+      the access mode that answered it, not the person. */
+  #settleAsk(live: LiveRun, by?: ApprovalMode): SubagentChildSpec | undefined {
     const pending = live.pendingStart
     if (!pending) return undefined
     live.pendingStart = undefined
@@ -1054,7 +1054,7 @@ export class SubagentBroker implements AgentToolsBroker {
     this.#host.recordOnParent(live.run.parentThreadId, {
       type: 'approval.resolved',
       id: pending.approvalId,
-      ...(by ? { by } : {}),
+      ...(by ? { by: 'mode' as const, mode: by } : {}),
     })
     return pending.spec
   }

@@ -66,7 +66,12 @@ describe('Codex: a mode change while the turn runs', () => {
     await adapter.setApproval('full')
 
     await expect(waiting).resolves.toEqual({ decision: 'accept' })
-    expect(events.at(-1)).toEqual({ type: 'approval.resolved', id: 'exec-1', by: 'mode' })
+    expect(events.at(-1)).toEqual({
+      type: 'approval.resolved',
+      id: 'exec-1',
+      by: 'mode',
+      mode: 'full',
+    })
   })
 
   it('answers later requests of the same turn by Full access, without a card', async () => {

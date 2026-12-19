@@ -735,8 +735,8 @@ class PromptQueue implements AsyncIterable<SDKUserMessage> {
 }
 
 type PendingApproval = {
-  /** `by` is set when the access mode answered it rather than the person. */
-  finish(result: PermissionResult, by?: 'mode'): void
+  /** `mode`: the access mode that answered it rather than the person. */
+  finish(result: PermissionResult, mode?: ApprovalMode): void
   input: ToolInput
   suggestions: NonNullable<Parameters<CanUseTool>[2]['suggestions']>
   toolUseId: string
@@ -1235,7 +1235,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           toolUseID: pending.toolUseId,
           decisionClassification: 'user_temporary',
         },
-        'mode',
+        approval,
       )
     }
   }
@@ -2460,12 +2460,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     const request = approvalRequest(id, toolName, parsedInput, options)
     return new Promise<PermissionResult>((resolve) => {
       let finished = false
-      const finish = (result: PermissionResult, by?: 'mode') => {
+      const finish = (result: PermissionResult, mode?: ApprovalMode) => {
         if (finished) return
         finished = true
         this.#pendingApprovals.delete(id)
         options.signal.removeEventListener('abort', onAbort)
-        this.emit('event', { type: 'approval.resolved', id, ...(by ? { by } : {}) })
+        this.emit('event', { type: 'approval.resolved', id, ...(mode ? { by: 'mode', mode } : {}) })
         resolve(result)
       }
       const onAbort = () =>

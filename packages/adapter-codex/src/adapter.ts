@@ -1594,7 +1594,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
       if (pending.threadId === thread.id && !this.#asksIn(thread.id, pending)) {
         this.#approvals.delete(id)
         pending.respond(approvalReply(pending, 'approve'))
-        this.emit('event', { type: 'approval.resolved', id, by: 'mode' })
+        this.emit('event', { type: 'approval.resolved', id, by: 'mode', mode: approval })
       }
     }
   }

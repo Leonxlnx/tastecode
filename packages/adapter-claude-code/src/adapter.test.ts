@@ -1532,7 +1532,7 @@ describe('Claude Agent SDK session', () => {
         await expect(search).resolves.toMatchObject({ behavior: 'allow', toolUseID: 'tool-1' })
         await expect(sub).resolves.toMatchObject({ behavior: 'allow', toolUseID: 'tool-2' })
         expect(events.filter((event) => event.type === 'approval.resolved')).toEqual(
-          asked.map((id) => ({ type: 'approval.resolved', id, by: 'mode' })),
+          asked.map((id) => ({ type: 'approval.resolved', id, by: 'mode', mode: 'full' })),
         )
         // The question still waits for the person.
         expect(events.some((event) => event.type === 'user_input.resolved')).toBe(false)

@@ -153,11 +153,18 @@ describe('ACP: a mode change while requests wait', () => {
     // Auto-approve lets a search through, but still asks before a command.
     await adapter.setApproval('auto')
     await expect(search).resolves.toEqual(selected('allow'))
-    expect(resolved(events)).toEqual([{ type: 'approval.resolved', id: 'search-1', by: 'mode' }])
+    expect(resolved(events)).toEqual([
+      { type: 'approval.resolved', id: 'search-1', by: 'mode', mode: 'auto' },
+    ])
 
     await adapter.setApproval('full')
     await expect(run).resolves.toEqual(selected('allow'))
-    expect(resolved(events).at(-1)).toEqual({ type: 'approval.resolved', id: 'run-1', by: 'mode' })
+    expect(resolved(events).at(-1)).toEqual({
+      type: 'approval.resolved',
+      id: 'run-1',
+      by: 'mode',
+      mode: 'full',
+    })
     await adapter.dispose()
   })
 

@@ -375,6 +375,7 @@ describe('SubagentBroker', () => {
       type: 'approval.resolved',
       id: asked.request.id,
       by: 'mode',
+      mode: 'auto',
     })
     await settle()
     expect(f.sent).toEqual([{ threadId: 'child-1', task: 'Check the tests.' }])
