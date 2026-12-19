@@ -116,4 +116,36 @@ describe('run group contracts', () => {
       enabled: false,
     })
   })
+
+  it('stops a group, keeps one run and remembers the chat the prompt came from', () => {
+    expect(methods['runGroups.stop'].params.parse({ groupId: 'g1' })).toEqual({ groupId: 'g1' })
+    expect(methods['runGroups.stop'].params.safeParse({}).success).toBe(false)
+    expect(methods['runGroups.keep'].params.parse({ groupId: 'g1', threadId: 't2' })).toEqual({
+      groupId: 'g1',
+      threadId: 't2',
+    })
+    expect(methods['runGroups.keep'].params.safeParse({ groupId: 'g1' }).success).toBe(false)
+    expect(
+      start.parse({
+        projectPath: '/p',
+        prompt: 'go',
+        runs: [{ provider: 'codex' }],
+        sourceThreadId: 's1',
+      }).sourceThreadId,
+    ).toBe('s1')
+    const group = {
+      id: 'g1',
+      projectPath: '/p',
+      prompt: 'go',
+      createdAt: 1,
+      sourceThreadId: 's1',
+      keptThreadId: 't1',
+      keptAt: 2,
+      runs: [
+        { position: 0, provider: 'codex', threadId: 't1', state: 'done', checkoutRemoved: true },
+        { position: 1, provider: 'codex', threadId: 't2', state: 'stopped', checkoutRemoved: true },
+      ],
+    }
+    expect(RunGroupSchema.parse(group)).toEqual(group)
+  })
 })

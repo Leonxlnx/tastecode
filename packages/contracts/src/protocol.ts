@@ -2723,6 +2723,8 @@ export const methods = {
       baseRef: z.string().min(1).max(1024).optional(),
       approval: ApprovalModeSchema.optional(),
       runs: z.array(RunGroupRunSetupSchema).min(1).max(RUN_GROUP_MAX_RUNS),
+      /** The chat the prompt was typed in. */
+      sourceThreadId: z.string().min(1).optional(),
     }),
     result: z.object({ group: RunGroupSchema }),
   },
@@ -2744,6 +2746,23 @@ export const methods = {
       threadId: z.string().min(1),
       force: z.boolean().optional(),
     }),
+    result: z.object({ group: RunGroupSchema }),
+  },
+  /** Stop every run of the group that is still working; finished runs stay as they are. */
+  'runGroups.stop': {
+    params: z.object({ groupId: z.string().min(1) }),
+    result: z.object({ group: RunGroupSchema }),
+  },
+  /**
+   * Keep one run: its changes since its start commit (committed, uncommitted and
+   * untracked) are applied to the folder of the chat the prompt came from (its own
+   * checkout, or the project folder), and every run's checkout is then removed
+   * (their branches stay). Nothing is applied when that folder cannot take the
+   * changes cleanly; the error says so and every run stays as it was. Refused
+   * while any run of the group is working.
+   */
+  'runGroups.keep': {
+    params: z.object({ groupId: z.string().min(1), threadId: z.string().min(1) }),
     result: z.object({ group: RunGroupSchema }),
   },
   'thread.sendTurn': {

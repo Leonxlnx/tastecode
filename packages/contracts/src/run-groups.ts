@@ -17,9 +17,17 @@ export const RUN_GROUP_CHANGED_FILES_MAX = 500
  * `starting` until its chat has taken the prompt, `working` while a turn runs
  * or waits in its queue, `needs_you` while an approval or a question waits for
  * the person, `done` once the turn ended, `failed` when the turn failed or the
- * run never got a chat.
+ * run never got a chat, `stopped` once the person stopped it and it has not
+ * been given a new turn since.
  */
-export const RunGroupRunStateSchema = z.enum(['starting', 'working', 'needs_you', 'done', 'failed'])
+export const RunGroupRunStateSchema = z.enum([
+  'starting',
+  'working',
+  'needs_you',
+  'done',
+  'failed',
+  'stopped',
+])
 export type RunGroupRunState = z.infer<typeof RunGroupRunStateSchema>
 
 const RunSetup = z.object({
@@ -65,7 +73,7 @@ export const RunGroupRunSchema = RunSetup.extend({
   /** The run's chat; absent when it never started. */
   threadId: z.string().min(1).optional(),
   state: RunGroupRunStateSchema,
-  /** Why it could not start, in words to show. */
+  /** Why it could not start, or why its turn failed, in words to show. */
   error: z.string().min(1).optional(),
   /** The branch its private checkout works on. It outlives the checkout. */
   branch: z.string().min(1).optional(),
@@ -95,6 +103,11 @@ export const RunGroupSchema = z.object({
   prompt: z.string().min(1),
   approval: ApprovalModeSchema.optional(),
   createdAt: z.number().int().nonnegative(),
+  /** The chat the prompt was typed in; a kept run's changes go to its folder. */
+  sourceThreadId: z.string().min(1).optional(),
+  /** The run the person kept, once they kept one. */
+  keptThreadId: z.string().min(1).optional(),
+  keptAt: z.number().int().nonnegative().optional(),
   runs: z.array(RunGroupRunSchema),
 })
 export type RunGroup = z.infer<typeof RunGroupSchema>
