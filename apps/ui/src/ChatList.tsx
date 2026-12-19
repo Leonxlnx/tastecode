@@ -538,15 +538,23 @@ export function ChatList({
       void wholeChat(id)
         .then((data) => {
           if (!data) return
-          const agent = data.info
-            ? agents.find((one) => sameSource(one.id, data.info!.setup.agent))?.name
+          const runner = data.info
+            ? agents.find((one) => sameSource(one.id, data.info!.setup.agent))
+            : undefined
+          const agent = runner?.name
+          // The model by the name the picker shows ("Opus 5.5"), not its code name.
+          const modelId = data.info?.model ?? data.info?.setup.model
+          const model = modelId
+            ? (runner?.models?.find((one) => one.id === modelId)?.name ??
+              runner?.models?.find((one) => one.id === data.info?.setup.model)?.name ??
+              modelId)
             : undefined
           const text = chatMarkdown(
             {
               title,
               cwd: project,
               ...(agent ? { agent } : {}),
-              ...(data.info?.model ? { model: data.info.model } : {}),
+              ...(model ? { model } : {}),
             },
             data.items,
           )
