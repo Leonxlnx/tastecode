@@ -25,7 +25,7 @@ const FIRST_ROWS = 400
 const FIRST_LINES = 1200
 const MAC = navigator.userAgent.includes('Mac')
 
-const LETTER: Record<Change['status'], string> = {
+export const LETTER: Record<Change['status'], string> = {
   modified: 'M',
   added: 'A',
   deleted: 'D',
@@ -33,7 +33,7 @@ const LETTER: Record<Change['status'], string> = {
   untracked: 'U',
 }
 
-const WORD: Record<Change['status'], string> = {
+export const WORD: Record<Change['status'], string> = {
   modified: 'Modified',
   added: 'Added',
   deleted: 'Deleted',
