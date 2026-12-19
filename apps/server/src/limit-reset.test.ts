@@ -1,9 +1,16 @@
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { ProviderLimitSource } from '@harness/contracts'
 import { AgentToolsEndpoint } from './agent-tools-mcp.js'
 import { LimitResetError, LimitResets, limitWindowFull } from './limit-reset.js'
+import { McpConfigStore } from './mcp-config.js'
+import { Orchestrator } from './orchestrator.js'
 import { limitResetCommandFor } from './providers.js'
+import { Store } from './store.js'
+import { TerminalManager } from './terminal.js'
 
 const NOW = 1_800_000_000_000
 const ready = (
@@ -60,6 +67,49 @@ describe('reset terminals', () => {
     expect(closed).toHaveBeenCalledTimes(1)
     expect(resets.isOpen('claude-code@default')).toBe(false)
     expect(resets.open('claude-code@default', start, closed)).toBe('t3')
+  })
+
+  it("start in an empty folder of the app's own, never the home folder", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'harness-limit-reset-'))
+    const run = vi.spyOn(TerminalManager.prototype, 'run').mockReturnValue('reset-term')
+    const orchestrator = new Orchestrator(new Store(':memory:'), {
+      onEvent: () => {},
+      onLog: () => {},
+      onLogin: () => {},
+      mcpConfig: new McpConfigStore(path.join(root, 'mcp.json')),
+      worktreeRoot: path.join(root, 'trees'),
+      limitResetRoot: root,
+    })
+    try {
+      const environment = { CLAUDE_CONFIG_DIR: path.join(root, 'account') }
+      expect(
+        orchestrator.launchLimitReset(
+          'claude-code@acc-2',
+          'claude /limit-reset',
+          100,
+          30,
+          environment,
+          () => {},
+        ),
+      ).toBe('reset-term')
+      expect(run).toHaveBeenCalledTimes(1)
+      const [key, command, cwd, columns, rows, env] = run.mock.calls[0]!
+      expect([key, command, columns, rows, env]).toEqual([
+        'reset:claude-code@acc-2',
+        'claude /limit-reset',
+        100,
+        30,
+        environment,
+      ])
+      // Claude Code trusts a home folder for one session only, so it asked on every reset there.
+      expect(cwd).not.toBe(os.homedir())
+      expect(cwd).toBe(path.join(root, 'limit-reset'))
+      expect(readdirSync(cwd)).toEqual([])
+    } finally {
+      run.mockRestore()
+      await orchestrator.disposeAll()
+      rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
+    }
   })
 
   it('never starts a terminal when the account already has one open', () => {
