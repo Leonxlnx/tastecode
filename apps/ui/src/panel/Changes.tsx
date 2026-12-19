@@ -318,7 +318,7 @@ function ChangeRow({
   named: OpenFile | null
   onToggle: () => void
 }) {
-  const { menuOn, keyedClick, menu } = useFileMenu()
+  const { menuOn, keyedClick, menu } = useFileMenu(undefined, false)
   const { dir, name } = split(change.file)
   const [drawn, setDrawn] = useState(open)
   if (open && !drawn) setDrawn(true)

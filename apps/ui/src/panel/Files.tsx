@@ -53,6 +53,7 @@ import type { EditorAgent, EditorHandle } from './CodeEditor'
 import {
   openFile,
   opensInBrowser,
+  opensWithApp,
   TARGET_KEYS,
   takeAsk,
   targetOf,
@@ -73,10 +74,13 @@ const PUSH_MS = 420
 const OPEN_ON_HOVER_MS = 650
 const NOTICE_MS = 3200
 
-/** Copies a path; says so in the panel's notice when the clipboard refuses (the window not
-    focused, no clipboard), as the other actions here say when they fail. */
+/** Copies a path and says so in the panel's notice, also when the clipboard refuses (the window
+    not focused, no clipboard), as the other actions here say what they did. */
 export const copyPath = (path: string, say: (text: string) => void): Promise<void> =>
-  copyText(path).catch(() => say("Couldn't copy the path."))
+  copyText(path).then(
+    () => say('Path copied.'),
+    () => say("Couldn't copy the path."),
+  )
 const DRAG_TYPE = 'application/x-yolren-path'
 const FRESH_MS = 1400
 const FIELD_CLOSE_MS = 160
@@ -542,8 +546,8 @@ export function FilesPane({ active }: PaneProps) {
         icon: <FolderOpenIcon />,
         ...(top ? {} : { end: TARGET_KEYS.reveal }),
       },
-      // A folder is only ever shown (on macOS an app is a folder), never opened by its app.
-      !dir && {
+      // Only what the desktop will open (never a folder: on macOS an app is a folder).
+      opensWithApp({ path, dir }) && {
         id: 'system',
         label: 'Open with default app',
         icon: <ExternalIcon />,

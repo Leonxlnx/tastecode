@@ -13,12 +13,12 @@ vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 const { copyPath } = await import('./Files')
 
 describe('Files › Copy path', () => {
-  it('copies quietly when the clipboard takes it', async () => {
+  it('copies and says so when the clipboard takes it', async () => {
     clipboard.ok = true
     const say = vi.fn()
     await copyPath('E:/work/app/src/main.ts', say)
     expect(clipboard.written).toEqual(['E:/work/app/src/main.ts'])
-    expect(say).not.toHaveBeenCalled()
+    expect(say).toHaveBeenCalledWith('Path copied.')
   })
 
   it('says so when the clipboard refuses, instead of nothing', async () => {
