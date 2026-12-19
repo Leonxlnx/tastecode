@@ -7578,6 +7578,13 @@ button.yl-usage__use {
   color: var(--nd-text);
 }
 
+/* A choice with nothing behind it (the import picker's empty time windows). */
+.yl-seg__tab:disabled,
+.yl-seg__tab:disabled:hover {
+  color: var(--nd-text-3);
+  cursor: default;
+}
+
 .yl-seg__tab:focus-visible {
   outline: 1.5px solid var(--nd-text);
   outline-offset: -1px;

@@ -29,11 +29,13 @@ import {
   flipped,
   groupsOf,
   idsIn,
-  listingOf,
+  newestOf,
   offsetsOf,
   ROW_HEIGHT,
   sinceOf,
+  spanHasChats,
   SPANS,
+  windowOf,
   type Mark,
   type PickProject,
   type Row,
@@ -100,7 +102,8 @@ export function ImportPicker({
   const imports = useImports()
   const groups = useMemo(() => groupsOf(imports), [imports])
   const [now] = useState(() => Date.now())
-  const [span, setSpan] = useState<Span>(preset === 'recent' ? 'month' : 'all')
+  // The window asked for; none at first: the list opens on the narrowest window with chats.
+  const [asked, setSpan] = useState<Span | null>(preset === 'recent' ? 'month' : null)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
   // Ids ticked; filled once with the preset as soon as the scan has finished.
@@ -121,14 +124,19 @@ export function ImportPicker({
   const unread = imports.sources.filter((source) => source.state === 'failed')
 
   // Opened again: look again, so what came in elsewhere drops out of the list.
-  const asked = useRef(false)
+  const rescanned = useRef(false)
   useEffect(() => {
-    if (asked.current) return
-    asked.current = true
+    if (rescanned.current) return
+    rescanned.current = true
     if (imports.known && !imports.scanning) scanImports()
   }, [imports.known, imports.scanning])
 
-  const since = sinceOf(span, now)
+  const newestAt = useMemo(() => newestOf(groups), [groups])
+  const hasChats = (one: Span) => spanHasChats(one, newestAt, now)
+  const spans = useMemo(
+    () => SPANS.map((one) => ({ ...one, disabled: !spanHasChats(one.id, newestAt, now) })),
+    [newestAt, now],
+  )
   // The folder with the newest chat (its chats of every agent): one of the quick picks.
   const newest = useMemo(() => {
     let best: PickProject | undefined
@@ -137,9 +145,9 @@ export function ImportPicker({
         if (!best || project.updatedAt > best.updatedAt) best = project
     return best
   }, [groups])
-  const listing = useMemo(
-    () => listingOf(groups, { since, query, chosen, open }),
-    [groups, since, query, chosen, open],
+  const { span, listing } = useMemo(
+    () => windowOf(groups, { span: asked, now, query, chosen, open }),
+    [groups, asked, now, query, chosen, open],
   )
 
   const job = imports.job
@@ -266,12 +274,12 @@ export function ImportPicker({
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
-        <Segments value={span} options={SPANS} onChange={setSpan} label="Time" />
+        <Segments value={span} options={spans} onChange={setSpan} label="Time" />
       </div>
       {groups.length > 0 && !looking && (
         <div className="yl-ip__picks" role="group" aria-label="Quick picks" inert={running}>
           <span className="yl-ip__picks-label">Tick</span>
-          {QUICK_SPANS.map((one) => (
+          {QUICK_SPANS.filter((one) => hasChats(one.id)).map((one) => (
             <button
               key={one.id}
               className="yl-ip__pick yl-hov"
