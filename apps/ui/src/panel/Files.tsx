@@ -39,6 +39,7 @@ import {
   NewFileIcon,
   PathIcon,
   PencilIcon,
+  PhotoIcon,
   RefreshIcon,
   RelativePathIcon,
   SearchIcon,
@@ -86,6 +87,8 @@ const CARD_IN = {
 } as const
 const CARD_FADE_IN = { duration: 180, easing: 'ease', fill: 'backwards' } as const
 const BACK_MS = 300
+/** The pictures the viewer shows as pictures (and the tree marks as such). */
+const PICTURE = /\.(?:png|jpe?g|gif|webp|avif|svg|ico)$/i
 
 type Cover = { scale: string; origin: string }
 
@@ -736,7 +739,8 @@ export function FilesPane({ active }: PaneProps) {
             </span>
           ) : (
             <span className="yl-row__icon">
-              <FileIcon size={14} />
+              {/* A picture shows as one, as the viewer opens it; every other file as a file. */}
+              {PICTURE.test(entry.name) ? <PhotoIcon size={14} /> : <FileIcon size={14} />}
             </span>
           )
           const row = renaming ? (

@@ -282,7 +282,10 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             <span className="yl-tl__title">{item.title}</span>
             {item.detail && (
               <span className="yl-tl__detail" data-mono={item.tool === 'run' || undefined}>
-                {item.detail}
+                {/* A file of the chat's folder by its place in it, never its long full path. */}
+                {named && item.detail === (item.file?.path ?? item.detail)
+                  ? named.path
+                  : item.detail}
               </span>
             )}
           </span>
@@ -992,7 +995,8 @@ function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatH
         {...(named ? menuOn(named) : {})}
       >
         <span className="yl-files__name">{nameOf(file.path)}</span>
-        <span className="yl-files__dir">{dirOf(file.path)}</span>
+        {/* Its folder inside the chat's folder (none at the top), never the long full path. */}
+        <span className="yl-files__dir">{named ? dirOf(named.path) : dirOf(file.path)}</span>
         {file.created && <span className="yl-files__new">New</span>}
         <Counts file={file} />
         {has && <ChevronIcon className="yl-tl__chev" size={14} />}
