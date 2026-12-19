@@ -41,6 +41,7 @@ import { limitWindowFull } from './limit-reset.js'
 import { ComputerUseAllowRefusedError, type ApprovalClient } from './computer-use/broker.js'
 import { chatChangedBy } from './computer-use/chat-changes.js'
 import { appProcessIds, WindowsComputerDriver } from './computer-use/windows-driver.js'
+import { MacComputerDriver, macComputerUseSupported } from './computer-use/mac-driver.js'
 import { DesktopIndicator, type IndicatorNotice } from './computer-use/indicator.js'
 import { PreviewCaptureCoordinator } from './preview-capture.js'
 import type { CheckoutPullRequests } from './checkout-pull-request.js'
@@ -214,6 +215,11 @@ export function startServer(
      * port, or Node IPC); only a server the desktop app started has one.
      */
     toDesktop?: (notice: IndicatorNotice) => void
+    /**
+     * The macOS computer-use helper inside the desktop app, set by the desktop for the server it
+     * owns; the entry point removes it from the environment.
+     */
+    computerHelper?: string | undefined
   } = {},
 ) {
   applyDesktopPath()
@@ -472,11 +478,11 @@ export function startServer(
       read: (caller, signal) => appCommands.read(caller.threadId, signal),
       change: (caller, change, signal) => appCommands.change(caller.threadId, change, signal),
     },
-    // Computer use drives this machine's screen: Windows for now (macOS needs its own driver).
-    // Only the desktop app's own server has it: without the window token (`pnpm dev`,
-    // headless or CLI mode) no client can prove it is the person at the computer, so nobody
-    // could allow it. It also needs the desktop process's own channel: the desktop shows the
-    // pill and the stop key from there, and confirms them before any action runs.
+    // Computer use drives this machine's screen: Windows, and macOS 14 or later with the
+    // desktop app's helper. Only the desktop app's own server has it: without the window token
+    // (`pnpm dev`, headless or CLI mode) no client can prove it is the person at the computer,
+    // so nobody could allow it. It also needs the desktop process's own channel: the desktop
+    // shows the pill and the stop key from there, and confirms them before any action runs.
     ...(process.platform === 'win32' && ownWindow && computerIndicator
       ? {
           computerDriver: new WindowsComputerDriver({
@@ -486,12 +492,25 @@ export function startServer(
           }),
           computerIndicator,
         }
-      : {
-          computerUseUnavailable:
-            ownWindow && computerIndicator
-              ? `Computer use is not available on this computer's system yet. Continue without it.`
-              : `Computer use works only in the ${PRODUCT_NAME} desktop app. Continue without it.`,
-        }),
+      : process.platform === 'darwin' &&
+          ownWindow &&
+          computerIndicator &&
+          options.computerHelper &&
+          macComputerUseSupported()
+        ? {
+            computerDriver: new MacComputerDriver({
+              helperPath: options.computerHelper,
+              // As on Windows: the desktop process owns every window of the app.
+              protectedPids: appProcessIds(process),
+            }),
+            computerIndicator,
+          }
+        : {
+            computerUseUnavailable:
+              ownWindow && computerIndicator
+                ? `Computer use is not available on this computer's system yet. Continue without it.`
+                : `Computer use works only in the ${PRODUCT_NAME} desktop app. Continue without it.`,
+          }),
     onComputerUseChanged: (status) => push.broadcast('computerUse.changed', status),
     simulatorAgent: {
       serverId: SIMULATOR_MCP_SERVER_ID,

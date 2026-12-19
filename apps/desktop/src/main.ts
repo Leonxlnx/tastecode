@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { createReadStream, readFileSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync } from 'node:fs'
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
@@ -741,6 +741,16 @@ function startOwnedServer(): boolean {
   // server cannot start, and the window must not work against that app instead.
   ownServerToken = randomBytes(24).toString('base64url')
   serverEnv = { ...serverEnv, HARNESS_INSTANCE_TOKEN: ownServerToken }
+  // The macOS computer-use helper (scripts/build-native.js), outside the asar so it can run.
+  // Only this app's own helper: a path inherited from the environment is never passed on.
+  const { HARNESS_COMPUTER_HELPER: _inherited, ...withoutHelper } = serverEnv
+  serverEnv = withoutHelper
+  const computerHelper = path
+    .join(here, 'computer-helper')
+    .replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)
+  if (process.platform === 'darwin' && existsSync(computerHelper)) {
+    serverEnv = { ...serverEnv, HARNESS_COMPUTER_HELPER: computerHelper }
+  }
   const serverEntry = app.isPackaged
     ? require.resolve('@harness/server')
     : path.join(here, '../../server/dist/main.js')

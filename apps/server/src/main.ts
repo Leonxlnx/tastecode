@@ -15,6 +15,9 @@ takeEdition(process.env)
 // Which window this server belongs to; no agent CLI or terminal needs to know.
 const instanceToken = process.env['HARNESS_INSTANCE_TOKEN']
 delete process.env['HARNESS_INSTANCE_TOKEN']
+// The macOS computer-use helper inside the desktop app; agents have no use for its path.
+const computerHelper = process.env['HARNESS_COMPUTER_HELPER']
+delete process.env['HARNESS_COMPUTER_HELPER']
 
 // Electron utility processes expose their private parent channel separately
 // from Node's child_process IPC channel.
@@ -41,6 +44,7 @@ const server = startServer({
   host: process.env['HARNESS_HOST'] ?? '127.0.0.1',
   accessToken: process.env['HARNESS_ACCESS_TOKEN'],
   instanceToken,
+  computerHelper,
   feedback,
   ...(toDesktop ? { toDesktop } : {}),
 })
