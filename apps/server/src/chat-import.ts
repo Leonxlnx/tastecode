@@ -85,6 +85,8 @@ export class ChatImportService {
   #listed = new Map<string, Listed>()
   #job: ChatImportJob | undefined
   #closed = false
+  /** Set by stop(): the import under way ends after the chat it is on. */
+  #stopping = false
 
   constructor(private deps: Dependencies) {}
 
@@ -208,8 +210,16 @@ export class ChatImportService {
       projects: [],
     }
     this.#job = job
+    this.#stopping = false
     void this.#run(chosen, job)
     return { ...job }
+  }
+
+  /** Stops the import under way after the chat it is on; what came in stays. */
+  stop(): ChatImportJob | null {
+    if (this.#job?.state !== 'running') return null
+    this.#stopping = true
+    return { ...this.#job }
   }
 
   close(): void {
@@ -227,6 +237,10 @@ export class ChatImportService {
       let newest = -Infinity
       for (const listed of chosen) {
         if (this.#closed) break
+        if (this.#stopping) {
+          job.stopped = true
+          break
+        }
         try {
           const thread = await this.#importChat(listed, history)
           job.imported += 1

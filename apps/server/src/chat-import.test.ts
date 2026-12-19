@@ -321,6 +321,31 @@ describe('chat import scan', () => {
   })
 })
 
+describe('stopping a chat import', () => {
+  it('stops before the next chat, keeps the rest listed, and brings them in when asked again', async () => {
+    const site = folder('site')
+    const { service: scanner, run } = await service({
+      sessions: [
+        session('one', site, 'One'),
+        session('two', site, 'Two'),
+        session('three', site, 'Three'),
+      ],
+    })
+    const ids = (await scanner.scan()).chats.map((chat) => chat.id)
+    expect(ids).toHaveLength(3)
+    expect(scanner.stop()).toBeNull()
+    const stopping = run(ids)
+    expect(scanner.stop()).toMatchObject({ state: 'running', total: 3 })
+    const stopped = await stopping
+    expect(stopped).toMatchObject({ state: 'finished', stopped: true, imported: 0, total: 3 })
+    const again = await scanner.scan()
+    expect(again.chats.filter((chat) => !chat.imported)).toHaveLength(3)
+    const rest = await run(ids)
+    expect(rest).toMatchObject({ state: 'finished', imported: 3 })
+    expect(rest.stopped).toBeUndefined()
+  })
+})
+
 describe('chat import scan of a failing source', () => {
   it('stops saying scanning once a first listing has failed', async () => {
     const { service: scanner } = await service({

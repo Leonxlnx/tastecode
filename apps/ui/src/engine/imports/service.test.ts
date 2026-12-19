@@ -204,6 +204,24 @@ describe('the imports half of the engine', () => {
     expect(t.last().failed).toBe('An import is already running.')
   })
 
+  it('asks the server to stop only while an import runs', async () => {
+    const t = setup((method) =>
+      method === 'chatImport.start'
+        ? { state: 'running', done: 0, total: 2, imported: 0, failed: 0, projects: [] }
+        : method === 'chatImport.stop'
+          ? null
+          : { sources: [], chats: [chat('a', '/w'), chat('b', '/w')], folders: [folder('/w')] },
+    )
+    t.imports.handle({ type: 'imports.watch' })
+    await settle()
+    t.imports.handle({ type: 'imports.stop' })
+    t.imports.handle({ type: 'imports.start', chats: ['claude-code:a', 'claude-code:b'] })
+    await settle()
+    t.imports.handle({ type: 'imports.stop' })
+    await settle()
+    expect(t.methods()).toEqual(['chatImport.scan', 'chatImport.start', 'chatImport.stop'])
+  })
+
   it('sends one start for a double click, before the server has answered the first', async () => {
     let answer: (() => void) | undefined
     const t = setup((method) => {
