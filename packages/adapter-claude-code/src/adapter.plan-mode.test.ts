@@ -241,8 +241,9 @@ describe('Claude Code plan mode', () => {
     // The capture wrote the plan to C:\Users\dev\.claude\plans; here that is a folder of
     // this machine, so the account folder is the one the adapter runs with.
     const config = path.join(tmpdir(), 'claude-account')
-    const was = JSON.stringify('C:\\Users\\dev\\.claude').slice(1, -1)
-    const now = JSON.stringify(config).slice(1, -1)
+    const was = JSON.stringify('C:\\Users\\dev\\.claude\\plans\\').slice(1, -1)
+    // The whole folder with its separators, so a macOS path has no backslash in it.
+    const now = JSON.stringify(path.join(config, 'plans') + path.sep).slice(1, -1)
     const turn = JSON.parse(JSON.stringify(PLAN_TURN).split(was).join(now)) as SDKMessage[]
     const { adapter, thread, query, events } = await session('ask', { CLAUDE_CONFIG_DIR: config })
     await adapter.sendTurn(thread.id, 'Plan it', [], { plan: true })
