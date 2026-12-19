@@ -64,6 +64,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     }
     // By `rolloutKey`: Codex can record a rollout in another case than the one it is listed in.
     const byKey = index.state?.byKey ?? new Map<string, IndexedSession>()
+    const byId = index.state?.byId
     const changedKeys = new Set([...changedFiles].map((file) => rolloutKey(file)))
     const namesFile = await filesSignature(home, [SESSION_NAMES_FILE])
     if (sidecar?.signature !== namesFile.signature || sidecar.racy)
@@ -87,7 +88,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       await Promise.all(
         files.slice(offset, offset + 32).map(async (saved) => {
           const revision = `${saved.size}:${saved.mtimeMs}`
-          const indexed = byKey.get(rolloutKey(saved.file))
+          let indexed = byKey.get(rolloutKey(saved.file))
           // Opening every rollout at startup read the first chunk of thousands of
           // transcripts. The index already carries everything the header would add.
           let header: ProviderHistorySession | null | undefined
@@ -96,6 +97,9 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
             header = cached?.revision === revision ? cached.session : await readHeader(saved)
             headers.set(saved.file, { revision, session: header })
           }
+          // A Codex home copied or restored to another folder keeps the rollout paths of
+          // its old place; its rows still name each thread, so the title is found by id.
+          if (!indexed && header) indexed = byId?.get(header.id) ?? undefined
           const session = indexed?.session ?? header
           if (!session) return
           const named = names.get(session.id)

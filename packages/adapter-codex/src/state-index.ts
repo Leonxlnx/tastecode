@@ -116,13 +116,26 @@ export async function readStateIndex(
       for await (const page of pages(db, select)) merge(index, page, rows)
       db.exec('COMMIT')
       return { index, changedFiles: compare(previous, index) }
-    } catch {
-      /* Older, unavailable, or locked indexes fall back to rollout metadata. */
+    } catch (error) {
+      // Older, unavailable, or locked indexes fall back to rollout metadata, which
+      // drops every indexed title: say so once per file and reason in the server log.
+      warnOnce(path.join(home, file), error)
     } finally {
       db?.close()
     }
   }
   return { index: undefined, changedFiles: new Set(previous?.byFile.keys()) }
+}
+
+const warned = new Set<string>()
+
+/** A listing reads the index again on every change; a lasting failure is logged once. */
+function warnOnce(file: string, error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error)
+  const key = `${file}\n${reason}`
+  if (warned.has(key)) return
+  warned.add(key)
+  console.warn(`[codex] state index ${file} unreadable, titles fall back to rollouts: ${reason}`)
 }
 
 function selectList(columns: Set<unknown>): string {
