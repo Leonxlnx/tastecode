@@ -996,6 +996,7 @@ export function startServer(
         'resumes' in source && source.resumes === false ? [source.provider] : [],
       ),
     ),
+    offered: providerOffered,
     readers: [
       // OpenCode's saved chats come from its history source, like the other providers'.
       createT3CodeReader({
