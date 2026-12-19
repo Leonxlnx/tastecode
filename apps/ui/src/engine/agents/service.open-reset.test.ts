@@ -29,7 +29,7 @@ function start(
   limits: ReturnType<typeof window>[],
   declared = true,
   refuse?: string,
-  resetRereadMs?: number,
+  resetReread?: { firstMs: number },
 ) {
   const state = serverState()
   const claude = state.providers.find((one) => one.id === 'claude-code')!
@@ -42,6 +42,7 @@ function start(
   state.limits['claude-code'] = limits
   state.limits['codex'] = [window(100)]
   const server = testServer(state, (method, next) => {
+    if (method === 'terminal.close') return {}
     if (method !== 'usage.openLimitReset') return next()
     if (refuse) throw new Error(refuse)
     return { terminalId: 'reset-term' }
@@ -53,7 +54,7 @@ function start(
     connection,
     roster,
     emit: (one) => heard.push(one),
-    ...(resetRereadMs === undefined ? {} : { resetRereadMs }),
+    ...(resetReread === undefined ? {} : { resetReread }),
   })
   const agents = (): Agent[] => {
     const last = heard.filter((one) => one.type === 'agents.state').at(-1)
@@ -174,7 +175,7 @@ describe('a limit reset in the agent itself', () => {
       [window(100)],
       true,
       undefined,
-      0,
+      { firstMs: 0 },
     )
     service.handle({ type: 'agents.watch' })
     await settle()
@@ -190,6 +191,28 @@ describe('a limit reset in the agent itself', () => {
     expect(account()?.resetTerminal).toBeDefined()
     expect(refreshes(asked)).toBeGreaterThan(opened)
     expect(asked('terminal.input')).toEqual([])
+  })
+
+  it('Cancel ends an open dialog, frees the account and reads its limits once more', async () => {
+    const { service, claudeAgent, account, asked } = start([window(100)])
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    const agent = claudeAgent()!.id
+    service.handle({ type: 'agents.openReset', agent, account: 'default' })
+    await settle()
+    expect(account()?.resetTerminal).toBeDefined()
+    const before = refreshes(asked)
+    // The same control a sign-in in its own terminal has.
+    service.handle({ type: 'agents.cancelSignIn', agent, account: 'default' })
+    await settle()
+    expect(asked('terminal.close')).toEqual([{ terminalId: 'reset-term' }])
+    expect(asked('terminal.input')).toEqual([])
+    expect(account()?.resetTerminal).toBeUndefined()
+    expect(refreshes(asked)).toBe(before + 1)
+    // Freed: it may be opened again while the window is still full.
+    service.handle({ type: 'agents.openReset', agent, account: 'default' })
+    await settle()
+    expect(asked('usage.openLimitReset')).toHaveLength(2)
   })
 
   it('says why when the server refuses, and may be asked again', async () => {

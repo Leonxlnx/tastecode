@@ -63,7 +63,7 @@ import { Schedules } from './settings/Schedules'
 import { McpServers } from './settings/McpServers'
 import { SkillList } from './settings/SkillList'
 import { Usage, UsageNavIcon, usageAvailable } from './settings/Usage'
-import { ResetInAgent } from './ResetInAgent'
+import { RESET_IN_AGENT_WORDS, ResetInAgent } from './ResetInAgent'
 import { WINDOWS } from './system'
 import { setThemeChoice, useThemeChoice, type ThemeChoice } from './theme'
 import { Tip } from './Tip'
@@ -124,6 +124,8 @@ export function standingText(
 function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccount; now: number }) {
   const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
+  /** What "Reset in <agent>" asks while it waits for the confirming click, under the row. */
+  const [resetAsk, setResetAsk] = useState<string | null>(null)
   // TasteCode's: the account's name, changed in place on its row (as a chat's is in the
   // sidebar); nothing typed takes it back to its address.
   const [renaming, setRenaming] = useState(false)
@@ -153,17 +155,22 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
   // be signed in from here).
   // TasteCode's: nothing while its sign-in is still being checked ("Checking"), where Sign in
   // or Use would act on a state not known yet.
-  const act = account.signingIn
-    ? { label: 'Cancel', run: () => cancelSignIn(agent.id, account.id) }
-    : account.signedIn === null && !account.problem
-      ? null
-      : !account.signedIn
-        ? agent.login
-          ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
-          : null
-        : !inUse
-          ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
-          : null
+  // An open limit-reset dialog is ended the way a sign-in is: its agent stays open after it.
+  const act =
+    account.signingIn || account.resetTerminal
+      ? {
+          label: account.signingIn ? 'Cancel' : RESET_IN_AGENT_WORDS.close,
+          run: () => cancelSignIn(agent.id, account.id),
+        }
+      : account.signedIn === null && !account.problem
+        ? null
+        : !account.signedIn
+          ? agent.login
+            ? { label: 'Sign in', ink: true, run: () => signIn(agent.id, account.id) }
+            : null
+          : !inUse
+            ? { label: 'Use', run: () => chooseAccount(agent.id, account.id) }
+            : null
 
   return (
     <div className="yl-set__account" data-open={open ? '' : undefined}>
@@ -218,7 +225,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             onBlur={(e) => endRename(e.currentTarget.value)}
           />
         )}
-        <ResetInAgent agent={agent} account={account} />
+        <ResetInAgent agent={agent} account={account} onAsk={setResetAsk} />
         {act && (
           <button className="yl-set__btn" data-ink={act.ink ? '' : undefined} onClick={act.run}>
             {act.label}
@@ -226,6 +233,11 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
         )}
       </div>
 
+      {resetAsk && account.resetInAgent && !account.resetTerminal && (
+        <div className="f-agentset-signin">
+          <p className="yl-set__note f-agentset-signin__step">{resetAsk}</p>
+        </div>
+      )}
       {account.signingIn && account.signInTerminal && (
         <Suspense fallback={null}>
           <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
@@ -238,6 +250,7 @@ function AccountRow({ agent, account, now }: { agent: Agent; account: AgentAccou
             account={account.id}
             terminal={account.resetTerminal}
             label={`${possessive(agent.name)} limit reset`}
+            note={RESET_IN_AGENT_WORDS.terminal(possessive(agent.name), PRODUCT_NAME)}
           />
         </Suspense>
       )}

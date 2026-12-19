@@ -74,7 +74,7 @@ import { REPLY_STYLE_INSTRUCTIONS } from './reply-style.js'
 import { REPLY_FIRST_INSTRUCTIONS } from './reply-first.js'
 import { ABOUT_APP_INSTRUCTIONS } from './about-app.js'
 import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
-import { LimitResets } from './limit-reset.js'
+import { LimitResets, openInFreshFolder, sweepResetFolders } from './limit-reset.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
 import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint } from './store.js'
@@ -755,6 +755,8 @@ export class Orchestrator {
   /** The latest patch recorded for each running turn. */
   #recordedTurnDiffs = new Map<string, { turnId: string; diff: string }>()
   #worktreeRoot: string
+  /** Where limit-reset terminals run; absent, beside the database (read when one opens). */
+  #limitResetRoot: string | undefined
   readonly #defaultSkillsRoot: string | undefined
   #defaultSkills: DefaultSkills | undefined
   #onEvent: RecordedEventHandler
@@ -834,7 +836,7 @@ export class Orchestrator {
     { provider: ProviderId; agent?: string | undefined; accountId?: AccountId }
   >()
   /** Open limit-reset terminals, one per account (limit-reset.ts). */
-  #limitResets = new LimitResets()
+  #limitResets = new LimitResets((line) => this.#onLog(line))
 
   constructor(
     store: Store,
@@ -932,6 +934,8 @@ export class Orchestrator {
 
       /** Where isolated checkouts live. Outside any repository, on purpose. */
       worktreeRoot?: string
+      /** Under which folder each limit reset gets its own (limit-reset.ts `openInFreshFolder`); absent, beside the database. */
+      limitResetRoot?: string
       /** The folder of the skills that ship with TasteCode; absent, sessions get none. */
       defaultSkillsRoot?: string
     },
@@ -944,6 +948,7 @@ export class Orchestrator {
     this.#worktreeRoot =
       handlers.worktreeRoot ??
       (process.env['HARNESS_WORKTREE_DIR'] || path.join(path.dirname(storeLocation()), 'trees'))
+    this.#limitResetRoot = handlers.limitResetRoot
     this.#defaultSkillsRoot = handlers.defaultSkillsRoot
     this.#onEvent = handlers.onEvent
     this.#onSideEvent = handlers.onSideEvent ?? handlers.onEvent
@@ -5442,7 +5447,8 @@ export class Orchestrator {
   /**
    * Opens a provider's own limit-reset dialog in a terminal, as the account in its folder,
    * for the person to read and confirm; the app types nothing into it. `closed` runs when the
-   * terminal exits (the caller reads the account's limits again then).
+   * terminal exits (the caller reads the account's limits again then). It runs in a new, empty
+   * folder of its own, removed when it closes (limit-reset.ts `openInFreshFolder`).
    */
   launchLimitReset(
     key: string,
@@ -5452,11 +5458,31 @@ export class Orchestrator {
     environment: NodeJS.ProcessEnv | undefined,
     closed: () => void,
   ): string {
-    return this.#limitResets.open(
+    return openInFreshFolder(
+      this.#limitResets,
       key,
-      () => this.#terminals.run(`reset:${key}`, command, os.homedir(), columns, rows, environment),
+      this.#limitResetRoot ?? path.dirname(storeLocation()),
+      (folder) => this.#terminals.run(`reset:${key}`, command, folder, columns, rows, environment),
       closed,
+      { log: (line) => this.#onLog(line) },
     )
+  }
+
+  /**
+   * Removes reset folders left by earlier runs (limit-reset.ts `sweepResetFolders`): the server
+   * calls it once at its start, when no reset is open.
+   */
+  sweepLimitResetFolders(): number {
+    try {
+      return sweepResetFolders(
+        this.#limitResetRoot ?? path.dirname(storeLocation()),
+        this.#limitResets.folders,
+        { log: (line) => this.#onLog(line) },
+      )
+    } catch {
+      // No data folder to read: nothing of ours to sweep.
+      return 0
+    }
   }
 
   /**
