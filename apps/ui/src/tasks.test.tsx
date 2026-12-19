@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  */
 async function tasksFor(demo: boolean) {
   vi.resetModules()
-  vi.doMock('./host', () => ({ host: { demo } }))
+  vi.doMock('./host', () => ({ host: { demo, on: () => () => {}, send: () => {} } }))
   const tasks = await import('./tasks')
   vi.doUnmock('./host')
   return tasks

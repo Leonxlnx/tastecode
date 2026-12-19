@@ -15,6 +15,7 @@ import type {
   PrClientMessage,
   RepoClientMessage,
   ShellClientMessage,
+  TasksClientMessage,
   WorkspaceClientMessage,
 } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
@@ -51,6 +52,7 @@ import { pickSkillFolder } from './core/dev-mcp'
 import { createMcpService, type McpClientMessage } from './mcp/service'
 import { createDevicesService, type DevicesClientMessage } from './devices/service'
 import { createShellService } from './shell/service'
+import { createTasksService } from './tasks/service'
 import { createSkillsService, type SkillsClientMessage } from './skills/service'
 import { createFeedbackService, type FeedbackClientMessage } from './feedback/service'
 import { createUsageService, type UsageClientMessage } from './usage/service'
@@ -73,7 +75,7 @@ export interface Engine {
   /** Whether a message is one of the engine's: its type starts with `chat.`, `agents.`, `phone.`,
       `repo.` (commit, push, open a pull request), `agentMcp.`, `agentSkills.`, `branch.`,
       `checkout.`, `pr.`, `shell.`, `usage.`, `feedback.`, `resources.`, `voice.`, `places.`,
-      `engine.`, `browser.`, `devices.`, `computer.`, `imports.` or `schedules.`, or it is
+      `engine.`, `browser.`, `devices.`, `computer.`, `imports.`, `tasks.` or `schedules.`, or it is
       `profile.stats`. */
   handles(message: ClientMessage): boolean
   send(message: ClientMessage): void
@@ -140,6 +142,8 @@ const isSchedules = (message: ClientMessage): message is SchedulesClientMessage 
   message.type.startsWith('schedules.')
 const isImports = (message: ClientMessage): message is ImportsClientMessage =>
   message.type.startsWith('imports.')
+const isTasks = (message: ClientMessage): message is TasksClientMessage =>
+  message.type.startsWith('tasks.')
 
 /** What's kept between runs when the page has no storage (a test): for this run only. */
 function memory(): Kept {
@@ -277,6 +281,7 @@ export function startEngine(
   })
   const schedules = createSchedulesService({ connection, emit, serverSetup: chat.serverSetup })
   const imports = createImportsService({ connection, emit })
+  const tasks = createTasksService({ connection, projects, emit })
   if (isStartupBenchmark) reportWhenKnown(projects, roster)
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
@@ -313,7 +318,8 @@ export function startEngine(
       isDevices(message) ||
       isComputer(message) ||
       isSchedules(message) ||
-      isImports(message),
+      isImports(message) ||
+      isTasks(message),
     send(message) {
       if (helpers.handles(message)) helpers.handle(message)
       else if (isChat(message)) chat.handle(message)
@@ -339,6 +345,7 @@ export function startEngine(
       else if (isComputer(message)) computer.handle(message)
       else if (isSchedules(message)) schedules.handle(message)
       else if (isImports(message)) imports.handle(message)
+      else if (isTasks(message)) tasks.handle(message)
     },
     on,
   }
