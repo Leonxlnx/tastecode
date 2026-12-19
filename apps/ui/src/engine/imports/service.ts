@@ -25,6 +25,9 @@ type ServerJob = NonNullable<Scan['job']>
 
 /** How long to wait before asking again while a source is still listing. */
 export const RESCAN_MS = 1500
+/** How long while a source could not be listed: the server tries it again on its own clock,
+    and a count that leaves a tool out must not stay as it is until something else reads. */
+export const RETRY_FAILED_MS = 10_000
 
 const wordsOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -74,6 +77,7 @@ export function createImportsService(deps: {
   let waiting = false
 
   const scanning = () => scan?.sources.some((source) => source.state === 'scanning') ?? false
+  const unread = () => scan?.sources.some((source) => source.state === 'failed') ?? false
 
   const stateOf = (): ImportsState => ({
     known: scan !== undefined,
@@ -132,12 +136,14 @@ export function createImportsService(deps: {
       read()
       return
     }
-    if (!scanning() || waiting) return
+    if (waiting) return
+    const wait = scanning() ? RESCAN_MS : unread() ? RETRY_FAILED_MS : 0
+    if (!wait) return
     waiting = true
     later(() => {
       waiting = false
       if (watching) read()
-    }, RESCAN_MS)
+    }, wait)
   }
 
   // Before the line is dialled: a push is only read for a channel someone listens to.
