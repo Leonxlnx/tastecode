@@ -12,6 +12,12 @@
   background-color: transparent;
 }
 
+/* A formula's lines and roots are no text the veil can hide: it shows whole when the reveal
+   reaches it. */
+.yl-say .yl-math[data-reveal-pending] {
+  visibility: hidden;
+}
+
 .yl-say li[data-reveal-pending]::marker {
   color: transparent;
 }

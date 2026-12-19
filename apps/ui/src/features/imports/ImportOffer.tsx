@@ -17,6 +17,7 @@ import { useState } from 'react'
 import { connected, useAgents } from '../../agents'
 import { useChats, useChatsKnown } from '../../chat/store'
 import { host } from '../../host'
+import { possessive } from '../../possessive'
 import { askSettings } from '../../settingsAsk'
 import { useWelcomeDone, useWelcomeUp } from '../../Welcome'
 import { canSetUp } from '../agentset/store'
@@ -92,6 +93,7 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
   }
 
   const projects = offer.folders.length
+  const failed = imports.sources.filter((source) => source.state === 'failed')
   return (
     <div className="yl-acc yl-agents" data-open={open ? '' : undefined} inert={!open}>
       <div className="yl-acc__inner">
@@ -102,6 +104,13 @@ function Card({ onAnswer }: { onAnswer: () => void }) {
               Found {countsOf(offer.sources)} {offer.total === 1 ? 'session' : 'sessions'} in{' '}
               {projects} {projects === 1 ? 'project' : 'projects'}.
             </div>
+            {/* A tool whose listing failed is not in the count: said, as Import chats says it,
+                while the window keeps asking until it is read (engine/imports). */}
+            {failed.map((source) => (
+              <div key={source.id} className="yl-agents__line">
+                {possessive(source.name)} chats could not be read.
+              </div>
+            ))}
             <div className="yl-newlook__acts">
               <button className="yl-agents__go" onClick={() => answer(true)}>
                 Bring in
