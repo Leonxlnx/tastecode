@@ -1497,9 +1497,12 @@
   padding: 0 14px 0 8px;
 }
 
+/* Folders keep their names whole; where the header is narrow the outer folders slide out on
+   the left (end-aligned, clipped) and the file's own name stays, shortened last. */
 .yl-view__crumbs {
   display: flex;
   flex: 0 1 auto;
+  justify-content: flex-end;
   align-items: center;
   min-width: 0;
   overflow: hidden;
@@ -1508,14 +1511,13 @@
 
 .yl-view__crumb {
   display: inline-flex;
-  flex: 0 1 auto;
+  flex: none;
   align-items: center;
-  min-width: 0;
 }
 
 /* A folder of the breadcrumb: quiet until pointed at, then a button like the row tools. */
 .yl-view__folder {
-  min-width: 0;
+  flex: none;
   max-width: 120px;
   height: 22px;
   padding: 0 4px;
@@ -1552,8 +1554,8 @@
 }
 
 .yl-view__name {
-  flex: none;
-  max-width: 55%;
+  flex: 0 1 auto;
+  min-width: 48px;
   overflow: hidden;
   color: var(--nd-text);
   font: 500 13px / 16px var(--font-ui);
@@ -4542,4 +4544,105 @@ button.yl-ask__key:hover {
 
 .yl-view__more:hover {
   color: var(--nd-text);
+}
+
+/* Files: the code view's find bar (panel/findPanel.ts), one quiet row in the app's controls. */
+.yl-find {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.yl-find__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.yl-find__row[hidden] {
+  display: none;
+}
+
+.yl-find__field {
+  flex: 1 1 120px;
+  min-width: 60px;
+  height: 26px;
+  margin-right: 4px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  outline: none;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text);
+  font: inherit;
+}
+
+.yl-find__field::placeholder {
+  color: var(--nd-text-3);
+}
+
+.yl-find[data-none] .yl-find__count {
+  color: var(--yl-del);
+}
+
+.yl-find__count {
+  flex: none;
+  min-width: 0;
+  padding: 0 6px;
+  color: var(--nd-text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.yl-find__btn,
+.yl-find__toggle,
+.yl-find__action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--nd-text-3);
+  font: 500 12px / 1 var(--font-ui);
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.yl-find__toggle {
+  font-family: var(--font-mono);
+}
+
+.yl-find__more {
+  font-family: var(--font-ui);
+}
+
+:is(.yl-find__btn, .yl-find__toggle, .yl-find__action):is(:hover, :focus-visible) {
+  outline: none;
+  background: var(--yl-menu-hover);
+  color: var(--nd-text);
+}
+
+.yl-find__toggle[aria-pressed='true'] {
+  background: var(--yl-menu-hover);
+  color: var(--nd-text);
+}
+
+/* Narrow: the toggles go first, the field and the arrows stay. */
+@container (max-width: 380px) {
+  .yl-find__more,
+  .yl-find__count {
+    display: none;
+  }
 }

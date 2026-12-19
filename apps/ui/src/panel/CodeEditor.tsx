@@ -42,6 +42,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
+import { findPanel } from './findPanel'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import type { ChatItem, ChatSetup } from '@yolren/contracts'
@@ -716,7 +717,7 @@ export default function CodeEditor({
           bracketMatching(),
           closeBrackets(),
           highlightSelectionMatches(),
-          search({ top: true }),
+          search({ top: true, createPanel: findPanel }),
           findBarLeaves,
           wrapping.current.of(wrap ? EditorView.lineWrapping : []),
           indentUnit.of(indent.tabs ? '\t' : ' '.repeat(indent.size)),
