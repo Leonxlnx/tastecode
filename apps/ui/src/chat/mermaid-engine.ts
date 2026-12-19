@@ -304,11 +304,17 @@ function decodeText(root: Element) {
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = node.nodeValue ?? ''
     if (!text.includes('&')) continue
-    node.nodeValue = text.replace(/&(amp|lt|gt|quot|apos|#\d{1,6}|#x[\da-f]{1,6});/gi, (whole, name: string) => {
-      if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole
-      const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10)
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
-    })
+    node.nodeValue = text.replace(
+      /&(amp|lt|gt|quot|apos|#\d{1,6}|#x[\da-f]{1,6});/gi,
+      (whole, name: string) => {
+        if (name[0] !== '#') return ENTITIES[name.toLowerCase()] ?? whole
+        const code =
+          name[1] === 'x' || name[1] === 'X'
+            ? parseInt(name.slice(2), 16)
+            : parseInt(name.slice(1), 10)
+        return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+      },
+    )
   }
 }
 
