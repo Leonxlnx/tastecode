@@ -461,8 +461,27 @@ export function Tags({ spec }: Props) {
 
 export function Flow({ spec }: Props) {
   const items = list<string | [string, string]>(spec['items'], 10)
+  // A flow that does not fit on one line runs down instead of wrapping: a wrapped row ends in
+  // an arrow that points at nothing. The width it needs is measured once, laid out in a row.
+  const row = useRef<HTMLDivElement>(null)
+  const need = useRef(0)
+  const [down, setDown] = useState(false)
+  useLayoutEffect(() => {
+    const el = row.current
+    if (!el) return
+    const check = () => {
+      if (!need.current)
+        need.current = [...el.children].reduce((sum, kid) => sum + kid.scrollWidth, 0)
+      setDown(need.current > 0 && el.clientWidth + 1 < need.current)
+    }
+    check()
+    if (typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(check)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
   return (
-    <div className="yl-vis__flow">
+    <div ref={row} className="yl-vis__flow" data-down={down || undefined}>
       {items.map((item, i) => {
         const [head, detail] = Array.isArray(item) ? item : [item, '']
         return (
