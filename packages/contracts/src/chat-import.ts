@@ -76,6 +76,8 @@ export const ChatImportJobSchema = z.object({
    * tell which ones. At most the first 50; `failed` counts them all.
    */
   failedChats: z.array(z.object({ id: z.string(), title: z.string() })).optional(),
+  /** Stopped by `chatImport.stop` before every chosen chat was handled; the rest stay listed. */
+  stopped: z.boolean().optional(),
 })
 export type ChatImportJob = z.infer<typeof ChatImportJobSchema>
 

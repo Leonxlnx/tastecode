@@ -54,4 +54,19 @@ describe('chat import contracts', () => {
     }
     expect(channels['chatImport.progress'].parse(job)).toEqual(job)
   })
+
+  it('stops an import with no parameters and says when it was stopped', () => {
+    expect(methods['chatImport.stop'].params.parse({})).toEqual({})
+    expect(methods['chatImport.stop'].result.parse(null)).toBeNull()
+    const job = {
+      state: 'finished',
+      done: 2,
+      total: 5,
+      imported: 2,
+      failed: 0,
+      projects: [],
+      stopped: true,
+    }
+    expect(channels['chatImport.progress'].parse(job)).toEqual(job)
+  })
 })
