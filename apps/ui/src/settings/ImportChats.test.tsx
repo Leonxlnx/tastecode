@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type { ImportsState } from '@yolren/contracts'
-import { act } from 'react'
+import { act, useSyncExternalStore } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -8,13 +8,27 @@ const fake = vi.hoisted(() => ({
   imports: undefined as unknown,
   started: [] as string[][],
   scans: 0,
+  listeners: new Set<() => void>(),
 }))
+
+/** Tells the subscribed picker, as the real store does: its JSX is memoized by the compiler. */
+const setImports = (next: ImportsState) => {
+  fake.imports = next
+  for (const listener of fake.listeners) listener()
+}
 
 vi.mock('../features/imports/imports', async (real) => {
   const actual = await real<typeof import('../features/imports/imports')>()
   return {
     ...actual,
-    useImports: () => fake.imports,
+    useImports: () =>
+      useSyncExternalStore(
+        (listener) => {
+          fake.listeners.add(listener)
+          return () => void fake.listeners.delete(listener)
+        },
+        () => fake.imports,
+      ),
     startImport: (chats: string[]) => fake.started.push(chats),
     scanImports: () => (fake.scans += 1),
   }
@@ -27,13 +41,16 @@ const { ImportChats } = await import('./ImportChats')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const DAY = 24 * 60 * 60 * 1000
+const NOW = Date.now()
+
 const chat = (id: string, source: string, folder: string, extra: object = {}) => ({
   id: `${source}:${id}`,
   source,
   title: `Chat ${id}`,
   folder,
   agent: source,
-  updatedAt: 1,
+  updatedAt: NOW - DAY,
   continuation: 'session' as const,
   imported: false,
   ...extra,
@@ -56,10 +73,13 @@ const SCANNED: ImportsState = {
     { id: 't3-code', name: 'T3 Code', state: 'ready' },
   ],
   chats: [
-    chat('a', 'claude-code', '/w/site', { updatedAt: 5 }),
-    chat('b', 'codex', '/w/site'),
-    chat('c', 'codex', '/w/api', { updatedAt: 9 }),
+    chat('a', 'claude-code', '/w/site', { updatedAt: NOW - 2 * DAY }),
+    chat('b', 'claude-code', '/w/site', { updatedAt: NOW - 400 * DAY, title: 'Old login fix' }),
+    chat('c', 'claude-code', '/w/api', { updatedAt: NOW - 3 * DAY }),
+    chat('d', 'codex', '/w/api', { updatedAt: NOW - 5 * DAY }),
     chat('t', 't3-code', '/w/api', { continuation: 'copy' }),
+    chat('x', 'codex', '/w/site', { imported: true }),
+    chat('y', 'codex', '/w/site', { archived: true }),
   ],
   folders: [folder('/w/site', { isProject: true }), folder('/w/api')],
 }
@@ -72,9 +92,23 @@ const draw = async () => {
 const button = (label: string) =>
   [...el.querySelectorAll('button')].find((one) => one.textContent?.startsWith(label))!
 const text = () => el.textContent ?? ''
+const rows = () =>
+  [...el.querySelectorAll('.yl-ip__row')].map((row) => [
+    row.className.replace(/.*yl-ip__row--/, ''),
+    row.querySelector('.yl-ip__name')!.textContent,
+    row.querySelector('[role="checkbox"]')!.getAttribute('aria-checked'),
+  ])
+const row = (name: string) =>
+  [...el.querySelectorAll<HTMLElement>('.yl-ip__row')].find(
+    (one) => one.querySelector('.yl-ip__name')!.textContent === name,
+  )!
+const click = async (target: Element) => {
+  await act(async () => (target as HTMLElement).click())
+}
 
 beforeEach(() => {
   Object.assign(fake, { imports: SCANNED, started: [], scans: 0 })
+  fake.listeners.clear()
   el = document.createElement('div')
   document.body.append(el)
   root = createRoot(el)
@@ -86,77 +120,139 @@ afterEach(() => {
 })
 
 describe('Settings › Import chats', () => {
-  it('lists each folder with its counts, all switched on, and brings everything in', async () => {
+  it('groups by agent, then folder, and starts on the last 30 days, all ticked', async () => {
     await draw()
-    const rows = [...el.querySelectorAll('.yl-set__toggle')].map((row) => [
-      row.querySelector('.yl-set__label')!.textContent,
-      row.querySelector('.yl-set__about')!.textContent,
-      row.getAttribute('aria-checked'),
+    expect(rows()).toEqual([
+      ['agent', 'Claude Code', 'true'],
+      ['project', 'site', 'true'],
+      ['project', 'api', 'true'],
+      ['agent', 'Codex', 'true'],
+      ['project', 'api', 'true'],
+      ['agent', 'T3 Code', 'true'],
+      ['project', 'api', 'true'],
     ])
-    expect(rows).toEqual([
-      ['All folders', '2 Codex, 1 Claude Code and 1 T3 Code chats in 2 folders', 'true'],
-      ['api', '1 Codex · 1 T3 Code · ~/w/api', 'true'],
-      ['site', '1 Claude Code · 1 Codex · ~/w/site · Already a project', 'true'],
-    ])
-    await act(async () => button('Bring in 4 chats').click())
-    expect(fake.started).toEqual([['codex:c', 't3-code:t', 'claude-code:a', 'codex:b']])
+    expect(text()).toContain('4 chats from 2 projects')
+    await click(button('Bring in 4 chats'))
+    expect(fake.started).toEqual([['claude-code:a', 'claude-code:c', 'codex:d', 't3-code:t']])
   })
 
-  it('brings in one folder when the others are switched off', async () => {
+  it('takes the time window as part of the choice', async () => {
     await draw()
-    await act(async () => el.querySelector<HTMLElement>('[aria-checked="true"]')!.click())
-    expect(button('Bring in').textContent).toBe('Bring in 0 chats')
+    await click(button('Everything'))
+    expect(text()).toContain('5 chats from 2 projects')
+    await click(button('Last 7 days'))
+    expect(text()).toContain('4 chats from 2 projects')
+  })
+
+  it('leaves out an agent, a folder or one chat', async () => {
+    await draw()
+    await click(row('Codex').querySelector('[role="checkbox"]')!)
+    expect(text()).toContain('3 chats from 2 projects')
+    // Open api under Claude Code and untick its one chat: the folder's tick follows.
+    await click(el.querySelectorAll('.yl-ip__row')[2]!.querySelector('.yl-ip__fold')!)
+    await click(row('Chat c').querySelector('[role="checkbox"]')!)
+    expect(rows()[2]).toEqual(['project', 'api', 'false'])
+    expect(rows()[0]).toEqual(['agent', 'Claude Code', 'mixed'])
+    await click(button('Bring in 2 chats'))
+    expect(fake.started).toEqual([['claude-code:a', 't3-code:t']])
+  })
+
+  it('finds a chat by its title and opens its folder on it', async () => {
+    await draw()
+    await click(button('Everything'))
+    const field = el.querySelector<HTMLInputElement>('.yl-ip__query')!
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      set.call(field, 'login')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(rows()).toEqual([
+      ['agent', 'Claude Code', 'true'],
+      ['project', 'site', 'true'],
+      ['chat', 'Old login fix', 'true'],
+    ])
+    // Search narrows what shows, never what is chosen.
+    expect(text()).toContain('5 chats from 2 projects')
+  })
+
+  it('names a source it could not read yet, and ticks its chats once they come', async () => {
+    const failed = SCANNED.sources.map((source) =>
+      source.id === 'codex' ? { ...source, state: 'failed' as const } : source,
+    )
+    setImports({
+      ...SCANNED,
+      sources: failed,
+      chats: SCANNED.chats.filter((one) => one.source !== 'codex'),
+    })
+    await draw()
+    expect(text()).toContain('Couldn’t read Codex’s chats yet. Trying again.')
+    expect(text()).toContain('3 chats from 2 projects')
+    await act(async () => setImports(SCANNED))
+    expect(text()).not.toContain('Couldn’t read')
+    expect(text()).toContain('4 chats from 2 projects')
+  })
+
+  it('starts with nothing ticked when told to', async () => {
+    const { ImportPicker } = await import('../features/imports/ImportPicker')
+    await act(async () => root.render(<ImportPicker preset="none" />))
+    expect(text()).toContain('Nothing chosen')
     expect(button('Bring in').hasAttribute('disabled')).toBe(true)
-    const site = [...el.querySelectorAll<HTMLElement>('.yl-set__toggle')].at(-1)!
-    await act(async () => site.click())
-    await act(async () => button('Bring in').click())
-    expect(fake.started).toEqual([['claude-code:a', 'codex:b']])
   })
 
-  it('says per source what carries over', async () => {
+  it('says per source what carries over, and that the originals stay as they are', async () => {
     await draw()
+    expect(text()).toContain('only reads the originals; nothing changes where they are.')
     expect(text()).toContain(
       'Claude Code: the messages come in, and your next message goes on in the same Claude Code session.',
     )
     expect(text()).toContain('T3 Code: the messages come in as a copy.')
+    expect(text()).toContain('1 archived chat is left out.')
   })
 
-  it('shows progress while it runs and names what could not be read', async () => {
+  it('shows progress while it runs, then what came in, and can bring in more', async () => {
     fake.imports = {
       ...SCANNED,
       job: { state: 'running', done: 1, total: 4, imported: 1, failed: 0, projects: [] },
     }
     await draw()
     expect(el.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe('1')
-    expect(button('Bring in').hasAttribute('disabled')).toBe(true)
-    fake.imports = {
-      ...SCANNED,
-      chats: [],
-      job: {
-        state: 'finished',
-        done: 4,
-        total: 4,
-        imported: 3,
-        failed: 1,
-        projects: ['/w/api'],
-        failedChats: [{ id: 'codex:c', title: 'Chat c' }],
-      },
-    }
-    await draw()
-    expect(text()).toContain('Brought in 3 chats, in 1 new project.')
-    expect(text()).toContain('1 chat could not be read: Chat c.')
+    expect(el.querySelector('.yl-ip__list')!.hasAttribute('inert')).toBe(true)
+    await act(async () =>
+      setImports({
+        ...SCANNED,
+        chats: [],
+        job: {
+          state: 'finished',
+          done: 4,
+          total: 4,
+          imported: 3,
+          failed: 1,
+          projects: ['/w/api'],
+          failedChats: [{ id: 'codex:d', title: 'Chat d' }],
+        },
+      }),
+    )
+    expect(text()).toContain('Brought in 3 chats, with 1 new project. They are in your chat list.')
+    expect(text()).toContain('1 chat could not be read: Chat d.')
+    const scans = fake.scans
+    await click(button('Bring in more'))
+    expect(fake.scans).toBe(scans + 1)
     expect(text()).toContain('No chats left to bring in.')
   })
 
-  it('says when it is still looking, and which source could not be read', async () => {
+  it('never shows a part count as final while it is still looking', async () => {
     fake.imports = {
       ...SCANNED,
       scanning: true,
-      sources: [{ id: 'codex', name: 'Codex', agent: 'codex', state: 'failed' }],
-      chats: [],
+      sources: [
+        { id: 'codex', name: 'Codex', agent: 'codex', state: 'failed' },
+        { id: 'claude-code', name: 'Claude Code', agent: 'claude-code', state: 'scanning' },
+      ],
     }
     await draw()
-    expect(text()).toContain('Looking for chats on this computer')
-    expect(text()).toContain('Codex’s chats could not be read.')
+    expect(text()).toContain('Looking for chats… 5 chats found so far')
+    expect(text()).not.toContain('chats from')
+    expect(button('Bring in').hasAttribute('disabled')).toBe(true)
+    expect(text()).toContain('Couldn’t read Codex’s chats yet. Trying again.')
   })
 })
