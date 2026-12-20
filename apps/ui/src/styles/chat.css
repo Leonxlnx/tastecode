@@ -5260,3 +5260,17 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-turn[data-folded] .yl-turn__acts {
   margin-left: -6px;
 }
+
+/* An earlier answer's Copy and Fork take no room of their own (they come up under the pointer,
+   over the gap before the next turn), so every turn ends the same distance from the next prompt.
+   The newest turn keeps its row, where they always show. */
+.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] {
+  align-items: flex-start;
+  height: 0;
+  margin-bottom: 4px;
+  overflow: visible;
+}
+
+.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] .yl-turn__acts {
+  margin-top: 0;
+}
