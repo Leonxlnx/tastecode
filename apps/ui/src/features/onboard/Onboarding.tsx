@@ -234,7 +234,8 @@ export function Onboarding({ onDone }: { onDone?: () => void }) {
       el.querySelector<HTMLElement>('.f-onboard__go:not(:disabled)') ??
       el.querySelector<HTMLElement>('.f-onboard__body button:not(:disabled)') ??
       el.querySelector<HTMLElement>('.f-onboard__skip')
-    target?.focus({ preventScroll: true })
+    // Focus without the ring: a step that came up after a click shows no outline; Tab shows it.
+    target?.focus({ preventScroll: true, focusVisible: false } as FocusOptions)
   }, [step, !!view.primary, !!view.primary?.disabled])
 
   const onKeyDown = (e: KeyboardEvent) => {

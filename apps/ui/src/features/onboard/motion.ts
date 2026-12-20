@@ -25,9 +25,12 @@ function token(name: string, fallback: string): string {
   return value || fallback
 }
 
-const ms = (name: string, fallback: number) => {
-  const value = parseFloat(token(name, ''))
-  return Number.isFinite(value) ? value : fallback
+/** A length token in ms. The built stylesheet may write 260ms as .26s. */
+export function ms(name: string, fallback: number) {
+  const raw = token(name, '')
+  const value = parseFloat(raw)
+  if (!Number.isFinite(value)) return fallback
+  return /\d\s*s$/.test(raw) ? value * 1000 : value
 }
 
 export function captureCarry(from: HTMLElement): Carried {

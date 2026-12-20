@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest'
-import { captureCarry, carryIn, echoOut, stillMotion } from './motion'
+import { captureCarry, carryIn, echoOut, ms, stillMotion } from './motion'
 
 const rect = (left: number, top: number, width: number, height = width) =>
   ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect
@@ -36,6 +36,14 @@ describe('the first start moves', () => {
   it('is still where the page cannot animate', () => {
     Object.defineProperty(Element.prototype, 'animate', { value: undefined, configurable: true })
     expect(stillMotion()).toBe(true)
+  })
+
+  it('reads a length token in seconds as the built stylesheet writes it', () => {
+    document.documentElement.style.setProperty('--f-test-a', '.26s')
+    document.documentElement.style.setProperty('--f-test-b', '380ms')
+    expect(ms('--f-test-a', 1)).toBeCloseTo(260)
+    expect(ms('--f-test-b', 1)).toBe(380)
+    expect(ms('--f-test-none', 7)).toBe(7)
   })
 
   it('flies a carried mark from its old place and size to its new one', () => {
