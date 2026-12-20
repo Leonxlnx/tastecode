@@ -79,6 +79,13 @@ const APPLY_ARGS = ['apply', '-p1', '--whitespace=nowarn', '--binary']
 
 const firstLine = (text: string): string => text.trim().split(/\r?\n/)[0] ?? ''
 
+/** Git's first line as a sentence, so the words after it do not run on. */
+export function gitSentence(text: string): string {
+  const line = firstLine(text).trim()
+  if (!line) return 'Git gave no reason.'
+  return /[.!?]$/.test(line) ? line : `${line}.`
+}
+
 export type SavedWork = { branch: string; commit: string }
 
 /**
@@ -264,14 +271,14 @@ export async function applyPatch(
   })
   if (check.code !== 0)
     throw new Error(
-      `These changes do not fit the folder as it is now: ${firstLine(check.stderr)} Nothing was changed.`,
+      `These changes do not fit the folder as it is now: ${gitSentence(check.stderr)} Nothing was changed.`,
     )
   const listed = await git(root, [...APPLY_CONFIG, 'apply', '-p1', '--numstat', '-z', patchFile], {
     timeoutMs: KEEP_GIT_TIMEOUT_MS,
   })
   if (listed.code !== 0)
     throw new Error(
-      `These changes could not be read: ${firstLine(listed.stderr)} Nothing was changed.`,
+      `These changes could not be read: ${gitSentence(listed.stderr)} Nothing was changed.`,
     )
   const paths = [
     ...new Set(
@@ -294,7 +301,7 @@ export async function applyPatch(
       `These changes could not be applied (${firstLine(apply.stderr)}), and ${left.length} file${left.length === 1 ? '' : 's'} could not be put back: ${left.slice(0, 5).join(', ')}. Their earlier copies are in ${backupDir}.`,
     )
   throw new Error(
-    `These changes could not be applied: ${firstLine(apply.stderr)} The folder was put back as it was.`,
+    `These changes could not be applied: ${gitSentence(apply.stderr)} The folder was put back as it was.`,
   )
 }
 
