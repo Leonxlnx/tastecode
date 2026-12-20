@@ -155,7 +155,15 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   overflow-x: hidden;
   overflow-y: auto;
   overflow-anchor: none;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
+  /* TasteCode's: the transcript fades out under the chat's head and above the prompt bar, so a
+     line is never cut hard at either edge. */
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 18px,
+    #000 calc(100% - 36px),
+    transparent 100%
+  );
 }
 
 .yl-thread__col {
@@ -501,14 +509,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   pointer-events: auto;
 }
 
-/* Your message: the designer's soft fill with a faint inner edge of light, so it reads as a
-   surface of its own on any backdrop rather than a grey pill; a calmer line than the answer's. */
+/* Your message: the designer's soft fill alone (no edge, as in his own chat), on a 22px line. */
 .yl-msg__bubble {
   min-width: 0;
   padding: 9px 16px;
   border-radius: 18px;
   background: var(--yl-soft);
-  box-shadow: inset 0 0 0 1px rgb(var(--yl-fg) / 5.5%);
   color: var(--nd-text);
   font: 400 14px / 22px var(--font-ui);
   letter-spacing: -0.003em;
@@ -516,20 +522,21 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   overflow-wrap: anywhere;
 }
 
-/* A long prompt folds to its first ten lines and fades out into its own fill (isLongPrompt in
-   items.tsx); Show more under it opens the rest at once. */
-.yl-msg__bubble[data-long]:not([data-open]) {
-  max-height: calc(10 * 22px + 18px);
+/* A long prompt folds to its first seven lines, its words fading out within the last line and a
+   half while the fill stays whole; Show more sits inside the bubble's foot and opens the rest at
+   once (isLongPrompt in items.tsx). */
+.yl-msg__bubble[data-long]:not([data-open]) .yl-msg__fold {
+  max-height: calc(7 * 22px);
   overflow: clip;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 64px), transparent calc(100% - 6px));
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent 100%);
 }
 
 .yl-msg__more {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 3px;
   height: 24px;
-  margin: 0 4px 0 0;
+  margin: 4px -8px -3px auto;
   padding: 0 6px 0 8px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
@@ -609,17 +616,18 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text);
 }
 
-/* Copied, in words beside the tick, for a moment (CopyAct in items.tsx). */
+/* Copied, in words beside the tick, for a moment (CopyAct in items.tsx): quiet, no fill. */
 .yl-act:has(> .yl-act__said) {
   display: inline-flex;
   gap: 5px;
   width: auto;
   padding: 0 8px 0 6px;
-  color: var(--nd-text);
+  background: none;
+  color: var(--nd-text-2);
 }
 
 .yl-act__said {
-  font: 500 12px / 1 var(--font-ui);
+  font: 400 12px / 1 var(--font-ui);
   animation: yl-th-in 200ms var(--nd-glide) backwards;
 }
 
@@ -889,7 +897,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   border-radius: 5px;
   background: rgb(var(--yl-fg) / 6.5%);
   color: var(--nd-text);
-  font: 400 12.25px / 1 var(--font-mono);
+  font: 380 12.25px / 1 var(--font-mono);
 }
 
 /* Followed by a comma, a colon or a full stop (Markdown.tsx): the punctuation sits close, as
@@ -903,7 +911,8 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin: 4px 0 16px;
   border-radius: 12px;
   corner-shape: squircle;
-  background: var(--yl-code-bg);
+  /* TasteCode's: one step lighter than the page, so the block reads as a surface. */
+  background: light-dark(#f6f6f7, #1c1c1e);
   border: 1px solid var(--yl-menu-line);
 }
 
@@ -911,7 +920,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin: 0;
   padding: 2px 15px 13px;
   overflow-x: auto;
-  font: 400 12px / 19px var(--font-mono);
+  font: 360 12px / 19px var(--font-mono);
   white-space: pre;
 }
 
@@ -956,17 +965,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   background: var(--yl-menu-line);
 }
 
-/* A table on its own quiet surface (as a code block is): rows parted by a hairline, the head
-   row smaller and quieter, the whole scrolling sideways inside itself when it's wider. */
+/* A table as the designer set it, open on the page: rows parted by a hairline, the head row
+   smaller and quieter, scrolling sideways inside itself when it's wider. */
 .yl-md__table {
-  width: fit-content;
-  max-width: 100%;
-  margin: 4px 0 16px;
+  margin: 2px 0 16px;
   overflow-x: auto;
-  border: 1px solid var(--yl-menu-line);
-  border-radius: 12px;
-  corner-shape: squircle;
-  background: var(--yl-code-bg);
 }
 
 .yl-md table {
@@ -977,22 +980,22 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-md :is(th, td) {
-  padding: 8px 18px 8px 0;
-  border-top: 1px solid var(--yl-menu-line);
+  padding: 8px 24px 8px 0;
+  border-bottom: 1px solid var(--yl-menu-line);
   text-align: left;
   vertical-align: top;
 }
 
-.yl-md :is(th, td):first-child {
-  padding-left: 15px;
+.yl-md :is(th, td):last-child {
+  padding-right: 0;
 }
 
-.yl-md :is(th, td):last-child {
-  padding-right: 15px;
+.yl-md tr:last-child > td {
+  border-bottom: 0;
 }
 
 .yl-md th {
-  border-top: 0;
+  padding-top: 0;
   color: var(--nd-text-3);
   font-size: 12.5px;
   font-weight: 500;
@@ -1659,6 +1662,20 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   min-width: 0;
   color: var(--nd-text);
   user-select: text;
+}
+
+/* A failed turn: its way on is a real secondary button, not a word. */
+.yl-turn[data-state='failed'] .yl-set__btn {
+  background: rgb(var(--yl-fg) / 7%);
+  color: var(--nd-text);
+}
+
+.yl-turn[data-state='failed'] .yl-set__btn:hover {
+  background: rgb(var(--yl-fg) / 11%);
+}
+
+.yl-turn[data-state='failed'] > svg {
+  color: var(--yl-warn);
 }
 
 /* A finished turn's work, one line over its answer (Work in items.tsx): the steps summary's own

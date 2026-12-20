@@ -106,9 +106,12 @@
 }
 
 .f-code-pill:hover,
-.f-code-pill[aria-pressed='true'],
-.f-code-pill[data-copied] {
+.f-code-pill[aria-pressed='true'] {
   background: rgb(var(--yl-fg) / 6%);
+  color: var(--nd-text);
+}
+
+.f-code-pill[data-copied] {
   color: var(--nd-text);
 }
 
@@ -128,15 +131,31 @@
   outline-offset: 1px;
 }
 
-/* The kinds of word (highlight.ts). */
-.f-code-k,
+/* The kinds of word (highlight.ts): code in the regular weight, the words a little under the
+   answer's white, and three faint tints from the logo's own bands (violet for keywords, peach for
+   strings, rose for numbers) so a block has hierarchy without bold blotches. */
+.yl-md__code pre {
+  color: color-mix(in oklab, var(--nd-text) 86%, var(--nd-text-2));
+}
+
 .f-code-h,
 .f-code-b {
   font-weight: 500;
 }
 
+.f-code-k {
+  color: light-dark(#6a4fd6, #c5b8ff);
+}
+
 .f-code-s,
-.f-code-r,
+.f-code-r {
+  color: light-dark(#9a5530, #efc6aa);
+}
+
+.f-code-n {
+  color: light-dark(#b23f78, #f2abc9);
+}
+
 .f-code-a,
 .f-code-p {
   color: var(--nd-text-2);

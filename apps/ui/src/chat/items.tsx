@@ -990,38 +990,46 @@ export function UserMessage({
           data-long={long || undefined}
           data-open={(long && open) || undefined}
         >
-          {item.parts.map((part, i) =>
-            'text' in part ? (
-              <span key={i}>{bullets ? part.text.replace(BULLET, '$1• ') : part.text}</span>
-            ) : 'image' in part ? (
-              <PictureChip key={i} chat={chat} picture={part} n={imageNumber(item.parts, i)} />
-            ) : (
-              <span key={i} className="yl-msg__chip" title={part.file}>
-                <FileIcon size={13} />
-                {part.file}
-              </span>
-            ),
+          <PromptFold long={long}>
+            {item.parts.map((part, i) =>
+              'text' in part ? (
+                <span key={i}>{bullets ? part.text.replace(BULLET, '$1• ') : part.text}</span>
+              ) : 'image' in part ? (
+                <PictureChip key={i} chat={chat} picture={part} n={imageNumber(item.parts, i)} />
+              ) : (
+                <span key={i} className="yl-msg__chip" title={part.file}>
+                  <FileIcon size={13} />
+                  {part.file}
+                </span>
+              ),
+            )}
+          </PromptFold>
+          {long && (
+            <button
+              className="yl-msg__more yl-hov"
+              aria-expanded={open}
+              onClick={() => {
+                setOpen(!open)
+                if (open) bubble.current?.scrollIntoView({ block: 'nearest' })
+              }}
+            >
+              {open ? 'Show less' : 'Show more'}
+              <ChevronIcon size={14} />
+            </button>
           )}
         </div>
       </div>
-      {long && (
-        <button
-          className="yl-msg__more yl-hov"
-          aria-expanded={open}
-          onClick={() => {
-            setOpen(!open)
-            if (open) bubble.current?.scrollIntoView({ block: 'nearest' })
-          }}
-        >
-          {open ? 'Show less' : 'Show more'}
-          <ChevronIcon size={14} />
-        </button>
-      )}
       {item.queued && (
         <span className="yl-msg__note">{waits?.note ?? 'Goes when this turn ends'}</span>
       )}
     </div>
   )
+}
+
+/** A long prompt's words in a box of their own, which folds and fades (the bubble's fill and
+    its Show more stay whole under it); a short one as it was. */
+function PromptFold({ long, children }: { long: boolean; children: ReactNode }) {
+  return long ? <div className="yl-msg__fold">{children}</div> : children
 }
 
 /** A prompt this long folds to its first lines, with Show more under it (after Sable: more
