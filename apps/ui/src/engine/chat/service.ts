@@ -965,13 +965,11 @@ export function createChatService(deps: {
     if (!source || !ref) throw new Error('No agent is set up to run this chat.')
     chat.source = source
     let workspacePath = chat.cwd
-    // A chat of no folder gets one of its own; started again after a failed start, the same.
-    if (chat.cwd === '')
-      workspacePath = chat.folder || (await request('projects.createChatFolder', {})).path
+    if (chat.cwd === '') workspacePath = (await request('projects.createChatFolder', {})).path
     if (!chat.folder) {
       chat.folder = workspacePath
       chat.mirror.useFolder(workspacePath)
-    } else if (chat.cwd !== '' && !projects.projects().some((project) => project.path === chat.cwd))
+    } else if (!projects.projects().some((project) => project.path === chat.cwd))
       workspacePath = (await request('projects.add', { path: chat.cwd })).path
     const merged = { ...setup, ...chat.later }
     chat.later = undefined
@@ -1148,7 +1146,7 @@ export function createChatService(deps: {
       }
       // Not sent: what was written goes back to its box, and why is said.
       const said = isIndeterminate(error) ? MAYBE_NOT_SENT : notSent(why(error))
-      if (!chat.thread) return failedStart(chat, id, parts, said)
+      if (!chat.thread) return failedStart(chat, id, parts, said, !isIndeterminate(error))
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, said)
       flush(chat)
@@ -1161,7 +1159,14 @@ export function createChatService(deps: {
       from the window and hand its message to New chat's box, where a second failed start's
       message was joined to the first's and both landed in whichever New chat was in view. A
       side chat's or the editor's has no box of its own to wait in: it goes as before. */
-  function failedStart(chat: Open, id: string, parts: ChatPart[], said: string) {
+  function failedStart(chat: Open, id: string, parts: ChatPart[], said: string, refused: boolean) {
+    // The folder made for a chat of no folder, for a start the server refused: no chat is in
+    // it, so it goes (an empty project was left behind for every refused start). A start
+    // that may have got there keeps it: the chat may be in it.
+    if (refused && chat.cwd === '' && chat.folder) {
+      void request('projects.remove', { path: chat.folder }).catch(() => {})
+      chat.folder = ''
+    }
     const row = fresh.get(chat.ui)
     if (row && !row.summary.kind) {
       row.summary = { ...row.summary, state: 'failed', updated: Date.now() }

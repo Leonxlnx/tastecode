@@ -1140,8 +1140,9 @@ describe('a chat being started', () => {
   })
 
   it('keeps a chat the server could not start, its message back in its own box', async () => {
-    const { service, of } = engine({
+    const { service, of, asked } = engine({
       'projects.createChatFolder': folder,
+      'projects.remove': () => ({}),
       'thread.start': () => {
         throw new Error('Codex is not installed.')
       },
@@ -1166,6 +1167,8 @@ describe('a chat being started', () => {
         .at(-1)
         ?.chats.find((chat) => chat.id === 'ui-1'),
     ).toMatchObject({ state: 'failed', title: 'go' })
+    // The folder made for it holds no chat: it goes, no empty project is left.
+    expect(asked('projects.remove')).toEqual([{ path: 'E:/data/chats/new' }])
   })
 
   it('keeps two failed starts apart, each message in its own chat', async () => {
@@ -1174,6 +1177,7 @@ describe('a chat being started', () => {
     const { service, of, asked } = engine({
       'projects.list': () => ({ projects: listed }),
       'projects.createChatFolder': folder,
+      'projects.remove': () => ({}),
       'thread.start': () => {
         starts++
         if (starts <= 2) throw new Error('Claude Code did not start.')
@@ -1203,7 +1207,9 @@ describe('a chat being started', () => {
     service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'first' }], setup, cwd: '' })
     await wait(FLUSH_MS)
     expect(asked('thread.start')).toHaveLength(3)
-    expect(asked('projects.createChatFolder')).toHaveLength(2)
+    // Each refused start's folder went; the start sent again made a new one.
+    expect(asked('projects.remove')).toHaveLength(2)
+    expect(asked('projects.createChatFolder')).toHaveLength(3)
     expect(asked('thread.sendTurn').at(-1)).toMatchObject({ threadId: 'th-new' })
   })
 })
