@@ -39,6 +39,7 @@ import { SwapText } from '../pages/SwapText'
 import { Tool as HeadTool, ToolFold } from '../panel/parts'
 import { runningLook } from '../chats'
 import { Tip } from '../Tip'
+import { WorkingChip } from '../WorkingMark'
 import { FindBar } from './FindBar'
 import { followEnd, type Follower } from './follow'
 import {
@@ -988,6 +989,9 @@ export function ChatView({
               <Tip label="Changes" keys={CHANGES_KEYS} />
             </button>
           )}
+          {/* Which agent works right now, last so nothing moves; gone when the turn ends
+              (WorkingMark.tsx). */}
+          {summary.state === 'running' && summary.agent && <WorkingChip agent={summary.agent} />}
         </div>
         <span className="yl-thread__gap" />
         <ToolFold shown={opened.size > 1}>
