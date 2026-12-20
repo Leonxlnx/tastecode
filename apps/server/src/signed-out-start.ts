@@ -42,23 +42,22 @@ export type SignedOutStart = {
    * history sources open files and OpenCode's database read-only); signing in, running an agent
    * and its settings use the homes inside `root`.
    */
-  historyHomes: Record<HistoryHomeProvider, string>
+  historyHomes: HistoryHomes
   /** The same per agent inside `root`, where chats run in the app are saved. */
-  agentHistoryHomes: Record<HistoryHomeProvider, string>
+  agentHistoryHomes: HistoryHomes
 }
 
-/** The agents whose saved chats live in a home the switch moves. */
-export type HistoryHomeProvider = 'claude-code' | 'codex' | 'grok' | 'opencode'
+/** Per agent whose saved chats live in a home the switch moves, that home. */
+export type HistoryHomes = { 'claude-code': string; codex: string; grok: string; opencode: string }
+
+type HistoryHomeProvider = keyof HistoryHomes
 
 /**
  * The folder each history reader takes as its root, from an environment: Claude Code's config
  * folder, CODEX_HOME, GROK_HOME and OpenCode's data folder, with the same fallbacks the readers
  * use (`~/.claude`, `~/.codex`, `~/.grok`, `<XDG_DATA_HOME or ~/.local/share>/opencode`).
  */
-export function historyHomesOf(
-  env: NodeJS.ProcessEnv,
-  home: string = os.homedir(),
-): Record<HistoryHomeProvider, string> {
+export function historyHomesOf(env: NodeJS.ProcessEnv, home: string = os.homedir()): HistoryHomes {
   return {
     'claude-code': env['CLAUDE_CONFIG_DIR'] ?? path.join(home, '.claude'),
     codex: env['CODEX_HOME'] ?? path.join(home, '.codex'),
