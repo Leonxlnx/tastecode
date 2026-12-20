@@ -303,7 +303,8 @@ export class DemoServer {
       thread.tokens = turn.usage.totalTokens
     }
     const completedAt = startedAt + turn.durationMs
-    if (turn.error) this.#append(thread, { type: 'thread.error', threadId: thread.id, message: turn.error })
+    if (turn.error)
+      this.#append(thread, { type: 'thread.error', threadId: thread.id, message: turn.error })
     this.#append(thread, {
       type: 'turn.completed',
       turnId,

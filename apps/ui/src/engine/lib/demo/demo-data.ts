@@ -591,9 +591,21 @@ export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
             agoMs: 40 * 60_000,
             durationMs: 96_000,
             items: [
-              toolCall('Read', { file_path: 'apps/web/src/ui/Thread.tsx' }, 'export function Thread() {}'),
-              toolCall('Grep', { pattern: 'max-width', path: 'apps/web/src/styles' }, 'app.css:212\napp.css:388'),
-              toolCall('Bash', { command: 'pnpm vitest run thread' }, ' ✓ thread.test.ts (12 tests) 412ms'),
+              toolCall(
+                'Read',
+                { file_path: 'apps/web/src/ui/Thread.tsx' },
+                'export function Thread() {}',
+              ),
+              toolCall(
+                'Grep',
+                { pattern: 'max-width', path: 'apps/web/src/styles' },
+                'app.css:212\napp.css:388',
+              ),
+              toolCall(
+                'Bash',
+                { command: 'pnpm vitest run thread' },
+                ' ✓ thread.test.ts (12 tests) 412ms',
+              ),
               assistant(SPECIMEN_ANSWER),
             ],
             usage: usage(52_100, 200_000, 'claude-opus-5-5'),
@@ -603,7 +615,11 @@ export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
             agoMs: 20 * 60_000,
             durationMs: 21_000,
             items: [
-              toolCall('Bash', { command: 'pnpm test:visual' }, 'Error: browser exited before the first page'),
+              toolCall(
+                'Bash',
+                { command: 'pnpm test:visual' },
+                'Error: browser exited before the first page',
+              ),
             ],
             error: 'The agent stopped: the test browser could not start.',
           },
