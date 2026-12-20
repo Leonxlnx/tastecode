@@ -51,7 +51,7 @@ const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backd
  */
 /** One short line under the chosen background and effect: what a person gets. */
 const SOURCE_HINT: Record<BackdropSource, string> = {
-  gradient: 'The app’s own colours, still.',
+  gradient: 'The colours of the app’s icon.',
   pattern: 'A slowly moving pattern.',
   picture: 'A picture of yours.',
   off: 'The plain dark page.',
@@ -117,7 +117,6 @@ export function Appearance() {
                 onChange={(look) => setBackdrop({ look })}
                 options={[
                   { id: 'logo', label: 'Logo' },
-                  { id: 'bright', label: 'Bright' },
                   { id: 'deeper', label: 'Deeper' },
                   { id: 'corner', label: 'From the corner' },
                 ]}
@@ -149,7 +148,13 @@ export function Appearance() {
                 ]}
               />
             </Row>
-            {cfg.effect !== 'none' && <p className="yl-bg__hint">{EFFECT_HINT[cfg.effect]}</p>}
+            {cfg.effect !== 'none' && (
+              <p className="yl-bg__hint">
+                {cfg.effect === 'drift' && cfg.source === 'picture'
+                  ? 'Your picture turns very slowly.'
+                  : EFFECT_HINT[cfg.effect]}
+              </p>
+            )}
             {cfg.effect !== 'none' && (
               <Slider
                 label="Effect amount"
