@@ -598,7 +598,9 @@ export function ImportPicker({
               const none = line.shown === 0 && !run
               const brought = run?.kind === 'in' ? (cameIn?.get(line.id) ?? run.of) : 0
               const count = run
-                ? plural(run.kind === 'in' ? brought : run.of, 'chat')
+                ? run.kind === 'active' && run.done > 0
+                  ? `${grouped(run.done)} of ${grouped(run.of)}`
+                  : plural(run.kind === 'in' ? brought : run.of, 'chat')
                 : none
                   ? 'None in this time'
                   : line.mark === 'some'
@@ -619,6 +621,16 @@ export function ImportPicker({
                     if (agent) setChosen((was) => flipped(was, idsIn([agent], -Infinity), !on))
                   }}
                 >
+                  {/* The row fills with light by its real share as its chats come in. */}
+                  {run && (
+                    <span
+                      className="yl-ip__fill"
+                      aria-hidden
+                      style={{
+                        transform: `scaleX(${run.kind === 'in' ? 1 : run.of > 0 ? run.done / run.of : 0})`,
+                      }}
+                    />
+                  )}
                   <span className="yl-ip__logo">
                     <ProviderLogo src={line.logo} />
                   </span>

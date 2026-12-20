@@ -41,7 +41,11 @@ const easeOut = () => token('--ease-out', 'cubic-bezier(0.23, 1, 0.32, 1)')
 const dock = () => token('--ease-dock', 'cubic-bezier(0.45, 0, 0.2, 1)')
 
 /** How long the leaving words take; the new words wait this long (onboard.css, --f-onboard-out). */
-export const WORDS_OUT_MS = 120
+export const WORDS_OUT_MS = 180
+
+/** When the six marks start to gather on the first paint: after the light, the app's mark and
+    the promise (onboard.css times those to this). */
+export const GATHER_AT = 1050
 
 /** The size a mark is drawn at; every place scales it from this. */
 export const MARK = 40
@@ -67,16 +71,6 @@ export function spotsOf(within: HTMLElement, layer: HTMLElement): Map<string, Sp
   }
   return spots
 }
-
-/** Where each mark was scattered before the welcome gathers it: around its place, near and far. */
-const SCATTER: readonly [number, number][] = [
-  [-190, 70],
-  [-120, 110],
-  [-50, 90],
-  [50, 100],
-  [120, 120],
-  [190, 80],
-]
 
 export type FlockMove = 'gather' | 'move' | 'instant'
 
@@ -118,21 +112,20 @@ export function placeFlock(
     } else el.style.opacity = '0'
     if (still) continue
     if (how === 'gather' && to) {
-      const [dx, dy] = SCATTER[index % SCATTER.length]!
+      // The gathering: from one shared baseline just under the row, left to right, no scatter.
       el.animate(
         [
-          { transform: transformOf({ ...to, x: to.x + dx, y: to.y + dy }), opacity: 0 },
-          { opacity: 1, offset: 0.45 },
+          { transform: transformOf({ ...to, y: to.y + 18, size: to.size * 0.86 }), opacity: 0 },
+          { opacity: 1, offset: 0.5 },
           { transform: transformOf(to), opacity: 1 },
         ],
-        // The gathering: slightly offset, no overshoot.
-        { duration: 820, delay: 560 + index * 45, easing: easeOut(), fill: 'backwards' },
+        { duration: 760, delay: GATHER_AT + index * 55, easing: easeOut(), fill: 'backwards' },
       )
     } else if (to && was) {
       el.animate(
         [{ transform: fromTransform || transformOf(was) }, { transform: transformOf(to) }],
         // Everything else holds still for a beat, then the mark travels slowly enough to follow.
-        { duration: 720, delay: 60, easing: rail(), fill: 'backwards' },
+        { duration: 600, delay: 40, easing: rail(), fill: 'backwards' },
       )
     } else if (to) {
       // Back into the flow (a step that has a place for it again): it appears in place.
@@ -160,6 +153,18 @@ export function resizeSurface(surface: HTMLElement, from: number, to: number) {
     duration: ms('--dur-rail', 380) + 60,
     easing: rail(),
   })
+}
+
+/** The foot (Back, the main action, the dots) travels to where the new content ends, in one
+    move from where it stood (its layout moved at once; this plays the difference). */
+export function moveFoot(foot: HTMLElement, from: number, to: number) {
+  if (stillMotion() || Math.abs(from - to) < 1) return
+  for (const one of foot.getAnimations?.() ?? []) if (one.id === 'f-onboard-foot') one.cancel()
+  const move = foot.animate([{ transform: `translateY(${from - to}px)` }, { transform: 'none' }], {
+    duration: 600,
+    easing: rail(),
+  })
+  move.id = 'f-onboard-foot'
 }
 
 /** The leaving step's words as a still copy that is fully gone before the new words come in. */
@@ -193,7 +198,7 @@ export function wordsOut(
   const move = copy.animate(
     [
       { opacity: 1, transform: 'none' },
-      { opacity: 0, transform: `translateY(${-dir * 8}px)` },
+      { opacity: 0, transform: `translateY(${-dir * 12}px)` },
     ],
     { duration: WORDS_OUT_MS, easing: dock(), fill: 'forwards' },
   )
@@ -221,6 +226,8 @@ export function leaveInto(
     ground: HTMLElement
     box: HTMLElement
     surface: HTMLElement
+    /** The choice that finished the flow (a folder), if any. */
+    picked?: HTMLElement | null
     words: HTMLElement[]
     marks: HTMLElement[]
   },
@@ -249,12 +256,27 @@ export function leaveInto(
     parts.box.style.transformOrigin = '50% 50%'
     parts.box.animate(
       [{ transform: 'none' }, { transform: `translate(${dx}px, ${dy}px) scale(${scale})` }],
-      { duration: 380, easing: move, fill: 'forwards' },
+      { duration: 640, easing: move, fill: 'forwards' },
     )
-    parts.surface.style.transformOrigin = '50% 50%'
+    // The surface (the chat box's material) starts as the picked choice, so the folder the
+    // person picked visibly becomes the place they type in; without one it forms in place.
+    const k = chatAt.height / (boxAt.height * scale)
+    const last = `translate(0px, ${(boxAt.height * (1 - k)) / 2}px) scale(1, ${k})`
+    const picked = parts.picked?.getBoundingClientRect()
+    const start =
+      picked && picked.width > 0
+        ? `translate(${picked.left - boxAt.left}px, ${picked.top - boxAt.top}px) scale(${
+            picked.width / boxAt.width
+          }, ${picked.height / boxAt.height})`
+        : `translate(0px, ${boxAt.height * 0.04}px) scale(1, 0.92)`
+    parts.surface.style.transformOrigin = '0 0'
     parts.surface.animate(
-      [{ transform: 'none' }, { transform: `scaleY(${chatAt.height / (boxAt.height * scale)})` }],
-      { duration: 380, easing: move, fill: 'forwards' },
+      [
+        { transform: start, opacity: 0 },
+        { opacity: 1, offset: 0.35 },
+        { transform: last, opacity: 1 },
+      ],
+      { duration: 700, easing: move, fill: 'forwards' },
     )
   }
   const pickerAt = picker?.getBoundingClientRect()
@@ -270,21 +292,23 @@ export function leaveInto(
         { transform: to, opacity: 1, offset: 0.8 },
         { transform: to, opacity: 0 },
       ],
-      { duration: 440, easing: move, fill: 'forwards' },
+      { duration: 700, easing: move, fill: 'forwards' },
     )
   }
   const whole = parts.ground.getBoundingClientRect()
   const cardAt = card?.getBoundingClientRect()
   if (cardAt && cardAt.width > 0 && whole.width > 0)
     parts.ground.animate([{ transform: 'none' }, { transform: onto(whole, cardAt) }], {
-      duration: 360,
-      delay: 160,
+      duration: 600,
+      delay: 180,
       easing: move,
       fill: 'forwards',
     })
   const end = parts.dialog.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration: 220,
-    delay: 280,
+    // The layer lets go while the surface lands, so the real chat box (same material) shows
+    // through as it arrives: never an empty slab.
+    duration: 320,
+    delay: 380,
     easing: out,
     fill: 'forwards',
   })

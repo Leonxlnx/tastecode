@@ -32,10 +32,11 @@ import { WindowControls } from '../../WindowControls'
 import { useSetup } from '../agentset/store'
 import { offerOf, useImports } from '../imports/imports'
 import { firstStartRoster, markOf } from './roster'
-import { finishOnboard, goToStep, STEPS, useOnboardKept, type Step } from './state'
+import { finishOnboard, goToStep, STEPS, useOnboardAsked, useOnboardKept, type Step } from './state'
 import { useStepView, WelcomeMark, type StepMoves, type StepView } from './steps'
 import {
   leaveInto,
+  moveFoot,
   placeFlock,
   resizeSurface,
   spotsOf,
@@ -69,6 +70,16 @@ function Pager({ at, count }: { at: number; count: number }) {
   )
 }
 
+/** The promise, word by word, so the first paint can set it in one reading pass. */
+function Words({ text }: { text: string }) {
+  return text.split(' ').map((word, index, all) => (
+    <span key={index} className="f-onboard__word" style={{ '--w': index } as CSSProperties}>
+      {word}
+      {index < all.length - 1 ? ' ' : ''}
+    </span>
+  ))
+}
+
 /** What changes with the step: its words and its content. */
 function Content({
   step,
@@ -95,7 +106,7 @@ function Content({
       {view.hero && <WelcomeMark />}
       <div className="f-onboard__head">
         <h1 id={titleId} className="f-onboard__title f-onboard__w">
-          {view.title}
+          {view.hero ? <Words text={view.title} /> : view.title}
         </h1>
         {view.aside}
       </div>
@@ -184,6 +195,9 @@ export function Onboarding({
   onLeave?: () => () => void
 }) {
   const kept = useOnboardKept()
+  // Asked for again from Settings: the app is already lit, so the layer comes in over it
+  // instead of rising from the dark of a first start.
+  const again = useOnboardAsked() > 0
   const imports = useImports()
   const keptStep: Step = (STEPS as readonly string[]).includes(kept ?? '')
     ? (kept as Step)
@@ -207,6 +221,15 @@ export function Onboarding({
   const shown = useRef<Step | null>(null)
   const height = useRef(0)
   const placed = useRef(new Map<string, Spot | null>())
+  // Where the foot stood (its offset in the column), so it can travel when the content changes.
+  const footAt = useRef<number | null>(null)
+  const followFoot = () => {
+    const foot = box.current?.querySelector<HTMLElement>('.f-onboard__foot')
+    if (!foot) return void (footAt.current = null)
+    const now = foot.offsetTop
+    if (footAt.current !== null) moveFoot(foot, footAt.current, now)
+    footAt.current = now
+  }
   // The welcome's gathering waits until its places are laid out (the steps' styles load with them).
   const gatherDue = useRef(false)
   const [leaving, setLeaving] = useState(false)
@@ -278,6 +301,7 @@ export function Onboarding({
           ground: ground.current!,
           box: box.current!,
           surface: surface.current!,
+          picked: box.current?.querySelector<HTMLElement>('.f-onboard__choice[data-on]'),
           words: [
             ...(box.current?.querySelectorAll<HTMLElement>(
               '.f-onboard__content, .f-onboard__foot',
@@ -329,6 +353,7 @@ export function Onboarding({
       placeMarks('gather')
       if (gatherDue.current) requestAnimationFrame(() => placeMarks('gather'))
     } else placeMarks(first ? 'instant' : 'move')
+    followFoot()
   }, [step])
 
   // A sign-in, a state that lights a mark, or the content growing: the marks follow.
@@ -348,6 +373,7 @@ export function Onboarding({
       resizeSurface(panel, height.current, now)
       height.current = now
       placeMarks('move')
+      followFoot()
     })
     const fit = new ResizeObserver(() => placeMarks('instant'))
     grow.observe(el)
@@ -398,12 +424,17 @@ export function Onboarding({
       className="f-onboard f-onboard--window"
       aria-label="Welcome"
       data-leaving={leaving || undefined}
+      data-again={again || undefined}
       onKeyDown={onKeyDown}
       onCancel={(e) => e.preventDefault()}
     >
       <div className="f-onboard__ground" ref={ground}>
         <HomeBackdrop />
       </div>
+      {/* A soft dusk under the words, so they read on any wallpaper without a panel. */}
+      <div className="f-onboard__veil" aria-hidden />
+      {/* The first paint's dark, lifting as the light arrives (onboard.css). */}
+      <div className="f-onboard__dawn" aria-hidden />
       <div className="f-onboard__drag" aria-hidden />
       <WindowControls />
       <div className="f-onboard__stage" ref={stage} inert={leaving || undefined}>
@@ -428,6 +459,15 @@ export function Onboarding({
             data-recessed={(step === 'agents' && !signed.has(choice.id)) || undefined}
             style={{ opacity: 0 }}
           >
+            {/* Not signed in yet on the agents step: a white silhouette; signed in, the mark
+                blooms into its own colours (opacity only between the two). */}
+            <span
+              className="f-onboard__flock-ghost"
+              style={{
+                maskImage: `url("${markOf(choice)}")`,
+                WebkitMaskImage: `url("${markOf(choice)}")`,
+              }}
+            />
             <span className="f-onboard__flock-inner">
               <ProviderLogo src={markOf(choice)} />
             </span>

@@ -304,10 +304,8 @@ function AgentTile({
   const code = state.tone === 'busy' ? terminal?.code : undefined
   // One line under the name: who it is signed in as, what it is doing, or what went wrong.
   // Always a second line, so the name keeps its baseline when the state changes.
-  const secondary =
-    state.tone === 'ready'
-      ? (state.hint ?? state.text)
-      : (state.text ?? (main?.label === 'Sign in' ? 'Not signed in' : undefined))
+  // Signed out says nothing (its button says it): six "Not signed in" lines were noise.
+  const secondary = state.tone === 'ready' ? (state.hint ?? state.text) : state.text
   const words = code ? (
     <span className="f-onboard__state">
       Enter
@@ -329,7 +327,7 @@ function AgentTile({
   const control =
     state.tone === 'ready' ? (
       <span className="f-onboard__done" aria-label="Signed in">
-        <CheckIcon size={16} />
+        <CheckIcon size={14} />
       </span>
     ) : cancel ? (
       <>
@@ -348,7 +346,8 @@ function AgentTile({
             Details
           </button>
         )}
-        {!code && <RunningIcon kind="chase" />}
+        {/* The main UI's working sign with its track, so it reads at a glance on the glass. */}
+        {!code && <RunningIcon kind="loop" />}
         <button
           ref={stop}
           className="f-onboard__mini"
@@ -376,9 +375,9 @@ function AgentTile({
         />
       )}
       <Slot id={choice.id} size={30} />
-      <span className="f-onboard__tile-words">
+      <span className="f-onboard__tile-words" data-single={!words || undefined}>
         <span className="f-onboard__name">{choice.name}</span>
-        {words}
+        {words ?? <span className="f-onboard__state" aria-hidden />}
       </span>
       <span className="f-onboard__control">{control}</span>
       {run?.phase === 'running' && (
@@ -477,7 +476,7 @@ function ReadyGroup() {
     <span className="f-onboard__ready" aria-label={`${plural(signed.length, 'agent')} ready`}>
       {signed.map((choice) => (
         <span key={choice.id} className="f-onboard__ready-mark" title={choice.name}>
-          <Slot id={choice.id} size={18} />
+          <Slot id={choice.id} size={20} />
         </span>
       ))}
     </span>
@@ -655,11 +654,13 @@ function useProjectView(moves: StepMoves): StepView {
               key={one.id}
               className="f-onboard__way f-onboard__choice"
               data-on={picked?.id === one.id || undefined}
-              title={one.detail}
               onClick={one.run}
             >
-              {one.icon}
-              {picked?.id === one.id ? picked.label : one.label}
+              <span className="f-onboard__way-icon">{one.icon}</span>
+              <span className="f-onboard__way-name">
+                {picked?.id === one.id ? picked.label : one.label}
+              </span>
+              <span className="f-onboard__way-detail">{one.detail}</span>
             </button>
           ))}
         </div>
