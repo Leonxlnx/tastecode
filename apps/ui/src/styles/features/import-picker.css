@@ -1,5 +1,12 @@
-/* The import picker (features/imports/ImportPicker.tsx). Settings' tokens and parts only: the
-   list sits on the settings card, rows are 12px squircles with the shared hover card. */
+/* The import picker (features/imports/ImportPicker.tsx). Settings' tokens and parts only: one
+   panel on the settings card's paper, rows are 12px squircles with the shared hover card, the
+   switch, the segmented control and the buttons are Settings' own.
+
+   Motion tells what happened: a count rolls the digits that changed (up when it grows); the
+   chats list grows out of the panel's foot that opened it; Bring in turns the foot into the
+   progress and the progress into the done line in the same place; the agents' switches turn
+   into checks when their chats are in. Transform and opacity only, the motion tokens of
+   tokens.css and new-design.css; with reduced motion every state is there at once. */
 
 .yl-ip {
   display: flex;
@@ -8,39 +15,349 @@
   min-width: 0;
 }
 
-.yl-ip__about,
+/* ---------- The panel ---------- */
+
+.yl-ip__card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 4px;
+  border: 0.5px solid var(--yl-card-line);
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  background: var(--yl-paper);
+  background-clip: padding-box;
+  box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
+}
+
+.yl-ip__agents {
+  display: flex;
+  flex-direction: column;
+}
+
+.yl-ip__agent {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text);
+  font: 500 13.5px / 18px var(--font-ui);
+  text-align: left;
+  transition: opacity var(--dur-slow) var(--ease-out);
+}
+
+.yl-ip__agent:first-child {
+  border-top-left-radius: calc(var(--yl-r-panel) - 4px);
+  border-top-right-radius: calc(var(--yl-r-panel) - 4px);
+}
+
+.yl-ip__agent:disabled {
+  cursor: default;
+}
+
+.yl-ip__agent:disabled .yl-ip__name,
+.yl-ip__agent:disabled .yl-ip__logo,
+.yl-ip__agent:disabled .yl-ip__count {
+  opacity: 0.45;
+}
+
+.yl-ip__agent:disabled .yl-switch {
+  opacity: 0.35;
+}
+
+/* While it brings in, the agents left out step back. */
+.yl-ip__agent[data-off] {
+  opacity: 0.4;
+}
+
+.yl-ip__agent:focus-visible,
+.yl-ip__more:focus-visible,
+.yl-ip__hit:focus-visible,
+.yl-ip__fold:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1.5px;
+}
+
+.yl-ip__logo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+
+.yl-ip__agent .yl-ip__logo,
+.yl-ip__agent .yl-ip__logo img {
+  width: 20px;
+  height: 20px;
+}
+
+.yl-ip__name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yl-ip__count {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--nd-text-3);
+  font-size: 12.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.yl-ip__agent .yl-ip__count {
+  display: block;
+}
+
+.yl-ip__agent[data-landed] .yl-ip__count {
+  color: var(--nd-text-2);
+}
+
+/* The switch and, once its chats are in, the check, in one place of the switch's size. */
+.yl-ip__state {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 16px;
+  margin-left: 4px;
+}
+
+.yl-ip__state > * {
+  grid-area: 1 / 1;
+}
+
+.yl-ip__state .yl-switch {
+  margin-left: 0;
+  transition:
+    background-color 180ms ease,
+    opacity var(--dur-fast) var(--ease-out),
+    scale var(--dur-fast) var(--ease-out);
+}
+
+.yl-ip__landed {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--nd-text);
+  color: var(--yl-on-ink);
+  opacity: 0;
+  scale: 0.5;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    scale var(--dur-slow) var(--nd-spring-soft);
+}
+
+.yl-ip__agent[data-landed] .yl-switch {
+  opacity: 0;
+  scale: 0.8;
+}
+
+.yl-ip__agent[data-landed] .yl-ip__landed {
+  opacity: 1;
+  scale: 1;
+  transition-delay: 60ms;
+}
+
+/* ---------- The panel's foot: choosing, bringing in, done ---------- */
+
+.yl-ip__foot-bar {
+  display: grid;
+  height: 44px;
+  margin: 4px -4px -4px;
+  padding: 0 8px 0 8px;
+  border-top: 0.5px solid var(--yl-card-line);
+}
+
+.yl-ip__face {
+  display: flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  opacity: 0;
+  translate: 0 8px;
+  visibility: hidden;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    translate var(--dur-slow) var(--ease-out),
+    visibility 0s var(--dur-slow);
+}
+
+/* A face that was left goes up and away; the next comes up from below. */
+.yl-ip:is([data-state='running'], [data-state='done']) .yl-ip__face[data-face='choose'],
+.yl-ip[data-state='done'] .yl-ip__face[data-face='run'] {
+  translate: 0 -8px;
+}
+
+.yl-ip:is([data-state='ready'], [data-state='looking']) .yl-ip__face[data-face='choose'],
+.yl-ip[data-state='running'] .yl-ip__face[data-face='run'],
+.yl-ip[data-state='done'] .yl-ip__face[data-face='done'] {
+  opacity: 1;
+  translate: 0 0;
+  visibility: visible;
+  transition:
+    opacity var(--dur-slow) var(--ease-out) 60ms,
+    translate var(--dur-slow) var(--ease-out) 60ms,
+    visibility 0s;
+}
+
+.yl-ip__spans {
+  display: flex;
+  min-width: 0;
+}
+
+.yl-ip__more {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0 6px 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 16px var(--font-ui);
+  white-space: nowrap;
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-ip__still {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 0 8px;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 16px var(--font-ui);
+  white-space: nowrap;
+}
+
+.yl-ip__more:hover,
+.yl-ip__more[aria-expanded='true'] {
+  color: var(--nd-text);
+}
+
+.yl-ip__more .nd-chevron {
+  transition: rotate var(--dur-slow) var(--ease-out);
+}
+
+.yl-ip__more[aria-expanded='true'] .nd-chevron {
+  rotate: 180deg;
+}
+
+.yl-ip__run-words {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 6px;
+  padding-left: 4px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 16px var(--font-ui);
+}
+
+.yl-ip__run-count {
+  display: inline-block;
+  color: var(--nd-text);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+
+.yl-ip__track {
+  display: block;
+  flex: 1;
+  min-width: 48px;
+  height: 4px;
+  margin: 0 6px 0 8px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: light-dark(#e5e7eb, rgb(255 255 255 / 10%));
+}
+
+/* The share the engine reported, drawn as a scale (no layout while it moves). */
+.yl-ip__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--nd-text);
+  transform: scaleX(var(--p, 0));
+  transform-origin: left center;
+  transition: transform var(--dur-rail) var(--ease-out);
+}
+
+.yl-ip__done-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--nd-text);
+  color: var(--yl-on-ink);
+  scale: 0.5;
+  transition: scale var(--dur-rail) var(--nd-spring-soft) 120ms;
+}
+
+.yl-ip[data-state='done'] .yl-ip__done-mark {
+  scale: 1;
+}
+
 .yl-ip__done {
   margin: 0;
-  padding: 0 14px;
-  color: var(--nd-text-3);
-  font: 400 12px / 16px var(--font-ui);
-}
-
-.yl-ip__done {
   color: var(--nd-text);
-  font-size: 13px;
-  line-height: 18px;
+  font: 500 13px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
 }
 
-.yl-ip__tools {
+/* ---------- The chats one by one, on request ---------- */
+
+.yl-ip__detail {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 -4px -4px;
+  padding: 8px 4px 4px;
+  border-top: 0.5px solid var(--yl-card-line);
+  transform-origin: top center;
+  animation: yl-ip-grow var(--dur-slow) var(--ease-out) both;
+}
+
+@keyframes yl-ip-grow {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scaleY(0.96);
+  }
 }
 
 .yl-ip__find {
   display: flex;
-  flex: 1 1 180px;
+  flex: none;
   align-items: center;
   gap: 7px;
   min-width: 0;
   height: 32px;
+  margin: 0 4px;
   padding: 0 10px;
-  border: 0.5px solid var(--yl-card-line);
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: var(--yl-menu-tray);
+  background: var(--yl-menu-hover);
   color: var(--nd-text-3);
 }
 
@@ -71,14 +388,12 @@
 .yl-ip__list {
   position: relative;
   overflow-y: auto;
-  padding: 4px;
-  border: 0.5px solid var(--yl-card-line);
-  border-radius: var(--yl-r-panel);
-  corner-shape: squircle;
-  background: var(--yl-paper);
-  background-clip: padding-box;
   contain: strict;
   scrollbar-gutter: stable;
+}
+
+.yl-ip__list:has(> .yl-ip__empty) {
+  contain: none;
 }
 
 .yl-ip__rows {
@@ -110,19 +425,9 @@
   text-align: left;
 }
 
-.yl-ip__row--agent .yl-ip__hit {
-  font-weight: 500;
-}
-
 .yl-ip__row--chat .yl-ip__hit {
   padding-left: 58px;
   color: var(--nd-text-2);
-}
-
-.yl-ip__hit:focus-visible,
-.yl-ip__fold:focus-visible {
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: -1.5px;
 }
 
 .yl-ip__tick {
@@ -149,26 +454,11 @@
   background: currentColor;
 }
 
-.yl-ip__logo {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-}
-
 .yl-ip__words {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
-}
-
-.yl-ip__name {
-  overflow: hidden;
-  min-width: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .yl-ip__name--chat {
@@ -183,16 +473,9 @@
   white-space: nowrap;
 }
 
-.yl-ip__count {
-  display: flex;
-  flex: none;
-  align-items: baseline;
+.yl-ip__hit .yl-ip__count {
   gap: 10px;
-  margin-left: auto;
-  color: var(--nd-text-3);
   font-size: 12px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
 }
 
 .yl-ip__day {
@@ -217,41 +500,26 @@
 
 .yl-ip__fold .nd-chevron {
   rotate: -90deg;
-  transition: rotate 160ms ease;
+  transition: rotate var(--dur-fast) var(--ease-out);
 }
 
 .yl-ip__fold[aria-expanded='true'] .nd-chevron {
   rotate: 0deg;
 }
 
-.yl-ip__empty {
+/* ---------- Words around the panel ---------- */
+
+.yl-ip__empty,
+.yl-ip__looking {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   margin: 0;
   padding: 24px 12px;
   color: var(--nd-text-3);
   font: 400 13px / 18px var(--font-ui);
   text-align: center;
-}
-
-.yl-ip__foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.yl-ip__total {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding-left: 14px;
-  color: var(--nd-text-2);
-  font: 400 12.5px / 16px var(--font-ui);
-  font-variant-numeric: tabular-nums;
-}
-
-.yl-ip[data-state='running'] .yl-ip__list {
-  opacity: 0.6;
 }
 
 .yl-ip__unread {
@@ -264,122 +532,118 @@
   font: 400 12.5px / 16px var(--font-ui);
 }
 
-/* The choice itself: one switch per agent, on the settings card. */
-.yl-ip__agents {
-  display: flex;
-  flex-direction: column;
-  padding: 4px;
-  border: 0.5px solid var(--yl-card-line);
-  border-radius: var(--yl-r-panel);
-  corner-shape: squircle;
-  background: var(--yl-paper);
-  background-clip: padding-box;
-}
-
-.yl-ip__agent {
+/* Settings' own actions under the panel (the first start draws its own). */
+.yl-ip__foot {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-width: 0;
-  height: 48px;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.yl-ip__foot .yl-set__btn {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
   padding: 0 12px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  color: var(--nd-text);
-  font: 500 13.5px / 18px var(--font-ui);
-  text-align: left;
-}
-
-.yl-ip__agent .yl-ip__logo,
-.yl-ip__agent .yl-ip__logo img {
-  width: 20px;
-  height: 20px;
-}
-
-.yl-ip__agent .yl-ip__count {
   font-size: 12.5px;
 }
 
-.yl-ip__agent:disabled {
-  cursor: default;
-}
-
-.yl-ip__agent:disabled .yl-ip__name,
-.yl-ip__agent:disabled .yl-ip__logo {
-  opacity: 0.5;
-}
-
-.yl-ip__agent:disabled .yl-switch {
-  opacity: 0.4;
-}
-
-.yl-ip__agent:focus-visible,
-.yl-ip__more:focus-visible {
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: -1.5px;
-}
-
-.yl-ip__agent .yl-switch {
-  flex: none;
-  margin-left: 4px;
-}
-
-/* In the picker's column the field keeps its own height (its flex basis is a width in a row). */
-.yl-ip > .yl-ip__find {
-  flex: none;
-}
-
-.yl-ip__when {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  padding: 4px 14px 0;
-}
-
-/* On the words' edge, as the line above the card: indented in Settings, flush in the first start. */
-.f-onboard .yl-ip__when {
-  padding-inline: 0;
-}
-
-.f-onboard .yl-ip__more {
-  margin-left: -8px;
-}
-
-.yl-ip__when-label {
-  color: var(--nd-text-2);
-  font: 400 13px / 16px var(--font-ui);
-}
-
-.yl-ip__more {
-  display: inline-flex;
-  align-self: flex-start;
-  align-items: center;
-  gap: 4px;
-  height: 28px;
-  margin-left: 6px;
-  padding: 0 8px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  color: var(--nd-text-2);
-  font: 400 13px / 16px var(--font-ui);
-}
-
-.yl-ip__more:hover {
-  color: var(--nd-text);
-}
-
-.yl-ip__more .nd-chevron {
-  rotate: -90deg;
-  transition: rotate 160ms ease;
-}
-
-.yl-ip__more[aria-expanded='true'] .nd-chevron {
-  rotate: 0deg;
-}
-
-/* Bring in with nothing chosen reads off, as the first start's own main action does. */
 .yl-ip__foot .yl-set__btn:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+/* ---------- A rolling count ---------- */
+
+.yl-rolls {
+  display: inline-flex;
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-rolls__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.yl-rolls__face {
+  display: inline-flex;
+}
+
+/* The digits are drawn from their attribute, so the words a screen reader or a copy gets are the
+   whole number once (.yl-rolls__sr), never the rolling copies. */
+.yl-rolls__face [data-d]::before {
+  content: attr(data-d);
+}
+
+.yl-roll {
+  position: relative;
+  display: inline-block;
+  clip-path: inset(0 -2px);
+}
+
+.yl-roll__in {
+  display: inline-block;
+  animation: yl-roll-in-up var(--dur-slow) var(--ease-out) both;
+}
+
+.yl-roll__out {
+  position: absolute;
+  top: 0;
+  left: 0;
+  animation: yl-roll-out-up var(--dur-slow) var(--ease-out) both;
+}
+
+.yl-roll[data-dir='down'] .yl-roll__in {
+  animation-name: yl-roll-in-down;
+}
+
+.yl-roll[data-dir='down'] .yl-roll__out {
+  animation-name: yl-roll-out-down;
+}
+
+@keyframes yl-roll-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(0.8em);
+  }
+}
+
+@keyframes yl-roll-out-up {
+  to {
+    opacity: 0;
+    transform: translateY(-0.8em);
+  }
+}
+
+@keyframes yl-roll-in-down {
+  from {
+    opacity: 0;
+    transform: translateY(-0.8em);
+  }
+}
+
+@keyframes yl-roll-out-down {
+  to {
+    opacity: 0;
+    transform: translateY(0.8em);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Every state at once, the shared controls inside the picker included (the switch, the
+     segmented control's pill, the hover card). */
+  .yl-ip *,
+  .yl-ip *::before,
+  .yl-ip *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  .yl-roll__out {
+    display: none;
+  }
 }

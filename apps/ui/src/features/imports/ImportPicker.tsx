@@ -4,22 +4,22 @@
  * chats (settings/ImportChats.tsx), which the sidebar's first-start card opens, and by the
  * first-start flow as one of its steps.
  *
- * What was found, by agent with counts and inside an agent by folder with its count and the
- * day of its newest chat; a folder opens to its single chats. A search, and a time window
- * (last 7 days, last 30 days, this year, everything). Ticks on an agent, a folder or a chat;
- * a running total; nothing is brought in until Bring in is pressed. The list is virtual, so a
- * history of hundreds of folders stays fast. Progress while it runs, a done state, and Bring
- * in more. The list logic lives in picker.ts.
+ * At first sight one panel: a switch per agent with its count, and in the panel's foot the time
+ * span and "Choose chats". The folders and single chats (search, a virtual list, ticks on a
+ * folder or a chat) open only on request, inside the panel under the control that asked. Nothing
+ * is brought in until Bring in is pressed; then the panel's foot becomes the progress the engine
+ * reports (done of total) and hands over to the done line in the same place, while each agent's
+ * switch turns into a check with the count that came in. The list logic lives in picker.ts.
  *
- * Styles: styles/features/import-picker.css; the field, buttons and segments are Settings'.
+ * Motion (styles/features/import-picker.css): counts roll digit by digit, the list grows out of
+ * the foot, the foot's faces cross over. Transform and opacity only; none with reduced motion.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import type { Agent, ImportJob } from '@yolren/contracts'
 import { logoFor, useAgents } from '../../agents'
 import { RunningIcon, SearchIcon } from '../../icons'
 import { CheckIcon, ChevronIcon } from '../../pages/NavIcons'
 import { possessive } from '../../possessive'
-import { PRODUCT_NAME } from '../../product'
 import { ProviderLogo } from '../../ProviderLogo'
 import { Segments } from '../../Settings'
 import { scanImports, startImport, stopImport, useImports } from './imports'
@@ -75,12 +75,23 @@ export type PickerActions = {
   done: boolean
 }
 
+const grouped = (count: number) => count.toLocaleString('en-US')
 const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`
+  `${grouped(count)} ${count === 1 ? one : many}`
 
 const OVERSCAN = 6
 
-/** The time choice reads after "From". */
+/** The marks of the agents the picker offers, for an agent the roster has not listed yet. */
+const MARK_OF: Record<string, string> = {
+  'claude-code': 'anthropic',
+  codex: 'openai',
+  grok: 'grok',
+  cursor: 'cursor',
+  opencode: 'opencode',
+  antigravity: 'antigravity',
+}
+
+/** The time choice, short: it sits in the panel's foot beside the agents it counts. */
 const SHORT_SPAN: Record<Span, string> = {
   week: '7 days',
   month: '30 days',
@@ -96,6 +107,82 @@ export function unreadLine(names: readonly string[]): string {
       : `the chats of ${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
   return `Couldn’t read ${whose} yet. Trying again.`
 }
+
+/**
+ * A number whose changed digits roll: up when it grows, down when it shrinks; the digits that
+ * stay the same stand still. The words around it are the caller's. A screen reader reads the
+ * whole number once (the rolling copies are hidden from it).
+ */
+export function RollingCount({ value }: { value: number }) {
+  const [seen, setSeen] = useState({ now: value, was: value, turn: 0 })
+  if (seen.now !== value) setSeen({ now: value, was: seen.now, turn: seen.turn + 1 })
+  const now = grouped(seen.now)
+  const was = grouped(seen.was)
+  const width = Math.max(now.length, was.length)
+  const a = now.padStart(width, ' ')
+  const b = was.padStart(width, ' ')
+  const dir = seen.now >= seen.was ? 'up' : 'down'
+  const slots = []
+  for (let i = 0; i < width; i++) {
+    const to = a[i]!
+    const from = b[i]!
+    if (to === from || seen.turn === 0) {
+      if (to !== ' ') slots.push(<span key={`s${i}`} data-d={to} />)
+      continue
+    }
+    slots.push(
+      <span key={`r${i}-${seen.turn}`} className="yl-roll" data-dir={dir}>
+        <span className="yl-roll__in" data-d={to === ' ' ? '' : to} />
+        {from !== ' ' && <span className="yl-roll__out" data-d={from} />}
+      </span>,
+    )
+  }
+  return (
+    <span className="yl-rolls">
+      <span className="yl-rolls__sr">{now}</span>
+      <span className="yl-rolls__face" aria-hidden>
+        {slots}
+      </span>
+    </span>
+  )
+}
+
+/** Arrow keys move between the controls of a group, as in a list (Tab enters and leaves it). */
+function arrows(selector: string, axis: 'x' | 'y', choose = false) {
+  return (event: KeyboardEvent<HTMLElement>) => {
+    const back = axis === 'y' ? 'ArrowUp' : 'ArrowLeft'
+    const on = axis === 'y' ? 'ArrowDown' : 'ArrowRight'
+    if (event.key !== back && event.key !== on && event.key !== 'Home' && event.key !== 'End')
+      return
+    const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(selector)].filter(
+      (one) => !one.disabled,
+    )
+    if (!items.length) return
+    const at = items.indexOf(document.activeElement as HTMLButtonElement)
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? items.length - 1
+          : (at + (event.key === on ? 1 : -1) + items.length) % items.length
+    event.preventDefault()
+    items[next]!.focus()
+    if (choose) items[next]!.click()
+  }
+}
+
+/** One agent as the panel shows it; kept from the moment Bring in was pressed while it runs. */
+type AgentLine = {
+  id: string
+  name: string
+  logo: string
+  /** Chats in the time span. */
+  shown: number
+  /** Of those, chosen. */
+  picked: number
+  mark: Mark
+}
+
 export function ImportPicker({
   preset = 'none',
   onSkip,
@@ -163,9 +250,26 @@ export function ImportPicker({
     return { agentRows, listRows }
   }, [listing])
   const agents = useAgents()
-  // The agent's own entry carries its logo key; an agent not listed gets its mark by id.
+  // The agent's own entry carries its logo key; an agent not listed (yet) gets its own mark by id.
   const logoOf = (id: string) =>
-    logoFor(agents.agents.find((agent) => agent.id === id) ?? { id: id as Agent['id'] })
+    logoFor(
+      agents.agents.find((agent) => agent.id === id) ?? {
+        id: id as Agent['id'],
+        ...(MARK_OF[id] ? { logo: MARK_OF[id] } : {}),
+      },
+    )
+
+  const lines: AgentLine[] = groups.map((agent) => {
+    const row = agentRows.get(agent.source.id)
+    return {
+      id: agent.source.id,
+      name: agent.source.name,
+      logo: logoOf(agent.source.agent ?? agent.source.id),
+      shown: row?.shown ?? 0,
+      picked: row ? row.ids.filter((id) => chosen.has(id)).length : 0,
+      mark: row?.mark ?? 'none',
+    }
+  })
 
   const job = imports.job
   const running = job?.state === 'running'
@@ -180,20 +284,45 @@ export function ImportPicker({
     onFinished?.(finished)
   }, [finished, onFinished])
 
-  // What the last Bring in sent, so a stopped import can bring in the rest (the server skips what came in).
+  // What the last Bring in sent, and the agents as they stood then: while it runs and once it is
+  // done the panel keeps those rows (a rescan drops what came in from the list).
   const sent = useRef<string[]>([])
+  const [kept, setKept] = useState<AgentLine[] | null>(null)
   const bring = (ids = listing.chosen) => {
     if (!ids.length) return
     setStarted(true)
+    setKept(lines)
+    setDetail(false)
     told.current = undefined
     sent.current = ids
     startImport(ids)
   }
   const more = () => {
     setStarted(false)
+    setKept(null)
     setChosen(new Set())
     scanImports()
   }
+  // A run that was already under way when the list opened keeps the rows as they are now.
+  if (running && !kept && lines.length) setKept(lines)
+
+  const phase = finished ? 'done' : started || running ? 'running' : looking ? 'looking' : 'ready'
+  // While it runs and once it is done the choice stands still; while it looks it can already be made.
+  const busy = phase === 'running' || phase === 'done'
+  const shownLines = busy && kept ? kept : lines
+
+  // Once done, what came in per agent: the chats sent that the list now has as imported.
+  const cameIn = useMemo(() => {
+    const counts = new Map<string, number>()
+    if (!finished) return counts
+    const sentIds = new Set(sent.current)
+    for (const chat of imports.chats)
+      if (chat.imported && sentIds.has(chat.id)) {
+        const agent = groups.find((one) => one.source.id === chat.source)?.source.id ?? chat.source
+        counts.set(agent, (counts.get(agent) ?? 0) + 1)
+      }
+    return counts
+  }, [finished, imports.chats, groups])
 
   const bringLabel = listing.chosen.length
     ? `Bring in ${plural(listing.chosen.length, 'chat')}`
@@ -216,231 +345,248 @@ export function ImportPicker({
   })
 
   const total = groups.reduce((sum, agent) => sum + agent.chats, 0)
-  const found = `${plural(total, 'chat')} found`
+  const empty =
+    total === 0 && !kept
+      ? // "Left" only once something was brought in; on a first start nothing ever was.
+        job || imports.chats.some((one) => one.imported)
+        ? 'No chats left to bring in.'
+        : 'No chats found on this computer.'
+      : null
 
-  if (finished) {
-    return (
-      <div className="yl-ip" data-state="done">
-        <p className="yl-ip__done" aria-live="polite">
-          {finished.stopped ? 'Stopped. ' : ''}
-          Brought in {plural(finished.imported, 'chat')}
-          {finished.projects.length > 0
-            ? `, with ${plural(finished.projects.length, 'new project')}`
-            : ''}
-          . They are in your chat list.
-        </p>
-        {finished.failed > 0 && (
-          <p className="yl-set__note yl-set__note--error">
-            {plural(finished.failed, 'chat')} could not be read
-            {finished.failedChats?.length
-              ? `: ${finished.failedChats.map((one) => one.title).join(', ')}${finished.failed > finished.failedChats.length ? ' and more' : ''}`
-              : ''}
-            .
-          </p>
-        )}
-        {!onActions && (
-          <div className="yl-ip__foot">
-            <span className="yl-ip__total" />
-            {onSkip && (
-              <button className="yl-set__btn" onClick={onSkip}>
-                {skipLabel}
-              </button>
-            )}
-            {finished.stopped ? (
-              // One way on after a stop: the chats it did not reach, still listed.
-              <button
-                className="yl-set__btn"
-                data-ink=""
-                onClick={() => {
-                  const left = new Set(
-                    imports.chats.filter((chat) => !chat.imported).map((chat) => chat.id),
-                  )
-                  bring(sent.current.filter((id) => left.has(id)))
-                }}
-              >
-                Bring in the rest
-              </button>
-            ) : (
-              <button className="yl-set__btn" onClick={more}>
-                Bring in more
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-    )
+  const progress = job && job.total ? job.done / job.total : 0
+  const left = () => {
+    const still = new Set(imports.chats.filter((chat) => !chat.imported).map((chat) => chat.id))
+    bring(sent.current.filter((id) => still.has(id)))
   }
 
   return (
-    <div className="yl-ip" data-state={running ? 'running' : looking ? 'looking' : 'ready'}>
-      <p className="yl-ip__about">
-        {PRODUCT_NAME} only reads them. Nothing changes where they are.
-      </p>
-      {groups.length > 0 && (
-        <div className="yl-ip__agents" role="group" aria-label="Agents" inert={running}>
-          {groups.map((agent) => {
-            const row = agentRows.get(agent.source.id)
-            const shown = row?.shown ?? 0
-            const mark = row?.mark ?? 'none'
-            const on = mark !== 'none'
-            const picked = row ? row.ids.filter((id) => chosen.has(id)).length : 0
-            return (
-              <button
-                key={agent.source.id}
-                className="yl-ip__agent yl-hov"
-                role="switch"
-                aria-checked={on}
-                disabled={shown === 0}
-                onClick={() => setChosen((was) => flipped(was, idsIn([agent], -Infinity), !on))}
+    <div className="yl-ip" data-state={phase}>
+      {shownLines.length > 0 ? (
+        <div className="yl-ip__card" data-open={detail || undefined}>
+          <div
+            className="yl-ip__agents"
+            role="group"
+            aria-label="Agents"
+            inert={busy}
+            onKeyDown={arrows('[role=switch]', 'y')}
+          >
+            {shownLines.map((line) => {
+              const on = line.mark !== 'none'
+              const brought = finished ? (cameIn.get(line.id) ?? 0) : 0
+              const landed = !!finished && brought > 0
+              return (
+                <button
+                  key={line.id}
+                  className="yl-ip__agent yl-hov"
+                  role="switch"
+                  aria-checked={on}
+                  disabled={line.shown === 0}
+                  data-off={busy && !on ? '' : undefined}
+                  data-landed={landed || undefined}
+                  onClick={() => {
+                    const agent = groups.find((one) => one.source.id === line.id)
+                    if (agent) setChosen((was) => flipped(was, idsIn([agent], -Infinity), !on))
+                  }}
+                >
+                  <span className="yl-ip__logo">
+                    <ProviderLogo src={line.logo} />
+                  </span>
+                  <span className="yl-ip__name">{line.name}</span>
+                  <span className="yl-ip__count">
+                    {landed ? (
+                      <>
+                        <RollingCount value={brought} /> brought in
+                      </>
+                    ) : line.mark === 'some' ? (
+                      <>
+                        <RollingCount value={line.picked} /> of {plural(line.shown, 'chat')}
+                      </>
+                    ) : (
+                      <>
+                        <RollingCount value={line.shown} /> {line.shown === 1 ? 'chat' : 'chats'}
+                      </>
+                    )}
+                  </span>
+                  <span className="yl-ip__state" aria-hidden>
+                    <span className="yl-switch" data-on={on ? '' : undefined} />
+                    <span className="yl-ip__landed">
+                      <CheckIcon size={11} />
+                    </span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          {/* The panel's foot: one place, three faces (choosing, bringing in, done); they cross
+              over in place, so the panel never changes height when the import starts or ends. */}
+          <div className="yl-ip__foot-bar">
+            <div className="yl-ip__face" data-face="choose" inert={busy} aria-hidden={busy}>
+              <span
+                className="yl-ip__spans"
+                onKeyDown={arrows('[role=radio]', 'x', true)}
+                data-looking={looking || undefined}
               >
-                <span className="yl-ip__logo">
-                  <ProviderLogo src={logoOf(agent.source.agent ?? agent.source.id)} />
+                <Segments value={span} options={spans} onChange={setSpan} label="Time" />
+              </span>
+              {looking ? (
+                // The counts above are what was found so far: never shown as final.
+                <span className="yl-ip__still" role="status">
+                  <RunningIcon kind="chase" /> Looking for more
                 </span>
-                <span className="yl-ip__name">{agent.source.name}</span>
-                <span className="yl-ip__count" data-none={shown === 0 ? '' : undefined}>
-                  {shown === 0
-                    ? 'None in this time'
-                    : mark === 'some'
-                      ? `${picked.toLocaleString('en-US')} of ${plural(shown, 'chat')}`
-                      : plural(shown, 'chat')}
+              ) : (
+                <button
+                  className="yl-ip__more yl-hov"
+                  aria-expanded={detail}
+                  onClick={() => {
+                    if (detail) setQuery('')
+                    setDetail(!detail)
+                  }}
+                >
+                  Choose chats
+                  <ChevronIcon size={14} />
+                </button>
+              )}
+            </div>
+            <div
+              className="yl-ip__face"
+              data-face="run"
+              inert={phase !== 'running'}
+              aria-hidden={phase !== 'running'}
+            >
+              <span className="yl-ip__run-words" aria-live="polite">
+                Bringing in
+                <span className="yl-ip__run-count">
+                  <RollingCount value={job?.done ?? 0} /> of {grouped(job?.total ?? 0)}
                 </span>
-                <span className="yl-switch" data-on={on ? '' : undefined} aria-hidden />
-              </button>
-            )
-          })}
+              </span>
+              <span
+                className="yl-ip__track"
+                role="progressbar"
+                aria-label="Bringing in chats"
+                aria-valuenow={job?.done ?? 0}
+                aria-valuemin={0}
+                aria-valuemax={job?.total ?? 0}
+              >
+                <span className="yl-ip__fill" style={{ '--p': progress } as CSSProperties} />
+              </span>
+            </div>
+            <div
+              className="yl-ip__face"
+              data-face="done"
+              inert={phase !== 'done'}
+              aria-hidden={phase !== 'done'}
+            >
+              <span className="yl-ip__done-mark" aria-hidden>
+                <CheckIcon size={12} />
+              </span>
+              <span className="yl-ip__done" aria-live="polite">
+                {finished?.stopped
+                  ? `Stopped. ${plural(finished.imported, 'chat')} brought in`
+                  : `${plural(finished?.imported ?? 0, 'chat')} brought in`}
+              </span>
+            </div>
+          </div>
+
+          {detail && phase === 'ready' && (
+            <div className="yl-ip__detail">
+              <label className="yl-ip__find">
+                <SearchIcon size={14} />
+                <input
+                  className="yl-ip__query"
+                  type="search"
+                  value={query}
+                  placeholder="Search"
+                  aria-label="Search folders and chats"
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </label>
+              <VirtualRows
+                rows={listRows}
+                height={listHeight}
+                now={now}
+                inert={false}
+                logoOf={logoOf}
+                empty={query.trim() ? 'Nothing matches the search.' : 'No chats in this time.'}
+                onProject={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
+                onChat={(id, on) => setChosen((was) => flipped(was, [id], on))}
+                onOpen={(key) =>
+                  setOpen((was) => {
+                    const next = new Set(was)
+                    if (!next.delete(key)) next.add(key)
+                    return next
+                  })
+                }
+              />
+            </div>
+          )}
         </div>
-      )}
-      {groups.length > 0 && (
-        <div className="yl-ip__when" inert={running}>
-          <span className="yl-ip__when-label">From</span>
-          <Segments value={span} options={spans} onChange={setSpan} label="Time" />
-        </div>
-      )}
-      {groups.length > 0 && (
-        <button
-          className="yl-ip__more yl-hov"
-          aria-expanded={detail}
-          onClick={() => {
-            if (detail) setQuery('')
-            setDetail(!detail)
-          }}
-        >
-          Choose folders and chats
-          <ChevronIcon size={14} />
-        </button>
-      )}
-      {detail && (
-        <label className="yl-ip__find" inert={running}>
-          <SearchIcon size={14} />
-          <input
-            className="yl-ip__query"
-            type="search"
-            value={query}
-            placeholder="Search folders and chats"
-            aria-label="Search folders and chats"
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
-      )}
-      {(detail || (groups.length === 0 && !looking)) && (
-        <VirtualRows
-          rows={listRows}
-          height={groups.length === 0 ? undefined : listHeight}
-          now={now}
-          inert={running}
-          logoOf={logoOf}
-          empty={
-            looking
-              ? null
-              : total === 0
-                ? // "Left" only once something was brought in; on a first start nothing ever was.
-                  job || imports.chats.some((one) => one.imported)
-                  ? 'No chats left to bring in.'
-                  : 'No chats found on this computer.'
-                : query.trim()
-                  ? 'Nothing matches the search.'
-                  : 'No chats in this time.'
-          }
-          onProject={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
-          onChat={(id, on) => setChosen((was) => flipped(was, [id], on))}
-          onOpen={(key) =>
-            setOpen((was) => {
-              const next = new Set(was)
-              if (!next.delete(key)) next.add(key)
-              return next
-            })
-          }
-        />
+      ) : looking ? (
+        <p className="yl-ip__looking" role="status">
+          <RunningIcon kind="chase" /> Looking for chats
+        </p>
+      ) : (
+        empty && <p className="yl-ip__empty">{empty}</p>
       )}
 
       {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
+      {finished && finished.failed > 0 && (
+        <p className="yl-set__note yl-set__note--error">
+          {plural(finished.failed, 'chat')} could not be read
+          {finished.failedChats?.length
+            ? `: ${finished.failedChats.map((one) => one.title).join(', ')}${finished.failed > finished.failedChats.length ? ' and more' : ''}`
+            : ''}
+          .
+        </p>
+      )}
       {unread.length > 0 && (
         <p className="yl-ip__unread" aria-live="polite">
           <RunningIcon kind="chase" /> {unreadLine(unread.map((source) => source.name))}
         </p>
       )}
 
-      {running && job ? (
-        <div className="yl-ip__run" aria-live="polite">
-          <div className="yl-limit">
-            <div className="yl-limit__top">
-              <span>Bringing in chats</span>
-              <span className="yl-limit__value">
-                {job.done.toLocaleString('en-US')} of {job.total.toLocaleString('en-US')}
-              </span>
-            </div>
-            <span
-              className="yl-limit__track"
-              role="progressbar"
-              aria-label="Bringing in chats"
-              aria-valuenow={job.done}
-              aria-valuemin={0}
-              aria-valuemax={job.total}
-            >
-              <span
-                className="yl-limit__fill"
-                style={{ width: `${job.total ? (job.done / job.total) * 100 : 0}%` }}
-              />
-            </span>
-          </div>
-          <div className="yl-ip__foot">
-            <span className="yl-ip__total">You can stop and bring in the rest later.</span>
+      {!onActions && (shownLines.length > 0 || finished) && (
+        <div className="yl-ip__foot">
+          {phase === 'running' ? (
             <button className="yl-set__btn" onClick={stopImport}>
               Stop
             </button>
-          </div>
-        </div>
-      ) : (
-        <div className="yl-ip__foot">
-          <span className="yl-ip__total" aria-live="polite">
-            {looking ? (
-              <>
-                <RunningIcon kind="chase" /> Looking for chats… {total > 0 ? `${found} so far` : ''}
-              </>
-            ) : listing.chosen.length ? (
-              `${plural(listing.chosen.length, 'chat')} from ${plural(listing.folders, 'project')}`
+          ) : phase === 'done' ? (
+            finished?.stopped ? (
+              // One way on after a stop: the chats it did not reach, still listed.
+              <button className="yl-set__btn" data-ink="" onClick={left}>
+                Bring in the rest
+              </button>
             ) : (
-              'Nothing chosen'
-            )}
-          </span>
-          {!onActions && onSkip && (
-            <button className="yl-set__btn" onClick={onSkip}>
-              {skipLabel}
-            </button>
-          )}
-          {!onActions && (
-            <button
-              className="yl-set__btn"
-              data-ink=""
-              disabled={looking || running || listing.chosen.length === 0}
-              onClick={() => bring()}
-            >
-              {listing.chosen.length
-                ? `Bring in ${plural(listing.chosen.length, 'chat')}`
-                : 'Bring in'}
-            </button>
+              <button className="yl-set__btn" onClick={more}>
+                Bring in more
+              </button>
+            )
+          ) : (
+            <>
+              {onSkip && (
+                <button className="yl-set__btn" onClick={onSkip}>
+                  {skipLabel}
+                </button>
+              )}
+              <button
+                className="yl-set__btn"
+                data-ink=""
+                disabled={bringOff}
+                onClick={() => bring()}
+              >
+                {listing.chosen.length ? (
+                  <>
+                    Bring in <RollingCount value={listing.chosen.length} />{' '}
+                    {listing.chosen.length === 1 ? 'chat' : 'chats'}
+                  </>
+                ) : (
+                  'Bring in'
+                )}
+              </button>
+            </>
           )}
         </div>
       )}
@@ -474,8 +620,7 @@ function VirtualRows({
   onOpen,
 }: {
   rows: Row[]
-  /** Absent: as tall as its words (only the empty line). */
-  height: number | undefined
+  height: number
   now: number
   inert: boolean
   empty: string | null
@@ -491,7 +636,7 @@ function VirtualRows({
   const { tops, height: whole } = useMemo(() => offsetsOf(rows), [rows])
   const first = Math.max(0, firstBelow(tops, rows, top) - OVERSCAN)
   let last = first
-  while (last < rows.length && tops[last]! < top + (height ?? 0)) last++
+  while (last < rows.length && tops[last]! < top + height) last++
   last = Math.min(rows.length, last + OVERSCAN)
 
   const onScroll = () => {
@@ -574,12 +719,11 @@ function VirtualRows({
     }
   }
 
-  if (height === undefined) return empty ? <p className="yl-ip__empty">{empty}</p> : null
   return (
     <div
       ref={box}
       className="yl-ip__list"
-      style={{ height }}
+      style={{ height: rows.length === 0 ? undefined : Math.min(height, whole + 8) }}
       onScroll={onScroll}
       inert={inert}
       role="group"
