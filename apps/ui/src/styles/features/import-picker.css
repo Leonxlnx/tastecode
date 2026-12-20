@@ -295,18 +295,40 @@
   height: 20px;
 }
 
-/* One sign at a time: the last leaves in 60 ms, the next arrives from 50 ms. */
+/* One sign at a time, as one vertical tick clipped to the slot: a sign whose moment has passed
+   goes up and out, the next comes up from below; never a blank, never two on one spot. */
+.yl-ip__slot {
+  overflow: clip;
+}
+
 .yl-ip__slot > * {
   grid-area: 1 / 1;
   opacity: 0;
-  transition: opacity 60ms ease-in;
+  translate: 0 12px;
+  transition:
+    opacity 160ms var(--ease-out),
+    translate 200ms var(--ease-out);
+}
+
+.yl-ip__agent:is(
+    [data-run='queued'],
+    [data-run='active'],
+    [data-run='in'],
+    [data-run='left'],
+    [data-run='none']
+  )
+  .yl-switch,
+.yl-ip__agent:is([data-run='active'], [data-run='in']) .yl-ip__wait,
+.yl-ip__agent[data-run='in'] .yl-ip__ring {
+  translate: 0 -12px;
 }
 
 .yl-ip__agent:is([data-run='on'], [data-run='off']) .yl-switch,
 .yl-ip__agent[data-run='active'] .yl-ip__ring,
 .yl-ip__agent[data-run='queued'] .yl-ip__wait,
 .yl-ip__agent[data-run='in'] .yl-ip__tick-done {
-  transition: opacity 120ms var(--ease-out) 50ms;
+  opacity: 1;
+  translate: 0 0;
 }
 
 .yl-ip__slot .yl-switch {
@@ -318,23 +340,14 @@
 .yl-ip .yl-switch {
   transition:
     background-color 150ms ease,
-    opacity 60ms ease-in;
-}
-
-.yl-ip .yl-ip__agent:is([data-run='on'], [data-run='off']) .yl-switch {
-  transition:
-    background-color 150ms ease,
-    opacity 120ms var(--ease-out) 50ms;
+    opacity 160ms var(--ease-out),
+    translate 200ms var(--ease-out);
 }
 
 .yl-ip .yl-switch::after {
   transition:
     translate 150ms var(--ease-out),
     background-color 0s 75ms;
-}
-
-.yl-ip__agent:is([data-run='on'], [data-run='off']) .yl-switch {
-  opacity: 1;
 }
 
 /* While that agent's chats come in: a ring the switch's height. */
@@ -348,7 +361,6 @@
 }
 
 .yl-ip__agent[data-run='active'] .yl-ip__ring {
-  opacity: 1;
   animation: yl-ip-turn 900ms linear infinite;
 }
 
@@ -363,20 +375,12 @@
   font: 400 13px / 18px var(--font-ui);
 }
 
-.yl-ip__agent[data-run='queued'] .yl-ip__wait {
-  opacity: 1;
-}
-
 /* Done: a quiet check at text weight. */
 .yl-ip__tick-done {
   display: grid;
   place-items: center;
   margin-right: 4px;
   color: var(--nd-text-2);
-}
-
-.yl-ip__agent[data-run='in'] .yl-ip__tick-done {
-  opacity: 1;
 }
 
 /* ---------- The one progress line ---------- */
