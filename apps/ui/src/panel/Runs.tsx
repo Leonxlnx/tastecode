@@ -66,7 +66,8 @@ export function targetMoved(group: ParallelGroup): boolean {
 
 /** What the person is asked before a run is kept: where its changes go and what happens to the others. */
 export function keepQuestion(group: ParallelGroup): string {
-  const others = 'The other runs stop and stay on their own branches.'
+  const others =
+    'The other runs stop and stay on their own branches. Files Git ignores in the runs are not kept.'
   const target = group.target
   if (!target) return others
   if (targetMoved(group) && group.startTarget)

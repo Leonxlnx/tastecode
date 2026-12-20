@@ -145,7 +145,7 @@ describe('the Runs pane', () => {
     await act(async () => root.render(<RunsPane active />))
     await act(async () => buttons('Keep')[0]!.click())
     expect(host.querySelector('[role="status"]')?.textContent).toBe(
-      'Its changes go to shop on main. The other runs stop and stay on their own branches.',
+      'Its changes go to shop on main. The other runs stop and stay on their own branches. Files Git ignores in the runs are not kept.',
     )
     await act(async () => buttons('Keep this one?')[0]!.click())
     // The folder and branch it named go along, so a change meanwhile is refused.
@@ -158,7 +158,7 @@ describe('the Runs pane', () => {
       startTarget: { folder: 'E:/shop', branch: 'main' },
     })
     expect(keepQuestion(moved)).toBe(
-      'Its changes go to shop on feature, not shop on main as when the runs started. The other runs stop and stay on their own branches.',
+      'Its changes go to shop on feature, not shop on main as when the runs started. The other runs stop and stay on their own branches. Files Git ignores in the runs are not kept.',
     )
   })
 
