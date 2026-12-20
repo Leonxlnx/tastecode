@@ -116,21 +116,70 @@ export function cursorNeedsSignIn(result: {
 
 export type CursorLogin = { loginId: string; cancel: () => Promise<void> }
 
-export function startCursorLogin(
+/**
+ * The sign-in page `cursor-agent login` prints, "Open a browser and navigate
+ * to this link: https://cursor.com/loginDeepControl?…" in 2026.12.04-3564be9.
+ * Only a cursor.com address counts, and only once the line has ended.
+ */
+export function cursorLoginUrl(output: string): string | undefined {
+  // eslint-disable-next-line no-control-regex
+  const plain = output.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
+  for (const match of plain.matchAll(/(https:\/\/[^\s'"<>]+)\s/g)) {
+    try {
+      const url = new URL(match[1]!)
+      if (url.hostname === 'cursor.com' || url.hostname.endsWith('.cursor.com')) return url.href
+    } catch {
+      // Not a link.
+    }
+  }
+  return undefined
+}
+
+/** How long the sign-in waits for the printed link before it goes on without one. */
+const LOGIN_URL_WAIT_MS = 20_000
+
+/**
+ * Starts `cursor-agent login` and answers with its sign-in page, which the
+ * app opens itself. The CLI's own opener is turned off (NO_OPEN_BROWSER, its
+ * documented switch): from a background process it opened nothing visible
+ * on some machines, and the row then waited forever with no page and no
+ * link. Without a printed link in time the sign-in still goes on as before.
+ */
+export async function startCursorLogin(
   onComplete: (result: { loginId: string; success: boolean; error: string | null }) => void,
-): CursorLogin {
+  options: { urlWaitMs?: number } = {},
+): Promise<CursorLogin & { authUrl?: string }> {
   const loginId = crypto.randomUUID()
-  const child = spawnCursorAgent('cursor-agent', ['login'])
-  // Nothing reads these pipes; an undrained pipe blocks the CLI once it has
-  // written a buffer's worth (device codes, verbose retries) and the sign-in
-  // would hang forever.
-  child.stdout.resume()
+  const child = spawnCursorAgent('cursor-agent', ['login'], { env: { NO_OPEN_BROWSER: '1' } })
+  // An undrained pipe blocks the CLI once it has written a buffer's worth
+  // (device codes, verbose retries) and the sign-in would hang forever, so
+  // both are always read; stdout is kept until the link shows.
+  let printed = ''
+  let found: ((url: string | undefined) => void) | undefined
+  const link = new Promise<string | undefined>((resolve) => {
+    found = resolve
+  })
+  const wait = setTimeout(() => found?.(undefined), options.urlWaitMs ?? LOGIN_URL_WAIT_MS)
+  wait.unref?.()
+  child.stdout.on('data', (chunk: Buffer | string) => {
+    if (!found) return
+    printed = (printed + chunk.toString()).slice(-8192)
+    const url = cursorLoginUrl(printed)
+    if (url) {
+      found(url)
+      found = undefined
+      printed = ''
+    }
+  })
   child.stderr.resume()
   let settled = false
   const finish = (success: boolean, error: string | null) => {
     if (settled) return
     settled = true
     clearTimeout(deadline)
+    clearTimeout(wait)
+    found?.(undefined)
+    found = undefined
     void killTree(child).then(
       () => onComplete({ loginId, success, error }),
       () => onComplete({ loginId, success: false, error: 'Cursor sign-in could not stop.' }),
@@ -145,7 +194,8 @@ export function startCursorLogin(
   deadline.unref?.()
   child.on('error', () => finish(false, 'Cursor could not start its sign-in flow.'))
   child.on('exit', (code) => finish(code === 0, code === 0 ? null : 'Cursor sign-in failed.'))
-  return { loginId, cancel: () => killTree(child) }
+  const authUrl = await link
+  return { loginId, cancel: () => killTree(child), ...(authUrl ? { authUrl } : {}) }
 }
 
 export async function signOutCursor(): Promise<void> {
