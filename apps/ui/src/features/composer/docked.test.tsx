@@ -110,3 +110,23 @@ describe('the chat box as the designer made it (3f0560e14)', () => {
     expect(host.textContent).not.toContain('Ultracode')
   })
 })
+
+describe('the chat box in a started chat: the same box, smaller', () => {
+  it('has no tray line for the folder and where it runs: the header names them', async () => {
+    await draw(true, ['default'])
+    expect(host.querySelector('.yl-chat[data-docked]')).not.toBeNull()
+    expect(host.querySelector('.yl-chat__tray')).toBeNull()
+    expect(host.querySelector('[aria-label^="Project:"]')).toBeNull()
+    expect(host.querySelector('[aria-label^="Runs:"]')).toBeNull()
+  })
+
+  it('keeps the account to choose on its first line when there is more than one', async () => {
+    await draw(true, ['default', 'work'])
+    expect(host.querySelector('.yl-chat__row .yl-chat__chip--account')).not.toBeNull()
+  })
+
+  it('keeps the same send button', async () => {
+    await draw(true, ['default'])
+    expect(host.querySelector('button.yl-chat__send[aria-label="Send"]')).not.toBeNull()
+  })
+})
