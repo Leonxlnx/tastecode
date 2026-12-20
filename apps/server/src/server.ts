@@ -607,6 +607,12 @@ export function startServer(
     interrupt: (threadId) => orchestrator.interrupt(threadId),
     failure: (threadId) => lastTurnFailure(store.history(threadId).map(({ event }) => event)),
     folder: (threadId) => store.thread(threadId)?.worktreePath ?? undefined,
+  }, {
+    // Keep's byte copies of the files it changes, beside the database so a restart finds them.
+    backups: path.join(
+      databasePath === ':memory:' ? os.tmpdir() : path.dirname(databasePath),
+      'run-keep',
+    ),
   })
   const chatFolders = chatFoldersRoot()
   const projectList = createProjectListProjector({
@@ -2436,7 +2442,7 @@ export function startServer(
       case 'runGroups.keep': {
         if (!runGroupsEnabled()) throw new UnknownMethodError(method)
         const p = parseParams(method, params)
-        const group = await runGroups.keep(p.groupId, p.threadId)
+        const group = await runGroups.keep(p.groupId, p.threadId, p.into)
         // Keeping removes the runs' checkouts, which closes their chats.
         announceListChange()
         return { group }

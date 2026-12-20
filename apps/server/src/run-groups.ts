@@ -1,19 +1,34 @@
 import crypto from 'node:crypto'
+import { mkdirSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import {
   PRODUCT_NAME,
   RUN_GROUP_CHANGED_FILES_MAX,
+  RUN_GROUP_MAX_RUNS,
   RunGroupRunSetupSchema,
 } from '@harness/contracts'
 import type {
   ApprovalMode,
   DomainEvent,
   RunGroup,
+  RunGroupFolder,
   RunGroupRun,
   RunGroupRunResult,
   RunGroupRunSetup,
   RunGroupRunState,
   ThreadInboxStatus,
 } from '@harness/contracts'
+import {
+  applyPatch,
+  changedSubmodules,
+  dirtySubmodules,
+  hasBackup,
+  KeepRestoreError,
+  restoreBackup,
+  saveWork,
+  writePatch,
+} from './run-keep.js'
 import type { DatabaseSync, StatementSync } from './sqlite.js'
 import { runGitCommand, type GitCommand } from './workspace-git.js'
 
@@ -35,12 +50,33 @@ export function runGroupsEnabled(env: NodeJS.ProcessEnv = process.env): boolean 
 /** Why a run has no chat or no prompt after a restart: the app closed while it started. */
 export const RUN_INTERRUPTED = `${PRODUCT_NAME} closed before this run started.`
 
+/** What a restart says about a Keep the app closed during. */
+export const KEEP_INTERRUPTED_RESTORED = `${PRODUCT_NAME} closed during Keep. The folder was put back as it was; nothing was kept.`
+export const KEEP_INTERRUPTED_UNTOUCHED = `${PRODUCT_NAME} closed during Keep, before the folder was changed; nothing was kept.`
+
+/** Most runs of all groups that may work at once: every run is an agent process and a checkout. */
+export const RUN_GROUP_MAX_ACTIVE_RUNS = RUN_GROUP_MAX_RUNS
+
+/** How long Keep waits for the runs it stopped to stop. */
+const STOP_WAIT_MS = 60_000
+
 /** Columns added after the first draft's tables; a database that has those tables gains them. */
 const ADDED_COLUMNS = [
   'ALTER TABLE run_groups ADD COLUMN source_thread_id TEXT',
   'ALTER TABLE run_groups ADD COLUMN kept_thread_id TEXT',
   'ALTER TABLE run_groups ADD COLUMN kept_at INTEGER',
   'ALTER TABLE run_group_runs ADD COLUMN stopped_at INTEGER',
+  'ALTER TABLE run_groups ADD COLUMN target_folder TEXT',
+  'ALTER TABLE run_groups ADD COLUMN target_branch TEXT',
+  'ALTER TABLE run_groups ADD COLUMN kept_folder TEXT',
+  'ALTER TABLE run_groups ADD COLUMN kept_branch TEXT',
+  'ALTER TABLE run_groups ADD COLUMN keeping_at INTEGER',
+  'ALTER TABLE run_groups ADD COLUMN keep_backup TEXT',
+  'ALTER TABLE run_groups ADD COLUMN keep_note TEXT',
+  'ALTER TABLE run_group_runs ADD COLUMN saved_branch TEXT',
+  'ALTER TABLE run_group_runs ADD COLUMN saved_commit TEXT',
+  'ALTER TABLE run_group_runs ADD COLUMN cleanup_error TEXT',
+  'ALTER TABLE run_group_runs ADD COLUMN unconfirmed INTEGER',
 ]
 
 const SCHEMA = `
@@ -80,6 +116,13 @@ type GroupRow = {
   source_thread_id: string | null
   kept_thread_id: string | null
   kept_at: number | null
+  target_folder?: string | null
+  target_branch?: string | null
+  kept_folder?: string | null
+  kept_branch?: string | null
+  keeping_at?: number | null
+  keep_backup?: string | null
+  keep_note?: string | null
 }
 
 type RunRow = {
@@ -92,6 +135,10 @@ type RunRow = {
   base_commit: string | null
   prompt_sent_at: number | null
   stopped_at: number | null
+  saved_branch?: string | null
+  saved_commit?: string | null
+  cleanup_error?: string | null
+  unconfirmed?: number | null
 }
 
 /** One run as stored: what it was asked to use and what happened when it started. */
@@ -104,6 +151,11 @@ export type StoredRun = {
   baseCommit?: string
   promptSentAt?: number
   stoppedAt?: number
+  savedBranch?: string
+  savedCommit?: string
+  cleanupError?: string
+  /** Its prompt was sent but never confirmed; the chat may have taken it. */
+  unconfirmed?: boolean
 }
 
 export type StoredGroup = {
@@ -116,8 +168,20 @@ export type StoredGroup = {
   sourceThreadId?: string
   keptThreadId?: string
   keptAt?: number
+  /** Where a kept run's changes were to go when the runs started. */
+  startTarget?: RunGroupFolder
+  keptInto?: RunGroupFolder
+  /** Set while a Keep runs, with the backup of the folder it may touch; a restart finds it. */
+  keepingAt?: number
+  keepBackup?: string
+  keepNote?: string
   runs: StoredRun[]
 }
+
+const folderOf = (folder: string, branch: string | null | undefined): RunGroupFolder => ({
+  folder,
+  ...(branch ? { branch } : {}),
+})
 
 /** The groups in the server's database, beside the chats they point at. */
 export class RunGroupTable {
@@ -139,8 +203,8 @@ export class RunGroupTable {
       }
     }
     this.#insertGroup = db.prepare(
-      `INSERT INTO run_groups (id, project_path, base_ref, prompt, approval, created_at, source_thread_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO run_groups (id, project_path, base_ref, prompt, approval, created_at, source_thread_id, target_folder, target_branch)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     this.#insertRun = db.prepare(
       `INSERT INTO run_group_runs (group_id, position, setup_json) VALUES (?, ?, ?)`,
@@ -161,6 +225,8 @@ export class RunGroupTable {
         group.approval ?? null,
         group.createdAt,
         group.sourceThreadId ?? null,
+        group.startTarget?.folder ?? null,
+        group.startTarget?.branch ?? null,
       )
       group.runs.forEach((setup, position) =>
         this.#insertRun.run(group.id, position, JSON.stringify(setup)),
@@ -185,8 +251,14 @@ export class RunGroupTable {
       baseCommit: 'base_commit',
       promptSentAt: 'prompt_sent_at',
       stoppedAt: 'stopped_at',
+      savedBranch: 'saved_branch',
+      savedCommit: 'saved_commit',
+      cleanupError: 'cleanup_error',
+      unconfirmed: 'unconfirmed',
     } satisfies Record<keyof typeof fields, string>
-    const entries = Object.entries(fields).filter(([, value]) => value !== undefined) as Array<
+    const entries = Object.entries(fields)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => [key, typeof value === 'boolean' ? Number(value) : value]) as Array<
       [keyof typeof fields, string | number]
     >
     if (entries.length === 0) return
@@ -196,11 +268,39 @@ export class RunGroupTable {
       .run(...entries.map(([, value]) => value), groupId, position)
   }
 
-  /** Remember the run the person kept. */
-  keep(groupId: string, threadId: string, at: number): void {
+  /** Forget why a run's checkout stayed, before trying again. */
+  clearCleanupError(groupId: string, position: number): void {
     this.#db
-      .prepare(`UPDATE run_groups SET kept_thread_id = ?, kept_at = ? WHERE id = ?`)
-      .run(threadId, at, groupId)
+      .prepare(`UPDATE run_group_runs SET cleanup_error = NULL WHERE group_id = ? AND position = ?`)
+      .run(groupId, position)
+  }
+
+  /** Remember the run the person kept and where its changes went; the Keep is over. */
+  keep(groupId: string, threadId: string, at: number, into: RunGroupFolder): void {
+    this.#db
+      .prepare(
+        `UPDATE run_groups SET kept_thread_id = ?, kept_at = ?, kept_folder = ?, kept_branch = ?,
+           keeping_at = NULL, keep_backup = NULL, keep_note = NULL WHERE id = ?`,
+      )
+      .run(threadId, at, into.folder, into.branch ?? null, groupId)
+  }
+
+  /** A Keep starts: a restart that finds this knows the folder may hold part of it. */
+  startKeeping(groupId: string, at: number, backup: string): void {
+    this.#db
+      .prepare(
+        `UPDATE run_groups SET keeping_at = ?, keep_backup = ?, keep_note = NULL WHERE id = ?`,
+      )
+      .run(at, backup, groupId)
+  }
+
+  /** A Keep ended without keeping, with what a person should know about it. */
+  stopKeeping(groupId: string, note?: string): void {
+    this.#db
+      .prepare(
+        `UPDATE run_groups SET keeping_at = NULL, keep_backup = NULL, keep_note = ? WHERE id = ?`,
+      )
+      .run(note ?? null, groupId)
   }
 
   get(groupId: string): StoredGroup | undefined {
@@ -228,6 +328,10 @@ export class RunGroupTable {
       ...(run.stopped_at !== null && run.stopped_at !== undefined
         ? { stoppedAt: run.stopped_at }
         : {}),
+      ...(run.saved_branch ? { savedBranch: run.saved_branch } : {}),
+      ...(run.saved_commit ? { savedCommit: run.saved_commit } : {}),
+      ...(run.cleanup_error ? { cleanupError: run.cleanup_error } : {}),
+      ...(run.unconfirmed ? { unconfirmed: true } : {}),
     }))
     return {
       id: row.id,
@@ -239,6 +343,13 @@ export class RunGroupTable {
       ...(row.source_thread_id ? { sourceThreadId: row.source_thread_id } : {}),
       ...(row.kept_thread_id ? { keptThreadId: row.kept_thread_id } : {}),
       ...(row.kept_at !== null && row.kept_at !== undefined ? { keptAt: row.kept_at } : {}),
+      ...(row.target_folder ? { startTarget: folderOf(row.target_folder, row.target_branch) } : {}),
+      ...(row.kept_folder ? { keptInto: folderOf(row.kept_folder, row.kept_branch) } : {}),
+      ...(row.keeping_at !== null && row.keeping_at !== undefined
+        ? { keepingAt: row.keeping_at }
+        : {}),
+      ...(row.keep_backup ? { keepBackup: row.keep_backup } : {}),
+      ...(row.keep_note ? { keepNote: row.keep_note } : {}),
       runs,
     }
   }
@@ -262,6 +373,13 @@ export type RunGroupReads = {
   folder(threadId: string): string | undefined
   /** Absent means the project folder itself, which is where a removed run's branch is read. */
   git?: GitCommand
+}
+
+export type RunGroupOptions = {
+  /** Where Keep puts its byte copies of the files it is about to change. */
+  backups?: string
+  /** How long Keep waits for the runs it stopped. */
+  stopWaitMs?: number
 }
 
 /** How a run's chat is made and given the prompt: the same paths as `thread.start` and `thread.sendTurn`. */
@@ -300,6 +418,9 @@ const messageOf = (error: unknown): string => {
   return text.trim() || 'This run could not start.'
 }
 
+/** A request that ended without an answer: the turn may have started anyway. */
+const NO_ANSWER = /timed? ?out|time-out|did not (?:answer|finish)|no answer|not finish in time/i
+
 /**
  * Why a chat's last turn failed, in words to show: the server's error for it, or the error
  * row an agent sent (a usage limit, an API error), first line only. Nothing when the last
@@ -321,19 +442,82 @@ export const RUN_STOPPED_BEFORE_START = 'Stopped before this run started.'
 
 const BUSY: ReadonlySet<RunGroupRunState> = new Set(['starting', 'working', 'needs_you'])
 
+const firstLine = (text: string): string => text.trim().split(/\r?\n/)[0] ?? ''
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : typeof error === 'string' ? error : 'unknown error'
+
+const describeFolder = (target: RunGroupFolder): string =>
+  target.branch ? `${target.folder} on branch ${target.branch}` : `${target.folder} (not on a branch)`
+
 export class RunGroups {
   readonly #table: RunGroupTable
   readonly #reads: RunGroupReads
   readonly #git: GitCommand
+  readonly #backups: string
+  readonly #stopWaitMs: number
   /** Groups whose runs are being started now; their unstarted runs are `starting`, not lost. */
   readonly #starting = new Set<string>()
   /** Groups the person stopped while their runs were still being started. */
   readonly #cancelled = new Set<string>()
+  /** One change at a time per group: keep, stop and removing a checkout wait for each other. */
+  readonly #locks = new Map<string, Promise<unknown>>()
+  /** Groups with a Keep under way in this process. */
+  readonly #keeping = new Set<string>()
 
-  constructor(table: RunGroupTable, reads: RunGroupReads) {
+  constructor(table: RunGroupTable, reads: RunGroupReads, options: RunGroupOptions = {}) {
     this.#table = table
     this.#reads = reads
     this.#git = reads.git ?? runGitCommand
+    this.#backups = options.backups ?? path.join(os.tmpdir(), 'tastecode-run-keep')
+    this.#stopWaitMs = options.stopWaitMs ?? STOP_WAIT_MS
+    this.#recover()
+  }
+
+  /**
+   * A Keep the app closed during: its folder may hold part of the patch. Put the
+   * touched files back from the byte copies made before the first write, before
+   * anyone can read the group, and say what happened.
+   */
+  #recover(): void {
+    // A stand-in store without the table (server tests) has nothing to recover.
+    if (typeof this.#table?.list !== 'function') return
+    for (const group of this.#table.list()) {
+      if (group.keepingAt === undefined) continue
+      const backup = group.keepBackup
+      if (backup && hasBackup(backup)) {
+        const left = (() => {
+          try {
+            return restoreBackup(backup)
+          } catch {
+            return ['(the list of files)']
+          }
+        })()
+        if (left.length === 0) {
+          rmSync(backup, { recursive: true, force: true })
+          this.#table.stopKeeping(group.id, KEEP_INTERRUPTED_RESTORED)
+        } else {
+          this.#table.stopKeeping(
+            group.id,
+            `${PRODUCT_NAME} closed during Keep and could not put back ${left.slice(0, 5).join(', ')}. Their earlier copies are in ${backup}.`,
+          )
+        }
+      } else {
+        if (backup) rmSync(backup, { recursive: true, force: true })
+        this.#table.stopKeeping(group.id, KEEP_INTERRUPTED_UNTOUCHED)
+      }
+    }
+  }
+
+  async #exclusive<T>(groupId: string, work: () => Promise<T>): Promise<T> {
+    const before = this.#locks.get(groupId) ?? Promise.resolve()
+    const next = before.then(work, work)
+    const settled = next.catch(() => undefined)
+    this.#locks.set(groupId, settled)
+    try {
+      return await next
+    } finally {
+      if (this.#locks.get(groupId) === settled) this.#locks.delete(groupId)
+    }
   }
 
   /**
@@ -342,6 +526,13 @@ export class RunGroups {
    * the rest. Every run gets the prompt as soon as its chat exists.
    */
   async start(request: RunGroupStart, starts: RunGroupStarts): Promise<RunGroup> {
+    const active = this.#activeRuns()
+    if (active + request.runs.length > RUN_GROUP_MAX_ACTIVE_RUNS) {
+      throw new Error(
+        `Up to ${RUN_GROUP_MAX_ACTIVE_RUNS} runs can work at once, and ${active} ${active === 1 ? 'is' : 'are'} working now. Wait for them or stop a group, then start again.`,
+      )
+    }
+    const startTarget = await this.#targetOf(request.projectPath, request.sourceThreadId)
     const id = crypto.randomUUID()
     this.#table.add({
       id,
@@ -351,6 +542,7 @@ export class RunGroups {
       ...(request.approval ? { approval: request.approval } : {}),
       createdAt: Date.now(),
       ...(request.sourceThreadId ? { sourceThreadId: request.sourceThreadId } : {}),
+      startTarget,
       runs: request.runs,
     })
     this.#starting.add(id)
@@ -375,10 +567,21 @@ export class RunGroups {
             ...(checkout ? { branch: checkout.branch } : {}),
             ...(baseCommit ? { baseCommit } : {}),
           })
+        } catch (error) {
+          this.#table.update(id, position, { error: messageOf(error) })
+          continue
+        }
+        try {
           await starts.sendPrompt(threadId, request.prompt)
           this.#table.update(id, position, { promptSentAt: Date.now() })
         } catch (error) {
-          this.#table.update(id, position, { error: messageOf(error) })
+          // A request that timed out may still have started the turn, and a chat
+          // that works now plainly took it: neither is a failure.
+          const busy = BUSY.has(STATES[this.#reads.status(threadId)])
+          this.#table.update(id, position, {
+            error: messageOf(error),
+            ...(busy || NO_ANSWER.test(messageOf(error)) ? { unconfirmed: true } : {}),
+          })
         }
       }
     } finally {
@@ -386,6 +589,19 @@ export class RunGroups {
       this.#cancelled.delete(id)
     }
     return this.#view(this.#table.get(id)!)
+  }
+
+  /** Runs of every group that work now, or are about to start. */
+  #activeRuns(): number {
+    let count = 0
+    for (const group of this.#table.list()) {
+      for (const run of group.runs) {
+        if (run.threadId) {
+          if (BUSY.has(STATES[this.#reads.status(run.threadId)])) count += 1
+        } else if (!run.error && this.#starting.has(group.id)) count += 1
+      }
+    }
+    return count
   }
 
   async list(projectPath?: string): Promise<RunGroup[]> {
@@ -400,16 +616,32 @@ export class RunGroups {
   /**
    * Remove one run's checkout on the person's request, the way a chat's checkout
    * is discarded anywhere else: its chat is closed (it leaves the chat list, its
-   * transcript is kept) and its branch stays, and so do the other runs. Only a run
-   * of this group can be named.
+   * transcript is kept) and its branch stays, and so do the other runs. Its
+   * uncommitted and untracked work is saved on its branch first; if that cannot
+   * be done, the checkout stays and this fails. `force` no longer throws work away.
    */
-  async removeCheckout(groupId: string, threadId: string, force: boolean): Promise<RunGroup> {
-    const group = this.#table.get(groupId)
-    if (!group) throw new Error('This group of runs no longer exists.')
-    const run = group.runs.find((entry) => entry.threadId === threadId)
-    if (!run) throw new Error('That chat is not a run of this group.')
-    await this.#reads.removeCheckout(threadId, force)
-    return this.#view(this.#table.get(groupId)!)
+  async removeCheckout(groupId: string, threadId: string, _force: boolean): Promise<RunGroup> {
+    return this.#exclusive(groupId, async () => {
+      const group = this.#table.get(groupId)
+      if (!group) throw new Error('This group of runs no longer exists.')
+      const run = group.runs.find((entry) => entry.threadId === threadId)
+      if (!run) throw new Error('That chat is not a run of this group.')
+      if (BUSY.has(STATES[this.#reads.status(threadId)]))
+        throw new Error('This run is still working. Stop it first.')
+      const checkout = this.#reads.checkout(threadId)
+      if (checkout) {
+        const saved = await saveWork(
+          this.#git,
+          checkout.path,
+          saveMessage(run.position, 'its checkout was removed'),
+        ).catch((error: unknown) => {
+          throw new Error(`This run's work could not be saved, so its checkout stays: ${errorText(error)}`)
+        })
+        if (saved) this.#table.update(groupId, run.position, toSaved(saved))
+      }
+      await this.#reads.removeCheckout(threadId, false)
+      return this.#view(this.#table.get(groupId)!)
+    })
   }
 
   /**
@@ -420,94 +652,189 @@ export class RunGroups {
     const group = this.#table.get(groupId)
     if (!group) throw new Error('This group of runs no longer exists.')
     if (this.#starting.has(groupId)) this.#cancelled.add(groupId)
-    const view = await this.#view(group)
+    await this.#interruptAll(group)
+    return this.#view(this.#table.get(groupId)!)
+  }
+
+  /** Interrupt every run whose chat works now, whatever its stored error says. */
+  async #interruptAll(group: StoredGroup): Promise<StoredRun[]> {
+    const busy = group.runs.filter(
+      (run) => run.threadId && BUSY.has(STATES[this.#reads.status(run.threadId)]),
+    )
     await Promise.all(
-      view.runs.map(async (run) => {
-        if (!run.threadId || !BUSY.has(run.state)) return
-        this.#table.update(groupId, run.position, { stoppedAt: Date.now() })
-        await this.#reads.interrupt(run.threadId).catch(() => undefined)
+      busy.map(async (run) => {
+        this.#table.update(group.id, run.position, { stoppedAt: Date.now() })
+        await this.#reads.interrupt(run.threadId!).catch(() => undefined)
       }),
     )
-    return this.#view(this.#table.get(groupId)!)
+    return busy
   }
 
   /**
-   * Keep one run: apply what it changed since its start commit to the folder of
-   * the chat the prompt came from, then remove every run's checkout (branches
-   * stay). Nothing is applied, and nothing removed, when the folder cannot take
-   * the changes cleanly.
+   * Keep one run. In order, one Keep per group at a time:
+   * 1. refuse while the source chat works, or when the target folder or its branch
+   *    changed since the start and the person has not agreed to the new one;
+   * 2. stop every run and wait until none works (a run whose prompt was never
+   *    confirmed may be working, so it is asked too);
+   * 3. save the kept run's working tree on its branch and make its patch, as bytes
+   *    in a file, with every diff setting of the person's git neutralised; refuse
+   *    submodule changes;
+   * 4. apply it to the target all or nothing (see applyPatch: a check first, a
+   *    byte copy of every touched path before the write, put back on failure);
+   * 5. save every other run's work on its own branch and remove its checkout
+   *    without force; a checkout that cannot be saved or removed stays, with why.
    */
-  async keep(groupId: string, threadId: string): Promise<RunGroup> {
+  async keep(groupId: string, threadId: string, into?: RunGroupFolder): Promise<RunGroup> {
+    return this.#exclusive(groupId, () => this.#keep(groupId, threadId, into))
+  }
+
+  async #keep(groupId: string, threadId: string, into?: RunGroupFolder): Promise<RunGroup> {
     const stored = this.#table.get(groupId)
     if (!stored) throw new Error('This group of runs no longer exists.')
     if (stored.keptThreadId) throw new Error('A run of this group was kept already.')
-    const group = await this.#view(stored)
-    const run = group.runs.find((entry) => entry.threadId === threadId)
+    const run = stored.runs.find((entry) => entry.threadId === threadId)
     if (!run) throw new Error('That chat is not a run of this group.')
-    if (group.runs.some((entry) => BUSY.has(entry.state))) {
-      throw new Error('Some runs are still working. Stop them or wait for them first.')
-    }
     if (!run.baseCommit || !run.branch) throw new Error('This run has no changes to keep.')
-    const patch = await this.#patch(group.projectPath, run.baseCommit, run.branch, run.checkout)
-    const folder =
-      (stored.sourceThreadId ? this.#reads.folder(stored.sourceThreadId) : undefined) ??
-      group.projectPath
-    if (patch.trim()) await this.#apply(folder, patch)
-    this.#table.keep(groupId, threadId, Date.now())
-    for (const entry of group.runs) {
-      if (!entry.threadId || !entry.checkout) continue
-      await this.#reads.removeCheckout(entry.threadId, true).catch(() => undefined)
+    if (stored.sourceThreadId && BUSY.has(STATES[this.#reads.status(stored.sourceThreadId)])) {
+      throw new Error(
+        'The chat you started these runs from is still working. Wait for it or stop it, then keep a run.',
+      )
+    }
+    const target = await this.#targetOf(stored.projectPath, stored.sourceThreadId)
+    if (into) {
+      if (into.folder !== target.folder || into.branch !== target.branch)
+        throw new Error(`The folder changed meanwhile: it is now ${describeFolder(target)}. Nothing was changed.`)
+    } else if (
+      stored.startTarget &&
+      (stored.startTarget.folder !== target.folder || stored.startTarget.branch !== target.branch)
+    ) {
+      throw new Error(
+        `The changes would now go to ${describeFolder(target)}, not ${describeFolder(stored.startTarget)} as when these runs started. Keep again to confirm.`,
+      )
+    }
+
+    const backup = path.join(this.#backups, groupId)
+    rmSync(backup, { recursive: true, force: true })
+    this.#table.startKeeping(groupId, Date.now(), backup)
+    this.#keeping.add(groupId)
+    let restoreFailed = false
+    try {
+      await this.#stopAndWait(stored)
+      const tip = await this.#keptTip(stored, run)
+      const submodules = await changedSubmodules(this.#git, tip.repo, run.baseCommit, tip.commit)
+      if (submodules.length > 0) throw submoduleRefusal(submodules)
+      const patchFile = path.join(backup, 'changes.patch')
+      mkdirSync(backup, { recursive: true })
+      const size = await writePatch(this.#git, tip.repo, run.baseCommit, tip.commit, patchFile).catch(
+        (error: unknown) => {
+          throw new Error(`This run's changes could not be read: ${errorText(error)} Nothing was changed.`)
+        },
+      )
+      if (size > 0) {
+        const top = await this.#git(target.folder, ['rev-parse', '--show-toplevel'])
+        const root = top.code === 0 && top.stdout.trim() ? path.resolve(top.stdout.trim()) : target.folder
+        await applyPatch(this.#git, root, patchFile, backup)
+      }
+      this.#table.keep(groupId, threadId, Date.now(), target)
+    } catch (error) {
+      restoreFailed = error instanceof KeepRestoreError
+      this.#table.stopKeeping(groupId)
+      throw error
+    } finally {
+      this.#keeping.delete(groupId)
+      // A backup that could not be put back stays where the error says it is.
+      if (!restoreFailed) rmSync(backup, { recursive: true, force: true })
+    }
+
+    const keptPosition = run.position
+    for (const entry of this.#table.get(groupId)!.runs) {
+      if (!entry.threadId) continue
+      await this.#saveAndRemove(groupId, entry, keptPosition)
     }
     return this.#view(this.#table.get(groupId)!)
   }
 
-  /** Everything the run changed since `base`, committed or not, as a binary patch. */
-  async #patch(
-    projectPath: string,
-    base: string,
-    branch: string,
-    checkout: string | undefined,
-  ): Promise<string> {
-    if (checkout) {
-      // The run's private index takes its untracked files too; the checkout is removed next.
-      const add = await this.#git(checkout, ['add', '-A', ':/'])
-      if (add.code !== 0)
-        throw new Error(`This run's changes could not be read: ${firstLine(add.stderr)}`)
-      const diff = await this.#git(checkout, ['diff', '--cached', '--binary', '--no-color', base])
-      if (diff.code !== 0)
-        throw new Error(`This run's changes could not be read: ${firstLine(diff.stderr)}`)
-      return diff.stdout
+  /** Interrupt every working run and wait until none works; refuse if one will not stop. */
+  async #stopAndWait(group: StoredGroup): Promise<void> {
+    const stopped = await this.#interruptAll(group)
+    if (stopped.length === 0) return
+    const until = Date.now() + this.#stopWaitMs
+    for (;;) {
+      const still = stopped.filter((run) => BUSY.has(STATES[this.#reads.status(run.threadId!)]))
+      if (still.length === 0) return
+      if (Date.now() > until)
+        throw new Error(
+          `Run ${still.map((entry) => entry.position + 1).join(', ')} did not stop. Nothing was changed.`,
+        )
+      await new Promise((resolve) => setTimeout(resolve, 200))
     }
-    const diff = await this.#git(projectPath, [
-      'diff',
-      '--binary',
-      '--no-color',
-      base,
-      `refs/heads/${branch}`,
-    ])
-    if (diff.code !== 0)
-      throw new Error(`This run's changes could not be read: ${firstLine(diff.stderr)}`)
-    return diff.stdout
   }
 
-  /** Apply a patch at the folder's repository root, all of it or none of it. */
-  async #apply(folder: string, patch: string): Promise<void> {
-    const top = await this.#git(folder, ['rev-parse', '--show-toplevel'])
-    const root = top.code === 0 && top.stdout.trim() ? top.stdout.trim() : folder
-    const check = await this.#git(root, ['apply', '--check', '--binary', '-'], { stdin: patch })
-    if (check.code !== 0) {
-      throw new Error(
-        `These changes do not fit the folder as it is now: ${firstLine(check.stderr)} Nothing was changed.`,
-      )
+  /** The commit holding everything the kept run left, its working tree saved on its branch first. */
+  async #keptTip(group: StoredGroup, run: StoredRun): Promise<{ repo: string; commit: string }> {
+    const checkout = this.#reads.checkout(run.threadId!)
+    if (!checkout) {
+      const tip = await this.#git(group.projectPath, ['rev-parse', '--verify', `refs/heads/${run.branch}^{commit}`])
+      if (tip.code !== 0)
+        throw new Error(`This run's branch ${run.branch} is gone, so there is nothing to keep.`)
+      return { repo: group.projectPath, commit: tip.stdout.trim() }
     }
-    const apply = await this.#git(root, ['apply', '--binary', '-'], { stdin: patch })
-    if (apply.code !== 0)
-      throw new Error(`These changes could not be applied: ${firstLine(apply.stderr)}`)
+    const dirty = await dirtySubmodules(this.#git, checkout.path)
+    if (dirty.length > 0) throw submoduleRefusal(dirty)
+    const saved = await saveWork(
+      this.#git,
+      checkout.path,
+      saveMessage(run.position, `run ${run.position + 1} was kept`),
+    ).catch((error: unknown) => {
+      throw new Error(`This run's work could not be read: ${errorText(error)} Nothing was changed.`)
+    })
+    if (saved) this.#table.update(group.id, run.position, toSaved(saved))
+    const head = saved?.commit ?? (await this.#head(checkout.path))
+    if (!head) throw new Error(`This run's work could not be read. Nothing was changed.`)
+    return { repo: checkout.path, commit: head }
+  }
+
+  /** After a Keep: save one run's work on its branch, then remove its checkout without force. */
+  async #saveAndRemove(groupId: string, run: StoredRun, keptPosition: number): Promise<void> {
+    const checkout = this.#reads.checkout(run.threadId!)
+    if (!checkout) return
+    this.#table.clearCleanupError(groupId, run.position)
+    try {
+      const saved = await saveWork(
+        this.#git,
+        checkout.path,
+        saveMessage(run.position, `run ${keptPosition + 1} was kept`),
+      )
+      if (saved) this.#table.update(groupId, run.position, toSaved(saved))
+    } catch (error) {
+      this.#table.update(groupId, run.position, {
+        cleanupError: `Its work could not be saved, so its checkout stays: ${errorText(error)}`,
+      })
+      return
+    }
+    try {
+      await this.#reads.removeCheckout(run.threadId!, false)
+    } catch (error) {
+      this.#table.update(groupId, run.position, {
+        cleanupError: `Its checkout stays: ${firstLine(errorText(error))}`,
+      })
+    }
+  }
+
+  /** The folder a kept run's changes go to, and the branch it has checked out now. */
+  async #targetOf(projectPath: string, sourceThreadId: string | undefined): Promise<RunGroupFolder> {
+    const folder = (sourceThreadId ? this.#reads.folder(sourceThreadId) : undefined) ?? projectPath
+    const head = await this.#git(folder, ['symbolic-ref', '-q', '--short', 'HEAD'])
+    const branch = head.code === 0 ? head.stdout.trim() : ''
+    return folderOf(folder, branch || undefined)
   }
 
   async #view(group: StoredGroup): Promise<RunGroup> {
     const starting = this.#starting.has(group.id)
-    const runs = await Promise.all(group.runs.map((run) => this.#runView(group, run, starting)))
+    const [runs, target] = await Promise.all([
+      Promise.all(group.runs.map((run) => this.#runView(group, run, starting))),
+      group.keptThreadId ? Promise.resolve(undefined) : this.#targetOf(group.projectPath, group.sourceThreadId),
+    ])
     return {
       id: group.id,
       projectPath: group.projectPath,
@@ -518,26 +845,48 @@ export class RunGroups {
       ...(group.sourceThreadId ? { sourceThreadId: group.sourceThreadId } : {}),
       ...(group.keptThreadId ? { keptThreadId: group.keptThreadId } : {}),
       ...(group.keptAt !== undefined ? { keptAt: group.keptAt } : {}),
+      ...(target ? { target } : {}),
+      ...(group.startTarget ? { startTarget: group.startTarget } : {}),
+      ...(group.keptInto ? { keptInto: group.keptInto } : {}),
+      ...(this.#keeping.has(group.id) ? { keeping: true } : {}),
+      ...(group.keepNote ? { keepNote: group.keepNote } : {}),
       runs,
     }
   }
 
   async #runView(group: StoredGroup, run: StoredRun, starting: boolean): Promise<RunGroupRun> {
     const checkout = run.threadId ? this.#reads.checkout(run.threadId) : undefined
-    const unfinishedStart = !run.error && run.promptSentAt === undefined
-    const error = run.error ?? (unfinishedStart && !starting ? RUN_INTERRUPTED : undefined)
-    const derived: RunGroupRunState = error
-      ? 'failed'
-      : unfinishedStart || !run.threadId
-        ? 'starting'
-        : STATES[this.#reads.status(run.threadId)]
-    // A stopped run that has not been given a new turn since stays stopped.
-    const state: RunGroupRunState =
-      run.stoppedAt !== undefined && (derived === 'done' || derived === 'failed') && !run.error
-        ? 'stopped'
-        : derived
-    const failure =
-      !error && state === 'failed' && run.threadId ? this.#reads.failure(run.threadId) : undefined
+    let state: RunGroupRunState
+    let error: string | undefined
+    if (!run.threadId) {
+      // No chat: nothing can be working, so a missing start is plainly a failure.
+      error = run.error ?? (!starting ? RUN_INTERRUPTED : undefined)
+      state = error ? 'failed' : 'starting'
+    } else {
+      const chat = STATES[this.#reads.status(run.threadId)]
+      if (BUSY.has(chat)) {
+        // The chat says it works: that wins over any stored error.
+        state = chat
+      } else if (run.promptSentAt !== undefined) {
+        state = chat
+        if (chat === 'failed') error = this.#reads.failure(run.threadId)
+      } else if (starting) {
+        state = 'starting'
+      } else if (run.error && !run.unconfirmed) {
+        // The prompt was refused with a reason.
+        state = 'failed'
+        error = run.error
+      } else if (chat === 'failed') {
+        state = 'failed'
+        error = this.#reads.failure(run.threadId) ?? run.error
+      } else {
+        // Sent but never confirmed (a timeout, or the app closed meanwhile).
+        state = 'unconfirmed'
+      }
+      // A stopped run that has not been given a new turn since stays stopped.
+      if (run.stoppedAt !== undefined && (state === 'done' || state === 'unconfirmed') && !error)
+        state = 'stopped'
+    }
     const branch = checkout?.branch ?? run.branch
     const result =
       run.threadId && run.baseCommit && branch
@@ -548,13 +897,17 @@ export class RunGroups {
       position: run.position,
       ...(run.threadId ? { threadId: run.threadId } : {}),
       state,
-      ...(error ? { error } : failure ? { error: failure } : {}),
+      ...(error ? { error } : {}),
       ...(branch ? { branch } : {}),
       ...(run.baseCommit ? { baseCommit: run.baseCommit } : {}),
       ...(checkout ? { checkout: checkout.path } : {}),
       // Removed on request, through thread.discardWorktree, or with a deleted chat.
       checkoutRemoved: run.branch !== undefined && !checkout,
       ...(result ? { result } : {}),
+      ...(run.savedBranch && run.savedCommit
+        ? { saved: { branch: run.savedBranch, commit: run.savedCommit } }
+        : {}),
+      ...(run.cleanupError ? { cleanupError: run.cleanupError } : {}),
     }
   }
 
@@ -581,7 +934,9 @@ export class RunGroups {
       this.#git(where, ['rev-list', '--count', `${base}..${tip}`]),
       this.#git(
         where,
-        checkout ? ['diff', '--name-only', '-z', base] : ['diff', '--name-only', '-z', base, tip],
+        checkout
+          ? ['diff', '--no-renames', '--no-relative', '--name-only', '-z', base]
+          : ['diff', '--no-renames', '--no-relative', '--name-only', '-z', base, tip],
       ),
       checkout
         ? this.#git(where, [
@@ -593,7 +948,9 @@ export class RunGroups {
             ':/',
           ])
         : Promise.resolve(undefined),
-      checkout ? this.#git(where, ['status', '--porcelain']) : Promise.resolve(undefined),
+      checkout
+        ? this.#git(where, ['status', '--porcelain', '--untracked-files=all'])
+        : Promise.resolve(undefined),
     ])
     if (count.code !== 0 || diff.code !== 0) return undefined
     if (untracked && untracked.code !== 0) return undefined
@@ -613,4 +970,28 @@ export class RunGroups {
   }
 }
 
-const firstLine = (text: string): string => text.trim().split(/\r?\n/)[0] ?? ''
+const toSaved = (saved: { branch: string; commit: string }) => ({
+  savedBranch: saved.branch,
+  savedCommit: saved.commit,
+})
+
+/** The commit message of a saved run: what it is and why it exists. */
+function saveMessage(position: number, why: string): string {
+  return [
+    `Saved by ${PRODUCT_NAME}: run ${position + 1}'s uncommitted work`,
+    '',
+    `${PRODUCT_NAME} saved the uncommitted and untracked files of run ${position + 1} of a group of`,
+    `parallel runs here when ${why}, before removing the run's checkout.`,
+    'Files ignored by .gitignore were not saved.',
+    '',
+  ].join('\n')
+}
+
+function submoduleRefusal(paths: string[]): Error {
+  const named = paths.slice(0, 3).join(', ')
+  return new Error(
+    paths.length === 1
+      ? `This run changed the submodule ${named}, and Keep cannot carry submodule changes. Nothing was changed.`
+      : `This run changed the submodules ${named}, and Keep cannot carry submodule changes. Nothing was changed.`,
+  )
+}

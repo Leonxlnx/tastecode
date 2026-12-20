@@ -15,7 +15,7 @@ import {
   type RunGroupStarts,
 } from './run-groups.js'
 import { Store } from './store.js'
-import { createWorktree, removeWorktree, WorktreeDirty } from './worktree.js'
+import { createWorktree, removeWorktree } from './worktree.js'
 
 const roots: string[] = []
 const stores: Store[] = []
@@ -265,11 +265,12 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     git(first!.checkout!, 'commit', '-m', 'the winner')
     writeFileSync(path.join(second!.checkout!, 'draft.ts'), 'unsaved\n')
 
-    // A checkout with uncommitted work stays unless the person says to throw it away.
+    // Not while the run works; its work is never thrown away.
     await expect(groups.removeCheckout(started.id, second!.threadId!, false)).rejects.toThrow(
-      WorktreeDirty,
+      'still working',
     )
     expect(existsSync(second!.checkout!)).toBe(true)
+    for (const run of started.runs) fake.statuses.set(run.threadId!, 'ready')
     await expect(groups.removeCheckout(started.id, 'thread-elsewhere', false)).rejects.toThrow(
       'not a run of this group',
     )
@@ -292,6 +293,8 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     const forced = await groups.removeCheckout(started.id, second!.threadId!, true)
     expect(existsSync(second!.checkout!)).toBe(false)
     expect(forced.runs.map((run) => run.checkoutRemoved)).toEqual([true, true, false])
+    // Its uncommitted file was saved on its branch first.
+    expect(git(repo, 'show', `${second!.branch}:draft.ts`)).toBe('unsaved')
   })
 
   it('still has the group, its runs and their results after a restart', async () => {
@@ -425,11 +428,9 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     writeFileSync(path.join(third!.checkout!, 'third.ts'), 'export const three = 3\n')
     expect(hashFolder(repo)).toBe(before)
 
-    // Not while a run still works.
-    fake.statuses.set(third!.threadId!, 'working')
-    await expect(groups.keep(started.id, second!.threadId!)).rejects.toThrow('still working')
-    fake.statuses.set(third!.threadId!, 'ready')
+    // A run that still works is stopped first, and Keep waits for it.
     for (const run of started.runs) fake.statuses.set(run.threadId!, 'ready')
+    fake.statuses.set(third!.threadId!, 'working')
     expect(hashFolder(repo)).toBe(before)
 
     const kept = await groups.keep(started.id, second!.threadId!)
@@ -440,8 +441,10 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     expect(existsSync(path.join(repo, 'third.ts'))).toBe(false)
     expect(kept.runs.map((run) => run.checkoutRemoved)).toEqual([true, true, true])
     for (const run of started.runs) expect(existsSync(run.checkout!)).toBe(false)
-    // The first run's commit stays on its branch.
+    expect(fake.interrupted).toEqual([third!.threadId])
+    // The first run's commit stays on its branch, and the third run's untracked file is saved on its own.
     expect(git(repo, 'log', '--format=%s', '-1', first!.branch!)).toBe('first')
+    expect(git(repo, 'show', `${third!.branch}:third.ts`)).toBe('export const three = 3')
     await expect(groups.keep(started.id, first!.threadId!)).rejects.toThrow('kept already')
   })
 
