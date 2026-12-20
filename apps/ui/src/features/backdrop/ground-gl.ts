@@ -60,7 +60,7 @@ void main() {
   // A wave of light out through the bands, and the steady light of work on the band itself.
   float band = exp(-pow((r - 212.0) / 46.0, 2.0));
   float w = wave.z * exp(-pow((r - wave.x) / wave.y, 2.0));
-  lab.x += 0.1 * w + 0.06 * glow * band;
+  lab.x += 0.08 * w + 0.06 * glow * band;
   lab.yz *= 1.0 + 0.15 * w + 0.12 * glow * band;
   lab.x *= light;
   lab.yz *= mix(0.6, 1.0, light);
@@ -298,7 +298,12 @@ export class Ground {
     // Work arrives over 1.2 s and settles over 1.8 s.
     const span = this.glowTo > this.glowFrom ? 1200 : 1800
     if (now < this.glowAt) return this.glowTo
-    return this.glowFrom + (this.glowTo - this.glowFrom) * ease((now - this.glowAt) / span)
+    const t = Math.min(1, (now - this.glowAt) / span)
+    const value = this.glowFrom + (this.glowTo - this.glowFrom) * ease(t)
+    // Finishing: one soft swell of light before it rests, so the moment reads as done.
+    return this.glowTo < this.glowFrom
+      ? value + 0.6 * this.glowFrom * Math.sin(Math.PI * t) * (1 - t)
+      : value
   }
 
   /** Whether something time-bound runs (a wave, the bloom, a glow coming or going). */
@@ -393,7 +398,7 @@ export class Ground {
     const w = this.waveAt >= 0 && now >= this.waveAt ? (now - this.waveAt) / 1800 : 1
     gl.uniform3f(
       this.u['wave']!,
-      120 + 300 * ease(w),
+      120 + 300 * w,
       24,
       w < 1 ? Math.min(1, w / 0.15) * (1 - w) ** 1.5 : 0,
     )
