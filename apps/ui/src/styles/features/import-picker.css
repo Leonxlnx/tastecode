@@ -298,6 +298,55 @@
   opacity: 0.55;
 }
 
+/* Bringing in: the row under way fills with light by its real share (transform only); once its
+   chats are in the light settles to a quiet tint; its mark breathes while it works. */
+.yl-ip__agent {
+  position: relative;
+  isolation: isolate;
+}
+
+.yl-ip__fill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgb(var(--yl-fg) / 4%), rgb(var(--yl-fg) / 10%));
+  transform-origin: 0 50%;
+  transition:
+    transform 700ms var(--ease-out),
+    opacity 600ms var(--ease-out);
+}
+
+.yl-ip__agent[data-run='queued'] .yl-ip__fill {
+  opacity: 0;
+}
+
+.yl-ip__agent[data-run='in'] .yl-ip__fill {
+  opacity: 0.55;
+}
+
+@keyframes yl-ip-breathe {
+  50% {
+    transform: scale(1.14);
+  }
+}
+
+.yl-ip__agent[data-run='active'] .yl-ip__logo {
+  animation: yl-ip-breathe 1600ms ease-in-out infinite;
+}
+
+/* Done: the tick draws itself. */
+@keyframes yl-ip-draw {
+  from {
+    stroke-dashoffset: 13;
+  }
+}
+
+.yl-ip__tick-done path {
+  stroke-dasharray: 13;
+  animation: yl-ip-draw 480ms var(--ease-out) 120ms both;
+}
+
 /* One trailing slot of one size. */
 .yl-ip__slot {
   display: grid;

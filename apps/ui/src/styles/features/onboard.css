@@ -1861,6 +1861,217 @@ button.f-onboard__btn:hover {
     color 520ms var(--ease-out);
 }
 
+/* ---------- Round 2 (after the first critics) ----------
+   The column sits on the window's optical centre (no dead lower half); the glass is one material
+   that keeps its tint over the wallpaper's dark corner (a violet base under the milk, a lit top
+   edge, a soft shadow, no hairline); focus is a soft glow, never a double ring; the agents are one
+   sheet like the chats; nothing shows an empty box before its words. */
+
+.f-onboard--window {
+  --f-onboard-glass:
+    linear-gradient(rgb(255 255 255 / 13%), rgb(255 255 255 / 7%)), rgb(118 78 205 / 16%);
+  --f-onboard-glass-hover:
+    linear-gradient(rgb(255 255 255 / 18%), rgb(255 255 255 / 11%)), rgb(118 78 205 / 18%);
+  --f-onboard-glass-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 24%), 0 24px 60px -28px rgb(10 4 34 / 70%);
+  --f-onboard-glow: 0 0 0 2px rgb(255 255 255 / 55%), 0 0 22px 2px rgb(255 255 255 / 22%);
+}
+
+.f-onboard__stage {
+  align-items: center;
+  padding: 72px 32px 56px;
+}
+
+.f-onboard__box {
+  width: min(100%, 680px);
+}
+
+.f-onboard__box:not([data-hero]) {
+  min-height: min(600px, calc(100vh - 140px));
+}
+
+.f-onboard__step[data-hero] .f-onboard__mark {
+  position: static;
+  margin: 0 auto 40px;
+}
+
+/* One sheet of glass for the agents, two columns of rows inside it. */
+.f-onboard__tiles {
+  gap: 4px;
+  padding: 6px;
+  border-radius: 20px;
+  background: var(--f-onboard-glass);
+  box-shadow: var(--f-onboard-glass-shadow);
+}
+
+.f-onboard__tile,
+.f-onboard__tile:has(.f-onboard__hit:hover) {
+  height: 64px;
+  border-radius: 14px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.f-onboard__tile:has(.f-onboard__hit:hover) {
+  background: rgb(255 255 255 / 8%);
+}
+
+.f-onboard__tile[data-tone='ready'] {
+  background: rgb(255 255 255 / 11%);
+}
+
+/* A row with one line keeps its name on the centre; the account line slides the name up. */
+.f-onboard__tile-words {
+  height: 40px;
+  justify-content: center;
+}
+
+.f-onboard__tile-words .f-onboard__name {
+  transition: transform 460ms var(--ease-out);
+}
+
+.f-onboard__tile-words[data-single] .f-onboard__name {
+  transform: translateY(10px);
+}
+
+.f-onboard__tile-words .f-onboard__state {
+  min-height: 19px;
+}
+
+.f-onboard__tile-words[data-single] .f-onboard__state {
+  opacity: 0;
+}
+
+.f-onboard__btn {
+  background: rgb(255 255 255 / 13%);
+}
+
+.f-onboard__control .yl-running,
+.f-onboard__control svg:not(.nd-check) {
+  width: 16px;
+  height: 16px;
+  color: #fff;
+}
+
+/* Signed in: a white badge with the tick drawn into it. */
+.f-onboard__done {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: #fff;
+  box-shadow: 0 4px 14px -4px rgb(10 4 34 / 60%);
+  animation: f-onboard-settle 520ms var(--ease-out) both;
+}
+
+.f-onboard__done svg {
+  color: #1d1631;
+}
+
+/* The primary's fill comes a beat after the row: the eye goes from the row to the button. */
+.f-onboard__go::before {
+  transition-delay: 180ms;
+}
+
+.f-onboard__go[data-quiet]::before {
+  transition-delay: 0ms;
+}
+
+.f-onboard__pick,
+.f-onboard__way {
+  background: var(--f-onboard-glass);
+  box-shadow: var(--f-onboard-glass-shadow);
+}
+
+.f-onboard__pick:hover,
+.f-onboard__pick[data-on],
+.f-onboard__way:hover,
+.f-onboard__way[data-on] {
+  background: var(--f-onboard-glass-hover);
+}
+
+/* The ways in: larger, their icon the card's centre of weight. */
+.f-onboard__way {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 168px;
+  padding: 22px;
+}
+
+.f-onboard__way-icon {
+  width: 48px;
+  height: 48px;
+  margin-bottom: auto;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 16%);
+}
+
+.f-onboard__way-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.f-onboard__way-name {
+  margin-top: 28px;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__rows-box {
+  background: var(--f-onboard-glass);
+  box-shadow: var(--f-onboard-glass-shadow);
+}
+
+.f-onboard__go:focus-visible,
+.f-onboard__skip:focus-visible,
+.f-onboard__back:focus-visible,
+.f-onboard__hit:focus-visible,
+.f-onboard__way:focus-visible,
+.f-onboard__pick:focus-visible {
+  outline: none;
+  box-shadow: var(--f-onboard-glow);
+}
+
+.f-onboard__skip:focus-visible,
+.f-onboard__back:focus-visible {
+  border-radius: 10px;
+}
+
+/* Timing after the critics: the light is there by 120 ms; rows and their words arrive with
+   the sheet (no empty boxes); the marks land by about 600 ms. */
+.f-onboard--window:has(.f-onboard__step[data-enter='first'][data-hero]) .f-onboard__dawn {
+  animation: f-onboard-dawn 1100ms cubic-bezier(0.2, 0, 0.2, 1) both;
+}
+
+@keyframes f-onboard-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+}
+
+/* Opacity only: the marks fly to slots inside this sheet, so it must not move while they do. */
+.f-onboard__step[data-step='agents'][data-enter] .f-onboard__body {
+  animation: f-onboard-appear 520ms var(--ease-out) var(--f-onboard-out) both;
+}
+
+.f-onboard__step[data-step='agents'][data-enter] .f-onboard__tile {
+  animation: none;
+}
+
+.f-onboard__step[data-step='agents'][data-enter]
+  .f-onboard__tile
+  :is(.f-onboard__tile-words, .f-onboard__control) {
+  animation: f-onboard-label 480ms var(--ease-out) both;
+  animation-delay: calc(var(--f-onboard-out) + 260ms + var(--i, 0) * 40ms);
+}
+
+.f-onboard__step[data-step='chats'][data-enter] .yl-ip__agent {
+  animation-delay: calc(var(--f-onboard-out) + 80ms + var(--r, 0) * 45ms);
+}
+
 @media (max-width: 960px) {
   .f-onboard__title {
     font-size: 36px;

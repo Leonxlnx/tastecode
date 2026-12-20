@@ -136,7 +136,7 @@ export function placeFlock(
       el.animate(
         [{ transform: fromTransform || transformOf(was) }, { transform: transformOf(to) }],
         // Everything else holds still for a beat, then the mark travels slowly enough to follow.
-        { duration: 720, delay: 60, easing: rail(), fill: 'backwards' },
+        { duration: 600, delay: 40, easing: rail(), fill: 'backwards' },
       )
     } else if (to) {
       // Back into the flow (a step that has a place for it again): it appears in place.
