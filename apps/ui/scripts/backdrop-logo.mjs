@@ -396,7 +396,7 @@ function at(r, th) {
 //  - the faint texture inside the violet disc becomes cloudy blotches: the inside is smoothed more;
 //  - where the pink darkens into the navy it mixes through plum and brown: it turns to indigo instead,
 //    and that fall is drawn wider than in the icon so it is a glow, not an edge.
-const CREAM = 0.15
+const CREAM = 0.17
 const INDIGO = (-88 * Math.PI) / 180
 {
   const soft = smooth(table, 3, 4, 8)
@@ -410,7 +410,7 @@ const INDIGO = (-88 * Math.PI) / 180
       let C = Math.hypot(table[i + 1], table[i + 2])
       let h = Math.atan2(table[i + 2], table[i + 1])
       // The cream glows: chroma held up where the band is light.
-      const light = Math.min(1, Math.max(0, (L - 0.56) / 0.12))
+      const light = Math.min(1, Math.max(0, (L - 0.5) / 0.14))
       C += (Math.max(C, CREAM) - C) * light
       // Outside the band, where the pink darkens into navy, it turns to indigo instead of passing
       // through plum and brown: hue toward indigo, chroma kept up while it falls.

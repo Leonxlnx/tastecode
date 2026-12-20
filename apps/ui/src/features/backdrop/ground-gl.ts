@@ -60,13 +60,13 @@ void main() {
   // A wave of light out through the bands, and the steady light of work on the band itself.
   float band = exp(-pow((r - 212.0) / 46.0, 2.0));
   float w = wave.z * exp(-pow((r - wave.x) / wave.y, 2.0));
-  lab.x += 0.07 * w + 0.035 * glow * band;
-  lab.yz *= 1.0 + 0.12 * w + 0.08 * glow * band;
+  lab.x += 0.1 * w + 0.06 * glow * band;
+  lab.yz *= 1.0 + 0.15 * w + 0.12 * glow * band;
   lab.x *= light;
   lab.yz *= mix(0.6, 1.0, light);
   // Light theme: the bands keep their order and hue, lifted to a pale sky dark text reads on.
-  lab.x = mix(lab.x, 0.86 + 0.12 * lab.x, pale);
-  lab.yz *= mix(1.0, 0.5, pale);
+  lab.x = mix(lab.x, 0.8 + 0.17 * lab.x, pale);
+  lab.yz *= mix(1.0, 0.75, pale);
   vec3 c = toSrgb(toLinear(lab)) * 255.0;
   ivec2 q = ivec2(gl_FragCoord.xy);
   vec3 n = vec3(
@@ -300,7 +300,7 @@ export class Ground {
   /** Whether something time-bound runs (a wave, the bloom, a glow coming or going). */
   private busy(now: number) {
     return (
-      (this.waveAt >= 0 && now - this.waveAt < 2400) ||
+      (this.waveAt >= 0 && now - this.waveAt < 1800) ||
       (this.bloomAt >= 0 && now - this.bloomAt < 2000) ||
       now - this.glowAt < 1800
     )
@@ -375,7 +375,7 @@ export class Ground {
     let swell = 1
     if (this.bloomAt >= 0) {
       const b = ease((now - this.bloomAt) / 1800)
-      light = 0.25 + 0.75 * b
+      light = 0.55 + 0.45 * b
       swell = 0.9 + 0.1 * b
     }
     gl.uniform2f(this.u['size']!, width, height)
@@ -384,9 +384,14 @@ export class Ground {
     gl.uniform1f(this.u['turn']!, (f.turn * Math.PI) / 180 + wander)
     gl.uniform1f(this.u['light']!, light)
     gl.uniform1f(this.u['pale']!, shownLook() === 'light' ? 1 : 0)
-    // The wave: from inside the disc out past the band in 2.4 s, strongest as it crosses it.
-    const w = this.waveAt >= 0 ? (now - this.waveAt) / 2400 : 1
-    gl.uniform3f(this.u['wave']!, 90 + 260 * ease(w), 38, w < 1 ? Math.sin(Math.PI * w) : 0)
+    // The wave: a front of light from inside the disc out past the band in 1.8 s, quick to come, slow to go.
+    const w = this.waveAt >= 0 ? (now - this.waveAt) / 1800 : 1
+    gl.uniform3f(
+      this.u['wave']!,
+      120 + 300 * ease(w),
+      24,
+      w < 1 ? Math.min(1, w / 0.15) * (1 - w) ** 1.5 : 0,
+    )
     const g = this.glowValue(now)
     // While working, the glow breathes a little (4 s): alive, never a blink.
     gl.uniform1f(this.u['glow']!, g * (0.85 + 0.15 * Math.sin((tau * now) / 4000)))
