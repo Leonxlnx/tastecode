@@ -210,8 +210,8 @@ const cr = (t) => [
   ((-3 * t + 4) * t + 1) * t * 0.5,
   (t - 1) * t * t * 0.5,
 ]
-/** The icon's ground at (u, v) in 0..1. */
-function at(u, v) {
+/** The icon's ground at (u, v) in 0..1 (or another field of the same size). */
+function at(u, v, from = ground) {
   const fx = Math.min(N - 1, Math.max(0, u * N - 0.5))
   const fy = Math.min(N - 1, Math.max(0, v * N - 0.5))
   const x0 = Math.floor(fx)
@@ -224,7 +224,7 @@ function at(u, v) {
       const xx = Math.min(N - 1, Math.max(0, x0 - 1 + i))
       const yy = Math.min(N - 1, Math.max(0, y0 - 1 + j))
       const w = wx[i] * wy[j]
-      for (let c = 0; c < 3; c++) out[c] += ground[(yy * N + xx) * 3 + c] * w
+      for (let c = 0; c < 3; c++) out[c] += from[(yy * N + xx) * 3 + c] * w
     }
   return out.map((v) => Math.min(255, Math.max(0, v)))
 }
@@ -260,23 +260,72 @@ function fromOklab([L, A, B]) {
     -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
   ].map((x) => Math.min(255, Math.max(0, toSrgb(x))))
 }
-/** One uniform exposure step: lightness scaled, colourfulness kept (a touch raised so it stays as vivid). */
-const expose = (p, k) => {
-  const [L, A, B] = oklab(p)
-  return fromOklab([L * k, A * 1.12, B * 1.12])
+/** The ground far softer: what a point is brighter than, for the ring's own local contrast. */
+const broad = blur(ground, 10)
+/** Carries the ring a little to the right in the middle of the page, so the centred headings sit on the violet. */
+const SHIFT = 0.08
+/** In gamut: chroma lowered (never lightness or hue) until the colour fits sRGB. */
+function inGamut(L, C, h) {
+  const fits = (c) => {
+    const [l, m, s] = [
+      (L + 0.3963377774 * c * Math.cos(h) + 0.2158037573 * c * Math.sin(h)) ** 3,
+      (L - 0.1055613458 * c * Math.cos(h) - 0.0638541728 * c * Math.sin(h)) ** 3,
+      (L - 0.0894841775 * c * Math.cos(h) - 1.291485548 * c * Math.sin(h)) ** 3,
+    ]
+    const rgb = [
+      4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+    ]
+    return rgb.every((x) => x >= -0.0005 && x <= 1.0005)
+  }
+  let lo = 0
+  let hi = C
+  if (fits(C)) return fromOklab([L, C * Math.cos(h), C * Math.sin(h)])
+  for (let i = 0; i < 12; i++) {
+    const mid = (lo + hi) / 2
+    if (fits(mid)) lo = mid
+    else hi = mid
+  }
+  return fromOklab([L, lo * Math.cos(h), lo * Math.sin(h)])
+}
+/**
+ * The icon's ground graded in OKLCH (chroma held, never a blend through grey): the ring and the
+ * light just inside it gain local contrast and colour (a lit band, one peak on the arc), the whole
+ * picture one exposure step lower with a natural fall of value toward the page's edges.
+ */
+function grade(u, v, k = EXPOSURE) {
+  const iu = u - SHIFT * Math.sin(Math.PI * Math.min(1, Math.max(0, u)))
+  const [L0, A, B] = oklab(at(iu, v))
+  const [Ls] = oklab(at(iu, v, broad))
+  const C0 = Math.hypot(A, B)
+  const h = Math.atan2(B, A)
+  // Local contrast only where the picture is light (the ring and its inner band): the darks stay clean.
+  const L1 = L0 + 0.5 * smooth(0.58, 0.8, Ls) * (L0 - Ls)
+  // Pale tones gain colour, so the band inside the ring reads as lit pink-lavender, never chalky.
+  // Pale, greyish tones (the icon's light inside the ring) become a saturated pink-lavender: chroma
+  // raised to a floor, hue drawn toward the icon's lavender-pink where the original hue is weak.
+  const pale = smooth(0.55, 0.78, L1) * smooth(0.12, 0.04, C0)
+  const C1 = Math.max(C0 * 1.12, 0.14 * smooth(0.5, 0.75, L1))
+  const LAVENDER_PINK = -0.72 // OKLab hue of #d28ae6, radians
+  const dh = Math.atan2(Math.sin(LAVENDER_PINK - h), Math.cos(LAVENDER_PINK - h))
+  const h1 = h + dh * pale
+  const edge = Math.min(1, Math.hypot((u - 0.5) / 0.5, (v - 0.5) / 0.5) / Math.SQRT2)
+  const L2 = L1 * k * (1 - 0.1 * edge * edge)
+  return inGamut(L2, C1, h1)
 }
 
 const LOOKS = {
-  logo: (u, v) => expose(at(u, v), EXPOSURE),
+  logo: (u, v) => grade(u, v),
   // The same picture, one uniform step darker and a little less saturated, for calmer panels.
   deeper: (u, v) => {
-    const p = expose(at(u, v), EXPOSURE * 0.72)
+    const p = grade(u, v, EXPOSURE * 0.75)
     const luma = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
     return mix(p, [luma, luma, luma], 0.12)
   },
   // The same picture, half as large again, anchored at the bottom right; deep navy toward the top left.
   corner: (u, v) => {
-    const p = expose(at(0.3 + u * 0.7, 0.3 + v * 0.7), EXPOSURE)
+    const p = grade(0.3 + u * 0.7, 0.3 + v * 0.7)
     const far = Math.hypot(1 - u, (1 - v) * 0.9) / Math.hypot(1, 0.9)
     return mix(p, NAVY, smooth(0.5, 1.05, far))
   },
