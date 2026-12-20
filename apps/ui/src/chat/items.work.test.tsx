@@ -1,9 +1,16 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatItem } from '@yolren/contracts'
 import { Work } from './items'
+
+/** Whether the view is still gliding to the end, as the follower reports it (follow.ts). */
+const view = vi.hoisted(() => ({ gliding: false }))
+vi.mock('./follow', async (original) => ({
+  ...(await original<typeof import('./follow')>()),
+  gliding: () => view.gliding,
+}))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -26,6 +33,10 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+})
+
+afterEach(() => {
+  view.gliding = false
 })
 
 const head = () => host.querySelector<HTMLButtonElement>('.yl-work__head')!
@@ -72,6 +83,37 @@ describe("a finished turn's work", () => {
     )
     expect(host.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(true)
     await act(() => new Promise((done) => setTimeout(done, 80)))
+    expect(host.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(false)
+  })
+
+  it('folds only once the view rests at the end of the turn', async () => {
+    view.gliding = true
+    act(() =>
+      root.render(
+        <Work id="work:turn4" end={end} gather>
+          <p>step</p>
+        </Work>,
+      ),
+    )
+    const work = host.querySelector('.yl-work')!
+    await act(() => new Promise((done) => setTimeout(done, 80)))
+    // Still gliding to the files card: folding now would move the last words twice in a frame.
+    expect(work.hasAttribute('data-open')).toBe(true)
+    view.gliding = false
+    await act(() => new Promise((done) => setTimeout(done, 80)))
+    expect(work.hasAttribute('data-open')).toBe(false)
+  })
+
+  it('folds after a short wait even if the view never rests', async () => {
+    view.gliding = true
+    act(() =>
+      root.render(
+        <Work id="work:turn5" end={end} gather>
+          <p>step</p>
+        </Work>,
+      ),
+    )
+    await act(() => new Promise((done) => setTimeout(done, 600)))
     expect(host.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(false)
   })
 })
