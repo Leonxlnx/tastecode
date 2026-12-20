@@ -95,9 +95,17 @@ const named = (role: string, name: string) =>
   ) ?? null
 
 describe('Settings › Appearance', () => {
-  it('starts on with Quiet picked, and switching it off leaves only the switch and is kept', async () => {
+  const animate = () => press(named('switch', 'Animated background'))
+
+  it('starts on the gradient, which the animation replaces, and switching off is kept', async () => {
     const config = await open()
+    expect(config.backdrop().source).toBe('gradient')
+    expect(named('switch', 'Gradient background')?.getAttribute('aria-checked')).toBe('true')
+    expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('false')
+    expect(q('.yl-bg__presets')).toBeNull()
+    await animate()
     expect(config.backdrop().source).toBe('pattern')
+    expect(named('switch', 'Gradient background')?.getAttribute('aria-checked')).toBe('false')
     expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(8)
     expect(checkedPreset()).toBe('Quiet')
     expect(named('radiogroup', 'Pattern')).not.toBeNull()
@@ -109,6 +117,7 @@ describe('Settings › Appearance', () => {
 
   it('takes a preset whole and shows it as the chosen one', async () => {
     const config = await open()
+    await animate()
     const vivid = [...page.querySelectorAll<HTMLElement>('.yl-bg__preset')].find((el) =>
       el.textContent?.includes('Vivid'),
     )!
@@ -124,6 +133,7 @@ describe('Settings › Appearance', () => {
 
   it('steps numbers within their range, landing on the step grid from an odd value', async () => {
     const config = await open()
+    await animate()
     // Streaks: amount 22.
     await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][1]!)
     expect(config.backdrop().amount).toBe(22)
@@ -139,6 +149,7 @@ describe('Settings › Appearance', () => {
   // The switch read on while an amount of 0 drew nothing.
   it('turns off when the amount reaches 0, and turning it on brings that strength back', async () => {
     const config = await open()
+    await animate()
     const before = config.backdrop().amount
     expect(before).toBeGreaterThan(0)
     for (let step = 0; step < 30 && config.backdrop().source !== 'off'; step += 1)
@@ -166,6 +177,7 @@ describe('Settings › Appearance', () => {
 
   it('offers hue and saturation only for a custom colour, and the angle only for directional patterns', async () => {
     await open()
+    await animate()
     expect(q('[aria-label="Hue"]')).toBeNull()
     await press(named('radio', 'Custom'))
     expect(q('[aria-label="Hue"]')).not.toBeNull()
@@ -175,10 +187,9 @@ describe('Settings › Appearance', () => {
     expect(q('[aria-label="Angle"]')).toBeNull()
   })
 
-  it('resets to the default, which is on with Quiet picked', async () => {
+  it('resets to the default, which is the gradient', async () => {
     const config = await open()
-    await press(named('switch', 'Animated background'))
-    await press(named('switch', 'Animated background'))
+    await animate()
     await press(named('radio', 'Mint'))
     expect(checkedPreset()).toBeNull()
     await press(
@@ -187,7 +198,11 @@ describe('Settings › Appearance', () => {
       )!,
     )
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
-    expect(config.backdrop().source).toBe('pattern')
+    expect(config.backdrop().source).toBe('gradient')
+    expect(named('switch', 'Gradient background')?.getAttribute('aria-checked')).toBe('true')
+    expect(q('.yl-bg__presets')).toBeNull()
+    // The animation turned on again starts from Quiet.
+    await animate()
     expect(checkedPreset()).toBe('Quiet')
   })
 })
@@ -206,6 +221,7 @@ describe('Settings › Appearance › Picture', () => {
     expect(q('[aria-label="More blur"]')).toBeNull()
     await press(named('switch', 'Picture background'))
     expect(config.backdrop().source).toBe('picture')
+    expect(named('switch', 'Gradient background')?.getAttribute('aria-checked')).toBe('false')
     expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('false')
     expect(q('.yl-bg__presets')).toBeNull()
     expect(page.textContent).toContain('No picture yet')

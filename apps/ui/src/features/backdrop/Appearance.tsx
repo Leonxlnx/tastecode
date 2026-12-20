@@ -36,7 +36,8 @@ import { PictureBackdrop } from './PictureBackdrop'
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
 
 /**
- * Settings › Appearance: the animated background behind the New chat page, with Sable's choices
+ * Settings › Appearance: the background behind the New chat page. The gradient (the default) is
+ * a switch alone; the animated one comes with Sable's choices
  * (Settings › Appearance › Background there): a live miniature whose focus point can be dragged,
  * the presets, and every part of the look. Changes show at once and are kept at once. The fields
  * here exist only while this page is open, and stop with it like any other.
@@ -61,6 +62,12 @@ export function Appearance() {
       </Heading>
       <div className="yl-set__sheet">
         <div className="yl-set__card">
+          <Toggle
+            label="Gradient background"
+            detail="A still wash of the app's colours behind New chat."
+            on={cfg.source === 'gradient'}
+            onChange={(next) => setBackdrop({ source: next ? 'gradient' : 'off' })}
+          />
           <Toggle
             label="Animated background"
             detail="A moving pattern behind New chat. It holds still while the window is in the background and comes to rest when you leave it alone."
