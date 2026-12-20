@@ -31,13 +31,12 @@ import {
   idsIn,
   newestOf,
   offsetsOf,
+  placeOf,
   ROW_HEIGHT,
-  sinceOf,
   spanHasChats,
   SPANS,
   windowOf,
   type Mark,
-  type PickProject,
   type Row,
   type Span,
 } from './picker'
@@ -81,7 +80,13 @@ const plural = (count: number, one: string, many = `${one}s`) =>
 
 const OVERSCAN = 6
 
-const QUICK_SPANS = SPANS.filter((one) => one.id === 'week' || one.id === 'month')
+/** The time choice reads after "From". */
+const SHORT_SPAN: Record<Span, string> = {
+  week: '7 days',
+  month: '30 days',
+  year: 'This year',
+  all: 'All time',
+}
 
 /** "Couldn’t read Claude Code’s chats yet. Trying again." The engine asks again by itself. */
 export function unreadLine(names: readonly string[]): string {
@@ -132,23 +137,35 @@ export function ImportPicker({
   }, [imports.known, imports.scanning])
 
   const newestAt = useMemo(() => newestOf(groups), [groups])
-  const hasChats = (one: Span) => spanHasChats(one, newestAt, now)
   const spans = useMemo(
-    () => SPANS.map((one) => ({ ...one, disabled: !spanHasChats(one.id, newestAt, now) })),
+    () =>
+      SPANS.map((one) => ({
+        id: one.id,
+        label: SHORT_SPAN[one.id],
+        disabled: !spanHasChats(one.id, newestAt, now),
+      })),
     [newestAt, now],
   )
-  // The folder with the newest chat (its chats of every agent): one of the quick picks.
-  const newest = useMemo(() => {
-    let best: PickProject | undefined
-    for (const agent of groups)
-      for (const project of agent.projects)
-        if (!best || project.updatedAt > best.updatedAt) best = project
-    return best
-  }, [groups])
+  // The folders and chats one by one: only for whoever opens them.
+  const [detail, setDetail] = useState(false)
   const { span, listing } = useMemo(
     () => windowOf(groups, { span: asked, now, query, chosen, open }),
     [groups, asked, now, query, chosen, open],
   )
+  // Each agent's switch reads its row; the list below draws folders and chats only, each
+  // folder with its agent's mark.
+  const { agentRows, listRows } = useMemo(() => {
+    const agentRows = new Map<string, Extract<Row, { kind: 'agent' }>>()
+    const listRows: Row[] = []
+    for (const row of listing.rows)
+      if (row.kind === 'agent') agentRows.set(row.key, row)
+      else listRows.push(row)
+    return { agentRows, listRows }
+  }, [listing])
+  const agents = useAgents()
+  // The agent's own entry carries its logo key; an agent not listed gets its mark by id.
+  const logoOf = (id: string) =>
+    logoFor(agents.agents.find((agent) => agent.id === id) ?? { id: id as Agent['id'] })
 
   const job = imports.job
   const running = job?.state === 'running'
@@ -257,11 +274,63 @@ export function ImportPicker({
   return (
     <div className="yl-ip" data-state={running ? 'running' : looking ? 'looking' : 'ready'}>
       <p className="yl-ip__about">
-        Chosen chats appear in your chat list, each under a project for its folder. {PRODUCT_NAME}{' '}
-        only reads the originals; nothing changes where they are.
+        {PRODUCT_NAME} only reads them. Nothing changes where they are.
       </p>
-      <div className="yl-ip__tools" inert={running}>
-        <label className="yl-ip__find">
+      {groups.length > 0 && (
+        <div className="yl-ip__agents" role="group" aria-label="Agents" inert={running}>
+          {groups.map((agent) => {
+            const row = agentRows.get(agent.source.id)
+            const shown = row?.shown ?? 0
+            const mark = row?.mark ?? 'none'
+            const on = mark !== 'none'
+            const picked = row ? row.ids.filter((id) => chosen.has(id)).length : 0
+            return (
+              <button
+                key={agent.source.id}
+                className="yl-ip__agent yl-hov"
+                role="switch"
+                aria-checked={on}
+                disabled={shown === 0}
+                onClick={() => setChosen((was) => flipped(was, idsIn([agent], -Infinity), !on))}
+              >
+                <span className="yl-ip__logo">
+                  <ProviderLogo src={logoOf(agent.source.agent ?? agent.source.id)} />
+                </span>
+                <span className="yl-ip__name">{agent.source.name}</span>
+                <span className="yl-ip__count" data-none={shown === 0 ? '' : undefined}>
+                  {shown === 0
+                    ? 'None in this time'
+                    : mark === 'some'
+                      ? `${picked.toLocaleString('en-US')} of ${plural(shown, 'chat')}`
+                      : plural(shown, 'chat')}
+                </span>
+                <span className="yl-switch" data-on={on ? '' : undefined} aria-hidden />
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {groups.length > 0 && (
+        <div className="yl-ip__when" inert={running}>
+          <span className="yl-ip__when-label">From</span>
+          <Segments value={span} options={spans} onChange={setSpan} label="Time" />
+        </div>
+      )}
+      {groups.length > 0 && (
+        <button
+          className="yl-ip__more yl-hov"
+          aria-expanded={detail}
+          onClick={() => {
+            if (detail) setQuery('')
+            setDetail(!detail)
+          }}
+        >
+          Choose folders and chats
+          <ChevronIcon size={14} />
+        </button>
+      )}
+      {detail && (
+        <label className="yl-ip__find" inert={running}>
           <SearchIcon size={14} />
           <input
             className="yl-ip__query"
@@ -274,65 +343,14 @@ export function ImportPicker({
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
-        <Segments value={span} options={spans} onChange={setSpan} label="Time" />
-      </div>
-      {groups.length > 0 && !looking && (
-        <div className="yl-ip__picks" role="group" aria-label="Quick picks" inert={running}>
-          <span className="yl-ip__picks-label">Tick</span>
-          {QUICK_SPANS.filter((one) => hasChats(one.id)).map((one) => (
-            <button
-              key={one.id}
-              className="yl-ip__pick yl-hov"
-              onClick={() => {
-                setSpan(one.id)
-                setChosen((was) => flipped(was, idsIn(groups, sinceOf(one.id, now)), true))
-              }}
-            >
-              {one.label}
-            </button>
-          ))}
-          {groups.length > 1 &&
-            groups.map((agent) => (
-              <button
-                key={agent.source.id}
-                className="yl-ip__pick yl-hov"
-                onClick={() => setChosen((was) => flipped(was, idsIn([agent], -Infinity), true))}
-              >
-                {agent.source.name}
-              </button>
-            ))}
-          {newest && (
-            <button
-              className="yl-ip__pick yl-hov"
-              onClick={() =>
-                setChosen((was) =>
-                  flipped(
-                    was,
-                    groups.flatMap((agent) =>
-                      agent.projects
-                        .filter((project) => project.folder.path === newest.folder.path)
-                        .flatMap((project) => project.chats.map((chat) => chat.id)),
-                    ),
-                    true,
-                  ),
-                )
-              }
-            >
-              {newest.folder.name}
-            </button>
-          )}
-          {chosen.size > 0 && (
-            <button className="yl-ip__pick yl-hov" onClick={() => setChosen(new Set())}>
-              Clear
-            </button>
-          )}
-        </div>
       )}
+      {(detail || (groups.length === 0 && !looking)) && (
       <VirtualRows
-        rows={listing.rows}
-        height={listHeight}
+        rows={listRows}
+        height={groups.length === 0 ? undefined : listHeight}
         now={now}
         inert={running}
+        logoOf={logoOf}
         empty={
           looking
             ? null
@@ -345,7 +363,6 @@ export function ImportPicker({
                 ? 'Nothing matches the search.'
                 : 'No chats in this time.'
         }
-        onAgent={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
         onProject={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
         onChat={(id, on) => setChosen((was) => flipped(was, [id], on))}
         onOpen={(key) =>
@@ -356,6 +373,7 @@ export function ImportPicker({
           })
         }
       />
+      )}
 
       {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
       {unread.length > 0 && (
@@ -450,25 +468,22 @@ function VirtualRows({
   now,
   inert,
   empty,
-  onAgent,
+  logoOf,
   onProject,
   onChat,
   onOpen,
 }: {
   rows: Row[]
-  height: number
+  /** Absent: as tall as its words (only the empty line). */
+  height: number | undefined
   now: number
   inert: boolean
   empty: string | null
-  onAgent: (row: Extract<Row, { kind: 'agent' }>, on: boolean) => void
+  logoOf: (agent: string) => string
   onProject: (row: Extract<Row, { kind: 'project' }>, on: boolean) => void
   onChat: (id: string, on: boolean) => void
   onOpen: (key: string) => void
 }) {
-  const agents = useAgents()
-  // The agent's own entry carries its logo key; an agent not listed gets its mark by id.
-  const logoOf = (id: string) =>
-    logoFor(agents.agents.find((agent) => agent.id === id) ?? { id: id as Agent['id'] })
   const box = useRef<HTMLDivElement>(null)
   const [top, setTop] = useState(0)
   const frame = useRef(0)
@@ -476,7 +491,7 @@ function VirtualRows({
   const { tops, height: whole } = useMemo(() => offsetsOf(rows), [rows])
   const first = Math.max(0, firstBelow(tops, rows, top) - OVERSCAN)
   let last = first
-  while (last < rows.length && tops[last]! < top + height) last++
+  while (last < rows.length && tops[last]! < top + (height ?? 0)) last++
   last = Math.min(rows.length, last + OVERSCAN)
 
   const onScroll = () => {
@@ -494,28 +509,11 @@ function VirtualRows({
       transform: `translateY(${tops[i]}px)`,
       height: ROW_HEIGHT[row.kind],
     }
-    if (row.kind === 'agent') {
-      drawn.push(
-        <div key={`a:${row.key}`} className="yl-ip__row yl-ip__row--agent" style={style}>
-          <button
-            className="yl-ip__hit yl-hov"
-            role="checkbox"
-            aria-checked={ariaChecked(row.mark)}
-            onClick={() => onAgent(row, row.mark !== 'all')}
-          >
-            <Tick mark={row.mark} />
-            {row.agent.source.agent && (
-              <span className="yl-ip__logo">
-                <ProviderLogo src={logoOf(row.agent.source.agent)} />
-              </span>
-            )}
-            <span className="yl-ip__name">{row.agent.source.name}</span>
-            <span className="yl-ip__count">{plural(row.shown, 'chat')}</span>
-          </button>
-        </div>,
-      )
-    } else if (row.kind === 'project') {
+    if (row.kind === 'agent') continue
+    if (row.kind === 'project') {
       const { folder } = row.project
+      const { name, place } = placeOf(row.project)
+      const source = row.agent.source
       drawn.push(
         <div key={`p:${row.key}`} className="yl-ip__row yl-ip__row--project" style={style}>
           <button
@@ -525,10 +523,13 @@ function VirtualRows({
             onClick={() => onProject(row, row.mark !== 'all')}
           >
             <Tick mark={row.mark} />
+            <span className="yl-ip__logo" title={source.name}>
+              <ProviderLogo src={logoOf(source.agent ?? source.id)} />
+            </span>
             <span className="yl-ip__words">
-              <span className="yl-ip__name">{folder.name}</span>
-              <span className="yl-ip__about-row">
-                {folder.label}
+              <span className="yl-ip__name">{name}</span>
+              <span className="yl-ip__about-row" title={folder.label}>
+                {place}
                 {folder.missing
                   ? ' · Folder not found'
                   : folder.isProject
@@ -547,7 +548,7 @@ function VirtualRows({
             className="yl-ip__fold yl-hov"
             aria-expanded={row.open}
             aria-label={
-              row.open ? `Hide the chats in ${folder.name}` : `Show the chats in ${folder.name}`
+              row.open ? `Hide the chats in ${name}` : `Show the chats in ${name}`
             }
             onClick={() => onOpen(row.key)}
           >
@@ -575,6 +576,7 @@ function VirtualRows({
     }
   }
 
+  if (height === undefined) return empty ? <p className="yl-ip__empty">{empty}</p> : null
   return (
     <div
       ref={box}

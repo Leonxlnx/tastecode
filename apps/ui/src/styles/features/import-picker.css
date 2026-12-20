@@ -114,12 +114,8 @@
   font-weight: 500;
 }
 
-.yl-ip__row--project .yl-ip__hit {
-  padding-left: 30px;
-}
-
 .yl-ip__row--chat .yl-ip__hit {
-  padding-left: 54px;
+  padding-left: 58px;
   color: var(--nd-text-2);
 }
 
@@ -268,35 +264,101 @@
   font: 400 12.5px / 16px var(--font-ui);
 }
 
-.yl-ip__picks {
+/* The choice itself: one switch per agent, on the settings card. */
+.yl-ip__agents {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 0.5px solid var(--yl-card-line);
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  background: var(--yl-paper);
+  background-clip: padding-box;
+}
+
+.yl-ip__agent {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  height: 48px;
+  padding: 0 12px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text);
+  font: 500 13.5px / 18px var(--font-ui);
+  text-align: left;
+}
+
+.yl-ip__agent .yl-ip__logo,
+.yl-ip__agent .yl-ip__logo img {
+  width: 20px;
+  height: 20px;
+}
+
+.yl-ip__agent .yl-ip__count {
+  font-size: 12.5px;
+}
+
+.yl-ip__agent:disabled {
+  cursor: default;
+}
+
+.yl-ip__agent:disabled .yl-ip__name,
+.yl-ip__agent:disabled .yl-ip__logo {
+  opacity: 0.5;
+}
+
+.yl-ip__agent:disabled .yl-switch {
+  opacity: 0.4;
+}
+
+.yl-ip__agent:focus-visible,
+.yl-ip__more:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1.5px;
+}
+
+.yl-ip__agent .yl-switch {
+  flex: none;
+}
+
+.yl-ip__when {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 12px;
+  padding: 4px 2px 0;
+}
+
+.yl-ip__when-label {
+  color: var(--nd-text-2);
+  font: 400 13px / 16px var(--font-ui);
+}
+
+.yl-ip__more {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
   gap: 4px;
-  margin-top: -2px;
-}
-
-.yl-ip__picks-label {
-  padding: 0 6px 0 4px;
-  color: var(--nd-text-3);
-  font: 400 12px / 16px var(--font-ui);
-}
-
-.yl-ip__pick {
-  height: 24px;
-  padding: 0 9px;
+  height: 28px;
+  margin-left: -8px;
+  padding: 0 8px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   color: var(--nd-text-2);
-  font: 400 12.5px / 16px var(--font-ui);
-  white-space: nowrap;
+  font: 400 13px / 16px var(--font-ui);
 }
 
-.yl-ip__pick:hover {
+.yl-ip__more:hover {
   color: var(--nd-text);
 }
 
-.yl-ip__pick:focus-visible {
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: -1.5px;
+.yl-ip__more .nd-chevron {
+  rotate: -90deg;
+  transition: rotate 160ms ease;
+}
+
+.yl-ip__more[aria-expanded='true'] .nd-chevron {
+  rotate: 0deg;
 }

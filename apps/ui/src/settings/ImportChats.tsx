@@ -17,34 +17,37 @@ export function ImportNavIcon() {
 }
 
 const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count} ${count === 1 ? one : many}`
+  `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`
+
+const listOf = (names: string[]) =>
+  names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 
 export function ImportChats() {
   const imports = useImports()
   const offer = offerOf(imports)
 
-  // What carries over, by source, for the sources in the list.
-  const carries = offer.sources.map(({ source }) => {
-    const copied = offer.folders.some(({ chats }) =>
+  // What carries over, in one line: which sources go on in their own session, which come in
+  // as a copy that the next message hands to a new session.
+  const goOn: string[] = []
+  const copied: string[] = []
+  for (const { source } of offer.sources) {
+    const copy = offer.folders.some(({ chats }) =>
       chats.some((chat) => chat.source === source.id && chat.continuation === 'copy'),
     )
-    return {
-      id: source.id,
-      text: copied
-        ? `${source.name}: the messages come in as a copy. Your next message starts a new ${source.name} session that is given the conversation.`
-        : `${source.name}: the messages come in, and your next message goes on in the same ${source.name} session.`,
-    }
-  })
+    ;(copy ? copied : goOn).push(source.name)
+  }
+  const carries = [
+    goOn.length ? `${listOf(goOn)} chats go on in the same session.` : '',
+    copied.length ? `${listOf(copied)} chats come in as a copy for a new session.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
 
   return (
     <>
       <Heading title="Import chats" />
       <ImportPicker />
-      {carries.map((line) => (
-        <p key={line.id} className="yl-set__hint yl-set__hint--after">
-          {line.text}
-        </p>
-      ))}
+      {carries && <p className="yl-set__hint yl-set__hint--after">{carries}</p>}
       {offer.archived > 0 && (
         <p className="yl-set__hint yl-set__hint--after">
           {plural(offer.archived, 'archived chat')} {offer.archived === 1 ? 'is' : 'are'} left out.

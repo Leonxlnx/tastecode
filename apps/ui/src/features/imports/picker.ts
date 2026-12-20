@@ -58,17 +58,42 @@ export type PickAgent = {
 
 const projectKey = (source: string, folder: string) => `${source}\u0000${folder}`
 
-/** Every chat that can still be brought in, by agent (most chats first) and folder. */
+/** The agents' own names, for chats another app saved for an agent that has no source of its own. */
+const AGENT_NAMES: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  grok: 'Grok',
+  cursor: 'Cursor',
+  opencode: 'OpenCode',
+  antigravity: 'Antigravity',
+}
+
+/**
+ * Every chat that can still be brought in, by agent (most chats first) and folder. Chats are
+ * grouped by the agent that continues them, so a chat another app saved (T3 Code's Claude Code
+ * chats) sits under that agent: the picker offers agents, never other apps.
+ */
 export function groupsOf(
   imports: Pick<ImportsState, 'chats' | 'folders' | 'sources'>,
 ): PickAgent[] {
   const sources = new Map(imports.sources.map((source) => [source.id, source]))
   const folders = new Map(imports.folders.map((folder) => [folder.path, folder]))
   const agents = new Map<string, Map<string, ImportChat[]>>()
+  const viaApp = new Map<string, ImportSource>()
   for (const chat of imports.chats) {
     if (chat.imported || chat.archived) continue
-    let byFolder = agents.get(chat.source)
-    if (!byFolder) agents.set(chat.source, (byFolder = new Map()))
+    const agent = chat.agent || chat.source
+    if (agent !== chat.source && !viaApp.has(agent)) {
+      const app = sources.get(chat.source)
+      viaApp.set(agent, {
+        id: agent,
+        name: AGENT_NAMES[agent] ?? app?.name ?? agent,
+        agent,
+        state: app?.state ?? 'ready',
+      })
+    }
+    let byFolder = agents.get(agent)
+    if (!byFolder) agents.set(agent, (byFolder = new Map()))
     const list = byFolder.get(chat.folder)
     if (list) list.push(chat)
     else byFolder.set(chat.folder, [chat])
@@ -98,7 +123,7 @@ export function groupsOf(
     }
     projects.sort((a, b) => b.updatedAt - a.updatedAt || a.folder.path.localeCompare(b.folder.path))
     result.push({
-      source: sources.get(id) ?? { id, name: id, state: 'ready' },
+      source: sources.get(id) ?? viaApp.get(id) ?? { id, name: id, state: 'ready' },
       projects,
       chats,
       updatedAt: newest,
@@ -311,6 +336,36 @@ export function firstBelow(tops: readonly number[], rows: readonly Row[], y: num
     else hi = mid
   }
   return Math.max(0, lo)
+}
+
+/** A folder an app made for one chat by itself: Claude's scratch spaces, a chat's own folder. */
+const SCRATCH_NAME = /^(scratch-|\d{4}-\d{2}-\d{2}-[a-z]+-[a-z]+$)/i
+const SCRATCH_PLACE = /[\\/](scratch-workspaces|\.tastecode[\\/]threads)[\\/]/i
+
+/**
+ * How a folder reads in the list: a person's name for it and where it is, short. A scratch
+ * folder an app named by itself ("scratch-2026-10-12-f927b5") is headed by its newest chat's
+ * title instead, and is placed as "Scratch space", not by its machine path.
+ */
+export function placeOf(project: Pick<PickProject, 'folder' | 'chats'>): {
+  name: string
+  place: string
+  scratch: boolean
+} {
+  const { folder } = project
+  if (SCRATCH_NAME.test(folder.name) || SCRATCH_PLACE.test(folder.path)) {
+    const title = project.chats[0]?.title.trim()
+    return { name: title || 'Untitled chat', place: 'Scratch space', scratch: true }
+  }
+  return { name: folder.name, place: shortPath(folder.label), scratch: false }
+}
+
+/** "~\Code\shop\api" stays; a deep path keeps its first part and its last two. */
+export function shortPath(label: string): string {
+  const sep = label.includes('\\') ? '\\' : '/'
+  const parts = label.split(sep)
+  if (parts.length <= 4) return label
+  return [parts[0], '…', ...parts.slice(-2)].join(sep)
 }
 
 /** "3 Dec", or "3 Dec 2024" outside this year. */
