@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -138,6 +139,15 @@ function hashFolder(folder: string): string {
 }
 
 const PROMPT = 'Make the cart survive a sign-out.'
+
+/** Whether two paths are the same folder (macOS hands out /var for /private/var). */
+function isFolder(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return false
+  }
+}
 
 /** The apply that writes, not its check or its list of paths. */
 const isRealApply = (args: string[]) =>
@@ -315,7 +325,7 @@ describe('keeping a run', { timeout: 120_000 }, () => {
     let failApply = true
     const flaky: GitCommand = async (cwd, args, options) => {
       const result = await runGitCommand(cwd, args, options)
-      if (failApply && isRealApply(args) && cwd === repo) {
+      if (failApply && isRealApply(args) && isFolder(cwd, repo)) {
         // The files are written, then the apply dies before it reports.
         return { code: -1, stdout: '', stderr: 'Git did not finish in time.' }
       }
@@ -356,7 +366,7 @@ describe('keeping a run', { timeout: 120_000 }, () => {
     const fake = chats(repo, trees)
     const hang: GitCommand = async (cwd, args, options) => {
       const result = await runGitCommand(cwd, args, options)
-      if (isRealApply(args) && cwd === repo) return new Promise(() => undefined)
+      if (isRealApply(args) && isFolder(cwd, repo)) return new Promise(() => undefined)
       return result
     }
     const store = open(database)
@@ -550,7 +560,7 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     const fake = chats(repo, trees)
     const hang: GitCommand = async (cwd, args, options) => {
       const result = await runGitCommand(cwd, args, options)
-      if (isRealApply(args) && cwd === repo) return new Promise(() => undefined)
+      if (isRealApply(args) && isFolder(cwd, repo)) return new Promise(() => undefined)
       return result
     }
     const store = open(database)
@@ -586,7 +596,7 @@ describe('keeping a run, second review', { timeout: 120_000 }, () => {
     const fake = chats(repo, trees)
     const flaky: GitCommand = async (cwd, args, options) => {
       const result = await runGitCommand(cwd, args, options)
-      if (isRealApply(args) && cwd === repo) {
+      if (isRealApply(args) && isFolder(cwd, repo)) {
         writeFileSync(path.join(cwd, 'file.txt'), 'saved by my editor meanwhile\n')
         return { code: 1, stdout: '', stderr: 'error: unable to write' }
       }
