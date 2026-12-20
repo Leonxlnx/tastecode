@@ -115,6 +115,7 @@ export class Ground {
   private clock = 0
   private scale = 1
   private late = 0
+  private onTime = 0
   private opts: GroundOptions
   private waveAt = -1
   private glowFrom = 0
@@ -244,13 +245,16 @@ export class Ground {
 
   cue(cue: GroundCue) {
     const now = performance.now()
+    // Reduced motion: no wave, no bloom; the work glow is simply on or off.
+    // Software drawing (no GPU) too: there every frame is costly.
+    const calm = this.software || matchMedia('(prefers-reduced-motion: reduce)').matches
     const glowNow = this.glowValue(now)
-    if (cue === 'pulse') this.waveAt = now
-    if (cue === 'bloom') this.bloomAt = now
+    if (cue === 'pulse' && !calm) this.waveAt = now
+    if (cue === 'bloom' && !calm) this.bloomAt = now
     if (cue === 'work' || cue === 'rest') {
-      this.glowFrom = glowNow
       this.glowTo = cue === 'work' ? 1 : 0
-      this.glowAt = now
+      this.glowFrom = calm ? this.glowTo : glowNow
+      this.glowAt = calm ? now - 10_000 : now
     }
     this.request()
   }
@@ -292,12 +296,20 @@ export class Ground {
     }
     const step = this.last ? Math.min(100, now - this.last) : 0
     // A frame that comes much later than asked for lowers the render scale (the picture is soft).
+    // A long run of frames on time raises it again.
     if (this.drawn && (alive || busy) && step > (busy ? 16.7 : 33.3) * 1.6) {
+      this.onTime = 0
       if (++this.late > 8 && this.scale > 0.5) {
         this.scale = Math.max(0.5, this.scale - 0.25)
         this.late = 0
       }
-    } else this.late = Math.max(0, this.late - 1)
+    } else {
+      this.late = Math.max(0, this.late - 1)
+      if (++this.onTime > 240 && this.scale < 1) {
+        this.scale = Math.min(1, this.scale + 0.25)
+        this.onTime = 0
+      }
+    }
     this.last = now
     if (alive) this.clock += step / 1000
     this.draw(now)

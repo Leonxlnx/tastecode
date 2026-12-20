@@ -22,6 +22,8 @@ export const GRADIENT_PICTURES: Record<GradientLook, string> = {
   turned,
 }
 
+let bloomed = false
+
 /**
  * The default backdrop: the app icon's own ground (measured from it, ground.ts), framed in the page.
  * The still picture paints at once; the shader (ground-gl.ts) draws the same picture over it, at the
@@ -40,6 +42,11 @@ export function GradientBackdrop({ look, alive = false }: { look: GradientLook; 
     if (!g) return
     ground.current = g
     g.onFirst = () => (el.dataset['ready'] = 'true')
+    // The first start's first paint: light arrives in the wallpaper (once a session).
+    if (!bloomed && el.closest('.f-onboard')) {
+      bloomed = true
+      g.cue('bloom')
+    }
     const lost = (e: Event) => {
       e.preventDefault()
       delete el.dataset['ready']

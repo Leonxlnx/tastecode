@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { useBackdropAwake } from './awake'
 import { BackdropEffect } from './BackdropEffect'
+import { useGroundCues } from './cues'
 import { useBackdrop } from './config'
 import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
@@ -21,6 +22,7 @@ export function HomeBackdrop() {
   // motion, hidden, unfocused or left alone).
   const alive = gradient && !cfg.still && cfg.effect !== 'dither'
   const moving = useBackdropAwake(drift || alive)
+  useGroundCues(alive)
   const pictureUrl = usePictureUrl()
   if (cfg.source === 'gradient' || cfg.source === 'picture') {
     return (

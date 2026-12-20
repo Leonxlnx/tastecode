@@ -205,9 +205,11 @@ mark = shrink(grow(mark, 3), 3)
 }
 // Its soft edge and shadow.
 mark = grow(mark, 6)
+// The icon tile's own glassy edge (a faint light line a few px in) is not its ground: left out.
+const EDGE = Math.round(N * 0.047)
 const ground = []
-for (let y = 3; y < N - 3; y++)
-  for (let x = 3; x < N - 3; x++) if (!mark[y * N + x]) ground.push(y * N + x)
+for (let y = EDGE; y < N - EDGE; y++)
+  for (let x = EDGE; x < N - EDGE; x++) if (!mark[y * N + x]) ground.push(y * N + x)
 
 // ── 2. the centre: the colour varies least along each ring around it ──
 
@@ -259,7 +261,7 @@ const DR = 2
 const DT = 4
 const TMIN = -130
 const TMAX = 110
-const RMAX = 420
+const RMAX = 560
 const NR = RMAX / DR
 const NT = (TMAX - TMIN) / DT
 const sum = new Float64Array(NR * NT * 3)
@@ -385,6 +387,44 @@ function at(r, th) {
   )
 }
 
+// ── 3b. seen at window size ──
+//
+// Enlarged twenty times, three things the icon gets away with at 256 px read wrong, so the table is graded
+// (measured above before this step; the difference to the icon after it is printed below):
+//  - its cream band (L 0.77, chroma 0.09) reads as grey "mud" next to the saturated bands: chroma is held to at
+//    least CREAM in the light part of the band, hue and lightness kept;
+//  - the faint texture inside the violet disc becomes cloudy blotches: the inside is smoothed more;
+//  - beyond the icon's corner the navy would be one flat field: it keeps falling off, slowly, so it has depth.
+const CREAM = 0.125
+{
+  const soft = smooth(table, 3, 4, 8)
+  for (let r = 0; r < NR; r++) {
+    const rr = (r + 0.5) * DR
+    const inner = Math.min(1, Math.max(0, (185 - rr) / 60))
+    const fall = rr > 300 ? Math.exp(-(rr - 300) / 650) : 1
+    for (let t = 0; t < NT; t++) {
+      const i = (r * NT + t) * 3
+      for (let c = 0; c < 3; c++) table[i + c] += (soft[i + c] - table[i + c]) * inner
+      const [L, a, b] = [table[i], table[i + 1], table[i + 2]]
+      const C = Math.hypot(a, b)
+      const light = Math.min(1, Math.max(0, (L - 0.56) / 0.12))
+      const want = C + (Math.max(C, CREAM) - C) * light
+      const k = C > 1e-6 ? want / C : 1
+      table[i] = L * fall
+      table[i + 1] = a * k
+      table[i + 2] = b * k
+    }
+  }
+  let e = 0
+  for (const i of ground) {
+    const x = (i % N) + 0.5 - CX
+    const y = ((i / N) | 0) + 0.5 - CY
+    const p = at(Math.hypot(x, y), (Math.atan2(y, x) * 180) / Math.PI)
+    e += Math.hypot(p[0] - lab[i * 3], p[1] - lab[i * 3 + 1], p[2] - lab[i * 3 + 2]) * 100
+  }
+  console.log(`graded table vs icon ground: dE mean ${(e / ground.length).toFixed(2)}`)
+}
+
 // ── 4. the framings: where the icon's centre sits relative to the page ──
 //
 // x: from the page's middle, in page heights (negative: to the left); y: from the top, in page heights;
@@ -392,12 +432,12 @@ function at(r, th) {
 // picture is turned (positive: clockwise). Content is centred, so the band keeps its place next to it at any
 // width.
 const FRAMINGS = {
-  logo: { x: -0.88, y: 1.25, scale: 240, turn: 10 },
+  logo: { x: 0, y: 2.0, scale: 190, turn: -40 },
   icon: { x: -0.95, y: 0.98, scale: 256, turn: 0 },
-  rim: { x: -0.99, y: 0.85, scale: 175, turn: 0 },
-  far: { x: -0.79, y: 0.8, scale: 300, turn: -4 },
-  wide: { x: -0.79, y: 1.1, scale: 200, turn: 0 },
-  turned: { x: -0.83, y: -0.25, scale: 260, turn: -75 },
+  rim: { x: -0.6, y: 0.95, scale: 150, turn: 0 },
+  far: { x: -1.0, y: 1.15, scale: 270, turn: 4 },
+  wide: { x: 0, y: 1.75, scale: 200, turn: -40 },
+  turned: { x: -0.9, y: -0.3, scale: 280, turn: 50 },
 }
 
 {
