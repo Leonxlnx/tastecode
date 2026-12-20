@@ -252,6 +252,12 @@ function parseHunks(filePath: string, patch: string, renamed: boolean): ParsedHu
     const body = `${rawLines.slice(1).join('\n')}\n`
     const id = digest(`hunk\0${filePath}\0${match[1]}\0${body}`)
     const applyOldHeader = renamed ? `--- ${newHeader.slice(4)}` : oldHeader
+    // This patch only ever undoes this one hunk. Reversing, git apply starts looking for the
+    // lines at the header's OLD line (the base's): off when other hunks above changed the line
+    // count, and it then takes the nearest place where the same lines stand, which can be
+    // another copy of them. Its old line is set to where the lines are now, so the first place
+    // tried is theirs.
+    const applyRaw = raw.replace(/^@@ -\d+/, `@@ -${match[3]}`)
     return {
       value: {
         id,
@@ -262,7 +268,7 @@ function parseHunks(filePath: string, patch: string, renamed: boolean): ParsedHu
         newLines: Number(match[4] ?? 1),
         lines: values,
       },
-      patch: `${applyOldHeader}\n${newHeader}\n${raw}`,
+      patch: `${applyOldHeader}\n${newHeader}\n${applyRaw}`,
     }
   })
 }

@@ -65,6 +65,28 @@ afterEach(() => {
   rmSync(repo, { recursive: true, force: true })
 })
 
+describe('undoing one of two identical blocks', () => {
+  it('undoes the clicked copy when a hunk above it added lines', async () => {
+    const block = ['a', 'b', 'c', 'd', 'e', 'f']
+    const withX = ['a', 'b', 'c', 'X', 'd', 'e', 'f']
+    const filler = Array.from({ length: 10 }, (_, i) => `filler ${i + 1}`)
+    // Nine added lines: the second block's base line is where the first block is now.
+    const nine = Array.from({ length: 9 }, (_, i) => `agent line ${i + 1}`)
+    const file = (added: string[], first: string[], second: string[]) =>
+      ['top', ...added, ...filler, ...first, 'g1', 'g2', 'g3', ...second, 'end'].join('\n') + '\n'
+    const target = path.join(repo, 'dup.txt')
+    writeFileSync(target, file([], block, block))
+    git('add', 'dup.txt')
+    git('commit', '-m', 'dup')
+    writeFileSync(target, file(nine, withX, withX))
+    const diff = await readSessionDiff(repo, 'thread-1', store)
+    const hunks = diff.files.find((one) => one.path === 'dup.txt')!.hunks
+    expect(hunks).toHaveLength(3)
+    await reviewDiffHunk(repo, 'thread-1', diff.version, 'dup.txt', hunks[2]!.id, 'reject', store)
+    expect(readFileSync(target, 'utf8')).toBe(file(nine, withX, block))
+  })
+})
+
 describe('structured diff review', () => {
   it('shows real hunks for a nested project and excludes sibling changes', async () => {
     const nested = path.join(repo, 'nested project')
