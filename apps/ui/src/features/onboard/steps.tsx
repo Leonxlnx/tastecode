@@ -485,6 +485,14 @@ function ReadyGroup() {
 
 function useChatsView(moves: StepMoves): StepView {
   const imports = useImports()
+  const setup = useSetup()
+  const { agents } = useAgents()
+  // The agents signed in a step ago: their chats start chosen (nothing starts by itself).
+  const signedIds = firstStartRoster(setup.roster)
+    .filter((choice) =>
+      agents.find((one) => one.id === choice.id)?.accounts.some((a) => a.signedIn),
+    )
+    .map((choice) => choice.id)
   const [actions, setActions] = useState<PickerActions | null>(null)
   const offer = offerOf(imports)
   const looking = !imports.known || imports.scanning
@@ -523,6 +531,7 @@ function useChatsView(moves: StepMoves): StepView {
     aside,
     body: (
       <ImportPicker
+        prefer={signedIds}
         surface="bare"
         listHeight={300}
         onActions={setActions}

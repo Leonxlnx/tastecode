@@ -356,10 +356,13 @@ export function Onboarding({
     followFoot()
   }, [step])
 
-  // A sign-in, a state that lights a mark, or the content growing: the marks follow.
+  // A sign-in (the ready group changes) or the roster arriving: the marks follow. Only then:
+  // finding the slots reads layout, and the stores render this many times a second while chats
+  // come in. Growth and window resizes are the ResizeObservers' (below).
+  const signedKey = [...signed].join(' ')
   useLayoutEffect(() => {
     if (shown.current === step) placeMarks('move')
-  })
+  }, [signedKey, roster.length, setup.known])
 
   // The surface follows the step's height in one move; a window resize moves nothing.
   useLayoutEffect(() => {

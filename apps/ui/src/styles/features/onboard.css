@@ -2244,6 +2244,73 @@ button.f-onboard__btn:hover,
   animation: none !important;
 }
 
+/* ---------- Round 4 (after the third critics, on the real wallpaper) ----------
+   The new wallpaper's content side is a navy sky: a plum fill made the glass read as dark
+   boxes. The glass is now light milk that takes its colour from what is behind it (a stronger
+   blur and saturation), with only its lit edge; the words rank by weight (names medium, the
+   ways past regular); the white primary has a tight shadow; the app's mark is larger without a
+   grey edge; success is a small quiet badge; the column keeps one minimum height so the action
+   bar does not hop between the agents and the project step. */
+
+.f-onboard--window {
+  --f-onboard-glass: linear-gradient(rgb(255 255 255 / 11%), rgb(255 255 255 / 6%));
+  --f-onboard-glass-hover: linear-gradient(rgb(255 255 255 / 16%), rgb(255 255 255 / 10%));
+  --f-onboard-glass-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 26%), inset 0 0 0 1px rgb(255 255 255 / 6%),
+    0 30px 70px -34px rgb(4 2 20 / 80%);
+}
+
+.f-onboard__tiles,
+.yl-ip[data-surface='bare'] .yl-ip__rows-box,
+.f-onboard__way,
+.f-onboard__ready {
+  backdrop-filter: blur(28px) saturate(170%);
+}
+
+.f-onboard__box:not([data-hero]) {
+  min-height: 440px;
+}
+
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__hero-acts .f-onboard__skip {
+  font-weight: 400;
+}
+
+.f-onboard__go,
+.f-onboard__hero-acts .f-onboard__go {
+  box-shadow:
+    inset 0 -1px 0 rgb(42 21 72 / 10%),
+    0 1px 2px rgb(4 2 20 / 30%),
+    0 6px 16px -6px rgb(4 2 20 / 45%);
+}
+
+.f-onboard__go[data-quiet],
+.f-onboard__go[data-quiet]:hover {
+  box-shadow: var(--f-onboard-ghost);
+}
+
+.f-onboard__step[data-hero] .f-onboard__mark {
+  width: 112px;
+  height: 112px;
+  border-radius: 26px;
+  box-shadow: 0 26px 60px -16px rgb(4 2 20 / 75%);
+}
+
+.f-onboard__done {
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background: rgb(255 255 255 / 22%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 30%);
+}
+
+.f-onboard__done svg {
+  width: 12px;
+  height: 12px;
+  color: #fff;
+}
+
 /* ---------- The light theme ----------
    The light wallpaper is bright: the words turn to the wallpaper's own deep plum, the dusk under
    them becomes a soft haze of light, the glass is a brighter milk, and the one primary is the

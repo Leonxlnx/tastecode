@@ -66,6 +66,10 @@ export type ImportPreset = 'recent' | 'none' | 'all'
 export type ImportPickerProps = {
   /** What is ticked at first. Default `none`. */
   preset?: ImportPreset
+  /** Agents (by id) whose chats start ticked, on top of the preset: the first start passes the
+      agents the person just signed in to, so its main action is there at first sight. Nothing
+      starts until Bring in is pressed. */
+  prefer?: readonly string[]
   /** A second button beside Bring in, such as the first-start flow's "Skip". */
   onSkip?: () => void
   /** Its words. Default "Not now". */
@@ -260,6 +264,7 @@ type RunState = { kind: 'queued' | 'active' | 'in'; done: number; of: number } |
 
 export function ImportPicker({
   preset = 'none',
+  prefer,
   onSkip,
   skipLabel = 'Not now',
   onFinished,
@@ -288,6 +293,10 @@ export function ImportPicker({
     if (fresh.length) {
       seeded.current = new Set([...seeded.current, ...fresh.map((agent) => agent.source.id)])
       if (preset !== 'none') setChosen((was) => flipped(was, idsIn(fresh, -Infinity), true))
+      else if (prefer?.length) {
+        const mine = fresh.filter((agent) => prefer.includes(agent.source.agent ?? agent.source.id))
+        if (mine.length) setChosen((was) => flipped(was, idsIn(mine, -Infinity), true))
+      }
       if (asked === null && groups.length) {
         const every = SPANS.find((one) =>
           groups.every((agent) => agent.updatedAt >= sinceOf(one.id, now)),

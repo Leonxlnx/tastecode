@@ -188,6 +188,14 @@ describe('Settings › Import chats', () => {
     expect(agents().map((one) => one[0])).not.toContain('T3 Code')
   })
 
+  it('starts with the preferred agents on (the first start: the ones just signed in), and starts nothing', async () => {
+    const { ImportPicker } = await import('../features/imports/ImportPicker')
+    await act(async () => root.render(<ImportPicker prefer={['codex']} />))
+    expect(agents()[0]?.[1]).toBe('false')
+    expect(agents()[1]).toEqual(['Codex', 'true', '1 chat'])
+    expect(bringWords()).not.toBe('Bring in')
+  })
+
   it('switches an agent off again', async () => {
     await draw()
     await click(agent('Codex'))
