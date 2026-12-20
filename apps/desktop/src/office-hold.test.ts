@@ -516,6 +516,33 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
     }
   }, 60000)
 
+  it('asks the Restart Manager only while a watched program cannot be judged by its handles', async () => {
+    const elsewhere = path.join(dir, 'other-r.docx')
+    await writeFile(elsewhere, 'another file')
+    const office = await standIn('standin-r.exe', OPEN_AND_WAIT, elsewhere)
+    try {
+      const rmLines = async (helperArgs: string[]) => {
+        const lines: string[] = []
+        const hold = await holdForOffice(file, script, never, 60000, {
+          isStarter: (program) => /standin-r\.exe$/i.test(program),
+          watch: ['standin-r.exe'],
+          helperArgs,
+          onEvent: (event) => ('end' in event ? undefined : lines.push(event.line)),
+        })
+        hold?.opened()
+        await sleep(8000)
+        hold?.release()
+        return lines.filter((line) => line.startsWith('RM '))
+      }
+      // Judged by its handles (notfound): never asked (-1: no call made) in the first minute.
+      expect(await rmLines([])).toEqual(['RM -1 0'])
+      // Its handles refused: asked (234 with no one listed: only the helper itself has it open).
+      expect(await rmLines(['-RefuseChecks'])).toContain('RM 234 0')
+    } finally {
+      office.kill()
+    }
+  }, 60000)
+
   it('drops a process whose own handle names another parent than the table (an id taken over)', async () => {
     const lines: string[] = []
     const ends: HoldEnd[] = []

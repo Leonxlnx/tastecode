@@ -409,12 +409,15 @@ try {
   $running = @{}
   $nextCheck = @{}
   $nextRm = [DateTime]::UtcNow
+  # Whether a watched program that runs now could not be judged by its handles at the last scan.
+  $unsure = $false
   $firstCheck = @{}
   if ($NoProcessListing) { [OfficeHold]::NoProcessListing = $true }
   if ($SkewSnapshotParents) { [OfficeHold]::SkewParents = $true }
   $lastRm = $null
   $nextScan = [DateTime]::UtcNow
   $openedAt = [DateTime]::UtcNow
+  $nextSafetyRm = $openedAt.AddSeconds(60)
   $identity = [OfficeHold]::Identity($file.SafeFileHandle.DangerousGetHandle())
   $until = [DateTime]::UtcNow.AddMinutes(15)
   while ([DateTime]::UtcNow -lt $until) {
@@ -427,11 +430,19 @@ try {
     # new holder's ancestry): reading it costs real CPU on a laptop.
     $script:fresh = $false
     if ([DateTime]::UtcNow -lt $nextScan) { continue }
-    # The Restart Manager costs about a quarter second of processor time per call: first at once,
-    # then every 5 s in the first 10 s and every 20 s after: the handle check of the watched Office
-    # programs (regular and Starter) is the quick signal, the Restart Manager the second way.
+    # The Restart Manager lists every handle on the system, about a quarter second of processor time
+    # per call: at once, then every 5 s in the first 10 s and every 20 s after. Every program the app
+    # can accept as Office has one of the watched names (office-launcher.ts), and the handle check
+    # below reads those programs' handles directly: with a watch list it runs only while a watched
+    # program that runs could not be judged by its handles (refused, an error, busy), and once a
+    # minute as a second way. Without a watch list it is the only way and keeps its beat.
     $holders = @()
-    if ([DateTime]::UtcNow -ge $nextRm) { $nextRm = [DateTime]::UtcNow.AddSeconds($(if (([DateTime]::UtcNow - $openedAt).TotalSeconds -lt 10) { 5 } else { 20 })); $holders = [OfficeHold]::Holders($Path) }
+    $now = [DateTime]::UtcNow
+    if ($now -ge $nextRm -and ($Watch.Count -eq 0 -or $unsure -or $now -ge $nextSafetyRm)) {
+      $nextRm = $now.AddSeconds($(if (($now - $openedAt).TotalSeconds -lt 10) { 5 } else { 20 }))
+      $nextSafetyRm = $now.AddSeconds(60)
+      $holders = [OfficeHold]::Holders($Path)
+    }
     # What the Restart Manager answered (0 nobody else, 234 someone, else an error), when it changes.
     $rm = "RM $([OfficeHold]::LastResult) $(@($holders).Count)"
     if ($rm -ne $lastRm) { Say $rm; $lastRm = $rm }
@@ -447,6 +458,7 @@ try {
       # Every 2 s for the first 30 s after the open, then every 3 s: a found handle is noticed within
       # about 3 s.
       $nextScan = [DateTime]::UtcNow.AddSeconds($(if (([DateTime]::UtcNow - $openedAt).TotalSeconds -lt 30) { 2 } else { 3 }))
+      $current = @()
       foreach ($name in $Watch) {
         Table; $found = @([OfficeHold]::Named($name))
         foreach ($proc in $found) {
@@ -455,6 +467,7 @@ try {
           # A process is its id AND its start time: a reused id is another process.
           $started = [DateTimeOffset]::new($proc.CreationDate).ToUnixTimeMilliseconds()
           $key = "$id@$started"
+          $current += $key
           if (-not $running.ContainsKey($key)) {
             $running[$key] = ''
             Say "RUNNING $id $(Chain $id) $($proc.ExecutablePath)"
@@ -472,6 +485,8 @@ try {
           $nextCheck[$key] = if ($kind -eq 'refused') { $now.AddSeconds(10) } elseif (($now - $firstCheck[$key]).TotalSeconds -ge 30) { $now.AddSeconds(3) } else { $now }
         }
       }
+      # A refusal, an error or a check still running: the Restart Manager keeps its beat meanwhile.
+      $unsure = @($current | Where-Object { $running[$_] -notmatch '^(found|notfound)\b' }).Count -gt 0
     }
   }
   exit 0
