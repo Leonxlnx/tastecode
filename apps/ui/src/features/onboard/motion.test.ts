@@ -86,6 +86,6 @@ describe('the first start moves', () => {
     expect(copy.querySelector('[id]')).toBeNull()
     expect(copy.querySelector('[data-slot]')).toBeNull()
     expect(copy.style.left).toBe('200px')
-    expect(calls[0]!.keyframes[1]).toMatchObject({ opacity: 0, transform: 'translateX(-12px)' })
+    expect(calls[0]!.keyframes[1]).toMatchObject({ opacity: 0, transform: 'translateY(-8px)' })
   })
 })

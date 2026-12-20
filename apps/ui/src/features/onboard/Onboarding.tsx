@@ -143,8 +143,7 @@ function Foot({
         )}
       </span>
       <Pager at={at} count={count} />
-      {/* The step's own actions swap with its words: keyed, so they come in after the old are out. */}
-      <span className="f-onboard__end" key={view.title}>
+      <span className="f-onboard__end">
         {view.skip && (
           <button
             className="f-onboard__skip"
@@ -156,7 +155,12 @@ function Foot({
           </button>
         )}
         {view.primary && !view.primary.disabled && (
-          <button className="f-onboard__go" data-primary="" onClick={view.primary.run}>
+          <button
+            className="f-onboard__go"
+            data-primary=""
+            data-quiet={view.primary.quiet || undefined}
+            onClick={view.primary.run}
+          >
             {view.primary.label}
           </button>
         )}
@@ -302,7 +306,15 @@ export function Onboarding({
     const again = seen.current.has(step)
     seen.current.add(step)
     el.dataset.enter = first ? 'first' : move?.dir === -1 ? 'back' : again ? 'again' : 'forward'
-    if (box.current) box.current.dataset.dir = move?.dir === -1 ? 'back' : 'forward'
+    const frame = box.current
+    if (frame) {
+      frame.dataset.dir = move?.dir === -1 ? 'back' : 'forward'
+      // No hover from a pointer parked where the new step put a row, until it moves.
+      frame.dataset.still = ''
+      root.current?.addEventListener('pointermove', () => delete frame.dataset.still, {
+        once: true,
+      })
+    }
     if (first && step === 'welcome') {
       gatherDue.current = true
       placeMarks('gather')

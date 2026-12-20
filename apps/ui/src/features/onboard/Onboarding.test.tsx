@@ -170,7 +170,7 @@ describe('the steps', () => {
       folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
     }
     draw()
-    expect(title()).toBe(PRODUCT_NAME)
+    expect(title()).toBe('Every coding agent you use, in one calm place.')
     expect(host.textContent).toContain('Step 1 of 4')
     press('Get started')
     expect(title()).toBe('Your agents')
@@ -229,7 +229,7 @@ describe('the steps', () => {
     expect(button('Back')).toBeUndefined()
     press('Get started')
     press('Back')
-    expect(title()).toBe(PRODUCT_NAME)
+    expect(title()).toBe('Every coding agent you use, in one calm place.')
     press('Get started')
     press('Continue')
     press('Back')
@@ -361,6 +361,8 @@ describe('the earlier chats step', () => {
       expect(host.textContent).toContain('Installing')
       expect(host.querySelector('[role="progressbar"]')).not.toBeNull()
       fake.setup = { ...was, roster, runs: [{ agent: 'codex', kind: 'install', phase: 'failed' }] }
+      act(() => root.unmount())
+      root = createRoot(host)
       draw()
       expect(host.querySelector('[role="progressbar"]')).toBeNull()
       expect(host.querySelector('[aria-label="Codex, Try again"]')).not.toBeNull()
