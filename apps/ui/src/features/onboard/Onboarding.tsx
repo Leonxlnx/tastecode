@@ -16,7 +16,14 @@
  * Enter runs the main action (it has the focus as each step comes up), Tab reaches every
  * control, a screen reader hears each step's name and place.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from 'react'
 import { useNewProject } from '../../projectDialog'
 import { HomeBackdrop } from '../backdrop/home'
 import { WindowControls } from '../../WindowControls'
@@ -43,6 +50,7 @@ function Dots({ at, count }: { at: number; count: number }) {
       {Array.from({ length: count }, (_, index) => (
         <span key={index} className="f-onboard__dot" data-on={index === at || undefined} />
       ))}
+      <span className="f-onboard__here" style={{ '--at': at } as CSSProperties} />
     </span>
   )
 }

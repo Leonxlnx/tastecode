@@ -80,7 +80,7 @@ export function echoOut(from: HTMLElement, layer: HTMLElement, dir: 1 | -1): HTM
     width: `${was.width}px`,
     margin: '0',
   })
-  layer.append(copy)
+  layer.replaceChildren(copy)
   const move = copy.animate(
     [
       { opacity: 1, transform: 'none' },
@@ -88,9 +88,8 @@ export function echoOut(from: HTMLElement, layer: HTMLElement, dir: 1 | -1): HTM
     ],
     { duration: ms('--dur-slow', 260), easing: token('--ease-dock', 'ease-in'), fill: 'forwards' },
   )
-  const drop = () => copy.remove()
-  move.onfinish = drop
-  move.oncancel = drop
+  // Gone once it has played out; a copy left by a move cut short goes with the next one.
+  move.onfinish = () => copy.remove()
   return copy
 }
 

@@ -170,10 +170,9 @@
   place-items: center;
   width: 52px;
   height: 52px;
-  border: 1px solid var(--nd-card-edge);
   border-radius: 15px;
   corner-shape: squircle;
-  background: var(--f-onboard-panel);
+  background: rgb(var(--yl-fg) / 6%);
 }
 
 .f-onboard__mark-agent .yl-logo {
@@ -509,7 +508,7 @@ button.f-onboard__row:hover,
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 0 12px 12px 58px;
+  padding: 0 12px 12px 50px;
 }
 
 .f-onboard__code,
@@ -610,25 +609,30 @@ button.f-onboard__row:hover,
 }
 
 .f-onboard__dots {
+  position: relative;
   display: flex;
   gap: 9px;
 }
 
-/* Where the flow stands: the current dot is a wider pill. It grows by scale from its own
-   middle, so nothing around it is laid out again. */
+/* Where the flow stands: one pill over the dots that travels to the step that is up, so a step
+   change shows its direction; nothing around it is laid out again. */
 .f-onboard__dot {
   width: 5px;
   height: 5px;
   border-radius: 3px;
   background: rgb(var(--yl-fg) / 16%);
-  transition:
-    transform var(--nd-glide-dur) var(--nd-glide),
-    background-color var(--nd-glide-dur) var(--nd-glide);
 }
 
-.f-onboard__dot[data-on] {
-  transform: scaleX(2.6);
+.f-onboard__here {
+  position: absolute;
+  top: 0;
+  left: -4.5px;
+  width: 14px;
+  height: 5px;
+  border-radius: 3px;
   background: var(--nd-text);
+  transform: translateX(calc(var(--at, 0) * 14px));
+  transition: transform var(--dur-rail) var(--ease-rail);
 }
 
 .f-onboard__back,
@@ -856,7 +860,7 @@ button.f-onboard__row:hover,
     opacity: 0.5;
   }
 
-  .f-onboard__dot,
+  .f-onboard__here,
   .f-onboard__agent,
   .f-onboard__act,
   .f-onboard__go,
