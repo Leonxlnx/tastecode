@@ -2247,6 +2247,122 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   outline-offset: 2px;
 }
 
+/* In a started chat the same box, smaller and cleaner: no tray line (the chat's header names
+   its folder), the prompt's text a step smaller, less air above and below it. Send is the
+   same button; with no tray to stand in, it sits at the end of the first line inside the card. */
+.yl-chat[data-docked]::before {
+  display: none;
+}
+
+.yl-chat[data-docked] .yl-chat__paper {
+  inset: 0;
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  box-shadow:
+    0 1px 1.5px rgb(0 0 0 / 4%),
+    0 2px 6px -2px rgb(0 0 0 / 6%);
+}
+
+.yl-chat[data-docked] .yl-chat__paper::before,
+.yl-chat[data-docked] .yl-chat__paper::after {
+  clip-path: none;
+  border-radius: calc(var(--yl-r-panel) + var(--g));
+  corner-shape: squircle;
+}
+
+.yl-chat[data-docked] .yl-chat__field {
+  min-height: 46px;
+  padding: 13px 16px 2px;
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.yl-chat[data-docked] .yl-chat__placeholder {
+  height: 21px;
+  margin-top: 13px;
+}
+
+.yl-chat[data-docked] .yl-chat__ask {
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.yl-chat[data-docked] .yl-chat__row {
+  padding-bottom: 6px;
+}
+
+.yl-chat[data-docked] .yl-chat__send {
+  bottom: 5px;
+}
+
+/* Send stands on the last line here, so a narrow box's model line keeps clear of its column. */
+@container yl-chat (width < 300px) {
+  .yl-chat[data-docked] .yl-chat__model {
+    max-width: calc(100% - var(--yl-send) - var(--yl-send-gap) + 2px);
+    margin-right: calc(var(--yl-send) + var(--yl-send-gap) - 2px);
+  }
+
+  .yl-chat[data-docked] .yl-chat__row {
+    padding-bottom: 6px;
+  }
+
+  /* Beside send the effort keeps its word (a bare chevron read as unfinished, 19 Dec at 903 px
+     with a panel open): when the model and its effort do not fit, the effort goes under the
+     model, right-aligned beside send. */
+  .yl-chat[data-docked] .yl-chat__model {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 2px;
+  }
+
+  .yl-chat[data-docked] .yl-chat__model > .nd-effort-trigger {
+    flex: none;
+  }
+}
+
+/* Narrower still: no hairline left at a line's end, and the two buttons hold their words more
+   closely, so a short pair (Opus 5.5, High) still shares one line beside send. */
+@container yl-chat (width < 256px) {
+  .yl-chat[data-docked] .yl-chat__model {
+    column-gap: 2px;
+  }
+
+  .yl-chat[data-docked] .yl-chat__model > .yl-chat__sep {
+    display: none;
+  }
+
+  .yl-chat[data-docked] .yl-chat__model .yl-chat__part--model,
+  .yl-chat[data-docked] .yl-chat__model .nd-effort-trigger {
+    padding-inline: 6px 4px;
+  }
+}
+
+/* Send takes room on the first line here, so Creatify and the permissions go to their icons a
+   little sooner than on the New chat page (the line stays one down to a 560 px column). */
+@container yl-chat (width < 520px) {
+  .yl-chat[data-docked] .yl-chat__row .f-composer-creatify {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+  }
+
+  .yl-chat[data-docked] .yl-chat__row .f-composer-creatify .yl-chat__name {
+    display: none;
+  }
+}
+
+@container yl-chat (width < 460px) {
+  .yl-chat[data-docked] .yl-chat__row .yl-chat__btn--mode {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+  }
+
+  .yl-chat[data-docked] .yl-chat__row .yl-chat__btn--mode > .nd-swap {
+    display: none;
+  }
+}
+
 .yl-chat__note {
   position: absolute;
   right: 4px;
