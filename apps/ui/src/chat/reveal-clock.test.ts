@@ -5,6 +5,7 @@ import {
   REVEAL_PENDING_ATTRIBUTE,
   REVEAL_VEIL,
   createRevealClock,
+  stalls,
 } from './reveal-clock'
 import { fakeRevealEnvironment as fakeEnvironment, visibleText } from './reveal-clock.fixture'
 
@@ -139,6 +140,27 @@ describe('reveal clock', () => {
     expect(shown).toBe(480)
   })
 
+  it('tells when it came back from a window that stopped drawing for seconds', () => {
+    const fake = fakeEnvironment()
+    const { root, text } = liveRoot()
+    const cursor = createRevealClock(fake.env).attach(root)
+    stalls.at = Number.NEGATIVE_INFINITY
+    text.appendData(prose(3000))
+    cursor.appended(3000)
+    fake.frame(16)
+    fake.frame(300)
+    // A long frame of a slow machine is not a stall.
+    expect(stalls.at).toBe(Number.NEGATIVE_INFINITY)
+    fake.frame(6400)
+    expect(stalls.at).toBe(fake.time)
+    // What arrived is shown at once, and so is what arrives right after.
+    expect(visibleText(root, fake.ranges())).toHaveLength(3000)
+    text.appendData(prose(500))
+    cursor.appended(500)
+    expect(visibleText(root, fake.ranges())).toHaveLength(3500)
+    stalls.at = Number.NEGATIVE_INFINITY
+  })
+
   it('drains a finished reply within 250 ms and reports it once', () => {
     const fake = fakeEnvironment()
     const { root, text } = liveRoot()
@@ -269,6 +291,43 @@ describe('reveal clock', () => {
     expect(onDrained).toHaveBeenCalledOnce()
     expect(fake.ranges()).toHaveLength(0)
     expect(visibleText(root, fake.ranges())).toBe('Run this:tsconst ready = true')
+  })
+
+  it('finds its place again by count when the text it stood in was drawn again', () => {
+    const fake = fakeEnvironment()
+    const { root, text } = liveRoot()
+    const cursor = createRevealClock(fake.env).attach(root)
+    text.appendData('Run this:')
+    const block = document.createElement('div')
+    const bar = document.createElement('span')
+    bar.className = 'f-code-bar'
+    bar.textContent = 'TypeScript Copy'
+    const code = document.createElement('code')
+    const lines = ['const a = 1\n', 'const b = 2\n', 'const c = 3\n']
+    const groups = lines.map((line) => {
+      const group = document.createElement('span')
+      group.append(line)
+      code.append(group)
+      return group
+    })
+    block.append(code, bar)
+    root.append(block)
+    cursor.appended(9 + 36)
+    for (let frame = 0; frame < 6; frame += 1) fake.frame(16)
+    const before = visibleText(root, fake.ranges())
+    expect(before.length).toBeGreaterThan(9)
+    expect(before.length).toBeLessThan(45)
+    // The lines are drawn again (coloured): new nodes, the same text.
+    groups.forEach((group, i) => {
+      group.replaceChildren()
+      const kind = document.createElement('span')
+      kind.append('const')
+      group.append(kind, lines[i]!.slice(5))
+    })
+    cursor.changed()
+    expect(visibleText(root, fake.ranges())).toBe(before)
+    for (let frame = 0; frame < 60; frame += 1) fake.frame(16)
+    expect(visibleText(root, fake.ranges())).toBe(`Run this:${lines.join('')}TypeScript Copy`)
   })
 
   it('never splits a surrogate pair', () => {

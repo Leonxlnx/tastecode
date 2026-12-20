@@ -342,7 +342,9 @@ it('hides a deleted chat from every reader from the first transaction on', () =>
   expect(staged.recoverInterruptedThreads()).toEqual(atOnce.recoverInterruptedThreads())
   staged.close()
   atOnce.close()
-})
+  // About 0.3 s on a quiet machine, but it builds and reads three databases synchronously and
+  // ran past 20 s on a hosted Windows runner whose disk was busy. Speed is not what it proves.
+}, 60_000)
 
 it('resumes a delete that a quit interrupted', async () => {
   const { root, seeded, location } = prepare()
@@ -471,8 +473,10 @@ it('answers other work between turns of at most one budget', async () => {
   expect(Math.max(...removed)).toBeLessThanOrEqual(THREAD_DELETE_TURN_BUDGET / 4)
   expect(removed.filter((n) => n > 0).length).toBeGreaterThanOrEqual(3)
   expect(ticks).toBeGreaterThanOrEqual(2)
-  // Measured 20-75 ms a turn of 1,000 events on a 500 MB library; CI gets a wide margin.
-  expect(longest.ms).toBeLessThan(250)
+  // The bound on a turn is the budget above, in cost units. Wall time on a shared runner is
+  // not a measure of it (one turn took 431 ms on a busy hosted runner): this only catches a
+  // turn gone badly wrong. TASTECODE_DELETE_BENCH=1 below holds the 250 ms on a real library.
+  expect(longest.ms).toBeLessThan(2_000)
 })
 
 // Building the chat takes a minute or two, so it runs on request: TASTECODE_DELETE_BENCH=1.

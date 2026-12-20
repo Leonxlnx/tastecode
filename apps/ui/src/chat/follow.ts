@@ -1,6 +1,9 @@
 import { reducedMotion } from '../pages/motion'
+import { AFTER_STALL_MS, STALL_MS, stalls } from './reveal-clock'
 
 const FOLLOW_MS = 70
+// After a stall (two of its own frames, or the reveal clock's, STALL_MS apart) the follower
+// jumps to the end for AFTER_STALL_MS instead of gliding (see `stalls`).
 const NEAR = 48
 /** The most the follower's own glide moves the view in one frame near the end (a long frame or
     a chunk of text laid out at once used to give a step of 45 px or more); a block walking to
@@ -20,6 +23,8 @@ export const GREW = 'yl-grew'
     STEP, from the frame after it asked, when no block walks any more. */
 export const walks = { held: false }
 const FAR_STEP = 36
+/** What a walking block moves in a frame (glide.tsx). */
+const WALK = 16
 
 export type Follower = {
   toEnd: (anyway?: boolean) => void
@@ -42,6 +47,8 @@ export function followEnd(
   // What blocks above the end grew since the last layout (GREW), and the box's height then.
   let grew = 0
   let tall = box.clientHeight
+  // Sent to the end (Latest, a message sent): it glides there however far away it is.
+  let sent = false
   const end = () => box.scrollHeight - box.clientHeight
   const place = (top: number) => {
     at = top
@@ -54,7 +61,15 @@ export function followEnd(
     const gap = end() - at
     if (gap < 0.5) {
       walks.held = false
+      sent = false
       return place(end())
+    }
+    if (now - last > STALL_MS || now - stalls.at < AFTER_STALL_MS) {
+      last = now
+      walks.held = false
+      place(end())
+      frame = requestAnimationFrame(tick)
+      return
     }
     const passed = Math.min(64, Math.max(1, now - last))
     last = now
@@ -65,11 +80,19 @@ export function followEnd(
     // Behind with the walks waiting, it moves at FAR_STEP per 60th of a second whatever the
     // display's frame rate (at 120 Hz the curve alone gave 12 px a frame).
     const fast = free ? Math.max(move, Math.min(gap, (FAR_STEP * passed) / 16)) : move
-    place(at + Math.min(fast, Math.max(free ? FAR_STEP : STEP, gap / 8)))
+    // While blocks still walk (not held yet), they may add their WALK to this frame after it: its
+    // own step leaves room for that under 40 px, and a pixel for the view snapping to the
+    // screen's pixels (sent to the end, it goes an eighth of the way).
+    const glide = Math.max(free ? FAR_STEP : STEP, gap / 8)
+    const own = free || sent ? glide : Math.min(40 - WALK - 1, glide)
+    place(at + Math.min(fast, own))
     frame = requestAnimationFrame(tick)
   }
   const toEnd = (anyway = false) => {
-    if (anyway) stuck = true
+    if (anyway) {
+      stuck = true
+      sent = true
+    }
     if (!stuck) return
     if (reducedMotion()) return place(end())
     if (frame) return
@@ -101,6 +124,16 @@ export function followEnd(
     grew = 0
     tall = now
     if (inner.querySelector('[data-stay]')) return
+    // More than the box shows laid out at once while following (what piled up while the window
+    // drew slowly or not at all): at a glide's pace the newest line stayed under the chat box.
+    const behind = end() - (frame ? at : box.scrollTop)
+    if (stuck && (performance.now() - stalls.at < AFTER_STALL_MS || (!sent && behind > now))) {
+      walks.held = false
+      place(end())
+      // With its frame asked for, the scroll this causes is known as its own: text laid out
+      // before that scroll event no longer reads as the reader scrolling away from the end.
+      return toEnd()
+    }
     if (stuck && shift > 0 && !reducedMotion())
       place(Math.min(end(), (frame ? at : box.scrollTop) + shift))
     toEnd()
@@ -114,6 +147,7 @@ export function followEnd(
     toEnd,
     hold: () => {
       stuck = false
+      sent = false
       walks.held = false
       cancelAnimationFrame(frame)
       frame = 0

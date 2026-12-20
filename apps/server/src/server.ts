@@ -53,7 +53,12 @@ import { Store } from './store.js'
 import { createProjectFolderWatch } from './project-folders.js'
 import { createProjectListProjector, type ProjectListState } from './project-list.js'
 import { browseFolders } from './project-browser.js'
-import { createChatFolder, isChatFolder, repositoryCandidates } from './chat-folder.js'
+import {
+  createChatFolder,
+  isChatFolder,
+  removeEmptyChatFolder,
+  repositoryCandidates,
+} from './chat-folder.js'
 import { chatFoldersRoot } from './product-paths.js'
 import {
   DEFAULT_PHONE_PORT,
@@ -1010,6 +1015,7 @@ export function startServer(
         'resumes' in source && source.resumes === false ? [source.provider] : [],
       ),
     ),
+    offered: providerOffered,
     readers: [
       // OpenCode's saved chats come from its history source, like the other providers'.
       createT3CodeReader({
@@ -1939,9 +1945,12 @@ export function startServer(
         // when the project is added again. Running processes still need an
         // owner, so stop them — but do not archive the chats, or none of them
         // could be continued after the project is added back.
+        const chatless = store.threads(p.path).length === 0
         await Promise.all(store.threads(p.path).map((thread) => orchestrator.stopThread(thread.id)))
         orchestrator.forgetProject(p.path)
         store.removeProject(p.path)
+        // A folder made for a chat that never started goes with it, while it is empty.
+        if (chatless) removeEmptyChatFolder(chatFolders, p.path)
         return {}
       }
 

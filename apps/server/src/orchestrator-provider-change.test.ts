@@ -598,10 +598,13 @@ describe('moving a chat to another provider', () => {
     const started = Date.now()
     await orchestrator.sendTurn(chat.id, 'Continue', [], { model: 'provider/model' })
 
-    expect(Date.now() - started).toBeLessThan(5_000)
+    // The engine never answers, so a handover that held for it would never be sent. The wait
+    // gives up after MODEL_WINDOW_WAIT_MS (2 s); the bound and the test's budget leave room for
+    // git and the store on a loaded runner, where 5 s for the whole test ran out.
+    expect(Date.now() - started).toBeLessThan(20_000)
     expect(sessions.at(-1)!.sent[0]).toContain('ZEBRA-1')
     await orchestrator.disposeAll()
-  })
+  }, 30_000)
 
   it('fits the handover into an engine that limits its prompt', async () => {
     const repo = repository()

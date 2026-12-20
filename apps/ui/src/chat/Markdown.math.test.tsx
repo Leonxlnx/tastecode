@@ -86,6 +86,17 @@ $$\int_0^1 x\,dx$$`)
     )
   })
 
+  it('draws an interval and a primed letter between dollars, as a real agent writes them', () => {
+    show(
+      "Compared with bisection on $[1, 2]$, which is slower. Newton needs $f'$ and $y''$; " +
+        'on $(0, 1]$ and $(a, b)$ it converges.\n\nIt costs $5 and $10, or $5-$10; US$5. Set $HOME.',
+    )
+    expect(drawn().map(tex)).toEqual(['[1, 2]', "f'", "y''", '(0, 1]', '(a, b)'])
+    expect(box.textContent).not.toContain('$[1, 2]$')
+    expect(box.textContent).not.toContain("$f'$")
+    expect(box.textContent).toContain('It costs $5 and $10, or $5-$10; US$5. Set $HOME.')
+  })
+
   it('leaves prices, variables and code alone', () => {
     show(
       'It costs $5 and $10, or US$5; cost $3 today. Set $HOME and $PATH.\n\n' +

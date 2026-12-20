@@ -226,6 +226,70 @@ describe('reset terminals', () => {
     }
   })
 
+  it('never follows a junction put in place of its limit-reset folder, at a reset or at start', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'harness-limit-reset-'))
+    const target = mkdtempSync(path.join(os.tmpdir(), 'harness-limit-reset-target-'))
+    const run = vi.spyOn(TerminalManager.prototype, 'run').mockReturnValue('reset-term')
+    const orchestrator = new Orchestrator(new Store(':memory:'), {
+      onEvent: () => {},
+      onLog: () => {},
+      onLogin: () => {},
+      mcpConfig: new McpConfigStore(path.join(root, 'mcp.json')),
+      worktreeRoot: path.join(root, 'trees'),
+      limitResetRoot: root,
+    })
+    try {
+      // Someone else's folders that happen to carry our names, in the junction's target.
+      mkdirSync(path.join(target, 'reset-abc123'))
+      writeFileSync(path.join(target, 'reset-abc123', 'theirs.txt'), 'x')
+      mkdirSync(path.join(target, 'reset-def456'))
+      symlinkSync(target, path.join(root, 'limit-reset'), 'junction')
+      const before = readdirSync(target).sort()
+
+      // The sweep at start.
+      const log: string[] = []
+      expect(sweepResetFolders(root, new Set(), { log: (line) => log.push(line) })).toBe(0)
+      expect(log.join('\n')).toMatch(/not a plain folder/)
+      expect(orchestrator.sweepLimitResetFolders()).toBe(0)
+      expect(readdirSync(target).sort()).toEqual(before)
+
+      // The sweep at a reset: nothing swept, and no reset opened through the junction.
+      const start = vi.fn(() => 't1')
+      expect(() =>
+        openInFreshFolder(new LimitResets(), 'claude-code@default', root, start, () => {}),
+      ).toThrow(LimitResetError)
+      expect(() =>
+        orchestrator.launchLimitReset(
+          'claude-code@acc-2',
+          'claude /limit-reset',
+          100,
+          30,
+          {},
+          () => {},
+        ),
+      ).toThrow(LimitResetError)
+      expect(start).not.toHaveBeenCalled()
+      expect(run).not.toHaveBeenCalled()
+      expect(readdirSync(target).sort()).toEqual(before)
+      expect(readdirSync(path.join(target, 'reset-abc123'))).toEqual(['theirs.txt'])
+    } finally {
+      run.mockRestore()
+      await orchestrator.disposeAll()
+      rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
+      rmSync(target, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
+    }
+  })
+
+  it('sweeps nothing when its limit-reset folder is a file', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'harness-limit-reset-'))
+    try {
+      writeFileSync(path.join(root, 'limit-reset'), 'x')
+      expect(sweepResetFolders(root)).toBe(0)
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
+    }
+  })
+
   it('never throws when a folder cannot be removed, and tries again later', () => {
     const later: Array<{ run: () => void; ms: number }> = []
     const log = vi.fn()

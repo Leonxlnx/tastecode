@@ -263,7 +263,7 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
       }
       expect(free).toBe(true)
       expect(lines.some((line) => /^RUNNING \d+ \S+ .*standin-a\.exe$/i.test(line))).toBe(true)
-      expect(lines.some((line) => /^HANDLES \d+ found \d+$/.test(line))).toBe(true)
+      expect(lines.some((line) => /^HANDLES \d+@\d+ found \d+ via process$/.test(line))).toBe(true)
       expect(ends.map((end) => end.reason)).toEqual(['starter'])
     } finally {
       office.kill()
@@ -286,12 +286,14 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
       hold?.opened()
       await sleep(5000)
       expect(await held()).toBe(true)
-      expect(lines.some((line) => /^HANDLES \d+ notfound \d+$/.test(line))).toBe(true)
+      expect(lines.some((line) => /^HANDLES \d+@\d+ notfound \d+ via process$/.test(line))).toBe(
+        true,
+      )
       await sleep(4500)
       expect(ends).toHaveLength(1)
       expect(ends[0]).toMatchObject({
         reason: 'ceiling',
-        handles: expect.stringMatching(/standin-b\.exe notfound/i),
+        handles: expect.stringMatching(/standin-b\.exe notfound \d+ via process/i),
       })
     } finally {
       other.kill()
@@ -318,6 +320,159 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
       expect(Date.now() - began).toBeLessThan(12000)
     } finally {
       piper.kill()
+    }
+  }, 60000)
+  it('starts no second handle check while the last one still runs (a check that hangs)', async () => {
+    const lines: string[] = []
+    const hold = await holdForOffice(file, script, never, 60000, {
+      isStarter: (program) => /standin-d\.exe$/i.test(program),
+      watch: ['standin-d.exe'],
+      // Each check sleeps 4 s inside, the loop waits 0.5 s for it.
+      helperArgs: ['-CheckLimitMs', '500', '-CheckDelayMs', '4000'],
+      onEvent: (event) => ('end' in event ? undefined : lines.push(event.line)),
+    })
+    const office = await standIn('standin-d.exe', OPEN_AND_WAIT, file)
+    try {
+      hold?.opened()
+      const checks = () => lines.filter((line) => /^HANDLES \d+@\d+ /.test(line))
+      for (let tries = 0; tries < 60 && !checks().some((line) => line.endsWith(' busy')); tries++)
+        await sleep(250)
+      await sleep(2500)
+      expect(checks().some((line) => line.endsWith(' busy'))).toBe(true)
+      // Said once while it stays busy, not every second; one timeout per hanging check.
+      expect(checks().filter((line) => line.endsWith(' error timeout')).length).toBeLessThanOrEqual(
+        2,
+      )
+      expect(checks().filter((line) => line.endsWith(' busy')).length).toBeLessThanOrEqual(2)
+      expect(await held()).toBe(true)
+      hold?.release()
+    } finally {
+      office.kill()
+    }
+  }, 60000)
+
+  it('never takes a found for a reused id, and names a refusal in the ceiling line', async () => {
+    // A stand-in helper that reports an accepted Starter 77 started at 1000, then a "found" for a
+    // process 77 started at 2000 (the id reused), then that its own 77 refused handle access.
+    const fake = path.join(dir, 'fake-reuse.ps1')
+    const image = Buffer.from('Q:\\Office14\\WINWORDC.EXE', 'utf8').toString('base64')
+    await writeFile(
+      fake,
+      [
+        'param([string]$Path)',
+        "[Console]::Out.WriteLine('HELD'); [Console]::Out.Flush()",
+        '$null = [Console]::In.ReadLine()',
+        `[Console]::Out.WriteLine('RUNNING 77 77@1000@${image} Q:\\Office14\\WINWORDC.EXE')`,
+        "[Console]::Out.WriteLine('HANDLES 77@2000 found 3')",
+        "[Console]::Out.WriteLine('HANDLES 77@1000 refused 5'); [Console]::Out.Flush()",
+        'while ($null -ne [Console]::In.ReadLine()) { }',
+        '',
+      ].join('\n'),
+    )
+    const ends: HoldEnd[] = []
+    const hold = await holdForOffice(file, fake, never, 3000, {
+      isStarter: (program) => /WINWORDC\.EXE$/i.test(program),
+      onEvent: (event) => ('end' in event ? ends.push(event.end) : undefined),
+    })
+    hold?.opened()
+    for (let tries = 0; tries < 40 && ends.length === 0; tries++) await sleep(250)
+    expect(ends).toEqual([{ reason: 'ceiling', handles: 'WINWORDC.EXE refused 5' }])
+    expect(holdEndText('.docx', ends[0] ?? { reason: 'ceiling' })).toContain(
+      'handle check: WINWORDC.EXE refused 5',
+    )
+  }, 30000)
+  it('falls back to the system-wide listing when listing one process is refused, and says so', async () => {
+    const lines: string[] = []
+    const ends: HoldEnd[] = []
+    const hold = await holdForOffice(file, script, never, 60000, {
+      isStarter: (program) => /standin-f\.exe$/i.test(program),
+      watch: ['standin-f.exe'],
+      helperArgs: ['-NoProcessListing'],
+      onEvent: (event) => ('end' in event ? ends.push(event.end) : lines.push(event.line)),
+    })
+    hold?.opened()
+    const office = await standIn('standin-f.exe', OPEN_AND_WAIT, file)
+    try {
+      for (let tries = 0; tries < 80 && ends.length === 0; tries++) await sleep(250)
+      expect(lines.some((line) => /^HANDLES \d+@\d+ found \d+ via system$/.test(line))).toBe(true)
+      expect(ends.map((end) => end.reason)).toEqual(['starter'])
+    } finally {
+      office.kill()
+    }
+  }, 60000)
+
+  it('checks a refusing process only every 10 s, and says the refusal once', async () => {
+    const lines: string[] = []
+    const hold = await holdForOffice(file, script, never, 60000, {
+      isStarter: (program) => /standin-g\.exe$/i.test(program),
+      watch: ['standin-g.exe'],
+      helperArgs: ['-RefuseChecks', '-TraceChecks'],
+      onEvent: (event) => ('end' in event ? undefined : lines.push(event.line)),
+    })
+    const office = await standIn('standin-g.exe', OPEN_AND_WAIT, file)
+    try {
+      hold?.opened()
+      await sleep(24000)
+      const checks = lines.filter((line) => line.startsWith('CHECK '))
+      // About one at the start and one 10 s and 20 s later; never one per scan.
+      expect(checks.length).toBeGreaterThanOrEqual(2)
+      expect(checks.length).toBeLessThanOrEqual(3)
+      expect(lines.filter((line) => / refused 5$/.test(line))).toHaveLength(1)
+      hold?.release()
+    } finally {
+      office.kill()
+    }
+  }, 60000)
+
+  it('checks every 3 s once 30 s have passed without a find', async () => {
+    const lines: string[] = []
+    const hold = await holdForOffice(file, script, never, 60000, {
+      isStarter: (program) => /standin-h\.exe$/i.test(program),
+      watch: ['standin-h.exe'],
+      helperArgs: ['-TraceChecks'],
+      onEvent: (event) => ('end' in event ? undefined : lines.push(event.line)),
+    })
+    const elsewhere = path.join(dir, 'other-h.docx')
+    await writeFile(elsewhere, 'another file')
+    const office = await standIn('standin-h.exe', OPEN_AND_WAIT, elsewhere)
+    try {
+      hold?.opened()
+      await sleep(45000)
+      const times = lines
+        .filter((line) => line.startsWith('CHECK '))
+        .map((line) => Number(line.split(' ')[2]))
+      const late = times.filter((ms) => ms > 33000)
+      for (let i = 1; i < late.length; i++)
+        expect((late[i] ?? 0) - (late[i - 1] ?? 0)).toBeGreaterThanOrEqual(2900)
+      expect(late.length).toBeGreaterThanOrEqual(2)
+      hold?.release()
+    } finally {
+      office.kill()
+    }
+  }, 70000)
+  it('lets go within about three seconds once a regular Office (accepted by isOffice) has THIS file open', async () => {
+    const ends: HoldEnd[] = []
+    const hold = await holdForOffice(
+      file,
+      script,
+      async (program) => /standin-w\.exe$/i.test(program),
+      60000,
+      {
+        isStarter: () => false,
+        watch: ['standin-w.exe'],
+        onEvent: (event) => ('end' in event ? ends.push(event.end) : undefined),
+      },
+    )
+    hold?.opened()
+    await sleep(12000) // past the Restart Manager's quick first ten seconds
+    const office = await standIn('standin-w.exe', OPEN_AND_WAIT, file)
+    try {
+      const began = Date.now()
+      for (let tries = 0; tries < 60 && ends.length === 0; tries++) await sleep(100)
+      expect(ends.map((end) => end.reason)).toEqual(['office'])
+      expect(Date.now() - began).toBeLessThan(4500)
+    } finally {
+      office.kill()
     }
   }, 60000)
   it('says ceiling when no Office program ever takes the file, and released when the app lets go', async () => {

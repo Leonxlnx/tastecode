@@ -320,7 +320,7 @@ describe('Claude Agent SDK session', () => {
       const logs: string[] = []
       adapter.on('log', (line) => logs.push(line))
       try {
-        await expect(
+        const starting = expect(
           adapter.startThread('/repo', {
             mcpServers: [
               {
@@ -335,8 +335,16 @@ describe('Claude Agent SDK session', () => {
             ],
             mcpCredentials: { token: secret },
           }),
-        ).rejects.toThrow('cannot continue: [REDACTED]')
-        if (phase !== 'factory') {
+        )
+        if (phase === 'status' || phase === 'configure') await starting.resolves.toBeDefined()
+        else await starting.rejects.toThrow('cannot continue: [REDACTED]')
+        if (phase === 'status' || phase === 'configure') {
+          // A server that fails does not fail the start: the chat runs and says which one.
+          expect(fake.queries[0]!.closed).toBe(false)
+          expect(adapter.mcpStartIssue?.servers).toEqual(['remote'])
+          expect(adapter.mcpStartIssue?.why).toContain('[REDACTED]')
+          expect(adapter.mcpStartIssue?.why).not.toContain(secret)
+        } else if (phase !== 'factory') {
           expect(fake.queries[0]!.closed).toBe(true)
           expect(fake.inputs[0]!.options.abortController!.signal.aborted).toBe(true)
           expect((await fake.inputs[0]!.prompt[Symbol.asyncIterator]().next()).done).toBe(true)
@@ -439,11 +447,11 @@ describe('Claude Agent SDK session', () => {
   })
 
   it.each(['status', 'configure'] as const)(
-    'bounds a stalled MCP %s and closes the bootstrap',
+    'starts without a stalled MCP %s, names it and closes the bootstrap',
     async (phase) => {
       const fake = harness()
       const adapter = new ClaudeCodeAdapter({
-        startupTimeoutMs: 25,
+        mcpActivateMs: 25,
         createQuery(input) {
           const query = fake.createQuery(input) as FakeQuery
           vi.spyOn(
@@ -464,10 +472,13 @@ describe('Claude Agent SDK session', () => {
               },
             ],
           }),
-        ).rejects.toThrow(
-          'Claude Code started, but the project MCP servers did not connect within 1 second.',
-        )
-        expect(fake.queries[0]!.closed).toBe(true)
+        ).resolves.toBeDefined()
+        // Claude Code started: the chat runs, without waiting for the slow server.
+        expect(fake.queries[0]!.closed).toBe(false)
+        expect(adapter.mcpStartIssue).toEqual({
+          servers: ['remote'],
+          why: 'not connected after 1 second',
+        })
         expect(
           (await vi.mocked(createClaudeMcpBootstrap).mock.results.at(-1)!.value).close,
         ).toHaveBeenCalled()

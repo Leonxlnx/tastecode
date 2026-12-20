@@ -70,6 +70,9 @@ function extrasOf(
   }
 }
 
+/** How often a CLI sign-in under way has its account's sign-in read (watchCliSignIn). */
+const CLI_SIGN_IN_CHECK_MS = 6_000
+
 export function createAgentsService(deps: {
   connection: Connection
   roster: RosterStore
@@ -78,6 +81,8 @@ export function createAgentsService(deps: {
   completeWithinMs?: number
   /** For tests: when an open limit-reset dialog's account has its limits read again. */
   resetReread?: Partial<ResetReread>
+  /** For tests: how often a CLI sign-in under way has its account's sign-in read. */
+  cliSignInCheckMs?: number
 }): {
   handle(message: AgentsClientMessage): void
   /** Reads one account's sign-in now, past the quiet time: a turn of it just failed. */
@@ -291,6 +296,37 @@ export function createAgentsService(deps: {
     }
     watchCli()
     say()
+    if (signing.get(key)?.cli) watchCliSignIn(source, account)
+  }
+
+  /**
+   * A CLI sign-in is read while it runs, and once the account reads signed in its terminal is
+   * ended: some tools stay open after signing in (agy goes on into its own session), and the
+   * row then said "Signing in" until the person pressed Cancel. One read at a time.
+   */
+  function watchCliSignIn(source: Source, account: string) {
+    const key = accountKey(source.id, account)
+    let reading = false
+    const timer = setInterval(() => {
+      const state = signing.get(key)
+      if (!state?.cli) {
+        clearInterval(timer)
+        return
+      }
+      if (reading) return
+      reading = true
+      void readAuth(source, account)
+        .then(() => {
+          const read = auth.get(key)
+          if (signing.get(key)?.cli && read && 'signedIn' in read && read.signedIn === true) {
+            clearInterval(timer)
+            return cancel(source, account)
+          }
+        })
+        .finally(() => {
+          reading = false
+        })
+    }, deps.cliSignInCheckMs ?? CLI_SIGN_IN_CHECK_MS)
   }
 
   /** A CLI sign-in's place in the install store, from its `accountKey`. */

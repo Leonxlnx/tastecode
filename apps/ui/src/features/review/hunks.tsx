@@ -43,6 +43,9 @@ export const HUNK_WORDS = {
  */
 const OWN_WRITE_MS = 3000
 
+/** A file's hunks as one string, to tell whether they changed. */
+const hunkIds = (file: ReviewFile) => file.hunks.map((hunk) => hunk.id).join()
+
 /** One line over the list: an undo with its Put back, or why an action did nothing. */
 export type HunkNote = {
   id: number
@@ -98,6 +101,13 @@ export function useHunkReview(
   const [files, setFiles] = useState<Map<string, ReviewFile>>(new Map())
   const [busy, setBusy] = useState<string | null>(null)
   const [notes, setNotes] = useState<HunkNote[]>([])
+  /**
+   * The lines of files an action changed, as the server read them after writing, with when
+   * they came: Changes draws them until its own read of that file, asked after them, arrives.
+   */
+  const [fresh, setFresh] = useState<
+    ReadonlyMap<string, { patch: string; at: number; hunks: string }>
+  >(new Map())
   const noteId = useRef(0)
   const latest = useRef(0)
   /** When an action that wrote files was answered (its answer carries the list), or 0. */
@@ -112,6 +122,7 @@ export function useHunkReview(
   useEffect(() => {
     setFiles(new Map())
     setNotes([])
+    setFresh(new Map())
   }, [chat])
 
   // Read with the folder's changes, while a file is open to draw them in. An action's answer
@@ -124,7 +135,19 @@ export function useHunkReview(
     if (answered > 0 && performance.now() - answered < OWN_WRITE_MS) return
     const asked = ++latest.current
     void request((id) => ({ type: 'chat.diff', id, chat }), 'chat.review').then((answer) => {
-      if (asked === latest.current) take(answer.files)
+      if (asked !== latest.current) return
+      take(answer.files)
+      // A file whose hunks are no longer those the lines were sent with changed since: those
+      // lines give way (Changes reads the file itself).
+      const now = new Map((answer.files ?? []).map((file) => [file.path, hunkIds(file)]))
+      if (answer.files)
+        setFresh((all) => {
+          const stale = [...all].filter(([path, one]) => (now.get(path) ?? '') !== one.hunks)
+          if (stale.length === 0) return all
+          const next = new Map(all)
+          for (const [path] of stale) next.delete(path)
+          return next
+        })
     })
   }, [on, open, chat, changed, take])
 
@@ -148,6 +171,17 @@ export function useHunkReview(
       const answer = await request(make, 'chat.reviewed')
       latest.current++
       take(answer.files)
+      const patches = answer.patches
+      if (answer.ok && patches) {
+        const at = performance.now()
+        const listed = new Map((answer.files ?? []).map((file) => [file.path, hunkIds(file)]))
+        setFresh((all) => {
+          const next = new Map(all)
+          for (const [path, patch] of Object.entries(patches))
+            next.set(path, { patch, at, hunks: listed.get(path) ?? '' })
+          return next
+        })
+      }
       if (answer.ok) done(answer)
       else note(answer.error ?? 'Nothing was changed.', { tone: 'warn' })
       ownWrite.current = answer.ok && writes && answer.files ? performance.now() : 0
@@ -201,6 +235,23 @@ export function useHunkReview(
 
   const dismiss = (target: HunkNote) => setNotes((all) => all.filter((one) => one.id !== target.id))
 
+  /** The folder changed: no lines an action sent are kept. */
+  const forget = useCallback(() => setFresh((all) => (all.size ? new Map() : all)), [])
+
+  /**
+   * Changes read `path` itself (or tried to), asked at `askedAt`: lines an action sent before
+   * that give way.
+   */
+  const settle = useCallback((path: string, askedAt: number) => {
+    setFresh((all) => {
+      const one = all.get(path)
+      if (!one || one.at > askedAt) return all
+      const next = new Map(all)
+      next.delete(path)
+      return next
+    })
+  }, [])
+
   return {
     /** The server's changed files, by path, as last read. */
     files,
@@ -208,6 +259,10 @@ export function useHunkReview(
     notes,
     putBack,
     dismiss,
+    /** The lines an action's answer gave for `path`, while Changes hasn't read them since. */
+    fresh: (path: string) => fresh.get(path)?.patch,
+    settle,
+    forget,
     busy: busy !== null,
     running,
   }

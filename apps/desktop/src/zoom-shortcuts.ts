@@ -1,5 +1,5 @@
 export type ZoomAction = 'in' | 'out' | 'reset'
-export const DEFAULT_ZOOM_FACTOR = 1.1
+export const DEFAULT_ZOOM_FACTOR = 1
 
 export function isZoomAction(value: unknown): value is ZoomAction {
   return value === 'in' || value === 'out' || value === 'reset'

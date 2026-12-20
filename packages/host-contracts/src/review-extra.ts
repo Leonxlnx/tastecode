@@ -48,6 +48,12 @@ export type ReviewHostMessage =
       id: string
       ok: boolean
       files?: ReviewFile[]
+      /**
+       * The lines of each file the action changed, as the server read them from disk after
+       * writing (from the first `@@`; '' when the file no longer differs), by path. Changes
+       * draws them until its own read of that file arrives.
+       */
+      patches?: Record<string, string>
       undo?: string
       error?: string
     }

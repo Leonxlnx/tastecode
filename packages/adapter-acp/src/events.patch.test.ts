@@ -7,7 +7,10 @@ import type { DomainEvent } from '@harness/contracts'
 import { Streamer } from './events.js'
 import type { SessionUpdate } from './protocol.js'
 
-describe('ACP reversible patches', () => {
+// The reversal tests start git twice each (init, apply); on a loaded hosted Windows runner a git
+// start alone can take seconds, and one ran past the default 5 s. Speed is not what any test
+// here proves.
+describe('ACP reversible patches', { timeout: 30_000 }, () => {
   it.each([
     ['old\n', 'new\n'],
     ['old', 'new'],
