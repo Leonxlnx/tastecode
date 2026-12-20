@@ -406,7 +406,8 @@ describe('an agent row: few words, one action', () => {
       agent({ signedIn: null, problem: 'Claude Code exited (code 1)' }),
       undefined,
     )
-    expect(row.tone).toBe('problem')
+    expect(row).toMatchObject({ tone: 'problem', text: 'Not ready' })
+    expect(row.hint).toBeTruthy()
     expect(row.act?.label).toBe('Sign in')
   })
 

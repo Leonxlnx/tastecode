@@ -171,10 +171,13 @@ export function rowState(
         run: () => cancelSignIn(agent.id, account.id),
       },
     }
+  // The reason in a few words; the tool's own sentence ("CLI could not start. Check the
+  // executable…") only on hover.
   if (account?.problem)
     return {
       tone: 'problem',
-      text: plainProblem(account.problem),
+      text: 'Not ready',
+      hint: plainProblem(account.problem),
       ...(signIn ? { act: signIn } : {}),
     }
   if (account?.signedIn) return { tone: 'ready', text: 'Signed in', hint: nameOf(agent, account) }
