@@ -101,8 +101,7 @@
   user-select: none;
 }
 
-.yl-backdrop--picture::after,
-.yl-backdrop--dither[data-base='picture']::after {
+.yl-backdrop--picture::after {
   --yl-shade: 12 12 16;
   content: '';
   position: absolute;
@@ -115,8 +114,7 @@
   );
 }
 
-:root:not([data-theme='dark']) .yl-backdrop--picture::after,
-:root:not([data-theme='dark']) .yl-backdrop--dither[data-base='picture']::after {
+:root:not([data-theme='dark']) .yl-backdrop--picture::after {
   --yl-shade: 255 255 255;
 }
 
@@ -462,22 +460,24 @@
   border-radius: 4px;
 }
 
-/* New chat's heading is loose text on the picture: over the Bright gradient or a picture (dark theme)
-   it gets one very soft, wide shadow in the picture's navy (the default Logo needs none: 5.5:1).
-   Nothing changes on the plain ground, in a chat or in the prompt bar. */
+/* New chat's loose text (its heading and the note under it) sits on the picture: over the gradient
+   or a picture (dark theme) it gets one soft, wide shadow in the picture's navy, close enough to the
+   glyphs to hold the small note at 4.5:1. Nothing changes on the plain ground or in a chat. */
 :root[data-theme='dark']
-  .nd-body:has(> .yl-backdrop--gradient[data-look='bright'])
-  .f-home-line__text,
-:root[data-theme='dark'] .nd-body:has(> .yl-backdrop--picture) .f-home-line__text {
+  .nd-body:has(> .yl-backdrop--gradient)
+  :is(.f-home-line__text, .yl-chat__note),
+:root[data-theme='dark']
+  .nd-body:has(> .yl-backdrop--picture)
+  :is(.f-home-line__text, .yl-chat__note) {
   text-shadow:
-    0 0 22px rgb(20 24 60 / 75%),
-    0 0 52px rgb(20 24 60 / 55%);
+    0 0 3px rgb(14 16 44 / 90%),
+    0 0 10px rgb(14 16 44 / 80%),
+    0 0 28px rgb(20 24 60 / 65%);
 }
-
 /* One short line under the chosen background or effect. */
 .yl-bg__hint {
-  margin: -6px 14px 6px;
+  margin: -6px 12px 6px 14px;
   color: var(--nd-text-2);
   font: 400 12px / 16px var(--font-ui);
-  text-align: center;
+  text-align: left;
 }
