@@ -27,6 +27,7 @@ import {
   isIndeterminate,
   type ApprovalMode,
   type ProviderId,
+  type ParamsOf,
   type ResultOf,
   type ThreadSettings,
 } from '../core/dev'
@@ -105,6 +106,12 @@ const LEFT_QUEUE_MS = 1500
 export const STARTED_MS = 10_000
 /** The most of a pasted file sent as text (the host's limit). */
 const PASTED_MAX = 200_000
+
+/** A new chat's agent, account, model, effort and approval mode, as `thread.start` takes them. */
+export type RunSetup = Pick<
+  ParamsOf<'thread.start'>,
+  'provider' | 'agent' | 'connectionId' | 'accountId' | 'model' | 'effort' | 'serviceTier'
+> & { approval: ApprovalMode }
 
 const MODES: Record<ChatMode, ApprovalMode> = {
   ask: 'ask',
@@ -206,6 +213,11 @@ export function createChatService(deps: {
   /** What the server starts a chat with for a window's setup, as `thread.start` gets it
       here; undefined when no agent is set up to run it. */
   serverSetup(setup: ChatSetup): ServerChatSetup | undefined
+  /**
+   * What `thread.start` would be told for a chat box setup: the agent, account, model, effort
+   * and approval mode, the way a new chat starts. Absent when no agent can run it.
+   */
+  runSetup(setup: ChatSetup): RunSetup | undefined
 } {
   const { connection, projects, roster, emit } = deps
   const places = deps.places ?? ARCHIVED_BY_YOU
@@ -1702,6 +1714,20 @@ export function createChatService(deps: {
     }
   }
 
+  function runSetup(setup: ChatSetup): RunSetup | undefined {
+    const source = sourceFor(setup)
+    const ref = source ? parseSourceId(source) : undefined
+    if (!source || !ref) return undefined
+    return {
+      provider: ref.provider,
+      ...(ref.agent ? { agent: ref.agent } : {}),
+      ...(ref.connectionId ? { connectionId: ref.connectionId } : {}),
+      ...(setup.account ? { accountId: setup.account } : {}),
+      approval: MODES[setup.mode] ?? 'ask',
+      ...choice(setup, source),
+    }
+  }
+
   // New chats whose start failed before the window last closed: back in the list, marked
   // failed, with why above their box (their words are the box's kept draft).
   for (const { summary, setup, why } of failedStarts.all()) {
@@ -1718,6 +1744,7 @@ export function createChatService(deps: {
   return {
     handle,
     threadOf,
+    runSetup,
     onThread(listener) {
       started.add(listener)
       return () => void started.delete(listener)

@@ -20,6 +20,7 @@ import {
   BrowserIcon,
   ChangesIcon,
   FilesIcon,
+  ForkIcon,
   InfoIcon,
   PlusIcon,
   SideChatIcon,
@@ -51,6 +52,7 @@ const SimulatorPane = lazy(() =>
 const DevicesPane = lazy(() => import('./panel/Devices').then((m) => ({ default: m.DevicesPane })))
 const TasksPane = lazy(() => import('./panel/Tasks').then((m) => ({ default: m.TasksPane })))
 const HelpersPane = lazy(() => import('./panel/Agents').then((m) => ({ default: m.HelpersPane })))
+const RunsPane = lazy(() => import('./panel/Runs').then((m) => ({ default: m.RunsPane })))
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -122,6 +124,14 @@ const PANES = [
     icon: TasksIcon,
     pane: TasksPane,
     keys: { key: 't', shift: true },
+  },
+  {
+    id: 'runs',
+    label: 'Parallel runs',
+    tab: 'Runs',
+    icon: ForkIcon,
+    pane: RunsPane,
+    keys: { key: 'u', shift: true },
   },
   {
     id: 'helpers',

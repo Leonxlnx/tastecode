@@ -26,7 +26,11 @@ const MAC = /Mac|iP/.test(navigator.platform)
     folder, shown open and selected in Files' tree. */
 export type FileAsk = { root: string; path: string; line?: number; col?: number; dir?: boolean }
 
-export type PanelAsk = { tool: 'browser'; url: string } | ({ tool: 'files' } & FileAsk)
+export type PanelAsk =
+  | { tool: 'browser'; url: string }
+  | ({ tool: 'files' } & FileAsk)
+  /** The groups of parallel runs, just after one started. */
+  | { tool: 'runs' }
 
 type Tool = PanelAsk['tool']
 
