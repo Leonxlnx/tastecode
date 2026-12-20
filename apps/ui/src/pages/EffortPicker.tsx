@@ -11,6 +11,7 @@ import '../styles/effort.css'
 import { bezier, reducedMotion } from './motion'
 import { ChevronIcon } from './NavIcons'
 import { SwapText } from './SwapText'
+import { useModeOf } from '../features/agentset/modes'
 
 const W = 220
 const H = 32
@@ -179,10 +180,13 @@ type EffortProps = {
   value: number
   onChange: (index: number) => void
   version: string
+  /** The model's key, for a mode it offers beside its effort (Claude Code's Ultracode). */
+  mode?: string
 }
 
 export function EffortPicker(props: EffortProps) {
   const { levels, value } = props
+  const mode = useModeOf(props.mode)
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [covered, setCovered] = useState(false)
@@ -212,8 +216,9 @@ export function EffortPicker(props: EffortProps) {
         className="nd-model__part nd-effort-trigger"
         aria-haspopup="dialog"
         aria-expanded={open || undefined}
-        aria-label={`Effort: ${levels[value]}`}
+        aria-label={`Effort: ${levels[value]}${mode?.on ? `, ${mode.name} on` : ''}`}
         data-covered={covered || undefined}
+        data-mode={mode?.on || undefined}
         onClick={(e) => {
           if (open) return
           const swept = sweepOut(e.currentTarget)
@@ -226,7 +231,12 @@ export function EffortPicker(props: EffortProps) {
           setCovered(true)
         }}
       >
-        <SwapText text={levels[shown]!} dir={moved.current.dir} still={covered} />
+        {/* While the mode is on the chip says so, before the level it runs at. */}
+        <SwapText
+          text={mode?.on ? `${mode.name} · ${levels[shown]!}` : levels[shown]!}
+          dir={moved.current.dir}
+          still={covered}
+        />
         <ChevronIcon size={14} />
       </button>
       {open &&
@@ -235,6 +245,7 @@ export function EffortPicker(props: EffortProps) {
         createPortal(
           <EffortPopup
             {...props}
+            modeRow={mode}
             anchor={trigger.current}
             onLeaving={() => {
               window.clearTimeout(holding.current)
@@ -256,6 +267,7 @@ export function EffortPicker(props: EffortProps) {
 
 function EffortPopup(
   props: EffortProps & {
+    modeRow: ReturnType<typeof useModeOf>
     anchor: HTMLElement
     onLeaving: () => void
     onClose: (focusBack: boolean) => void
@@ -423,7 +435,7 @@ function EffortPopup(
     const box = panel.current
     if (!box || reducedMotion()) return done()
     for (const inside of box.querySelectorAll(
-      '.nd-effort__tab, .nd-effort__label-clip, .nd-effort__track',
+      '.nd-effort__tab, .nd-effort__label-clip, .nd-effort__track, .nd-effort__mode',
     )) {
       inside.animate([{ opacity: 1 }, { opacity: 0 }], {
         duration: INSIDES_OUT,
@@ -653,6 +665,22 @@ function EffortPopup(
           </span>
         </div>
       </div>
+      {/* A mode the model offers beside its effort (Ultracode): one switch row under the
+          slider, its own name and the agent's words as the tip; the level stays as chosen. */}
+      {props.modeRow && (
+        <button
+          type="button"
+          role="switch"
+          className="nd-effort__mode"
+          aria-checked={props.modeRow.on}
+          title={props.modeRow.description}
+          style={{ width: W }}
+          onClick={() => props.modeRow?.set(!props.modeRow.on)}
+        >
+          <span className="nd-effort__mode-name">{props.modeRow.name}</span>
+          <span className="yl-switch" data-on={props.modeRow.on || undefined} aria-hidden />
+        </button>
+      )}
     </div>
   )
 }

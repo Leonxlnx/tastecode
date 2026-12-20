@@ -323,6 +323,54 @@
   }
 }
 
+/* A mode the model offers beside its effort (Ultracode): a second pill under the slider on the
+   slider's own surface, its name and a switch; it follows the slider in, after the glide. */
+.nd-effort__mode {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 32px;
+  margin-top: 6px;
+  padding: 0 11px 0 14px;
+  border-radius: 16px;
+  background: var(--nd-effort-track);
+  box-shadow: inset 0 0 0 0.5px var(--nd-effort-line);
+  color: var(--nd-effort-level);
+  font: 450 12px / 1 var(--font-ui);
+  cursor: pointer;
+  outline: none;
+  animation: nd-effort-mode-in 220ms ease-out 140ms both;
+  transition: color var(--dur-hover) ease;
+}
+
+.nd-effort__mode:hover,
+.nd-effort__mode[aria-checked='true'] {
+  color: var(--nd-effort-version);
+}
+
+.nd-effort__mode:focus-visible {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: 2px;
+}
+
+.nd-effort__mode .yl-switch:not([data-on]) {
+  background: light-dark(#d4d5da, #3a3a3c);
+}
+
+@keyframes nd-effort-mode-in {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nd-effort__mode {
+    animation: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nd-roll__item,
   .nd-effort__label .nd-roll__item {

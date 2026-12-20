@@ -29,7 +29,8 @@ const roster = {
 }
 vi.mock('../../agents', () => ({ agentsNow: () => roster, logoFor: () => '' }))
 
-const { ModeSwitch, setMode, modeTierOf } = await import('./modes')
+const { setMode, modeTierOf } = await import('./modes')
+const { EffortPicker } = await import('../../pages/EffortPicker')
 const { tierFor, setFast } = await import('./fast')
 const { modelKey } = await import('../../models')
 
@@ -58,20 +59,48 @@ describe('a mode beside the effort', () => {
     expect(tierFor(modelKey('codex', 'm'))).toEqual({ tier: 'priority' })
   })
 
-  it('shows a switch with the mode’s own name and words, and nothing without one', () => {
-    const host = document.createElement('div')
-    document.body.append(host)
-    const root = createRoot(host)
-    act(() => root.render(<ModeSwitch value={modelKey('claude-code', 'm')} />))
-    const button = host.querySelector('button')!
-    expect(button.textContent).toBe('Ultracode')
-    expect(button.title).toBe('Ultracode: Dynamic workflows on every task, at any effort')
-    expect(button.getAttribute('aria-pressed')).toBe('false')
-    act(() => button.click())
-    expect(button.getAttribute('aria-pressed')).toBe('true')
+  it('lives inside the effort control: a switch row under the slider, the chip says so while on', async () => {
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+    proto['getAnimations'] ??= () => []
+    proto['animate'] ??= () => ({ finished: Promise.resolve(), cancel: () => {} })
+    const nd = document.createElement('div')
+    nd.className = 'nd'
+    const row = document.createElement('div')
+    row.className = 'nd-model'
+    nd.append(row)
+    document.body.append(nd)
+    const root = createRoot(row)
+    const picker = (key: string) => (
+      <EffortPicker
+        levels={['Low', 'High']}
+        value={1}
+        onChange={() => {}}
+        version="5.5"
+        mode={key}
+      />
+    )
+    await act(async () => root.render(picker(modelKey('claude-code', 'm'))))
+    const chip = row.querySelector<HTMLButtonElement>('.nd-effort-trigger')!
+    expect(chip.getAttribute('aria-label')).toBe('Effort: High')
+    // Nothing of the mode stands in the bar itself.
+    expect(row.textContent).not.toContain('Ultracode')
+    await act(async () => chip.click())
+    const sw = nd.querySelector<HTMLButtonElement>('.nd-effort [role="switch"]')!
+    expect(sw.textContent).toBe('Ultracode')
+    expect(sw.title).toBe('Dynamic workflows on every task, at any effort')
+    expect(sw.getAttribute('aria-checked')).toBe('false')
+    await act(async () => sw.click())
+    expect(sw.getAttribute('aria-checked')).toBe('true')
     expect(tierFor(modelKey('claude-code', 'm'))).toEqual({ tier: 'ultracode' })
-    act(() => root.render(<ModeSwitch value={modelKey('plain', 'm')} />))
-    expect(host.querySelector('button')).toBeNull()
-    act(() => root.unmount())
+    expect(chip.getAttribute('aria-label')).toBe('Effort: High, Ultracode on')
+    expect(chip.hasAttribute('data-mode')).toBe(true)
+    await act(async () => root.unmount())
+    // A model without the mode has no switch row.
+    const again = createRoot(row)
+    await act(async () => again.render(picker(modelKey('plain', 'm'))))
+    await act(async () => row.querySelector<HTMLButtonElement>('.nd-effort-trigger')!.click())
+    expect(nd.querySelector('.nd-effort [role="switch"]')).toBeNull()
+    await act(async () => again.unmount())
+    nd.remove()
   })
 })
