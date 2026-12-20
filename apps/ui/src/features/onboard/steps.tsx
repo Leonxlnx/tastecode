@@ -476,7 +476,7 @@ function ReadyGroup() {
     <span className="f-onboard__ready" aria-label={`${plural(signed.length, 'agent')} ready`}>
       {signed.map((choice) => (
         <span key={choice.id} className="f-onboard__ready-mark" title={choice.name}>
-          <Slot id={choice.id} size={18} />
+          <Slot id={choice.id} size={20} />
         </span>
       ))}
     </span>

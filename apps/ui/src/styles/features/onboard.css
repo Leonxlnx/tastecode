@@ -1877,9 +1877,18 @@ button.f-onboard__btn:hover {
   --f-onboard-glow: 0 0 0 2px rgb(255 255 255 / 55%), 0 0 22px 2px rgb(255 255 255 / 22%);
 }
 
+/* One top and one height for every step (the welcome centred inside it), so no step change
+   moves the column: the old words leave exactly where they stood. */
 .f-onboard__stage {
-  align-items: center;
-  padding: 72px 32px 56px;
+  align-items: start;
+  padding: max(56px, calc((100vh - 600px) / 2)) 32px 56px;
+}
+
+/* The welcome centres itself inside its own step, so the content (and the layer the leaving
+   words are copied into) keeps one top on every step. */
+.f-onboard__step[data-hero] {
+  justify-content: center;
+  min-height: min(600px, calc(100vh - 112px));
 }
 
 .f-onboard__box {
@@ -1887,7 +1896,7 @@ button.f-onboard__btn:hover {
 }
 
 .f-onboard__box:not([data-hero]) {
-  min-height: min(600px, calc(100vh - 140px));
+  min-height: min(600px, calc(100vh - 112px));
 }
 
 .f-onboard__step[data-hero] .f-onboard__mark {
@@ -2070,6 +2079,152 @@ button.f-onboard__btn:hover {
 
 .f-onboard__step[data-step='chats'][data-enter] .yl-ip__agent {
   animation-delay: calc(var(--f-onboard-out) + 80ms + var(--r, 0) * 45ms);
+}
+
+/* ---------- Round 3 (after the second critics) ----------
+   Glass tinted from the wallpaper's own hue (a deep plum under a little milk) with a light blur
+   on the sheets that stand still; no tile inside a tile; secondary actions as ghost pills; the
+   white primary without a dark shadow; the action bar 40 px under its content (it travels when
+   the content changes, motion.ts moveFoot); new words start while the old are nearly gone. */
+
+.f-onboard--window {
+  --f-onboard-glass:
+    linear-gradient(rgb(255 255 255 / 10%), rgb(255 255 255 / 5%)), rgb(38 12 72 / 34%);
+  --f-onboard-glass-hover:
+    linear-gradient(rgb(255 255 255 / 15%), rgb(255 255 255 / 9%)), rgb(38 12 72 / 34%);
+  --f-onboard-glass-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 22%), inset 0 0 0 1px rgb(255 255 255 / 5%),
+    0 30px 70px -30px rgb(8 2 28 / 75%);
+  --f-onboard-ghost: inset 0 0 0 1px rgb(255 255 255 / 26%);
+}
+
+.f-onboard__box {
+  --f-onboard-out: 140ms;
+}
+
+.f-onboard__box:not([data-hero]) {
+  min-height: 0;
+}
+
+.f-onboard__box:not([data-hero]) .f-onboard__foot {
+  margin-top: 0;
+  padding-top: 40px;
+}
+
+/* A sheet that stands still gets a light blur of the wallpaper behind it. */
+.f-onboard__tiles,
+.yl-ip[data-surface='bare'] .yl-ip__rows-box,
+.f-onboard__way,
+.f-onboard__ready {
+  backdrop-filter: blur(18px) saturate(140%);
+}
+
+.f-onboard__tile[data-tone='ready'] {
+  background: transparent;
+}
+
+/* Secondary actions: ghost pills that fill on hover. */
+.f-onboard__btn,
+.f-onboard__go[data-quiet],
+.f-onboard__go[data-quiet]:hover {
+  background: transparent;
+  box-shadow: var(--f-onboard-ghost);
+}
+
+.f-onboard__tile:has(.f-onboard__hit:hover) .f-onboard__btn,
+button.f-onboard__btn:hover,
+.f-onboard__go[data-quiet]:hover {
+  background: rgb(255 255 255 / 12%);
+}
+
+.f-onboard__btn {
+  border-radius: 999px;
+  padding: 0 16px;
+}
+
+/* The white primary: plum text, a soft light around it, no dark drop shadow. */
+.f-onboard__go,
+.f-onboard__hero-acts .f-onboard__go {
+  border-radius: 999px;
+  color: #2a1548;
+  box-shadow:
+    inset 0 -1px 0 rgb(42 21 72 / 10%),
+    0 10px 34px -12px rgb(255 255 255 / 45%);
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 520ms var(--ease-out) 180ms,
+    color 520ms var(--ease-out) 180ms;
+}
+
+.f-onboard__go[data-quiet] {
+  color: #fff;
+  transition-delay: 0ms;
+}
+
+.f-onboard__go:active {
+  box-shadow:
+    inset 0 -1px 0 rgb(42 21 72 / 10%),
+    0 4px 16px -8px rgb(255 255 255 / 40%);
+}
+
+/* The account line comes after the name has moved up for it: never two lines on one. */
+.f-onboard__tile-words .f-onboard__name {
+  transition-duration: 380ms;
+}
+
+.f-onboard__tile-words:not([data-single]) .f-onboard__state {
+  transition: opacity 300ms var(--ease-out) 160ms;
+}
+
+/* The agents signed in ride along as one small glass pill above a later step's title. */
+.f-onboard__ready {
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: var(--f-onboard-glass);
+  box-shadow: var(--f-onboard-glass-shadow);
+}
+
+/* The ways in: centred cards, the icon over the name. */
+.f-onboard__way {
+  align-items: center;
+  justify-content: center;
+  min-height: 152px;
+  text-align: center;
+}
+
+.f-onboard__way-icon {
+  margin-bottom: 16px;
+}
+
+.f-onboard__way-name {
+  margin-top: 0;
+}
+
+/* The picker's head controls on the wallpaper: small glass pills. */
+.yl-ip[data-surface='bare'] .yl-ip__when,
+.yl-ip[data-surface='bare'] .yl-ip__more {
+  border-radius: 999px;
+  background: rgb(255 255 255 / 8%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%);
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__head {
+  margin-inline: 0;
+}
+
+.f-onboard--window:has(.f-onboard__step[data-enter='first'][data-hero]) .f-onboard__dawn {
+  animation: f-onboard-dawn-soft 900ms cubic-bezier(0.2, 0, 0.2, 1) both;
+}
+
+@keyframes f-onboard-dawn-soft {
+  from {
+    opacity: 0.88;
+  }
+
+  to {
+    opacity: 0;
+  }
 }
 
 /* Asked for again from Settings: no dark, no light arriving; the layer itself comes in over the

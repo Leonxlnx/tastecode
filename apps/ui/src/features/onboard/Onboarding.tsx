@@ -36,6 +36,7 @@ import { finishOnboard, goToStep, STEPS, useOnboardAsked, useOnboardKept, type S
 import { useStepView, WelcomeMark, type StepMoves, type StepView } from './steps'
 import {
   leaveInto,
+  moveFoot,
   placeFlock,
   resizeSurface,
   spotsOf,
@@ -220,6 +221,15 @@ export function Onboarding({
   const shown = useRef<Step | null>(null)
   const height = useRef(0)
   const placed = useRef(new Map<string, Spot | null>())
+  // Where the foot stood (its offset in the column), so it can travel when the content changes.
+  const footAt = useRef<number | null>(null)
+  const followFoot = () => {
+    const foot = box.current?.querySelector<HTMLElement>('.f-onboard__foot')
+    if (!foot) return void (footAt.current = null)
+    const now = foot.offsetTop
+    if (footAt.current !== null) moveFoot(foot, footAt.current, now)
+    footAt.current = now
+  }
   // The welcome's gathering waits until its places are laid out (the steps' styles load with them).
   const gatherDue = useRef(false)
   const [leaving, setLeaving] = useState(false)
@@ -343,6 +353,7 @@ export function Onboarding({
       placeMarks('gather')
       if (gatherDue.current) requestAnimationFrame(() => placeMarks('gather'))
     } else placeMarks(first ? 'instant' : 'move')
+    followFoot()
   }, [step])
 
   // A sign-in, a state that lights a mark, or the content growing: the marks follow.
@@ -362,6 +373,7 @@ export function Onboarding({
       resizeSurface(panel, height.current, now)
       height.current = now
       placeMarks('move')
+      followFoot()
     })
     const fit = new ResizeObserver(() => placeMarks('instant'))
     grow.observe(el)

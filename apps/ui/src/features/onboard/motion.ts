@@ -41,7 +41,7 @@ const easeOut = () => token('--ease-out', 'cubic-bezier(0.23, 1, 0.32, 1)')
 const dock = () => token('--ease-dock', 'cubic-bezier(0.45, 0, 0.2, 1)')
 
 /** How long the leaving words take; the new words wait this long (onboard.css, --f-onboard-out). */
-export const WORDS_OUT_MS = 200
+export const WORDS_OUT_MS = 180
 
 /** When the six marks start to gather on the first paint: after the light, the app's mark and
     the promise (onboard.css times those to this). */
@@ -71,16 +71,6 @@ export function spotsOf(within: HTMLElement, layer: HTMLElement): Map<string, Sp
   }
   return spots
 }
-
-/** Where each mark was scattered before the welcome gathers it: around its place, near and far. */
-const SCATTER: readonly [number, number][] = [
-  [-190, 70],
-  [-120, 110],
-  [-50, 90],
-  [50, 100],
-  [120, 120],
-  [190, 80],
-]
 
 export type FlockMove = 'gather' | 'move' | 'instant'
 
@@ -122,15 +112,14 @@ export function placeFlock(
     } else el.style.opacity = '0'
     if (still) continue
     if (how === 'gather' && to) {
-      const [dx, dy] = SCATTER[index % SCATTER.length]!
+      // The gathering: from one shared baseline just under the row, left to right, no scatter.
       el.animate(
         [
-          { transform: transformOf({ ...to, x: to.x + dx, y: to.y + dy }), opacity: 0 },
-          { opacity: 1, offset: 0.45 },
+          { transform: transformOf({ ...to, y: to.y + 18, size: to.size * 0.86 }), opacity: 0 },
+          { opacity: 1, offset: 0.5 },
           { transform: transformOf(to), opacity: 1 },
         ],
-        // The gathering: slightly offset, no overshoot.
-        { duration: 900, delay: GATHER_AT + index * 55, easing: easeOut(), fill: 'backwards' },
+        { duration: 760, delay: GATHER_AT + index * 55, easing: easeOut(), fill: 'backwards' },
       )
     } else if (to && was) {
       el.animate(
@@ -164,6 +153,18 @@ export function resizeSurface(surface: HTMLElement, from: number, to: number) {
     duration: ms('--dur-rail', 380) + 60,
     easing: rail(),
   })
+}
+
+/** The foot (Back, the main action, the dots) travels to where the new content ends, in one
+    move from where it stood (its layout moved at once; this plays the difference). */
+export function moveFoot(foot: HTMLElement, from: number, to: number) {
+  if (stillMotion() || Math.abs(from - to) < 1) return
+  for (const one of foot.getAnimations?.() ?? []) if (one.id === 'f-onboard-foot') one.cancel()
+  const move = foot.animate([{ transform: `translateY(${from - to}px)` }, { transform: 'none' }], {
+    duration: 600,
+    easing: rail(),
+  })
+  move.id = 'f-onboard-foot'
 }
 
 /** The leaving step's words as a still copy that is fully gone before the new words come in. */
