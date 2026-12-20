@@ -385,18 +385,36 @@ describe('a long chat in the column', () => {
     expect(document.querySelector('[data-item="x5"]')).toBeTruthy()
   })
 
-  it('draws a page of earlier turns at once when the column starts at the first turn', async () => {
+  it('draws a page of earlier turns a few at a time when the column starts at the first turn', async () => {
     await open(turns(71, 100))
     expect(drawn()).toHaveLength(30)
     const seen = atTop()
     await history(turns(41, 100))
     await wait()
-    // Drawn whole, as before (those far from the screen have left again): nothing moved, and
-    // the chat is as tall as all of it drawn.
+    // Only the newest ten of the page are drawn at once (thirty laid out together made one
+    // long frame): nothing moved, and the chat is as tall as what is drawn.
     expect(atTop()).toEqual(seen)
-    expect(total).toBe(heightOf2(41, 100) + extra())
-    await scrollTo(0)
+    expect(total).toBe(heightOf2(61, 100) + extra())
+    // The rest come in as you near the top, keeping what you see in place.
+    for (let step = 0; step < 10 && drawn()[0] !== 'u41'; step++) {
+      box().scrollTop = 0
+      const here = atTop()
+      await act(() => {
+        box().dispatchEvent(new Event('scroll'))
+      })
+      await wait()
+      expect(atTop()).toEqual(here)
+    }
     expect(drawn()[0]).toBe('u41')
+  })
+
+  it('draws earlier turns a few at a time in a short chat too', async () => {
+    await open(turns(86, 100))
+    await history(turns(66, 100))
+    await wait()
+    expect(drawn()[0]).toBe('u76')
+    for (let step = 0; step < 10 && drawn()[0] !== 'u66'; step++) await scrollTo(0)
+    expect(drawn()[0]).toBe('u66')
   })
 
   it("doesn't draw earlier turns that come in all at once while you're at the end", async () => {
