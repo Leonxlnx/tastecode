@@ -6,7 +6,7 @@
  */
 import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Agent, AgentChoice, AgentRun, SignInTerminal } from '@yolren/contracts'
-import { cancelSignIn, nameOf, logoFor, signIn as signInTo, useAgents } from '../../agents'
+import { cancelSignIn, nameOf, signIn as signInTo, useAgents } from '../../agents'
 import { pickFolder } from '../../host'
 import { RunningIcon } from '../../icons'
 import {
