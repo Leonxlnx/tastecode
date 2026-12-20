@@ -28,7 +28,11 @@ type ToolState = {
   title?: string
   output?: string
   finished?: boolean
+  /** A web search: what was searched and the pages it found, as far as they have arrived. */
+  search?: WebSearch
 }
+
+type WebSearch = { query?: string; sources?: string[] }
 
 export class Streamer {
   #turnId: string
@@ -204,12 +208,14 @@ export class Streamer {
     const chunk = outputOf(update.content)
     const output = chunk ? (known.output ? `${known.output}${chunk}` : chunk) : known.output
     const finished = update.status === 'completed' || update.status === 'failed'
+    const search = webSearchOf(update, title, known.search)
     this.#tools.set(id, {
       itemId: known.itemId,
       ...(kind ? { kind } : {}),
       ...(title ? { title } : {}),
       ...(output ? { output } : {}),
       ...(finished ? { finished } : {}),
+      ...(search ? { search } : {}),
     })
 
     const type = (kind && KIND_TO_ITEM.get(kind)) ?? 'tool_call'
@@ -229,7 +235,16 @@ export class Streamer {
       createdAt: Date.now(),
     }
 
-    if (type === 'command') {
+    if (search) {
+      // Written the way a Claude Code web search reads (tool-call-text.ts): the tool, its
+      // query as arguments, then what it found, so the row names the query and opens to it.
+      item.text = [
+        'WebSearch',
+        ...(search.query ? [JSON.stringify({ query: search.query })] : []),
+        ...(search.sources ?? []),
+        ...(output ? [output] : []),
+      ].join('\n')
+    } else if (type === 'command') {
       // The title is the only place the command line appears; `rawInput` is
       // agent-specific and not reliably present.
       item.command = title ?? 'command'
@@ -239,7 +254,7 @@ export class Streamer {
       item.text = title ?? 'tool'
     }
 
-    if (output) item.text = item.text ? `${item.text}\n${output}` : output
+    if (output && !search) item.text = item.text ? `${item.text}\n${output}` : output
 
     if (finished) this.#running.delete(id)
     else this.#running.set(id, item)
@@ -317,6 +332,56 @@ export class Streamer {
     }
     return [...this.#files.values()].map((file) => file.patch).join('')
   }
+}
+
+/** Grok's titles for its web searches: "Web search: <term>" (built in, run by xAI) and
+    `Web search: "<query>"` (its client tool); the term may be empty and never filled in. */
+const WEB_SEARCH_TITLE = /^web search:?\s*/i
+
+/**
+ * What a web search call searched and found, merged with what earlier frames said, or
+ * undefined when the call is no web search. Read from the fields Grok's own client reads
+ * (grok.exe, xai-grok-pager acp/tracker.rs): `search_term` or `query` in the input, the
+ * Responses API `action` (`/action/query`, `/action/sources`) in the input or the output,
+ * else the term after "Web search:" in the title.
+ */
+function webSearchOf(
+  update: SessionUpdate,
+  title: string | undefined,
+  known: WebSearch | undefined,
+): WebSearch | undefined {
+  const input = record(update.rawInput)
+  const output = record(update.rawOutput)
+  const action = { ...record(input.action), ...record(output.action) }
+  const titled = title !== undefined && WEB_SEARCH_TITLE.test(title)
+  if (!known && !titled && action.type !== 'search') return undefined
+  const fromTitle = titled ? title.replace(WEB_SEARCH_TITLE, '').replace(/^"(.*)"$/, '$1') : ''
+  const query =
+    [input.query, input.search_term, action.query, output.query, fromTitle]
+      .map((value) => (typeof value === 'string' ? value.trim() : ''))
+      .find(Boolean) ?? known?.query
+  const found = sourcesOf(action.sources ?? output.sources)
+  const sources = found.length > 0 ? found : known?.sources
+  return { ...(query ? { query } : {}), ...(sources ? { sources } : {}) }
+}
+
+/** The pages a search found, one line each: "Title - https://…" or the address alone. */
+function sourcesOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    if (typeof entry === 'string') return entry.trim() ? [entry.trim()] : []
+    const source = record(entry)
+    const url = typeof source.url === 'string' ? source.url : ''
+    const name = typeof source.title === 'string' ? source.title.trim() : ''
+    if (!url) return name ? [name] : []
+    return [name ? `${name} - ${url}` : url]
+  })
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
 }
 
 function textOf(content: SessionUpdate['content']): string {
