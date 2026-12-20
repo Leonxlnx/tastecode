@@ -12,8 +12,9 @@ const bridge = () => window.yolren?.zoom
 
 export const canZoom = () => !!bridge()
 
-/** The zoom a desktop window opens at while nothing is kept (the app's raised scale). */
-export const DEFAULT_ZOOM = 1.1
+/** The zoom a desktop window opens at while nothing is kept: 100 %, the owner's call of 20 Dec
+    (a fresh install opened at the raised 110 % of August). A level the user chose stays kept. */
+export const DEFAULT_ZOOM = 1
 
 /**
  * Puts back the zoom the user chose, 100 % included, or the default when none is kept. The
