@@ -43,6 +43,7 @@ import { useAccountOut, useAccountSignedOut } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
+import { gliding } from './follow'
 import {
   answerAsk,
   arrivesQuietly,
@@ -454,6 +455,8 @@ function StepFold({ open, children }: { open: boolean; children: ReactNode }) {
 }
 
 const gathered = new Set<string>()
+/** The most a finished turn's work waits for the view to rest at the end before it folds. */
+const GATHER_WAIT_MS = 400
 
 /** What a finished turn's line says: how long it worked, and its tokens when known. */
 export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
@@ -482,9 +485,17 @@ export function Work({
   useEffect(() => {
     if (!gathering) return
     gathered.add(id)
-    // Two frames: the open work is painted once, then folds with the accordion's own motion.
+    // Two frames: the open work is painted once, then folds with the accordion's own motion,
+    // once the view rests at the end (or after GATHER_WAIT_MS): folding while it still glides
+    // to the turn's files card moved the last words up by the fold and a glide step in one frame.
+    const since = performance.now()
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setGathering(false))
+      const fold = () => {
+        if (gliding() && performance.now() - since < GATHER_WAIT_MS)
+          frame = requestAnimationFrame(fold)
+        else setGathering(false)
+      }
+      frame = requestAnimationFrame(fold)
     })
     return () => cancelAnimationFrame(frame)
   }, [gathering, id])

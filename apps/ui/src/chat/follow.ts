@@ -26,6 +26,13 @@ const FAR_STEP = 36
 /** What a walking block moves in a frame (glide.tsx). */
 const WALK = 16
 
+/** Each follower's answer to: is it still gliding to the end? (A finished turn's work folds up only
+    once the view rests at the end, items.tsx Work: at rest the browser keeps the last words in
+    place when the column gets shorter above them.) */
+const followers = new Set<() => boolean>()
+/** Some view is still gliding to its end. */
+export const gliding = () => [...followers].some((glides) => glides())
+
 export type Follower = {
   toEnd: (anyway?: boolean) => void
   /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
@@ -155,6 +162,8 @@ export function followEnd(
       place(Math.min(end(), (frame ? at : box.scrollTop) + shift))
     toEnd()
   })
+  const glides = () => stuck && frame !== 0
+  followers.add(glides)
   watch.observe(inner)
   watch.observe(box)
   inner.addEventListener(GREW, onGrew)
@@ -170,6 +179,7 @@ export function followEnd(
       frame = 0
     },
     stop: () => {
+      followers.delete(glides)
       walks.held = false
       watch.disconnect()
       inner.removeEventListener(GREW, onGrew)
