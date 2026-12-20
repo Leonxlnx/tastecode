@@ -202,9 +202,9 @@ describe('the steps', () => {
       folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
     }
     draw()
-    const check = (skips = 1) => {
-      const end = host.querySelector('.f-onboard__end')!
-      expect(end.querySelectorAll('.f-onboard__go')).toHaveLength(1)
+    const check = (skips = 1, goes = 1) => {
+      const end = host.querySelector('.f-onboard__end, .f-onboard__hero-acts')!
+      expect(end.querySelectorAll('.f-onboard__go')).toHaveLength(goes)
       expect(end.querySelectorAll('.f-onboard__skip')).toHaveLength(skips)
     }
     check()
@@ -214,7 +214,8 @@ describe('the steps', () => {
     press('Continue')
     check()
     press('Not now')
-    check()
+    // The project step: choosing is the action, so only the quiet way past.
+    check(1, 0)
   })
 
   it('Back on steps 2 to 4, not on the first', () => {
@@ -235,10 +236,12 @@ describe('the steps', () => {
     expect(title()).toBe('Your agents')
   })
 
-  it('the last step ends on Start once a project is picked', () => {
+  it('the last step has no Start: choosing a way in is the action, Skip stays', () => {
     state.goToStep('project')
     draw()
-    expect(button('Start')?.disabled).toBe(true)
+    expect(button('Start')).toBeUndefined()
+    expect(button('Skip')).toBeDefined()
+    expect(host.querySelectorAll('.f-onboard__choice')).toHaveLength(3)
   })
 
   it('Skip setup on the welcome skips the whole flow, for good', () => {
@@ -341,7 +344,7 @@ describe('the earlier chats step', () => {
       expect(host.textContent).not.toContain('terminal')
       // Install is one button per agent, and nothing installs until it is pressed.
       expect(fake.sent).toEqual([])
-      act(() => host.querySelector<HTMLButtonElement>('[aria-label="Install Codex"]')!.click())
+      act(() => host.querySelector<HTMLButtonElement>('[aria-label="Codex, Install"]')!.click())
       expect(fake.sent).toEqual([{ type: 'install', agent: 'codex' }])
     } finally {
       fake.setup = was
@@ -360,7 +363,7 @@ describe('the earlier chats step', () => {
       fake.setup = { ...was, roster, runs: [{ agent: 'codex', kind: 'install', phase: 'failed' }] }
       draw()
       expect(host.querySelector('[role="progressbar"]')).toBeNull()
-      expect(button('Try again')).toBeDefined()
+      expect(host.querySelector('[aria-label="Codex, Try again"]')).not.toBeNull()
     } finally {
       fake.setup = was
     }
@@ -396,7 +399,7 @@ describe('an agent row: few words, one action', () => {
 
   it('a sign-in under way can be stopped', () => {
     const row = rowState(installed, agent({ signedIn: false, signingIn: 'browser' }), undefined)
-    expect(row).toMatchObject({ tone: 'busy', text: 'Waiting for your browser' })
+    expect(row).toMatchObject({ tone: 'busy', text: 'Finish in your browser' })
     expect(row.act?.label).toBe('Cancel')
   })
 

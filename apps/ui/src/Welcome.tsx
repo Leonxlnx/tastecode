@@ -6,7 +6,7 @@
  * NewDesign mounts it once. Only with TasteCode's server. The steps
  * load only when they come up, so New chat doesn't carry their code.
  */
-import { lazy, Suspense, useEffect, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
 import { useChats, useChatsKnown } from './chat/store'
 import { canSetUp } from './features/agentset/store'
 import { settle, STEPS, useOnboardKept, type Kept } from './features/onboard/state'
@@ -51,16 +51,27 @@ export function Welcome({ onDone }: { onDone?: () => void } = {}) {
   useEffect(() => {
     if (due) settle(chats.length, places?.length ?? 0)
   }, [due, chats.length, places?.length])
+  // Finishing, the steps stay drawn over the app until their leaving move has played.
+  const [leaving, setLeaving] = useState(false)
   const shown = can && isStep(kept)
   useEffect(() => {
     if (!shown) return
     tell(1)
     return () => tell(-1)
   }, [shown])
-  if (!shown) return null
+  if (!shown && !leaving) return null
   return (
     <Suspense fallback={null}>
-      <Onboarding onDone={onDone} />
+      <Onboarding
+        onDone={onDone}
+        onLeave={() => {
+          setLeaving(true)
+          return () => {
+            setLeaving(false)
+            onDone?.()
+          }
+        }}
+      />
     </Suspense>
   )
 }

@@ -4,7 +4,16 @@
  * here, and the first project. Nothing here starts a sign-in, an install, an import or a clone
  * by itself: each starts only from its own button.
  */
-import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import type { Agent, AgentChoice, AgentRun, SignInTerminal } from '@yolren/contracts'
 import { cancelSignIn, nameOf, signIn as signInTo, useAgents } from '../../agents'
 import { pickFolder } from '../../host'
@@ -36,6 +45,8 @@ export type StepAction = { label: string; run: () => void; disabled?: boolean; a
 
 export type StepView = {
   title: string
+  /** Beside the title (the chats step: the marks of the agents the chats come from). */
+  aside?: ReactNode
   lead?: string
   body?: ReactNode
   /** What Enter does; none while there is nothing to go on with yet. */
@@ -44,6 +55,8 @@ export type StepView = {
   skip?: StepAction
   /** A quiet line beside the actions (the picker's running total). */
   note?: string
+  /** Something runs that going back or past would leave unclear (chats being brought in). */
+  busy?: boolean
   /** Drawn as the welcome: centred, the mark and what the app does. */
   hero?: boolean
 }
@@ -60,20 +73,31 @@ export type StepMoves = {
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`
 
-/** The agents' marks in a row under the welcome's line: what the app brings together. */
+/**
+ * Where an agent's mark rests on a step. The marks themselves are one set of objects drawn
+ * over every step (Flock in Onboarding.tsx): a slot only says where and how large, and the
+ * mark travels there. A step without a slot for an agent lets its mark go.
+ */
+export function Slot({ id, size }: { id: string; size: number }) {
+  return (
+    <span
+      className="f-onboard__slot"
+      data-slot={id}
+      style={{ width: size, height: size } as CSSProperties}
+      aria-hidden
+    />
+  )
+}
+
+/** The agents' places in a row under the welcome's line: what the app brings together. */
 function WelcomeAgents() {
   const setup = useSetup()
   const shown = firstStartRoster(setup.roster)
   return (
     <ul className="f-onboard__marks" aria-label="Agents">
-      {shown.map((choice, at) => (
-        <li
-          key={choice.id}
-          className="f-onboard__mark-agent"
-          style={{ '--at': at } as CSSProperties}
-          title={choice.name}
-        >
-          <ProviderLogo src={markOf(choice)} />
+      {shown.map((choice) => (
+        <li key={choice.id} className="f-onboard__mark-agent" title={choice.name}>
+          <Slot id={choice.id} size={28} />
           <span className="f-onboard__mark-name">{choice.name}</span>
         </li>
       ))}
@@ -158,7 +182,7 @@ export function rowState(
   if (account?.signingIn)
     return {
       tone: 'busy',
-      text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in',
+      text: account.signingIn === 'browser' ? 'Finish in your browser' : 'Signing in',
       act: {
         label: 'Cancel',
         aria: `Stop signing in to ${choice.name}`,
@@ -183,85 +207,144 @@ export function rowState(
 /** A page in the person's own browser (the desktop shell sends a window.open there). */
 const openPage = (url: string) => window.open(url, '_blank', 'noopener,noreferrer')
 
-/** While a sign-in in the tool's own terminal runs: its code and page, plainly; the terminal
-    itself only folded away, or open when the tool asks something there. */
-function SignInPanel({
-  agent,
-  account,
-  terminal,
-}: {
-  agent: Agent
-  account: string
-  terminal: SignInTerminal
-}) {
-  const plain = !!(terminal.code || terminal.url)
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="f-onboard__signin">
-      {terminal.code && (
-        <p className="f-onboard__code">
-          <span className="f-onboard__code-value">{terminal.code}</span>
-          <button
-            className="f-onboard__mini"
-            onClick={() => void navigator.clipboard?.writeText(terminal.code!)}
-          >
-            Copy
-          </button>
-        </p>
-      )}
-      {plain && (
-        <p className="f-onboard__signin-acts">
-          {terminal.url && (
-            <button className="f-onboard__mini" onClick={() => openPage(terminal.url!)}>
-              Open the page again
-            </button>
-          )}
-          <button className="f-onboard__mini" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {open ? 'Hide details' : 'Details'}
-          </button>
-        </p>
-      )}
-      {(!plain || open) && (
-        <Suspense fallback={null}>
-          <SignInScreen
-            agent={agent.id}
-            account={account}
-            terminal={{ output: terminal.output, offset: terminal.offset }}
-          />
-        </Suspense>
-      )}
-    </div>
-  )
+/** After this long waiting, the tile also offers to open the sign-in page again. */
+const AGAIN_AFTER_MS = 10_000
+
+/** A press on a tile answers in the same frame: it waits for the browser at once, before the
+    agent reports that its sign-in started (or after a few seconds without word, it lets go). */
+function usePressed(account: Agent['accounts'][number] | undefined) {
+  const [pressed, setPressed] = useState(false)
+  const answered = !!account?.signingIn || !!account?.signedIn || !!account?.problem
+  useEffect(() => {
+    if (!pressed) return
+    if (answered) return setPressed(false)
+    const stop = setTimeout(() => setPressed(false), 8000)
+    return () => clearTimeout(stop)
+  }, [pressed, answered])
+  return [pressed && !answered, () => setPressed(true)] as const
 }
 
-function AgentRow({ choice, agent, run }: { choice: AgentChoice; agent?: Agent; run?: AgentRun }) {
-  const state = rowState(choice, agent, run)
+/** Whether a wait has gone on long enough to offer the page again. */
+function useLongWait(waiting: boolean) {
+  const [long, setLong] = useState(false)
+  useEffect(() => {
+    if (!waiting) return setLong(false)
+    const at = setTimeout(() => setLong(true), AGAIN_AFTER_MS)
+    return () => clearTimeout(at)
+  }, [waiting])
+  return long
+}
+
+/**
+ * One agent as a tile of the stage: its mark (drawn by the flock over its slot), its name, one
+ * line of how it stands. The whole tile is the target; a waiting tile keeps one quiet way to stop.
+ * The tile never changes size: every state is one line in the same place.
+ */
+function AgentTile({
+  choice,
+  agent,
+  run,
+  onDetails,
+}: {
+  choice: AgentChoice
+  agent?: Agent
+  run?: AgentRun
+  onDetails: (id: string) => void
+}) {
   const account = agent?.accounts.find((one) => one.id === agent.active)
+  const [pressed, press] = usePressed(account)
+  const found = rowState(choice, agent, run)
+  const state: RowState =
+    pressed && agent && account
+      ? {
+          tone: 'busy',
+          text: 'Finish in your browser',
+          act: {
+            label: 'Cancel',
+            aria: `Stop signing in to ${choice.name}`,
+            run: () => cancelSignIn(agent.id, account.id),
+          },
+        }
+      : found
+  const act = state.act
+  const cancel = act?.label === 'Cancel' ? act : undefined
+  const main = act && !cancel ? act : undefined
+  const terminal = account?.signingIn ? account.signInTerminal : undefined
+  const long = useLongWait(!!account?.signingIn)
+  const hit = useRef<HTMLButtonElement>(null)
+  const stop = useRef<HTMLButtonElement>(null)
+  // The pressed tile gives way to its cancel: the focus goes with it, and back once it is done.
+  const keep = useRef(false)
+  useLayoutEffect(() => {
+    if (!keep.current) return
+    const quiet = { preventScroll: true, focusVisible: false } as FocusOptions
+    if (cancel) stop.current?.focus(quiet)
+    else if (main) hit.current?.focus(quiet)
+    else return
+    keep.current = false
+  }, [!!cancel, !!main])
+  const onMain = main
+    ? () => {
+        if (main.label === 'Sign in') {
+          keep.current = true
+          press()
+        }
+        main.run()
+      }
+    : undefined
+  const line =
+    terminal?.code && state.tone === 'busy' ? (
+      <button
+        className="f-onboard__code"
+        title="Copy"
+        onClick={() => void navigator.clipboard?.writeText(terminal.code!)}
+      >
+        {terminal.code}
+      </button>
+    ) : (
+      <span className="f-onboard__state" title={state.hint}>
+        {state.tone === 'ready' && <CheckIcon size={14} />}
+        {state.tone === 'busy' && <RunningIcon kind="chase" />}
+        {state.text ?? main?.label}
+      </span>
+    )
   return (
-    <li className="f-onboard__agent" data-tone={state.tone}>
-      <div className="f-onboard__row">
-        <span className="f-onboard__logo">
-          <ProviderLogo src={markOf(choice)} />
-        </span>
+    <li className="f-onboard__tile" data-tone={state.tone} data-agent={choice.id}>
+      {onMain && (
+        <button
+          ref={hit}
+          className="f-onboard__hit"
+          aria-label={`${choice.name}, ${main!.label}`}
+          onClick={onMain}
+        />
+      )}
+      <Slot id={choice.id} size={32} />
+      <span className="f-onboard__tile-words">
         <span className="f-onboard__name">{choice.name}</span>
-        {state.text && (
-          <span className="f-onboard__state" title={state.hint}>
-            {state.tone === 'ready' && <CheckIcon size={14} />}
-            {state.tone === 'busy' && <RunningIcon kind="chase" />}
-            {state.text}
-          </span>
-        )}
-        {state.act && (
-          <button
-            className="f-onboard__act"
-            data-quiet={state.act.label === 'Cancel' || undefined}
-            aria-label={state.act.aria}
-            onClick={state.act.run}
-          >
-            {state.act.label}
+        {line}
+      </span>
+      <span className="f-onboard__tile-acts">
+        {terminal?.url && !terminal.code && long && (
+          <button className="f-onboard__mini" onClick={() => openPage(terminal.url!)}>
+            Open again
           </button>
         )}
-      </div>
+        {terminal && !terminal.code && !terminal.url && long && (
+          <button className="f-onboard__mini" onClick={() => onDetails(choice.id)}>
+            Details
+          </button>
+        )}
+        {cancel && (
+          <button
+            ref={stop}
+            className="f-onboard__mini"
+            aria-label={cancel.aria}
+            onClick={cancel.run}
+          >
+            Cancel
+          </button>
+        )}
+      </span>
       {run?.phase === 'running' && (
         <span
           className="f-onboard__progress"
@@ -271,16 +354,35 @@ function AgentRow({ choice, agent, run }: { choice: AgentChoice; agent?: Agent; 
           <span />
         </span>
       )}
-      {agent && account?.signingIn && account.signInTerminal && (
-        <SignInPanel agent={agent} account={account.id} terminal={account.signInTerminal} />
-      )}
     </li>
+  )
+}
+
+/** A sign-in that asks something in the tool's own terminal: shown on request under the tiles. */
+function SignInDetails({ agent, onClose }: { agent: Agent; onClose: () => void }) {
+  const account = agent.accounts.find((one) => one.id === agent.active)
+  const terminal = account?.signingIn ? account.signInTerminal : undefined
+  if (!account || !terminal) return null
+  return (
+    <div className="f-onboard__details">
+      <button className="f-onboard__mini" onClick={onClose}>
+        Hide details
+      </button>
+      <Suspense fallback={null}>
+        <SignInScreen
+          agent={agent.id}
+          account={account.id}
+          terminal={{ output: terminal.output, offset: terminal.offset }}
+        />
+      </Suspense>
+    </div>
   )
 }
 
 function AgentList() {
   const setup = useSetup()
   const { agents } = useAgents()
+  const [details, setDetails] = useState<string | null>(null)
   if (!setup.known)
     return (
       <p className="f-onboard__looking" role="status">
@@ -290,19 +392,22 @@ function AgentList() {
   const shown = firstStartRoster(setup.roster)
   const agentOf = (choice: AgentChoice) => agents.find((one) => one.id === choice.id)
   const ready = shown.filter((choice) => agentOf(choice)?.accounts.some((one) => one.signedIn))
+  const open = details ? agents.find((one) => one.id === details) : undefined
   return (
     <>
-      <ul className="f-onboard__agents">
+      <ul className="f-onboard__tiles">
         {shown.map((choice) => (
-          <AgentRow
+          <AgentTile
             key={choice.id}
             choice={choice}
             agent={agentOf(choice)}
             run={setup.runs.find((one) => one.agent === choice.id && one.kind === 'install')}
+            onDetails={setDetails}
           />
         ))}
       </ul>
-      {/* For a screen reader, as signing in changes it; the rows show it. */}
+      {open && <SignInDetails agent={open} onClose={() => setDetails(null)} />}
+      {/* For a screen reader, as signing in changes it; the tiles show it. */}
       <p className="f-onboard__sr" role="status">
         {plural(ready.length, 'agent')} signed in
       </p>
@@ -313,10 +418,28 @@ function AgentList() {
 function agentsView(moves: StepMoves): StepView {
   return {
     title: 'Your agents',
-    lead: 'Sign in to the ones you use.',
     body: <AgentList />,
     primary: { label: 'Continue', run: moves.next },
   }
+}
+
+/** Beside a later step's title: the agents signed in, gathered small. Their marks fly here. */
+function ReadyGroup() {
+  const setup = useSetup()
+  const { agents } = useAgents()
+  const signed = firstStartRoster(setup.roster).filter((choice) =>
+    agents.find((one) => one.id === choice.id)?.accounts.some((one) => one.signedIn),
+  )
+  if (signed.length === 0) return null
+  return (
+    <span className="f-onboard__ready" aria-label={`${plural(signed.length, 'agent')} ready`}>
+      {signed.map((choice) => (
+        <span key={choice.id} className="f-onboard__ready-mark" title={choice.name}>
+          <Slot id={choice.id} size={18} />
+        </span>
+      ))}
+    </span>
+  )
 }
 
 function useChatsView(moves: StepMoves): StepView {
@@ -325,6 +448,7 @@ function useChatsView(moves: StepMoves): StepView {
   const offer = offerOf(imports)
   const looking = !imports.known || imports.scanning
   const title = 'Bring your chats along'
+  const aside = <ReadyGroup />
   const leave = () => {
     answerImportOffer()
     moves.next()
@@ -333,6 +457,7 @@ function useChatsView(moves: StepMoves): StepView {
   if (looking && !actions)
     return {
       title,
+      aside,
       lead: 'Looking for chats other agents saved on this computer.',
       body: (
         <p className="f-onboard__looking" role="status">
@@ -344,12 +469,15 @@ function useChatsView(moves: StepMoves): StepView {
   if (offer.total === 0 && !actions?.done && imports.job?.state !== 'running')
     return {
       title,
+      aside,
       lead: 'No chats from other agents on this computer.',
       primary: { label: 'Continue', run: leave },
     }
   const done = !!actions?.done
+  const running = imports.job?.state === 'running'
   return {
     title,
+    aside,
     body: (
       <ImportPicker
         listHeight={300}
@@ -362,7 +490,8 @@ function useChatsView(moves: StepMoves): StepView {
       : actions
         ? { label: actions.label, run: actions.bring, disabled: actions.disabled }
         : undefined,
-    ...(done ? {} : { skip }),
+    ...(done || running ? {} : { skip }),
+    busy: running,
   }
 }
 
@@ -405,7 +534,7 @@ function useProjectView(moves: StepMoves): StepView {
     {
       id: 'folder',
       label: 'Open a folder',
-      detail: 'One already on this computer',
+      detail: 'On this computer',
       icon: <FolderOpenIcon />,
       run: () =>
         void pickFolder().then(async (path) => {
@@ -417,14 +546,14 @@ function useProjectView(moves: StepMoves): StepView {
     {
       id: 'empty',
       label: 'New empty folder',
-      detail: 'A fresh folder, ready for code',
+      detail: 'Start from nothing',
       icon: <NewProjectIcon />,
       run: () => viaDialog('empty'),
     },
     {
       id: 'clone',
       label: 'Clone a repository',
-      detail: 'From GitHub or any git address',
+      detail: 'From GitHub or a link',
       icon: <CloneIcon />,
       run: () => viaDialog('clone'),
     },
@@ -439,37 +568,48 @@ function useProjectView(moves: StepMoves): StepView {
         }),
     })),
   ]
+  // Choosing is the action: once a folder is set, the flow is finished.
+  const finishing = useRef(false)
+  useEffect(() => {
+    if (!picked || finishing.current) return
+    finishing.current = true
+    moves.finish()
+  }, [picked])
+  const ways = rows.slice(0, 3)
+  const recentRows = rows.slice(3, 6)
+  const tile = (one: (typeof rows)[number], small?: boolean) => (
+    <button
+      key={one.id}
+      className="f-onboard__tile f-onboard__choice"
+      data-small={small || undefined}
+      data-on={picked?.id === one.id || undefined}
+      onClick={one.run}
+    >
+      <span className="f-onboard__choice-icon">{one.icon}</span>
+      <span className="f-onboard__tile-words">
+        <span className="f-onboard__name">{picked?.id === one.id ? picked.label : one.label}</span>
+        <span className="f-onboard__state">{one.detail}</span>
+      </span>
+    </button>
+  )
   return {
     title: 'Pick a first project',
-    lead: 'The folder your agents work in. You can add more any time.',
+    aside: <ReadyGroup />,
     body: (
-      <div className="f-onboard__list" role="radiogroup" aria-label="First project">
-        {rows.map((one, at) => (
-          <button
-            key={one.id}
-            className="f-onboard__row f-onboard__choice"
-            role="radio"
-            aria-checked={picked?.id === one.id}
-            data-on={picked?.id === one.id || undefined}
-            data-recent={at === 3 || undefined}
-            onClick={one.run}
-          >
-            <span className="yl-set__icon">{one.icon}</span>
-            <span className="yl-set__words">
-              <span className="yl-set__label">
-                {picked?.id === one.id ? picked.label : one.label}
-              </span>
-              <span className="yl-set__about">{one.detail}</span>
-            </span>
-          </button>
-        ))}
+      <div className="f-onboard__choices" aria-label="First project">
+        <div className="f-onboard__tiles" data-three="">
+          {ways.map((one) => tile(one))}
+        </div>
+        {recentRows.length > 0 && (
+          <div className="f-onboard__tiles" data-recent="">
+            {recentRows.map((one) => tile(one, true))}
+          </div>
+        )}
       </div>
     ),
-    primary: { label: 'Start', run: moves.finish, disabled: !picked },
     skip: { label: 'Skip', aria: 'Skip this step', run: moves.finish },
   }
 }
-
 /** The step that is up, as words and actions. Every step's reads are kept live, so the scan of
     earlier chats runs from the first step on and is done by the third. */
 export function useStepView(step: Step, moves: StepMoves): StepView {

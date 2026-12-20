@@ -1,8 +1,9 @@
 /* ---------- The first start's steps (features/onboard/Onboarding.tsx) ----------
-   A modal layer over the whole window on New chat's own backdrop. One column: the title, its
-   line, the step's content and the foot share one left edge; rows hang their hover card out
-   past it, so their icons stand on that edge. Only the designer's tokens; with reduced motion
-   nothing moves. */
+   A modal layer over the whole window on New chat's own backdrop. One column as wide as New
+   chat's chat box, its top at one anchor on every step, on one calm surface of the chat box's
+   material; the agents' marks are drawn once above it all (the flock) and move to each step's
+   slots. Motion: transform and opacity only, nothing moves once a step has landed, and with
+   reduced motion nothing moves at all. */
 
 .f-onboard--window {
   position: fixed;
@@ -15,9 +16,20 @@
   margin: 0;
   padding: 0;
   border: 0;
-  background: var(--nd-main-bg);
+  background: transparent;
   color: var(--nd-text);
   overflow: hidden;
+
+  /* The surface: the chat box's material, a touch lifted from the window's ground and nearly
+     opaque, so words on it read on any backdrop. (New: no designer token names a panel over the
+     backdrop; it is mixed from his.) */
+  --f-onboard-panel: color-mix(in srgb, var(--nd-main-bg) 93%, var(--nd-text) 4%);
+  --f-onboard-edge: rgb(var(--yl-fg) / 9%);
+  --f-onboard-tile: rgb(var(--yl-fg) / 4%);
+  --f-onboard-tile-hover: rgb(var(--yl-fg) / 7%);
+  --f-onboard-tile-edge: rgb(var(--yl-fg) / 6%);
+  /* Where every step's heading starts. */
+  --f-onboard-anchor: clamp(150px, 24vh, 270px);
 }
 
 .f-onboard--window::backdrop {
@@ -28,6 +40,16 @@
   display: none;
 }
 
+/* The window's ground with its backdrop: at the finish it settles onto New chat's card. */
+.f-onboard__ground {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: var(--nd-main-bg);
+  transform-origin: 0 0;
+}
+
 .f-onboard__drag {
   position: absolute;
   inset: 0 0 auto;
@@ -36,41 +58,78 @@
 }
 
 .f-onboard__stage {
+  position: relative;
   display: grid;
-  place-items: center;
+  align-items: start;
+  justify-items: center;
   height: 100%;
-  padding: calc(var(--nd-head-h) + 24px) 40px 48px;
+  padding: var(--f-onboard-anchor) 32px 40px;
   overflow-y: auto;
-  scrollbar-gutter: stable both-edges;
+  scrollbar-width: none;
+}
+
+/* The column: as wide as New chat's chat box. */
+.f-onboard__box {
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 720px);
+  padding: 36px 40px 28px;
+}
+
+.f-onboard__surface {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid var(--f-onboard-edge);
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  background: var(--f-onboard-panel);
+  transform-origin: 0 0;
+}
+
+.f-onboard__content {
+  position: relative;
+}
+
+.f-onboard__echoes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.f-onboard__echo,
+.f-onboard__echo * {
+  animation: none !important;
+  transition: none !important;
 }
 
 .f-onboard__step {
+  position: relative;
   display: flex;
   flex-direction: column;
-  width: min(100%, 540px);
   min-width: 0;
-  animation: f-onboard-in var(--nd-glide-dur) var(--nd-glide) both;
 }
 
-@keyframes f-onboard-in {
-  from {
-    opacity: 0;
-    translate: 0 8px;
-  }
+.f-onboard__head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 34px;
 }
 
+/* The designer's heading: New chat's "What are we building?". */
 .f-onboard__title {
   margin: 0;
   color: var(--nd-text);
-  font: 600 30px / 36px var(--font-ui);
-  letter-spacing: -0.022em;
+  font: 500 28px / 34px var(--font-ui);
+  letter-spacing: -0.01em;
   text-wrap: balance;
 }
 
 .f-onboard__lead {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   color: var(--nd-text-2);
-  font: 400 15px / 22px var(--font-ui);
+  font: 400 18px / 26px var(--font-ui);
   text-wrap: pretty;
 }
 
@@ -85,61 +144,51 @@
 
 .f-onboard__body {
   margin-top: 28px;
-  max-height: max(240px, calc(100vh - var(--nd-head-h) - 300px));
-  overflow-y: auto;
-  /* Room for the rows' hover cards, which hang out past the left edge. */
-  margin-inline: -12px;
-  padding-inline: 12px;
 }
 
 /* ---------- The welcome ---------- */
 
 .f-onboard__step[data-hero] {
   align-items: center;
-  width: min(100%, 600px);
   text-align: center;
 }
 
+.f-onboard__step[data-hero] .f-onboard__head {
+  justify-content: center;
+}
+
+/* The app's mark stands above the surface on the backdrop itself: an edge and a shadow of its
+   own, so it holds on its own gradient. */
 .f-onboard__mark {
-  width: 72px;
-  height: 72px;
-  margin-bottom: 32px;
-  border-radius: 18px;
+  position: absolute;
+  bottom: calc(100% + 36px + 32px);
+  left: 50%;
+  width: 88px;
+  height: 88px;
+  margin-left: -44px;
+  border-radius: 22px;
   corner-shape: squircle;
-  animation: f-onboard-mark 640ms var(--nd-glide) both;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 14%),
+    0 18px 48px -8px rgb(0 0 0 / 55%);
 }
 
-@keyframes f-onboard-mark {
-  from {
-    opacity: 0;
-    scale: 0.92;
-  }
-}
-
+/* The name: the page's voice, 1.4 times the designer's heading, medium weight. */
 .f-onboard__step[data-hero] .f-onboard__title {
-  font-size: 52px;
-  line-height: 56px;
-  letter-spacing: -0.035em;
-}
-
-.f-onboard__step[data-hero] .f-onboard__lead {
-  margin-top: 14px;
-  font-size: 17px;
-  line-height: 24px;
+  font-size: 40px;
+  line-height: 46px;
+  letter-spacing: -0.02em;
 }
 
 .f-onboard__step[data-hero] .f-onboard__body {
-  margin-top: 40px;
-  max-height: none;
-  overflow: visible;
+  margin-top: 36px;
 }
 
-/* The agents' marks in a row: what the app brings together, shown instead of described. */
 .f-onboard__marks {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -148,18 +197,12 @@
 .f-onboard__mark-agent {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
+  width: 60px;
+  height: 60px;
+  border: 1px solid var(--f-onboard-tile-edge);
+  border-radius: 16px;
   corner-shape: squircle;
-  background: rgb(var(--yl-fg) / 5%);
-  animation: f-onboard-in 520ms var(--nd-glide) both;
-  animation-delay: calc(200ms + var(--at, 0) * 60ms);
-}
-
-.f-onboard__mark-agent .yl-logo {
-  width: 22px;
-  height: 22px;
+  background: var(--f-onboard-tile);
 }
 
 .f-onboard__mark-name {
@@ -171,190 +214,227 @@
   white-space: nowrap;
 }
 
-.f-onboard__step[data-hero] .f-onboard__foot {
+.f-onboard__hero-acts {
   display: flex;
   flex-direction: column;
-  margin-top: 48px;
-}
-
-/* The welcome's foot: the main action alone, the way past quietly under it. */
-.f-onboard__step[data-hero] .f-onboard__start,
-.f-onboard__step[data-hero] .f-onboard__dots {
-  display: none;
-}
-
-.f-onboard__step[data-hero] .f-onboard__end {
-  flex-direction: column-reverse;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  margin-top: 40px;
 }
 
-.f-onboard__step[data-hero] .f-onboard__go {
+.f-onboard__hero-acts .f-onboard__go {
   height: 40px;
   padding: 0 28px;
   font-size: 14px;
 }
 
-/* ---------- Lists ---------- */
+/* ---------- Slots and the flock ---------- */
 
-.f-onboard__list {
-  display: flex;
-  flex-direction: column;
-  margin-inline: -10px;
+.f-onboard__slot {
+  display: block;
+  flex: none;
 }
 
-.f-onboard__row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 6px 10px;
-  border-radius: calc(var(--yl-r-panel) - 4px);
-  corner-shape: squircle;
-  color: var(--nd-text);
-  text-align: left;
+.f-onboard__flock {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
 }
 
-.f-onboard__row > .yl-set__words {
-  flex: 1;
-  min-width: 0;
+.f-onboard--window[data-leaving] .f-onboard__flock {
+  overflow: visible;
 }
 
-button.f-onboard__row {
+.f-onboard__flock-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40px;
+  height: 40px;
+  transform-origin: 50% 50%;
+}
+
+.f-onboard__flock-inner {
+  display: block;
   width: 100%;
-  transition: background-color var(--dur-hover) ease;
+  height: 100%;
+  transition:
+    opacity 300ms var(--ease-out),
+    transform 300ms var(--ease-out);
 }
 
-button.f-onboard__row:hover,
-.f-onboard__choice[data-on] {
-  background: var(--yl-menu-hover);
+.f-onboard__flock-inner .yl-logo {
+  width: 100%;
+  height: 100%;
 }
 
-.f-onboard__choice[data-on] .yl-set__about {
-  color: var(--nd-text-2);
+/* On the agents step an agent not signed in waits recessed, still in its own colours; signed in
+   it comes to full colour and lifts a little. */
+.f-onboard__flock-mark[data-recessed] .f-onboard__flock-inner {
+  opacity: 0.5;
+  transform: scale(0.9);
 }
 
-.f-onboard__row:focus-visible,
-.f-onboard__go:focus-visible,
-.f-onboard__skip:focus-visible,
-.f-onboard__back:focus-visible {
-  outline: 1.5px solid var(--nd-text);
-  outline-offset: 1px;
+.f-onboard__flock-mark[data-signed] .f-onboard__flock-inner {
+  transform: translateY(-2px);
 }
 
-/* ---------- The agents: one line each, the mark, the name, how it stands or its one action ---------- */
+/* ---------- Tiles: the agents, the ways to a first project ---------- */
 
-.f-onboard__agents {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0 -12px;
+.f-onboard__tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.f-onboard__agent {
+.f-onboard__tile {
   position: relative;
-  border-radius: calc(var(--yl-r-panel) - 2px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 116px;
+  padding: 18px;
+  border: 1px solid var(--f-onboard-tile-edge);
+  border-radius: calc(var(--yl-r-panel) - 6px);
   corner-shape: squircle;
-  transition: background-color var(--dur-hover) ease;
+  background: var(--f-onboard-tile);
+  color: var(--nd-text);
+  text-align: left;
+  transition:
+    background-color var(--dur-hover) ease,
+    border-color var(--dur-hover) ease;
 }
 
-.f-onboard__agent:hover {
-  background: rgb(var(--yl-fg) / 3%);
+.f-onboard__tile:has(.f-onboard__hit:hover),
+button.f-onboard__tile:hover,
+.f-onboard__tile[data-on] {
+  border-color: rgb(var(--yl-fg) / 10%);
+  background: var(--f-onboard-tile-hover);
 }
 
-.f-onboard__agent > .f-onboard__row {
-  gap: 12px;
-  min-height: 52px;
-  padding: 8px 12px;
+.f-onboard__tile:has(.f-onboard__hit:active),
+button.f-onboard__tile:active {
+  background: rgb(var(--yl-fg) / 10%);
 }
 
-.f-onboard__logo {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  corner-shape: squircle;
-  background: rgb(var(--yl-fg) / 5%);
+/* Signed in: the tile stands forward a little; the ones still to sign in stay quiet. */
+.f-onboard__tile[data-tone='ready'] {
+  border-color: rgb(var(--yl-fg) / 12%);
+  background: rgb(var(--yl-fg) / 6.5%);
 }
 
-.f-onboard__logo .yl-logo {
-  width: 18px;
-  height: 18px;
+.f-onboard__tile[data-tone='busy'] {
+  border-color: rgb(var(--yl-fg) / 12%);
+}
+
+/* The whole tile is the target. */
+.f-onboard__hit {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+}
+
+.f-onboard__hit:focus-visible,
+.f-onboard__tile:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 2px;
+}
+
+.f-onboard__tile-words {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  pointer-events: none;
 }
 
 .f-onboard__name {
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
   color: var(--nd-text);
-  font: 500 14px / 20px var(--font-ui);
+  font: 500 16px / 22px var(--font-ui);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .f-onboard__state {
   display: inline-flex;
-  flex: none;
   align-items: center;
   gap: 6px;
+  overflow: hidden;
   color: var(--nd-text-2);
-  font: 400 13px / 18px var(--font-ui);
+  font: 400 14px / 20px var(--font-ui);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.f-onboard__agent[data-tone='ready'] .f-onboard__state {
+.f-onboard__tile[data-tone='ready'] .f-onboard__state {
   color: var(--nd-text);
 }
 
-.f-onboard__agent[data-tone='problem'] .f-onboard__state {
-  max-width: 60%;
-  overflow: hidden;
-  color: var(--yl-warn);
-  text-overflow: ellipsis;
+.f-onboard__tile[data-tone='ready'] .f-onboard__state svg {
+  flex: none;
+  color: var(--yl-add);
 }
 
-.f-onboard__act {
-  flex: none;
-  height: 28px;
-  padding: 0 12px;
+.f-onboard__tile[data-tone='problem'] .f-onboard__state {
+  color: var(--yl-warn);
+}
+
+.f-onboard__code {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  color: var(--nd-text);
+  font: 600 14px / 20px var(--font-ui);
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+
+.f-onboard__tile-acts {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  display: flex;
+  gap: 2px;
+}
+
+.f-onboard__mini {
+  height: 26px;
+  padding: 0 9px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: rgb(var(--yl-fg) / 8%);
-  color: var(--nd-text);
-  font: 500 12.5px / 1 var(--font-ui);
-  white-space: nowrap;
-  transition: background-color var(--dur-hover) ease;
-}
-
-.f-onboard__act:hover {
-  background: rgb(var(--yl-fg) / 13%);
-}
-
-.f-onboard__act[data-quiet] {
-  background: transparent;
   color: var(--nd-text-2);
+  font: 500 13px / 1 var(--font-ui);
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
 }
 
-.f-onboard__act[data-quiet]:hover {
+.f-onboard__mini:hover {
+  background: rgb(var(--yl-fg) / 7%);
   color: var(--nd-text);
 }
 
-.f-onboard__act:focus-visible,
 .f-onboard__mini:focus-visible {
   outline: 1.5px solid var(--nd-text);
   outline-offset: 1px;
 }
 
-/* An install under way: a thin line under the row that moves while it works. */
+/* An install under way: a thin line along the tile's foot while it works. */
 .f-onboard__progress {
   position: absolute;
-  right: 12px;
-  bottom: 4px;
-  left: 56px;
+  right: 18px;
+  bottom: 10px;
+  left: 18px;
   height: 2px;
   overflow: hidden;
   border-radius: 1px;
@@ -372,52 +452,20 @@ button.f-onboard__row:hover,
 
 @keyframes f-onboard-progress {
   from {
-    translate: -100% 0;
+    transform: translateX(-100%);
   }
 
   to {
-    translate: 340% 0;
+    transform: translateX(340%);
   }
 }
 
-/* A sign-in in the tool's own terminal: its code and page first; the terminal folded away. */
-.f-onboard__signin {
+.f-onboard__details {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
-  padding: 0 12px 12px 56px;
-}
-
-.f-onboard__code,
-.f-onboard__signin-acts {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-}
-
-.f-onboard__code-value {
-  color: var(--nd-text);
-  font: 600 18px / 24px var(--font-ui);
-  letter-spacing: 0.06em;
-  font-variant-numeric: tabular-nums;
-}
-
-.f-onboard__mini {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  color: var(--nd-text-2);
-  font: 500 12px / 1 var(--font-ui);
-  transition:
-    background-color var(--dur-hover) ease,
-    color var(--dur-hover) ease;
-}
-
-.f-onboard__mini:hover {
-  background: rgb(var(--yl-fg) / 6%);
-  color: var(--nd-text);
+  margin-top: 16px;
 }
 
 .f-onboard__looking {
@@ -426,7 +474,62 @@ button.f-onboard__row:hover,
   gap: 8px;
   margin: 0;
   color: var(--nd-text-2);
-  font: 400 13px / 18px var(--font-ui);
+  font: 400 14px / 20px var(--font-ui);
+}
+
+/* The project step: three equal ways in, the folders the chats came from as a quieter row. */
+.f-onboard__choices {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.f-onboard__choice-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 6%);
+  color: var(--nd-text);
+}
+
+.f-onboard__tile[data-small] {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  height: 64px;
+  padding: 12px 14px;
+}
+
+.f-onboard__tile[data-small] .f-onboard__choice-icon {
+  width: 32px;
+  height: 32px;
+}
+
+/* ---------- The agents signed in, gathered small beside a later step's title ---------- */
+
+.f-onboard__ready {
+  display: inline-flex;
+  flex: none;
+  margin-left: auto;
+}
+
+.f-onboard__ready-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--f-onboard-edge);
+  border-radius: 10px;
+  corner-shape: squircle;
+  background: var(--f-onboard-panel);
+}
+
+.f-onboard__ready-mark + .f-onboard__ready-mark {
+  margin-left: -6px;
 }
 
 /* The picker inside the flow: its words and foot on the column's edge. */
@@ -453,28 +556,35 @@ button.f-onboard__row:hover,
 
 .f-onboard__end {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 8px;
 }
 
+/* Where the flow stands: one pill that travels along the dots to the step that is up. */
 .f-onboard__dots {
+  position: relative;
   display: flex;
-  gap: 5px;
+  gap: 10px;
 }
 
 .f-onboard__dot {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 3px;
-  background: rgb(var(--yl-fg) / 16%);
-  transition:
-    width var(--nd-glide-dur) var(--nd-glide),
-    background-color var(--nd-glide-dur) var(--nd-glide);
+  background: rgb(var(--yl-fg) / 22%);
 }
 
-.f-onboard__dot[data-on] {
-  width: 14px;
+.f-onboard__here {
+  position: absolute;
+  top: 0;
+  left: -7px;
+  width: 20px;
+  height: 6px;
+  border-radius: 3px;
   background: var(--nd-text);
+  transform: translateX(calc(var(--at, 0) * 16px));
+  transition: transform var(--dur-rail) var(--ease-rail);
 }
 
 .f-onboard__back,
@@ -483,11 +593,11 @@ button.f-onboard__row:hover,
   position: relative;
   z-index: 1;
   flex: none;
-  height: 32px;
+  height: 34px;
   padding: 0 14px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  font: 500 13px / 1 var(--font-ui);
+  font: 500 14px / 1 var(--font-ui);
   white-space: nowrap;
   transition:
     background-color var(--dur-hover) ease,
@@ -508,7 +618,9 @@ button.f-onboard__row:hover,
   color: var(--nd-text);
 }
 
+/* The one primary: white like the designer's (Create PR); one width while its label changes. */
 .f-onboard__go {
+  min-width: 132px;
   padding: 0 18px;
   background: var(--nd-text);
   color: var(--yl-on-ink);
@@ -518,35 +630,171 @@ button.f-onboard__row:hover,
   background: var(--yl-ink-hover);
 }
 
-.f-onboard__skip:disabled,
-.f-onboard__go:disabled {
+.f-onboard__go:focus-visible,
+.f-onboard__skip:focus-visible,
+.f-onboard__back:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 2px;
+}
+
+.f-onboard__skip:disabled {
   opacity: 0.4;
   pointer-events: none;
 }
 
+/* A primary with nothing to do yet keeps its place but is not drawn: never a grey slab. */
+.f-onboard__go:disabled {
+  visibility: hidden;
+}
+
+/* ---------- Entrances ----------
+   first: the welcome's first paint: the surface, the app's mark, the name, its line; the marks
+   gather (motion.ts); the action is the last beat. Then a step change: the old words are fully
+   out (--f-onboard-out) before the new ones come in, from the side the person moves to; the
+   tiles appear in place; the marks have already moved. */
+
+.f-onboard__box {
+  --f-onboard-out: 140ms;
+}
+
+@keyframes f-onboard-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes f-onboard-settle {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+@keyframes f-onboard-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@keyframes f-onboard-from-end {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+
+@keyframes f-onboard-from-start {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+}
+
+.f-onboard__box:has(.f-onboard__step[data-enter='first']) .f-onboard__surface {
+  animation: f-onboard-appear 420ms var(--ease-out) both;
+}
+
+.f-onboard__step[data-enter='first'][data-hero] .f-onboard__mark {
+  animation: f-onboard-settle 520ms var(--ease-out) 60ms both;
+}
+
+.f-onboard__step[data-enter='first'][data-hero] .f-onboard__title {
+  animation: f-onboard-rise 480ms var(--ease-out) 160ms both;
+}
+
+.f-onboard__step[data-enter='first'][data-hero] .f-onboard__lead {
+  animation: f-onboard-rise 480ms var(--ease-out) 230ms both;
+}
+
+.f-onboard__step[data-enter='first'][data-hero] .f-onboard__mark-agent {
+  animation: f-onboard-appear 420ms var(--ease-out) 300ms both;
+}
+
+.f-onboard__step[data-enter='first'][data-hero] .f-onboard__hero-acts {
+  animation: f-onboard-rise 320ms var(--ease-out) 880ms both;
+}
+
+.f-onboard__step:is(
+    [data-enter='forward'],
+    [data-enter='again'],
+    [data-enter='first']:not([data-hero])
+  )
+  .f-onboard__w {
+  animation: f-onboard-from-end 280ms var(--ease-out) var(--f-onboard-out) both;
+}
+
+.f-onboard__step[data-enter='back'] .f-onboard__w {
+  animation: f-onboard-from-start 280ms var(--ease-out) var(--f-onboard-out) both;
+}
+
+/* Containers appear in place (opacity only), so the slots the marks fly to never move. */
+.f-onboard__step:is(
+    [data-enter='forward'],
+    [data-enter='again'],
+    [data-enter='back'],
+    [data-enter='first']:not([data-hero])
+  )
+  :is(.f-onboard__body, .f-onboard__ready, .f-onboard__hero-acts) {
+  animation: f-onboard-appear 260ms var(--ease-out) var(--f-onboard-out) both;
+}
+
+.f-onboard__step:is([data-enter='forward'], [data-enter='back'], [data-enter='again'])[data-hero]
+  :is(.f-onboard__mark, .f-onboard__mark-agent) {
+  animation: f-onboard-appear 260ms var(--ease-out) var(--f-onboard-out) both;
+}
+
+/* The foot arrives once, with the first step that has it, and then stays; its actions swap. */
+.f-onboard__end {
+  animation: f-onboard-appear 220ms var(--ease-out) var(--f-onboard-out) both;
+}
+
+.f-onboard__foot {
+  animation: f-onboard-appear 260ms var(--ease-out) var(--f-onboard-out) both;
+}
+
 @media (max-width: 960px) {
-  .f-onboard__step[data-hero] .f-onboard__title {
-    font-size: 44px;
-    line-height: 50px;
+  .f-onboard__box {
+    padding: 30px 28px 24px;
+  }
+
+  .f-onboard__tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .f-onboard__tile {
+    height: 100px;
+    padding: 16px;
+  }
+
+  .f-onboard__tiles[data-recent] .f-onboard__tile:nth-child(3) {
+    display: none;
+  }
+}
+
+@media (max-height: 800px) {
+  .f-onboard__tile:not([data-small]) {
+    height: 100px;
+    padding: 16px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .f-onboard__step,
-  .f-onboard__mark,
-  .f-onboard__mark-agent {
-    animation: none;
+  .f-onboard__box *,
+  .f-onboard__box *::before,
+  .f-onboard__surface,
+  .f-onboard__foot {
+    animation: none !important;
   }
 
   .f-onboard__progress > span {
     width: 100%;
-    animation: none;
     opacity: 0.5;
   }
 
-  .f-onboard__dot,
-  .f-onboard__agent,
-  button.f-onboard__row {
+  .f-onboard__here,
+  .f-onboard__tile,
+  .f-onboard__flock-inner {
     transition: none;
   }
 }
