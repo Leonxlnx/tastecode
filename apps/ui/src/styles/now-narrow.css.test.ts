@@ -17,4 +17,13 @@ describe('the working line in a narrow chat', () => {
       /@container yl-now \(width < 340px\) \{\s*\.yl-now__stop \{\s*display:\s*none;/,
     )
   })
+
+  it("drops a step's words whole, one line high, the seconds kept beside them", () => {
+    const words = /\.yl-now__words \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(words).toMatch(/display:\s*flex;/)
+    expect(words).toMatch(/flex-wrap:\s*wrap;/)
+    expect(words).toMatch(/height:\s*18px;/)
+    expect(words).toMatch(/overflow:\s*hidden;/)
+    expect(css).toMatch(/\.yl-now__time \{\s*flex:\s*none;/)
+  })
 })

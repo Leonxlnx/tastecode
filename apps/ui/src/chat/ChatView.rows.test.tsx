@@ -161,6 +161,27 @@ describe('the chat column while an answer streams', () => {
     expect(line.querySelectorAll('.nd-swap__word')).toHaveLength(1)
     expect(line.querySelector('[data-out]')).toBeNull()
   })
+  it('names the step under way in words that drop whole, its text kept as said', async () => {
+    await tell({
+      type: 'chat.events',
+      chat: 'c1',
+      events: [{ info: { doing: 'Running Get-ChildItem -Force -Recurse -Depth 2…', since: 1 } }],
+    })
+    const words = document.querySelector('.yl-now__doing .yl-now__words')!
+    expect([...words.children].map((one) => one.textContent!.trim())).toEqual([
+      'Running',
+      'Get-ChildItem',
+      '-Force',
+      '-Recurse',
+      '-Depth',
+      '2…',
+    ])
+    expect(words.textContent).toBe('Running Get-ChildItem -Force -Recurse -Depth 2…')
+    // The seconds and the stop hint follow it in the same line.
+    const line = words.closest('.yl-now')!
+    expect(line.querySelector('.yl-now__time')).not.toBeNull()
+    expect(line.querySelector('.yl-now__stop')).not.toBeNull()
+  })
   it('draws a row again when what it shows changed', async () => {
     drawn.clear()
     await tell({

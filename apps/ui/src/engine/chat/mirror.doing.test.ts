@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DomainEvent, Item } from '../core/dev'
 import { ChatMirror } from './mirror'
+import { shortDetail } from '../../chat/step-text'
 import { doingOf, rowTitle } from './words'
 
 const SETUP = { agent: 'claude-code', model: '', effort: '', mode: 'ask' as const }
@@ -78,6 +79,43 @@ describe('the line over the chat box while a step runs', () => {
       text: ['--- /dev/null', '+++ /dev/null', '@@ -0,0 +0,0 @@'].join('\n'),
     }
     expect(doingAfter([started, step(newFile)])).toBe('Writing a file')
+  })
+
+  it('is as short as the step row: the verb and a short object, never a pipeline or a path', () => {
+    const pipeline =
+      'Get-ChildItem -Force -Recurse -Depth 2 | Select-Object FullName, Length | Sort-Object Length'
+    const run = doingAfter([started, step({ id: 'r', type: 'command', command: pipeline })]) ?? ''
+    expect(run).toBe(`Running ${shortDetail('run', pipeline)}`)
+    expect(run).toBe('Running Get-ChildItem -Force -Recurse -Depth 2…')
+    expect(run).not.toContain('|')
+    const deep = 'E:/work/app/apps/ui/src/features/composer/very/deep/folder/Composer.tsx'
+    expect(doingAfter([started, step({ id: 'e', type: 'file_change', path: deep })])).toBe(
+      'Editing Composer.tsx',
+    )
+    const line = (name: string, args: string) =>
+      doingAfter([started, step({ id: 'x', type: 'tool_call', text: `${name}\n${args}` })])
+    expect(line('Read', `{"file_path":"${deep}"}`)).toBe('Reading Composer.tsx')
+    const query = 'how do I keep a long running vite dev server from restarting on dist changes'
+    const web = line('WebSearch', JSON.stringify({ query })) ?? ''
+    expect(web).toBe(`Searching the web for ${shortDetail('web', query)}`)
+    expect(web.endsWith('…')).toBe(true)
+    const brief =
+      'Explore the repository and find every place where the working line is drawn and measured'
+    expect(line('Agent', JSON.stringify({ description: brief }))).toBe(
+      `Helper: ${shortDetail('agent', brief)}`,
+    )
+    // Every object is cut at a word, never inside one.
+    for (const said of [run, web]) {
+      const object = said.replace(/…$/, '').split(' ').at(-1)!
+      expect(pipeline + query).toContain(`${object} `)
+    }
+  })
+
+  it('cuts a title that carries its object as the row does', () => {
+    expect(doingOf({ tool: 'web', title: 'Web search: tide tables in Kiel' })).toBe(
+      'Web search · tide tables in Kiel',
+    )
+    expect(doingOf({ tool: 'web', title: 'Web search:' })).toBe('Web search')
   })
 
   it('gives a row with nothing it is on yet a name in plain words', () => {

@@ -143,6 +143,24 @@ function Clock({ since }: { since: number }) {
   return <span className="yl-now__time">{took(Math.max(0, now - since))}</span>
 }
 
+/**
+ * What the agent is doing, as words that drop whole from the end when the column is too
+ * narrow for all of them (CSS: they wrap onto a line that is never shown), so the line is
+ * never two lines and never cut inside a word, its seconds always beside it. Drawn again only
+ * when the words change (a step starts or ends), never per streamed piece.
+ */
+const DoingWords = memo(function DoingWords({ text }: { text: string }) {
+  return (
+    <span className="yl-now__words">
+      {/* The space inside each word keeps the text whole for a reader and a copy; at the start
+          of its own box it takes no room (the gap is the flex gap). */}
+      {text.split(' ').map((word, i) => (
+        <span key={i}>{i > 0 ? ` ${word}` : word}</span>
+      ))}
+    </span>
+  )
+})
+
 const STUCK_MS = 60_000
 
 const sizeOf = (item: ChatItem | undefined) => {
@@ -805,7 +823,7 @@ export function ChatView({
             {waiting ? (
               'Waiting for you'
             ) : info?.doing ? (
-              info.doing
+              <DoingWords text={info.doing} />
             ) : (
               <SwapText text={word} still />
             )}

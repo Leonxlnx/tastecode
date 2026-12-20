@@ -6,6 +6,7 @@
  * used (the file and what it's for is named at each); otherwise the desktop host's
  * (apps/desktop/src/host/chat). The few that neither had are marked "new".
  */
+import { shortDetail, verbAndObject } from '../../chat/step-text'
 import type { ApprovalMode } from '../core/dev'
 
 /** What a tool row is called. The host's words (host/chat/describe.ts). A tool with none of
@@ -114,15 +115,25 @@ const UNNAMED: Record<string, { row?: string; doing: string }> = {
 export const rowTitle = (step: { title: string; detail?: string }): string =>
   step.detail ? step.title : (UNNAMED[step.title]?.row ?? step.title)
 
-/** The line's words for a running step: "Editing index.html", "Running npm test". A file
-    is named by its last part; the line ends in an ellipsis when it runs long. Any other
-    tool (an MCP server's, another agent's) reads as its row does: "List issues · github". */
-export function doingOf(step: { tool: string; title: string; detail?: string }): string {
-  const on =
-    step.detail && (step.tool === 'edit' || step.tool === 'read')
-      ? (step.detail.split(/[\\/]/).pop() ?? step.detail)
-      : step.detail
-  if (!on) return UNNAMED[step.title]?.doing ?? step.title
+/** The line's words for a running step: "Editing index.html", "Running npm test". What
+    follows the verb is exactly what the step's row shows after its own (chat/step-text.ts): a
+    file by its name, a command by its first words cut at a word, a search by its start; the
+    whole of it stays inside the opened row. Any other tool (an MCP server's, another agent's)
+    reads as its row does: "List issues · github". */
+export function doingOf(step: {
+  tool: string
+  title: string
+  detail?: string
+  file?: unknown
+}): string {
+  if (!step.detail) {
+    // A title that carries its object ("Web search: tide tables") is cut as the row cuts it.
+    const { verb, object } = verbAndObject(step.title)
+    if (!object) return UNNAMED[step.title]?.doing ?? verb
+    return `${verb} · ${shortDetail(step.tool, object)}`
+  }
+  const pathy = step.tool === 'read' || (step.tool === 'edit' && Boolean(step.file))
+  const on = shortDetail(step.tool, step.detail, pathy ? step.detail : undefined)
   const verb = DOING[step.title]
   if (typeof verb === 'function') return verb(on)
   return verb ? `${verb} ${on}` : `${step.title} · ${on}`
