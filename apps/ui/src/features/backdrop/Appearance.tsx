@@ -5,6 +5,7 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
+  type CSSProperties,
   type ReactNode,
 } from 'react'
 import { Heading, Segments, Toggle } from '../../Settings'
@@ -66,7 +67,8 @@ export function Appearance() {
         </button>
       </Heading>
       <div className="yl-set__sheet">
-        <div className="yl-set__card">
+        <div className="yl-set__card yl-bg__card">
+          {(cfg.source === 'gradient' || cfg.source === 'picture') && <LivePreview cfg={cfg} />}
           <Toggle
             label="Gradient background"
             detail="A still wash of the app's colours behind New chat."
@@ -86,6 +88,30 @@ export function Appearance() {
                 ]}
               />
             </Row>
+          )}
+          {(cfg.source === 'gradient' || cfg.source === 'picture') && (
+            <>
+              <Row label="Effect">
+                <Segments<EffectKind>
+                  label="Effect"
+                  value={cfg.effect}
+                  onChange={(effect) => setBackdrop({ effect })}
+                  options={[
+                    { id: 'none', label: 'None' },
+                    { id: 'grain', label: 'Grain' },
+                    { id: 'dither', label: 'Dither' },
+                    { id: 'drift', label: 'Drift' },
+                  ]}
+                />
+              </Row>
+              {cfg.effect !== 'none' && (
+                <Slider
+                  label="Strength"
+                  value={cfg.effectAmount}
+                  onChange={(effectAmount) => setBackdrop({ effectAmount })}
+                />
+              )}
+            </>
           )}
           <Toggle
             label="Animated background"
@@ -222,7 +248,6 @@ export function Appearance() {
         </>
       )}
       <PictureSection showing={cfg.source === 'picture'} />
-      {(cfg.source === 'gradient' || cfg.source === 'picture') && <EffectSection cfg={cfg} />}
     </>
   )
 }
@@ -444,7 +469,6 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
  */
 function PictureSection({ showing }: { showing: boolean }) {
   const { picture } = useKeptPicture()
-  const url = usePictureUrl()
   const look = usePictureLook()
   const picker = useRef<HTMLInputElement>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -482,13 +506,6 @@ function PictureSection({ showing }: { showing: boolean }) {
       {showing && (
         <div className="yl-set__sheet">
           <div className="yl-set__card yl-bg__card">
-            <div className="yl-bg__preview">
-              <PictureBackdrop url={url} />
-              <div className="yl-bg__mini" aria-hidden>
-                <i className="yl-bg__mini-title" />
-                <i className="yl-bg__mini-box" />
-              </div>
-            </div>
             <div className="yl-bg__row">
               <span className="yl-set__words">
                 <span className="yl-set__label">{picture ? 'Your picture' : 'No picture yet'}</span>
@@ -521,12 +538,12 @@ function PictureSection({ showing }: { showing: boolean }) {
                 )}
               </span>
             </div>
-            <Stepper
+            <Slider
               label="Amount"
               value={look.amount}
               onChange={(amount) => setPictureLook({ amount })}
             />
-            <Stepper label="Blur" value={look.blur} onChange={(blur) => setPictureLook({ blur })} />
+            <Slider label="Blur" value={look.blur} onChange={(blur) => setPictureLook({ blur })} />
           </div>
         </div>
       )}
@@ -545,55 +562,51 @@ function PictureSection({ showing }: { showing: boolean }) {
   )
 }
 
-// ── effect ──
+// ── the live result and the sliders ──
 
-/**
- * The layer over the gradient or the picture: None, Grain, Dither or Drift, and one strength.
- * The miniature shows the result live.
- */
-function EffectSection({ cfg }: { cfg: BackdropConfig }) {
+/** The page's backdrop as it is now (the gradient or the picture, with its effect), small. */
+function LivePreview({ cfg }: { cfg: BackdropConfig }) {
   const pictureUrl = usePictureUrl()
   const gradient = cfg.source === 'gradient'
   return (
-    <>
-      <Heading title="Effect" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card yl-bg__card">
-          <div className="yl-bg__preview">
-            {gradient ? <GradientBackdrop look={cfg.look} /> : <PictureBackdrop url={pictureUrl} />}
-            <BackdropEffect
-              effect={cfg.effect}
-              amount={cfg.effectAmount}
-              src={gradient ? GRADIENT_PICTURES[cfg.look] : pictureUrl}
-              fit={gradient ? 'stretch' : 'cover'}
-            />
-            <div className="yl-bg__mini" aria-hidden>
-              <i className="yl-bg__mini-title" />
-              <i className="yl-bg__mini-box" />
-            </div>
-          </div>
-          <Row label="Effect">
-            <Segments<EffectKind>
-              label="Effect"
-              value={cfg.effect}
-              onChange={(effect) => setBackdrop({ effect })}
-              options={[
-                { id: 'none', label: 'None' },
-                { id: 'grain', label: 'Grain' },
-                { id: 'dither', label: 'Dither' },
-                { id: 'drift', label: 'Drift' },
-              ]}
-            />
-          </Row>
-          {cfg.effect !== 'none' && (
-            <Stepper
-              label="Strength"
-              value={cfg.effectAmount}
-              onChange={(effectAmount) => setBackdrop({ effectAmount })}
-            />
-          )}
-        </div>
-      </div>
-    </>
+    <div className="yl-bg__preview yl-bg__preview--live" aria-hidden>
+      {gradient ? <GradientBackdrop look={cfg.look} /> : <PictureBackdrop url={pictureUrl} />}
+      <BackdropEffect
+        effect={cfg.effect}
+        amount={cfg.effectAmount}
+        src={gradient ? GRADIENT_PICTURES[cfg.look] : pictureUrl}
+        fit={gradient ? 'stretch' : 'cover'}
+      />
+    </div>
+  )
+}
+
+/** A continuous value 0-100: a slider with its number beside it. */
+function Slider({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: number
+  onChange: (value: number) => void
+}) {
+  return (
+    <div className="yl-bg__row">
+      <span className="yl-set__label">{label}</span>
+      <span className="yl-bg__slide">
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          value={value}
+          aria-label={label}
+          style={{ '--yl-slide': value / 100 } as CSSProperties}
+          onChange={(e) => onChange(Number(e.currentTarget.value))}
+        />
+        <span className="yl-bg__value">{value}</span>
+      </span>
+    </div>
   )
 }

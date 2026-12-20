@@ -23,6 +23,8 @@ export function BackdropEffect({
 }) {
   if (amount <= 0) return null
   if (effect === 'grain') return <Grain amount={amount} />
+  // Drift moves the picture under it; a fine still grain over it keeps its gradients from shimmering.
+  if (effect === 'drift') return <Grain amount={24} />
   if (effect === 'dither' && src) return <Dither amount={amount} src={src} fit={fit} />
   return null
 }
@@ -78,30 +80,56 @@ function Grain({ amount }: { amount: number }) {
 
 // ── dither ──
 
-/** Bayer 4 x 4, as thresholds in -0.5..0.5. */
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(
-  (v) => (v + 0.5) / 16 - 0.5,
-)
-/** Steps per channel: enough that the page's dark middle stays dark (text keeps its contrast). */
-const LEVELS = 8
+/** Light steps above the picture's ground: few, so the dots read; the darkest areas stay clean. */
+const LEVELS = 4
 /** One cell, in CSS px; drawn in whole device pixels so no zoom shows moire. */
 const CELL = 3
 
-/** Redraws `pixels` as an ordered dither, each channel to LEVELS steps. */
-export function ditherPixels(pixels: Uint8ClampedArray, cols: number): void {
-  const step = 255 / (LEVELS - 1)
-  for (let i = 0; i < pixels.length / 4; i++) {
-    const x = i % cols
-    const y = Math.floor(i / cols)
-    const t = BAYER[(y % 4) * 4 + (x % 4)]!
-    for (let c = 0; c < 3; c++) {
-      const v = pixels[i * 4 + c]! / step + t
-      pixels[i * 4 + c] = Math.min(LEVELS - 1, Math.max(0, Math.round(v))) * step
-    }
-    pixels[i * 4 + 3] = 255
-  }
+/**
+ * A blue-noise-like threshold in -0.5..0.5 (interleaved gradient noise): no grid, no repeat a person
+ * can see, so the dither never reads as a screen-door mesh.
+ */
+const threshold = (x: number, y: number) => {
+  const v = 52.9829189 * ((0.06711056 * x + 0.00583715 * y) % 1)
+  return (v % 1) - 0.5
 }
 
+/**
+ * Redraws `pixels` as a dither of themselves, as Sable's field does it: the picture's ground (its
+ * darkest tone) stays exactly as it is, and only the light above it is quantized, as one brightness
+ * per cell, so each cell keeps its own hue and nothing gains saturation. Dots are dense where the
+ * picture is bright, sparse in its transitions, absent in its darkest parts.
+ */
+export function ditherPixels(pixels: Uint8ClampedArray, cols: number): void {
+  const count = pixels.length / 4
+  // The ground: the mean of the darkest twentieth of the picture.
+  const lum = new Float32Array(count)
+  for (let i = 0; i < count; i++)
+    lum[i] = 0.2126 * pixels[i * 4]! + 0.7152 * pixels[i * 4 + 1]! + 0.0722 * pixels[i * 4 + 2]!
+  const cut = [...lum].sort((a, b) => a - b)[Math.floor(count * 0.05)] ?? 0
+  const ground = [0, 0, 0]
+  let dark = 0
+  for (let i = 0; i < count; i++) {
+    if (lum[i]! > cut) continue
+    for (let c = 0; c < 3; c++) ground[c]! += pixels[i * 4 + c]!
+    dark += 1
+  }
+  for (let c = 0; c < 3; c++) ground[c] = dark ? ground[c]! / dark : 0
+  for (let i = 0; i < count; i++) {
+    const light = [0, 1, 2].map((c) => Math.max(0, pixels[i * 4 + c]! - ground[c]!))
+    const most = Math.max(light[0]!, light[1]!, light[2]!)
+    pixels[i * 4 + 3] = 255
+    if (most < 1) {
+      for (let c = 0; c < 3; c++) pixels[i * 4 + c] = ground[c]!
+      continue
+    }
+    const x = i % cols
+    const y = Math.floor(i / cols)
+    const level = Math.max(0, Math.min(LEVELS, Math.round((most / 255) * LEVELS + threshold(x, y))))
+    const scale = ((level / LEVELS) * 255) / most
+    for (let c = 0; c < 3; c++) pixels[i * 4 + c] = ground[c]! + light[c]! * scale
+  }
+}
 function Dither({ amount, src, fit }: { amount: number; src: string; fit: 'stretch' | 'cover' }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const look = usePictureLook()

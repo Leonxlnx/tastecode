@@ -103,15 +103,15 @@
 
 .yl-backdrop--picture::after,
 .yl-backdrop--dither[data-base='picture']::after {
-  --yl-shade: 11 11 15;
+  --yl-shade: 12 12 16;
   content: '';
   position: absolute;
   inset: 0;
   background: radial-gradient(
     ellipse 44% 64% at 50% 52%,
-    rgb(var(--yl-shade) / calc(0.92 - 0.3 * var(--yl-pic-show, 0.6))) 0%,
-    rgb(var(--yl-shade) / calc(0.86 - 0.34 * var(--yl-pic-show, 0.6))) 50%,
-    rgb(var(--yl-shade) / calc(0.58 - 0.45 * var(--yl-pic-show, 0.6))) 100%
+    rgb(var(--yl-shade) / calc(0.72 - 0.4 * var(--yl-pic-show, 0.6))) 0%,
+    rgb(var(--yl-shade) / calc(0.62 - 0.4 * var(--yl-pic-show, 0.6))) 50%,
+    rgb(var(--yl-shade) / calc(0.42 - 0.38 * var(--yl-pic-show, 0.6))) 100%
   );
 }
 
@@ -120,12 +120,14 @@
   --yl-shade: 255 255 255;
 }
 
-/* Drift: the picture under the page moves very slowly (transform only, on the compositor), and only
-   while someone is at the window (awake.ts): paused when it is hidden, unfocused or left alone for
-   20 s, never with reduced motion. Scaled up a little so its edges never show. */
+/* Drift: the picture turns a few degrees, slowly, around the ring's own centre off the left edge, so
+   light sweeps along the ring; bright and dark move together. Transform only, on the compositor, and
+   only while someone is at the window (awake.ts): paused when it is hidden, unfocused or left alone
+   for 20 s, never with reduced motion. An alternating loop has no seam. Scaled up so no edge shows. */
 .yl-backdrop[data-drift] .yl-backdrop__pic {
-  transform: scale(calc(1.04 + 0.08 * var(--yl-drift, 0.5)));
-  animation: yl-drift 64s var(--ease-in-out) infinite alternate;
+  transform-origin: -10% 80%;
+  transform: scale(1.16) rotate(calc(-3deg * var(--yl-drift, 0.5)));
+  animation: yl-drift 36s var(--ease-in-out) infinite alternate;
   animation-play-state: paused;
 }
 
@@ -136,12 +138,11 @@
 
 @keyframes yl-drift {
   from {
-    transform: scale(calc(1.04 + 0.08 * var(--yl-drift, 0.5))) translate(0, 0);
+    transform: scale(1.16) rotate(calc(-3deg * var(--yl-drift, 0.5)));
   }
 
   to {
-    transform: scale(calc(1.04 + 0.08 * var(--yl-drift, 0.5)))
-      translate(calc(-2.5% * var(--yl-drift, 0.5)), calc(-1.8% * var(--yl-drift, 0.5)));
+    transform: scale(1.16) rotate(calc(3deg * var(--yl-drift, 0.5)));
   }
 }
 
@@ -150,7 +151,6 @@
     animation: none;
   }
 }
-
 /* Grain (BackdropEffect): one tile of still noise over the picture, soft-light so it adds texture
    without greying it. Drawn once. */
 .yl-backdrop--grain {
@@ -352,4 +352,62 @@
 
 .yl-bg__preset-name {
   padding-left: 2px;
+}
+
+/* The live result at the top of the Background card: the page's backdrop as it is, small. */
+.yl-bg__preview--live {
+  height: 120px;
+  margin: 6px 6px 2px;
+}
+
+/* A continuous value: a slider with its number (Strength, Amount, Blur). */
+.yl-bg__slide {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.yl-bg__slide input[type='range'] {
+  width: 180px;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+}
+
+.yl-bg__slide input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--nd-text) calc(var(--yl-slide, 0.5) * 100%),
+    rgb(var(--yl-fg) / 14%) calc(var(--yl-slide, 0.5) * 100%)
+  );
+}
+
+.yl-bg__slide input[type='range']::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--nd-text);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+  appearance: none;
+}
+
+.yl-bg__slide input[type='range']:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+/* The chosen look or effect reads at a glance: a clear pill and full-strength text. */
+.yl-bg__row .yl-seg__pill {
+  background: rgb(var(--yl-fg) / 16%);
+}
+
+.yl-bg__row .yl-seg__tab[aria-checked='true'] {
+  color: var(--nd-text);
 }

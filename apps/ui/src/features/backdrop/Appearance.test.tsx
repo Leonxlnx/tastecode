@@ -110,11 +110,19 @@ describe('Settings › Appearance', () => {
     expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"corner"')
     // One effect over it, with one strength; kept.
     expect(config.backdrop().effect).toBe('none')
-    expect(q('[aria-label="More strength"]')).toBeNull()
+    expect(q('input[aria-label="Strength"]')).toBeNull()
     await press(named('radio', 'Dither'))
     expect(config.backdrop().effect).toBe('dither')
-    await press(q('[aria-label="More strength"]'))
-    expect(config.backdrop().effectAmount).toBe(55)
+    const strength = q<HTMLInputElement>('input[aria-label="Strength"]')!
+    expect(strength.value).toBe('35')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        strength,
+        '20',
+      )
+      strength.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(config.backdrop().effectAmount).toBe(20)
     await animate()
     expect(named('radiogroup', 'Gradient')).toBeNull()
     expect(named('radiogroup', 'Effect')).toBeNull()
@@ -232,14 +240,14 @@ describe('Settings › Appearance › Picture', () => {
   it('is off by default, and turning it on turns the animation off', async () => {
     const config = await open()
     expect(named('switch', 'Picture background')?.getAttribute('aria-checked')).toBe('false')
-    expect(q('[aria-label="More blur"]')).toBeNull()
+    expect(q('input[aria-label="Blur"]')).toBeNull()
     await press(named('switch', 'Picture background'))
     expect(config.backdrop().source).toBe('picture')
     expect(named('switch', 'Gradient background')?.getAttribute('aria-checked')).toBe('false')
     expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('false')
     expect(q('.yl-bg__presets')).toBeNull()
     expect(page.textContent).toContain('No picture yet')
-    expect(q('[aria-label="More blur"]')).not.toBeNull()
+    expect(q('input[aria-label="Blur"]')).not.toBeNull()
     // And the animation back turns the picture off.
     await press(named('switch', 'Animated background'))
     expect(config.backdrop().source).toBe('pattern')
@@ -268,7 +276,11 @@ describe('Settings › Appearance › Picture', () => {
     const button = (name: string) =>
       [...page.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === name)
     expect(button('Change…')).toBeDefined()
-    await press(q('[aria-label="More amount"]'))
+    const amount = q<HTMLInputElement>('input[aria-label="Amount"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(amount, '45')
+      amount.dispatchEvent(new Event('input', { bubbles: true }))
+    })
     expect(picture.pictureLook().amount).toBe(45)
     await press(button('Remove')!)
     expect(picture.keptPicture()).toEqual({ known: true })
