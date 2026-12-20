@@ -61,7 +61,7 @@ export function serverState() {
     },
     {
       id: 'cursor',
-      displayName: 'Cursor',
+      displayName: 'Grok Build',
       installed: false,
       auth: 'unknown',
       capabilities: caps({ approvals: false, interrupt: false, images: false }),

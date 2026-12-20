@@ -14,7 +14,7 @@ describe('provider presentation', () => {
     ['codex', 'Codex', 'openai'],
     ['claude-code', 'Claude Code', 'anthropic'],
     ['grok', 'Grok', 'grok'],
-    ['cursor', 'Cursor', 'cursor'],
+    ['cursor', 'Grok Build', 'cursor'],
     ['opencode', 'OpenCode', 'opencode'],
     ['antigravity', 'Antigravity', 'antigravity'],
     ['pi', 'Pi', 'pi'],

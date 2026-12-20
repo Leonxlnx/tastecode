@@ -54,7 +54,7 @@ const NAMES: Record<string, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   grok: 'Grok',
-  cursor: 'Cursor',
+  cursor: 'Grok Build',
   opencode: 'OpenCode',
   antigravity: 'Antigravity',
   acp: 'ACP agents',

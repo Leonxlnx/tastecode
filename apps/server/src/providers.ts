@@ -118,7 +118,8 @@ const PROBES: Probe[] = [
   },
   {
     id: 'cursor',
-    displayName: 'Cursor',
+    // Cursor's desktop app and agent became Grok Build on 30 Nov 2026 (grok.com/news/cursor-is-now-grok-build).
+    displayName: 'Grok Build',
     command: PROVIDER_COMMANDS.cursor,
     capabilities: CURSOR_CAPABILITIES,
     // No version gate: cursor-agent updates itself to a new date-stamped build
