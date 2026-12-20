@@ -81,7 +81,7 @@
 /* One height for every step after the welcome, so the panel does not jump between them; the foot
    sits on its bottom edge. A step that grows (the picker opening) grows it in one move. */
 .f-onboard__box:not([data-hero]) {
-  min-height: 470px;
+  min-height: 440px;
 }
 
 .f-onboard__box:not([data-hero]) .f-onboard__foot {

@@ -111,7 +111,6 @@ function Content({
               {view.primary.label}
             </button>
           )}
-          {!view.primary && view.reserve && <span className="f-onboard__go-slot" aria-hidden />}
           {view.skip && (
             <button className="f-onboard__skip" onClick={view.skip.run}>
               {view.skip.label}
@@ -166,6 +165,7 @@ function Foot({
             {view.primary.label}
           </button>
         )}
+        {!view.primary && view.reserve && <span className="f-onboard__go-slot" aria-hidden />}
       </span>
     </div>
   )
