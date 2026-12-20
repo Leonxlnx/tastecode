@@ -189,9 +189,6 @@ export const notStopped = (why: string) => `The turn wasn't stopped: ${why}`
 /** A chat on an agent can't move to an API connection (the server has no way to). New. */
 export const NO_MOVE_TO_CONNECTION =
   'a chat can’t move to an API connection. Start a new chat to use it.'
-/** A chat can't move to another agent while a turn runs. New. */
-export const MOVE_LATER =
-  'The chat stays on its agent while a turn is under way. Pick the other one again when it has ended.'
 /** A chat can't move to another account while a turn runs. New. */
 export const ACCOUNT_LATER =
   'The chat stays on its account while a turn is under way. Pick the other one again when it has ended.'
