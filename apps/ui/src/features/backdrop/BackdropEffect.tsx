@@ -19,7 +19,7 @@ export function BackdropEffect({
   amount: number
   /** The picture under the layer, for Dither. */
   src: string | null
-  /** How the picture under it is drawn: stretched (the gradient) or covering (a picture). */
+  /** What lies under it: the gradient's still ('stretch', kept as the name) or a person's picture. Both cover the page. */
   fit: 'stretch' | 'cover'
 }) {
   if (amount <= 0) return null
@@ -121,47 +121,117 @@ function rgb(L: number, A: number, B: number): [number, number, number] {
   ].map((x) => Math.min(255, Math.max(0, toByte(x)))) as [number, number, number]
 }
 
+/** Levels the picture's lightness is posterised to. */
+const LEVELS = 4
+/** Half the width of the band between two levels where dots appear (in level steps). */
+const BAND = 0.2
+/** Radius, in cells, over which a cell's colour is smoothed. */
+const REGION = 6
+
 /**
- * Redraws `pixels` as a dither of the picture's own light: every cell keeps its own hue and chroma,
- * and only its lightness is reduced to `levels` steps between a cut just above the picture's darkest
- * tone and its lightest, the step chosen by a blue-noise threshold. Below the cut a cell is the
- * picture's darkest tone, with no dots. Density depends on lightness only.
+ * Redraws `pixels` as a calm dither that survives any picture: (1) tone-mapped first, its darks to
+ * black and its light capped at `cap` (OKLab lightness) so a bright picture cannot light the window;
+ * (2) smoothed and posterised to a few lightness levels, flat areas flat; dots only in a narrow band
+ * between two levels, chosen by a blue-noise tile; (3) each level's colour is the
+ * picture's colour smoothed around the cell, so a bright rim does not break into dots of other hues; level 0 is the
+ * picture's darkest tone, with no dots.
  */
-export function ditherPixels(pixels: Uint8ClampedArray, cols: number, levels = 4): void {
+export function ditherPixels(
+  pixels: Uint8ClampedArray,
+  cols: number,
+  cap = 0.72,
+  /** The gradient: its darkest level is its own navy, in colour, not near-black. */
+  keepDarks = false,
+): void {
   const count = pixels.length / 4
-  const lab = new Float32Array(count * 3)
-  let darkest = 0
-  let lo = 1
-  let hi = 0
+  const rows = count / cols
+  const L = new Float32Array(count)
+  const A = new Float32Array(count)
+  const B = new Float32Array(count)
   for (let i = 0; i < count; i++) {
-    const [L, A, B] = oklab(pixels[i * 4]!, pixels[i * 4 + 1]!, pixels[i * 4 + 2]!)
-    lab[i * 3] = L
-    lab[i * 3 + 1] = A
-    lab[i * 3 + 2] = B
-    if (L < lo) {
-      lo = L
-      darkest = i
-    }
-    if (L > hi) hi = L
+    const [l, a, b] = oklab(pixels[i * 4]!, pixels[i * 4 + 1]!, pixels[i * 4 + 2]!)
+    L[i] = l
+    A[i] = a
+    B[i] = b
   }
-  const dark = [pixels[darkest * 4]!, pixels[darkest * 4 + 1]!, pixels[darkest * 4 + 2]!]
-  const cut = lo + 0.08
-  const steps = Math.max(2, levels) - 1
-  const span = Math.max(0.001, hi - cut)
+  // Tone map: the 8th percentile to black, the 99th to the cap.
+  const sorted = Float32Array.from(L).sort()
+  const black = sorted[Math.floor(count * 0.08)] ?? 0
+  const white = Math.max(black + 0.05, sorted[Math.floor(count * 0.99)] ?? 1)
+  // Smoothed (box blur, radius 2 cells), so regions are smooth before they are posterised.
+  const soft = new Float32Array(count)
+  for (let y = 0; y < rows; y++)
+    for (let x = 0; x < cols; x++) {
+      let sum = 0
+      let n = 0
+      for (let dy = -2; dy <= 2; dy++)
+        for (let dx = -2; dx <= 2; dx++) {
+          const xx = x + dx
+          const yy = y + dy
+          if (xx < 0 || yy < 0 || xx >= cols || yy >= rows) continue
+          sum += L[yy * cols + xx]!
+          n += 1
+        }
+      soft[y * cols + x] = Math.min(1, Math.max(0, (sum / n - black) / (white - black)))
+    }
+  const steps = LEVELS - 1
   const tile = blueNoise()
+  const level = new Uint8Array(count)
   for (let i = 0; i < count; i++) {
-    const L = lab[i * 3]!
-    let out = dark
-    if (L > cut) {
+    const t = soft[i]! * steps
+    const k = Math.floor(t)
+    const f = t - k
+    let pick = k
+    if (f > 0.5 + BAND) pick = k + 1
+    else if (f > 0.5 - BAND) {
       const x = i % cols
       const y = Math.floor(i / cols)
-      const t = ((L - cut) / span) * steps
-      const k = Math.min(steps, Math.floor(t + tile[(y % 64) * 64 + (x % 64)]!))
-      out = k <= 0 ? dark : rgb(cut + (k / steps) * span, lab[i * 3 + 1]!, lab[i * 3 + 2]!)
+      pick = (f - (0.5 - BAND)) / (2 * BAND) > tile[(y % 64) * 64 + (x % 64)]! ? k + 1 : k
     }
-    pixels[i * 4] = out[0]!
-    pixels[i * 4 + 1] = out[1]!
-    pixels[i * 4 + 2] = out[2]!
+    level[i] = Math.min(steps, pick)
+  }
+  // Each cell's colour: its level's lightness with the picture's colour smoothed over its
+  // neighbourhood (a wide box blur of a and b), so a bright rim does not break into dots of other
+  // hues and no region edge shows.
+  const blur = (src: Float32Array, radius: number) => {
+    const tmp = new Float32Array(count)
+    const out = new Float32Array(count)
+    for (let y = 0; y < rows; y++) {
+      let sum = 0
+      for (let x = -radius; x <= radius; x++)
+        sum += src[y * cols + Math.min(cols - 1, Math.max(0, x))]!
+      for (let x = 0; x < cols; x++) {
+        tmp[y * cols + x] = sum / (2 * radius + 1)
+        sum +=
+          src[y * cols + Math.min(cols - 1, x + radius + 1)]! -
+          src[y * cols + Math.max(0, x - radius)]!
+      }
+    }
+    for (let x = 0; x < cols; x++) {
+      let sum = 0
+      for (let y = -radius; y <= radius; y++)
+        sum += tmp[Math.min(rows - 1, Math.max(0, y)) * cols + x]!
+      for (let y = 0; y < rows; y++) {
+        out[y * cols + x] = sum / (2 * radius + 1)
+        sum +=
+          tmp[Math.min(rows - 1, y + radius + 1) * cols + x]! -
+          tmp[Math.max(0, y - radius) * cols + x]!
+      }
+    }
+    return out
+  }
+  const sa = blur(A, REGION)
+  const sb = blur(B, REGION)
+  for (let i = 0; i < count; i++) {
+    const k = level[i]!
+    const floor = keepDarks ? Math.max(0.08, black) : 0.08
+    const lightness = floor + (k / steps) * (cap - floor)
+    // The darkest level carries less colour, so the darks stay deep instead of tinted (a picture).
+    const chroma = k === 0 && !keepDarks ? 0.35 : 1
+    const out = rgb(lightness, sa[i]! * chroma, sb[i]! * chroma)
+    pixels[i * 4] = out[0]
+    pixels[i * 4 + 1] = out[1]
+    pixels[i * 4 + 2] = out[2]
     pixels[i * 4 + 3] = 255
   }
 }
@@ -194,15 +264,19 @@ function Dither({ amount, src, fit }: { amount: number; src: string; fit: 'stret
       const context = canvas.getContext('2d')
       if (!sc || !context) return
       sc.imageSmoothingQuality = 'high'
-      if (fit === 'stretch') sc.drawImage(picture, 0, 0, cols, rows)
-      else {
+      {
         const scale = Math.max(cols / picture.naturalWidth, rows / picture.naturalHeight)
         const w = picture.naturalWidth * scale
         const h = picture.naturalHeight * scale
         sc.drawImage(picture, (cols - w) / 2, (rows - h) / 2, w, h)
       }
       const image = sc.getImageData(0, 0, cols, rows)
-      ditherPixels(image.data, cols, 2 + Math.round(((100 - amount) / 100) * 5))
+      ditherPixels(
+        image.data,
+        cols,
+        fit === 'stretch' ? 0.8 : 0.42 + 0.3 * (look.amount / 100),
+        fit === 'stretch',
+      )
       sc.putImageData(image, 0, 0)
       canvas.width = width
       canvas.height = height
@@ -224,12 +298,14 @@ function Dither({ amount, src, fit }: { amount: number; src: string; fit: 'stret
       clearTimeout(timer)
       resized.disconnect()
     }
-  }, [src, fit, amount])
+  }, [src, fit, look.amount])
   return (
     <div
       className="yl-backdrop yl-backdrop--dither"
       data-base={fit === 'stretch' ? 'gradient' : 'picture'}
-      style={{ '--yl-fx': 1, '--yl-pic-show': look.amount / 100 } as CSSProperties}
+      style={
+        { '--yl-fx': Math.min(1, amount / 50), '--yl-pic-show': look.amount / 100 } as CSSProperties
+      }
       aria-hidden
     >
       <canvas ref={ref} />
