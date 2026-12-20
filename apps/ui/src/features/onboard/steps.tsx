@@ -57,6 +57,9 @@ export type StepMoves = {
   finish: () => void
 }
 
+const plural = (count: number, one: string, many = `${one}s`) =>
+  `${count} ${count === 1 ? one : many}`
+
 const POINTS: { title: string; text: string }[] = [
   {
     title: 'Your agents, side by side',
@@ -290,17 +293,26 @@ function AgentList() {
         <RunningIcon kind="chase" /> Looking…
       </p>
     )
+  const shown = firstStartRoster(setup.roster)
+  const agentOf = (choice: AgentChoice) => agents.find((one) => one.id === choice.id)
+  const ready = shown.filter((choice) => agentOf(choice)?.accounts.some((one) => one.signedIn))
   return (
-    <ul className="f-onboard__agents">
-      {firstStartRoster(setup.roster).map((choice) => (
-        <AgentRow
-          key={choice.id}
-          choice={choice}
-          agent={agents.find((one) => one.id === choice.id)}
-          run={setup.runs.find((one) => one.agent === choice.id && one.kind === 'install')}
-        />
-      ))}
-    </ul>
+    <>
+      <ul className="f-onboard__agents">
+        {shown.map((choice) => (
+          <AgentRow
+            key={choice.id}
+            choice={choice}
+            agent={agentOf(choice)}
+            run={setup.runs.find((one) => one.agent === choice.id && one.kind === 'install')}
+          />
+        ))}
+      </ul>
+      {/* For a screen reader, as signing in changes it; the rows show it. */}
+      <p className="f-onboard__sr" role="status">
+        {plural(ready.length, 'agent')} signed in
+      </p>
+    </>
   )
 }
 
