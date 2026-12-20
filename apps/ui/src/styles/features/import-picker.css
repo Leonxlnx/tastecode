@@ -70,6 +70,46 @@
   margin-inline: -12px;
 }
 
+/* Bare on the first start's wallpaper: the rows are one sheet of milky glass (a translucent white
+   fill and a lit top edge, no blur), the head stands on the wallpaper above it, the words white. */
+.yl-ip[data-surface='bare'] {
+  --nd-text: #fff;
+  --nd-text-2: rgb(255 255 255 / 78%);
+  --nd-text-3: rgb(255 255 255 / 64%);
+  --nd-row-hover: rgb(255 255 255 / 9%);
+  --yl-ip-row: 52px;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__card {
+  margin-inline: 0;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__head {
+  margin-inline: -12px;
+  text-shadow:
+    0 1px 2px rgb(14 8 40 / 35%),
+    0 0 24px rgb(14 8 40 / 30%);
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__rows-box {
+  padding: 6px;
+  border-radius: 18px;
+  background: rgb(255 255 255 / 9%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 22%),
+    inset 0 0 0 1px rgb(255 255 255 / 8%);
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__agent {
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: 15px;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__count {
+  font-size: 14px;
+}
+
 /* ---------- The head ---------- */
 
 .yl-ip__head {

@@ -404,6 +404,8 @@ export function Onboarding({
       <div className="f-onboard__ground" ref={ground}>
         <HomeBackdrop />
       </div>
+      {/* A soft dusk under the words, so they read on any wallpaper without a panel. */}
+      <div className="f-onboard__veil" aria-hidden />
       <div className="f-onboard__drag" aria-hidden />
       <WindowControls />
       <div className="f-onboard__stage" ref={stage} inert={leaving || undefined}>
@@ -428,6 +430,15 @@ export function Onboarding({
             data-recessed={(step === 'agents' && !signed.has(choice.id)) || undefined}
             style={{ opacity: 0 }}
           >
+            {/* Not signed in yet on the agents step: a white silhouette; signed in, the mark
+                blooms into its own colours (opacity only between the two). */}
+            <span
+              className="f-onboard__flock-ghost"
+              style={{
+                maskImage: `url("${markOf(choice)}")`,
+                WebkitMaskImage: `url("${markOf(choice)}")`,
+              }}
+            />
             <span className="f-onboard__flock-inner">
               <ProviderLogo src={markOf(choice)} />
             </span>

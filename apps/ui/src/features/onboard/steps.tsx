@@ -655,11 +655,13 @@ function useProjectView(moves: StepMoves): StepView {
               key={one.id}
               className="f-onboard__way f-onboard__choice"
               data-on={picked?.id === one.id || undefined}
-              title={one.detail}
               onClick={one.run}
             >
-              {one.icon}
-              {picked?.id === one.id ? picked.label : one.label}
+              <span className="f-onboard__way-icon">{one.icon}</span>
+              <span className="f-onboard__way-name">
+                {picked?.id === one.id ? picked.label : one.label}
+              </span>
+              <span className="f-onboard__way-detail">{one.detail}</span>
             </button>
           ))}
         </div>

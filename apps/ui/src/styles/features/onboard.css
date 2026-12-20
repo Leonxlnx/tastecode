@@ -1056,6 +1056,521 @@ button.f-onboard__btn:hover {
   }
 }
 
+/* ---------- The open look (round 5) ----------
+   No panel. Large light type stands on the wallpaper itself, as on the owner's own product page;
+   a soft dusk (the veil) sits under the words so they hold 4.5:1 wherever the wallpaper is bright.
+   The things one touches are milky glass: a translucent white fill and a lit top edge, with no
+   backdrop blur (it was drawn in software and cost whole frames). One tactile white button per
+   step; everything else is quiet. */
+
+.f-onboard--window {
+  --f-onboard-ink: #fff;
+  --f-onboard-ink-2: rgb(255 255 255 / 78%);
+  --f-onboard-ink-3: rgb(255 255 255 / 60%);
+  --f-onboard-glass: rgb(255 255 255 / 9%);
+  --f-onboard-glass-hover: rgb(255 255 255 / 14%);
+  --f-onboard-glass-press: rgb(255 255 255 / 18%);
+  --f-onboard-glass-edge: rgb(255 255 255 / 12%);
+  --f-onboard-glass-lit: rgb(255 255 255 / 22%);
+  --f-onboard-shade: 0 1px 2px rgb(14 8 40 / 35%), 0 0 24px rgb(14 8 40 / 30%);
+  --f-onboard-r: 16px;
+}
+
+.f-onboard__veil {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      ellipse 46% 52% at 50% 46%,
+      rgb(16 8 42 / 46%) 0%,
+      rgb(16 8 42 / 30%) 48%,
+      rgb(16 8 42 / 0%) 100%
+    ),
+    linear-gradient(rgb(16 8 42 / 10%), rgb(16 8 42 / 10%));
+}
+
+.f-onboard__surface,
+.f-onboard__box[data-hero] .f-onboard__surface {
+  opacity: 0;
+  border: 0;
+  background: var(--yl-paper);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.f-onboard__box:has(.f-onboard__step[data-step='agents'][data-enter='forward'])
+  .f-onboard__surface {
+  animation: none;
+}
+
+.f-onboard__box {
+  width: min(100%, 760px);
+  padding: 0;
+}
+
+.f-onboard__box:not([data-hero]) {
+  min-height: 470px;
+}
+
+.f-onboard__step {
+  align-items: center;
+  text-align: center;
+}
+
+.f-onboard__head {
+  justify-content: center;
+  min-height: 0;
+}
+
+.f-onboard__title,
+.f-onboard__step[data-hero] .f-onboard__title {
+  color: var(--f-onboard-ink);
+  font-weight: 400;
+  text-shadow: var(--f-onboard-shade);
+}
+
+.f-onboard__title {
+  font-size: 44px;
+  line-height: 52px;
+  letter-spacing: -0.028em;
+}
+
+.f-onboard__step[data-hero] .f-onboard__title {
+  max-width: 720px;
+  font-size: 60px;
+  line-height: 66px;
+  letter-spacing: -0.034em;
+}
+
+.f-onboard__lead {
+  max-width: 520px;
+  margin-top: 14px;
+  color: var(--f-onboard-ink-2);
+  font: 400 18px / 27px var(--font-ui);
+  text-shadow: var(--f-onboard-shade);
+}
+
+.f-onboard__body {
+  align-self: stretch;
+  margin-top: 40px;
+  text-align: left;
+}
+
+.f-onboard__step[data-hero] .f-onboard__body {
+  align-self: center;
+  margin-top: 40px;
+}
+
+.f-onboard__marks {
+  gap: 34px;
+}
+
+.f-onboard__step[data-hero] .f-onboard__mark {
+  bottom: calc(100% + 40px);
+  width: 84px;
+  height: 84px;
+  margin-left: -42px;
+  border-radius: 21px;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 18%),
+    0 24px 60px -12px rgb(14 6 40 / 70%);
+}
+
+.f-onboard__hero-acts {
+  gap: 14px;
+  margin-top: 48px;
+}
+
+/* The one primary: tactile white, as on the owner's own page. */
+.f-onboard__go,
+.f-onboard__hero-acts .f-onboard__go {
+  height: 44px;
+  min-width: 148px;
+  padding: 0 24px;
+  border-radius: 12px;
+  background: linear-gradient(#fff, #f3f1f8);
+  color: #1d1631;
+  font: 500 15px / 1 var(--font-ui);
+  box-shadow:
+    inset 0 1px 0 #fff,
+    inset 0 -1px 0 rgb(29 22 49 / 10%),
+    0 1px 2px rgb(14 8 40 / 30%),
+    0 10px 28px -10px rgb(14 8 40 / 60%);
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out),
+    background-color 160ms var(--ease-out);
+}
+
+.f-onboard__go:hover {
+  background: #fff;
+}
+
+.f-onboard__go:active {
+  transform: translateY(1px) scale(0.985);
+  box-shadow:
+    inset 0 1px 0 #fff,
+    inset 0 -1px 0 rgb(29 22 49 / 10%),
+    0 1px 1px rgb(14 8 40 / 30%),
+    0 4px 14px -8px rgb(14 8 40 / 60%);
+}
+
+.f-onboard__hero-acts .f-onboard__go {
+  height: 48px;
+  min-width: 180px;
+  font-size: 16px;
+}
+
+/* The quiet way on (nobody signed in yet): milky glass, not white. */
+.f-onboard__go[data-quiet],
+.f-onboard__go[data-quiet]:hover {
+  background: var(--f-onboard-glass);
+  color: var(--f-onboard-ink);
+  box-shadow: inset 0 1px 0 var(--f-onboard-glass-lit);
+}
+
+.f-onboard__go[data-quiet]:hover {
+  background: var(--f-onboard-glass-hover);
+}
+
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__hero-acts .f-onboard__skip {
+  height: 36px;
+  padding: 0 14px;
+  background: transparent;
+  color: var(--f-onboard-ink-2);
+  font: 500 14px / 1 var(--font-ui);
+  text-shadow: var(--f-onboard-shade);
+}
+
+.f-onboard__back:hover,
+.f-onboard__skip:hover,
+.f-onboard__hero-acts .f-onboard__skip:hover {
+  background: transparent;
+  color: var(--f-onboard-ink);
+}
+
+.f-onboard__go:focus-visible,
+.f-onboard__skip:focus-visible,
+.f-onboard__back:focus-visible,
+.f-onboard__hit:focus-visible,
+.f-onboard__way:focus-visible,
+.f-onboard__pick:focus-visible {
+  outline: 2px solid rgb(255 255 255 / 90%);
+  outline-offset: 3px;
+}
+
+.f-onboard__foot {
+  grid-template-columns: 1fr 1fr;
+  grid-template-areas: 'start end' 'dots dots';
+  row-gap: 22px;
+  column-gap: 12px;
+  margin-top: 40px;
+}
+
+.f-onboard__start {
+  grid-area: start;
+  justify-content: flex-end;
+}
+
+.f-onboard__end {
+  grid-area: end;
+  justify-content: flex-start;
+}
+
+.f-onboard__dots {
+  grid-area: dots;
+  justify-self: center;
+}
+
+.f-onboard__back {
+  margin-left: 0;
+}
+
+.f-onboard__end > .f-onboard__skip:last-child {
+  margin-right: 0;
+}
+
+.f-onboard__dot {
+  background: rgb(255 255 255 / 30%);
+}
+
+.f-onboard__here {
+  background: #fff;
+}
+
+/* ---------- Milky glass: the agents' tiles ---------- */
+
+.f-onboard__tiles {
+  gap: 12px;
+}
+
+.f-onboard__tile {
+  height: 72px;
+  padding: 0 14px 0 18px;
+  gap: 16px;
+  border: 0;
+  border-radius: var(--f-onboard-r);
+  background: var(--f-onboard-glass);
+  box-shadow:
+    inset 0 1px 0 var(--f-onboard-glass-lit),
+    inset 0 0 0 1px var(--f-onboard-glass-edge);
+  color: var(--f-onboard-ink);
+  transition:
+    background-color 240ms var(--ease-out),
+    transform 240ms var(--ease-out);
+}
+
+.f-onboard__tile:has(.f-onboard__hit:hover) {
+  border-color: transparent;
+  background: var(--f-onboard-glass-hover);
+}
+
+.f-onboard__tile:has(.f-onboard__hit:active) {
+  background: var(--f-onboard-glass-press);
+  transform: scale(0.99);
+}
+
+.f-onboard__tile[data-tone='ready'] {
+  background: rgb(255 255 255 / 15%);
+}
+
+.f-onboard__tile[data-tone='busy'] {
+  border-color: transparent;
+}
+
+.f-onboard__name {
+  color: var(--f-onboard-ink);
+  font: 500 15px / 21px var(--font-ui);
+}
+
+.f-onboard__state {
+  color: var(--f-onboard-ink-2);
+}
+
+.f-onboard__btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 14%);
+  box-shadow: inset 0 1px 0 var(--f-onboard-glass-lit);
+  color: var(--f-onboard-ink);
+}
+
+.f-onboard__tile:has(.f-onboard__hit:hover) .f-onboard__btn,
+button.f-onboard__btn:hover {
+  background: rgb(255 255 255 / 22%);
+}
+
+.f-onboard__mini {
+  color: var(--f-onboard-ink-2);
+}
+
+.f-onboard__mini:hover {
+  background: rgb(255 255 255 / 12%);
+  color: var(--f-onboard-ink);
+}
+
+.f-onboard__done {
+  color: var(--f-onboard-ink);
+}
+
+/* ---------- The project step: milky rows and ways ---------- */
+
+.f-onboard__choices {
+  gap: 12px;
+}
+
+.f-onboard__rows {
+  gap: 8px;
+  margin: 0;
+}
+
+.f-onboard__pick {
+  height: 52px;
+  padding: 0 18px;
+  gap: 12px;
+  border-radius: 14px;
+  background: var(--f-onboard-glass);
+  box-shadow:
+    inset 0 1px 0 var(--f-onboard-glass-lit),
+    inset 0 0 0 1px var(--f-onboard-glass-edge);
+  color: var(--f-onboard-ink);
+  transition:
+    background-color 200ms var(--ease-out),
+    transform 200ms var(--ease-out);
+}
+
+.f-onboard__pick:hover,
+.f-onboard__pick[data-on] {
+  background: var(--f-onboard-glass-hover);
+}
+
+.f-onboard__pick:active {
+  transform: scale(0.99);
+}
+
+.f-onboard__pick-icon,
+.f-onboard__pick-path {
+  color: var(--f-onboard-ink-3);
+}
+
+.f-onboard__pick-name {
+  font-size: 15px;
+}
+
+.f-onboard__ways {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* A way in: a milky glass card, its icon, its name and a few words under it. */
+.f-onboard__way {
+  display: grid;
+  grid-template-rows: auto auto auto;
+  align-content: start;
+  justify-items: start;
+  gap: 0;
+  height: auto;
+  padding: 18px 18px 16px;
+  border-radius: var(--f-onboard-r);
+  background: var(--f-onboard-glass);
+  box-shadow:
+    inset 0 1px 0 var(--f-onboard-glass-lit),
+    inset 0 0 0 1px var(--f-onboard-glass-edge);
+  color: var(--f-onboard-ink);
+  text-align: left;
+  transition:
+    background-color 200ms var(--ease-out),
+    transform 200ms var(--ease-out);
+}
+
+.f-onboard__way:active {
+  transform: scale(0.985);
+}
+
+.f-onboard__way-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 12%);
+  box-shadow: inset 0 1px 0 var(--f-onboard-glass-lit);
+}
+
+.f-onboard__way-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.f-onboard__way-name {
+  font: 500 15px / 21px var(--font-ui);
+}
+
+.f-onboard__way-detail {
+  color: var(--f-onboard-ink-2);
+  font: 400 13px / 19px var(--font-ui);
+}
+
+.f-onboard__way:hover {
+  background: var(--f-onboard-glass-hover);
+}
+
+.f-onboard__looking {
+  justify-content: center;
+  color: var(--f-onboard-ink-2);
+}
+
+/* Beside a later step's title the gathered marks sit under it, centred. */
+.f-onboard__step:not([data-hero]) .f-onboard__head {
+  flex-direction: column-reverse;
+  gap: 18px;
+}
+
+.f-onboard__ready {
+  margin-left: 0;
+}
+
+/* The marks: white silhouettes while they wait to be signed in, their own colours once they are. */
+.f-onboard__flock-ghost {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity 420ms var(--ease-out);
+}
+
+.f-onboard__flock-mark[data-recessed] .f-onboard__flock-ghost {
+  opacity: 0.72;
+}
+
+.f-onboard__flock-mark[data-recessed] .f-onboard__flock-inner {
+  opacity: 0;
+  transform: scale(0.92);
+}
+
+/* Signed in: the colour arrives with one generous swell and settles (no bounce). */
+@keyframes f-onboard-bloom {
+  0% {
+    transform: scale(0.86);
+  }
+
+  45% {
+    transform: scale(1.16);
+  }
+
+  100% {
+    transform: none;
+  }
+}
+
+.f-onboard__flock-mark[data-signed] .f-onboard__flock-inner {
+  transform: none;
+  animation: f-onboard-bloom 640ms var(--ease-out) both;
+}
+
+.f-onboard__tile {
+  box-shadow:
+    inset 0 1px 0 var(--f-onboard-glass-lit),
+    inset 0 0 0 1px rgb(255 255 255 / 6%);
+}
+
+/* The foot stands at one place on every step (the column keeps one height; only a step that
+   grows, the chats list opening, moves it, in one piece). */
+.f-onboard__box:not([data-hero]) {
+  min-height: 540px;
+}
+
+.f-onboard__box:not([data-hero]) .f-onboard__foot {
+  margin-top: auto;
+  padding-top: 40px;
+}
+
+@media (max-width: 960px) {
+  .f-onboard__title {
+    font-size: 36px;
+    line-height: 44px;
+  }
+
+  .f-onboard__step[data-hero] .f-onboard__title {
+    font-size: 44px;
+    line-height: 50px;
+  }
+
+  .f-onboard__tile {
+    height: 60px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .f-onboard__box *,
   .f-onboard__box *::before,
