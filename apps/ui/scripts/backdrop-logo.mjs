@@ -394,7 +394,8 @@ function at(r, th) {
 //  - its cream band (L 0.77, chroma 0.09) reads as grey "mud" next to the saturated bands: chroma is held to at
 //    least CREAM in the light part of the band, hue and lightness kept;
 //  - the faint texture inside the violet disc becomes cloudy blotches: the inside is smoothed more;
-//  - where the pink darkens into the navy it mixes through plum and brown: it turns to indigo instead.
+//  - where the pink darkens into the navy it mixes through plum and brown: it turns to indigo instead,
+//    and that fall is drawn wider than in the icon so it is a glow, not an edge.
 const CREAM = 0.15
 const INDIGO = (-88 * Math.PI) / 180
 {
@@ -422,6 +423,23 @@ const INDIGO = (-88 * Math.PI) / 180
       table[i + 2] = C * Math.sin(h)
     }
   }
+  // The fall from the pink into the navy is short in the icon (40 px of 256); at window size it reads
+  // as an edge. Beyond the band it is drawn FALL times as wide, so the light fades behind the page.
+  const FROM = 235
+  const FALL = 2.2
+  const graded = table.slice()
+  for (let r = 0; r < NR; r++) {
+    const rr = (r + 0.5) * DR
+    if (rr <= FROM) continue
+    const src = Math.min(NR - 1, (FROM + (rr - FROM) / FALL) / DR - 0.5)
+    const r0 = Math.floor(src)
+    const f = src - r0
+    for (let t = 0; t < NT; t++)
+      for (let c = 0; c < 3; c++)
+        table[(r * NT + t) * 3 + c] =
+          graded[(r0 * NT + t) * 3 + c] * (1 - f) +
+          graded[(Math.min(NR - 1, r0 + 1) * NT + t) * 3 + c] * f
+  }
   let e = 0
   for (const i of ground) {
     const x = (i % N) + 0.5 - CX
@@ -439,12 +457,9 @@ const INDIGO = (-88 * Math.PI) / 180
 // picture is turned (positive: clockwise). Content is centred, so the band keeps its place next to it at any
 // width.
 const FRAMINGS = {
-  logo: { x: 0, y: 0.5, scale: 300, turn: 45 },
-  icon: { x: -0.95, y: 0.98, scale: 256, turn: 0 },
-  rim: { x: -0.5, y: 0.3, scale: 150, turn: 0 },
-  far: { x: -1.4, y: 0.7, scale: 240, turn: -15 },
-  wide: { x: 0, y: 2.1, scale: 180, turn: -60 },
-  turned: { x: -1.3, y: 0.2, scale: 270, turn: 0 },
+  logo: { x: -1.3, y: 0.2, scale: 270, turn: 0 },
+  side: { x: -1.4, y: 0.8, scale: 240, turn: -15 },
+  horizon: { x: 0, y: 2.1, scale: 180, turn: -45 },
 }
 
 {

@@ -111,12 +111,12 @@ describe('Settings › Appearance', () => {
   it('shows the gradient framings as pictures, moves the choice with the arrows, and has Motion for the gradient', async () => {
     const config = await open()
     const tiles = [...page.querySelectorAll<HTMLElement>('.yl-bg__look')]
-    expect(tiles.map((t) => t.textContent)).toEqual(['Halo', 'Side', 'Horizon'])
+    expect(tiles.map((t) => t.textContent)).toEqual(['Logo', 'Side', 'Horizon'])
     expect(tiles.every((t) => t.querySelector('img')?.getAttribute('src'))).toBe(true)
     await act(async () => {
       tiles[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     })
-    expect(config.backdrop().look).toBe('far')
+    expect(config.backdrop().look).toBe('side')
     expect(checked('Gradient')).toBe('Side')
     // The gradient lives unless Motion is off; Drift is a picture's effect only.
     const motion = named('switch', 'Motion')
@@ -130,11 +130,11 @@ describe('Settings › Appearance', () => {
     const config = await open()
     expect(config.backdrop().source).toBe('gradient')
     expect(checked('Background')).toBe('Gradient')
-    expect(checked('Gradient')).toBe('Halo')
+    expect(checked('Gradient')).toBe('Logo')
     expect(q('.yl-bg__presets')).toBeNull()
     await choose('Horizon')
-    expect(config.backdrop().look).toBe('wide')
-    expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"wide"')
+    expect(config.backdrop().look).toBe('horizon')
+    expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"horizon"')
     // One effect, with one strength.
     expect(checked('Effect')).toBe('None')
     expect(q('input[aria-label="Effect amount"]')).toBeNull()

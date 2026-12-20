@@ -1,3 +1,4 @@
+import { onLook, shownLook } from '../../theme'
 import { BLUE_NOISE } from './bluenoise'
 import { TABLE, type Framing } from './ground'
 
@@ -31,6 +32,7 @@ uniform vec4 table;     // dr, rows, t0 (radians), dt * columns (radians)
 uniform float light;    // 0 dark .. 1 full (bloom)
 uniform vec3 wave;      // radius (icon px), width, strength
 uniform float glow;     // 0..1
+uniform float pale;     // 1 in the light theme: the same picture, light
 out vec4 colour;
 
 vec3 toLinear(vec3 lab) {
@@ -62,6 +64,9 @@ void main() {
   lab.yz *= 1.0 + 0.12 * w + 0.08 * glow * band;
   lab.x *= light;
   lab.yz *= mix(0.6, 1.0, light);
+  // Light theme: the bands keep their order and hue, lifted to a pale sky dark text reads on.
+  lab.x = mix(lab.x, 0.86 + 0.12 * lab.x, pale);
+  lab.yz *= mix(1.0, 0.5, pale);
   vec3 c = toSrgb(toLinear(lab)) * 255.0;
   ivec2 q = ivec2(gl_FragCoord.xy);
   vec3 n = vec3(
@@ -182,6 +187,7 @@ export class Ground {
       'light',
       'wave',
       'glow',
+      'pale',
     ])
       this.u[name] = gl.getUniformLocation(program, name)
     const buffer = gl.createBuffer()
@@ -230,8 +236,10 @@ export class Ground {
     size.observe(canvas)
     const listener = (cue: GroundCue) => this.cue(cue)
     listeners.add(listener)
+    const unlook = onLook(() => this.request())
     this.stop = () => {
       size.disconnect()
+      unlook()
       listeners.delete(listener)
     }
     this.request()
@@ -351,6 +359,7 @@ export class Ground {
     gl.uniform1f(this.u['k']!, f.scale / ch / px / breathe / swell)
     gl.uniform1f(this.u['turn']!, (f.turn * Math.PI) / 180 + wander)
     gl.uniform1f(this.u['light']!, light)
+    gl.uniform1f(this.u['pale']!, shownLook() === 'light' ? 1 : 0)
     // The wave: from inside the disc out past the band in 2.4 s, strongest as it crosses it.
     const w = this.waveAt >= 0 ? (now - this.waveAt) / 2400 : 1
     gl.uniform3f(this.u['wave']!, 90 + 260 * ease(w), 38, w < 1 ? Math.sin(Math.PI * w) : 0)

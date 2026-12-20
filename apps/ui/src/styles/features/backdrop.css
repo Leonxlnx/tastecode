@@ -88,10 +88,12 @@
   opacity: 1;
 }
 
-/* Light: the same picture, lighter. The wash is strongest where the pages' text sits (the picture's
+/* Light: the same picture, lighter. The shader draws its own pale version (ground-gl.ts); until it
+   has drawn, and under Dither, this wash lies over the still picture. The wash is strongest where the pages' text sits (the picture's
    own calm middle), so dark text keeps its contrast; the logo's colours stay at the edges. A layer
    over it (Dither) carries the same wash. */
-:root:not([data-theme='dark']) .yl-backdrop--gradient::after,
+:root:not([data-theme='dark'])
+  .yl-backdrop--gradient:not(:has(.yl-backdrop__gl[data-ready]))::after,
 :root:not([data-theme='dark']) .yl-backdrop--dither[data-base='gradient']::after {
   content: '';
   position: absolute;
