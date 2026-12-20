@@ -40,6 +40,13 @@ describe('the New chat backdrop', () => {
     expect(layer).not.toBeNull()
     expect(layer?.getAttribute('aria-hidden')).toBe('true')
     expect(page.querySelector('canvas, [data-field]')).toBeNull()
+    expect(layer?.getAttribute('data-look')).toBe('logo')
+  })
+
+  it('shows the kept gradient picture', async () => {
+    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'gradient', look: 'deeper' }))
+    await show()
+    expect(page.querySelector('.yl-backdrop--gradient')?.getAttribute('data-look')).toBe('deeper')
   })
 
   it('keeps the animation for whoever chose it, and nothing while it is off', async () => {

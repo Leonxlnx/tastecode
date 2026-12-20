@@ -15,6 +15,12 @@ import type { DitherPalette } from './field'
  * (picture.ts), or nothing.
  */
 export type BackdropSource = 'gradient' | 'pattern' | 'picture' | 'off'
+/** The gradient's picture (GradientBackdrop): the logo's ground, deeper, or from the corner. */
+export type GradientLook = 'logo' | 'deeper' | 'corner'
+export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'deeper', 'corner']
+/** A layer over the gradient or the picture (BackdropEffect). */
+export type BackdropEffect = 'none' | 'grain' | 'dither' | 'drift'
+export const BACKDROP_EFFECTS: readonly BackdropEffect[] = ['none', 'grain', 'dither', 'drift']
 export type BackdropPattern = 'streaks' | 'tubes' | 'tiles' | 'aurora'
 export type BackdropStyle = 'dither' | 'ascii' | 'halftone' | 'soft'
 export type BackdropColour = Extract<
@@ -24,6 +30,11 @@ export type BackdropColour = Extract<
 
 export interface BackdropConfig {
   source: BackdropSource
+  /** Which picture the gradient shows. */
+  look: GradientLook
+  /** The layer over the gradient or the picture, and its strength 0-100. */
+  effect: BackdropEffect
+  effectAmount: number
   pattern: BackdropPattern
   style: BackdropStyle
   /** Strength on the New chat page, 0–100 (0 draws nothing). */
@@ -49,6 +60,9 @@ export interface BackdropConfig {
 /** Sable's default look, the ground every preset is made from. */
 const BASE: BackdropConfig = {
   source: 'pattern',
+  look: 'logo',
+  effect: 'none',
+  effectAmount: 60,
   pattern: 'streaks',
   style: 'dither',
   amount: 8,
@@ -161,6 +175,9 @@ export function normalizeBackdrop(input: unknown): BackdropConfig {
   const share = (v: unknown, f: number) => Math.round(clamp(v, 0, 1, f) * 1000) / 1000
   return {
     source: pick(o['source'], SOURCES, d.source),
+    look: pick(o['look'], GRADIENT_LOOKS, d.look),
+    effect: pick(o['effect'], BACKDROP_EFFECTS, d.effect),
+    effectAmount: round(o['effectAmount'], 0, 100, d.effectAmount),
     pattern: pick(o['pattern'], BACKDROP_PATTERNS, d.pattern),
     style: pick(o['style'], BACKDROP_STYLES, d.style),
     amount: round(o['amount'], 0, 100, d.amount),
@@ -186,9 +203,16 @@ export function sameBackdrop(a: BackdropConfig, b: BackdropConfig): boolean {
   return true
 }
 
-/** The preset a config is, if it is one exactly. */
+/** The preset a config is, if it is one exactly. The gradient's picture is not part of a preset. */
 export const presetOf = (cfg: BackdropConfig) =>
-  BACKDROP_PRESETS.find((one) => sameBackdrop(one.config, cfg))
+  BACKDROP_PRESETS.find((one) =>
+    sameBackdrop(one.config, {
+      ...cfg,
+      look: one.config.look,
+      effect: one.config.effect,
+      effectAmount: one.config.effectAmount,
+    }),
+  )
 
 /** Cell size in CSS px for the dither texture (detail 100 = 3px, 0 = 14px). */
 export const backdropCell = (detail: number) => Math.round(3 + ((100 - detail) / 100) * 11)

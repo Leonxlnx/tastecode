@@ -5,6 +5,7 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
+  type CSSProperties,
   type ReactNode,
 } from 'react'
 import { Heading, Segments, Toggle } from '../../Settings'
@@ -13,13 +14,17 @@ import {
   BACKDROP_PRESETS,
   DEFAULT_BACKDROP,
   DIRECTIONAL,
+  presetOf,
   sameBackdrop,
   setBackdrop,
   useBackdrop,
   type BackdropColour,
   type BackdropConfig,
+  type BackdropSource,
   type BackdropPattern,
   type BackdropStyle,
+  type BackdropEffect as EffectKind,
+  type GradientLook,
 } from './config'
 import {
   PictureError,
@@ -30,7 +35,9 @@ import {
   useKeptPicture,
   usePictureLook,
 } from './picture'
-import { PictureBackdrop } from './PictureBackdrop'
+import { BackdropEffect } from './BackdropEffect'
+import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
+import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
 
 /** The field's code (the engine and its worker) loads once the background is on, not with Settings. */
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
@@ -61,30 +68,71 @@ export function Appearance() {
         </button>
       </Heading>
       <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <Toggle
-            label="Gradient background"
-            detail="A still wash of the app's colours behind New chat."
-            on={cfg.source === 'gradient'}
-            onChange={(next) => setBackdrop({ source: next ? 'gradient' : 'off' })}
-          />
-          <Toggle
-            label="Animated background"
-            detail="A moving pattern behind New chat. It holds still while the window is in the background and comes to rest when you leave it alone."
-            on={on}
-            onChange={(next) =>
-              setBackdrop(
-                !next
-                  ? { source: 'off' }
-                  : {
-                      source: 'pattern',
-                      ...(cfg.amount > 0 ? {} : { amount: DEFAULT_BACKDROP.amount }),
-                    },
-              )
-            }
-          />
+        <div className="yl-set__card yl-bg__card">
+          {(cfg.source === 'gradient' || cfg.source === 'picture') && <LivePreview cfg={cfg} />}
+          <Row label="Background">
+            <Segments<BackdropSource>
+              label="Background"
+              value={on || cfg.source !== 'pattern' ? cfg.source : 'off'}
+              onChange={(source) =>
+                setBackdrop(
+                  source === 'pattern'
+                    ? {
+                        source,
+                        ...(cfg.amount > 0 ? {} : { amount: DEFAULT_BACKDROP.amount }),
+                      }
+                    : { source },
+                )
+              }
+              options={[
+                { id: 'gradient', label: 'Gradient' },
+                { id: 'pattern', label: 'Animated' },
+                { id: 'picture', label: 'Picture' },
+                { id: 'off', label: 'Off' },
+              ]}
+            />
+          </Row>
+          {cfg.source === 'gradient' && (
+            <Row label="Gradient">
+              <Segments<GradientLook>
+                label="Gradient"
+                value={cfg.look}
+                onChange={(look) => setBackdrop({ look })}
+                options={[
+                  { id: 'logo', label: 'Logo' },
+                  { id: 'deeper', label: 'Deeper' },
+                  { id: 'corner', label: 'From the corner' },
+                ]}
+              />
+            </Row>
+          )}
+          {cfg.source === 'picture' && <PictureRows />}
+          {(cfg.source === 'gradient' || cfg.source === 'picture') && (
+            <>
+              <Row label="Effect">
+                <Segments<EffectKind>
+                  label="Effect"
+                  value={cfg.effect}
+                  onChange={(effect) => setBackdrop({ effect })}
+                  options={[
+                    { id: 'none', label: 'None' },
+                    { id: 'grain', label: 'Grain' },
+                    { id: 'dither', label: 'Dither' },
+                    { id: 'drift', label: 'Drift' },
+                  ]}
+                />
+              </Row>
+              {cfg.effect !== 'none' && (
+                <Slider
+                  label="Effect strength"
+                  value={cfg.effectAmount}
+                  onChange={(effectAmount) => setBackdrop({ effectAmount })}
+                />
+              )}
+            </>
+          )}
         </div>
-      </div>
+      </div>{' '}
       {on && (
         <>
           <div className="yl-set__sheet">
@@ -202,7 +250,6 @@ export function Appearance() {
           </div>
         </>
       )}
-      <PictureSection showing={cfg.source === 'picture'} />
     </>
   )
 }
@@ -385,7 +432,7 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
   return (
     <div className="yl-bg__presets" role="radiogroup" aria-label="Presets">
       {BACKDROP_PRESETS.map((p) => {
-        const on = sameBackdrop(cfg, p.config)
+        const on = presetOf(cfg)?.id === p.id
         return (
           <button
             key={p.id}
@@ -393,7 +440,14 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
             role="radio"
             aria-checked={on}
             className="yl-bg__preset"
-            onClick={() => setBackdrop(p.config)}
+            onClick={() =>
+              setBackdrop({
+                ...p.config,
+                look: cfg.look,
+                effect: cfg.effect,
+                effectAmount: cfg.effectAmount,
+              })
+            }
           >
             <span className="yl-bg__swatch">
               <Suspense fallback={null}>
@@ -411,11 +465,11 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
 // ── picture ──
 
 /**
- * The user's own picture in place of the animation (picture.ts): a switch, then the picture in
- * the miniature, the way to choose, change or remove it, and how strongly and how blurred it
- * shows. Turning it on without a picture draws nothing until one is chosen.
+ * The user's own picture (picture.ts), while Picture is the chosen background: the way to choose,
+ * change or remove it, and how strongly and how blurred it shows. Nothing is drawn until one is
+ * chosen.
  */
-function PictureSection({ showing }: { showing: boolean }) {
+function PictureRows() {
   const { picture } = useKeptPicture()
   const look = usePictureLook()
   const picker = useRef<HTMLInputElement>(null)
@@ -440,68 +494,48 @@ function PictureSection({ showing }: { showing: boolean }) {
 
   return (
     <>
-      <Heading title="Picture" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <Toggle
-            label="Picture background"
-            detail="A picture of yours behind New chat, in place of the animation. It is copied into the app's data and never leaves this computer."
-            on={showing}
-            onChange={(next) => setBackdrop({ source: next ? 'picture' : 'off' })}
-          />
-        </div>
+      <div className="yl-bg__row">
+        <span className="yl-set__words">
+          <span className="yl-set__label">{picture ? 'Your picture' : 'No picture yet'}</span>
+          <span className="yl-set__about" role={problem ? 'alert' : undefined}>
+            {problem ?? 'PNG, JPEG or WebP, up to 50 MB.'}
+          </span>
+        </span>
+        <span className="yl-bg__actions">
+          <button
+            type="button"
+            className="yl-set__btn"
+            disabled={busy}
+            onClick={() => picker.current?.click()}
+          >
+            {picture ? 'Change…' : 'Choose…'}
+          </button>
+          {picture && (
+            <button
+              type="button"
+              className="yl-set__btn"
+              disabled={busy}
+              onClick={() => {
+                setProblem(null)
+                savePicture(null)
+                setBackdrop({ source: 'off' })
+              }}
+            >
+              Remove
+            </button>
+          )}
+        </span>
       </div>
-      {showing && (
-        <div className="yl-set__sheet">
-          <div className="yl-set__card yl-bg__card">
-            <div className="yl-bg__preview">
-              <PictureBackdrop />
-              <div className="yl-bg__mini" aria-hidden>
-                <i className="yl-bg__mini-title" />
-                <i className="yl-bg__mini-box" />
-              </div>
-            </div>
-            <div className="yl-bg__row">
-              <span className="yl-set__words">
-                <span className="yl-set__label">{picture ? 'Your picture' : 'No picture yet'}</span>
-                <span className="yl-set__about" role={problem ? 'alert' : undefined}>
-                  {problem ?? 'PNG, JPEG or WebP, up to 50 MB.'}
-                </span>
-              </span>
-              <span className="yl-bg__actions">
-                <button
-                  type="button"
-                  className="yl-set__btn"
-                  disabled={busy}
-                  onClick={() => picker.current?.click()}
-                >
-                  {picture ? 'Change…' : 'Choose…'}
-                </button>
-                {picture && (
-                  <button
-                    type="button"
-                    className="yl-set__btn"
-                    disabled={busy}
-                    onClick={() => {
-                      setProblem(null)
-                      savePicture(null)
-                      setBackdrop({ source: 'off' })
-                    }}
-                  >
-                    Remove
-                  </button>
-                )}
-              </span>
-            </div>
-            <Stepper
-              label="Amount"
-              value={look.amount}
-              onChange={(amount) => setPictureLook({ amount })}
-            />
-            <Stepper label="Blur" value={look.blur} onChange={(blur) => setPictureLook({ blur })} />
-          </div>
-        </div>
-      )}
+      <Slider
+        label="Picture strength"
+        value={look.amount}
+        onChange={(amount) => setPictureLook({ amount })}
+      />
+      <Slider
+        label="Picture blur"
+        value={look.blur}
+        onChange={(blur) => setPictureLook({ blur })}
+      />
       <input
         ref={picker}
         type="file"
@@ -514,5 +548,54 @@ function PictureSection({ showing }: { showing: boolean }) {
         }}
       />
     </>
+  )
+}
+
+// ── the live result and the sliders ──
+
+/** The page's backdrop as it is now (the gradient or the picture, with its effect), small. */
+function LivePreview({ cfg }: { cfg: BackdropConfig }) {
+  const pictureUrl = usePictureUrl()
+  const gradient = cfg.source === 'gradient'
+  return (
+    <div className="yl-bg__preview yl-bg__preview--live" aria-hidden>
+      {gradient ? <GradientBackdrop look={cfg.look} /> : <PictureBackdrop url={pictureUrl} />}
+      <BackdropEffect
+        effect={cfg.effect}
+        amount={cfg.effectAmount}
+        src={gradient ? GRADIENT_PICTURES[cfg.look] : pictureUrl}
+        fit={gradient ? 'stretch' : 'cover'}
+      />
+    </div>
+  )
+}
+
+/** A continuous value 0-100: a slider with its number beside it. */
+function Slider({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: number
+  onChange: (value: number) => void
+}) {
+  return (
+    <div className="yl-bg__row">
+      <span className="yl-set__label">{label}</span>
+      <span className="yl-bg__slide">
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          value={value}
+          aria-label={label}
+          style={{ '--yl-slide': value / 100 } as CSSProperties}
+          onChange={(e) => onChange(Number(e.currentTarget.value))}
+        />
+        <span className="yl-bg__value">{value}</span>
+      </span>
+    </div>
   )
 }

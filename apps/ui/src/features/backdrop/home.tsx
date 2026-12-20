@@ -1,19 +1,52 @@
 import { lazy, Suspense } from 'react'
+import { useBackdropAwake } from './awake'
+import { BackdropEffect } from './BackdropEffect'
 import { useBackdrop } from './config'
-import { GradientBackdrop } from './GradientBackdrop'
-import { PictureBackdrop } from './PictureBackdrop'
+import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
+import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
 
 /** The field's code (the engine and its worker) loads only once the backdrop is turned on. */
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
 
 /**
  * The New chat page's backdrop, as set in Settings › Appearance: the gradient, the animation,
- * the user's picture, or nothing at all while it is off.
+ * the user's picture, or nothing at all while it is off. The gradient and the picture carry the
+ * chosen effect: a layer over them (Grain, Dither) or their own slow Drift.
  */
 export function HomeBackdrop() {
   const cfg = useBackdrop()
-  if (cfg.source === 'gradient') return <GradientBackdrop />
-  if (cfg.source === 'picture') return <PictureBackdrop />
+  const still = cfg.source === 'gradient' || cfg.source === 'picture'
+  const drift = still && cfg.effect === 'drift' && cfg.effectAmount > 0
+  const moving = useBackdropAwake(drift)
+  const pictureUrl = usePictureUrl()
+  if (cfg.source === 'gradient' || cfg.source === 'picture') {
+    const gradient = cfg.source === 'gradient'
+    return (
+      <>
+        {gradient ? (
+          <GradientBackdrop
+            look={cfg.look}
+            drift={drift}
+            moving={moving}
+            strength={cfg.effectAmount}
+          />
+        ) : (
+          <PictureBackdrop
+            url={pictureUrl}
+            drift={drift}
+            moving={moving}
+            strength={cfg.effectAmount}
+          />
+        )}
+        <BackdropEffect
+          effect={cfg.effect}
+          amount={cfg.effectAmount}
+          src={gradient ? GRADIENT_PICTURES[cfg.look] : pictureUrl}
+          fit={gradient ? 'stretch' : 'cover'}
+        />
+      </>
+    )
+  }
   if (cfg.source === 'off' || cfg.amount <= 0) return null
   return (
     <Suspense fallback={null}>
