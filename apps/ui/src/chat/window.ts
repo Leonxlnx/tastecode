@@ -34,8 +34,8 @@ const OPEN_TURNS = 8
 const TAIL = 2
 /** Turns never drawn here, drawn at a time as you near the top. */
 const STEP = 10
-/** Prepended turns drawn at once when the column starts at the chat's first turn (a page of
-    earlier turns from the server comes in whole, as before). */
+/** Prepended turns of which STEP are drawn at once when the column starts at the chat's first
+    turn (a page of earlier turns from the server, as you scroll up). */
 const PAGE = 50
 /** After turns came back, how long the turn at the top of the screen is kept in place while
     what came back settles (a picture in it loads, a code block is painted). */
@@ -286,9 +286,17 @@ export function useTurnWindow({
         fill: from > start,
       })
     } else if (from > 0 && win.fromAt === 0 && win.from !== null && from <= PAGE) {
-      // Earlier turns came in above the chat's first turn: drawn at once, as before.
-      setWin({ ...win, from: keyOf(0), fromAt: 0 })
-      span = { from: 0, to, tail, above: win.above, between: win.between }
+      // Earlier turns came in above the chat's first turn: the newest STEP of them are drawn
+      // at once, the rest STEP at a time as you near the top (a page of 30 drawn at once made
+      // one frame of 250 to 550 ms each time one came in while scrolling up).
+      const first = Math.max(0, from - STEP)
+      setWin({
+        ...win,
+        from: keyOf(first),
+        fromAt: first,
+        part: win.part || (count <= FIRST_TURNS && first > 0),
+      })
+      span = { from: first, to, tail, above: win.above, between: win.between }
     } else {
       span = { from, to, tail, above: win.above, between: win.between }
       // Earlier turns came in: where the drawn ones are now, so they're found at once again.
