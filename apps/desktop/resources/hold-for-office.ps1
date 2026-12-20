@@ -20,7 +20,10 @@ param(
   [switch]$NoProcessListing,
   # Tests only: say CHECK before each handle check, and answer every check as refused.
   [switch]$TraceChecks,
-  [switch]$RefuseChecks
+  [switch]$RefuseChecks,
+  # Tests only: every process table row names a parent one off the real one, as if each id had
+  # been taken over by another process between the table and the process's own handle.
+  [switch]$SkewSnapshotParents
 )
 
 $ErrorActionPreference = 'Stop'
@@ -97,6 +100,7 @@ public static class OfficeHold {
 
   [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int infoClass, IntPtr info, int size, out int needed);
   public static bool NoProcessListing; // tests only: behave as if the per-process listing were refused
+  public static bool SkewParents; // tests only: every table row's parent one off (SkewSnapshotParents)
 
   /** (handle value, object type index) of one process's handles, by ProcessHandleInformation; null if refused. */
   static List<KeyValuePair<long, uint>> ProcessHandles(IntPtr process) {
@@ -260,12 +264,7 @@ public static class OfficeHold {
     if (!thread.Join(milliseconds)) return "error timeout";
     return result;
   }
-  // ---- The process table without WMI: a toolhelp snapshot plus start time and path per process ----
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-  struct PROCESSENTRY32W { public uint dwSize, cntUsage, th32ProcessID; public IntPtr th32DefaultHeapID; public uint th32ModuleID, cntThreads, th32ParentProcessID; public int pcPriClassBase; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile; }
-  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
-  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32W entry);
-  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+  // ---- The process table without WMI: the system process list plus start time and path per process ----
   [StructLayout(LayoutKind.Sequential)]
   struct PROCESS_BASIC_INFORMATION { public IntPtr ExitStatus; public IntPtr PebBaseAddress; public IntPtr AffinityMask; public IntPtr BasePriority; public IntPtr UniqueProcessId; public IntPtr InheritedFromUniqueProcessId; }
   [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int infoClass, out PROCESS_BASIC_INFORMATION info, int size, out int needed);
@@ -310,19 +309,45 @@ public static class OfficeHold {
     foreach (var row in Snapshot.Values) if (string.Equals(row.Name, name, StringComparison.OrdinalIgnoreCase)) found.Add(row);
     return found;
   }
-  /** Every process's id, parent and file name (toolhelp: cheap); start time and path on Fill(). */
+  /** Every process's id, parent and file name (one system call); start time and path on Fill(). */
   public static List<ProcRow> Processes() {
+    // SystemProcessInformation read straight into a buffer kept between passes: toolhelp reads the
+    // same list, then copies it once more and marshals every entry (about 30 ms of processor time
+    // per pass with 800 processes, against about 19 ms this way).
     var rows = new List<ProcRow>();
-    IntPtr snapshot = CreateToolhelp32Snapshot(2 /* TH32CS_SNAPPROCESS */, 0);
-    if (snapshot == new IntPtr(-1)) return rows;
-    try {
-      var entry = new PROCESSENTRY32W();
-      entry.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
-      for (bool more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry))
-        rows.Add(new ProcRow { ProcessId = (int)entry.th32ProcessID, ParentProcessId = (int)entry.th32ParentProcessID, Name = entry.szExeFile });
-    } finally { CloseHandle(snapshot); }
+    int needed, status;
+    {
+      while (true) {
+        if (TableBuffer == IntPtr.Zero) { TableSize = Math.Max(TableSize, 1 << 19); TableBuffer = Marshal.AllocHGlobal(TableSize); }
+        status = NtQuerySystemInformation(5 /* SystemProcessInformation */, TableBuffer, TableSize, out needed);
+        if (status != unchecked((int)0xC0000004) /* INFO_LENGTH_MISMATCH */) break;
+        Marshal.FreeHGlobal(TableBuffer); TableBuffer = IntPtr.Zero;
+        TableSize = Math.Max(TableSize * 2, needed + (1 << 16));
+        if (TableSize > (1 << 28)) return rows;
+      }
+      if (status != 0) return rows;
+      // SYSTEM_PROCESS_INFORMATION: ImageName (UNICODE_STRING) at 0x38, then BasePriority, the
+      // process id and its parent's id, pointer-aligned.
+      bool wide = IntPtr.Size == 8;
+      int nameBuffer = wide ? 0x40 : 0x3C, idAt = wide ? 0x50 : 0x44, parentAt = wide ? 0x58 : 0x48;
+      long at = TableBuffer.ToInt64();
+      while (true) {
+        int next = Marshal.ReadInt32(new IntPtr(at));
+        int length = (ushort)Marshal.ReadInt16(new IntPtr(at + 0x38));
+        IntPtr name = Marshal.ReadIntPtr(new IntPtr(at + nameBuffer));
+        rows.Add(new ProcRow {
+          ProcessId = (int)Marshal.ReadIntPtr(new IntPtr(at + idAt)).ToInt64(),
+          ParentProcessId = (int)Marshal.ReadIntPtr(new IntPtr(at + parentAt)).ToInt64() + (SkewParents ? 1 : 0),
+          Name = name == IntPtr.Zero || length == 0 ? "" : Marshal.PtrToStringUni(name, length / 2),
+        });
+        if (next == 0) break;
+        at += next;
+      }
+    }
     return rows;
   }
+  static IntPtr TableBuffer = IntPtr.Zero;
+  static int TableSize;
   /** The processes that have the file open, but this one: pid and program path. */
   public static int LastResult = -1;
   public static List<KeyValuePair<int, string>> Holders(string file) {
@@ -405,11 +430,15 @@ try {
   $running = @{}
   $nextCheck = @{}
   $nextRm = [DateTime]::UtcNow
+  # Whether a watched program that runs now could not be judged by its handles at the last scan.
+  $unsure = $false
   $firstCheck = @{}
   if ($NoProcessListing) { [OfficeHold]::NoProcessListing = $true }
+  if ($SkewSnapshotParents) { [OfficeHold]::SkewParents = $true }
   $lastRm = $null
   $nextScan = [DateTime]::UtcNow
   $openedAt = [DateTime]::UtcNow
+  $nextSafetyRm = $openedAt.AddSeconds(60)
   $identity = [OfficeHold]::Identity($file.SafeFileHandle.DangerousGetHandle())
   $until = [DateTime]::UtcNow.AddMinutes(15)
   while ([DateTime]::UtcNow -lt $until) {
@@ -422,11 +451,19 @@ try {
     # new holder's ancestry): reading it costs real CPU on a laptop.
     $script:fresh = $false
     if ([DateTime]::UtcNow -lt $nextScan) { continue }
-    # The Restart Manager costs about a quarter second of processor time per call: first at once,
-    # then every 5 s in the first 10 s and every 20 s after: the handle check of the watched Office
-    # programs (regular and Starter) is the quick signal, the Restart Manager the second way.
+    # The Restart Manager lists every handle on the system, about a quarter second of processor time
+    # per call: at once, then every 5 s in the first 10 s and every 20 s after. Every program the app
+    # can accept as Office has one of the watched names (office-launcher.ts), and the handle check
+    # below reads those programs' handles directly: with a watch list it runs only while a watched
+    # program that runs could not be judged by its handles (refused, an error, busy), and once a
+    # minute as a second way. Without a watch list it is the only way and keeps its beat.
     $holders = @()
-    if ([DateTime]::UtcNow -ge $nextRm) { $nextRm = [DateTime]::UtcNow.AddSeconds($(if (([DateTime]::UtcNow - $openedAt).TotalSeconds -lt 10) { 5 } else { 20 })); $holders = [OfficeHold]::Holders($Path) }
+    $now = [DateTime]::UtcNow
+    if ($now -ge $nextRm -and ($Watch.Count -eq 0 -or $unsure -or $now -ge $nextSafetyRm)) {
+      $nextRm = $now.AddSeconds($(if (($now - $openedAt).TotalSeconds -lt 10) { 5 } else { 20 }))
+      $nextSafetyRm = $now.AddSeconds(60)
+      $holders = [OfficeHold]::Holders($Path)
+    }
     # What the Restart Manager answered (0 nobody else, 234 someone, else an error), when it changes.
     $rm = "RM $([OfficeHold]::LastResult) $(@($holders).Count)"
     if ($rm -ne $lastRm) { Say $rm; $lastRm = $rm }
@@ -442,6 +479,7 @@ try {
       # Every 2 s for the first 30 s after the open, then every 3 s: a found handle is noticed within
       # about 3 s.
       $nextScan = [DateTime]::UtcNow.AddSeconds($(if (([DateTime]::UtcNow - $openedAt).TotalSeconds -lt 30) { 2 } else { 3 }))
+      $current = @()
       foreach ($name in $Watch) {
         Table; $found = @([OfficeHold]::Named($name))
         foreach ($proc in $found) {
@@ -450,6 +488,7 @@ try {
           # A process is its id AND its start time: a reused id is another process.
           $started = [DateTimeOffset]::new($proc.CreationDate).ToUnixTimeMilliseconds()
           $key = "$id@$started"
+          $current += $key
           if (-not $running.ContainsKey($key)) {
             $running[$key] = ''
             Say "RUNNING $id $(Chain $id) $($proc.ExecutablePath)"
@@ -467,6 +506,8 @@ try {
           $nextCheck[$key] = if ($kind -eq 'refused') { $now.AddSeconds(10) } elseif (($now - $firstCheck[$key]).TotalSeconds -ge 30) { $now.AddSeconds(3) } else { $now }
         }
       }
+      # A refusal, an error or a check still running: the Restart Manager keeps its beat meanwhile.
+      $unsure = @($current | Where-Object { $running[$_] -notmatch '^(found|notfound)\b' }).Count -gt 0
     }
   }
   exit 0
