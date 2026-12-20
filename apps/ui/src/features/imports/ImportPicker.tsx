@@ -345,34 +345,34 @@ export function ImportPicker({
         </label>
       )}
       {(detail || (groups.length === 0 && !looking)) && (
-      <VirtualRows
-        rows={listRows}
-        height={groups.length === 0 ? undefined : listHeight}
-        now={now}
-        inert={running}
-        logoOf={logoOf}
-        empty={
-          looking
-            ? null
-            : total === 0
-              ? // "Left" only once something was brought in; on a first start nothing ever was.
-                job || imports.chats.some((one) => one.imported)
-                ? 'No chats left to bring in.'
-                : 'No chats found on this computer.'
-              : query.trim()
-                ? 'Nothing matches the search.'
-                : 'No chats in this time.'
-        }
-        onProject={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
-        onChat={(id, on) => setChosen((was) => flipped(was, [id], on))}
-        onOpen={(key) =>
-          setOpen((was) => {
-            const next = new Set(was)
-            if (!next.delete(key)) next.add(key)
-            return next
-          })
-        }
-      />
+        <VirtualRows
+          rows={listRows}
+          height={groups.length === 0 ? undefined : listHeight}
+          now={now}
+          inert={running}
+          logoOf={logoOf}
+          empty={
+            looking
+              ? null
+              : total === 0
+                ? // "Left" only once something was brought in; on a first start nothing ever was.
+                  job || imports.chats.some((one) => one.imported)
+                  ? 'No chats left to bring in.'
+                  : 'No chats found on this computer.'
+                : query.trim()
+                  ? 'Nothing matches the search.'
+                  : 'No chats in this time.'
+          }
+          onProject={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
+          onChat={(id, on) => setChosen((was) => flipped(was, [id], on))}
+          onOpen={(key) =>
+            setOpen((was) => {
+              const next = new Set(was)
+              if (!next.delete(key)) next.add(key)
+              return next
+            })
+          }
+        />
       )}
 
       {imports.failed && <p className="yl-set__note yl-set__note--error">{imports.failed}</p>}
@@ -547,9 +547,7 @@ function VirtualRows({
           <button
             className="yl-ip__fold yl-hov"
             aria-expanded={row.open}
-            aria-label={
-              row.open ? `Hide the chats in ${name}` : `Show the chats in ${name}`
-            }
+            aria-label={row.open ? `Hide the chats in ${name}` : `Show the chats in ${name}`}
             onClick={() => onOpen(row.key)}
           >
             <ChevronIcon size={14} />

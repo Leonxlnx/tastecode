@@ -231,10 +231,15 @@ describe('Settings › Import chats', () => {
       ...SCANNED,
       chats: [
         ...SCANNED.chats,
-        chat('s', 'claude-code', '/u/AppData/Roaming/Claude/scratch-workspaces/12/scratch-2026-10-12-f927b5', {
-          title: 'Fix the login page',
-          updatedAt: NOW - 1.5 * DAY,
-        }),
+        chat(
+          's',
+          'claude-code',
+          '/u/AppData/Roaming/Claude/scratch-workspaces/12/scratch-2026-10-12-f927b5',
+          {
+            title: 'Fix the login page',
+            updatedAt: NOW - 1.5 * DAY,
+          },
+        ),
       ],
     }
     await draw()
