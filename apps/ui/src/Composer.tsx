@@ -1217,6 +1217,7 @@ export function Composer({
                     choose({ effort: picked })
                   }}
                   version={versionOf(inUse.name)}
+                  mode={inUse.id}
                 />
               </>
             )}

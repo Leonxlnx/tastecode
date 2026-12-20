@@ -1,7 +1,7 @@
 /**
  * A mode the model in use offers beside its effort, such as Claude Code's Ultracode: a tier the
  * agent declares on the model that is not its fast tier (fast.tsx keeps that one in the model
- * picker's tray). It is a switch of its own next to the effort, never one more level: the level
+ * picker's tray). It is a switch of its own inside the effort control, never one more level: the level
  * stays as chosen and each message goes on the mode's tier while the switch is on and the model
  * declares it. One choice per mode for every model, kept on this computer, like Fast. Shared
  * code knows the mode only by what the agent declared: its id, its name and its description.
@@ -66,22 +66,17 @@ export function modeFor(key: string): AgentTier | undefined {
   return tier && modes.has(tier.id) ? tier : undefined
 }
 
-/** Its switch beside the effort, for the model in use (`value`, its key): the mode's own name,
-    pressed while on, its description as the tip. Nothing when the model offers no mode. */
-export function ModeSwitch({ value }: { value: string }) {
+/** The mode the model in use (`key`) offers, whether it is on, and its switch; undefined when
+    the model offers none. The effort control shows it as a switch row under its slider and
+    names it on its chip while on (EffortPicker). */
+export function useModeOf(key: string | undefined) {
   const on = useModes()
-  const tier = modeTierOf(value)
-  if (!tier) return null
-  const pressed = on.has(tier.id)
-  return (
-    <button
-      type="button"
-      className="yl-chat__part yl-chat__part--mode"
-      aria-pressed={pressed}
-      title={tier.description ? `${tier.name}: ${tier.description}` : tier.name}
-      onClick={() => setMode(tier.id, !pressed)}
-    >
-      {tier.name}
-    </button>
-  )
+  const tier = key ? modeTierOf(key) : undefined
+  if (!tier) return undefined
+  return {
+    name: tier.name,
+    description: tier.description,
+    on: on.has(tier.id),
+    set: (next: boolean) => setMode(tier.id, next),
+  }
 }

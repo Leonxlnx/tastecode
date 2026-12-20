@@ -11,6 +11,7 @@ import '../styles/effort.css'
 import { bezier, reducedMotion } from './motion'
 import { ChevronIcon } from './NavIcons'
 import { SwapText } from './SwapText'
+import { useModeOf } from '../features/agentset/modes'
 
 const W = 220
 const H = 32
@@ -35,6 +36,12 @@ const RETREAT = { duration: 420, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
 const INSIDES_OUT = 120
 const DISSOLVE_AT = 0.5
 const SWEEP_FADE_MIN = 60
+const MODE_W = 124
+const MODE_GAP = 6
+/** The pill above the slider: its height plus room for the level's tab. */
+const STACK_GAP = TAB_H + 6
+/** The open control keeps this far inside the chat box's edges. */
+const BOX_GAP = 4
 const ROW_HOVER = 'background-color var(--dur-hover) ease, color var(--dur-hover) ease'
 
 type Spring = {
@@ -179,10 +186,13 @@ type EffortProps = {
   value: number
   onChange: (index: number) => void
   version: string
+  /** The model's key, for a mode it offers beside its effort (Claude Code's Ultracode). */
+  mode?: string
 }
 
 export function EffortPicker(props: EffortProps) {
   const { levels, value } = props
+  const mode = useModeOf(props.mode)
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [covered, setCovered] = useState(false)
@@ -212,8 +222,9 @@ export function EffortPicker(props: EffortProps) {
         className="nd-model__part nd-effort-trigger"
         aria-haspopup="dialog"
         aria-expanded={open || undefined}
-        aria-label={`Effort: ${levels[value]}`}
+        aria-label={`Effort: ${levels[value]}${mode?.on ? `, ${mode.name} on` : ''}`}
         data-covered={covered || undefined}
+        data-mode={mode?.on || undefined}
         onClick={(e) => {
           if (open) return
           const swept = sweepOut(e.currentTarget)
@@ -226,7 +237,12 @@ export function EffortPicker(props: EffortProps) {
           setCovered(true)
         }}
       >
-        <SwapText text={levels[shown]!} dir={moved.current.dir} still={covered} />
+        {/* While the mode is on the chip says so, before the level it runs at. */}
+        <SwapText
+          text={mode?.on ? `${mode.name} · ${levels[shown]!}` : levels[shown]!}
+          dir={moved.current.dir}
+          still={covered}
+        />
         <ChevronIcon size={14} />
       </button>
       {open &&
@@ -235,6 +251,7 @@ export function EffortPicker(props: EffortProps) {
         createPortal(
           <EffortPopup
             {...props}
+            modeRow={mode}
             anchor={trigger.current}
             onLeaving={() => {
               window.clearTimeout(holding.current)
@@ -256,6 +273,7 @@ export function EffortPicker(props: EffortProps) {
 
 function EffortPopup(
   props: EffortProps & {
+    modeRow: ReturnType<typeof useModeOf>
     anchor: HTMLElement
     onLeaving: () => void
     onClose: (focusBack: boolean) => void
@@ -280,7 +298,13 @@ function EffortPopup(
   const measure = useRef<HTMLSpanElement>(null)
   const widths = useRef<number[]>(levels.map(() => 0))
   const closing = useRef(false)
-  const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
+  const [place, setPlace] = useState<{
+    left: number
+    top: number
+    stacked?: boolean
+    /** Under 1 in a chat box narrower than the slider: the whole control at a smaller scale. */
+    k: number
+  } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [shown, setShown] = useState(false)
 
@@ -399,7 +423,7 @@ function EffortPopup(
   }
 
   const pill = (width = anchor.getBoundingClientRect().width) =>
-    `inset(-1px -1px -1px ${n(clamp(W - width, 0, W - H) - 1)}px round ${H / 2 + 1}px)`
+    `inset(-1px -1px -1px ${n(clamp(W - width / (place?.k ?? 1), 0, W - H) - 1)}px round ${H / 2 + 1}px)`
   const whole = `inset(-1px round ${H / 2 + 1}px)`
 
   const close = (focusBack: boolean) => {
@@ -415,6 +439,7 @@ function EffortPopup(
           ? `opacity ${settle}ms ease ${wait}ms, ${ROW_HOVER}`
           : `opacity 0s, ${ROW_HOVER}`
     }
+    uncover()
     flushSync(props.onLeaving)
     const done = () => {
       for (const item of row) item.style.transition = ''
@@ -423,7 +448,7 @@ function EffortPopup(
     const box = panel.current
     if (!box || reducedMotion()) return done()
     for (const inside of box.querySelectorAll(
-      '.nd-effort__tab, .nd-effort__label-clip, .nd-effort__track',
+      '.nd-effort__tab, .nd-effort__label-clip, .nd-effort__track, .nd-effort__mode',
     )) {
       inside.animate([{ opacity: 1 }, { opacity: 0 }], {
         duration: INSIDES_OUT,
@@ -455,12 +480,55 @@ function EffortPopup(
     s.cx.value = s.cx.target = tabCentre(stopAt(value), s.tw.value)
     paint()
     const at = anchor.getBoundingClientRect()
+    // In a chat box too narrow for the pill beside the slider, it stands above the slider instead,
+    // clear of the level's tab, so nothing leaves the box.
+    const card = anchor.closest('.yl-chat')?.getBoundingClientRect()
+    const stacked = !!props.modeRow && !!card && card.width < W + MODE_W + MODE_GAP + 16
+    // Inside the chat box, never past its edges: a box narrower than the slider (a side panel
+    // open in a narrow or zoomed window) shows the whole control smaller instead of cutting it.
+    const k = card ? clamp((card.width - 2 * BOX_GAP) / W, 0.5, 1) : 1
+    const wide = W * k
+    const lo =
+      Math.max(8, card ? card.left + BOX_GAP : 8) +
+      (props.modeRow && !stacked ? MODE_W + MODE_GAP : 0)
+    const hi = Math.min(innerWidth - 8, card ? card.right - BOX_GAP : innerWidth) - wide
     setPlace({
-      left: clamp(Math.round(at.right - W), 8, innerWidth - W - 8),
-      top: Math.round(at.top + (at.height - H) / 2),
+      stacked,
+      k,
+      // Room on the left for the mode's pill beside the slider, when the model offers one.
+      left: Math.round(Math.max(lo, Math.min(hi, at.right - wide))),
+      top: Math.round(at.top + (at.height - H * k) / 2),
     })
     track.current?.focus({ preventScroll: true })
   }, [])
+
+  // Never half over another control: what the open control (the slider and the mode's pill) would
+  // touch in the chat box, beyond the model row it replaces, is gone while it is open, as the
+  // model row is (data-effort-covered); it comes back as the control closes.
+  const under = useRef<HTMLElement[]>([])
+  const uncover = () => {
+    for (const one of under.current) one.removeAttribute('data-effort-under')
+    under.current = []
+  }
+  useLayoutEffect(() => {
+    if (!place) return
+    const from = place.left - (props.modeRow && !place.stacked ? MODE_W + MODE_GAP : 0) - 4
+    const to = place.left + W * place.k + 4
+    const scope = anchor.closest<HTMLElement>('form, .yl-chat') ?? anchor.parentElement
+    const row = anchor.closest('.nd-model')
+    for (const one of scope?.querySelectorAll<HTMLElement>('button, [role="button"], a[href]') ??
+      []) {
+      if (row?.contains(one) || panel.current?.contains(one) || one.closest('[data-effort-under]'))
+        continue
+      const r = one.getBoundingClientRect()
+      if (!r.width || r.right <= from || r.left >= to) continue
+      const above = (place.stacked ? H + STACK_GAP : TAB_H) * place.k
+      if (r.bottom <= place.top - above || r.top >= place.top + H * place.k) continue
+      one.setAttribute('data-effort-under', '')
+      under.current.push(one)
+    }
+    return uncover
+  }, [place])
 
   useLayoutEffect(() => {
     const box = panel.current
@@ -517,7 +585,7 @@ function EffortPopup(
 
   const fromPointer = (clientX: number) => {
     const left = track.current?.getBoundingClientRect().left ?? 0
-    return clamp(clientX - left, stopAt(0), stopAt(last))
+    return clamp((clientX - left) / (place?.k ?? 1), stopAt(0), stopAt(last))
   }
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -600,7 +668,15 @@ function EffortPopup(
       className="nd-effort"
       role="dialog"
       aria-label="Effort"
-      style={place ? { left: place.left, top: place.top } : { left: 0, top: 0, opacity: 0 }}
+      style={
+        place
+          ? {
+              left: place.left,
+              top: place.top,
+              ...(place.k < 1 ? { transform: `scale(${place.k})`, transformOrigin: '0 0' } : null),
+            }
+          : { left: 0, top: 0, opacity: 0 }
+      }
     >
       <span ref={measure} className="nd-effort__measure" aria-hidden>
         {levels.map((level) => (
@@ -653,6 +729,27 @@ function EffortPopup(
           </span>
         </div>
       </div>
+      {/* A mode the model offers beside its effort (Ultracode): a pill of its own just left of
+          the slider, on the same line (a row under it would fall off a chat box at the window's
+          foot), its name and a switch, the agent's words as the tip; the level stays as chosen. */}
+      {props.modeRow && (
+        <button
+          type="button"
+          role="switch"
+          className="nd-effort__mode"
+          aria-checked={props.modeRow.on}
+          title={props.modeRow.description}
+          style={
+            place?.stacked
+              ? { width: MODE_W, right: 0, top: -(H + STACK_GAP) }
+              : { width: MODE_W, right: W + MODE_GAP }
+          }
+          onClick={() => props.modeRow?.set(!props.modeRow.on)}
+        >
+          <span className="nd-effort__mode-name">{props.modeRow.name}</span>
+          <span className="yl-switch" data-on={props.modeRow.on || undefined} aria-hidden />
+        </button>
+      )}
     </div>
   )
 }
