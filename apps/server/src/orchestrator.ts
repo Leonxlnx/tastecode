@@ -5511,11 +5511,14 @@ export class Orchestrator {
     columns: number,
     rows: number,
     account?: { id: AccountId; environment: NodeJS.ProcessEnv },
+    /** Variables kept for this CLI (signed-out-start.ts), under the account's own. */
+    kept?: NodeJS.ProcessEnv,
   ): string {
     const key = account ? `login:${target}@${account.id}` : `login:${target}`
+    const environment = kept ? { ...kept, ...account?.environment } : account?.environment
     return this.#trackProviderTerminal(
       target,
-      this.#terminals.run(key, command, os.homedir(), columns, rows, account?.environment),
+      this.#terminals.run(key, command, os.homedir(), columns, rows, environment),
       account?.id,
     )
   }

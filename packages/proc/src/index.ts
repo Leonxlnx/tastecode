@@ -7,6 +7,7 @@ export type { DesktopPathOptions } from './desktop-path.js'
 export { holdsProcessGroup, killTree, spawnOwned } from './kill.js'
 export {
   argumentPromptLimit,
+  commandEnvironment,
   commandVersion,
   invalidateCommandCache,
   isInstalled,
@@ -14,6 +15,7 @@ export {
   locateCommandSync,
   nativeShimTarget,
   runCli,
+  setCommandEnvironment,
   spawnCli,
 } from './cli.js'
 

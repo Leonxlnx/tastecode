@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { commandEnvironment } from '@harness/proc/cli'
 import { CURSOR_SIGN_IN_REQUIRED } from './auth.js'
 
 /**
@@ -53,7 +54,8 @@ const RESPONSE_LIMIT_BYTES = 256 * 1024
 
 /** Where cursor-agent keeps its sign-in on this platform; undefined where it is not a file. */
 export function cursorAuthFile(
-  env: NodeJS.ProcessEnv = process.env,
+  // The variables cursor-agent itself starts with (launch.ts), so this reads its sign-in.
+  env: NodeJS.ProcessEnv = { ...process.env, ...commandEnvironment('cursor-agent') },
   platform: NodeJS.Platform = process.platform,
   home: string = homedir(),
 ): string | undefined {
