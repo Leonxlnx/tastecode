@@ -470,76 +470,85 @@ function usage(totalTokens: number, contextWindow: number, modelId: string): Dem
   }
 }
 
-const SPECIMEN_LONG_PROMPT = [
-  'I want the transcript to read like a well set page, not a chat log. Here is what bothers me today:',
-  '',
-  ...Array.from({ length: 36 }, (_, i) =>
-    i % 6 === 0
-      ? `${i / 6 + 1}. Section ${i / 6 + 1} of the brief`
-      : `- point ${i + 1}: the spacing between this and the next block feels a little off, check it against the kit`,
-  ),
-  '',
-  'Keep the prompt bar exactly as it is. Thanks!',
-].join('\n')
+const SPECIMEN_LONG_PROMPT = `We need offline drafts in the editor before the beta. Here is what I wrote up with Mara this morning, please read it all before you start:
 
-const SPECIMEN_ANSWER = `I read the thread view and the styles it uses. The column is wider than a comfortable line, and the spacing between blocks is the same everywhere, so nothing groups.
+Goal
+- A draft survives a closed laptop, a lost connection and a crash.
+- Nothing the person typed is ever lost, even mid-sentence.
+- When the connection comes back, the draft syncs without asking.
 
-## What changes
+What we know
+1. Drafts live only in memory today, in the editor's store.
+2. The save call fires on blur and every 30 seconds.
+3. Two tabs on the same document overwrite each other silently.
+4. The server already keeps a version number per document.
 
-The reading column gets a measure of about 68 characters and a calmer rhythm:
+Constraints
+- No new dependency for storage; IndexedDB through the small wrapper we have is fine.
+- The editor must stay at 60 fps while typing, so nothing heavy on each keystroke.
+- Conflicts are shown, never merged silently: the person picks.
 
-- **Paragraphs** sit 0.85 em apart, headings get more room above than below.
-- **Lists** keep their markers quiet and their items close.
-- **Code** gets its own quiet header with the language and a copy action.
+Open questions for you
+- Should a draft be kept per tab or per document?
+- What do we show when the server version is newer than the draft?
+- Can we reuse the version number for conflict checks, or do we need a hash?
 
-### The numbers
+Please start with a short plan, then the storage layer with tests, then the sync. Keep the editor's look exactly as it is.`
 
-| Token | Before | After |
+const SPECIMEN_ANSWER = `I read the editor store, the save path and the server's document routes. Drafts can be made durable with a small layer under the store; the sync then only has to compare versions.
+
+## The plan
+
+Drafts are kept per document, not per tab, so two tabs see the same draft and the overwrite goes away.
+
+- **Write-behind:** each change is queued and written to IndexedDB at most every 400 ms, off the typing path.
+- **Recovery:** on open, a draft newer than the server's copy is offered back with one click.
+- **Conflicts:** when the server's version moved on, both versions are shown side by side and the person picks.
+
+### What it costs
+
+| Moment | Work | Budget |
 | --- | --- | --- |
-| Measure | 820 px | 680 px |
-| Body line height | 1.5 | 1.65 |
-| Paragraph gap | 12 px | 0.85 em |
-| Heading above | 12 px | 1.8 em |
+| A key press | queue one change | under 0.1 ms |
+| Every 400 ms | one IndexedDB write | 2 to 4 ms, off the frame |
+| Opening a document | one read | under 10 ms |
+| Back online | one version check | one request |
 
-### The code
+### The storage layer
 
-The column width lives in one place:
+The draft store is a thin wrapper over the existing one:
 
-\`\`\`css
-.thread__col {
-  max-width: 680px;
-  margin-inline: auto;
-  line-height: 1.65;
+\`\`\`ts
+export async function saveDraft(doc: string, text: string, version: number) {
+  await db.put('drafts', { doc, text, version, at: Date.now() })
 }
 \`\`\`
 
-The rows read their rhythm from it:
+The editor queues instead of saving on each change:
 
 \`\`\`tsx
-export function Thread({ items }: { items: Item[] }) {
-  return (
-    <div className="thread__col">
-      {items.map((item) => (
-        <Row key={item.id} item={item} />
-      ))}
-    </div>
-  )
+export function useDraft(doc: string) {
+  const queue = useRef<string | null>(null)
+  useEffect(() => {
+    const timer = setInterval(() => flush(doc, queue), 400)
+    return () => clearInterval(timer)
+  }, [doc])
 }
 \`\`\`
 
-And the tests pass:
+The tests for it run on their own:
 
 \`\`\`bash
-pnpm vitest run thread
+pnpm vitest run drafts
 \`\`\`
 
-1. Open a long chat and read a screen of it.
-2. Compare it with [the design notes](https://example.com/design-notes) and the \`tokens.css\` file.
-3. Tell me what still feels off.
+1. Open a document, type, and close the tab mid-sentence.
+2. Open it again: the draft comes back, as in [the recovery notes](https://example.com/recovery) and \`drafts.ts\`.
+3. Change it on a second machine and come back online: both versions are offered.
 
-> A good measure is the cheapest typographic win there is.
+> The server's version number is enough for the conflict check; a hash would only add work.
 
-That is all for this pass.`
+I will start with the storage layer and its tests.`
 
 export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
   {
@@ -570,19 +579,19 @@ export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
     chats: [
       {
         id: 'demo-specimen',
-        title: 'Reading specimen',
+        title: 'Offline drafts in the editor',
         provider: 'claude-code',
         model: 'claude-opus-5-5',
         effort: 'high',
         approval: 'auto',
         turns: [
           {
-            prompt: 'Can you explain how the sidebar keeps its width when the window shrinks?',
+            prompt: 'How does the editor save today, and when?',
             agoMs: 50 * 60_000,
             durationMs: 14_000,
             items: [
               assistant(
-                'The sidebar has a fixed track in the shell grid, so the window takes space from the transcript first. Only below 903 px does it fold into an overlay.',
+                'On blur and every 30 seconds, from memory only: a crash between two saves loses what was typed since the last one.',
               ),
             ],
           },
@@ -611,17 +620,17 @@ export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
             usage: usage(52_100, 200_000, 'claude-opus-5-5'),
           },
           {
-            prompt: 'Run the visual tests again and push the branch.',
+            prompt: 'Run the end-to-end tests for drafts and push the branch.',
             agoMs: 20 * 60_000,
             durationMs: 21_000,
             items: [
               toolCall(
                 'Bash',
-                { command: 'pnpm test:visual' },
+                { command: 'pnpm test:e2e drafts' },
                 'Error: browser exited before the first page',
               ),
             ],
-            error: 'The agent stopped: the test browser could not start.',
+            error: 'The test browser could not start, so the run stopped.',
           },
         ],
       },
