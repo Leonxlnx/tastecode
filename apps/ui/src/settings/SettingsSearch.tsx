@@ -30,13 +30,15 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Welcome steps', words: 'first start onboarding welcome show again intro' },
   ],
   appearance: [
-    { label: 'Background', words: 'wallpaper backdrop pattern' },
-    { label: 'Animated background', words: 'backdrop motion pattern' },
+    {
+      label: 'Background',
+      words: 'wallpaper backdrop gradient animated pattern picture image photo',
+    },
+    { label: 'Gradient', words: 'logo deeper corner colours wallpaper' },
+    { label: 'Effect', words: 'grain dither drift texture' },
     { label: 'Look', words: 'pattern style colour hue saturation' },
     { label: 'Motion and strength', words: 'speed amount reach detail angle' },
     { label: 'Follow the pointer', words: 'mouse cursor' },
-    { label: 'Picture', words: 'wallpaper image photo background' },
-    { label: 'Picture background', words: 'wallpaper image photo blur' },
   ],
   agents: [
     { label: 'Agents', words: 'accounts providers claude codex grok plan' },
