@@ -1696,7 +1696,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   container: yl-chat / inline-size;
 }
 
-@container yl-chat (width < 560px) {
+@container yl-chat (width < 460px) {
   .yl-chat__row .f-composer-creatify {
     justify-content: center;
     width: 32px;
@@ -1710,7 +1710,7 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
 
 /* Narrower still, the permissions show their mode's icon only (its name stays the button's
    label for a screen reader, and the menu says it). */
-@container yl-chat (width < 500px) {
+@container yl-chat (width < 400px) {
   .yl-chat__row .yl-chat__btn--mode {
     justify-content: center;
     width: 32px;
@@ -1805,21 +1805,26 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   flex: none;
 }
 
-/* In a narrow box the model's line sits on its own line, beside the band Send stands on. The
-   effort always shows its word (a bare chevron read as unfinished, 19 Dec at 903 px with a
-   panel open); when the model, its effort and a mode switch do not fit beside Send, the line
-   wraps (the effort and the switch go under the model, right-aligned beside Send) instead of
-   dropping a word. The model's name is readable or absent, never a letter or two and an
-   ellipsis: with less room than about four letters it wraps onto a second line the button's
-   height cuts off, leaving the chevron (the name stays in the button's label). The chevron
-   is first in the flow and drawn last (row-reverse), so it is the one that stays. */
-.yl-chat__model {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  row-gap: 2px;
+/* In a narrow box the model's line sits on its own line, above the band Send stands on, so it
+   takes the row's whole width. Its two buttons' words are readable or absent, never a letter
+   or two and an ellipsis: the effort's word gives way first, then the model's; a word with
+   less room than about four letters and the ellipsis wraps onto a second line the button's
+   height cuts off, leaving the chevron (the word stays in the button's label). The chevron is
+   first in the flow and drawn last (row-reverse), so it is the one that stays. */
+@container yl-chat (width < 300px) {
+  .yl-chat__model {
+    max-width: 100%;
+    margin-right: 0;
+  }
+
+  /* Three pixels more under the row, so the model's line ends above Send's top. */
+  .yl-chat__row {
+    padding-bottom: 11px;
+  }
 }
 
-.yl-chat__model .yl-chat__part--model {
+.yl-chat__model .yl-chat__part--model,
+.yl-chat__model .nd-effort-trigger {
   flex-direction: row-reverse;
   flex-wrap: wrap;
   justify-content: flex-start;
@@ -1829,11 +1834,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   overflow: hidden;
 }
 
-.yl-chat__model .yl-chat__part--model > :not(.nd-swap) {
+.yl-chat__model .yl-chat__part--model > :not(.nd-swap),
+.yl-chat__model .nd-effort-trigger > :not(.nd-swap) {
   order: -1;
 }
 
-.yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]) {
+.yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]),
+.yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) {
   display: block;
   flex: 1 1 3.8em;
   min-width: 0;
@@ -1842,29 +1849,13 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
-.yl-chat__model > .nd-effort-trigger {
-  flex: none;
+.yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) > .nd-swap__word {
+  display: inline;
 }
 
-/* So narrow that the effort may go under the model: no hairline left hanging at a line's end,
-   and the two buttons hold their words more closely, so a short pair (Opus 5.5, High) still
-   shares one line beside Send. */
-@container yl-chat (width < 256px) {
-  .yl-chat__model {
-    column-gap: 2px;
-  }
-
-  .yl-chat__model > .yl-chat__sep {
-    display: none;
-  }
-
-  .yl-chat .yl-chat__model .yl-chat__part--model {
-    padding-inline: 6px 4px;
-  }
-
-  .yl-chat .yl-chat__model .nd-effort-trigger {
-    padding-inline: 6px 4px;
-  }
+.yl-chat__model > .nd-effort-trigger {
+  flex: 0 100000 auto;
+  min-width: 30px;
 }
 
 .yl-chat__part,
@@ -1888,38 +1879,9 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   color: var(--nd-text-3);
 }
 
-/* A mode beside the effort (modes.tsx, Ultracode): quiet like the effort while off, the
-   model's own text colour while on. */
-.yl-chat__part--mode {
-  padding: 0 8px;
-  color: var(--nd-text-3);
-  font-weight: 450;
-}
-
-.yl-chat__part--mode:hover {
-  color: var(--nd-text-2);
-}
-
-.yl-chat__part--mode[aria-pressed='true'] {
-  color: var(--nd-text);
-  font-weight: 500;
-}
-
-/* On reads as on at a glance: a filled pill, as a pressed toggle; off is bare. */
-.yl-chat__part--mode {
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-}
-
-.yl-chat__part--mode[aria-pressed='true'] {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: rgb(var(--yl-fg) / 9%);
-}
-
 .yl-chat__model .nd-effort-trigger {
-  padding: 0 7px 0 9px;
+  row-gap: 20px;
+  padding: 9px 7px 9px 9px;
   color: var(--nd-text-3);
   font-weight: 450;
 }
@@ -2187,120 +2149,6 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   transition:
     opacity 140ms ease,
     scale 200ms ease-in;
-}
-
-/* The box is one card with no tray under it (Composer: the folder, branch and where it runs are
-   quiet items of the first line on the New chat page; in a chat its header names them): the text
-   a step smaller, less air around it, and send at the end of the last line inside the card
-   instead of in a notch between card and tray. About 76 px empty, where it was 152. */
-.yl-chat {
-  --yl-send: 32px;
-  --yl-send-gap: 6px;
-}
-
-.yl-chat::before {
-  display: none;
-}
-
-.yl-chat .yl-chat__paper {
-  inset: 0;
-  border-radius: var(--yl-r-panel);
-  corner-shape: squircle;
-  box-shadow:
-    0 1px 1.5px rgb(0 0 0 / 4%),
-    0 2px 6px -2px rgb(0 0 0 / 6%);
-}
-
-.yl-chat .yl-chat__paper::before,
-.yl-chat .yl-chat__paper::after {
-  clip-path: none;
-  border-radius: calc(var(--yl-r-panel) + var(--g));
-  corner-shape: squircle;
-}
-
-.yl-chat .yl-chat__field {
-  min-height: 34px;
-  /* 16 at the sides as before: the transcript lines up with the prompt's text (17 px in). */
-  padding: 12px 16px 0;
-  font-size: 14px;
-}
-
-.yl-chat .yl-chat__placeholder {
-  margin-top: 12px;
-}
-
-.yl-chat .yl-chat__ask {
-  font-size: 14px;
-}
-
-.yl-chat .yl-chat__row {
-  padding: 4px 8px 6px;
-}
-
-.yl-chat .yl-chat__btn,
-.yl-chat .yl-chat__model .yl-chat__part--model,
-.yl-chat .yl-chat__model .nd-effort-trigger {
-  font-size: 13px;
-}
-
-.yl-chat .yl-chat__send {
-  bottom: var(--yl-send-gap);
-}
-
-/* The folder, its branch, where it runs and the account: quiet items after the mode and Creatify.
-   They give way first when the line is short (each down to its icon, the word cut with an
-   ellipsis and whole in its tooltip), then go to a line of their own. The line breaks by what
-   each item needs at least, so nothing goes to a second line before the chips are down to their
-   icons (`--yl-where-n`, how many there are, set by the Composer); until then they fill what
-   the line has left, up to their whole words. */
-.yl-chat__where {
-  /* Ahead of the dictation slot's spacer (composer.css), which only takes what is left. */
-  flex: 100000 1 0;
-  min-width: calc(var(--yl-where-n, 1) * 35px - 2px);
-  max-width: max-content;
-  overflow: hidden;
-}
-
-/* The dictation button, where there is one, keeps its room on the line. */
-.yl-chat__row > .f-composer-voice {
-  min-width: min-content;
-}
-
-/* Each chip's word is readable or absent, as the tray's were (below): with less room than about
-   four letters and the ellipsis it wraps onto a second line the chip's height cuts off, so a
-   chip is its icon, never an icon and "t…". The folder gives way first. */
-.yl-chat__where .yl-chat__chip {
-  flex-shrink: 1;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  row-gap: 20px;
-  min-width: 33px;
-  padding-block: 6px;
-  overflow: hidden;
-}
-
-.yl-chat__where > .yl-chat__chip:first-child {
-  flex-shrink: 100000;
-}
-
-.yl-chat__where .yl-chat__chip > .nd-swap {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.yl-chat__where .yl-chat__chip > .nd-swap:not([data-easing]) {
-  display: block;
-  flex: 1 1 3.8em;
-  max-width: max-content;
-}
-
-.yl-chat__where .yl-chat__chip > .nd-swap:not([data-easing]) > .nd-swap__word {
-  display: inline;
-}
-
-.yl-chat__where .yl-chat__chip > :not(.nd-swap) {
-  flex: none;
 }
 
 .yl-chat__tray {

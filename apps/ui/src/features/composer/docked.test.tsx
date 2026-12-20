@@ -91,27 +91,22 @@ const draw = async (inChat: boolean, accounts: string[]) => {
   })
 }
 
-describe('the chat box in a chat', () => {
-  it('has no line for the folder and where it runs: the header names them', async () => {
-    await draw(true, ['default'])
-    expect(host.querySelector('.yl-chat[data-docked]')).not.toBeNull()
-    expect(host.querySelector('.yl-chat__tray')).toBeNull()
-    expect(host.querySelector('[aria-label^="Runs:"]')).toBeNull()
-    expect(host.querySelector('[aria-label^="Project:"]')).toBeNull()
-  })
-
-  it('keeps the account to choose, on its first line, when there is more than one', async () => {
-    await draw(true, ['default', 'work'])
-    expect(host.querySelector('.yl-chat__row .yl-chat__chip--account')).not.toBeNull()
-  })
-})
-
-describe('the chat box for a new chat', () => {
-  it('has the folder and where it runs as quiet items of its first line, not a line of their own', async () => {
+describe('the chat box as the designer made it (3f0560e14)', () => {
+  it('has the folder, its branch and where it runs on a line of their own under the card', async () => {
     await draw(false, ['default'])
-    expect(host.querySelector('.yl-chat__tray')).toBeNull()
-    expect(host.querySelector('.yl-chat__row [aria-label^="Project:"]')).not.toBeNull()
-    // Local only where there is a choice: with no folder it can't run in a worktree.
-    expect(host.querySelector('[aria-label^="Runs:"]')).toBeNull()
+    expect(host.querySelector('.yl-chat__tray [aria-label^="Project:"]')).not.toBeNull()
+    expect(host.querySelector('.yl-chat__tray [aria-label^="Runs:"]')).not.toBeNull()
+    expect(host.querySelector('.yl-chat__row [aria-label^="Project:"]')).toBeNull()
+  })
+
+  it('keeps the account to choose on that line when there is more than one', async () => {
+    await draw(false, ['default', 'work'])
+    expect(host.querySelector('.yl-chat__tray .yl-chat__chip--account')).not.toBeNull()
+  })
+
+  it('offers no Ultracode word in the bar (its place is inside the effort control)', async () => {
+    await draw(true, ['default'])
+    expect(host.querySelector('.yl-chat__part--mode')).toBeNull()
+    expect(host.textContent).not.toContain('Ultracode')
   })
 })

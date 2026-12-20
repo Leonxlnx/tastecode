@@ -43,7 +43,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type MouseEvent,
   type RefObject,
@@ -136,7 +135,6 @@ import {
 } from './models'
 import { cantAsk, cantRun, NO_AGENT, notInBuildNote } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
-import { ModeSwitch } from './features/agentset/modes'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
 import { colorClass } from './projectLook'
@@ -858,49 +856,6 @@ export function Composer({
     input.value = ''
   }
 
-  // Boolean(): no narrowing of chat inside the tray, whose chips still read it.
-  const docked = Boolean(chat)
-  const accountButton = accounts.length > 1 && (
-    <button
-      ref={accountChip}
-      type="button"
-      className="yl-chat__chip yl-chat__chip--account"
-      aria-label={`Account: ${onAccount ? accountName(onAccount.id) : 'in use'}`}
-      title={account ? accountName(account) : 'Account in use'}
-      aria-haspopup="dialog"
-      aria-expanded={tray?.which === 'account' || undefined}
-      onClick={openTray('account')}
-    >
-      <span
-        className="yl-logo"
-        data-tone={toneOf(logoFor(runner))}
-        style={{
-          maskImage: `url("${logoFor(runner)}")`,
-          WebkitMaskImage: `url("${logoFor(runner)}")`,
-        }}
-      />
-      <SwapText text={account ? accountName(account) : 'Account in use'} />
-    </button>
-  )
-  const workspaceButton = (
-    <button
-      ref={workspaceChip}
-      type="button"
-      className="yl-chat__chip"
-      aria-label={`Runs: ${space.label}`}
-      title={space.label}
-      aria-haspopup="dialog"
-      aria-expanded={tray?.which === 'workspace' || undefined}
-      disabled={!!chat}
-      onClick={openTray('workspace')}
-    >
-      <span key={space.id} className="yl-chat__chip-icon" data-fresh={workspaceMoved || undefined}>
-        <space.icon />
-      </span>
-      <SwapText text={space.label} />
-    </button>
-  )
-
   return (
     <form
       ref={form}
@@ -1177,71 +1132,6 @@ export function Composer({
             </button>
             {extras.creatify}
           </div>
-          {/* Where it runs, as quiet items of this line (no line of its own under the box). In a
-              chat the folder and branch are fixed and its header names them: only what can still
-              change or is worth knowing (the account, when there's more than one; a worktree). */}
-          {(docked ? accountButton || runsIn === 'worktree' : true) && (
-            <div
-              className="yl-chat__group yl-chat__where"
-              style={
-                {
-                  '--yl-where-n':
-                    (docked ? 0 : 1) +
-                    (!docked && branched ? 1 : 0) +
-                    (accountButton ? 1 : 0) +
-                    ((docked ? runsIn === 'worktree' : isolates && !none) ? 1 : 0),
-                } as CSSProperties
-              }
-            >
-              {!docked && (
-                <button
-                  ref={projectChip}
-                  type="button"
-                  className="yl-chat__chip"
-                  aria-label={`Project: ${place}`}
-                  aria-haspopup="dialog"
-                  aria-expanded={tray?.which === 'project' || undefined}
-                  title={place}
-                  onClick={openTray('project')}
-                >
-                  <span
-                    key={none ? 'none' : (glyph ?? 'folder')}
-                    className="yl-chat__chip-icon"
-                    data-fresh={iconMoved || undefined}
-                  >
-                    {none ? (
-                      <NoFolderIcon />
-                    ) : (
-                      <ProjectIcon id={glyph} className={colorClass(hue)} />
-                    )}
-                  </span>
-                  <SwapText text={place} />
-                </button>
-              )}
-              {!docked && branched && (
-                <button
-                  ref={branchChip}
-                  type="button"
-                  className="yl-chat__chip"
-                  aria-label={`Branch: ${held?.branch ?? branch}`}
-                  title={held?.branch ?? branch}
-                  aria-haspopup="dialog"
-                  aria-expanded={tray?.which === 'branch' || undefined}
-                  onClick={(e) => {
-                    if (tray?.which !== 'branch') void refreshProject(here.id, false)
-                    if (tray?.which !== 'branch') setReadAt((at) => at + 1)
-                    openTray('branch')(e)
-                  }}
-                >
-                  <BranchIcon />
-                  <SwapText key={opened} text={held?.branch ?? branch} />
-                </button>
-              )}
-              {accountButton}
-              {/* Local only when there is a choice: a folder that can run in a worktree. */}
-              {(docked ? runsIn === 'worktree' : isolates && !none) && workspaceButton}
-            </div>
-          )}
           {extras.voice}
           {/* The model, a hairline, then its effort (.nd-model: the slider fades all three
               in step as it grows over them). */}
@@ -1279,8 +1169,6 @@ export function Composer({
                 />
               </>
             )}
-            {/* A mode the model offers beside its effort (Ultracode): a switch of its own. */}
-            <ModeSwitch value={inUse.id} />
           </div>
         </div>
         {chat && working && !written ? (
@@ -1298,6 +1186,94 @@ export function Composer({
             <SendIcon />
           </button>
         )}
+      </div>
+      <div className="yl-chat__tray">
+        <div className="yl-chat__group">
+          <button
+            ref={projectChip}
+            type="button"
+            className="yl-chat__chip"
+            aria-label={`Project: ${place}`}
+            aria-haspopup="dialog"
+            aria-expanded={tray?.which === 'project' || undefined}
+            disabled={!!chat}
+            title={chat?.checkout || chat?.cwd || place}
+            onClick={openTray('project')}
+          >
+            <span
+              key={none ? 'none' : (glyph ?? 'folder')}
+              className="yl-chat__chip-icon"
+              data-fresh={iconMoved || undefined}
+            >
+              {none ? <NoFolderIcon /> : <ProjectIcon id={glyph} className={colorClass(hue)} />}
+            </span>
+            <SwapText text={place} />
+          </button>
+          <span className="yl-chat__fold" data-shown={branched || undefined} inert={!branched}>
+            <button
+              ref={branchChip}
+              type="button"
+              className="yl-chat__chip"
+              aria-label={`Branch: ${chat?.branch ?? branch}`}
+              title={chat?.branch ?? held?.branch ?? branch}
+              aria-haspopup="dialog"
+              aria-expanded={tray?.which === 'branch' || undefined}
+              disabled={!!chat}
+              onClick={(e) => {
+                if (tray?.which !== 'branch') void refreshProject(here.id, false)
+                if (tray?.which !== 'branch') setReadAt((at) => at + 1)
+                openTray('branch')(e)
+              }}
+            >
+              <BranchIcon />
+              <SwapText key={opened} text={chat?.branch ?? held?.branch ?? branch} />
+            </button>
+          </span>
+        </div>
+        <div className="yl-chat__group">
+          {accounts.length > 1 && (
+            <button
+              ref={accountChip}
+              type="button"
+              className="yl-chat__chip yl-chat__chip--account"
+              aria-label={`Account: ${onAccount ? accountName(onAccount.id) : 'in use'}`}
+              title={account ? accountName(account) : 'Account in use'}
+              aria-haspopup="dialog"
+              aria-expanded={tray?.which === 'account' || undefined}
+              onClick={openTray('account')}
+            >
+              <span
+                className="yl-logo"
+                data-tone={toneOf(logoFor(runner))}
+                style={{
+                  maskImage: `url("${logoFor(runner)}")`,
+                  WebkitMaskImage: `url("${logoFor(runner)}")`,
+                }}
+              />
+              <SwapText text={account ? accountName(account) : 'Account in use'} />
+            </button>
+          )}
+          <button
+            ref={workspaceChip}
+            type="button"
+            className="yl-chat__chip"
+            aria-label={`Runs: ${space.label}`}
+            title={space.label}
+            aria-haspopup="dialog"
+            aria-expanded={tray?.which === 'workspace' || undefined}
+            disabled={!!chat}
+            onClick={openTray('workspace')}
+          >
+            <span
+              key={space.id}
+              className="yl-chat__chip-icon"
+              data-fresh={workspaceMoved || undefined}
+            >
+              <space.icon />
+            </span>
+            <SwapText text={space.label} />
+          </button>
+        </div>
       </div>
       <ChoiceMenu
         open={tray?.which === 'project'}
