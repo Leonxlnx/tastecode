@@ -131,8 +131,7 @@ const click = async (target: Element) => {
 }
 const openList = () => click(button('Choose chats'))
 /** The main action's words, which carry the count the choice gives. */
-const bringWords = () =>
-  el.querySelector('.yl-ip__face[data-face="choose"] [data-ink]')?.textContent ?? ''
+const bringWords = () => el.querySelector('.yl-ip__foot [data-ink]')?.textContent ?? ''
 
 beforeEach(() => {
   Object.assign(fake, { imports: SCANNED, started: [], scans: 0 })
@@ -151,8 +150,8 @@ describe('Settings › Import chats', () => {
   it('opens with nothing on: one switch per agent with its count, and no long list', async () => {
     await draw()
     expect(agents()).toEqual([
-      ['Claude Code', 'false', '3 chats'],
-      ['Codex', 'false', '1 chat'],
+      ['Claude Code', 'false', '3'],
+      ['Codex', 'false', '1'],
     ])
     expect(el.querySelector('.yl-ip__list')).toBeNull()
     expect(bringWords()).toBe('Bring in')
@@ -178,9 +177,9 @@ describe('Settings › Import chats', () => {
   it('switches an agent off again', async () => {
     await draw()
     await click(agent('Codex'))
-    expect(agents()[1]).toEqual(['Codex', 'true', '1 chat'])
+    expect(agents()[1]).toEqual(['Codex', 'true', '1'])
     await click(agent('Codex'))
-    expect(agents()[1]).toEqual(['Codex', 'false', '1 chat'])
+    expect(agents()[1]).toEqual(['Codex', 'false', '1'])
     expect(bringWords()).toBe('Bring in')
   })
 
@@ -190,7 +189,7 @@ describe('Settings › Import chats', () => {
     expect(bringWords()).toBe('Bring in 3 chats')
     // An agent's switch stands for all its chats; the window says from when.
     await click(segment('All time'))
-    expect(agents()[0]).toEqual(['Claude Code', 'true', '4 chats'])
+    expect(agents()[0]).toEqual(['Claude Code', 'true', '4'])
     expect(bringWords()).toBe('Bring in 4 chats')
     await click(segment('7 days'))
     expect(bringWords()).toBe('Bring in 3 chats')
@@ -287,7 +286,7 @@ describe('Settings › Import chats', () => {
     await click(el.querySelectorAll('.yl-ip__row')[0]!.querySelector('.yl-ip__fold')!)
     await click(row('Chat c').querySelector('[role="checkbox"]')!)
     expect(rows()[0]).toEqual(['project', 'api', 'mixed'])
-    expect(agents()[0]).toEqual(['Claude Code', 'true', '2 of 3 chats'])
+    expect(agents()[0]).toEqual(['Claude Code', 'true', '2 of 3'])
     await click(button('Bring in 2 chats'))
     expect([...fake.started[0]!].sort()).toEqual(['claude-code:a', 't3-code:t'])
   })
@@ -344,8 +343,10 @@ describe('Settings › Import chats', () => {
       job: { state: 'running', done: 1, total: 4, imported: 1, failed: 0, projects: [] },
     }
     await draw()
+    // The card steps at a calm pace: the first count comes on the next turn.
+    await act(() => new Promise((done) => setTimeout(done, 20)))
     expect(el.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe('1')
-    expect(el.querySelector('.yl-ip__paper')!.hasAttribute('inert')).toBe(true)
+    expect(el.querySelector('.yl-ip__rows-box')!.hasAttribute('inert')).toBe(true)
     await act(async () =>
       setImports({
         ...SCANNED,
@@ -463,6 +464,8 @@ describe('Settings › Import chats', () => {
         job: { state: 'running', done: 3, total: 4, imported: 3, failed: 0, projects: [] },
       }),
     )
+    // Counts step at most every 600 ms.
+    await act(() => new Promise((done) => setTimeout(done, 650)))
     expect(runs()).toEqual(['in', 'active'])
     await act(async () =>
       setImports({
@@ -482,7 +485,7 @@ describe('Settings › Import chats', () => {
     )
     fake.imports = { ...SCANNED, chats: many, folders: [] }
     await draw()
-    expect(agents()[0]).toEqual(['Claude Code', 'false', '1,500 chats'])
+    expect(agents()[0]).toEqual(['Claude Code', 'false', '1,500'])
     await click(agent('Claude Code'))
     expect(button('Bring in 1,500 chats')).toBeDefined()
   })

@@ -1,19 +1,30 @@
-/* The import picker (features/imports/ImportPicker.tsx), built as the designer builds his cards
-   (the turn's "files changed" card, the composer): a paper card on a tray, rows at his scale
-   (14px medium labels, the 24 x 14 switch, 12px squircles), the time span on the selected
-   surface of his sidebar row. Settings' tokens and parts only.
+/* The import picker (features/imports/ImportPicker.tsx): ONE object, as the designer's turn card
+   ("1 file changed"): one surface, one hairline, his panel radius, generous inner padding. Its
+   head holds the time span and "Choose chats", and later, in the same place, how the import goes
+   and what came in; one row per agent with chats; one slot at each row's end (his switch, a ring
+   while that agent's chats come in, "Waiting" before its turn, a quiet check once they are in);
+   one progress line along the card's lower edge. Settings' tokens and parts only.
 
-   Motion tells what happened: words that change cross-fade (out first, then in, already in the
-   final plural); the span's thumb slides; the tray's words hand over in place; each agent's
-   switch turns into the working sign while its chats come in and into a check the moment they
-   are in, label and sign together. Transform and opacity only, the motion tokens of tokens.css
-   and new-design.css; with reduced motion every state is there at once. */
+   Motion: words that change cross-fade in place (no empty frame); the span's thumb slides; the
+   switch's knob and track cross together; a chosen row comes forward. Transform and opacity
+   only (the switch's own track colour aside); with reduced motion every state is there at once. */
 
 .yl-ip {
+  --yl-ip-pad: 20px;
+  --yl-ip-row: 56px;
+
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+
+/* Narrow windows: the same card, tighter. */
+@media (max-width: 1000px) {
+  .yl-ip {
+    --yl-ip-pad: 14px;
+    --yl-ip-row: 50px;
+  }
 }
 
 /* Focus shows only for keyboard use (the picker notes the last kind of input), as the
@@ -34,14 +45,60 @@
   box-shadow: inset 0 0 0 1px rgb(var(--yl-fg) / 18%);
 }
 
-/* ---------- From when: a quiet line of pills, one sliding thumb ---------- */
+/* ---------- The card ---------- */
+
+.yl-ip__card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 6px calc(var(--yl-ip-pad) - 12px) calc(var(--yl-ip-pad) - 12px);
+  border: 1px solid var(--yl-th-edge);
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  overflow: clip;
+  background: var(--yl-paper);
+  box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
+}
+
+/* ---------- Its head: when, and "Choose chats"; later how it goes ---------- */
+
+.yl-ip__head {
+  display: grid;
+  min-height: 52px;
+  margin: 0 0 4px;
+  padding: 0 4px;
+  border-bottom: 0.5px solid var(--yl-seam);
+}
+
+.yl-ip__face {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 160ms var(--ease-out),
+    visibility 0s 160ms;
+}
+
+/* The faces cross-fade in place: the next is coming in while the last goes, never a blank. */
+.yl-ip:is([data-state='ready'], [data-state='looking']) .yl-ip__face[data-face='choose'],
+.yl-ip:is([data-state='running'], [data-state='done']) .yl-ip__face[data-face='status'] {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 160ms var(--ease-out),
+    visibility 0s;
+}
 
 .yl-ip__spans {
   position: relative;
   display: flex;
-  align-self: flex-start;
   gap: 2px;
-  margin-left: -2px;
 }
 
 .yl-ip__thumb {
@@ -58,10 +115,12 @@
   pointer-events: none;
 }
 
+/* One weight for every pill (the chosen one only brightens), so no label moves. */
 .yl-ip__span {
   position: relative;
-  height: 32px;
-  padding: 0 12px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid transparent;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   color: var(--nd-text-2);
@@ -80,53 +139,76 @@
   cursor: default;
 }
 
-.yl-ip__span[aria-checked='true']:disabled {
+.yl-ip__more {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  margin-left: auto;
+  padding: 0 6px 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-3);
+  font: 500 13px / 16px var(--font-ui);
+  white-space: nowrap;
+  transition: background-color var(--dur-hover) ease;
+}
+
+.yl-ip__more:hover {
+  background-color: var(--nd-row-hover);
+}
+
+.yl-ip__more .nd-chevron {
+  transition: rotate var(--dur-slow) var(--ease-out);
+}
+
+.yl-ip__more[aria-expanded='true'] .nd-chevron {
+  rotate: 180deg;
+}
+
+.yl-ip__still {
+  margin-left: auto;
+  padding: 0 6px;
+  color: var(--nd-text-3);
+  font: 400 13px / 16px var(--font-ui);
+  white-space: nowrap;
+}
+
+/* How the import goes, then what came in: one quiet line at text weight. */
+.yl-ip__said {
+  padding: 0 7px;
   color: var(--nd-text-2);
+  font: 400 13.5px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-/* ---------- The card: paper on a tray ---------- */
+/* ---------- The agents ---------- */
 
-.yl-ip__card {
+.yl-ip__rows-box {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  border: 1px solid var(--yl-th-edge);
-  border-radius: var(--yl-r-panel);
-  corner-shape: squircle;
-  overflow: clip;
-  background: var(--yl-menu-tray);
-}
-
-.yl-ip__paper {
-  display: flex;
-  flex-direction: column;
-  padding: 4px;
-  border-bottom: 0.5px solid var(--yl-seam);
-  border-radius: calc(var(--yl-r-panel) - 1px);
-  corner-shape: squircle;
-  background: var(--yl-paper);
-  background-clip: padding-box;
-  box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
 
 .yl-ip__agent {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
-  height: 40px;
-  padding: 0 14px 0 12px;
+  height: var(--yl-ip-row);
+  padding: 0 12px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   color: var(--nd-text);
-  font: 500 14px / 18px var(--font-ui);
+  font: 500 14.5px / 20px var(--font-ui);
   text-align: left;
   transition: background-color var(--dur-hover) ease;
 }
 
-.yl-ip__agent:first-child {
-  border-top-left-radius: calc(var(--yl-r-panel) - 5px);
-  border-top-right-radius: calc(var(--yl-r-panel) - 5px);
+/* The whole row is the target, with his hover surface. */
+.yl-ip__agent:not(:disabled):hover {
+  background-color: var(--nd-row-hover);
 }
 
 .yl-ip__agent:disabled {
@@ -141,10 +223,16 @@
   height: 16px;
 }
 
+/* The marks at one optical size: an outline mark (Codex) a touch larger than a solid one. */
 .yl-ip__agent .yl-ip__logo,
-.yl-ip__agent .yl-ip__logo img {
-  width: 20px;
-  height: 20px;
+.yl-ip__agent .yl-ip__logo img,
+.yl-ip__agent .yl-ip__logo .yl-logo {
+  width: 22px;
+  height: 22px;
+}
+
+.yl-ip__agent .yl-ip__logo .yl-logo[data-tone='openai'] {
+  scale: 1.08;
 }
 
 .yl-ip__name {
@@ -154,221 +242,151 @@
   white-space: nowrap;
 }
 
+/* Figures without the repeated word, in aligned numerals. */
 .yl-ip__count {
   flex: none;
   margin-left: auto;
-  color: var(--nd-text-3);
+  color: var(--nd-text);
   font: 400 14px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  opacity: 0.5;
+  transition: opacity 150ms var(--ease-out);
 }
 
-/* Nothing in this span: a different level from "not chosen" (no switch, the name steps back). */
-.yl-ip__agent[data-none] .yl-ip__name {
-  color: var(--nd-text-2);
-}
-
-/* Once done, the agents left out keep their name and count, without a switch to press. */
-.yl-ip__agent[data-run='left'] .yl-ip__name {
-  color: var(--nd-text-2);
-}
-
-.yl-ip__agent[data-run='in'] .yl-ip__count {
-  color: var(--nd-text-2);
-}
-
-/* The switch, the working sign and the check share the switch's place. */
-.yl-ip__state {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 24px;
-  height: 16px;
-  margin-left: 4px;
-}
-
-.yl-ip__state > * {
-  grid-area: 1 / 1;
-}
-
-.yl-ip__state .yl-switch {
-  margin-left: 0;
-  transition:
-    background-color 180ms ease,
-    opacity 80ms ease-out,
-    scale var(--dur-fast) var(--ease-out);
-}
-
-.yl-ip__working,
-.yl-ip__landed {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  opacity: 0;
-  transition: opacity 80ms ease-out;
-}
-
-.yl-ip__working {
-  color: var(--nd-text-2);
-}
-
-.yl-ip__landed {
-  border-radius: 50%;
-  background: var(--nd-text);
-  color: var(--yl-on-ink);
-  scale: 0.6;
-  transition:
-    opacity 80ms ease-out,
-    scale var(--dur-slow) var(--nd-spring-soft);
-}
-
-.yl-ip__agent:is([data-none], [data-run='active'], [data-run='in'], [data-run='left']) .yl-switch {
-  opacity: 0;
-  scale: 0.85;
-}
-
-.yl-ip__agent[data-run='active'] .yl-ip__working {
+/* Chosen: the row comes forward (its count, with the switch). */
+.yl-ip__agent[data-run='on'] .yl-ip__count,
+.yl-ip__agent:is([data-run='active'], [data-run='queued'], [data-run='in']) .yl-ip__count {
   opacity: 1;
-  transition: opacity 140ms var(--ease-out) 60ms;
 }
 
-/* The check comes in with the count's new words: both start at 60 ms. */
-.yl-ip__agent[data-run='in'] .yl-ip__landed {
-  opacity: 1;
-  scale: 1;
-  transition:
-    opacity 140ms var(--ease-out) 60ms,
-    scale var(--dur-slow) var(--nd-spring-soft) 60ms;
+/* Nothing in this span, or left out of a run: the name steps back, nothing to press. */
+.yl-ip__agent:is([data-run='none'], [data-run='left']) .yl-ip__name,
+.yl-ip__agent:is([data-run='none'], [data-run='left']) .yl-ip__logo {
+  opacity: 0.55;
 }
 
-/* ---------- The tray: choosing, bringing in, done ---------- */
-
-.yl-ip__tray-row {
-  display: grid;
-  min-height: 44px;
-  padding: 6px 8px;
-}
-
-.yl-ip__face {
-  display: flex;
-  grid-area: 1 / 1;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  opacity: 0;
-  translate: 0 4px;
-  visibility: hidden;
-  transition:
-    opacity 100ms ease-out,
-    translate 160ms var(--ease-out),
-    visibility 0s 160ms;
-}
-
-/* A face that was left goes up and away first; the next comes up from below after it. */
-.yl-ip:is([data-state='running'], [data-state='done']) .yl-ip__face[data-face='choose'],
-.yl-ip[data-state='done'] .yl-ip__face[data-face='run'] {
-  translate: 0 -4px;
-}
-
-.yl-ip:is([data-state='ready'], [data-state='looking']) .yl-ip__face[data-face='choose'],
-.yl-ip[data-state='running'] .yl-ip__face[data-face='run'],
-.yl-ip[data-state='done'] .yl-ip__face[data-face='done'] {
-  opacity: 1;
-  translate: 0 0;
-  visibility: visible;
-  transition:
-    opacity 180ms var(--ease-out) 100ms,
-    translate var(--dur-slow) var(--ease-out) 100ms,
-    visibility 0s;
-}
-
-.yl-ip__more {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  height: 32px;
-  padding: 0 8px;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  color: var(--nd-text-3);
-  font: 500 13px / 16px var(--font-ui);
-  white-space: nowrap;
-  transition: background-color var(--dur-hover) ease;
-}
-
-.yl-ip__more:hover,
-.yl-ip__more[aria-expanded='true'] {
-  color: var(--nd-text-2);
-}
-
-.yl-ip__more .nd-chevron {
-  transition: rotate var(--dur-slow) var(--ease-out);
-}
-
-.yl-ip__more[aria-expanded='true'] .nd-chevron {
-  rotate: 180deg;
-}
-
-.yl-ip__still {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-  color: var(--nd-text-3);
-  font: 400 13px / 16px var(--font-ui);
-  white-space: nowrap;
-}
-
-.yl-ip__acts {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-
-.yl-ip__acts .yl-set__btn {
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 11px;
-  font-size: 12.5px;
-}
-
-.yl-ip__acts .yl-set__btn:disabled {
+.yl-ip__agent:is([data-run='none'], [data-run='left']) .yl-ip__count {
   opacity: 0.4;
-  cursor: default;
 }
 
-.yl-ip__run-words {
-  padding: 0 8px;
+/* One slot, one size, in every state. */
+.yl-ip__slot {
+  display: grid;
+  flex: none;
+  place-items: center end;
+  width: 56px;
+  height: 20px;
+}
+
+.yl-ip__slot > * {
+  grid-area: 1 / 1;
+  opacity: 0;
+  transition: opacity 150ms var(--ease-out);
+}
+
+.yl-ip__slot .yl-switch {
+  margin-left: 0;
+}
+
+/* The designer's switch as it is; only its timing here: the knob slides in 150 ms and changes
+   colour at its middle while the track crosses, so neither is ever lost against the other. */
+.yl-ip .yl-switch {
+  transition:
+    background-color 150ms ease,
+    opacity 150ms var(--ease-out);
+}
+
+.yl-ip .yl-switch::after {
+  transition:
+    translate 150ms var(--ease-out),
+    background-color 0s 75ms;
+}
+
+.yl-ip__agent:is([data-run='on'], [data-run='off']) .yl-switch {
+  opacity: 1;
+}
+
+/* While that agent's chats come in: a ring the switch's height. */
+.yl-ip__ring {
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  border: 1.5px solid rgb(var(--yl-fg) / 16%);
+  border-top-color: var(--nd-text-2);
+  border-radius: 50%;
+}
+
+.yl-ip__agent[data-run='active'] .yl-ip__ring {
+  opacity: 1;
+  animation: yl-ip-turn 900ms linear infinite;
+}
+
+@keyframes yl-ip-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.yl-ip__wait {
+  color: var(--nd-text-3);
+  font: 400 13px / 18px var(--font-ui);
+}
+
+.yl-ip__agent[data-run='queued'] .yl-ip__wait {
+  opacity: 1;
+}
+
+/* Done: a quiet check at text weight. */
+.yl-ip__tick-done {
+  display: grid;
+  place-items: center;
+  margin-right: 4px;
   color: var(--nd-text-2);
-  font: 400 13.5px / 18px var(--font-ui);
-  white-space: nowrap;
 }
 
-.yl-ip__run-count {
-  color: var(--nd-text);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
+.yl-ip__agent[data-run='in'] .yl-ip__tick-done {
+  opacity: 1;
 }
 
-.yl-ip__said {
-  margin: 0;
-  padding: 0 8px;
-  color: var(--nd-text);
-  font: 500 14px / 18px var(--font-ui);
-  font-variant-numeric: tabular-nums;
+/* ---------- The one progress line ---------- */
+
+.yl-ip__line {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--nd-text-2);
+  opacity: 0;
+  transform: scaleX(var(--p, 0));
+  transform-origin: left center;
+  transition:
+    transform 600ms linear,
+    opacity 300ms var(--ease-out);
 }
 
-/* ---------- The chats one by one, on request: under the control that opened them ---------- */
+.yl-ip[data-state='running'] .yl-ip__line {
+  opacity: 1;
+}
+
+/* At done it fills and then leaves, after the last row's check. */
+.yl-ip[data-state='done'] .yl-ip__line {
+  opacity: 0;
+  transition:
+    transform 300ms var(--ease-out),
+    opacity 400ms var(--ease-out) 500ms;
+}
+
+/* ---------- The chats one by one, on request ---------- */
 
 .yl-ip__detail {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 0 4px 4px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--yl-seam);
   transform-origin: top center;
   animation: yl-ip-grow var(--dur-slow) var(--ease-out) both;
 }
@@ -396,7 +414,8 @@
 }
 
 .yl-ip__find:focus-within {
-  box-shadow: inset 0 0 0 1px var(--yl-chat-edge);
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
 }
 
 .yl-ip__query {
@@ -454,7 +473,7 @@
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   color: var(--nd-text);
-  font: 400 13.5px / 18px var(--font-ui);
+  font: 400 13px / 16px var(--font-ui);
   text-align: left;
 }
 
@@ -507,10 +526,8 @@
 }
 
 .yl-ip__hit .yl-ip__count {
-  display: flex;
-  align-items: baseline;
   gap: 10px;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .yl-ip__day {
@@ -563,7 +580,7 @@
   align-items: center;
   gap: 10px;
   margin: 0;
-  padding: 0 14px;
+  padding: 0 var(--yl-ip-pad);
   color: var(--nd-text-3);
   font: 400 13px / 18px var(--font-ui);
 }
@@ -582,6 +599,27 @@
   padding: 0 4px;
   color: var(--nd-text-2);
   font: 400 13px / 16px var(--font-ui);
+}
+
+/* Settings' own actions under the card (the first start draws its own). */
+.yl-ip__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.yl-ip__foot .yl-set__btn {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.yl-ip__foot .yl-set__btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 /* ---------- Words that change ---------- */
@@ -605,22 +643,27 @@
   content: attr(data-t);
 }
 
+/* In place and at once: the new words come in while the old ones go, on the same baseline. */
 .yl-swap__face[data-in] {
   display: inline-block;
-  animation: yl-swap-in 140ms var(--ease-out) 60ms both;
+  animation: yl-swap-in 160ms var(--ease-out) both;
 }
 
 .yl-swap__out {
   position: absolute;
   top: 0;
   right: 0;
-  animation: yl-swap-out 80ms ease-out both;
+  animation: yl-swap-out 160ms var(--ease-out) both;
+}
+
+.yl-swap[data-align='start'] .yl-swap__out {
+  right: auto;
+  left: 0;
 }
 
 @keyframes yl-swap-in {
   from {
     opacity: 0;
-    transform: translateY(2px);
   }
 }
 

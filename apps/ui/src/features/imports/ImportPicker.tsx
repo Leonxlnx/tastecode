@@ -95,6 +95,9 @@ const plural = (count: number, one: string, many = `${one}s`) =>
 
 const OVERSCAN = 6
 
+/** How often the card's counts may step while an import runs. */
+const PACE_MS = 600
+
 /** The marks of the agents the picker offers, for an agent the roster has not listed yet. */
 const MARK_OF: Record<string, string> = {
   'claude-code': 'anthropic',
@@ -127,11 +130,11 @@ export function unreadLine(names: readonly string[]): string {
  * of their final value) come in. The words a screen reader or a copy gets are the current ones
  * once; the faces are drawn from their attribute.
  */
-export function Swap({ text }: { text: string }) {
+export function Swap({ text, align = 'end' }: { text: string; align?: 'start' | 'end' }) {
   const [seen, setSeen] = useState({ now: text, was: text, turn: 0 })
   if (seen.now !== text) setSeen({ now: text, was: seen.now, turn: seen.turn + 1 })
   return (
-    <span className="yl-swap">
+    <span className="yl-swap" data-align={align}>
       <span className="yl-swap__sr">{seen.now}</span>
       <span
         key={`in${seen.turn}`}
@@ -436,12 +439,27 @@ export function ImportPicker({
   const busy = phase === 'running' || phase === 'done'
   const shownLines = busy && kept ? kept : lines
 
+  // The engine reports every 120 ms; the card moves at a calm pace instead (at most one step
+  // every 600 ms), and lands at once when the import ends.
+  const reported = job?.state === 'running' ? job.done : 0
+  const [paced, setPaced] = useState(0)
+  const pacedAt = useRef(0)
+  useEffect(() => {
+    if (reported === paced) return
+    const wait = Math.max(0, pacedAt.current + PACE_MS - Date.now())
+    const timer = setTimeout(() => {
+      pacedAt.current = Date.now()
+      setPaced(reported)
+    }, wait)
+    return () => clearTimeout(timer)
+  }, [reported, paced])
+  const shownDone = finished ? (job?.total ?? 0) : paced
+
   // Each row's part of the run, from the engine's done count and the order the chats were sent.
   const runOf = useMemo(() => {
     const states = new Map<string, RunState>()
     if (!busy) return states
-    const total = job?.total ?? 0
-    let done = finished ? total : (job?.done ?? 0)
+    let done = shownDone
     let activeGiven = false
     for (const line of shownLines) {
       const of = sent.shares.get(line.id) ?? 0
@@ -455,7 +473,7 @@ export function ImportPicker({
       } else states.set(line.id, { kind: 'queued', done: 0, of })
     }
     return states
-  }, [busy, job, finished, shownLines, sent])
+  }, [busy, shownDone, shownLines, sent])
 
   // Once done, what came in per agent: the chats sent that the list now has as imported.
   const cameIn = useMemo(() => {
@@ -511,14 +529,15 @@ export function ImportPicker({
     bring(sent.ids.filter((id) => still.has(id)))
   }
 
-  const trayWords =
-    phase === 'running'
-      ? null
-      : phase === 'done'
-        ? finished?.stopped
-          ? `Stopped. ${plural(finished.imported, 'chat')} brought in`
-          : `${plural(finished?.imported ?? 0, 'chat')} brought in`
-        : null
+  const doneWords = finished
+    ? finished.stopped
+      ? `Stopped. ${plural(finished.imported, 'chat')} brought in`
+      : `${plural(finished.imported, 'chat')} brought in`
+    : ''
+  const runWords = shownDone
+    ? `Bringing in ${grouped(shownDone)} of ${grouped(job?.total ?? 0)}`
+    : 'Bringing in'
+  const progress = job?.total ? shownDone / job.total : 0
 
   return (
     <div
@@ -528,17 +547,51 @@ export function ImportPicker({
       onKeyDown={() => setKeys(true)}
       onPointerDown={() => setKeys(false)}
     >
-      {shownLines.length > 0 && (
-        <SpanPills
-          value={span}
-          options={spans.map((one) => ({ ...one, disabled: one.disabled || busy }))}
-          onChange={setSpan}
-        />
-      )}
       {shownLines.length > 0 ? (
         <div className="yl-ip__card" data-open={(detail && phase === 'ready') || undefined}>
+          {/* The card's head: the choice of when and "Choose chats" while choosing; the same
+              place says how the import goes and what came in, so nothing else changes height. */}
+          <div className="yl-ip__head">
+            <div className="yl-ip__face" data-face="choose" inert={busy} aria-hidden={busy}>
+              <SpanPills value={span} options={spans} onChange={setSpan} />
+              {looking ? (
+                // The counts below are what was found so far: never shown as final.
+                <span className="yl-ip__still" role="status">
+                  Looking for more
+                </span>
+              ) : (
+                <button
+                  className="yl-ip__more"
+                  aria-expanded={detail}
+                  onClick={() => {
+                    if (detail) setQuery('')
+                    setDetail(!detail)
+                  }}
+                >
+                  Choose chats
+                  <ChevronIcon size={14} />
+                </button>
+              )}
+            </div>
+            <div className="yl-ip__face" data-face="status" inert={!busy} aria-hidden={!busy}>
+              <span
+                className="yl-ip__said"
+                role={phase === 'running' ? 'progressbar' : 'status'}
+                aria-label={phase === 'running' ? 'Bringing in chats' : undefined}
+                aria-valuenow={phase === 'running' ? shownDone : undefined}
+                aria-valuemin={phase === 'running' ? 0 : undefined}
+                aria-valuemax={phase === 'running' ? (job?.total ?? 0) : undefined}
+              >
+                <Swap
+                  align="start"
+                  text={phase === 'done' ? doneWords : phase === 'running' ? runWords : ''}
+                />
+              </span>
+            </div>
+          </div>
+
           <div
-            className="yl-ip__paper"
+            className="yl-ip__rows-box"
             role="group"
             aria-label="Agents"
             inert={busy}
@@ -549,27 +602,22 @@ export function ImportPicker({
               const run = runOf.get(line.id) ?? null
               const none = line.shown === 0 && !run
               const brought = run?.kind === 'in' ? (cameIn?.get(line.id) ?? run.of) : 0
-              const count =
-                run?.kind === 'in'
-                  ? plural(brought, 'chat')
-                  : run?.kind === 'active' && run.done > 0
-                    ? `${grouped(run.done)} of ${grouped(run.of)}`
-                    : run
-                      ? plural(run.of, 'chat')
-                      : none
-                        ? 'None'
-                        : line.mark === 'some'
-                          ? `${grouped(line.picked)} of ${plural(line.shown, 'chat')}`
-                          : plural(line.shown, 'chat')
-              const state = run?.kind ?? (busy ? (finished ? 'left' : 'still') : on ? 'on' : 'off')
+              const figure = run
+                ? grouped(run.kind === 'in' ? brought : run.of)
+                : none
+                  ? 'None'
+                  : line.mark === 'some'
+                    ? `${grouped(line.picked)} of ${grouped(line.shown)}`
+                    : grouped(line.shown)
+              const state = run?.kind ?? (busy ? 'left' : none ? 'none' : on ? 'on' : 'off')
               return (
                 <button
                   key={line.id}
-                  className="yl-ip__agent yl-hov"
+                  className="yl-ip__agent"
                   role="switch"
                   aria-checked={on}
+                  aria-label={`${line.name}, ${none ? 'none in this time' : plural(run?.of ?? line.shown, 'chat')}`}
                   disabled={none}
-                  data-none={none || undefined}
                   data-run={state}
                   onClick={() => {
                     const agent = groups.find((one) => one.source.id === line.id)
@@ -581,15 +629,16 @@ export function ImportPicker({
                   </span>
                   <span className="yl-ip__name">{line.name}</span>
                   <span className="yl-ip__count">
-                    <Swap text={count} />
+                    <Swap text={figure} />
                   </span>
-                  <span className="yl-ip__state" aria-hidden>
+                  {/* One slot, one size, in every state: the switch, the ring while its chats
+                      come in, "Waiting" before its turn, a check once they are in. */}
+                  <span className="yl-ip__slot" aria-hidden>
                     <span className="yl-switch" data-on={on ? '' : undefined} />
-                    <span className="yl-ip__working">
-                      {state === 'active' && <RunningIcon kind="chase" />}
-                    </span>
-                    <span className="yl-ip__landed">
-                      <CheckIcon size={11} />
+                    <span className="yl-ip__ring" />
+                    <span className="yl-ip__wait">Waiting</span>
+                    <span className="yl-ip__tick-done">
+                      <CheckIcon size={14} />
                     </span>
                   </span>
                 </button>
@@ -597,135 +646,47 @@ export function ImportPicker({
             })}
           </div>
 
-          {/* The tray: one place whose words hand over as the import moves on; it never changes
-              height when the import starts or ends. */}
-          <div className="yl-ip__tray">
-            <div className="yl-ip__tray-row">
-              <div className="yl-ip__face" data-face="choose" inert={busy} aria-hidden={busy}>
-                {looking ? (
-                  // The counts above are what was found so far: never shown as final.
-                  <span className="yl-ip__still" role="status">
-                    <RunningIcon kind="chase" /> Looking for more
-                  </span>
-                ) : (
-                  <button
-                    className="yl-ip__more"
-                    aria-expanded={detail}
-                    onClick={() => {
-                      if (detail) setQuery('')
-                      setDetail(!detail)
-                    }}
-                  >
-                    Choose chats
-                    <ChevronIcon size={14} />
-                  </button>
-                )}
-                {!onActions && (
-                  <span className="yl-ip__acts">
-                    {onSkip && (
-                      <button className="yl-set__btn" onClick={onSkip}>
-                        {skipLabel}
-                      </button>
-                    )}
-                    <button
-                      className="yl-set__btn"
-                      data-ink=""
-                      disabled={bringOff}
-                      onClick={() => bring()}
-                    >
-                      <Swap text={bringLabel} />
-                    </button>
-                  </span>
-                )}
-              </div>
-              <div
-                className="yl-ip__face"
-                data-face="run"
-                inert={phase !== 'running'}
-                aria-hidden={phase !== 'running'}
-              >
-                <span
-                  className="yl-ip__run-words"
-                  role="progressbar"
-                  aria-label="Bringing in chats"
-                  aria-valuenow={job?.done ?? 0}
-                  aria-valuemin={0}
-                  aria-valuemax={job?.total ?? 0}
-                >
-                  Bringing in{' '}
-                  <span className="yl-ip__run-count">
-                    {/* Until the first chat is in, the row's working sign says it; then real counts. */}
-                    <Swap text={job?.done ? `${grouped(job.done)} of ${grouped(job.total)}` : ''} />
-                  </span>
-                </span>
-                {!onActions && (
-                  <span className="yl-ip__acts">
-                    <button className="yl-set__btn" onClick={stopImport}>
-                      Stop
-                    </button>
-                  </span>
-                )}
-              </div>
-              <div
-                className="yl-ip__face"
-                data-face="done"
-                inert={phase !== 'done'}
-                aria-hidden={phase !== 'done'}
-              >
-                <span className="yl-ip__said" aria-live="polite">
-                  {trayWords}
-                </span>
-                {!onActions && (
-                  <span className="yl-ip__acts">
-                    {finished?.stopped ? (
-                      // One way on after a stop: the chats it did not reach, still listed.
-                      <button className="yl-set__btn" data-ink="" onClick={left}>
-                        Bring in the rest
-                      </button>
-                    ) : (
-                      <button className="yl-set__btn" onClick={more}>
-                        Bring in more
-                      </button>
-                    )}
-                  </span>
-                )}
-              </div>
-            </div>
-            {detail && phase === 'ready' && (
-              <div className="yl-ip__detail">
-                <label className="yl-ip__find">
-                  <SearchIcon size={14} />
-                  <input
-                    className="yl-ip__query"
-                    type="search"
-                    value={query}
-                    placeholder="Search"
-                    aria-label="Search folders and chats"
-                    spellCheck={false}
-                    autoComplete="off"
-                    onChange={(event) => setQuery(event.target.value)}
-                  />
-                </label>
-                <VirtualRows
-                  rows={listRows}
-                  height={listHeight}
-                  now={now}
-                  inert={false}
-                  logoOf={logoOf}
-                  empty={query.trim() ? 'Nothing matches the search.' : 'No chats in this time.'}
-                  onProject={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
-                  onChat={(id, on) => setChosen((was) => flipped(was, [id], on))}
-                  onOpen={(key) =>
-                    setOpen((was) => {
-                      const next = new Set(was)
-                      if (!next.delete(key)) next.add(key)
-                      return next
-                    })
-                  }
+          {detail && phase === 'ready' && (
+            <div className="yl-ip__detail">
+              <label className="yl-ip__find">
+                <SearchIcon size={14} />
+                <input
+                  className="yl-ip__query"
+                  type="search"
+                  value={query}
+                  placeholder="Search"
+                  aria-label="Search folders and chats"
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(event) => setQuery(event.target.value)}
                 />
-              </div>
-            )}
-          </div>
+              </label>
+              <VirtualRows
+                rows={listRows}
+                height={listHeight}
+                now={now}
+                inert={false}
+                logoOf={logoOf}
+                empty={query.trim() ? 'Nothing matches the search.' : 'No chats in this time.'}
+                onProject={(row, on) => setChosen((was) => flipped(was, row.ids, on))}
+                onChat={(id, on) => setChosen((was) => flipped(was, [id], on))}
+                onOpen={(key) =>
+                  setOpen((was) => {
+                    const next = new Set(was)
+                    if (!next.delete(key)) next.add(key)
+                    return next
+                  })
+                }
+              />
+            </div>
+          )}
+
+          {/* The one progress: a thin line along the card's lower edge. */}
+          <span
+            className="yl-ip__line"
+            aria-hidden
+            style={{ '--p': phase === 'done' ? 1 : progress } as CSSProperties}
+          />
         </div>
       ) : looking ? (
         <p className="yl-ip__looking" role="status">
@@ -762,6 +723,44 @@ export function ImportPicker({
         <p className="yl-ip__unread" aria-live="polite">
           <RunningIcon kind="chase" /> {unreadLine(unread.map((source) => source.name))}
         </p>
+      )}
+
+      {/* Settings' own actions under the card (the first start draws its own). */}
+      {!onActions && (shownLines.length > 0 || finished) && (
+        <div className="yl-ip__foot">
+          {phase === 'running' ? (
+            <button className="yl-set__btn" onClick={stopImport}>
+              Stop
+            </button>
+          ) : phase === 'done' ? (
+            finished?.stopped ? (
+              // One way on after a stop: the chats it did not reach, still listed.
+              <button className="yl-set__btn" data-ink="" onClick={left}>
+                Bring in the rest
+              </button>
+            ) : (
+              <button className="yl-set__btn" onClick={more}>
+                Bring in more
+              </button>
+            )
+          ) : (
+            <>
+              {onSkip && (
+                <button className="yl-set__btn" onClick={onSkip}>
+                  {skipLabel}
+                </button>
+              )}
+              <button
+                className="yl-set__btn"
+                data-ink=""
+                disabled={bringOff}
+                onClick={() => bring()}
+              >
+                <Swap text={bringLabel} />
+              </button>
+            </>
+          )}
+        </div>
       )}
     </div>
   )
