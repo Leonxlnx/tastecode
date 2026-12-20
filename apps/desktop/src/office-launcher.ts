@@ -67,6 +67,12 @@ const LAUNCHED = {
   '.pptx': [],
 } satisfies Record<string, string[]>
 
+/** The regular Office program's name for a type, for the helper to watch (WINWORD.EXE ...). */
+export function officeNames(extension: string): string[] {
+  const key = extension.toLowerCase()
+  return Object.hasOwn(HOLDER, key) ? [HOLDER[key as keyof typeof HOLDER].toUpperCase()] : []
+}
+
 /** Office Starter's program names for a type, for the helper to watch (WINWORDC.EXE, EXCELC.EXE). */
 export function starterNames(extension: string): string[] {
   const key = extension.toLowerCase()

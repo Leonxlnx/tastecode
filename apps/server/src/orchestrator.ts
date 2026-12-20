@@ -713,6 +713,13 @@ export class Orchestrator {
   readonly #stopSettleMs: number
   #restoringThreads = new Map<string, Promise<void>>()
   #reviewingDiffs = new Set<string>()
+  /**
+   * Per chat, the review action (Keep, Undo, Put back) running or started last, and the Keep
+   * running or started last. A Keep waits for what runs before it and an Undo or Put back for a
+   * running Keep, so no answer lists a file as it was before another action's write.
+   */
+  #reviewRuns = new Map<string, Promise<unknown>>()
+  #keepRuns = new Map<string, Promise<unknown>>()
   /** Chat -> what each reject in Changes took out, by its undo token, until the next turn. */
   #reviewUndos = new Map<string, Map<string, RejectedFiles>>()
   #queuedTurns = new Map<string, QueuedTurnEntry[]>()
@@ -5091,7 +5098,9 @@ export class Orchestrator {
         this.#store,
         (rejected) => (undo = this.#keepReviewUndo(threadId, rejected)),
       )
-    const diff = await (decision === 'reject' ? this.#rejectDiff(threadId, review) : review())
+    const diff = await (decision === 'reject'
+      ? this.#rejectDiff(threadId, review)
+      : this.#keepDiff(threadId, review))
     return undo ? { diff, undo } : { diff }
   }
 
@@ -5112,7 +5121,9 @@ export class Orchestrator {
         this.#store,
         (rejected) => (undo = this.#keepReviewUndo(threadId, rejected)),
       )
-    const diff = await (decision === 'reject' ? this.#rejectDiff(threadId, review) : review())
+    const diff = await (decision === 'reject'
+      ? this.#rejectDiff(threadId, review)
+      : this.#keepDiff(threadId, review))
     return undo ? { diff, undo } : { diff }
   }
 
@@ -5665,12 +5676,37 @@ export class Orchestrator {
     // retries with a fresh diff on this error.
     if (this.#reviewingDiffs.has(threadId)) throw new StaleDiffSnapshotError()
     this.#reviewingDiffs.add(threadId)
-    try {
-      return await this.#checkoutAccess.exclusive(this.#diffRepoPath(threadId), review)
-    } finally {
-      this.#reviewingDiffs.delete(threadId)
-      this.#pruneIdleThreadRuntimes()
+    const keeping = this.#keepRuns.get(threadId)
+    const run = (async () => {
+      try {
+        await keeping?.catch(() => undefined)
+        return await this.#checkoutAccess.exclusive(this.#diffRepoPath(threadId), review)
+      } finally {
+        this.#reviewingDiffs.delete(threadId)
+        this.#pruneIdleThreadRuntimes()
+      }
+    })()
+    this.#trackReview(threadId, run, this.#reviewRuns)
+    return run
+  }
+
+  /** A Keep: writes nothing, but waits for the review action running before it (see #reviewRuns). */
+  #keepDiff(threadId: string, review: () => Promise<SessionDiff>): Promise<SessionDiff> {
+    const before = this.#reviewRuns.get(threadId)
+    const run = (async () => {
+      await before?.catch(() => undefined)
+      return review()
+    })()
+    this.#trackReview(threadId, run, this.#reviewRuns, this.#keepRuns)
+    return run
+  }
+
+  #trackReview(threadId: string, run: Promise<unknown>, ...lists: Map<string, Promise<unknown>>[]) {
+    for (const list of lists) list.set(threadId, run)
+    const forget = () => {
+      for (const list of lists) if (list.get(threadId) === run) list.delete(threadId)
     }
+    void run.then(forget, forget)
   }
 
   /** Detached callers never await this, so a storage failure is logged rather than thrown. */

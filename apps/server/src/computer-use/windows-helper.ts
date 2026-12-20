@@ -13,6 +13,9 @@
  *   | {"id":n,"op":"click","x":x,"y":y,"button":"left","count":1}
  *   | {"id":n,"op":"type","text":"..."} | {"id":n,"op":"key","modifiers":["ctrl"],"key":"c"}
  *   | {"id":n,"op":"scroll","x":x,"y":y,"dx":0,"dy":3}
+ * A screenshot request carries "protect" and "label" too: the app's own top-level windows are
+ * covered in the picture with a plain fill and the label (never sent uncovered: without the
+ * list, or when the windows cannot be listed, the screenshot fails).
  * Every input request (click, scroll, type, key) carries "protect":[pid,...], the app's own
  * processes: input aimed at one of their windows (under the point, or with the keyboard focus)
  * is refused with the error "OWN_WINDOW" and nothing is sent; without the list no input goes.
@@ -24,6 +27,7 @@
 
 const CSHARP = String.raw`
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -54,6 +58,17 @@ public static class HarnessComputer {
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+  delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr data);
+  [DllImport("user32.dll", SetLastError = true)] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr data);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+  [StructLayout(LayoutKind.Sequential)]
+  struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
+  [DllImport("user32.dll")] static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT value, int size);
 
   // The app's own processes: no input goes to a window of theirs (an agent must not answer
   // the app's own questions). Sent with every input request; none known means no input.
@@ -103,6 +118,9 @@ public static class HarnessComputer {
   const uint MOUSEEVENTF_HWHEEL = 0x1000;
   const int WHEEL_DELTA = 120;
 
+  // System-DPI aware (not per-monitor): coordinates are physical pixels of the main display as
+  // long as its scale has not changed since sign-in; the cover takes the larger of the window
+  // rectangle and DWM's always-physical frame for that case.
   public static void Init() { SetProcessDPIAware(); }
 
   static int Width() { return GetSystemMetrics(0); }
@@ -112,17 +130,137 @@ public static class HarnessComputer {
     return ",\"width\":" + Width() + ",\"height\":" + Height();
   }
 
-  public static string Screenshot(int width, int height) {
+  // The app's own top-level windows on this desktop: left, top, right, bottom per window. Hidden,
+  // minimized and cloaked windows are left out, and so are windows left out of captures (the
+  // pill), which the picture does not show anyway. Each rectangle is the larger of the window
+  // rectangle and DWM's drawn frame: the helper is only system-DPI aware, and after a scale
+  // change GetWindowRect may be virtualized while the DWM frame stays physical.
+  static int[] OwnWindows() {
+    if (protectedPids.Length == 0) throw new Exception("The app's own windows are not known, so no screenshot was taken.");
+    List<int> found = new List<int>();
+    string failure = null;
+    bool ok = EnumWindows(delegate (IntPtr hwnd, IntPtr data) {
+      if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return true;
+      int cloaked;
+      if (DwmGetWindowAttribute(hwnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      uint affinity;
+      if (GetWindowDisplayAffinity(hwnd, out affinity) && affinity != 0) return true;
+      if (!IsProtected(hwnd)) return true;
+      RECT window;
+      RECT frame;
+      bool hasWindow = GetWindowRect(hwnd, out window);
+      bool hasFrame = DwmGetWindowAttribute(hwnd, 9, out frame, Marshal.SizeOf(typeof(RECT))) == 0;
+      if (!hasWindow && !hasFrame) {
+        // No exception may cross the native callback: it ends the listing and fails below.
+        failure = "The place of one of the app's windows could not be read, so no screenshot was taken.";
+        return false;
+      }
+      found.AddRange(hasWindow && hasFrame
+        ? Larger(new int[] { window.Left, window.Top, window.Right, window.Bottom }, new int[] { frame.Left, frame.Top, frame.Right, frame.Bottom })
+        : hasWindow ? new int[] { window.Left, window.Top, window.Right, window.Bottom } : new int[] { frame.Left, frame.Top, frame.Right, frame.Bottom });
+      return true;
+    }, IntPtr.Zero);
+    if (failure != null) throw new Exception(failure);
+    if (!ok) throw new Exception("The windows on the screen could not be listed, so no screenshot was taken.");
+    return found.ToArray();
+  }
+
+  // The rectangle holding both (left, top, right, bottom each).
+  public static int[] Larger(int[] a, int[] b) {
+    return new int[] { Math.Min(a[0], b[0]), Math.Min(a[1], b[1]), Math.Max(a[2], b[2]), Math.Max(a[3], b[3]) };
+  }
+
+  // Which parts of a picture (pw x ph) of the main display (sw x sh, physical pixels) to cover:
+  // each of the app's windows WHOLE, whatever lies in front of it (a see-through window in front
+  // cannot be told apart reliably, so a part of it overlapping the app turns grey too). rects: 4
+  // numbers per window. Answer: 5 numbers per window on the screen, its index then x, y, width,
+  // height in picture pixels, clipped to the screen and rounded outwards so no pixel is left.
+  public static int[] CoverPlan(int sw, int sh, int pw, int ph, int[] rects) {
+    List<int> plan = new List<int>();
+    for (int i = 0; i + 3 < rects.Length; i += 4) {
+      int left = Math.Max(0, rects[i]), top = Math.Max(0, rects[i + 1]);
+      int right = Math.Min(sw, rects[i + 2]), bottom = Math.Min(sh, rects[i + 3]);
+      if (right <= left || bottom <= top) continue;
+      int x0 = (int)Math.Floor(left * (double)pw / sw);
+      int y0 = (int)Math.Floor(top * (double)ph / sh);
+      int x1 = Math.Min(pw, (int)Math.Ceiling(right * (double)pw / sw));
+      int y1 = Math.Min(ph, (int)Math.Ceiling(bottom * (double)ph / sh));
+      if (x1 > x0 && y1 > y0) plan.AddRange(new int[] { i / 4, x0, y0, x1 - x0, y1 - y0 });
+    }
+    return plan.ToArray();
+  }
+
+  // The previous screenshot's list and when it was read: a window minimized (its shrinking frame
+  // is still drawn for a moment) or moved just before this capture is covered at its last place.
+  static int[] previousRects = new int[0];
+  static DateTime previousAt = DateTime.MinValue;
+
+  public static bool SameRects(int[] a, int[] b) {
+    if (a.Length != b.Length) return false;
+    for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+    return true;
+  }
+
+  // Covers the given windows in the picture with a plain fill and the label, once per window.
+  static void Cover(Bitmap picture, int sw, int sh, string label, int[] rects) {
+    int[] plan = CoverPlan(sw, sh, picture.Width, picture.Height, rects);
+    using (Graphics g = Graphics.FromImage(picture))
+    using (SolidBrush fill = new SolidBrush(Color.FromArgb(40, 40, 40)))
+    using (SolidBrush ink = new SolidBrush(Color.FromArgb(200, 200, 200))) {
+      for (int i = 0; i + 4 < plan.Length; i += 5) g.FillRectangle(fill, plan[i + 1], plan[i + 2], plan[i + 3], plan[i + 4]);
+      if (string.IsNullOrEmpty(label)) return;
+      g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+      using (Font font = new Font("Segoe UI", 11f, GraphicsUnit.Pixel))
+      using (StringFormat centre = new StringFormat()) {
+        centre.Alignment = StringAlignment.Center;
+        centre.LineAlignment = StringAlignment.Center;
+        for (int i = 0; i + 4 < plan.Length; i += 5) {
+          if (plan[i + 3] < 60 || plan[i + 4] < 16) continue;
+          g.DrawString(label, font, ink, new Rectangle(plan[i + 1], plan[i + 2], plan[i + 3], plan[i + 4]), centre);
+        }
+      }
+    }
+  }
+
+  static Bitmap Capture(int sw, int sh) {
+    Bitmap full = new Bitmap(sw, sh, PixelFormat.Format24bppRgb);
+    try {
+      using (Graphics g = Graphics.FromImage(full)) {
+        g.CopyFromScreen(0, 0, 0, 0, new Size(sw, sh), CopyPixelOperation.SourceCopy);
+      }
+      return full;
+    } catch (Exception) {
+      full.Dispose();
+      throw new Exception("The screen could not be read: it may be locked, or another desktop (such as a sign-in or UAC prompt) is shown.");
+    }
+  }
+
+  public static string Screenshot(int width, int height, string label) {
     int sw = Width(), sh = Height();
     if (width < 1 || height < 1 || width > sw || height > sh) throw new Exception("bad picture size");
-    using (Bitmap full = new Bitmap(sw, sh, PixelFormat.Format24bppRgb)) {
-      try {
-        using (Graphics g = Graphics.FromImage(full)) {
-          g.CopyFromScreen(0, 0, 0, 0, new Size(sw, sh), CopyPixelOperation.SourceCopy);
-        }
-      } catch (Exception) {
-        throw new Exception("The screen could not be read: it may be locked, or another desktop (such as a sign-in or UAC prompt) is shown.");
-      }
+    // No list of the app's windows, no picture: it is never sent uncovered. The list is read
+    // before and after the capture; when they differ a window moved meanwhile, and the capture
+    // is taken again (three tries in all), then it fails.
+    int[] before = OwnWindows();
+    // Every read of this screenshot counts: a window seen in any of them is covered there.
+    List<int> rects = new List<int>(before);
+    Bitmap full = null;
+    int[] after = null;
+    for (int attempt = 0; ; attempt++) {
+      full = Capture(sw, sh);
+      after = OwnWindows();
+      if (SameRects(before, after)) break;
+      rects.AddRange(after);
+      full.Dispose();
+      full = null;
+      if (attempt == 2) throw new Exception("The app's windows kept moving, so no screenshot was taken. Try again.");
+      before = after;
+    }
+    // Covered too: the previous screenshot's windows, if it was less than a second ago.
+    if ((DateTime.UtcNow - previousAt).TotalMilliseconds < 1000) rects.AddRange(previousRects);
+    previousRects = after;
+    previousAt = DateTime.UtcNow;
+    using (full) {
       Bitmap picture = full;
       if (width != sw || height != sh) {
         picture = new Bitmap(width, height, PixelFormat.Format24bppRgb);
@@ -134,6 +272,7 @@ public static class HarnessComputer {
         }
       }
       try {
+        Cover(picture, sw, sh, label, rects.ToArray());
         using (MemoryStream stream = new MemoryStream()) {
           picture.Save(stream, ImageFormat.Png);
           return ",\"screenWidth\":" + sw + ",\"screenHeight\":" + sh + ",\"png\":\"" + Convert.ToBase64String(stream.ToArray()) + "\"";
@@ -335,7 +474,7 @@ while ($true) {
     [HarnessComputer]::Protect([int[]]@($request.protect | Where-Object { $null -ne $_ }))
     switch ([string]$request.op) {
       'screen' { $out = [HarnessComputer]::Screen() }
-      'screenshot' { $out = [HarnessComputer]::Screenshot([int]$request.width, [int]$request.height) }
+      'screenshot' { $out = [HarnessComputer]::Screenshot([int]$request.width, [int]$request.height, [string]$request.label) }
       'click' { [HarnessComputer]::Click([int]$request.x, [int]$request.y, [string]$request.button, [int]$request.count) }
       'scroll' { [HarnessComputer]::Scroll([int]$request.x, [int]$request.y, [int]$request.dx, [int]$request.dy) }
       'type' { [HarnessComputer]::Type([string]$request.text) }

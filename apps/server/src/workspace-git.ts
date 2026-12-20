@@ -17,13 +17,16 @@ export type GitCommandResult = { code: number; stdout: string; stderr: string }
 export type GitCommand = (
   cwd: string,
   args: string[],
-  options?: { stdin?: string; timeoutMs?: number },
+  options?: { stdin?: string; timeoutMs?: number; env?: Record<string, string> },
 ) => Promise<GitCommandResult>
 
 export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
   try {
     // A credential prompt has no terminal to answer it; fail instead of waiting.
-    const child = spawnCli('git', args, { cwd, env: gitEnvironment({ GIT_TERMINAL_PROMPT: '0' }) })
+    const child = spawnCli('git', args, {
+      cwd,
+      env: gitEnvironment({ ...options.env, GIT_TERMINAL_PROMPT: '0' }),
+    })
     const captured = captureCli(child, options.timeoutMs ?? READ_TIMEOUT_MS, OUTPUT_LIMIT)
     child.stdin.on('error', () => undefined)
     child.stdin.end(options.stdin)

@@ -269,4 +269,62 @@ describe('keeping or undoing a hunk, through the server', () => {
     expect(asked).toEqual([])
     expect(told).toMatchObject([{ type: 'chat.review', id: 'd1', error: 'No reason' }])
   })
+
+  it('leaves out lines past the total cap: Changes reads those files itself', async () => {
+    const { changedPatches } = await import('./review')
+    const line = { kind: 'addition' as const, text: 'x'.repeat(200 * 1024) }
+    const file = (path: string) => ({
+      path,
+      status: 'modified' as const,
+      binary: false,
+      hunks: [{ ...hunk(`${path}-new`, '@@ -1 +1 @@'), lines: [line] }],
+    })
+    const paths = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((one) => `src/${one}.ts`)
+    const before = { version: 'v1', files: paths.map((path) => ({ path, hunks: [{ id: 'old' }] })) }
+    const patches = changedPatches(before, { files: paths.map(file) as never })!
+    const sent = Object.values(patches).reduce((sum, one) => sum + one.length, 0)
+    expect(Object.keys(patches).length).toBe(5)
+    expect(sent).toBeLessThanOrEqual(1024 * 1024)
+  })
+
+  it('brings the lines of the file an undo changed, and none for a keep', async () => {
+    const line = (kind: 'context' | 'addition' | 'deletion', text: string) => ({ kind, text })
+    const after = {
+      ...hunk('h1', '@@ -1,2 +1,2 @@'),
+      lines: [line('deletion', 'old'), line('addition', 'new'), line('context', 'same')],
+    }
+    const { review, told, settle } = setup({
+      'thread.diff': () => diffOf('v1'),
+      'thread.reviewHunk': (params) =>
+        params.decision === 'reject'
+          ? { diff: diffOf('v2', [after as never]), undo: 'u-1' }
+          : { diff: diffOf('v2', [after as never]) },
+    })
+    review.handle({ type: 'chat.diff', id: 'd1', chat: 'c1' })
+    await settle()
+    review.handle({
+      type: 'chat.reviewHunk',
+      id: 'r1',
+      chat: 'c1',
+      path: 'src/a.ts',
+      hunk: 'h2',
+      decision: 'reject',
+    })
+    await settle()
+    expect(told.at(-1)).toMatchObject({
+      ok: true,
+      patches: { 'src/a.ts': '@@ -1,2 +1,2 @@\n-old\n+new\n same\n' },
+    })
+    review.handle({
+      type: 'chat.reviewHunk',
+      id: 'r2',
+      chat: 'c1',
+      path: 'src/a.ts',
+      hunk: 'h1',
+      decision: 'accept',
+    })
+    await settle()
+    expect(told.at(-1)).toMatchObject({ ok: true })
+    expect(told.at(-1)).not.toHaveProperty('patches')
+  })
 })

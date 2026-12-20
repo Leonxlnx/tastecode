@@ -89,6 +89,21 @@ const RAMP_RETIME_MS = 250
  */
 const RAMP_MAX_CHARACTERS = 18
 
+/** Two frames of a running clock this far apart: the window stopped drawing in between (a
+    blocked main thread, a window the system stopped drawing). */
+export const STALL_MS = 1000
+/** How long after a stall text that arrives is shown at once, and the follower jumps. */
+export const AFTER_STALL_MS = 300
+
+/**
+ * When the clock last came back from a stall (performance.now time). For AFTER_STALL_MS after
+ * it, what has arrived shows at once (the text that piled up while nothing was drawn, often
+ * hundreds of pixels), and the follower (follow.ts) goes straight to the end: revealing and
+ * gliding to it at the usual pace left a blank stretch, then the newest line under the chat box,
+ * for many frames. Nothing moved on screen meanwhile, so there is no motion for a jump to break.
+ */
+export const stalls = { at: Number.NEGATIVE_INFINITY }
+
 export const REVEAL_VEIL = 'yl-veil'
 /** The fade bands behind the edge, nearest first. */
 export const REVEAL_FRESH = ['yl-fresh-1', 'yl-fresh-2', 'yl-fresh-3'] as const
@@ -271,9 +286,14 @@ const SKIP_LABELS: NodeFilter = {
 /** The characters of a root's text a reader is shown (not the code blocks' labels): what
     `appended` counts. */
 export function textLength(root: HTMLElement): number {
-  const walker = root.ownerDocument.createTreeWalker(root, SHOW, SKIP_LABELS)
-  let count = 0
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) count += (node as Text).length
+  // The browser counts all of it at once (a long code block has thousands of text nodes, and a
+  // walk over them in script ran on every batch of a streaming block); the labels' text is taken
+  // off again, each outermost label once.
+  let count = root.textContent?.length ?? 0
+  for (const label of root.querySelectorAll(LABEL_SELECTOR)) {
+    const outer = label.parentElement?.closest(LABEL_SELECTOR)
+    if (!outer || outer === root || !root.contains(outer)) count -= label.textContent?.length ?? 0
+  }
   return count
 }
 
@@ -337,11 +357,45 @@ class TextPosition {
     return this.node !== null && (!this.root.contains(this.node) || this.offset > this.node.length)
   }
 
-  /** Finds its place again by its count, from the root's start. */
+  /**
+   * Finds its place again by its count. It goes down from the root and passes whole elements
+   * by their length, which the browser counts (a walk from the root's start, over every text
+   * node of a long code block in script, ran on every batch of text that block got: React
+   * draws its last lines again each time).
+   */
   refind(): void {
-    const count = this.count
+    const target = this.count
     this.rewind()
-    this.seek(count)
+    let count = 0
+    let parent: Node = this.root
+    for (;;) {
+      let into: Node | null = null
+      for (let child = parent.firstChild; child; child = child.nextSibling) {
+        const length =
+          child.nodeType === Node.TEXT_NODE
+            ? (child as Text).length
+            : child.nodeType === Node.ELEMENT_NODE && !(child as Element).matches(LABEL_SELECTOR)
+              ? textLength(child as HTMLElement)
+              : 0
+        if (length > 0 && count + length >= target) {
+          into = child
+          break
+        }
+        count += length
+      }
+      if (!into || target === 0) break
+      if (into.nodeType === Node.TEXT_NODE) {
+        this.walker.currentNode = into
+        this.node = into as Text
+        this.offset = 0
+        this.count = count
+        this.onEnter?.(into as Text)
+        break
+      }
+      parent = into
+    }
+    // From where it got (the text node holding the place, or the root's start), the rest.
+    this.seek(target)
   }
 
   /** A range boundary here. */
@@ -458,8 +512,9 @@ class Cursor implements RevealCursor {
     if (this.disposed) return
     this.refind()
     if (characters < 0) this.pace.shrink(-characters)
-    this.pace.arrive(Math.max(0, characters), this.clock.env.now())
-    if (!this.clock.env.motionAllowed()) {
+    const now = this.clock.env.now()
+    this.pace.arrive(Math.max(0, characters), now)
+    if (!this.clock.env.motionAllowed() || now - stalls.at < AFTER_STALL_MS) {
       this.showAll()
       return
     }
@@ -727,10 +782,19 @@ export function createRevealClock(env: RevealEnvironment): RevealClock {
   const attached = new Set<Cursor>()
   const awake = new Set<Cursor>()
   let frame: number | undefined
+  /** The previous frame's time while the clock runs frame after frame. */
+  let previous: number | undefined
   const tick = (now: number) => {
     frame = undefined
+    if (previous !== undefined && now - previous > STALL_MS) {
+      stalls.at = now
+      for (const cursor of awake) cursor.revealNow()
+    }
     for (const cursor of awake) if (!cursor.step(now)) awake.delete(cursor)
-    if (awake.size > 0) frame = env.requestFrame(tick)
+    if (awake.size > 0) {
+      previous = now
+      frame = env.requestFrame(tick)
+    } else previous = undefined
   }
   const internals: ClockInternals = {
     env,
@@ -746,6 +810,7 @@ export function createRevealClock(env: RevealEnvironment): RevealClock {
       if (awake.size === 0 && frame !== undefined) {
         env.cancelFrame(frame)
         frame = undefined
+        previous = undefined
       }
     },
   }

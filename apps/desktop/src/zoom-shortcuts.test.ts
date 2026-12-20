@@ -16,9 +16,10 @@ describe('desktop zoom shortcuts', () => {
   })
 
   it('steps predictably and stays within the readable range', () => {
-    expect(nextZoomFactor(DEFAULT_ZOOM_FACTOR, 'in')).toBe(1.2)
-    expect(nextZoomFactor(DEFAULT_ZOOM_FACTOR, 'out')).toBe(1)
+    expect(nextZoomFactor(DEFAULT_ZOOM_FACTOR, 'in')).toBe(1.1)
+    expect(nextZoomFactor(DEFAULT_ZOOM_FACTOR, 'out')).toBe(0.9)
     expect(nextZoomFactor(1.7, 'reset')).toBe(DEFAULT_ZOOM_FACTOR)
+    expect(DEFAULT_ZOOM_FACTOR).toBe(1)
     expect(nextZoomFactor(2, 'in')).toBe(2)
     expect(nextZoomFactor(0.5, 'out')).toBe(0.5)
   })

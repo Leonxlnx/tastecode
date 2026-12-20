@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, rmdirSync } from 'node:fs'
 import path from 'node:path'
 
 const ADJECTIVES = [
@@ -117,6 +117,22 @@ export function createChatFolder(
   for (let number = 2; ; number += 1) {
     const folder = path.join(root, `${first}-${number}`)
     if (make(folder)) return folder
+  }
+}
+
+/**
+ * Takes away a folder createChatFolder made whose chat never started (its start was refused),
+ * so no empty project is left behind. Only an empty folder directly in `root` goes: rmdir
+ * never takes anything in it.
+ */
+export function removeEmptyChatFolder(root: string, projectPath: string): boolean {
+  if (!isChatFolder(root, projectPath)) return false
+  try {
+    rmdirSync(projectPath)
+    return true
+  } catch {
+    // Not empty, or gone already: it stays as it is.
+    return false
   }
 }
 

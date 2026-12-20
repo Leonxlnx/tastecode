@@ -148,4 +148,51 @@ describe('run group contracts', () => {
     }
     expect(RunGroupSchema.parse(group)).toEqual(group)
   })
+
+  it('says where a kept group went, where each run is saved and what a Keep left', () => {
+    const into = { folder: '/p', branch: 'main' }
+    expect(
+      methods['runGroups.keep'].params.parse({ groupId: 'g1', threadId: 't1', into }).into,
+    ).toEqual(into)
+    expect(
+      methods['runGroups.keep'].params.safeParse({ groupId: 'g1', threadId: 't1', into: {} })
+        .success,
+    ).toBe(false)
+    const group = {
+      id: 'g1',
+      projectPath: '/p',
+      prompt: 'go',
+      createdAt: 1,
+      keptThreadId: 't1',
+      keptAt: 2,
+      target: { folder: '/p', branch: 'feature' },
+      startTarget: into,
+      keptInto: into,
+      keeping: false,
+      keepNote: 'The app closed during Keep. The folder was put back as it was.',
+      runs: [
+        {
+          position: 0,
+          provider: 'codex',
+          threadId: 't1',
+          state: 'done',
+          branch: 'harness/t1',
+          checkoutRemoved: true,
+          saved: { branch: 'harness/t1', commit: 'b'.repeat(40) },
+        },
+        {
+          position: 1,
+          provider: 'codex',
+          threadId: 't2',
+          state: 'unconfirmed',
+          checkout: '/data/trees/t2',
+          checkoutRemoved: false,
+          cleanupError: 'Its work could not be saved, so its checkout stays.',
+        },
+      ],
+    }
+    expect(RunGroupSchema.parse(group)).toEqual(group)
+    const badSave = { ...group.runs[0], saved: { branch: 'harness/t1', commit: 'nope' } }
+    expect(RunGroupSchema.safeParse({ ...group, runs: [badSave] }).success).toBe(false)
+  })
 })

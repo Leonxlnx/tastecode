@@ -887,7 +887,10 @@ describe('restoreSnapshot', () => {
 
     expect(existsSync(path.join(repo, files[0]!))).toBe(false)
     expect(existsSync(path.join(repo, files.at(-1)!))).toBe(false)
-  }, 60_000)
+    // What this proves is the size of the name list, not speed: hashing, listing and removing
+    // 7,200 files took more than 60 s on a loaded hosted Windows runner (virus scan on every
+    // file), so the budget is generous.
+  }, 240_000)
 
   it('brings back a file the agent deleted', async () => {
     write('will-be-deleted.txt', 'precious\n')
