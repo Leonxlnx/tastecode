@@ -225,6 +225,8 @@ export function leaveInto(
     ground: HTMLElement
     box: HTMLElement
     surface: HTMLElement
+    /** The choice that finished the flow (a folder), if any. */
+    picked?: HTMLElement | null
     words: HTMLElement[]
     marks: HTMLElement[]
   },
@@ -253,12 +255,27 @@ export function leaveInto(
     parts.box.style.transformOrigin = '50% 50%'
     parts.box.animate(
       [{ transform: 'none' }, { transform: `translate(${dx}px, ${dy}px) scale(${scale})` }],
-      { duration: 380, easing: move, fill: 'forwards' },
+      { duration: 640, easing: move, fill: 'forwards' },
     )
-    parts.surface.style.transformOrigin = '50% 50%'
+    // The surface (the chat box's material) starts as the picked choice, so the folder the
+    // person picked visibly becomes the place they type in; without one it forms in place.
+    const k = chatAt.height / (boxAt.height * scale)
+    const last = `translate(0px, ${(boxAt.height * (1 - k)) / 2}px) scale(1, ${k})`
+    const picked = parts.picked?.getBoundingClientRect()
+    const start =
+      picked && picked.width > 0
+        ? `translate(${picked.left - boxAt.left}px, ${picked.top - boxAt.top}px) scale(${
+            picked.width / boxAt.width
+          }, ${picked.height / boxAt.height})`
+        : `translate(0px, ${boxAt.height * 0.04}px) scale(1, 0.92)`
+    parts.surface.style.transformOrigin = '0 0'
     parts.surface.animate(
-      [{ transform: 'none' }, { transform: `scaleY(${chatAt.height / (boxAt.height * scale)})` }],
-      { duration: 380, easing: move, fill: 'forwards' },
+      [
+        { transform: start, opacity: 0 },
+        { opacity: 1, offset: 0.35 },
+        { transform: last, opacity: 1 },
+      ],
+      { duration: 700, easing: move, fill: 'forwards' },
     )
   }
   const pickerAt = picker?.getBoundingClientRect()
@@ -274,21 +291,21 @@ export function leaveInto(
         { transform: to, opacity: 1, offset: 0.8 },
         { transform: to, opacity: 0 },
       ],
-      { duration: 440, easing: move, fill: 'forwards' },
+      { duration: 700, easing: move, fill: 'forwards' },
     )
   }
   const whole = parts.ground.getBoundingClientRect()
   const cardAt = card?.getBoundingClientRect()
   if (cardAt && cardAt.width > 0 && whole.width > 0)
     parts.ground.animate([{ transform: 'none' }, { transform: onto(whole, cardAt) }], {
-      duration: 360,
-      delay: 160,
+      duration: 600,
+      delay: 180,
       easing: move,
       fill: 'forwards',
     })
   const end = parts.dialog.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration: 220,
-    delay: 280,
+    duration: 280,
+    delay: 540,
     easing: out,
     fill: 'forwards',
   })

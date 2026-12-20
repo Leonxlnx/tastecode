@@ -288,6 +288,7 @@ export function Onboarding({
           ground: ground.current!,
           box: box.current!,
           surface: surface.current!,
+          picked: box.current?.querySelector<HTMLElement>('.f-onboard__choice[data-on]'),
           words: [
             ...(box.current?.querySelectorAll<HTMLElement>(
               '.f-onboard__content, .f-onboard__foot',
