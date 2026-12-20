@@ -31,36 +31,36 @@ export const FRAMINGS = {
     x: -0.88,
     y: 1.25,
     scale: 240,
-    turn: 10
+    turn: 10,
   },
   icon: {
     x: -0.95,
     y: 0.98,
     scale: 256,
-    turn: 0
+    turn: 0,
   },
   rim: {
     x: -0.99,
     y: 0.85,
     scale: 175,
-    turn: 0
+    turn: 0,
   },
   far: {
     x: -0.79,
     y: 0.8,
     scale: 300,
-    turn: -4
+    turn: -4,
   },
   wide: {
     x: -0.79,
     y: 1.1,
     scale: 200,
-    turn: 0
+    turn: 0,
   },
   turned: {
     x: -0.83,
     y: -0.25,
     scale: 260,
-    turn: -75
-  }
+    turn: -75,
+  },
 } as const satisfies Record<string, Framing>

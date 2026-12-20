@@ -113,7 +113,6 @@ function writePng(file, rgb, width, height) {
   fs.writeFileSync(file, png)
 }
 
-
 // ── OKLab ──
 
 const toLin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
@@ -169,14 +168,23 @@ const grow = (m, times) => {
       for (let x = 0; x < N; x++) {
         const i = y * N + x
         if (m[i]) continue
-        if ((x > 0 && m[i - 1]) || (x < N - 1 && m[i + 1]) || (y > 0 && m[i - N]) || (y < N - 1 && m[i + N]))
+        if (
+          (x > 0 && m[i - 1]) ||
+          (x < N - 1 && m[i + 1]) ||
+          (y > 0 && m[i - N]) ||
+          (y < N - 1 && m[i + N])
+        )
           n[i] = 1
       }
     m = n
   }
   return m
 }
-const shrink = (m, times) => grow(m.map((v) => 1 - v), times).map((v) => 1 - v)
+const shrink = (m, times) =>
+  grow(
+    m.map((v) => 1 - v),
+    times,
+  ).map((v) => 1 - v)
 mark = shrink(grow(mark, 3), 3)
 // Its holes (the hourglass inside the mark is tinted by it): everything not reachable from the border.
 {
@@ -218,7 +226,8 @@ function ringVariance(cx, cy) {
     }
   }
   let sum = 0
-  for (const b of bins.values()) for (let c = 0; c < 3; c++) sum += b[4 + c] - (b[1 + c] * b[1 + c]) / b[0]
+  for (const b of bins.values())
+    for (let c = 0; c < 3; c++) sum += b[4 + c] - (b[1 + c] * b[1 + c]) / b[0]
   return sum / ground.length
 }
 let best = [Infinity, 0, 0]
@@ -237,7 +246,8 @@ let total = 0
 {
   const mean = [0, 0, 0]
   for (const i of ground) for (let c = 0; c < 3; c++) mean[c] += lab[i * 3 + c] / ground.length
-  for (const i of ground) for (let c = 0; c < 3; c++) total += (lab[i * 3 + c] - mean[c]) ** 2 / ground.length
+  for (const i of ground)
+    for (let c = 0; c < 3; c++) total += (lab[i * 3 + c] - mean[c]) ** 2 / ground.length
 }
 console.log(
   `centre (${CX}, ${CY}) of ${N} px; ring variance ${residual.toFixed(5)} of ${total.toFixed(5)} (${((residual / total) * 100).toFixed(1)} % left)`,
@@ -468,5 +478,7 @@ for (const [name, f] of Object.entries(FRAMINGS)) {
     }
   const file = path.join(OUT, `${name}.png`)
   writePng(file, rgb, W, H)
-  console.log(`${path.relative(ui, file)} ${W}x${H} ${Math.round(fs.statSync(file).size / 1024)} KB`)
+  console.log(
+    `${path.relative(ui, file)} ${W}x${H} ${Math.round(fs.statSync(file).size / 1024)} KB`,
+  )
 }

@@ -13,7 +13,14 @@ import { Ground } from './ground-gl'
 import '../../styles/features/backdrop.css'
 
 /** The stills, made from the icon by scripts/backdrop-logo.mjs (first paint, and under Dither). */
-export const GRADIENT_PICTURES: Record<GradientLook, string> = { logo, icon, rim, far, wide, turned }
+export const GRADIENT_PICTURES: Record<GradientLook, string> = {
+  logo,
+  icon,
+  rim,
+  far,
+  wide,
+  turned,
+}
 
 /**
  * The default backdrop: the app icon's own ground (measured from it, ground.ts), framed in the page.

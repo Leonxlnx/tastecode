@@ -158,7 +158,8 @@ export class Ground {
       const s = gl.createShader(type)!
       gl.shaderSource(s, source)
       gl.compileShader(s)
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? '')
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+        throw new Error(gl.getShaderInfoLog(s) ?? '')
       return s
     }
     const program = gl.createProgram()!
@@ -169,7 +170,18 @@ export class Ground {
       throw new Error(gl.getProgramInfoLog(program) ?? '')
     this.program = program
     gl.useProgram(program)
-    for (const name of ['lut', 'noise', 'size', 'centre', 'k', 'turn', 'table', 'light', 'wave', 'glow'])
+    for (const name of [
+      'lut',
+      'noise',
+      'size',
+      'centre',
+      'k',
+      'turn',
+      'table',
+      'light',
+      'wave',
+      'glow',
+    ])
       this.u[name] = gl.getUniformLocation(program, name)
     const buffer = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
@@ -180,7 +192,17 @@ export class Ground {
 
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, TABLE.columns, TABLE.rows, 0, gl.RGBA, gl.FLOAT, lutData())
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA16F,
+      TABLE.columns,
+      TABLE.rows,
+      0,
+      gl.RGBA,
+      gl.FLOAT,
+      lutData(),
+    )
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -195,7 +217,13 @@ export class Ground {
     gl.uniform1i(this.u['lut']!, 0)
     gl.uniform1i(this.u['noise']!, 1)
     const rad = Math.PI / 180
-    gl.uniform4f(this.u['table']!, TABLE.dr, TABLE.rows, TABLE.t0 * rad, TABLE.dt * TABLE.columns * rad)
+    gl.uniform4f(
+      this.u['table']!,
+      TABLE.dr,
+      TABLE.rows,
+      TABLE.t0 * rad,
+      TABLE.dt * TABLE.columns * rad,
+    )
 
     const size = new ResizeObserver(() => this.request())
     size.observe(canvas)

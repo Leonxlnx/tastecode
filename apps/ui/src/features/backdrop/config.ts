@@ -17,7 +17,14 @@ import type { DitherPalette } from './field'
 export type BackdropSource = 'gradient' | 'pattern' | 'picture' | 'off'
 /** How the icon's ground is framed in the page (ground.ts FRAMINGS, GradientBackdrop). */
 export type GradientLook = 'logo' | 'icon' | 'rim' | 'far' | 'wide' | 'turned'
-export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'icon', 'rim', 'far', 'wide', 'turned']
+export const GRADIENT_LOOKS: readonly GradientLook[] = [
+  'logo',
+  'icon',
+  'rim',
+  'far',
+  'wide',
+  'turned',
+]
 /** A layer over the gradient or the picture (BackdropEffect). */
 export type BackdropEffect = 'none' | 'grain' | 'dither' | 'drift'
 export const BACKDROP_EFFECTS: readonly BackdropEffect[] = ['none', 'grain', 'dither', 'drift']
