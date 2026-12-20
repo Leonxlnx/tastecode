@@ -15,7 +15,7 @@ import path from 'node:path'
 import { PRODUCT_NAME, type ThreadInboxStatus } from '@harness/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { RunGroups, type RunCheckout, type RunGroupStarts } from './run-groups.js'
-import { restoreBackup } from './run-keep.js'
+import { gitSentence, restoreBackup } from './run-keep.js'
 import { Store } from './store.js'
 import { createWorktree, removeWorktree } from './worktree.js'
 import { runGitCommand, type GitCommand } from './workspace-git.js'
@@ -529,5 +529,13 @@ describe('keeping a run', { timeout: 120_000 }, () => {
       for (const name of ['held.txt', 'changed.txt']) chmodSync(path.join(root, name), 0o644)
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it('ends what git said with a full stop before the next sentence', () => {
+    expect(gitSentence("warning: unable to unlink 'z-todo.md': Invalid argument\nmore")).toBe(
+      "warning: unable to unlink 'z-todo.md': Invalid argument.",
+    )
+    expect(gitSentence('Git did not finish in time.')).toBe('Git did not finish in time.')
+    expect(gitSentence('  ')).toBe('Git gave no reason.')
   })
 })
