@@ -101,16 +101,17 @@
   gap: 2px;
 }
 
+/* On the card's paper the sidebar's selected surface would vanish; the same lift, measured
+   against the paper. */
 .yl-ip__thumb {
   position: absolute;
   top: 0;
   bottom: 0;
   left: 0;
-  border: 1px solid var(--nd-active-edge);
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: var(--nd-active-bg);
-  box-shadow: var(--nd-active-shadow);
+  background: rgb(var(--yl-fg) / 11%);
+  box-shadow: inset 0 0 0 0.5px rgb(var(--yl-fg) / 6%);
   transform-origin: left center;
   pointer-events: none;
 }
@@ -128,9 +129,14 @@
   white-space: nowrap;
 }
 
-.yl-ip__span:hover,
+.yl-ip__span:hover {
+  color: var(--nd-text);
+}
+
+/* The chosen label lights as the thumb reaches it (half-way through its 180 ms slide). */
 .yl-ip__span[aria-checked='true'] {
   color: var(--nd-text);
+  transition: color 0s 90ms;
 }
 
 .yl-ip__span:disabled,
@@ -628,6 +634,8 @@
   position: relative;
   display: inline-block;
   white-space: pre;
+  /* Clipped above and below only: a longer old word is never cut at the sides. */
+  clip-path: inset(0 -20em);
 }
 
 .yl-swap__sr {
@@ -643,17 +651,18 @@
   content: attr(data-t);
 }
 
-/* In place and at once: the new words come in while the old ones go, on the same baseline. */
+/* One vertical tick in place: the old words go up and out while the new come up from below,
+   clipped to the line, so there is never a blank frame and never two strings on one spot. */
 .yl-swap__face[data-in] {
   display: inline-block;
-  animation: yl-swap-in 160ms var(--ease-out) both;
+  animation: yl-swap-in 180ms var(--ease-out) both;
 }
 
 .yl-swap__out {
   position: absolute;
   top: 0;
   right: 0;
-  animation: yl-swap-out 160ms var(--ease-out) both;
+  animation: yl-swap-out 180ms var(--ease-out) both;
 }
 
 .yl-swap[data-align='start'] .yl-swap__out {
@@ -664,12 +673,14 @@
 @keyframes yl-swap-in {
   from {
     opacity: 0;
+    transform: translateY(70%);
   }
 }
 
 @keyframes yl-swap-out {
   to {
     opacity: 0;
+    transform: translateY(-70%);
   }
 }
 
