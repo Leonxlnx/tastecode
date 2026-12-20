@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest'
-import { loadPanel, panelTools, savePanel } from './RightPanel'
+import { loadPages, savePages, withPanel } from './PageTabs'
+import { panelTools } from './RightPanel'
 
 describe('the right panel tools', () => {
   afterEach(() => localStorage.clear())
@@ -35,8 +36,10 @@ describe('the right panel tools', () => {
 
   it("leave a person's own tab order as they put it", () => {
     const tabs = ['info', 'helpers', 'files:2', 'files', 'changes'] as const
-    savePanel({ open: true, tabs: [...tabs], pane: 'files', width: 500, wide: false })
-    expect(loadPanel().tabs).toEqual(tabs)
-    expect(loadPanel().pane).toBe('files')
+    const pages = loadPages()
+    savePages(withPanel(pages, pages.on, { open: true, tabs: [...tabs], pane: 'files' }))
+    const back = loadPages()
+    expect(back.tabs[0]!.panel?.tabs).toEqual(tabs)
+    expect(back.tabs[0]!.panel?.pane).toBe('files')
   })
 })

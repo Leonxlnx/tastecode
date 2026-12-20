@@ -74,7 +74,7 @@ type Tool = {
 /** In the order a person reaches for them while an agent works: what it changed, its
     terminal, its page, its files; then the chat's side tools; the Simulator last. This is the
     order of the tool list, the + menu and the command menu; open tabs keep the person's own
-    order (`PanelState.tabs`, dragged). */
+    order (each window tab's `panel.tabs`, dragged). */
 const PANES = [
   {
     id: 'changes',
