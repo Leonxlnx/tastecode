@@ -4661,11 +4661,17 @@
                 >
                 <span class="d"
                   >Settings › Appearance › Gradient background (on by default; Reset returns to it):
-                  the logo's own ground (violet field, magenta-to-pink band, navy) enlarged to the
-                  page, deepened toward the navy where the text sits; Gradient chooses Logo
-                  (default), Deeper or From the corner. Pictures made from logo.png by
-                  apps/ui/scripts/backdrop-logo.mjs; lighter in the light theme. No canvas, worker
-                  or animation: painted once, nothing on the per-frame path.</span
+                  the icon's own ground (its lit violet disc, the magenta ring, navy beyond)
+                  enlarged to the page at one uniform exposure step, with a faint still grain;
+                  Gradient chooses Logo (default), Deeper or From the corner. Pictures made from
+                  logo.png by apps/ui/scripts/backdrop-logo.mjs; lighter in the light theme. A live
+                  result sits at the top of the Background card. Effect (None, Grain, Dither, Drift)
+                  with one Strength slider works over the gradient and over the picture: Grain is a
+                  still film grain, Dither redraws the picture once as a dither of its own light
+                  (its darkest tone untouched), Drift turns it a few degrees around the ring's
+                  centre and pauses when the window is hidden, unfocused or idle for 20 s, never
+                  with reduced motion. Still effects are drawn once; nothing on the per-frame
+                  path.</span
                 ></span
               ></label
             >
@@ -4712,10 +4718,10 @@
                   decodes it once and scales it to at most 2560 px (EXIF and GPS dropped); the
                   desktop host copies that into the app's data folder (background.*), so it is there
                   after a restart and an update, never leaves the computer and is gone after Remove.
-                  It covers the New chat page behind its content at an Amount (its opacity over the
-                  page's own ground, so light and dark keep their ground) and a Blur baked once into
-                  a 1600 px copy, so no filter runs while an answer streams; Settings shows it in
-                  the miniature</span
+                  It covers the New chat page behind its content, drawn sharp under a calm shade of
+                  the page's ground that is deepest in the middle (Amount, a slider, sets how much
+                  of the picture shows), with an optional Blur baked once into a 1600 px copy, so no
+                  filter runs while an answer streams; the Effect row applies to it too</span
                 ></span
               ></label
             >
