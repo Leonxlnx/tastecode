@@ -16,7 +16,5 @@ export const FIRST_START_AGENTS: readonly string[] = [
 /** The roster as the first start shows it: only its agents, in its order. */
 export function firstStartRoster(roster: readonly AgentChoice[]): AgentChoice[] {
   const at = (choice: AgentChoice) => FIRST_START_AGENTS.indexOf(choice.id)
-  return roster
-    .filter((choice) => !choice.through && at(choice) >= 0)
-    .sort((a, b) => at(a) - at(b))
+  return roster.filter((choice) => !choice.through && at(choice) >= 0).sort((a, b) => at(a) - at(b))
 }
