@@ -187,74 +187,99 @@ function blur(src, sigma) {
   }
   return pass(pass(src, 1, 0), 0, 1)
 }
-const ground = blur(field, 7)
+// Only as soft as needed to hide the painted-out mark: the ring keeps its own defined edge.
+const ground = blur(field, 2.5)
 
-// ── the icon's structure, at window size ──
+// ── the icon's ground, at window size ──
 //
-// The icon's ground is one lit disc entering from the left (violet, lighter toward its edge), bounded by one
-// saturated magenta rim arc that runs from the top down the right side, with deep navy outside the rim. Its
-// colours are read from the icon below; the disc is drawn as geometry so it keeps that structure at any width.
+// The page shows the icon's own ground (lit blue-violet disc, its glowing magenta ring with the light core,
+// deep navy beyond) stretched to the window, so it is the same picture at any size. Readability is not the
+// picture's job: the pages' content sits on the designer's panels. The ring runs through the right third
+// of the page, as in the icon, so the large headings in the middle keep 3:1 on the lit violet.
 
 const smooth = (a, b, t) => {
   const x = Math.min(1, Math.max(0, (t - a) / (b - a)))
   return x * x * (3 - 2 * x)
 }
 const mix = (p, q, t) => p.map((v, c) => v + (q[c] - v) * t)
-/** The mean of the icon's ground over a box (fractions of its side). */
-const mean = (u0, v0, u1, v1) => {
+
+/** Catmull-Rom weights: a smooth, sharp-enough enlargement of the 256 px icon. */
+const cr = (t) => [
+  ((-t + 2) * t - 1) * t * 0.5,
+  ((3 * t - 5) * t * t + 2) * 0.5,
+  ((-3 * t + 4) * t + 1) * t * 0.5,
+  (t - 1) * t * t * 0.5,
+]
+/** The icon's ground at (u, v) in 0..1. */
+function at(u, v) {
+  const fx = Math.min(N - 1, Math.max(0, u * N - 0.5))
+  const fy = Math.min(N - 1, Math.max(0, v * N - 0.5))
+  const x0 = Math.floor(fx)
+  const y0 = Math.floor(fy)
+  const wx = cr(fx - x0)
+  const wy = cr(fy - y0)
   const out = [0, 0, 0]
-  let n = 0
-  for (let y = Math.round(v0 * (N - 1)); y <= Math.round(v1 * (N - 1)); y++)
-    for (let x = Math.round(u0 * (N - 1)); x <= Math.round(u1 * (N - 1)); x++) {
-      for (let c = 0; c < 3; c++) out[c] += ground[(y * N + x) * 3 + c]
-      n += 1
+  for (let j = 0; j < 4; j++)
+    for (let i = 0; i < 4; i++) {
+      const xx = Math.min(N - 1, Math.max(0, x0 - 1 + i))
+      const yy = Math.min(N - 1, Math.max(0, y0 - 1 + j))
+      const w = wx[i] * wy[j]
+      for (let c = 0; c < 3; c++) out[c] += ground[(yy * N + xx) * 3 + c] * w
     }
-  return out.map((v) => v / n)
-}
-/** The most saturated pixel of the icon's ground in a box: the rim's own magenta. */
-const peak = (u0, v0, u1, v1) => {
-  let best = [0, 0, 0]
-  let most = -1
-  for (let y = Math.round(v0 * (N - 1)); y <= Math.round(v1 * (N - 1)); y++)
-    for (let x = Math.round(u0 * (N - 1)); x <= Math.round(u1 * (N - 1)); x++) {
-      const p = [0, 1, 2].map((c) => ground[(y * N + x) * 3 + c])
-      const sat = Math.max(...p) - Math.min(...p)
-      if (sat <= most) continue
-      most = sat
-      best = p
-    }
-  return best
+  return out.map((v) => Math.min(255, Math.max(0, v)))
 }
 
-/** Measured from the icon. */
-// the disc's inside, left: its lightness capped a little, its hue and saturation kept
-const VIOLET = mean(0.02, 0.5, 0.2, 0.9).map((v) => v * 0.62)
-const MAGENTA = peak(0.4, 0.02, 0.85, 0.7) // the rim
-const NAVY = mean(0.85, 0.05, 0.98, 0.4) // outside the rim
-const PURPLE = mean(0.55, 0.12, 0.62, 0.2) // just outside the rim, toward the navy
-// The disc's light just inside the rim, kept saturated: the icon's lavender pulled toward its violet and magenta.
-const LAVENDER = mix(mean(0.3, 0.12, 0.36, 0.2), MAGENTA, 0.45).map((v) => v * 0.9)
-const DEEP_VIOLET = VIOLET.map((v) => v * 0.8)
-const DEEP_NAVY = NAVY.map((v) => v * 0.8)
+/** One uniform exposure for the whole picture (the same everywhere, never local). */
+const EXPOSURE = Number(process.env.EXPOSURE ?? 0.8)
+const NAVY = [22, 29, 54]
+const toLin = (v) => {
+  const x = v / 255
+  return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+}
+const toSrgb = (x) =>
+  255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.max(0, x) ** (1 / 2.4) - 0.055)
+/** sRGB to OKLab and back: an exposure there lowers lightness without washing the colour grey. */
+function oklab(p) {
+  const [r, g, b] = p.map(toLin)
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ]
+}
+function fromOklab([L, A, B]) {
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3
+  const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3
+  const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map((x) => Math.min(255, Math.max(0, toSrgb(x))))
+}
+/** One uniform exposure step: lightness scaled, colourfulness kept (a touch raised so it stays as vivid). */
+const expose = (p, k) => {
+  const [L, A, B] = oklab(p)
+  return fromOklab([L * k, A * 1.12, B * 1.12])
+}
 
-/** The page as a box 1.7 wide, 1 high (the owner's maximized window); the disc's centre off the left, below. */
-const ASPECT = 1.7
-const CENTRE = [-0.15 * ASPECT, 1.2]
-// The rim crosses the top edge at 60 % and the bottom edge at about 85 %, clear of the text column.
-const RADIUS = Math.hypot(0.6 * ASPECT - CENTRE[0], CENTRE[1])
-
-/** The ground of the page at (u, v) in 0..1, from the disc and its rim. */
-function disc(u, v, centre = CENTRE, radius = RADIUS) {
-  const s = radius - Math.hypot(u * ASPECT - centre[0], v - centre[1]) // > 0 inside the disc
-  if (s >= 0) {
-    let c = mix(MAGENTA, LAVENDER, smooth(0, 0.06, s))
-    c = mix(c, VIOLET, smooth(0.04, 0.26, s))
-    return mix(c, DEEP_VIOLET, smooth(0.5, 1.3, s))
-  }
-  const o = -s
-  let c = mix(MAGENTA, PURPLE, smooth(0, 0.07, o))
-  c = mix(c, NAVY, smooth(0.04, 0.3, o))
-  return mix(c, DEEP_NAVY, smooth(0.3, 0.9, o))
+const LOOKS = {
+  logo: (u, v) => expose(at(u, v), EXPOSURE),
+  // The same picture, one uniform step darker and a little less saturated, for calmer panels.
+  deeper: (u, v) => {
+    const p = expose(at(u, v), EXPOSURE * 0.72)
+    const luma = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
+    return mix(p, [luma, luma, luma], 0.12)
+  },
+  // The same picture, half as large again, anchored at the bottom right; deep navy toward the top left.
+  corner: (u, v) => {
+    const p = expose(at(0.3 + u * 0.7, 0.3 + v * 0.7), EXPOSURE)
+    const far = Math.hypot(1 - u, (1 - v) * 0.9) / Math.hypot(1, 0.9)
+    return mix(p, NAVY, smooth(0.5, 1.05, far))
+  },
 }
 
 const lin = (v) => {
@@ -262,34 +287,6 @@ const lin = (v) => {
   return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
 }
 const luminance = (p) => 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2])
-/**
- * Where the pages' text sits (the centred column of the first start and New chat), the picture's luminance is
- * held low enough for body text at 4.5:1, by scaling each colour as a whole (hue and saturation kept); the limit
- * rises smoothly and widely away from the column, so it never reads as a shape.
- */
-function calm(p, u, v) {
-  // An oval just holding the text column; the limit then rises over more than its own size again.
-  const d = Math.hypot((u - 0.5) / 0.205, (v - 0.51) / 0.31)
-  const away = Math.min(1, Math.max(0, d - 1) / 1.8)
-  const limit = 0.022 + 0.5 * smooth(0, 1, away) ** 1.2
-  const l = luminance(p)
-  // A soft minimum of the colour's own luminance and the limit: no crease where the limit starts to bite.
-  const target = l / (1 + (l / limit) ** 2.5) ** (1 / 2.5)
-  return p.map((c) => c * (target / l) ** (1 / 2.2))
-}
-
-const LOOKS = {
-  logo: (u, v) => calm(disc(u, v), u, v),
-  deeper: (u, v) => {
-    const p = calm(disc(u, v), u, v)
-    const luma = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
-    return mix(p, [luma, luma, luma], 0.18).map((c) => c * 0.67)
-  },
-  // The same disc and rim, the disc's centre off the bottom right: it fills most of the page from the
-  // corner, its rim sweeps across the top left, and the navy lies beyond it in that corner.
-  corner: (u, v) => calm(disc(u, v, [1.15 * ASPECT, 1.3], 2.05), u, v),
-}
-
 fs.mkdirSync(OUT, { recursive: true })
 let seed = 20261220
 const rand = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32
@@ -299,8 +296,8 @@ for (const [name, look] of Object.entries(LOOKS)) {
     for (let x = 0; x < W; x++) {
       const p = look((x + 0.5) / W, (y + 0.5) / H)
       for (let c = 0; c < 3; c++) {
-        // One step of triangular noise: below what an eye sees, enough that an 8-bit panel shows no bands.
-        const v = p[c] + (rand() + rand() - 1)
+        // A faint static grain (two steps, triangular): the long bright gradients show no bands on 8 bits.
+        const v = p[c] + (rand() + rand() - 1) * 2
         rgb[(y * W + x) * 3 + c] = Math.min(255, Math.max(0, Math.round(v)))
       }
     }
@@ -329,8 +326,15 @@ if (compare > 0) {
   const side = Buffer.alloc(S * 2 * S * 3)
   const rows = []
   for (const [name, paint] of [
-    ['ground', (u, v) => disc(u, v)],
+    ['ground', (u, v) => at(u, v)],
     ['logo', LOOKS.logo],
+    [
+      'logo with its one exposure step undone',
+      (u, v) => {
+        const [L, A, B] = oklab(LOOKS.logo(u, v))
+        return fromOklab([L / EXPOSURE, A / 1.12, B / 1.12])
+      },
+    ],
   ]) {
     const cells = []
     for (let gy = 0; gy < 4; gy++) {
@@ -368,6 +372,19 @@ if (compare > 0) {
         side[(y * S * 2 + x) * 3 + c] = Math.round(p[c])
         side[(y * S * 2 + S + x) * 3 + c] = logo.px[(y * N + x) * logo.bpp + c]
       }
+    }
+  // Loose white text over the picture: the brightest spot behind it, against #e6e6e7.
+  const BOXES = {
+    'New chat heading': [0.5, 0.385, 0.625, 0.42],
+    'welcome heading': [0.35, 0.28, 0.44, 0.34],
+    'centre column': [0.38, 0.3, 0.62, 0.72],
+  }
+  for (const [look, paint] of Object.entries(LOOKS))
+    for (const [box, [u0, v0, u1, v1]] of Object.entries(BOXES)) {
+      let most = 0
+      for (let v = v0; v <= v1; v += 0.004)
+        for (let u = u0; u <= u1; u += 0.004) most = Math.max(most, luminance(paint(u, v)))
+      rows.push(`contrast ${look} ${box}: ${(0.79 / (most + 0.05)).toFixed(2)}`)
     }
   writePng(path.join(dir, 'overlay-icon.png'), side, S * 2, S)
   fs.writeFileSync(path.join(dir, 'overlay-deltas.txt'), rows.join('\n') + '\n')
