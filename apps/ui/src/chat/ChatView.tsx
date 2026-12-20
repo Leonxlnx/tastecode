@@ -515,6 +515,7 @@ export function ChatView({
   const span = useTurnWindow({
     count: starts.length,
     keyOf,
+    more: info?.older === true,
     finding,
     scroller,
     column,

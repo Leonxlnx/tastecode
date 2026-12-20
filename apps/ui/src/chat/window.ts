@@ -24,6 +24,11 @@ import { flushSync } from 'react-dom'
 /** Turns drawn when a long chat opens: more than the newest turns it comes with from the
     server (NEWEST_TURNS, 30), so it opens as before. */
 export const FIRST_TURNS = 40
+/** A long chat (more turns than FIRST_TURNS, or earlier ones still on the server) opens with
+    only its newest OPEN_TURNS drawn, and STEP more at a time before the first paint until the
+    screen and a margin are full: its newest 30 turns laid out at once made one frame of 320 to
+    440 ms (a chat of 400 or 2,000 messages, CPU x1). */
+const OPEN_TURNS = 8
 /** The newest turns, always drawn. */
 const TAIL = 2
 /** Turns never drawn here, drawn at a time as you near the top. */
@@ -73,6 +78,9 @@ type Win = {
   gap: number
   /** A chat of FIRST_TURNS or fewer drawn in part: narrowed before it rested, until all of it is drawn again. */
   part: boolean
+  /** A chat just opened with its newest OPEN_TURNS: more are drawn before the first paint
+      until the screen is full. */
+  fill?: boolean
 }
 
 const BLANK: Win = {
@@ -214,6 +222,7 @@ function turnTop(col: HTMLElement, key: string, base: number) {
 export function useTurnWindow({
   count,
   keyOf,
+  more = false,
   finding,
   scroller,
   column,
@@ -223,6 +232,8 @@ export function useTurnWindow({
   count: number
   /** A turn's key (its first row's). */
   keyOf: (turn: number) => string
+  /** The chat has earlier turns still on the server (a long chat). */
+  more?: boolean
   finding: boolean
   scroller: RefObject<HTMLElement | null>
   column: RefObject<HTMLElement | null>
@@ -249,7 +260,9 @@ export function useTurnWindow({
     if (win.from === null || from < 0 || to < 0 || tail < 0) {
       // A chat opening (or what was drawn is gone: a turn was restored or sent again in
       // other words): its newest turns, with space above for any drawn before.
-      from = count > FIRST_TURNS ? count - FIRST_TURNS : 0
+      const start = count > FIRST_TURNS ? count - FIRST_TURNS : 0
+      from =
+        (more || count > FIRST_TURNS) && count - OPEN_TURNS > start ? count - OPEN_TURNS : start
       let above = 0
       for (let i = 0; i < from; i++) above += sizes.get(keyOf(i)) ?? 0
       setWin({
@@ -258,6 +271,8 @@ export function useTurnWindow({
         fromAt: from,
         above: above > 0 ? above - win.gap : null,
         gap: win.gap,
+        part: count <= FIRST_TURNS && from > 0,
+        fill: from > start,
       })
     } else if (from > 0 && win.fromAt === 0 && win.from !== null && from <= PAGE) {
       // Earlier turns came in above the chat's first turn: drawn at once, as before.
@@ -270,6 +285,36 @@ export function useTurnWindow({
         setWin({ ...win, fromAt: from, toAt: to, tailAt: tail })
     }
   }
+
+  // A chat just opened with its newest OPEN_TURNS: STEP more, before the first paint, until
+  // the screen and a margin above it are full (or its newest FIRST_TURNS are drawn). An update
+  // in a layout effect is drawn again before the browser paints.
+  useLayoutEffect(() => {
+    if (!win.fill || finding || win.all) return
+    const box = scroller.current
+    const col = column.current
+    const now = at(win.from, win.fromAt)
+    const start = count > FIRST_TURNS ? count - FIRST_TURNS : 0
+    const space = col?.querySelector(':scope > [data-space="above"]')
+    const drawnHeight =
+      (col?.getBoundingClientRect().height ?? 0) - (space?.getBoundingClientRect().height ?? 0)
+    const need = box ? box.clientHeight + Math.max(600, box.clientHeight * 1.5) : 0
+    if (!box || !col || now <= start || drawnHeight >= need) {
+      setWin((was) => (was.fill ? { ...was, fill: false } : was))
+      return
+    }
+    const from = Math.max(start, now - STEP)
+    let above = 0
+    for (let i = 0; i < from; i++) above += sizes.get(keyOf(i)) ?? 0
+    setWin({
+      ...win,
+      from: keyOf(from),
+      fromAt: from,
+      above: above > 0 ? above - win.gap : null,
+      part: count <= FIRST_TURNS && from > 0,
+      fill: from > start,
+    })
+  })
 
   const live = useRef({ count, keyOf, finding, win, span, resting })
   useLayoutEffect(() => {

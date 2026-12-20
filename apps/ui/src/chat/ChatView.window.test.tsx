@@ -197,13 +197,13 @@ const heightOf2 = (from: number, to: number) => {
 }
 const turns = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => turn(from + i)).flat()
-const history = (items: ChatItem[]) =>
-  tell({ type: 'chat.history', chat: 'c1', items, info: { setup: {}, tasks: [] } })
+const history = (items: ChatItem[], info: Record<string, unknown> = {}) =>
+  tell({ type: 'chat.history', chat: 'c1', items, info: { setup: {}, tasks: [], ...info } })
 
 let root: Root | null = null
 
-async function open(items: ChatItem[]) {
-  await history(items)
+async function open(items: ChatItem[], info: Record<string, unknown> = {}) {
+  await history(items, info)
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -296,14 +296,26 @@ describe('a long chat in the column', () => {
 
   it('opens a long chat at its end with only its newest turns in the page', async () => {
     await open(turns(1, 100))
-    // It opens with its newest 40, then keeps those near the screen.
-    expect(drawn().length).toBeLessThanOrEqual(40)
+    // It opens with only as many of its newest turns as fill the screen and a margin above it
+    // (all 40 laid out at once made one long frame), then keeps those near the screen.
+    expect(drawn().length).toBeLessThan(20)
     expect(drawn().length).toBeGreaterThan(5)
-    expect(Number(drawn()[0]!.slice(1))).toBeGreaterThanOrEqual(61)
+    const first = Number(drawn()[0]!.slice(1))
+    expect(first).toBeGreaterThanOrEqual(81)
     expect(drawn().at(-1)).toBe('u100')
     expect(box().scrollTop).toBe(total - VIEW)
-    // Turns that left are a space as tall as they were.
-    expect(total).toBe(heightOf2(61, 100) + extra())
+    expect(heightOf2(first, 100)).toBeGreaterThanOrEqual(VIEW * 2.5)
+    // Turns never drawn take no space.
+    expect(total).toBe(heightOf2(first, 100) + extra())
+  })
+
+  it('opens a chat whose earlier turns are still on the server with only its newest drawn', async () => {
+    // A chat of 2,000 messages comes with its newest 30 turns: not all laid out at once.
+    await open(turns(71, 100), { older: true })
+    expect(drawn().length).toBeLessThan(20)
+    expect(drawn().length).toBeGreaterThan(5)
+    expect(drawn().at(-1)).toBe('u100')
+    expect(box().scrollTop).toBe(total - VIEW)
   })
 
   it('draws turns it never drew a few at a time near the top, keeping what you see in place', async () => {
@@ -323,7 +335,7 @@ describe('a long chat in the column', () => {
       expect(atTop()).toEqual(seen)
     }
     expect(drawn()[0]).toBe('u1')
-    expect(steps).toBe(5)
+    expect(steps).toBeLessThanOrEqual(10)
     expect(total).toBe(heightOf2(1, 100) + extra())
   })
 
