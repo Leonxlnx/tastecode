@@ -125,15 +125,15 @@ function rgb(L: number, A: number, B: number): [number, number, number] {
 const LEVELS = 4
 /** Half the width of the band between two levels where dots appear (in level steps). */
 const BAND = 0.2
-/** Regions, in cells, whose own colour each level takes. */
-const REGION = 24
+/** Radius, in cells, over which a cell's colour is smoothed. */
+const REGION = 6
 
 /**
  * Redraws `pixels` as a calm dither that survives any picture: (1) tone-mapped first, its darks to
  * black and its light capped at `cap` (OKLab lightness) so a bright picture cannot light the window;
  * (2) smoothed and posterised to a few lightness levels, flat areas flat; dots only in a narrow band
- * between two levels, chosen by a blue-noise tile; (3) each level's colour is the mean colour of that
- * level in the cell's region, so a bright rim does not break into dots of other hues; level 0 is the
+ * between two levels, chosen by a blue-noise tile; (3) each level's colour is the
+ * picture's colour smoothed around the cell, so a bright rim does not break into dots of other hues; level 0 is the
  * picture's darkest tone, with no dots.
  */
 export function ditherPixels(pixels: Uint8ClampedArray, cols: number, cap = 0.72): void {
@@ -184,33 +184,44 @@ export function ditherPixels(pixels: Uint8ClampedArray, cols: number, cap = 0.72
     }
     level[i] = Math.min(steps, pick)
   }
-  // Each region's own colour per level (falling back to the picture's for that level).
-  const rx = Math.ceil(cols / REGION)
-  const ry = Math.ceil(rows / REGION)
-  const acc = new Float32Array(rx * ry * LEVELS * 3)
-  const all = new Float32Array(LEVELS * 3)
-  for (let i = 0; i < count; i++) {
-    const k = level[i]!
-    const r = Math.floor(Math.floor(i / cols) / REGION) * rx + Math.floor((i % cols) / REGION)
-    const o = (r * LEVELS + k) * 3
-    acc[o] = acc[o]! + A[i]!
-    acc[o + 1] = acc[o + 1]! + B[i]!
-    acc[o + 2] = acc[o + 2]! + 1
-    all[k * 3] = all[k * 3]! + A[i]!
-    all[k * 3 + 1] = all[k * 3 + 1]! + B[i]!
-    all[k * 3 + 2] = all[k * 3 + 2]! + 1
+  // Each cell's colour: its level's lightness with the picture's colour smoothed over its
+  // neighbourhood (a wide box blur of a and b), so a bright rim does not break into dots of other
+  // hues and no region edge shows.
+  const blur = (src: Float32Array, radius: number) => {
+    const tmp = new Float32Array(count)
+    const out = new Float32Array(count)
+    for (let y = 0; y < rows; y++) {
+      let sum = 0
+      for (let x = -radius; x <= radius; x++)
+        sum += src[y * cols + Math.min(cols - 1, Math.max(0, x))]!
+      for (let x = 0; x < cols; x++) {
+        tmp[y * cols + x] = sum / (2 * radius + 1)
+        sum +=
+          src[y * cols + Math.min(cols - 1, x + radius + 1)]! -
+          src[y * cols + Math.max(0, x - radius)]!
+      }
+    }
+    for (let x = 0; x < cols; x++) {
+      let sum = 0
+      for (let y = -radius; y <= radius; y++)
+        sum += tmp[Math.min(rows - 1, Math.max(0, y)) * cols + x]!
+      for (let y = 0; y < rows; y++) {
+        out[y * cols + x] = sum / (2 * radius + 1)
+        sum +=
+          tmp[Math.min(rows - 1, y + radius + 1) * cols + x]! -
+          tmp[Math.max(0, y - radius) * cols + x]!
+      }
+    }
+    return out
   }
+  const sa = blur(A, REGION)
+  const sb = blur(B, REGION)
   for (let i = 0; i < count; i++) {
     const k = level[i]!
-    const r = Math.floor(Math.floor(i / cols) / REGION) * rx + Math.floor((i % cols) / REGION)
-    const o = (r * LEVELS + k) * 3
-    const n = acc[o + 2]! || all[k * 3 + 2]! || 1
-    const a = acc[o + 2] ? acc[o]! / n : all[k * 3]! / n
-    const b = acc[o + 2] ? acc[o + 1]! / n : all[k * 3 + 1]! / n
     const lightness = k === 0 ? 0.08 : 0.08 + (k / steps) * (cap - 0.08)
-    // Darker levels carry less colour, so the darks stay deep instead of tinted.
+    // The darkest level carries less colour, so the darks stay deep instead of tinted.
     const chroma = k === 0 ? 0.35 : 1
-    const out = rgb(lightness, a * chroma, b * chroma)
+    const out = rgb(lightness, sa[i]! * chroma, sb[i]! * chroma)
     pixels[i * 4] = out[0]
     pixels[i * 4 + 1] = out[1]
     pixels[i * 4 + 2] = out[2]
@@ -281,7 +292,9 @@ function Dither({ amount, src, fit }: { amount: number; src: string; fit: 'stret
     <div
       className="yl-backdrop yl-backdrop--dither"
       data-base={fit === 'stretch' ? 'gradient' : 'picture'}
-      style={{ '--yl-fx': amount / 100, '--yl-pic-show': look.amount / 100 } as CSSProperties}
+      style={
+        { '--yl-fx': Math.min(1, amount / 50), '--yl-pic-show': look.amount / 100 } as CSSProperties
+      }
       aria-hidden
     >
       <canvas ref={ref} />
