@@ -49,6 +49,8 @@ export function followEnd(
   let tall = box.clientHeight
   // Sent to the end (Latest, a message sent): it glides there however far away it is.
   let sent = false
+  // The column got shorter under the view: the scroll event the browser sends for it is ours.
+  let clamped = false
   const end = () => box.scrollHeight - box.clientHeight
   const place = (top: number) => {
     at = top
@@ -101,6 +103,13 @@ export function followEnd(
     frame = requestAnimationFrame(tick)
   }
   const onScroll = () => {
+    // The browser pulled the view up because the column got shorter (a line above the end went
+    // away): that scroll event can arrive after the next growth was laid out, and then read as
+    // the reader having scrolled away. It is the follower's own, still at the end.
+    if (clamped) {
+      clamped = false
+      if (stuck) return onFar?.(end() - box.scrollTop)
+    }
     if (frame) {
       if (Math.abs(box.scrollTop - put) <= 2) return onFar?.(end() - box.scrollTop)
       cancelAnimationFrame(frame)
@@ -119,6 +128,10 @@ export function followEnd(
   // followed in this same frame, so the newest line is never drawn under the chat box; new text
   // at the end is glided to.
   const watch = new ResizeObserver(() => {
+    if (stuck && put > end() + 0.5) {
+      clamped = true
+      at = put = Math.round(box.scrollTop)
+    }
     const now = box.clientHeight
     const shift = grew + Math.max(0, tall - now)
     grew = 0
