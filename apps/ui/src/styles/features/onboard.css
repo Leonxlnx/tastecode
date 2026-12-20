@@ -827,7 +827,7 @@ button.f-onboard__btn:hover {
   }
 }
 
-.f-onboard__box:has(.f-onboard__step[data-enter='first']) .f-onboard__surface {
+.f-onboard--window[data-first] .f-onboard__surface {
   animation: f-onboard-appear 420ms var(--ease-out) both;
 }
 
@@ -1003,8 +1003,7 @@ button.f-onboard__btn:hover {
   opacity: 0;
 }
 
-.f-onboard__box:has(.f-onboard__step[data-step='agents'][data-enter='forward'])
-  .f-onboard__surface {
+.f-onboard__box[data-unused] .f-onboard__surface {
   animation: f-onboard-appear 360ms var(--ease-out) both;
 }
 
@@ -1100,8 +1099,7 @@ button.f-onboard__btn:hover {
   backdrop-filter: none;
 }
 
-.f-onboard__box:has(.f-onboard__step[data-step='agents'][data-enter='forward'])
-  .f-onboard__surface {
+.f-onboard__box[data-unused] .f-onboard__surface {
   animation: none;
 }
 
@@ -1609,11 +1607,11 @@ button.f-onboard__btn:hover {
 }
 
 /* First paint: the light arrives in the wallpaper (0 to 1.4 s) ... */
-.f-onboard--window:has(.f-onboard__step[data-enter='first'][data-hero]) .f-onboard__dawn {
+.f-onboard--window[data-first] .f-onboard__dawn {
   animation: f-onboard-dawn 1400ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
-.f-onboard--window:has(.f-onboard__step[data-enter='first'][data-hero]) .f-onboard__ground {
+.f-onboard--window[data-first] .f-onboard__ground {
   animation: f-onboard-light 2200ms var(--ease-out) both;
 }
 
@@ -2050,7 +2048,7 @@ button.f-onboard__btn:hover {
 
 /* Timing after the critics: the light is there by 120 ms; rows and their words arrive with
    the sheet (no empty boxes); the marks land by about 600 ms. */
-.f-onboard--window:has(.f-onboard__step[data-enter='first'][data-hero]) .f-onboard__dawn {
+.f-onboard--window[data-first] .f-onboard__dawn {
   animation: f-onboard-dawn 1100ms cubic-bezier(0.2, 0, 0.2, 1) both;
 }
 
@@ -2213,7 +2211,7 @@ button.f-onboard__btn:hover,
   margin-inline: 0;
 }
 
-.f-onboard--window:has(.f-onboard__step[data-enter='first'][data-hero]) .f-onboard__dawn {
+.f-onboard--window[data-first] .f-onboard__dawn {
   animation: f-onboard-dawn-soft 900ms cubic-bezier(0.2, 0, 0.2, 1) both;
 }
 

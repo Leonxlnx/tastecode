@@ -339,6 +339,10 @@ export function Onboarding({
     const again = seen.current.has(step)
     seen.current.add(step)
     el.dataset.enter = first ? 'first' : move?.dir === -1 ? 'back' : again ? 'again' : 'forward'
+    // The first paint's light (onboard.css), keyed on the dialog itself: a :has() on the whole
+    // window made every step change re-check the tree.
+    if (first && step === 'welcome') root.current?.setAttribute('data-first', '')
+    else root.current?.removeAttribute('data-first')
     const frame = box.current
     if (frame) {
       frame.dataset.dir = move?.dir === -1 ? 'back' : 'forward'
