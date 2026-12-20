@@ -1035,6 +1035,91 @@ describe('chat.send', () => {
     expect(asked('thread.changeProvider')).toEqual([])
     expect(asked('thread.sendTurn')[0]).not.toHaveProperty('model')
   })
+
+  // In a packaged copy, a Codex chat whose turn ran: Claude Code picked, a message sent. It went
+  // to Codex, with "Pick the other one again when it has ended".
+  it('moves a working chat when its turn ends, then sends the message there', async () => {
+    const order: string[] = []
+    const { service, asked, of, transport } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+      'thread.changeProvider': () => (order.push('move'), {}),
+      'thread.sendTurn': (params: { text: string }) => (
+        order.push(`send ${params.text}`),
+        { queued: false, turnId: 't2' }
+      ),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const claude = { agent: 'claude-code', model: '', effort: '', mode: 'ask' as const }
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'Summarise it' }],
+      setup: claude,
+    })
+    await wait()
+    // Waits for the turn: nothing goes to the agent being left.
+    expect(order).toEqual([])
+    // A second message sent meanwhile goes after it, to where the chat moved.
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'And then' }],
+      setup: claude,
+    })
+    await wait()
+    expect(order).toEqual([])
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait(FLUSH_MS)
+    expect(order).toEqual(['move', 'send Summarise it', 'send And then'])
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ threadId: 'th-1', provider: 'claude-code' }),
+    ])
+    const said = of('chat.events').flatMap((one) => one.events)
+    expect(JSON.stringify(said)).not.toContain('Pick the other one again')
+  })
+
+  it('keeps a model picked for another agent for the move, and calls the move off when picked back', async () => {
+    const { service, asked } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+      'thread.setSettings': () => ({}),
+      'thread.changeProvider': () => ({}),
+      'thread.sendTurn': () => ({ queued: true }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    // Picked while the turn runs: not told to the agent it would leave (which dropped it for
+    // its own default, and the box showed that one again).
+    service.handle({
+      type: 'chat.setup',
+      chat: 'th-1',
+      setup: { agent: 'claude-code', model: 'opus' },
+    })
+    await wait()
+    expect(asked('thread.setSettings')).toEqual([])
+    // Its own agent picked back: no move with the next message.
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { agent: 'codex', model: 'gpt-a' } })
+    await wait()
+    const codex = { agent: 'codex', model: 'gpt-a', effort: '', mode: 'ask' as const }
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'Stay' }], setup: codex })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
+    expect(asked('thread.sendTurn')).toHaveLength(1)
+  })
 })
 
 describe('a chat being started', () => {
@@ -1361,6 +1446,89 @@ describe('what the server says about a chat', () => {
     expect(of('chat.history')[0]?.items).toEqual([
       { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · opus-5' },
     ])
+  })
+
+  // The owner read "Switched to Claude Code · fable": the model by its id, not by the name the
+  // model menu shows.
+  const moved = (model: string) => ({
+    'thread.history': () => ({
+      events: [
+        {
+          seq: 1,
+          event: {
+            type: 'item.completed',
+            item: {
+              id: 'n1',
+              turnId: '',
+              type: 'notice',
+              status: 'completed',
+              createdAt: 5,
+              notice: { kind: 'provider', provider: 'claude-code', model },
+            },
+          },
+        },
+      ],
+      running: false,
+      page: { olderCursor: null, snapshotSeq: 1 },
+    }),
+  })
+  const withModels = (sources: Source[]): Source[] =>
+    sources.map((one) =>
+      one.id === 'claude-code'
+        ? {
+            ...one,
+            models: [
+              {
+                id: 'fable',
+                displayName: 'Fable 5.2',
+                reasoningEfforts: [],
+                isDefault: true,
+              } as unknown as Source['models'][number],
+            ],
+          }
+        : one,
+    )
+
+  it('names the model of a move as the model menu does, not by its id', async () => {
+    const listed = withModels(SOURCES)
+    const { service, of } = engine(moved('fable'), memory(), {
+      ...roster,
+      sources: () => listed,
+      source: (id) => listed.find((one) => one.id === id),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.history')[0]?.items).toEqual([
+      { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · Fable 5.2' },
+    ])
+  })
+
+  it('words a move again by its names once the agents’ list comes', async () => {
+    const late = lateRoster()
+    let known = false
+    const listed = withModels(SOURCES)
+    const sources: RosterStore = {
+      ...late,
+      get known() {
+        return known
+      },
+      source: (id) => (known ? listed.find((one) => one.id === id) : undefined),
+    }
+    const { service, of } = engine(moved('fable'), memory(), sources)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    // Before the list: the agent's proper name (never "claude-code"), the model's id.
+    expect(of('chat.history')[0]?.items).toEqual([
+      { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · fable' },
+    ])
+    known = true
+    late.arrive()
+    await wait(FLUSH_MS)
+    expect(of('chat.events').at(-1)?.events).toContainEqual({
+      item: { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · Fable 5.2' },
+    })
   })
 
   it('reads a chat again when the server says its log changed under it', async () => {
