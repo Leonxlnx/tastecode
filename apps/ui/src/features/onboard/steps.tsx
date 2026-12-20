@@ -41,7 +41,14 @@ import type { Step } from './state'
 
 const SignInScreen = lazy(() => import('../../settings/SignInScreen'))
 
-export type StepAction = { label: string; run: () => void; disabled?: boolean; aria?: string }
+export type StepAction = {
+  label: string
+  run: () => void
+  disabled?: boolean
+  aria?: string
+  /** Drawn as the quiet way on, not the white primary. */
+  quiet?: boolean
+}
 
 export type StepView = {
   title: string
@@ -97,7 +104,7 @@ function WelcomeAgents() {
     <ul className="f-onboard__marks" aria-label="Agents">
       {shown.map((choice) => (
         <li key={choice.id} className="f-onboard__mark-agent" title={choice.name}>
-          <Slot id={choice.id} size={28} />
+          <Slot id={choice.id} size={30} />
           <span className="f-onboard__mark-name">{choice.name}</span>
         </li>
       ))}
@@ -108,8 +115,8 @@ function WelcomeAgents() {
 function welcomeView(moves: StepMoves): StepView {
   return {
     hero: true,
-    title: PRODUCT_NAME,
-    lead: 'Every coding agent you use, in one calm place.',
+    // The promise is the headline; the name lives in the mark above it.
+    title: 'Every coding agent you use, in one calm place.',
     body: <WelcomeAgents />,
     primary: { label: 'Get started', run: moves.next },
     skip: { label: 'Skip setup', run: moves.skipAll },
@@ -118,7 +125,7 @@ function welcomeView(moves: StepMoves): StepView {
 
 /** The app's mark above the welcome's name. */
 export function WelcomeMark() {
-  return <img className="f-onboard__mark" src={logo} alt="" draggable={false} />
+  return <img className="f-onboard__mark" src={logo} alt={PRODUCT_NAME} draggable={false} />
 }
 
 /** How a row reads: `ready` (a check), `busy` (it works on it), `idle` (quiet words), `problem`. */
@@ -292,22 +299,63 @@ function AgentTile({
         main.run()
       }
     : undefined
-  const line =
-    terminal?.code && state.tone === 'busy' ? (
+  const code = state.tone === 'busy' ? terminal?.code : undefined
+  // One line under the name: who it is signed in as, what it is doing, or what went wrong.
+  const secondary = state.tone === 'ready' ? (state.hint ?? state.text) : state.text
+  const words = code ? (
+    <span className="f-onboard__state">
+      Enter
       <button
         className="f-onboard__code"
-        title="Copy"
-        onClick={() => void navigator.clipboard?.writeText(terminal.code!)}
+        title="Copy the code"
+        aria-label={`Copy the code ${code}`}
+        onClick={() => void navigator.clipboard?.writeText(code)}
       >
-        {terminal.code}
+        {code}
       </button>
-    ) : (
-      <span className="f-onboard__state" title={state.hint}>
-        {state.tone === 'ready' && <CheckIcon size={14} />}
-        {state.tone === 'busy' && <RunningIcon kind="chase" />}
-        {state.text ?? main?.label}
+      in your browser
+    </span>
+  ) : secondary ? (
+    <span className="f-onboard__state" title={state.hint}>
+      {secondary}
+    </span>
+  ) : null
+  // The tile's one control place: the action, the live sign while it works, or the settled tick.
+  const control =
+    state.tone === 'ready' ? (
+      <span className="f-onboard__done">
+        <CheckIcon size={14} />
+        Signed in
       </span>
-    )
+    ) : cancel ? (
+      <>
+        {terminal?.url && !code && (
+          <button
+            className="f-onboard__mini"
+            data-later={!long || undefined}
+            tabIndex={long ? undefined : -1}
+            onClick={() => openPage(terminal.url!)}
+          >
+            Open again
+          </button>
+        )}
+        {terminal && !code && !terminal.url && long && (
+          <button className="f-onboard__mini" onClick={() => onDetails(choice.id)}>
+            Details
+          </button>
+        )}
+        {!code && <RunningIcon kind="chase" />}
+        <button ref={stop} className="f-onboard__btn" aria-label={cancel.aria} onClick={cancel.run}>
+          Cancel
+        </button>
+      </>
+    ) : main ? (
+      <span className="f-onboard__btn" aria-hidden>
+        {main.label}
+      </span>
+    ) : state.tone === 'busy' ? (
+      <RunningIcon kind="chase" />
+    ) : null
   return (
     <li className="f-onboard__tile" data-tone={state.tone} data-agent={choice.id}>
       {onMain && (
@@ -318,33 +366,12 @@ function AgentTile({
           onClick={onMain}
         />
       )}
-      <Slot id={choice.id} size={32} />
+      <Slot id={choice.id} size={30} />
       <span className="f-onboard__tile-words">
         <span className="f-onboard__name">{choice.name}</span>
-        {line}
+        {words}
       </span>
-      <span className="f-onboard__tile-acts">
-        {terminal?.url && !terminal.code && long && (
-          <button className="f-onboard__mini" onClick={() => openPage(terminal.url!)}>
-            Open again
-          </button>
-        )}
-        {terminal && !terminal.code && !terminal.url && long && (
-          <button className="f-onboard__mini" onClick={() => onDetails(choice.id)}>
-            Details
-          </button>
-        )}
-        {cancel && (
-          <button
-            ref={stop}
-            className="f-onboard__mini"
-            aria-label={cancel.aria}
-            onClick={cancel.run}
-          >
-            Cancel
-          </button>
-        )}
-      </span>
+      <span className="f-onboard__control">{control}</span>
       {run?.phase === 'running' && (
         <span
           className="f-onboard__progress"
@@ -357,7 +384,6 @@ function AgentTile({
     </li>
   )
 }
-
 /** A sign-in that asks something in the tool's own terminal: shown on request under the tiles. */
 function SignInDetails({ agent, onClose }: { agent: Agent; onClose: () => void }) {
   const account = agent.accounts.find((one) => one.id === agent.active)
@@ -415,11 +441,17 @@ function AgentList() {
   )
 }
 
-function agentsView(moves: StepMoves): StepView {
+function useAgentsView(moves: StepMoves): StepView {
+  const setup = useSetup()
+  const { agents } = useAgents()
+  const any = firstStartRoster(setup.roster).some((choice) =>
+    agents.find((one) => one.id === choice.id)?.accounts.some((one) => one.signedIn),
+  )
   return {
     title: 'Your agents',
     body: <AgentList />,
-    primary: { label: 'Continue', run: moves.next },
+    // With nobody signed in yet, going on is the quiet way past, not a done.
+    primary: { label: 'Continue', run: moves.next, quiet: !any },
   }
 }
 
@@ -576,35 +608,44 @@ function useProjectView(moves: StepMoves): StepView {
     moves.finish()
   }, [picked])
   const ways = rows.slice(0, 3)
-  const recentRows = rows.slice(3, 6)
-  const tile = (one: (typeof rows)[number], small?: boolean) => (
-    <button
-      key={one.id}
-      className="f-onboard__tile f-onboard__choice"
-      data-small={small || undefined}
-      data-on={picked?.id === one.id || undefined}
-      onClick={one.run}
-    >
-      <span className="f-onboard__choice-icon">{one.icon}</span>
-      <span className="f-onboard__tile-words">
-        <span className="f-onboard__name">{picked?.id === one.id ? picked.label : one.label}</span>
-        <span className="f-onboard__state">{one.detail}</span>
-      </span>
-    </button>
-  )
+  const recentRows = rows.slice(3, 7)
+  /** A folder's parent, as the designer's lists show it under the name. */
+  const parentOf = (label: string) => label.split(/[\\/]/).slice(0, -1).join('\\') || label
   return {
     title: 'Pick a first project',
     aside: <ReadyGroup />,
     body: (
       <div className="f-onboard__choices" aria-label="First project">
-        <div className="f-onboard__tiles" data-three="">
-          {ways.map((one) => tile(one))}
-        </div>
         {recentRows.length > 0 && (
-          <div className="f-onboard__tiles" data-recent="">
-            {recentRows.map((one) => tile(one, true))}
+          <div className="f-onboard__rows">
+            {recentRows.map((one) => (
+              <button
+                key={one.id}
+                className="f-onboard__pick f-onboard__choice"
+                data-on={picked?.id === one.id || undefined}
+                onClick={one.run}
+              >
+                <span className="f-onboard__pick-icon">{one.icon}</span>
+                <span className="f-onboard__pick-name">{one.label}</span>
+                <span className="f-onboard__pick-path">{parentOf(one.detail)}</span>
+              </button>
+            ))}
           </div>
         )}
+        <div className="f-onboard__ways">
+          {ways.map((one) => (
+            <button
+              key={one.id}
+              className="f-onboard__way f-onboard__choice"
+              data-on={picked?.id === one.id || undefined}
+              title={one.detail}
+              onClick={one.run}
+            >
+              {one.icon}
+              {picked?.id === one.id ? picked.label : one.label}
+            </button>
+          ))}
+        </div>
       </div>
     ),
     skip: { label: 'Skip', aria: 'Skip this step', run: moves.finish },
@@ -614,9 +655,10 @@ function useProjectView(moves: StepMoves): StepView {
     earlier chats runs from the first step on and is done by the third. */
 export function useStepView(step: Step, moves: StepMoves): StepView {
   const chats = useChatsView(moves)
+  const agentsStep = useAgentsView(moves)
   const project = useProjectView(moves)
   if (step === 'welcome') return welcomeView(moves)
-  if (step === 'agents') return agentsView(moves)
+  if (step === 'agents') return agentsStep
   if (step === 'chats') return chats
   return project
 }

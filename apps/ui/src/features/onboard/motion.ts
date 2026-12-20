@@ -70,12 +70,12 @@ export function spotsOf(within: HTMLElement, layer: HTMLElement): Map<string, Sp
 
 /** Where each mark was scattered before the welcome gathers it: around its place, near and far. */
 const SCATTER: readonly [number, number][] = [
-  [-150, -90],
-  [-70, 80],
-  [-30, -120],
-  [40, 110],
-  [90, -80],
-  [160, 60],
+  [-190, 70],
+  [-120, 110],
+  [-50, 90],
+  [50, 100],
+  [120, 120],
+  [190, 80],
 ]
 
 export type FlockMove = 'gather' | 'move' | 'instant'
@@ -126,15 +126,13 @@ export function placeFlock(
           { transform: transformOf(to), opacity: 1 },
         ],
         // The gathering: slightly offset, no overshoot.
-        { duration: 650, delay: 280 + index * 40, easing: easeOut(), fill: 'backwards' },
+        { duration: 620, delay: 200 + index * 25, easing: easeOut(), fill: 'backwards' },
       )
     } else if (to && was) {
       el.animate(
         [{ transform: fromTransform || transformOf(was) }, { transform: transformOf(to) }],
-        {
-          duration: 560,
-          easing: rail(),
-        },
+        // Everything else holds still for a beat, then the mark travels slowly enough to follow.
+        { duration: 720, delay: 60, easing: rail(), fill: 'backwards' },
       )
     } else if (to) {
       // Back into the flow (a step that has a place for it again): it appears in place.
@@ -188,7 +186,7 @@ export function wordsOut(from: HTMLElement, layer: HTMLElement, dir: 1 | -1): HT
   const move = copy.animate(
     [
       { opacity: 1, transform: 'none' },
-      { opacity: 0, transform: `translateX(${-dir * 12}px)` },
+      { opacity: 0, transform: `translateY(${-dir * 8}px)` },
     ],
     { duration: WORDS_OUT_MS, easing: dock(), fill: 'forwards' },
   )
