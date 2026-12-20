@@ -10,8 +10,11 @@
 import { useSyncExternalStore } from 'react'
 import type { DitherPalette } from './field'
 
-/** The animation, the user's picture (picture.ts), or nothing. */
-export type BackdropSource = 'pattern' | 'picture' | 'off'
+/**
+ * The gradient in the logo's colours (GradientBackdrop), the animation, the user's picture
+ * (picture.ts), or nothing.
+ */
+export type BackdropSource = 'gradient' | 'pattern' | 'picture' | 'off'
 export type BackdropPattern = 'streaks' | 'tubes' | 'tiles' | 'aurora'
 export type BackdropStyle = 'dither' | 'ascii' | 'halftone' | 'soft'
 export type BackdropColour = Extract<
@@ -60,7 +63,7 @@ const BASE: BackdropConfig = {
   react: true,
 }
 
-const SOURCES: readonly BackdropSource[] = ['pattern', 'picture', 'off']
+const SOURCES: readonly BackdropSource[] = ['gradient', 'pattern', 'picture', 'off']
 export const BACKDROP_PATTERNS: readonly BackdropPattern[] = ['streaks', 'tubes', 'tiles', 'aurora']
 export const BACKDROP_STYLES: readonly BackdropStyle[] = ['dither', 'ascii', 'halftone', 'soft']
 export const BACKDROP_COLOURS: readonly BackdropColour[] = [
@@ -123,12 +126,14 @@ export const BACKDROP_PRESETS: readonly BackdropPreset[] = [
 ]
 
 /**
- * On, as Quiet exactly, until someone changes it: what was kept wins, so a background switched
- * off stays off. Being one preset exactly, Settings shows Quiet as the chosen one, also after Reset.
+ * The gradient wallpaper until someone changes it: what was kept wins, so a background switched
+ * off, the animation or a picture stays as it was set. The animation's parts are Quiet's, so
+ * turning the animation on starts from Quiet.
  */
 export const DEFAULT_BACKDROP: BackdropConfig = {
   ...BACKDROP_PRESETS[0]!.config,
   focus: { ...BACKDROP_PRESETS[0]!.config.focus },
+  source: 'gradient',
 }
 
 const clamp = (v: unknown, lo: number, hi: number, fallback: number) => {

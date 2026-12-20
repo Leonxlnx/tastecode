@@ -59,6 +59,25 @@
   background-size: var(--cell) var(--cell);
 }
 
+/* The gradient wallpaper (GradientBackdrop), the default: the logo's colours (blue-violet #5c4ed9,
+   magenta #c861ac, deep navy #18224a, read from assets/logo.png) rising from the bottom edge, so the
+   headline and the chat box keep their own ground. Still: painted once, nothing on the per-frame path.
+   Chromium dithers gradients, so the long dark fades show no bands. */
+.yl-backdrop--gradient {
+  transition: none;
+  background:
+    radial-gradient(65% 70% at 8% 108%, rgb(92 78 217 / 14%) 0%, rgb(92 78 217 / 0%) 70%),
+    radial-gradient(65% 70% at 92% 108%, rgb(200 97 172 / 13%) 0%, rgb(200 97 172 / 0%) 70%),
+    linear-gradient(to top, rgb(92 78 217 / 5%) 0%, rgb(92 78 217 / 0%) 62%);
+}
+
+:root[data-theme='dark'] .yl-backdrop--gradient {
+  background:
+    radial-gradient(65% 70% at 8% 108%, rgb(92 78 217 / 34%) 0%, rgb(92 78 217 / 0%) 70%),
+    radial-gradient(65% 70% at 92% 108%, rgb(200 97 172 / 30%) 0%, rgb(200 97 172 / 0%) 70%),
+    linear-gradient(to top, rgb(24 34 74 / 42%) 0%, rgb(24 34 74 / 0%) 62%);
+}
+
 /* The user's picture (PictureBackdrop): a plain bitmap covering the page; any blur is baked in. */
 .yl-backdrop--picture img {
   display: block;
