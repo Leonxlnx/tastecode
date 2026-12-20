@@ -80,54 +80,68 @@ function Grain({ amount }: { amount: number }) {
 
 // ── dither ──
 
-/** Light steps above the picture's ground: few, so the dots read; the darkest areas stay clean. */
-const LEVELS = 4
-/** One cell, in CSS px; drawn in whole device pixels so no zoom shows moire. */
-const CELL = 3
+/** Colours in the dither's palette, taken from the picture itself. */
+const PALETTE = 4
+/** One cell, in DEVICE pixels: the same pitch at every zoom, drawn at an exact multiple. */
+const CELL_DEVICE = 4
+
+/** Bayer 8 x 8 thresholds in 0..1: the ordered dither of Sable's field. */
+const BAYER8 = (() => {
+  const out: number[] = []
+
+  for (let y = 0; y < 8; y++)
+    for (let x = 0; x < 8; x++) {
+      let v = 0
+      let xi = x
+      let yi = y
+      for (let bit = 0; bit < 3; bit++) {
+        v = (v << 2) | (((xi & 1) ^ (yi & 1)) << 1) | (yi & 1)
+        xi >>= 1
+        yi >>= 1
+      }
+      out.push((v + 0.5) / 64)
+    }
+  return out
+})()
 
 /**
- * A blue-noise-like threshold in -0.5..0.5 (interleaved gradient noise): no grid, no repeat a person
- * can see, so the dither never reads as a screen-door mesh.
- */
-const threshold = (x: number, y: number) => {
-  const v = 52.9829189 * ((0.06711056 * x + 0.00583715 * y) % 1)
-  return (v % 1) - 0.5
-}
-
-/**
- * Redraws `pixels` as a dither of themselves, as Sable's field does it: the picture's ground (its
- * darkest tone) stays exactly as it is, and only the light above it is quantized, as one brightness
- * per cell, so each cell keeps its own hue and nothing gains saturation. Dots are dense where the
- * picture is bright, sparse in its transitions, absent in its darkest parts.
+ * Redraws `pixels` as a dither of the picture in a palette of its own colours: the picture's
+ * luminance is split into four equal shares, each share's mean colour is one palette colour, and
+ * every cell takes the palette colour below or above its own luminance by an ordered threshold.
+ * One rule from shadow to highlight; the darkest share is drawn plain (nothing on the blacks).
  */
 export function ditherPixels(pixels: Uint8ClampedArray, cols: number): void {
   const count = pixels.length / 4
-  // The ground: the mean of the darkest twentieth of the picture.
   const lum = new Float32Array(count)
   for (let i = 0; i < count; i++)
     lum[i] = 0.2126 * pixels[i * 4]! + 0.7152 * pixels[i * 4 + 1]! + 0.0722 * pixels[i * 4 + 2]!
-  const cut = [...lum].sort((a, b) => a - b)[Math.floor(count * 0.05)] ?? 0
-  const ground = [0, 0, 0]
-  let dark = 0
-  for (let i = 0; i < count; i++) {
-    if (lum[i]! > cut) continue
-    for (let c = 0; c < 3; c++) ground[c]! += pixels[i * 4 + c]!
-    dark += 1
-  }
-  for (let c = 0; c < 3; c++) ground[c] = dark ? ground[c]! / dark : 0
-  for (let i = 0; i < count; i++) {
-    const light = [0, 1, 2].map((c) => Math.max(0, pixels[i * 4 + c]! - ground[c]!))
-    const most = Math.max(light[0]!, light[1]!, light[2]!)
-    pixels[i * 4 + 3] = 255
-    if (most < 1) {
-      for (let c = 0; c < 3; c++) pixels[i * 4 + c] = ground[c]!
-      continue
+  const order = [...lum.keys()].sort((a, b) => lum[a]! - lum[b]!)
+  const palette: { lum: number; rgb: number[] }[] = []
+  for (let k = 0; k < PALETTE; k++) {
+    const from = Math.floor((k * count) / PALETTE)
+    const to = Math.max(from + 1, Math.floor(((k + 1) * count) / PALETTE))
+    const rgb = [0, 0, 0]
+    let l = 0
+    for (let j = from; j < to; j++) {
+      const i = order[j]!
+      for (let c = 0; c < 3; c++) rgb[c]! += pixels[i * 4 + c]!
+      l += lum[i]!
     }
+    const n = to - from
+    palette.push({ lum: l / n, rgb: rgb.map((v) => v / n) })
+  }
+  for (let i = 0; i < count; i++) {
+    const l = lum[i]!
+    let k = 0
+    while (k < PALETTE - 2 && l > palette[k + 1]!.lum) k += 1
+    const lo = palette[k]!
+    const hi = palette[k + 1]!
+    const t = Math.min(1, Math.max(0, (l - lo.lum) / Math.max(1, hi.lum - lo.lum)))
     const x = i % cols
     const y = Math.floor(i / cols)
-    const level = Math.max(0, Math.min(LEVELS, Math.round((most / 255) * LEVELS + threshold(x, y))))
-    const scale = ((level / LEVELS) * 255) / most
-    for (let c = 0; c < 3; c++) pixels[i * 4 + c] = ground[c]! + light[c]! * scale
+    const pick = l <= palette[0]!.lum || t <= BAYER8[(y % 8) * 8 + (x % 8)]! ? lo : hi
+    for (let c = 0; c < 3; c++) pixels[i * 4 + c] = pick.rgb[c]!
+    pixels[i * 4 + 3] = 255
   }
 }
 function Dither({ amount, src, fit }: { amount: number; src: string; fit: 'stretch' | 'cover' }) {
@@ -145,26 +159,36 @@ function Dither({ amount, src, fit }: { amount: number; src: string; fit: 'stret
       if (!live || !picture.naturalWidth) return
       const rect = box.getBoundingClientRect()
       const dpr = devicePixelRatio || 1
-      const cell = Math.max(2, Math.round(CELL * dpr))
-      const cols = Math.max(1, Math.ceil((rect.width * dpr) / cell))
-      const rows = Math.max(1, Math.ceil((rect.height * dpr) / cell))
-      canvas.width = cols
-      canvas.height = rows
-      canvas.style.width = `${(cols * cell) / dpr}px`
-      canvas.style.height = `${(rows * cell) / dpr}px`
-      const context = canvas.getContext('2d', { willReadFrequently: true })
-      if (!context) return
-      context.imageSmoothingQuality = 'high'
-      if (fit === 'stretch') context.drawImage(picture, 0, 0, cols, rows)
+      const cell = CELL_DEVICE
+      // The canvas is exactly the page's size in device pixels and shown at that size: never
+      // scaled by CSS, so every cell is CELL_DEVICE whole device pixels at 125 %, 137.5 % or 156 %.
+      const width = Math.max(1, Math.round(rect.width * dpr))
+      const height = Math.max(1, Math.round(rect.height * dpr))
+      const cols = Math.ceil(width / cell)
+      const rows = Math.ceil(height / cell)
+      const small = document.createElement('canvas')
+      small.width = cols
+      small.height = rows
+      const sc = small.getContext('2d', { willReadFrequently: true })
+      const context = canvas.getContext('2d')
+      if (!sc || !context) return
+      sc.imageSmoothingQuality = 'high'
+      if (fit === 'stretch') sc.drawImage(picture, 0, 0, cols, rows)
       else {
         const scale = Math.max(cols / picture.naturalWidth, rows / picture.naturalHeight)
         const w = picture.naturalWidth * scale
         const h = picture.naturalHeight * scale
-        context.drawImage(picture, (cols - w) / 2, (rows - h) / 2, w, h)
+        sc.drawImage(picture, (cols - w) / 2, (rows - h) / 2, w, h)
       }
-      const image = context.getImageData(0, 0, cols, rows)
+      const image = sc.getImageData(0, 0, cols, rows)
       ditherPixels(image.data, cols)
-      context.putImageData(image, 0, 0)
+      sc.putImageData(image, 0, 0)
+      canvas.width = width
+      canvas.height = height
+      canvas.style.width = `${width / dpr}px`
+      canvas.style.height = `${height / dpr}px`
+      context.imageSmoothingEnabled = false
+      context.drawImage(small, 0, 0, cols * cell, rows * cell)
       box.dataset['ready'] = 'true'
     }
     picture.onload = draw

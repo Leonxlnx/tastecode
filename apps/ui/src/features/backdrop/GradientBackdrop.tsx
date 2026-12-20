@@ -13,7 +13,7 @@ export const GRADIENT_PICTURES: Record<GradientLook, string> = { logo, deeper, c
 /**
  * The default backdrop: the logo's own ground (its blue-violet field, the magenta-to-pink band, the
  * navy outside it) enlarged to the page, deeper where the page's text sits. A still picture: no
- * canvas, no worker; painted once. `drift`: it moves very slowly while `moving` (compositor only).
+ * canvas, no worker; painted once. `drift`: the ring's highlight travels along it while `moving`.
  */
 export function GradientBackdrop({
   look,
@@ -40,6 +40,12 @@ export function GradientBackdrop({
         className="yl-backdrop__pic"
         style={{ '--yl-backdrop-picture': `url(${GRADIENT_PICTURES[look]})` } as CSSProperties}
       />
+      {/* Drift: the ring's highlight travels along it; the picture itself holds still. */}
+      {drift && (
+        <div className="yl-backdrop__sweep">
+          <i />
+        </div>
+      )}
     </div>
   )
 }
