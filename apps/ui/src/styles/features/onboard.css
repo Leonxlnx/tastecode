@@ -242,26 +242,181 @@ button.f-onboard__row:hover,
   outline-offset: 1px;
 }
 
-.f-onboard__fold .yl-set__icon {
-  color: var(--nd-text-3);
-  rotate: -90deg;
-  transition: rotate var(--nd-glide-dur) var(--nd-glide);
+/* ---------- The agents: one line each, the mark, the name, how it stands or its one action ---------- */
+
+.f-onboard__agents {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -12px;
+  padding: 0;
+  list-style: none;
 }
 
-.f-onboard__fold[aria-expanded='true'] .yl-set__icon {
-  rotate: 0deg;
+.f-onboard__agent {
+  position: relative;
+  border-radius: calc(var(--yl-r-panel) - 2px);
+  corner-shape: squircle;
+  transition: background-color var(--dur-hover) ease;
 }
 
-.f-onboard__install {
-  margin: -2px 0 6px;
-  padding: 0 10px 0 36px;
+.f-onboard__agent:hover {
+  background: rgb(var(--yl-fg) / 3%);
+}
+
+.f-onboard__agent > .f-onboard__row {
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 12px;
+}
+
+.f-onboard__logo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 5%);
+}
+
+.f-onboard__logo .yl-logo {
+  width: 18px;
+  height: 18px;
+}
+
+.f-onboard__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text);
+  font: 500 14px / 20px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-onboard__state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
   color: var(--nd-text-2);
-  font: 400 12px / 16px var(--font-ui);
-  overflow-wrap: anywhere;
+  font: 400 13px / 18px var(--font-ui);
+  white-space: nowrap;
 }
 
-.f-onboard__install code {
-  font: 400 11.5px / 16px var(--font-mono);
+.f-onboard__agent[data-tone='ready'] .f-onboard__state {
+  color: var(--nd-text);
+}
+
+.f-onboard__agent[data-tone='problem'] .f-onboard__state {
+  max-width: 60%;
+  overflow: hidden;
+  color: var(--yl-warn);
+  text-overflow: ellipsis;
+}
+
+.f-onboard__act {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 8%);
+  color: var(--nd-text);
+  font: 500 12.5px / 1 var(--font-ui);
+  white-space: nowrap;
+  transition: background-color var(--dur-hover) ease;
+}
+
+.f-onboard__act:hover {
+  background: rgb(var(--yl-fg) / 13%);
+}
+
+.f-onboard__act[data-quiet] {
+  background: transparent;
+  color: var(--nd-text-2);
+}
+
+.f-onboard__act[data-quiet]:hover {
+  color: var(--nd-text);
+}
+
+.f-onboard__act:focus-visible,
+.f-onboard__mini:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+/* An install under way: a thin line under the row that moves while it works. */
+.f-onboard__progress {
+  position: absolute;
+  right: 12px;
+  bottom: 4px;
+  left: 56px;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: rgb(var(--yl-fg) / 8%);
+}
+
+.f-onboard__progress > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  border-radius: 1px;
+  background: var(--nd-text-2);
+  animation: f-onboard-progress 1.4s var(--nd-glide) infinite;
+}
+
+@keyframes f-onboard-progress {
+  from {
+    translate: -100% 0;
+  }
+
+  to {
+    translate: 340% 0;
+  }
+}
+
+/* A sign-in in the tool's own terminal: its code and page first; the terminal folded away. */
+.f-onboard__signin {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px 12px 56px;
+}
+
+.f-onboard__code,
+.f-onboard__signin-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.f-onboard__code-value {
+  color: var(--nd-text);
+  font: 600 18px / 24px var(--font-ui);
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+
+.f-onboard__mini {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 12px / 1 var(--font-ui);
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.f-onboard__mini:hover {
+  background: rgb(var(--yl-fg) / 6%);
   color: var(--nd-text);
 }
 
@@ -383,8 +538,14 @@ button.f-onboard__row:hover,
     animation: none;
   }
 
+  .f-onboard__progress > span {
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
+
   .f-onboard__dot,
-  .f-onboard__fold .yl-set__icon,
+  .f-onboard__agent,
   button.f-onboard__row {
     transition: none;
   }
