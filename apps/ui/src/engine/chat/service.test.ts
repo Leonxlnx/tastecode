@@ -1018,6 +1018,25 @@ describe('chat.send', () => {
     expect(of('chat.history')).toHaveLength(2)
   })
 
+  it('says plainly that a chat cannot move to an API connection, and sends nothing', async () => {
+    const { service, asked, out } = engine({
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'x' }],
+      setup: { agent: 'api:personal', model: 'gpt', effort: '', mode: 'ask' },
+    })
+    await wait(FLUSH_MS)
+    expect(asked('thread.changeProvider')).toEqual([])
+    expect(asked('thread.sendTurn')).toEqual([])
+    expect(JSON.stringify(out)).toContain('can’t move to an API connection')
+  })
+
   it('does not move a chat for the interface’s old agent name', async () => {
     const { service, asked } = engine({
       'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
@@ -1034,6 +1053,91 @@ describe('chat.send', () => {
     await wait()
     expect(asked('thread.changeProvider')).toEqual([])
     expect(asked('thread.sendTurn')[0]).not.toHaveProperty('model')
+  })
+
+  // In a packaged copy, a Codex chat whose turn ran: Claude Code picked, a message sent. It went
+  // to Codex, with "Pick the other one again when it has ended".
+  it('moves a working chat when its turn ends, then sends the message there', async () => {
+    const order: string[] = []
+    const { service, asked, of, transport } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+      'thread.changeProvider': () => (order.push('move'), {}),
+      'thread.sendTurn': (params: { text: string }) => (
+        order.push(`send ${params.text}`),
+        { queued: false, turnId: 't2' }
+      ),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const claude = { agent: 'claude-code', model: '', effort: '', mode: 'ask' as const }
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'Summarise it' }],
+      setup: claude,
+    })
+    await wait()
+    // Waits for the turn: nothing goes to the agent being left.
+    expect(order).toEqual([])
+    // A second message sent meanwhile goes after it, to where the chat moved.
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'And then' }],
+      setup: claude,
+    })
+    await wait()
+    expect(order).toEqual([])
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait(FLUSH_MS)
+    expect(order).toEqual(['move', 'send Summarise it', 'send And then'])
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ threadId: 'th-1', provider: 'claude-code' }),
+    ])
+    const said = of('chat.events').flatMap((one) => one.events)
+    expect(JSON.stringify(said)).not.toContain('Pick the other one again')
+  })
+
+  it('keeps a model picked for another agent for the move, and calls the move off when picked back', async () => {
+    const { service, asked } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+      'thread.setSettings': () => ({}),
+      'thread.changeProvider': () => ({}),
+      'thread.sendTurn': () => ({ queued: true }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    // Picked while the turn runs: not told to the agent it would leave (which dropped it for
+    // its own default, and the box showed that one again).
+    service.handle({
+      type: 'chat.setup',
+      chat: 'th-1',
+      setup: { agent: 'claude-code', model: 'opus' },
+    })
+    await wait()
+    expect(asked('thread.setSettings')).toEqual([])
+    // Its own agent picked back: no move with the next message.
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { agent: 'codex', model: 'gpt-a' } })
+    await wait()
+    const codex = { agent: 'codex', model: 'gpt-a', effort: '', mode: 'ask' as const }
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'Stay' }], setup: codex })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
+    expect(asked('thread.sendTurn')).toHaveLength(1)
   })
 })
 
@@ -1139,9 +1243,10 @@ describe('a chat being started', () => {
     expect(infoOf(out, 'ui-1').account).toBe('spare')
   })
 
-  it('takes a chat the server could not start out of the window again', async () => {
-    const { service, of, out } = engine({
+  it('keeps a chat the server could not start, its message back in its own box', async () => {
+    const { service, of, asked } = engine({
       'projects.createChatFolder': folder,
+      'projects.remove': () => ({}),
       'thread.start': () => {
         throw new Error('Codex is not installed.')
       },
@@ -1150,26 +1255,168 @@ describe('a chat being started', () => {
     await wait()
     service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'go' }], setup, cwd: '' })
     service.handle({ type: 'chat.open', chat: 'ui-1' })
-    await wait()
-    expect(of('chat.history').at(-1)).toMatchObject({ chat: 'ui-1', missing: true })
-    // What was written goes back to New chat's box, before the chat goes, with why.
+    await wait(FLUSH_MS)
+    expect(of('chat.history').some((history) => history.missing)).toBe(false)
+    // What was written goes back to the chat's own box (never New chat's), with why.
     expect(of('chat.draft')).toEqual([
       {
         type: 'chat.draft',
         chat: 'ui-1',
         parts: [{ text: 'go' }],
         why: "That message wasn't sent: Codex is not installed.",
-        gone: true,
       },
     ])
-    expect(out.findIndex((message) => message.type === 'chat.draft')).toBeLessThan(
-      out.findLastIndex((message) => message.type === 'chat.history'),
-    )
     expect(
       of('chat.list')
         .at(-1)
+        ?.chats.find((chat) => chat.id === 'ui-1'),
+    ).toMatchObject({ state: 'failed', title: 'go' })
+    // The folder made for it holds no chat: it goes, no empty project is left.
+    expect(asked('projects.remove')).toEqual([{ path: 'E:/data/chats/new' }])
+  })
+
+  it('keeps a chat whose start failed past a restart, and starts it when it is sent again', async () => {
+    const said = "That message wasn't sent: Codex is not installed."
+    const first = engine({
+      'projects.createChatFolder': folder,
+      'projects.remove': () => ({}),
+      'thread.start': () => {
+        throw new Error('Codex is not installed.')
+      },
+    })
+    first.service.handle({ type: 'chat.watch' })
+    await wait()
+    first.service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'go' }],
+      setup,
+      cwd: '',
+    })
+    await wait(FLUSH_MS)
+    // The app quits and starts again: a new engine on what was kept.
+    let listed = PROJECTS
+    const again = engine(
+      {
+        'projects.list': () => ({ projects: listed }),
+        'projects.createChatFolder': folder,
+        'thread.start': () => {
+          listed = [...PROJECTS, { ...folder(), sessions: [session({ id: 'th-new' })] }]
+          return { threadId: 'th-new' }
+        },
+        'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+      },
+      first.kept,
+    )
+    again.service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(
+      again
+        .of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'ui-1'),
+    ).toMatchObject({ state: 'failed', title: 'go', cwd: '' })
+    // Opened: why it was not sent is said in it, and nothing of it is missing.
+    again.service.handle({ type: 'chat.open', chat: 'ui-1' })
+    await wait(FLUSH_MS)
+    const history = again.of('chat.history').at(-1)
+    expect(history?.missing).toBeUndefined()
+    expect(JSON.stringify(history?.items)).toContain(said)
+    // Retry: sent again from its own box, it starts and the message goes.
+    again.service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'go' }],
+      setup,
+      cwd: '',
+    })
+    await wait(FLUSH_MS)
+    expect(again.asked('thread.start')).toHaveLength(1)
+    expect(again.asked('thread.sendTurn').at(-1)).toMatchObject({ threadId: 'th-new' })
+    // Started: it is no longer kept as a failed start.
+    expect(JSON.parse(first.kept.all.get('tastecode.ui.failedStarts') ?? '[]')).toEqual([])
+    const third = engine({}, first.kept)
+    third.service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(
+      third
+        .of('chat.list')
+        .at(-1)
+        ?.chats.some((chat) => chat.id === 'ui-1' && chat.state === 'failed'),
+    ).toBe(false)
+  })
+
+  it('forgets a failed start that is deleted', async () => {
+    const first = engine({
+      'projects.createChatFolder': folder,
+      'projects.remove': () => ({}),
+      'thread.start': () => {
+        throw new Error('Codex is not installed.')
+      },
+    })
+    first.service.handle({ type: 'chat.watch' })
+    await wait()
+    first.service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'go' }],
+      setup,
+      cwd: '',
+    })
+    await wait(FLUSH_MS)
+    first.service.handle({ type: 'chat.delete', chat: 'ui-1' })
+    await wait()
+    const again = engine({}, first.kept)
+    again.service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(
+      again
+        .of('chat.list')
+        .at(-1)
         ?.chats.some((chat) => chat.id === 'ui-1'),
     ).toBe(false)
+  })
+
+  it('keeps two failed starts apart, each message in its own chat', async () => {
+    let starts = 0
+    let listed = PROJECTS
+    const { service, of, asked } = engine({
+      'projects.list': () => ({ projects: listed }),
+      'projects.createChatFolder': folder,
+      'projects.remove': () => ({}),
+      'thread.start': () => {
+        starts++
+        if (starts <= 2) throw new Error('Claude Code did not start.')
+        listed = [...PROJECTS, { ...folder(), sessions: [session({ id: 'th-new' })] }]
+        return { threadId: 'th-new' }
+      },
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'first' }], setup, cwd: '' })
+    service.handle({ type: 'chat.send', chat: 'ui-2', parts: [{ text: 'second' }], setup, cwd: '' })
+    await wait(FLUSH_MS)
+    const drafts = of('chat.draft')
+    expect(drafts.map((draft) => [draft.chat, draft.parts, draft.gone])).toEqual([
+      ['ui-1', [{ text: 'first' }], undefined],
+      ['ui-2', [{ text: 'second' }], undefined],
+    ])
+    const listedNow = of('chat.list').at(-1)?.chats ?? []
+    expect(
+      listedNow
+        .filter((chat) => chat.state === 'failed')
+        .map((chat) => chat.id)
+        .sort(),
+    ).toEqual(['ui-1', 'ui-2'])
+    // Sent again from its own chat: it starts there.
+    service.handle({ type: 'chat.send', chat: 'ui-1', parts: [{ text: 'first' }], setup, cwd: '' })
+    await wait(FLUSH_MS)
+    expect(asked('thread.start')).toHaveLength(3)
+    // Each refused start's folder went; the start sent again made a new one.
+    expect(asked('projects.remove')).toHaveLength(2)
+    expect(asked('projects.createChatFolder')).toHaveLength(3)
+    expect(asked('thread.sendTurn').at(-1)).toMatchObject({ threadId: 'th-new' })
   })
 })
 
@@ -1218,6 +1465,89 @@ describe('what the server says about a chat', () => {
     expect(of('chat.history')[0]?.items).toEqual([
       { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · opus-5' },
     ])
+  })
+
+  // The owner read "Switched to Claude Code · fable": the model by its id, not by the name the
+  // model menu shows.
+  const moved = (model: string) => ({
+    'thread.history': () => ({
+      events: [
+        {
+          seq: 1,
+          event: {
+            type: 'item.completed',
+            item: {
+              id: 'n1',
+              turnId: '',
+              type: 'notice',
+              status: 'completed',
+              createdAt: 5,
+              notice: { kind: 'provider', provider: 'claude-code', model },
+            },
+          },
+        },
+      ],
+      running: false,
+      page: { olderCursor: null, snapshotSeq: 1 },
+    }),
+  })
+  const withModels = (sources: Source[]): Source[] =>
+    sources.map((one) =>
+      one.id === 'claude-code'
+        ? {
+            ...one,
+            models: [
+              {
+                id: 'fable',
+                displayName: 'Fable 5.2',
+                reasoningEfforts: [],
+                isDefault: true,
+              } as unknown as Source['models'][number],
+            ],
+          }
+        : one,
+    )
+
+  it('names the model of a move as the model menu does, not by its id', async () => {
+    const listed = withModels(SOURCES)
+    const { service, of } = engine(moved('fable'), memory(), {
+      ...roster,
+      sources: () => listed,
+      source: (id) => listed.find((one) => one.id === id),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.history')[0]?.items).toEqual([
+      { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · Fable 5.2' },
+    ])
+  })
+
+  it('words a move again by its names once the agents’ list comes', async () => {
+    const late = lateRoster()
+    let known = false
+    const listed = withModels(SOURCES)
+    const sources: RosterStore = {
+      ...late,
+      get known() {
+        return known
+      },
+      source: (id) => (known ? listed.find((one) => one.id === id) : undefined),
+    }
+    const { service, of } = engine(moved('fable'), memory(), sources)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    // Before the list: the agent's proper name (never "claude-code"), the model's id.
+    expect(of('chat.history')[0]?.items).toEqual([
+      { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · fable' },
+    ])
+    known = true
+    late.arrive()
+    await wait(FLUSH_MS)
+    expect(of('chat.events').at(-1)?.events).toContainEqual({
+      item: { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · Fable 5.2' },
+    })
   })
 
   it('reads a chat again when the server says its log changed under it', async () => {

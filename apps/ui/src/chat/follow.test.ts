@@ -123,6 +123,33 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('keeps following when text came in before its own scroll was reported', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    expect(size.top).toBe(500)
+    // A long frame: 300 px of text laid out before the scroll event of its own last move came.
+    size.tall += 300
+    box.dispatchEvent(new Event('scroll'))
+    layout()
+    for (let i = 0; i < 120; i++) frame()
+    expect(size.top).toBe(800)
+    follower.stop()
+  })
+
+  it('follows again when the reader scrolls back to the end', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.top = 200
+    box.dispatchEvent(new Event('scroll'))
+    size.top = 500
+    box.dispatchEvent(new Event('scroll'))
+    size.tall += 30
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(530)
+    follower.stop()
+  })
+
   it('leaves the reader who scrolled up where they are', () => {
     const { box, inner, size } = scroller(1000, 500)
     const follower = followEnd(box, inner)

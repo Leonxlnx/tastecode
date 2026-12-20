@@ -602,6 +602,9 @@ export function boundedTaskDescription(text: string): string {
 }
 /** Claude starts MCP servers in the background; this long is a server still worth waiting for. */
 const MCP_SETTLE_MS = 30_000
+/** How long a started session waits for the MCP servers it was given before it takes turns
+    without them; they keep connecting meanwhile. */
+export const MCP_ACTIVATE_MS = 30_000
 const MCP_SETTLE_POLL_MS = 1_000
 type McpSettling = { timer?: ReturnType<typeof setTimeout> | undefined }
 
@@ -808,6 +811,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   /** The config folder the CLI runs in, where its sessions are saved. */
   readonly #configDir: string
   readonly #startupTimeoutMs: number
+  readonly #mcpActivateMs: number
+  #mcpStartIssue: { servers: string[]; why: string } | undefined
   readonly #stopTimeoutMs: number
   #workspacePath = ''
   #threadId = ''
@@ -920,6 +925,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       spawn?: ClaudeSpawn
       environment?: NodeJS.ProcessEnv
       startupTimeoutMs?: number
+      /** How long a started session waits for its MCP servers (MCP_ACTIVATE_MS). */
+      mcpActivateMs?: number
       /** How long a Stop may wait for the stopped run's result before the turn ends without it. */
       stopTimeoutMs?: number
       /**
@@ -936,6 +943,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#environment = withClaudeAccount(options.environment ?? process.env, options.accountHome)
     this.#configDir = CLAUDE_ACCOUNT_HOME.defaultHome(this.#environment)
     this.#startupTimeoutMs = options.startupTimeoutMs ?? CLAUDE_STARTUP_TIMEOUT_MS
+    this.#mcpActivateMs = options.mcpActivateMs ?? MCP_ACTIVATE_MS
     if (!Number.isFinite(this.#startupTimeoutMs) || this.#startupTimeoutMs <= 0)
       throw new Error('Claude startup timeout must be a positive number')
     this.#stopTimeoutMs = options.stopTimeoutMs ?? CLAUDE_STOP_TIMEOUT_MS
@@ -1784,12 +1792,13 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         : {}
     let bootstrap: Awaited<ReturnType<typeof createClaudeMcpBootstrap>> | undefined
     let bootstrapReady: ReturnType<typeof createClaudeMcpBootstrap> | undefined
-    // One budget covers the whole start; the message names the step that stalled.
-    let phase: ClaudeStartupPhase = 'start'
+    // The budget covers Claude Code's own start. Its MCP servers get one of their own after it
+    // (#activateMcp) and never fail the start: a slow tool server on a busy machine refused the
+    // person's message although Claude Code had started.
     // What the process writes to stderr (redacted), for a start it ends by exiting.
     const stderr = new StderrTail()
     try {
-      await withTimeout(
+      const query = await withTimeout(
         (async () => {
           if (Object.keys(mcp.servers).length) {
             bootstrapReady = createClaudeMcpBootstrap(Object.keys(mcp.servers), abort.signal)
@@ -1846,20 +1855,17 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
           this.#queryCostUsd = resume ? lastClaudeSessionCosts.get(resume) : 0
           void this.#consume(query, generation)
           await query.initializationResult()
-          if (bootstrap) {
-            phase = 'mcp'
-            await activateClaudeMcpServers(query, bootstrap.servers, mcp.servers, abort.signal)
-          }
-          if (this.#query !== query || abort.signal.aborted)
-            throw new Error('Claude session is closed')
-          if (claudeEffortOptions(options.effort, options.serviceTier).settings)
-            this.#confirmUltracode(query)
-          this.#settleMcp(query, generation)
+          return query
         })(),
         this.#startupTimeoutMs,
-        () => claudeStartupTimeoutMessage(phase, this.#startupTimeoutMs),
+        () => claudeStartupTimeoutMessage(this.#startupTimeoutMs),
         abort.signal,
       )
+      if (bootstrap) await this.#activateMcp(query, bootstrap.servers, mcp.servers, abort.signal)
+      if (this.#query !== query || abort.signal.aborted) throw new Error('Claude session is closed')
+      if (claudeEffortOptions(options.effort, options.serviceTier).settings)
+        this.#confirmUltracode(query)
+      this.#settleMcp(query, this.#queryGeneration)
     } catch (error) {
       abort.abort()
       const message = redactor.redact(error instanceof Error ? error.message : String(error))
@@ -1933,6 +1939,56 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * until none is (at most 30 s), then announce one change. The first check
    * waits a poll interval, so the owner has subscribed by then.
    */
+  /**
+   * Hands the session its MCP servers (the app's own tools, the person's) and waits for them, at
+   * most MCP_ACTIVATE_MS. One that is slow or fails does not fail the start: the chat goes on
+   * without waiting, the servers are handed over anyway so they can still connect, and the log
+   * names them. Only a session that closed meanwhile, or a server id that something else took
+   * (the reservation check), still ends the start.
+   */
+  async #activateMcp(
+    query: ClaudeQueryRuntime,
+    bootstrap: Parameters<typeof activateClaudeMcpServers>[1],
+    servers: Parameters<typeof activateClaudeMcpServers>[2],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const waiting = new AbortController()
+    let late = false
+    try {
+      await withTimeout(
+        activateClaudeMcpServers(query, bootstrap, servers, waiting.signal),
+        this.#mcpActivateMs,
+        () => {
+          late = true
+          return 'late'
+        },
+        signal,
+      )
+    } catch (error) {
+      if (signal.aborted) throw error
+      const message = error instanceof Error ? error.message : String(error)
+      if (MCP_RESERVATION_FAILURE.test(message)) throw error
+      const why = late
+        ? `not connected after ${describeDuration(this.#mcpActivateMs)}`
+        : this.#redactor.redact(message)
+      this.#mcpStartIssue = { servers: Object.keys(servers), why }
+      this.#log(
+        `Claude MCP servers ${Object.keys(servers).join(', ')}: ${why}; the chat starts without waiting`,
+      )
+      // Handed over anyway: a slow server still connects when it can.
+      void query.setMcpServers(servers).catch((handover: unknown) => {
+        this.#log(`Claude MCP handover failed: ${this.#redactor.redact(String(handover))}`)
+      })
+    } finally {
+      waiting.abort()
+    }
+  }
+
+  /** The MCP servers this session started without, and why; undefined when all connected. */
+  get mcpStartIssue(): { servers: string[]; why: string } | undefined {
+    return this.#mcpStartIssue
+  }
+
   #settleMcp(query: ClaudeQueryRuntime, generation: number): void {
     this.#stopMcpSettle()
     const settling: McpSettling = {}
@@ -3069,6 +3125,8 @@ function versionedClaudeModelName(id: string): string | undefined {
  * failed sessions that would have started.
  */
 const CLAUDE_STARTUP_TIMEOUT_MS = 60_000
+/** A server id something other than this app holds: a guard, so it still ends the start. */
+const MCP_RESERVATION_FAILURE = /could not reserve MCP server|duplicate MCP server/
 
 /**
  * How long a Stop may take before the turn ends without Claude. A stopped run normally
@@ -3076,8 +3134,6 @@ const CLAUDE_STARTUP_TIMEOUT_MS = 60_000
  * the commands the run must end first.
  */
 const CLAUDE_STOP_TIMEOUT_MS = 15_000
-
-type ClaudeStartupPhase = 'start' | 'mcp'
 
 /**
  * The SDK's and the CLI runtime's words for a process that ended with an exit code. The SDK
@@ -3169,11 +3225,8 @@ function claudeStartError(
   })
 }
 
-function claudeStartupTimeoutMessage(phase: ClaudeStartupPhase, timeoutMs: number): string {
-  const budget = describeDuration(timeoutMs)
-  return phase === 'mcp'
-    ? `Claude Code started, but the project MCP servers did not connect within ${budget}. Check them in Settings, then try again.`
-    : `Claude Code did not start within ${budget}. It may be updating, or the computer is busy. Try again.`
+function claudeStartupTimeoutMessage(timeoutMs: number): string {
+  return `Claude Code did not start within ${describeDuration(timeoutMs)}. It may be updating, or the computer is busy. Try again.`
 }
 
 function describeDuration(ms: number): string {

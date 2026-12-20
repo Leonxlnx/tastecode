@@ -5,9 +5,9 @@
  *
  * - `$x$` is read the way Pandoc reads it: the opening dollar is not escaped or glued to a word,
  *   the formula neither starts nor ends with a space, the closing dollar is not followed by a
- *   digit or a letter; and it holds a math sign, is one letter, a letter with primes ($f'$), an interval of
- *   two numbers or letters ($[1, 2]$) or a number ($0.095$). So "$5 and $10", "US$5",
- *   "$HOME" and "cost $3" stay text.
+ *   digit or a letter; and its body reads as mathematics (isDollarFormula: TeX syntax, or plain
+ *   math such as $f(x)$, $x$, $-0.8$, $[1, 2]$ that is neither prose nor a bare name). So
+ *   "$5 and $10", "US$5", "$HOME" and "cost $3" stay text.
  * - `\[…\]` must hold a math sign, so a bracketed word (`\[1\]`) stays text.
  * - Nothing inside code: fences are read before formulas, and a code span is matched before a
  *   formula that would start inside it; a formula's body holds no backtick.
@@ -19,9 +19,6 @@
 
 /** A math sign: `\[1\]` and `$HOME$` are not formulas. */
 const MATH_SIGNS = /[\\^_{}=+\-*/<>|]/
-const SINGLE_LETTER = /^[A-Za-z]$/
-/** A bare number between two dollars with no space at its edges ($1.6449$): agents write results so. */
-const NUMBER = /^\d+(?:[.,]\d+)*$/
 
 /** In a line: `$$…$$`, `\[…\]`, `\(…\)` and Pandoc's `$…$`, as the regular expression's parts. */
 export const INLINE_MATH = [
@@ -31,18 +28,53 @@ export const INLINE_MATH = [
   String.raw`(?<![\\$\w])\$(?=[^\s$])([^$\n\x60]+?)(?<=[^\s\\])\$(?![\d$\w])`,
 ].join('|')
 
-/** A letter with primes ($f'$, $y''$): a derivative, which has no other math sign. */
-const PRIMED_LETTER = /^[A-Za-z]'+$/
-/** An interval or a pair of two numbers or letters ($[1, 2]$, $(0, 1]$, $(a, b)$). */
-const INTERVAL = /^[[(]\s*-?(?:\d+(?:\.\d+)?|[A-Za-z])\s*,\s*-?(?:\d+(?:\.\d+)?|[A-Za-z])\s*[\])]$/
+/** TeX's own syntax (a command, a sub- or superscript, a group): only mathematics writes it. */
+const TEX_SYNTAX = /[\\^_{}]/
+/**
+ * The characters plain mathematics is written with: letters, digits, spaces, operators, brackets
+ * and punctuation, Greek, and the Unicode math symbols (arrows, operators, letterlike ℝ, primes,
+ * super- and subscripts). A question mark, a quote, `#`, `@` or `&` is prose or code.
+ */
+const MATH_TEXT = /^[\p{L}\d\s=+\-*/<>|!,.:;'()[\]%~·×÷±¬°Ͱ-Ͽ′-‷⁰-₟℀-⅏←-⇿∀-⋿⟀-⟯⦀-⫿²³¹]+$/u
+/** A word that is not plain ASCII (für, größer, café): prose, never a variable. */
+const NON_ASCII_WORD = /[À-ÖØ-öø-ɏḀ-ỿ]/
+/** Something that ties terms together: an operator, a bracket, a comma (f(x), a = b, [1, 2]). */
+const STRUCTURE = /[=+\-*/<>|!(),[\]←-⇿∀-⋿×÷±·]/
+/** A run of four or more Latin letters: $HOME$, $PATH$, $total$ alone are names, not products of variables. */
+const LONG_WORD = /[A-Za-z]{4,}/
+/** Names that stand next to their argument without a bracket: $\sin x$ written as $sin x$, $n log n$. */
+const FUNCTION_NAMES = new Set(
+  'sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh log ln lg exp lim max min sup inf det dim ker deg gcd lcm mod arg Pr var cov'.split(
+    ' ',
+  ),
+)
+/** A whitespace-separated piece that is a word of two or more letters and no function name. */
+const isProseWord = (piece: string) => /^[A-Za-z]{2,}$/.test(piece) && !FUNCTION_NAMES.has(piece)
 
-/** Whether a `$…$` body is a formula rather than a word between two dollars. */
-export const isDollarFormula = (body: string) =>
-  MATH_SIGNS.test(body) ||
-  SINGLE_LETTER.test(body) ||
-  NUMBER.test(body) ||
-  PRIMED_LETTER.test(body) ||
-  INTERVAL.test(body)
+/**
+ * Whether a `$…$` body is a formula rather than prose or a name between two dollars. The
+ * delimiters are already tight (INLINE_MATH), which keeps "$5 and $10", "US$5", "$1,200.50" and
+ * "$HOME/$USER" text; the body then decides:
+ *
+ * - TeX syntax (`\`, `^`, `_`, `{`, `}`) is a formula: `$\tfrac{\pi}{8}$`, `$x_1$`, `$e^{i\pi}$`.
+ * - Otherwise it must read as plain mathematics: only math characters (MATH_TEXT), no word with
+ *   letters beyond ASCII, no two words standing side by side like prose ("$5 und 10$", "$x in A$";
+ *   a function name such as `log` may stand next to its argument), and a long word (four letters
+ *   or more) only inside a structure: `$f(x)$`, `$P(A)$`, `$a = b$`, `$[1, 2]$`, `$f'$`, `$-0.8$`,
+ *   `$1.6449$`, `$ab$` and `$x$` are formulas; `$HOME$` and `$total$` alone are not.
+ */
+export function isDollarFormula(body: string): boolean {
+  if (TEX_SYNTAX.test(body)) return true
+  if (!MATH_TEXT.test(body) || !/[\p{L}\d]/u.test(body) || NON_ASCII_WORD.test(body)) return false
+  const pieces = body.trim().split(/\s+/)
+  for (let at = 1; at < pieces.length; at++) {
+    const left = pieces[at - 1]!
+    const right = pieces[at]!
+    const touching = /[\p{L}\d]$/u.test(left) && /^[\p{L}\d]/u.test(right)
+    if (touching && (isProseWord(left) || isProseWord(right))) return false
+  }
+  return !LONG_WORD.test(body) || STRUCTURE.test(body)
+}
 
 /** Whether a `\[…\]` body is a formula rather than a bracketed word. */
 export const isBracketFormula = (body: string) => MATH_SIGNS.test(body)
