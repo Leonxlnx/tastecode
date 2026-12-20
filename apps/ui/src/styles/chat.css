@@ -5274,3 +5274,9 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-thread__col > :not(:last-child) > .yl-turn[data-folded] .yl-turn__acts {
   margin-top: 0;
 }
+
+/* A short turn's "Worked for" line (no steps to open, so no chevron) starts where a longer
+   turn's does, after the chevron's place, so the two forms line up. */
+.yl-work__head:not(:has(.yl-tl__chev)) .yl-tl__detail {
+  margin-left: 24px;
+}
