@@ -23,7 +23,7 @@
   /* The surface: the chat box's material, a touch lifted from the window's ground and nearly
      opaque, so words on it read on any backdrop. (New: no designer token names a panel over the
      backdrop; it is mixed from his.) */
-  --f-onboard-panel: color-mix(in srgb, var(--nd-main-bg) 90%, var(--nd-text) 4%);
+  --f-onboard-panel: color-mix(in srgb, var(--nd-main-bg) 93%, var(--nd-text) 4%);
   --f-onboard-edge: rgb(var(--yl-fg) / 9%);
   --f-onboard-tile: rgb(var(--yl-fg) / 4%);
   --f-onboard-tile-hover: rgb(var(--yl-fg) / 7%);
