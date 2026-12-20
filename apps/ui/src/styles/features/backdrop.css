@@ -59,10 +59,10 @@
   background-size: var(--cell) var(--cell);
 }
 
-/* The gradient wallpaper (GradientBackdrop), the default: the logo's own ground enlarged to the page
-   (assets/backdrop/*.png, made from assets/logo.png by scripts/backdrop-logo.mjs; fine noise baked in
-   so an 8-bit panel shows no bands). Stretched, never cropped, so no seam at any window size. Still:
-   painted once, nothing on the per-frame path. */
+/* The gradient wallpaper (GradientBackdrop), the default: the app icon's own ground, measured from it
+   (features/backdrop/ground.ts, made by scripts/backdrop-logo.mjs). The still picture paints at once;
+   the shader's canvas draws the same picture over it at the page's exact size and fades in on its
+   first frame. */
 .yl-backdrop--gradient {
   transition: none;
   background: var(--nd-main-bg);
@@ -71,13 +71,29 @@
 .yl-backdrop--gradient .yl-backdrop__pic {
   position: absolute;
   inset: 0;
-  background: var(--yl-backdrop-picture) center / 100% 100% no-repeat;
+  background: var(--yl-backdrop-picture) center / cover no-repeat;
 }
 
-/* Light: the same picture, lighter. The wash is strongest where the pages' text sits (the picture's
+.yl-backdrop__gl {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 240ms var(--ease-out);
+}
+
+.yl-backdrop__gl[data-ready] {
+  opacity: 1;
+}
+
+/* Light: the same picture, lighter. The shader draws its own pale version (ground-gl.ts); until it
+   has drawn, and under Dither, this wash lies over the still picture. The wash is strongest where the pages' text sits (the picture's
    own calm middle), so dark text keeps its contrast; the logo's colours stay at the edges. A layer
    over it (Dither) carries the same wash. */
-:root:not([data-theme='dark']) .yl-backdrop--gradient::after,
+:root:not([data-theme='dark'])
+  .yl-backdrop--gradient:not(:has(.yl-backdrop__gl[data-ready]))::after,
 :root:not([data-theme='dark']) .yl-backdrop--dither[data-base='gradient']::after {
   content: '';
   position: absolute;
@@ -480,4 +496,68 @@
   color: var(--nd-text-2);
   font: 400 12px / 16px var(--font-ui);
   text-align: left;
+}
+
+/* The gradient's framings as pictures of themselves (LookTiles): three small tiles, the chosen one
+   ringed in the text colour as the designer's swatches are. */
+.yl-bg__looks {
+  display: flex;
+  gap: 10px;
+  padding: 4px 14px 12px;
+}
+
+.yl-bg__look {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  color: var(--nd-text-2);
+  font: 500 12px / 16px var(--font-ui);
+  text-align: left;
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-bg__look img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  box-shadow: 0 0 0 0.5px rgb(var(--yl-fg) / 10%);
+  transition: box-shadow var(--dur-hover) ease;
+}
+
+.yl-bg__look:hover,
+.yl-bg__look[aria-checked='true'] {
+  color: var(--nd-text);
+}
+
+.yl-bg__look[aria-checked='true'] img {
+  box-shadow:
+    0 0 0 1.5px var(--nd-main-bg),
+    0 0 0 3px var(--nd-text);
+}
+
+.yl-bg__look:focus-visible {
+  outline: none;
+}
+
+.yl-bg__look:focus-visible img {
+  box-shadow:
+    0 0 0 1.5px var(--nd-main-bg),
+    0 0 0 3px var(--nd-text);
+}
+
+/* Change… and Remove: the designer's quiet secondary (a faint fill, the text in full). */
+.yl-set__btn[data-soft] {
+  height: 28px;
+  padding: 0 12px;
+  background: rgb(var(--yl-fg) / 5%);
+  color: var(--nd-text);
+}
+
+.yl-set__btn[data-soft]:hover {
+  background: rgb(var(--yl-fg) / 8%);
 }
