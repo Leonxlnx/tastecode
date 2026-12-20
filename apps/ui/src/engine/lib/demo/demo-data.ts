@@ -388,6 +388,8 @@ export type DemoTurn = {
   plan?: PlanStep[]
   diff?: string
   usage?: DemoUsage
+  /** A turn that ended on this error. */
+  error?: string
 }
 
 export type DemoChat = {
@@ -468,6 +470,77 @@ function usage(totalTokens: number, contextWindow: number, modelId: string): Dem
   }
 }
 
+const SPECIMEN_LONG_PROMPT = [
+  'I want the transcript to read like a well set page, not a chat log. Here is what bothers me today:',
+  '',
+  ...Array.from({ length: 36 }, (_, i) =>
+    i % 6 === 0
+      ? `${i / 6 + 1}. Section ${i / 6 + 1} of the brief`
+      : `- point ${i + 1}: the spacing between this and the next block feels a little off, check it against the kit`,
+  ),
+  '',
+  'Keep the prompt bar exactly as it is. Thanks!',
+].join('\n')
+
+const SPECIMEN_ANSWER = `I read the thread view and the styles it uses. The column is wider than a comfortable line, and the spacing between blocks is the same everywhere, so nothing groups.
+
+## What changes
+
+The reading column gets a measure of about 68 characters and a calmer rhythm:
+
+- **Paragraphs** sit 0.85 em apart, headings get more room above than below.
+- **Lists** keep their markers quiet and their items close.
+- **Code** gets its own quiet header with the language and a copy action.
+
+### The numbers
+
+| Token | Before | After |
+| --- | --- | --- |
+| Measure | 820 px | 680 px |
+| Body line height | 1.5 | 1.65 |
+| Paragraph gap | 12 px | 0.85 em |
+| Heading above | 12 px | 1.8 em |
+
+### The code
+
+The column width lives in one place:
+
+\`\`\`css
+.thread__col {
+  max-width: 680px;
+  margin-inline: auto;
+  line-height: 1.65;
+}
+\`\`\`
+
+The rows read their rhythm from it:
+
+\`\`\`tsx
+export function Thread({ items }: { items: Item[] }) {
+  return (
+    <div className="thread__col">
+      {items.map((item) => (
+        <Row key={item.id} item={item} />
+      ))}
+    </div>
+  )
+}
+\`\`\`
+
+And the tests pass:
+
+\`\`\`bash
+pnpm vitest run thread
+\`\`\`
+
+1. Open a long chat and read a screen of it.
+2. Compare it with [the design notes](https://example.com/design-notes) and the \`tokens.css\` file.
+3. Tell me what still feels off.
+
+> A good measure is the cheapest typographic win there is.
+
+That is all for this pass.`
+
 export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
   {
     name: 'tastecode',
@@ -495,6 +568,47 @@ export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
       { path: 'apps/web/src/ui/Thread.tsx', content: 'export function Thread() {}\n' },
     ],
     chats: [
+      {
+        id: 'demo-specimen',
+        title: 'Reading specimen',
+        provider: 'claude-code',
+        model: 'claude-opus-5-5',
+        effort: 'high',
+        approval: 'auto',
+        turns: [
+          {
+            prompt: 'Can you explain how the sidebar keeps its width when the window shrinks?',
+            agoMs: 50 * 60_000,
+            durationMs: 14_000,
+            items: [
+              assistant(
+                'The sidebar has a fixed track in the shell grid, so the window takes space from the transcript first. Only below 903 px does it fold into an overlay.',
+              ),
+            ],
+          },
+          {
+            prompt: SPECIMEN_LONG_PROMPT,
+            agoMs: 40 * 60_000,
+            durationMs: 96_000,
+            items: [
+              toolCall('Read', { file_path: 'apps/web/src/ui/Thread.tsx' }, 'export function Thread() {}'),
+              toolCall('Grep', { pattern: 'max-width', path: 'apps/web/src/styles' }, 'app.css:212\napp.css:388'),
+              toolCall('Bash', { command: 'pnpm vitest run thread' }, ' ✓ thread.test.ts (12 tests) 412ms'),
+              assistant(SPECIMEN_ANSWER),
+            ],
+            usage: usage(52_100, 200_000, 'claude-opus-5-5'),
+          },
+          {
+            prompt: 'Run the visual tests again and push the branch.',
+            agoMs: 20 * 60_000,
+            durationMs: 21_000,
+            items: [
+              toolCall('Bash', { command: 'pnpm test:visual' }, 'Error: browser exited before the first page'),
+            ],
+            error: 'The agent stopped: the test browser could not start.',
+          },
+        ],
+      },
       {
         id: 'demo-focus-ring',
         title: 'Soften the prompt bar focus ring',
