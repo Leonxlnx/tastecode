@@ -198,6 +198,8 @@ export class ChatMirror {
   /** The copy of each row last handed to the window, while the row is as it was then. */
   private readonly given = new Map<string, ChatItem>()
   private readonly devs = new Map<string, Dev>()
+  /** The "moved to another agent" lines, by item (`renameNotices`). */
+  private readonly notices = new Set<string>()
   /** Rows still being written or run, with the server's item behind each. */
   private readonly open = new Map<string, string | undefined>()
   /** Tools whose output grew since their row was last told. */
@@ -474,6 +476,7 @@ export class ChatMirror {
       if (!notice) return
       const fresh = !this.at.has(item.id)
       this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
+      this.notices.add(item.id)
       this.put({
         id: item.id,
         kind: 'notice',
@@ -1180,6 +1183,25 @@ export class ChatMirror {
   /** A chat read anew keeps the plan choice the window made in the mirror it replaces. */
   keepPlanChoice(): void {
     this.planChosen = true
+  }
+
+  /** Words each "moved to another agent" line again, as `noticeText` says it now (the agents'
+      list came after the chat was read). True when a line changed. */
+  renameNotices(): boolean {
+    let changed = false
+    for (const id of this.notices) {
+      const dev = this.devs.get(id)
+      const notice = dev?.item.type === 'notice' ? dev.item.notice : undefined
+      if (!dev || !notice) continue
+      const index = this.at.get(dev.row)
+      const row = index === undefined ? undefined : this.items[index]
+      if (!row || row.kind !== 'notice') continue
+      const text = this.noticeText(notice)
+      if (row.text === text) continue
+      this.put({ ...row, text })
+      changed = true
+    }
+    return changed
   }
 
   patchInfo(info: Partial<ChatInfo>): void {

@@ -44,8 +44,10 @@ import type {
 } from '../core/types'
 import { readImage } from './images'
 import { startOptions } from '../git/branches'
+import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
 import type { ShownPart } from './items'
+import { keptFailedStarts } from './failed-starts'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
@@ -58,7 +60,6 @@ import {
   FILE_NOT_ATTACHED,
   IMAGE_NOT_ATTACHED,
   MAYBE_NOT_SENT,
-  MOVE_LATER,
   newSession,
   NEW_CHAT,
   NO_EDIT,
@@ -128,6 +129,16 @@ const why = (error: unknown) =>
 
 const DEFAULT_SETUP: ChatSetup = { agent: '', model: '', effort: '', mode: 'ask' }
 
+/** An agent's proper name while the agents' list hasn't come (or doesn't have it): from the
+    window's own table of agents; a provider it has no name for, by its id. */
+function properName(provider: ProviderId, agent: string | undefined): string {
+  try {
+    return sessionSourcePresentation(provider, agent).label || agent || provider
+  } catch {
+    return agent ?? provider
+  }
+}
+
 /** A list of a chat's waiting messages as the server gave it, numbered in the order the
     window heard such lists (`heard`): the higher one is the newer. */
 type Heard = ResultOf<'thread.queue'> & { heard: number }
@@ -183,6 +194,10 @@ type Open = {
   unsure: Set<string>
   /** A turn runs outside TasteCode: it can't be stopped from here. */
   elsewhere: boolean
+  /** Messages that wait for the turn under way to end before the chat moves (moveIfAsked). */
+  atRest: Array<() => void>
+  /** The move under way, while a message waits for it. */
+  moving?: Promise<void> | undefined
 }
 
 export function createChatService(deps: {
@@ -209,6 +224,7 @@ export function createChatService(deps: {
   const { connection, projects, roster, emit } = deps
   const places = deps.places ?? ARCHIVED_BY_YOU
   const local = createLocal(deps.kept)
+  const failedStarts = keptFailedStarts(deps.kept)
   const request = connection.request
 
   /** By the window's id, and by the server's. */
@@ -413,13 +429,19 @@ export function createChatService(deps: {
     }
   }
 
+  /** A "moved to another agent" line names the agent and the model as the model menu does:
+      the agent's listed name and the model's display name, never their ids (the owner read
+      "Switched to Claude Code · fable"). Until the agents' list has come, the agent's proper
+      name and the model's id; `renameNotices` words the line again when the list comes. */
   function noticeText(notice: ProviderNotice): string {
-    const name =
-      sourceOf(sourceId({ provider: notice.provider, agent: notice.agent }))?.name ??
-      notice.agent ??
-      sourceOf(notice.provider)?.name ??
-      notice.provider
-    const where = [name, notice.model].filter(Boolean).join(' · ')
+    const source =
+      sourceOf(sourceId({ provider: notice.provider, agent: notice.agent })) ??
+      (notice.agent ? undefined : sourceOf(notice.provider))
+    const name = source?.name ?? properName(notice.provider, notice.agent)
+    const model = notice.model
+      ? (source?.models.find((one) => one.id === notice.model)?.displayName ?? notice.model)
+      : undefined
+    const where = [name, model].filter(Boolean).join(' · ')
     return notice.reason === 'session_missing' ? newSession(where) : switchedTo(where)
   }
 
@@ -455,6 +477,7 @@ export function createChatService(deps: {
       later: undefined,
       unsure: new Set(),
       elsewhere: false,
+      atRest: [],
     }
     chats.set(ui, chat)
     if (thread) threads.set(thread, chat)
@@ -502,6 +525,8 @@ export function createChatService(deps: {
   // chat opened before the list came was told only what was known then.
   roster.subscribe(() => {
     for (const chat of chats.values()) {
+      // Its "Switched to" lines name the agent and model as the list has them.
+      if (chat.mirror.renameNotices()) schedule(chat)
       const before = chat.mirror.info.can
       if (!before) continue
       const can = canOf(sourceOf(chat.source), chat.elsewhere)
@@ -568,7 +593,10 @@ export function createChatService(deps: {
     if (chat.loading) chat.buffer.push({ seq, event })
     else {
       chat.mirror.apply(event, seq)
-      if (event.type === 'turn.completed' || event.type === 'thread.error') chat.elsewhere = false
+      if (event.type === 'turn.completed' || event.type === 'thread.error') {
+        chat.elsewhere = false
+        rested(chat)
+      }
       schedule(chat)
     }
   })
@@ -770,6 +798,7 @@ export function createChatService(deps: {
       chat.loading = false
       sendHistory(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
+      rested(chat)
     } catch (error) {
       chat.loading = false
       chat.buffer = []
@@ -821,6 +850,7 @@ export function createChatService(deps: {
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       flush(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
+      rested(chat)
     } catch {
       // Still no connection: the next one tries again.
       chat.loading = false
@@ -867,6 +897,7 @@ export function createChatService(deps: {
 
   function forget(chat: Open) {
     clearTimeout(chat.timer)
+    rested(chat, true)
     chats.delete(chat.ui)
     if (chat.thread) threads.delete(chat.thread)
   }
@@ -996,6 +1027,7 @@ export function createChatService(deps: {
     local.alias(chat.ui, threadId)
     for (const listener of started) listener(chat.ui, threadId)
     const row = fresh.get(chat.ui)
+    failedStarts.forget(chat.ui)
     if (row) {
       row.thread = threadId
       if (row.summary.kind) local.setKind(threadId, row.summary.kind)
@@ -1043,6 +1075,8 @@ export function createChatService(deps: {
   /** Moves a chat to the source picked for it, or to another account of its agent, before
       its next message goes. A move to another source starts on that source's own account. */
   async function moveIfAsked(chat: Open, threadId: string, setup: ChatSetup) {
+    // A message sent while an earlier one moves the chat goes after it, to where it moved.
+    while (chat.moving) await chat.moving.catch(() => undefined)
     const moving = chat.move && chat.move !== chat.source ? chat.move : undefined
     const account = moving ? undefined : chat.account
     chat.account = undefined
@@ -1052,22 +1086,44 @@ export function createChatService(deps: {
     const ref = parseSourceId(to)
     // The server has no way to move a chat to an API connection.
     if (!ref || ref.connectionId) return
-    if (chat.mirror.running) return note(chat, moving ? MOVE_LATER : ACCOUNT_LATER)
-    await request('thread.changeProvider', {
-      threadId,
-      provider: ref.provider,
-      ...(ref.agent ? { agent: ref.agent } : {}),
-      ...(account ? { accountId: account } : {}),
-      approval: MODES[setup.mode] ?? 'ask',
-      ...choice(setup, to),
-    })
-    chat.source = to
-    chat.mirror.patchInfo({
-      setup: { ...chat.mirror.info.setup, agent: to },
-      can: canOf(sourceOf(to), chat.elsewhere),
-      ...(account ? { account } : {}),
-    })
-    void projects.refresh()
+    const move = (async () => {
+      // Sent while a turn runs: the message waits for it to end, then the chat moves and the
+      // message goes there. (It went to the agent just left, with a note to pick again.)
+      while (chat.mirror.running && chats.get(chat.ui) === chat)
+        await new Promise<void>((resolve) => chat.atRest.push(resolve))
+      const chosen = choice(setup, to)
+      await request('thread.changeProvider', {
+        threadId,
+        provider: ref.provider,
+        ...(ref.agent ? { agent: ref.agent } : {}),
+        ...(account ? { accountId: account } : {}),
+        approval: MODES[setup.mode] ?? 'ask',
+        ...chosen,
+      })
+      chat.source = to
+      chat.mirror.patchInfo({
+        setup: {
+          ...chat.mirror.info.setup,
+          agent: to,
+          ...(chosen.model ? { model: chosen.model } : {}),
+        },
+        can: canOf(sourceOf(to), chat.elsewhere),
+        ...(account ? { account } : {}),
+      })
+      void projects.refresh()
+    })()
+    chat.moving = move
+    try {
+      await move
+    } finally {
+      if (chat.moving === move) chat.moving = undefined
+    }
+  }
+
+  /** The turn under way ended (or the chat is gone): what waited for it to move the chat goes. */
+  function rested(chat: Open, gone = false) {
+    if (chat.atRest.length === 0 || (!gone && chat.mirror.running)) return
+    for (const go of chat.atRest.splice(0)) go()
   }
 
   async function deliver(
@@ -1146,7 +1202,7 @@ export function createChatService(deps: {
       }
       // Not sent: what was written goes back to its box, and why is said.
       const said = isIndeterminate(error) ? MAYBE_NOT_SENT : notSent(why(error))
-      if (!chat.thread) return failedStart(chat, id, parts, said, !isIndeterminate(error))
+      if (!chat.thread) return failedStart(chat, id, parts, said, !isIndeterminate(error), setup)
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, said)
       flush(chat)
@@ -1159,7 +1215,14 @@ export function createChatService(deps: {
       from the window and hand its message to New chat's box, where a second failed start's
       message was joined to the first's and both landed in whichever New chat was in view. A
       side chat's or the editor's has no box of its own to wait in: it goes as before. */
-  function failedStart(chat: Open, id: string, parts: ChatPart[], said: string, refused: boolean) {
+  function failedStart(
+    chat: Open,
+    id: string,
+    parts: ChatPart[],
+    said: string,
+    refused: boolean,
+    setup: ChatSetup,
+  ) {
     // The folder made for a chat of no folder, for a start the server refused: no chat is in
     // it, so it goes (an empty project was left behind for every refused start). A start
     // that may have got there keeps it: the chat may be in it.
@@ -1170,6 +1233,8 @@ export function createChatService(deps: {
     const row = fresh.get(chat.ui)
     if (row && !row.summary.kind) {
       row.summary = { ...row.summary, state: 'failed', updated: Date.now() }
+      // Kept past a restart: the server never had it (failed-starts.ts).
+      failedStarts.keep({ summary: row.summary, setup, why: said })
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, said)
       flush(chat)
@@ -1248,13 +1313,10 @@ export function createChatService(deps: {
         })
         tellList()
       }
-    } else if (
-      message.setup?.agent &&
-      !isLegacySource(message.setup.agent) &&
-      message.setup.agent !== chat.source
-    ) {
-      // The window sends its picker's agent with every message: another one moves the chat.
-      chat.move = message.setup.agent
+    } else if (message.setup?.agent && !isLegacySource(message.setup.agent)) {
+      // The window sends its picker's agent with every message: another one moves the chat,
+      // its own agent calls an earlier pick off.
+      chat.move = message.setup.agent !== chat.source ? message.setup.agent : undefined
     }
     const id = `local:${crypto.randomUUID()}`
     const target = chat
@@ -1386,8 +1448,10 @@ export function createChatService(deps: {
     const before = chat.mirror.info.setup
     const next: ChatSetup = { ...before, ...change, agent: before.agent }
     const threadId = chat.thread
-    if (change.agent && !isLegacySource(change.agent) && change.agent !== chat.source)
-      chat.move = change.agent
+    // The picker's agent: another one moves the chat with the next message; its own agent
+    // picked again calls that move off.
+    if (change.agent && !isLegacySource(change.agent))
+      chat.move = change.agent !== chat.source ? change.agent : undefined
     chat.mirror.patchInfo({ setup: next })
     schedule(chat)
     if (!threadId) {
@@ -1421,7 +1485,9 @@ export function createChatService(deps: {
     // settings at once: one left out goes back to its default.
     const legacy =
       isLegacySource(before.agent) || (change.agent ? isLegacySource(change.agent) : false)
-    if ((change.model !== undefined || change.effort !== undefined) && !legacy) {
+    // A model of the agent the chat moves to goes with the move: told to the agent it leaves,
+    // it was dropped for that agent's default, and the box showed that one again.
+    if ((change.model !== undefined || change.effort !== undefined) && !legacy && !chat.move) {
       const chosen = choice(next, chat.source)
       chat.chain = chat.chain.then(() =>
         request('thread.setSettings', {
@@ -1444,6 +1510,7 @@ export function createChatService(deps: {
     if (!threadId) {
       const row = fresh.get(ui)
       if (row) row.summary = { ...row.summary, title }
+      failedStarts.retitle(ui, title)
       return tellList()
     }
     projects.patch(threadId, { title })
@@ -1475,6 +1542,7 @@ export function createChatService(deps: {
     const threadId = chat?.thread ?? threadOf(ui)
     if (chat) forget(chat)
     fresh.delete(ui)
+    failedStarts.forget(ui)
     if (!threadId) return tellList()
     projects.remove(threadId)
     lives.delete(threadId)
@@ -1686,6 +1754,19 @@ export function createChatService(deps: {
       case 'chat.undoReview':
         return review.handle(message)
     }
+  }
+
+  // New chats whose start failed before the window last closed: back in the list, marked
+  // failed, with why above their box (their words are the box's kept draft).
+  for (const { summary, setup, why } of failedStarts.all()) {
+    if (chats.has(summary.id) || local.aliased(summary.id)) {
+      failedStarts.forget(summary.id)
+      continue
+    }
+    const chat = make(summary.id, undefined, summary.cwd, setup)
+    chat.mirror.patchInfo({ since: summary.created })
+    chat.mirror.note(`note:failed-start`, why)
+    fresh.set(summary.id, { summary })
   }
 
   return {

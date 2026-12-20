@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ToastHold } from './toast-hold.js'
+import { MOST_HELD, ToastHold } from './toast-hold.js'
 
 const toast = (name: string, log: string[]) => () => {
   log.push(`show ${name}`)
@@ -40,6 +40,32 @@ describe('notifications while an agent uses the computer', () => {
     expect(log).toEqual(['show b'])
     b?.close()
     expect(log).toEqual(['show b', 'close b'])
+  })
+
+  it('show the rest when one held cannot be shown', () => {
+    const log: string[] = []
+    const hold = new ToastHold()
+    hold.setHeld(true)
+    hold.show(toast('a', log))
+    hold.show(() => {
+      throw new Error('no notification server')
+    })
+    const c = hold.show(toast('c', log))
+    expect(() => hold.setHeld(false)).not.toThrow()
+    expect(log).toEqual(['show a', 'show c'])
+    c?.close()
+    expect(log).toEqual(['show a', 'show c', 'close c'])
+  })
+
+  it('hold the newest ones only, past the most it keeps', () => {
+    const log: string[] = []
+    const hold = new ToastHold()
+    hold.setHeld(true)
+    for (let at = 1; at <= MOST_HELD + 5; at++) hold.show(toast(String(at), log))
+    hold.setHeld(false)
+    expect(log).toHaveLength(MOST_HELD)
+    expect(log[0]).toBe('show 6')
+    expect(log.at(-1)).toBe(`show ${MOST_HELD + 5}`)
   })
 
   it('pass an unsupported notification (none shown) through', () => {

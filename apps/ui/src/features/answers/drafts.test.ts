@@ -53,6 +53,30 @@ describe('a refused message handed back', () => {
     expect(takeBack('s1')).toBeUndefined()
   })
 
+  it('keeps a chat’s message as its box’s draft at once, so a restart finds it there', async () => {
+    const stored = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    })
+    const { keptDraft, keepDraft } = await import('../drafts/kept')
+    handedBack({ type: 'chat.draft', chat: 'f1', parts: [{ text: 'build it' }], why: 'No.' })
+    // The window goes before the box took it: the kept draft is what the box gets next time.
+    expect(keptDraft('f1')).toBe('build it')
+    // Not over a draft kept already, nor for a chat that wasn't started (New chat's box).
+    keepDraft('f2', 'typed')
+    handedBack({ type: 'chat.draft', chat: 'f2', parts: [{ text: 'refused' }], why: 'No.' })
+    expect(keptDraft('f2')).toBe('typed')
+    handedBack({ type: 'chat.draft', chat: 'g1', parts: [{ text: 'gone' }], why: 'A', gone: true })
+    expect(keptDraft(null)).toBe('')
+    takeBack('f1')
+    takeBack('f2')
+    takeBack(null)
+    vi.unstubAllGlobals()
+    vi.stubGlobal('window', {})
+  })
+
   it('ignores one with nothing in it', () => {
     handedBack({ type: 'chat.draft', chat: 'c3', parts: [], why: 'x' })
     expect(takeBack('c3')).toBeUndefined()
