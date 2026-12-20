@@ -491,13 +491,13 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   max-width: 100%;
 }
 
-/* TasteCode's: a prompt's own controls come up over its bubble's top right corner (Sable's
-   place), in the space a turn leaves above it, so they never meet the line under the bubble. */
+/* A prompt's own controls beside its bubble, where the designer put them, held to its first
+   line (centred on a tall bubble they floated in the middle of it). */
 .yl-msg__acts {
   position: absolute;
-  z-index: 1;
-  bottom: calc(100% + 2px);
-  right: 2px;
+  top: 4px;
+  right: 100%;
+  padding-right: 6px;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -519,14 +519,23 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   background: var(--yl-soft);
   color: var(--nd-text);
   font: 400 14px / 22px var(--font-ui);
-  letter-spacing: -0.003em;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 /* TasteCode's: a new turn starts a little apart from the one before it, so turns read as units. */
 .yl-thread__col > * + * > .yl-msg:first-child {
-  margin-top: 8px;
+  margin-top: 2px;
+}
+
+/* A prompt's controls read as controls when they come up: the second text colour, the full one
+   under the pointer. */
+.yl-msg__acts .yl-act {
+  color: var(--nd-text-2);
+}
+
+.yl-msg__acts .yl-act:is(:hover, :focus-visible) {
+  color: var(--nd-text);
 }
 
 /* A line of the prompt that is a list item (BULLET in items.tsx) hangs its marker, so its
@@ -784,7 +793,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-md {
   color: var(--nd-text);
   font: 400 14px / 23px var(--font-ui);
-  letter-spacing: -0.003em;
   overflow-wrap: anywhere;
 }
 
@@ -800,6 +808,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-md > :last-child {
   margin-bottom: 0;
+}
+
+.yl-md :is(p, li) {
+  text-wrap: pretty;
 }
 
 .yl-md p {
