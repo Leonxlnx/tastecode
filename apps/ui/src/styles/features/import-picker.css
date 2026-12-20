@@ -295,10 +295,18 @@
   height: 20px;
 }
 
+/* One sign at a time: the last leaves in 60 ms, the next arrives from 50 ms. */
 .yl-ip__slot > * {
   grid-area: 1 / 1;
   opacity: 0;
-  transition: opacity 150ms var(--ease-out);
+  transition: opacity 60ms ease-in;
+}
+
+.yl-ip__agent:is([data-run='on'], [data-run='off']) .yl-switch,
+.yl-ip__agent[data-run='active'] .yl-ip__ring,
+.yl-ip__agent[data-run='queued'] .yl-ip__wait,
+.yl-ip__agent[data-run='in'] .yl-ip__tick-done {
+  transition: opacity 120ms var(--ease-out) 50ms;
 }
 
 .yl-ip__slot .yl-switch {
@@ -310,7 +318,13 @@
 .yl-ip .yl-switch {
   transition:
     background-color 150ms ease,
-    opacity 150ms var(--ease-out);
+    opacity 60ms ease-in;
+}
+
+.yl-ip .yl-ip__agent:is([data-run='on'], [data-run='off']) .yl-switch {
+  transition:
+    background-color 150ms ease,
+    opacity 120ms var(--ease-out) 50ms;
 }
 
 .yl-ip .yl-switch::after {
