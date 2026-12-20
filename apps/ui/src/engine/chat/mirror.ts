@@ -198,6 +198,8 @@ export class ChatMirror {
   /** The copy of each row last handed to the window, while the row is as it was then. */
   private readonly given = new Map<string, ChatItem>()
   private readonly devs = new Map<string, Dev>()
+  /** The "moved to another agent" lines, by item (`renameNotices`). */
+  private readonly notices = new Set<string>()
   /** Rows still being written or run, with the server's item behind each. */
   private readonly open = new Map<string, string | undefined>()
   /** Tools whose output grew since their row was last told. */
@@ -477,13 +479,17 @@ export class ChatMirror {
         return this.put({ id: item.id, kind: 'notice', text: item.text })
       }
       if (!notice) return
+      const fresh = !this.at.has(item.id)
       this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
-      return this.put({
+      this.notices.add(item.id)
+      this.put({
         id: item.id,
         kind: 'notice',
         text: this.noticeText(notice),
         ...(notice.reason === 'session_missing' ? { tone: 'warn' as const } : {}),
       })
+      if (fresh) this.aboveUnsent(item.id)
+      return
     }
     this.did(item, was)
   }
@@ -1119,6 +1125,26 @@ export class ChatMirror {
   }
 
   /** Moves a row to the chat's end. Events can't say that: the window gets the chat whole. */
+  /**
+   * A move to another agent is recorded before the message that asked for it reaches the
+   * server, but that message is already shown: the line goes above it, where reading the chat
+   * again puts it (the switch line stood under the message it was for while it happened).
+   */
+  private aboveUnsent(id: string): void {
+    const index = this.at.get(id)
+    if (index === undefined) return
+    let start = index
+    while (start > 0) {
+      const before = this.items[start - 1]!
+      if (before.kind !== 'user' || this.confirmed(before.id) || this.waiting.has(before.id)) break
+      start -= 1
+    }
+    if (start === index) return
+    this.items.splice(start, 0, ...this.items.splice(index, 1))
+    this.reindex()
+    this.resetOwed = true
+  }
+
   private toEnd(id: string): void {
     const index = this.at.get(id)
     if (index === undefined || index === this.items.length - 1) return
@@ -1162,6 +1188,25 @@ export class ChatMirror {
   /** A chat read anew keeps the plan choice the window made in the mirror it replaces. */
   keepPlanChoice(): void {
     this.planChosen = true
+  }
+
+  /** Words each "moved to another agent" line again, as `noticeText` says it now (the agents'
+      list came after the chat was read). True when a line changed. */
+  renameNotices(): boolean {
+    let changed = false
+    for (const id of this.notices) {
+      const dev = this.devs.get(id)
+      const notice = dev?.item.type === 'notice' ? dev.item.notice : undefined
+      if (!dev || !notice) continue
+      const index = this.at.get(dev.row)
+      const row = index === undefined ? undefined : this.items[index]
+      if (!row || row.kind !== 'notice') continue
+      const text = this.noticeText(notice)
+      if (row.text === text) continue
+      this.put({ ...row, text })
+      changed = true
+    }
+    return changed
   }
 
   patchInfo(info: Partial<ChatInfo>): void {

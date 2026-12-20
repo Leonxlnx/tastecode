@@ -24,6 +24,7 @@ import {
   holdForOffice,
   powershell,
 } from './office-hold.js'
+import { isOfficeHolder, officeNames, readSigner } from './office-launcher.js'
 
 const script = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -475,6 +476,97 @@ describe.runIf(process.platform === 'win32')('holdForOffice on this machine', ()
       office.kill()
     }
   }, 60000)
+  it('keeps holding when a program named like regular Office has THIS file open but fails the signature', async () => {
+    // A copy of node named WINWORD.EXE: the name the app watches, but not signed by Microsoft.
+    const signerScript = path.join(path.dirname(script), 'office-signer.ps1')
+    const lines: string[] = []
+    const ends: HoldEnd[] = []
+    const asked: Array<[string, boolean]> = []
+    const hold = await holdForOffice(
+      file,
+      script,
+      async (program) => {
+        const office = isOfficeHolder('.docx', program, await readSigner(program, signerScript))
+        asked.push([program, office])
+        return office
+      },
+      12000,
+      {
+        isStarter: () => false,
+        watch: officeNames('.docx'),
+        onEvent: (event) => ('end' in event ? ends.push(event.end) : lines.push(event.line)),
+      },
+    )
+    hold?.opened()
+    const fake = await standIn('WINWORD.EXE', OPEN_AND_WAIT, file)
+    try {
+      const found = () => lines.some((line) => /^HANDLES \d+@\d+ found \d+ via /.test(line))
+      for (let tries = 0; tries < 60 && !found(); tries++) await sleep(250)
+      expect(found()).toBe(true)
+      // Asked about it, refused by its signature: the hold stands until the ceiling.
+      for (let tries = 0; tries < 80 && asked.length === 0; tries++) await sleep(250)
+      expect(asked.some(([program, office]) => /WINWORD\.EXE$/i.test(program) && !office)).toBe(
+        true,
+      )
+      expect(await held()).toBe(true)
+      for (let tries = 0; tries < 60 && ends.length === 0; tries++) await sleep(250)
+      expect(ends.map((end) => end.reason)).toEqual(['ceiling'])
+    } finally {
+      fake.kill()
+    }
+  }, 60000)
+
+  it('asks the Restart Manager only while a watched program cannot be judged by its handles', async () => {
+    const elsewhere = path.join(dir, 'other-r.docx')
+    await writeFile(elsewhere, 'another file')
+    const office = await standIn('standin-r.exe', OPEN_AND_WAIT, elsewhere)
+    try {
+      const rmLines = async (helperArgs: string[]) => {
+        const lines: string[] = []
+        const hold = await holdForOffice(file, script, never, 60000, {
+          isStarter: (program) => /standin-r\.exe$/i.test(program),
+          watch: ['standin-r.exe'],
+          helperArgs,
+          onEvent: (event) => ('end' in event ? undefined : lines.push(event.line)),
+        })
+        hold?.opened()
+        await sleep(8000)
+        hold?.release()
+        return lines.filter((line) => line.startsWith('RM '))
+      }
+      // Judged by its handles (notfound): never asked (-1: no call made) in the first minute.
+      expect(await rmLines([])).toEqual(['RM -1 0'])
+      // Its handles refused: asked (234 with no one listed: only the helper itself has it open).
+      expect(await rmLines(['-RefuseChecks'])).toContain('RM 234 0')
+    } finally {
+      office.kill()
+    }
+  }, 60000)
+
+  it('drops a process whose own handle names another parent than the table (an id taken over)', async () => {
+    const lines: string[] = []
+    const ends: HoldEnd[] = []
+    const hold = await holdForOffice(file, script, never, 8000, {
+      isStarter: (program) => /standin-p\.exe$/i.test(program),
+      watch: ['standin-p.exe'],
+      helperArgs: ['-SkewSnapshotParents'],
+      onEvent: (event) => ('end' in event ? ends.push(event.end) : lines.push(event.line)),
+    })
+    hold?.opened()
+    // A Starter that has THIS file open: without the skew it is found and ends the hold
+    // ('lets go once an accepted Starter has THIS file open').
+    const office = await standIn('standin-p.exe', OPEN_AND_WAIT, file)
+    try {
+      for (let tries = 0; tries < 60 && ends.length === 0; tries++) await sleep(250)
+      // (The Restart Manager may still name it as a HOLDER: that way asks isOffice, here never.)
+      expect(lines.some((line) => /^RUNNING .*standin-p\.exe$/i.test(line))).toBe(false)
+      expect(lines.some((line) => line.startsWith('HANDLES '))).toBe(false)
+      expect(ends.map((end) => end.reason)).toEqual(['ceiling'])
+    } finally {
+      office.kill()
+    }
+  }, 60000)
+
   it('says ceiling when no Office program ever takes the file, and released when the app lets go', async () => {
     const ends: HoldEnd[] = []
     const first = await holdForOffice(file, script, never, 2000, {
