@@ -229,8 +229,8 @@ function at(u, v, from = ground) {
   return out.map((v) => Math.min(255, Math.max(0, v)))
 }
 
-/** One uniform exposure for the whole picture (the same everywhere, never local). */
-const EXPOSURE = Number(process.env.EXPOSURE ?? 0.8)
+/** The icon's own light (one uniform factor, the same everywhere). */
+const EXPOSURE = 1
 const NAVY = [22, 29, 54]
 const toLin = (v) => {
   const x = v / 255
@@ -294,6 +294,11 @@ function inGamut(L, C, h) {
  * light just inside it gain local contrast and colour (a lit band, one peak on the arc), the whole
  * picture one exposure step lower with a natural fall of value toward the page's edges.
  */
+const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from))
+/** OKLab hues (radians) the grade leans toward. */
+const PINK = -0.5
+const MAGENTA_H = -0.45
+const NAVY_H = -1.75
 function grade(u, v, k = EXPOSURE) {
   const iu = u - SHIFT * Math.sin(Math.PI * Math.min(1, Math.max(0, u)))
   const [L0, A, B] = oklab(at(iu, v))
@@ -301,25 +306,32 @@ function grade(u, v, k = EXPOSURE) {
   const C0 = Math.hypot(A, B)
   const h = Math.atan2(B, A)
   // Local contrast only where the picture is light (the ring and its inner band): the darks stay clean.
-  const L1 = L0 + 0.5 * smooth(0.58, 0.8, Ls) * (L0 - Ls)
-  // Pale tones gain colour, so the band inside the ring reads as lit pink-lavender, never chalky.
-  // Pale, greyish tones (the icon's light inside the ring) become a saturated pink-lavender: chroma
-  // raised to a floor, hue drawn toward the icon's lavender-pink where the original hue is weak.
-  const pale = smooth(0.55, 0.78, L1) * smooth(0.12, 0.04, C0)
-  const C1 = Math.max(C0 * 1.12, 0.14 * smooth(0.5, 0.75, L1))
-  const LAVENDER_PINK = -0.72 // OKLab hue of #d28ae6, radians
-  const dh = Math.atan2(Math.sin(LAVENDER_PINK - h), Math.cos(LAVENDER_PINK - h))
-  const h1 = h + dh * pale
+  let L = L0 + 0.5 * smooth(0.58, 0.8, Ls) * (L0 - Ls)
+  // Nothing grey: light and mid tones get a chroma floor, and weak hues lean to the icon's pink-lilac.
+  const pale = smooth(0.5, 0.75, L) * smooth(0.14, 0.04, C0)
+  let C = Math.max(C0 * (1 + 0.1 * smooth(0.55, 0.8, L)), 0.16 * smooth(0.45, 0.72, L))
+  let hue = h + turn(h, PINK) * pale
+  // The bottom right's darks lean to the icon's navy, never maroon.
+  const dark = smooth(0.42, 0.22, L) * smooth(0.55, 0.95, u) * smooth(0.55, 0.95, v)
+  hue += turn(hue, NAVY_H) * dark * 0.8
+  // The ring (an ellipse round (-10 %, 80 %) of the icon): a narrow bright magenta line on its outer
+  // edge, strongest at the top, and one pale pink haze inside it near the top centre.
+  const r = Math.hypot((iu + 0.1) / 0.92, (v - 0.8) / 0.95)
+  const rim = Math.exp(-(((r - 1.03) / 0.014) ** 2)) * (1 - 0.45 * v)
+  L += 0.1 * rim
+  C = C + (0.22 - C) * 0.6 * rim
+  hue += turn(hue, MAGENTA_H) * rim
+  const haze = Math.exp(-(((iu - 0.46) / 0.15) ** 2 + ((v - 0.13) / 0.1) ** 2))
+  L += 0.09 * haze
+  hue += turn(hue, PINK) * haze * 0.6
   const edge = Math.min(1, Math.hypot((u - 0.5) / 0.5, (v - 0.5) / 0.5) / Math.SQRT2)
-  const L2 = L1 * k * (1 - 0.1 * edge * edge)
-  return inGamut(L2, C1, h1)
+  return inGamut(L * k * (1 - 0.08 * edge * edge), C, hue)
 }
-
 const LOOKS = {
   logo: (u, v) => grade(u, v),
   // The same picture, one uniform step darker and a little less saturated, for calmer panels.
   deeper: (u, v) => {
-    const p = grade(u, v, EXPOSURE * 0.75)
+    const p = grade(u, v, EXPOSURE * 0.68)
     const luma = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
     return mix(p, [luma, luma, luma], 0.12)
   },

@@ -119,14 +119,14 @@ describe('Settings › Appearance', () => {
     expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"corner"')
     // One effect, with one strength.
     expect(checked('Effect')).toBe('None')
-    expect(q('input[aria-label="Effect strength"]')).toBeNull()
+    expect(q('input[aria-label="Effect amount"]')).toBeNull()
     await choose('Dither')
     expect(config.backdrop().effect).toBe('dither')
-    expect(q<HTMLInputElement>('input[aria-label="Effect strength"]')?.value).toBe('60')
-    await setSlider('Effect strength', 20)
+    expect(q<HTMLInputElement>('input[aria-label="Effect amount"]')?.value).toBe('60')
+    await setSlider('Effect amount', 20)
     expect(config.backdrop().effectAmount).toBe(20)
     // The animation instead: its own choices, no gradient look and no effect.
-    await choose('Animated')
+    await choose('Pattern')
     expect(config.backdrop().source).toBe('pattern')
     expect(named('radiogroup', 'Gradient')).toBeNull()
     expect(named('radiogroup', 'Effect')).toBeNull()
@@ -140,7 +140,7 @@ describe('Settings › Appearance', () => {
 
   it('takes a preset whole and shows it as the chosen one', async () => {
     const config = await open()
-    await choose('Animated')
+    await choose('Pattern')
     const vivid = [...page.querySelectorAll<HTMLElement>('.yl-bg__preset')].find((el) =>
       el.textContent?.includes('Vivid'),
     )!
@@ -155,7 +155,7 @@ describe('Settings › Appearance', () => {
 
   it('steps numbers within their range, landing on the step grid from an odd value', async () => {
     const config = await open()
-    await choose('Animated')
+    await choose('Pattern')
     await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][1]!)
     expect(config.backdrop().amount).toBe(22)
     await press(q('[aria-label="More amount"]'))
@@ -169,14 +169,14 @@ describe('Settings › Appearance', () => {
   // An amount of 0 draws nothing, so the choice reads Off then.
   it('turns off when the amount reaches 0, and choosing Animated brings that strength back', async () => {
     const config = await open()
-    await choose('Animated')
+    await choose('Pattern')
     for (let step = 0; step < 30 && config.backdrop().source !== 'off'; step += 1)
       await press(q('[aria-label="Less amount"]'))
     expect(config.backdrop().source).toBe('off')
     expect(checked('Background')).toBe('Off')
     const kept = config.backdrop().amount
     expect(kept).toBeGreaterThan(0)
-    await choose('Animated')
+    await choose('Pattern')
     expect(config.backdrop()).toMatchObject({ source: 'pattern', amount: kept })
   })
 
@@ -184,7 +184,7 @@ describe('Settings › Appearance', () => {
     localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'pattern', amount: 0 }))
     const config = await open()
     expect(checked('Background')).toBe('Off')
-    await choose('Animated')
+    await choose('Pattern')
     expect(config.backdrop()).toMatchObject({
       source: 'pattern',
       amount: config.DEFAULT_BACKDROP.amount,
@@ -193,7 +193,7 @@ describe('Settings › Appearance', () => {
 
   it('offers hue and saturation only for a custom colour, and the angle only for directional patterns', async () => {
     await open()
-    await choose('Animated')
+    await choose('Pattern')
     expect(q('[aria-label="Hue"]')).toBeNull()
     await press(named('radio', 'Custom'))
     expect(q('[aria-label="Hue"]')).not.toBeNull()
@@ -205,7 +205,7 @@ describe('Settings › Appearance', () => {
 
   it('resets to the default, which is the gradient', async () => {
     const config = await open()
-    await choose('Animated')
+    await choose('Pattern')
     await press(named('radio', 'Mint'))
     await press(
       [...page.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -214,7 +214,7 @@ describe('Settings › Appearance', () => {
     )
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
     expect(checked('Background')).toBe('Gradient')
-    await choose('Animated')
+    await choose('Pattern')
     expect(checkedPreset()).toBe('Quiet')
   })
 })
@@ -264,7 +264,7 @@ describe('Settings › Appearance › Picture', () => {
       [...page.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === name)
     expect(button('Change…')).toBeDefined()
     await act(async () => {
-      const input = q<HTMLInputElement>('input[aria-label="Picture strength"]')!
+      const input = q<HTMLInputElement>('input[aria-label="Picture brightness"]')!
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '45')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })

@@ -70,7 +70,7 @@ export function Appearance() {
       <div className="yl-set__sheet">
         <div className="yl-set__card yl-bg__card">
           {(cfg.source === 'gradient' || cfg.source === 'picture') && <LivePreview cfg={cfg} />}
-          <Row label="Background">
+          <div className="yl-bg__row yl-bg__row--choice">
             <Segments<BackdropSource>
               label="Background"
               value={on || cfg.source !== 'pattern' ? cfg.source : 'off'}
@@ -86,12 +86,12 @@ export function Appearance() {
               }
               options={[
                 { id: 'gradient', label: 'Gradient' },
-                { id: 'pattern', label: 'Animated' },
+                { id: 'pattern', label: 'Pattern' },
                 { id: 'picture', label: 'Picture' },
                 { id: 'off', label: 'Off' },
               ]}
             />
-          </Row>
+          </div>
           {cfg.source === 'gradient' && (
             <Row label="Gradient">
               <Segments<GradientLook>
@@ -106,33 +106,41 @@ export function Appearance() {
               />
             </Row>
           )}
-          {cfg.source === 'picture' && <PictureRows />}
-          {(cfg.source === 'gradient' || cfg.source === 'picture') && (
-            <>
-              <Row label="Effect">
-                <Segments<EffectKind>
-                  label="Effect"
-                  value={cfg.effect}
-                  onChange={(effect) => setBackdrop({ effect })}
-                  options={[
-                    { id: 'none', label: 'None' },
-                    { id: 'grain', label: 'Grain' },
-                    { id: 'dither', label: 'Dither' },
-                    { id: 'drift', label: 'Drift' },
-                  ]}
-                />
-              </Row>
-              {cfg.effect !== 'none' && (
-                <Slider
-                  label="Effect strength"
-                  value={cfg.effectAmount}
-                  onChange={(effectAmount) => setBackdrop({ effectAmount })}
-                />
-              )}
-            </>
-          )}
         </div>
-      </div>{' '}
+      </div>
+      {cfg.source === 'picture' && (
+        <div className="yl-set__sheet">
+          <div className="yl-set__card yl-bg__card">
+            <PictureRows />
+          </div>
+        </div>
+      )}
+      {(cfg.source === 'gradient' || cfg.source === 'picture') && (
+        <div className="yl-set__sheet">
+          <div className="yl-set__card yl-bg__card">
+            <Row label="Effect">
+              <Segments<EffectKind>
+                label="Effect"
+                value={cfg.effect}
+                onChange={(effect) => setBackdrop({ effect })}
+                options={[
+                  { id: 'none', label: 'None' },
+                  { id: 'grain', label: 'Grain' },
+                  { id: 'dither', label: 'Dither' },
+                  { id: 'drift', label: 'Drift' },
+                ]}
+              />
+            </Row>
+            {cfg.effect !== 'none' && (
+              <Slider
+                label="Effect amount"
+                value={cfg.effectAmount}
+                onChange={(effectAmount) => setBackdrop({ effectAmount })}
+              />
+            )}
+          </div>
+        </div>
+      )}{' '}
       {on && (
         <>
           <div className="yl-set__sheet">
@@ -527,7 +535,7 @@ function PictureRows() {
         </span>
       </div>
       <Slider
-        label="Picture strength"
+        label="Picture brightness"
         value={look.amount}
         onChange={(amount) => setPictureLook({ amount })}
       />
@@ -566,6 +574,10 @@ function LivePreview({ cfg }: { cfg: BackdropConfig }) {
         src={gradient ? GRADIENT_PICTURES[cfg.look] : pictureUrl}
         fit={gradient ? 'stretch' : 'cover'}
       />
+      <div className="yl-bg__mini">
+        <i className="yl-bg__mini-title" />
+        <i className="yl-bg__mini-box" />
+      </div>
     </div>
   )
 }
