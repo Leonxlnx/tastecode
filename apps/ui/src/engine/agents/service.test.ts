@@ -304,6 +304,42 @@ describe('agents service', () => {
     resetInstalls()
   })
 
+  // agy goes on into its own session once signed in: its terminal never ended by itself, and
+  // the row said "Signing in" until Cancel.
+  it('ends a CLI sign-in whose tool stays open once the account reads signed in', async () => {
+    resetInstalls()
+    const server = testServer()
+    const connection = createConnection(server.transport)
+    const heard: HostMessage[] = []
+    const service = createAgentsService({
+      connection,
+      roster: createRosterStore(connection),
+      emit: (one) => heard.push(one),
+      cliSignInCheckMs: 20,
+    })
+    const pi = () => {
+      const last = heard.filter((one) => one.type === 'agents.state').at(-1)
+      return last?.type === 'agents.state' ? last.agents.find((one) => one.id === 'pi') : undefined
+    }
+    service.handle({ type: 'agents.watch' })
+    await settle()
+    service.handle({ type: 'agents.signIn', agent: 'pi', account: 'default' })
+    await settle()
+    await new Promise((done) => setTimeout(done, 60))
+    await settle()
+    // Still signed out: it goes on, nothing is closed.
+    expect(asked(server.transport, 'terminal.close')).toEqual([])
+    expect(pi()?.accounts[0]?.signingIn).toBeDefined()
+
+    server.state.signedIn.add('pi@default')
+    await new Promise((done) => setTimeout(done, 80))
+    await settle()
+    expect(asked(server.transport, 'terminal.close')).toEqual([{ terminalId: 'login-term' }])
+    expect(pi()?.accounts[0]).toMatchObject({ signedIn: true })
+    expect(pi()?.accounts[0]?.signingIn).toBeUndefined()
+    resetInstalls()
+  })
+
   it('reads limits again when asked, and takes pushed ones as they come', async () => {
     const { service, transport, agent } = start()
     service.handle({ type: 'agents.watch' })
