@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,6 +15,7 @@ import path from 'node:path'
 import { PRODUCT_NAME, type ThreadInboxStatus } from '@harness/contracts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { RunGroups, type RunCheckout, type RunGroupStarts } from './run-groups.js'
+import { restoreBackup } from './run-keep.js'
 import { Store } from './store.js'
 import { createWorktree, removeWorktree } from './worktree.js'
 import { runGitCommand, type GitCommand } from './workspace-git.js'
@@ -496,5 +498,36 @@ describe('keeping a run', { timeout: 120_000 }, () => {
     expect(after.runs[1]!.checkoutRemoved).toBe(true)
     expect(git(repo, 'show', `${run.branch}:wip.txt`)).toBe('wip')
     expect(fake.removed.at(-1)).toEqual({ threadId: run.threadId, force: false })
+  })
+
+  it('counts a file that still holds its saved bytes as put back, even when it cannot be written', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'keep-restore-'))
+    const backup = path.join(root, '.backup')
+    mkdirSync(backup)
+    try {
+      // The apply could not replace held.txt (held open by another program), so it is
+      // unchanged; changed.txt was changed and cannot be written back.
+      writeFileSync(path.join(root, 'held.txt'), 'as before\n')
+      writeFileSync(path.join(backup, '0.bin'), 'as before\n')
+      writeFileSync(path.join(root, 'changed.txt'), 'half applied\n')
+      writeFileSync(path.join(backup, '1.bin'), 'as before\n')
+      chmodSync(path.join(root, 'held.txt'), 0o444)
+      chmodSync(path.join(root, 'changed.txt'), 0o444)
+      writeFileSync(
+        path.join(backup, 'manifest.json'),
+        JSON.stringify({
+          root,
+          entries: [
+            { path: 'held.txt', existed: true, copy: '0.bin' },
+            { path: 'changed.txt', existed: true, copy: '1.bin' },
+          ],
+          createdDirs: [],
+        }),
+      )
+      expect(restoreBackup(backup)).toEqual(['changed.txt'])
+    } finally {
+      for (const name of ['held.txt', 'changed.txt']) chmodSync(path.join(root, name), 0o644)
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
