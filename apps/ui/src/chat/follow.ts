@@ -110,15 +110,16 @@ export function followEnd(
       clamped = false
       if (stuck) return onFar?.(end() - box.scrollTop)
     }
-    // Where the follower itself put the view: its own scroll event. With no frame of its own
-    // asked for (it reached the end and rested), that event can arrive after the next text was
-    // laid out (scroll events run before the ResizeObserver), and the new text's height read as
-    // the reader having scrolled away from the end: it stopped following for the whole reply.
-    if ((stuck || frame) && Math.abs(box.scrollTop - put) <= 2) return onFar?.(end() - box.scrollTop)
     if (frame) {
+      if (Math.abs(box.scrollTop - put) <= 2) return onFar?.(end() - box.scrollTop)
       cancelAnimationFrame(frame)
       frame = 0
     }
+    // Where the follower itself put the view: its own scroll event, also with no frame of its own
+    // asked for (it reached the end and rested). That event can arrive after the next text was
+    // laid out (scroll events run before the ResizeObserver), and the new text's height read as
+    // the reader having scrolled away from the end: it stopped following for the whole reply.
+    if (stuck && Math.abs(box.scrollTop - put) <= 2) return onFar?.(end() - box.scrollTop)
     const far = end() - box.scrollTop
     stuck = far < NEAR
     if (!stuck) walks.held = false
