@@ -1,0 +1,416 @@
+/**
+ * What an agent writes, drawn: Markdown, read by hand into React elements (nothing an agent
+ * writes is set as HTML, so nothing it writes can run; a formula is KaTeX's own markup, with
+ * trust off: MathFormula.tsx). Written for text that's still arriving:
+ * a code block not yet closed is drawn as one, and a block that hasn't changed isn't drawn
+ * again as more text comes in under it.
+ *
+ * It reads what agents actually write: paragraphs (a line break stays a line break),
+ * headings, lists (nested, numbered, task boxes), fenced code with a Copy button, quotes,
+ * tables, rules, formulas (`$$…$$`, `\[…\]`); and in a line: code, bold, italic,
+ * strikethrough, links and formulas (`\(…\)`, `$…$`; math.ts says what counts). A web link
+ * opens in the app's browser (Ctrl/⌘+click: your own); a file the chat's folder has, named
+ * in code, a link or the text, opens in the panel's Files once the reply has settled
+ * (features/links). It never takes the window anywhere. Styles: chat.css.
+ */
+import { useContext, useEffect, type ReactNode } from 'react'
+import {
+  FileLink,
+  FilesRoot,
+  proseFiles,
+  useSettledReply,
+  WebLink,
+} from '../features/links/ChatLinks'
+import { parseFileRef, parseFolderRef, webLinkKind } from '../features/links/refs'
+import { CodeBlock } from './CodeBlock'
+import { Glide } from './glide'
+import { MermaidBlock } from './Mermaid'
+import {
+  displayMathAt,
+  DISPLAY_OPEN,
+  INLINE_MATH,
+  isBracketFormula,
+  isDollarFormula,
+  holdOpenFormula,
+  mayHaveMath,
+  openDisplay,
+} from './math'
+import { loadMath, MathFormula } from './MathFormula'
+import { PictureChat, ReplyPictures } from './ReplyPicture'
+import { Visual } from './Visual'
+
+type Item = { blocks: Block[]; task: boolean | null }
+
+type Block =
+  | { kind: 'p'; text: string }
+  | { kind: 'h'; level: number; text: string }
+  | { kind: 'code'; lang: string; text: string; closed: boolean }
+  | { kind: 'quote'; blocks: Block[] }
+  | { kind: 'list'; ordered: boolean; start: number; items: Item[] }
+  | { kind: 'table'; head: string[]; rows: string[][] }
+  | { kind: 'hr' }
+  | { kind: 'math'; tex: string; source: string }
+
+const FENCE = /^(\s*)(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/
+const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
+const BULLET = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/
+const TASK = /^\[([ xX])\]\s+/
+const DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
+
+const cells = (line: string) =>
+  line
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replaceAll('\\|', '|'))
+
+function parse(source: string): Block[] {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n')
+  const blocks: Block[] = []
+  let at = 0
+  while (at < lines.length) {
+    const line = lines[at]!
+    if (!line.trim()) {
+      at++
+      continue
+    }
+    const fence = FENCE.exec(line)
+    if (fence) {
+      const [, indent = '', mark = '', lang = ''] = fence
+      const body: string[] = []
+      at++
+      while (
+        at < lines.length &&
+        !new RegExp(`^\\s*${mark[0]}{${mark.length},}\\s*$`).test(lines[at]!)
+      )
+        body.push(lines[at++]!.replace(new RegExp(`^\\s{0,${indent.length}}`), ''))
+      const closed = at < lines.length
+      at++
+      blocks.push({ kind: 'code', lang, text: body.join('\n'), closed })
+      continue
+    }
+    const math = displayMathAt(lines, at)
+    if (math) {
+      blocks.push({ kind: 'math', tex: math.tex, source: math.source })
+      at = math.end
+      continue
+    }
+    const heading = HEADING.exec(line)
+    if (heading) {
+      blocks.push({ kind: 'h', level: heading[1]!.length, text: heading[2]! })
+      at++
+      continue
+    }
+    if (RULE.test(line)) {
+      blocks.push({ kind: 'hr' })
+      at++
+      continue
+    }
+    if (/^\s{0,3}>/.test(line)) {
+      const body: string[] = []
+      while (at < lines.length && /^\s{0,3}>/.test(lines[at]!))
+        body.push(lines[at++]!.replace(/^\s{0,3}>\s?/, ''))
+      blocks.push({ kind: 'quote', blocks: parse(body.join('\n')) })
+      continue
+    }
+    if (line.includes('|') && DIVIDER.test(lines[at + 1] ?? '')) {
+      const head = cells(line)
+      const rows: string[][] = []
+      at += 2
+      while (at < lines.length && lines[at]!.includes('|') && lines[at]!.trim())
+        rows.push(cells(lines[at++]!))
+      blocks.push({ kind: 'table', head, rows })
+      continue
+    }
+    const bullet = BULLET.exec(line)
+    if (bullet) {
+      const indent = bullet[1]!.length
+      const ordered = /\d/.test(bullet[2]!)
+      const items: Item[] = []
+      while (at < lines.length) {
+        const first = BULLET.exec(lines[at]!)
+        if (!first || first[1]!.length !== indent || /\d/.test(first[2]!) !== ordered) break
+        const inset = indent + first[2]!.length + 1
+        let words = first[3]!
+        const task = TASK.exec(words)
+        if (task) words = words.slice(task[0].length)
+        const body = [words]
+        at++
+        while (at < lines.length) {
+          const next = lines[at]!
+          const blank = !next.trim()
+          const deeper = next.search(/\S/) > indent
+          if (blank) {
+            const after = lines.slice(at + 1).find((one) => one.trim())
+            if (after === undefined || after.search(/\S/) <= indent) break
+          } else if (!deeper) break
+          body.push(next.slice(Math.min(inset, Math.max(0, next.search(/\S/)))))
+          at++
+        }
+        items.push({ blocks: parse(body.join('\n')), task: task ? task[1] !== ' ' : null })
+      }
+      blocks.push({ kind: 'list', ordered, start: parseInt(bullet[2]!, 10) || 1, items })
+      continue
+    }
+    const body = [line]
+    at++
+    while (at < lines.length) {
+      const next = lines[at]!
+      if (!next.trim() || FENCE.test(next) || HEADING.test(next) || RULE.test(next)) break
+      if (/^\s{0,3}>/.test(next) || BULLET.test(next)) break
+      if (DISPLAY_OPEN.test(next) && displayMathAt(lines, at)) break
+      body.push(next)
+      at++
+    }
+    blocks.push({ kind: 'p', text: body.join('\n') })
+  }
+  return blocks
+}
+
+/** Code spans first (no formula starts inside one), then formulas (math.ts), links, emphasis
+    and escapes (`\$` is a dollar). */
+const INLINE = new RegExp(
+  [
+    /(`+)([\s\S]+?)\1/.source,
+    INLINE_MATH,
+    /\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>]+)|\*\*(\S[\s\S]*?)\*\*|__(\S[\s\S]*?)__|~~(\S[\s\S]*?)~~|\*([^\s*][\s\S]*?)\*|(?<!\w)_([^\s_][\s\S]*?)_(?!\w)|\\([\\`*_{}[\]()#+\-.!~|>$])/
+      .source,
+  ].join('|'),
+  'g',
+)
+
+/** Punctuation that sits close against a code span before it. */
+const TIGHT_AFTER = /^[,.:;!?)\]]$/
+
+/** `root`: the chat's folder, once the text has settled: files it names become links. */
+function inline(text: string, key = '', root: string | null = null): ReactNode[] {
+  const out: ReactNode[] = []
+  let last = 0
+  const words = (piece: string, at: number) =>
+    root ? out.push(...proseFiles(piece, root, `${key}${at}`)) : out.push(piece)
+  for (const match of text.matchAll(INLINE)) {
+    const at = match.index
+    if (at > last) words(text.slice(last, at), last)
+    const [whole, , code, twin, bracket, paren, dollar] = match
+    const [label, url, bare, bold, bold2, strike, em, em2, escaped] = match.slice(7)
+    const k = `${key}${at}`
+    if (twin !== undefined || paren !== undefined)
+      out.push(<MathFormula key={k} tex={(twin ?? paren)!.trim()} source={whole} display={false} />)
+    else if (bracket !== undefined) {
+      if (isBracketFormula(bracket))
+        out.push(<MathFormula key={k} tex={bracket.trim()} source={whole} display />)
+      else out.push('[', ...inline(bracket, `${k}.`, root), ']')
+    } else if (dollar !== undefined) {
+      if (isDollarFormula(dollar))
+        out.push(<MathFormula key={k} tex={dollar} source={whole} display={false} />)
+      else words(whole, at)
+    } else if (code !== undefined) {
+      const shown = code.trim() || code
+      const file = root ? (parseFileRef(shown) ?? parseFolderRef(shown)) : null
+      // Right before a comma, a colon or a full stop the pill's own padding read as a space.
+      const tight = TIGHT_AFTER.test(text.charAt(at + whole.length)) || undefined
+      out.push(
+        root && file ? (
+          <FileLink key={k} root={root} file={file}>
+            <code data-tight={tight}>{shown}</code>
+          </FileLink>
+        ) : (
+          <code key={k} data-tight={tight}>
+            {shown}
+          </code>
+        ),
+      )
+    } else if (label !== undefined && url !== undefined) {
+      const file =
+        root && !webLinkKind(url) ? (parseFileRef(url, true) ?? parseFolderRef(url, true)) : null
+      out.push(
+        root && file ? (
+          <FileLink key={k} root={root} file={file}>
+            {inline(label, `${k}.`)}
+          </FileLink>
+        ) : (
+          <WebLink key={k} url={url}>
+            {inline(label, `${k}.`)}
+          </WebLink>
+        ),
+      )
+    } else if (bare !== undefined) {
+      // An address ends before the punctuation that follows it.
+      const address = bare.replace(/[.,;:!?)\]}'"]+$/, '')
+      out.push(
+        <WebLink key={k} url={address}>
+          {address}
+        </WebLink>,
+      )
+      if (address.length < bare.length) out.push(bare.slice(address.length))
+    } else if (bold !== undefined || bold2 !== undefined)
+      out.push(<strong key={k}>{inline(bold ?? bold2!, `${k}.`, root)}</strong>)
+    else if (strike !== undefined) out.push(<s key={k}>{inline(strike, `${k}.`, root)}</s>)
+    else if (em !== undefined || em2 !== undefined)
+      out.push(<em key={k}>{inline(em ?? em2!, `${k}.`, root)}</em>)
+    else if (escaped !== undefined) out.push(escaped)
+    last = at + whole.length
+  }
+  if (last < text.length) words(text.slice(last), last)
+  return out
+}
+
+function BlockView({ block }: { block: Block }): ReactNode {
+  const root = useContext(FilesRoot)
+  switch (block.kind) {
+    case 'p':
+      return (
+        <ReplyPictures text={block.text}>
+          <p>{inline(block.text, '', root)}</p>
+        </ReplyPictures>
+      )
+    case 'h': {
+      const Tag = `h${Math.min(block.level + 1, 6)}` as 'h2'
+      return <Tag data-level={block.level}>{inline(block.text, '', root)}</Tag>
+    }
+    case 'code':
+      // The two blocks that can change height all at once while the answer streams.
+      if (block.lang === 'visual')
+        return (
+          <Glide of="visual">
+            <Visual source={block.text} open={!block.closed} />
+          </Glide>
+        )
+      if (block.lang.toLowerCase() === 'mermaid')
+        return (
+          <Glide of="code">
+            <MermaidBlock text={block.text} closed={block.closed} />
+          </Glide>
+        )
+      return <CodeBlock lang={block.lang} text={block.text} closed={block.closed} />
+    case 'quote':
+      return (
+        <blockquote>
+          <Blocks blocks={block.blocks} />
+        </blockquote>
+      )
+    case 'hr':
+      return <hr />
+    case 'math':
+      return (
+        <div className="yl-md__math">
+          <MathFormula tex={block.tex} source={block.source} display />
+        </div>
+      )
+    case 'list': {
+      const Tag = block.ordered ? 'ol' : 'ul'
+      return (
+        <Tag {...(block.ordered && block.start !== 1 ? { start: block.start } : {})}>
+          {block.items.map((item, i) => (
+            <li key={i} data-task={item.task === null ? undefined : item.task ? 'done' : 'open'}>
+              {item.task !== null && <span className="yl-md__box" aria-hidden />}
+              <Blocks blocks={item.blocks} />
+            </li>
+          ))}
+        </Tag>
+      )
+    }
+    case 'table':
+      return (
+        <div className="yl-md__table">
+          <table>
+            <thead>
+              <tr>
+                {block.head.map((cell, i) => (
+                  <th key={i}>{inline(cell, '', root)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, r) => (
+                <tr key={r}>
+                  {block.head.map((_, c) => (
+                    <td key={c}>{inline(row[c] ?? '', '', root)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )
+  }
+}
+
+function Blocks({ blocks }: { blocks: Block[] }) {
+  return blocks.map((block, i) => <BlockView key={i} block={block} />)
+}
+
+function Chunk({ source }: { source: string }) {
+  // KaTeX starts loading as soon as a formula may be coming, so it has usually arrived by the
+  // time the formula closes and draws once.
+  const math = mayHaveMath(source)
+  useEffect(() => {
+    if (math) void loadMath()
+  }, [math])
+  return <Blocks blocks={parse(source)} />
+}
+
+function chunks(text: string): string[] {
+  const out: string[] = []
+  let piece: string[] = []
+  let fence: string | null = null
+  /** The close of a display formula still open: it stays one chunk across blank lines. */
+  let math: string | null = null
+  let blank = false
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  for (const line of lines) {
+    const mark = FENCE.exec(line)?.[2]
+    if (fence) {
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null
+    } else if (math) {
+      if (mark) {
+        math = null
+        fence = mark
+      } else if (line.includes(math)) math = null
+    } else if (mark) fence = mark
+    else if ((math = openDisplay(line))) {
+      if (blank && !/^\s/.test(line)) {
+        out.push(piece.join('\n'))
+        piece = []
+      }
+    } else if (!line.trim()) {
+      blank = piece.length > 0
+      if (blank) piece.push(line)
+      continue
+    } else if (blank && !/^\s/.test(line) && !BULLET.test(line) && !/^\s{0,3}>/.test(line)) {
+      out.push(piece.join('\n'))
+      piece = []
+    }
+    blank = false
+    piece.push(line)
+  }
+  if (piece.length) out.push(piece.join('\n'))
+  return out
+}
+
+/** `chat`: the chat it's in, where its pictures are read from (ReplyPicture.tsx). `live`:
+    still streaming, so the files it names aren't looked at yet. */
+export function Markdown({ text, chat, live }: { text: string; chat?: string; live?: boolean }) {
+  const folder = useContext(FilesRoot)
+  useSettledReply(!!live, folder)
+  const parts = chunks(text)
+  // While the reply arrives, a formula that has opened but not closed stays out of sight (math.ts).
+  const held = live && parts.length ? holdOpenFormula(parts[parts.length - 1]!) : null
+  if (held) {
+    if (held.shown.trim()) parts[parts.length - 1] = held.shown
+    else parts.pop()
+  }
+  return (
+    <PictureChat value={chat}>
+      <FilesRoot value={live ? null : folder}>
+        <div className="yl-md">
+          {parts.map((source, i) => (
+            <Chunk key={i} source={source} />
+          ))}
+          {held?.placeholder && <div className="yl-md__math yl-math--pending" aria-hidden="true" />}
+        </div>
+      </FilesRoot>
+    </PictureChat>
+  )
+}

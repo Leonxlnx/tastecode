@@ -1,0 +1,190 @@
+import { reducedMotion } from '../pages/motion'
+import { AFTER_STALL_MS, STALL_MS, stalls } from './reveal-clock'
+
+const FOLLOW_MS = 70
+// After a stall (two of its own frames, or the reveal clock's, STALL_MS apart) the follower
+// jumps to the end for AFTER_STALL_MS instead of gliding (see `stalls`).
+const NEAR = 48
+/** The most the follower's own glide moves the view in one frame near the end (a long frame or
+    a chunk of text laid out at once used to give a step of 45 px or more); a block walking to
+    its height adds its own step (glide.tsx, 16 px). Further away (sent to the end: Latest, a
+    message sent; text that came faster than that after a stalled window) an eighth of the way. */
+const STEP = 20
+
+/**
+ * A block of the column changed its height by `detail` pixels this frame on its way to a new
+ * size (glide.tsx): the follower moves the view by as much in the same frame, so what is under
+ * the block (the newest line) stays where it is.
+ */
+export const GREW = 'yl-grew'
+
+/** Far behind the end (a chunk of text laid out at once), the follower has blocks wait with
+    their walk (glide.tsx) and takes their share of the frame itself: FAR_STEP instead of
+    STEP, from the frame after it asked, when no block walks any more. */
+export const walks = { held: false }
+const FAR_STEP = 36
+/** What a walking block moves in a frame (glide.tsx). */
+const WALK = 16
+
+/** Each follower's answer to: is it still gliding to the end? (A finished turn's work folds up only
+    once the view rests at the end, items.tsx Work: at rest the browser keeps the last words in
+    place when the column gets shorter above them.) */
+const followers = new Set<() => boolean>()
+/** Some view is still gliding to its end. */
+export const gliding = () => [...followers].some((glides) => glides())
+
+export type Follower = {
+  toEnd: (anyway?: boolean) => void
+  /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
+      scroll away from it does. */
+  hold: () => void
+  stop: () => void
+}
+
+export function followEnd(
+  box: HTMLElement,
+  inner: HTMLElement,
+  onFar?: (far: number) => void,
+): Follower {
+  let stuck = true
+  let frame = 0
+  let at = 0
+  let last = 0
+  let put = -1
+  // What blocks above the end grew since the last layout (GREW), and the box's height then.
+  let grew = 0
+  let tall = box.clientHeight
+  // Sent to the end (Latest, a message sent): it glides there however far away it is.
+  let sent = false
+  // The column got shorter under the view: the scroll event the browser sends for it is ours.
+  let clamped = false
+  const end = () => box.scrollHeight - box.clientHeight
+  const place = (top: number) => {
+    at = top
+    put = Math.round(top)
+    box.scrollTop = top
+  }
+  const tick = (now: number) => {
+    frame = 0
+    if (!stuck) return
+    const gap = end() - at
+    if (gap < 0.5) {
+      walks.held = false
+      sent = false
+      return place(end())
+    }
+    if (now - last > STALL_MS || now - stalls.at < AFTER_STALL_MS) {
+      last = now
+      walks.held = false
+      place(end())
+      frame = requestAnimationFrame(tick)
+      return
+    }
+    const passed = Math.min(64, Math.max(1, now - last))
+    last = now
+    const move = gap * (1 - Math.exp(-passed / FOLLOW_MS))
+    const behind = gap > 3 * STEP
+    const free = behind && walks.held
+    walks.held = behind
+    // Behind with the walks waiting, it moves at FAR_STEP per 60th of a second whatever the
+    // display's frame rate (at 120 Hz the curve alone gave 12 px a frame).
+    const fast = free ? Math.max(move, Math.min(gap, (FAR_STEP * passed) / 16)) : move
+    // While blocks still walk (not held yet), they may add their WALK to this frame after it: its
+    // own step leaves room for that under 40 px, and a pixel for the view snapping to the
+    // screen's pixels (sent to the end, it goes an eighth of the way).
+    const glide = Math.max(free ? FAR_STEP : STEP, gap / 8)
+    const own = free || sent ? glide : Math.min(40 - WALK - 1, glide)
+    place(at + Math.min(fast, own))
+    frame = requestAnimationFrame(tick)
+  }
+  const toEnd = (anyway = false) => {
+    if (anyway) {
+      stuck = true
+      sent = true
+    }
+    if (!stuck) return
+    if (reducedMotion()) return place(end())
+    if (frame) return
+    at = box.scrollTop
+    last = performance.now() - 16
+    frame = requestAnimationFrame(tick)
+  }
+  const onScroll = () => {
+    // The browser pulled the view up because the column got shorter (a line above the end went
+    // away): that scroll event can arrive after the next growth was laid out, and then read as
+    // the reader having scrolled away. It is the follower's own, still at the end.
+    if (clamped) {
+      clamped = false
+      if (stuck) return onFar?.(end() - box.scrollTop)
+    }
+    // Its own scroll is never the reader's, with a frame asked for or not: the scroll event
+    // comes in the next frame, and text laid out by then (a long frame on a slow machine) put
+    // the end more than NEAR away, so the follower stopped following for the rest of the answer.
+    if ((frame || stuck) && Math.abs(box.scrollTop - put) <= 2)
+      return onFar?.(end() - box.scrollTop)
+    if (frame) {
+      cancelAnimationFrame(frame)
+      frame = 0
+    }
+    const far = end() - box.scrollTop
+    stuck = far < NEAR
+    if (!stuck) walks.held = false
+    onFar?.(far)
+  }
+  const onGrew = (event: Event) => {
+    grew += (event as CustomEvent<number>).detail
+  }
+  // After layout and before the frame is drawn: what moved the end without new text (a block
+  // above it walking to its new height, the box getting shorter because the dock grew) is
+  // followed in this same frame, so the newest line is never drawn under the chat box; new text
+  // at the end is glided to.
+  const watch = new ResizeObserver(() => {
+    if (stuck && put > end() + 0.5) {
+      clamped = true
+      at = put = Math.round(box.scrollTop)
+    }
+    const now = box.clientHeight
+    const shift = grew + Math.max(0, tall - now)
+    grew = 0
+    tall = now
+    if (inner.querySelector('[data-stay]')) return
+    // More than the box shows laid out at once while following (what piled up while the window
+    // drew slowly or not at all): at a glide's pace the newest line stayed under the chat box.
+    const behind = end() - (frame ? at : box.scrollTop)
+    if (stuck && (performance.now() - stalls.at < AFTER_STALL_MS || (!sent && behind > now))) {
+      walks.held = false
+      place(end())
+      // With its frame asked for, the scroll this causes is known as its own: text laid out
+      // before that scroll event no longer reads as the reader scrolling away from the end.
+      return toEnd()
+    }
+    if (stuck && shift > 0 && !reducedMotion())
+      place(Math.min(end(), (frame ? at : box.scrollTop) + shift))
+    toEnd()
+  })
+  const glides = () => stuck && frame !== 0
+  followers.add(glides)
+  watch.observe(inner)
+  watch.observe(box)
+  inner.addEventListener(GREW, onGrew)
+  box.addEventListener('scroll', onScroll, { passive: true })
+  place(end())
+  return {
+    toEnd,
+    hold: () => {
+      stuck = false
+      sent = false
+      walks.held = false
+      cancelAnimationFrame(frame)
+      frame = 0
+    },
+    stop: () => {
+      followers.delete(glides)
+      walks.held = false
+      watch.disconnect()
+      inner.removeEventListener(GREW, onGrew)
+      box.removeEventListener('scroll', onScroll)
+      cancelAnimationFrame(frame)
+    },
+  }
+}

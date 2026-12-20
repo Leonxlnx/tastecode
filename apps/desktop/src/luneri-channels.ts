@@ -1,0 +1,34 @@
+/** IPC channels between the luneri bridge (preload) and main. One list so both sides agree. */
+export const LUNERI_CHANNELS = {
+  hostConnect: 'luneri:hostConnect',
+  hostPort: 'luneri:hostPort',
+  openFolder: 'luneri:openFolder',
+  fullScreen: 'luneri:fullScreen',
+  maximized: 'luneri:maximized',
+  trash: 'luneri:trash',
+  reveal: 'luneri:reveal',
+  popOut: 'luneri:popOut',
+  pin: 'luneri:pin',
+  notify: 'luneri:notify',
+  notificationClick: 'luneri:notificationClick',
+  minimize: 'luneri:minimize',
+  toggleMaximize: 'luneri:toggleMaximize',
+  close: 'luneri:close',
+  /** The interface's light or dark choice; answers whether the window is dark. */
+  theme: 'luneri:theme',
+  /** A menu item, as the key press the page listens for (luneri-menu.ts). */
+  key: 'luneri:key',
+  /** A menu item the page does as a command of its own, with no key (luneri-menu.ts). */
+  command: 'luneri:command',
+  /** A web address the page opens in a top tab of its own (a link's native menu). */
+  openTab: 'luneri:openTab',
+} as const
+
+/** The window message the page's host.ts waits for (apps/ui/src/host.ts). */
+export const HOST_PORT_MESSAGE = 'yolren:host-port'
+
+/** The window message a page command arrives as (apps/ui/src/desktopMenu.ts). */
+export const MENU_COMMAND_MESSAGE = 'tastecode:menu'
+
+/** The window message a web address to open in a top tab arrives as (apps/ui/src/tabAsk.ts). */
+export const OPEN_TAB_MESSAGE = 'tastecode:open-tab'

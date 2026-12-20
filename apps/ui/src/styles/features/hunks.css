@@ -1,0 +1,94 @@
+/* ---------- Keep or undo a hunk in Changes (features/review/hunks.tsx) ----------
+   Leon's ask of 17 December. Built from what the diff and its line comments already use: the
+   quiet text buttons (.yl-set__btn) at the end of a hunk's header line and over the file's
+   diff, the review row's measures for the file's line, and the quiet and warn text colours for
+   what was undone or refused. No colour, font or icon of its own. */
+
+.f-hunk-acts {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding-right: 6px;
+}
+
+/* In a header line (18px), the buttons sit in it without making it taller than its margin. */
+.f-hunk-acts .yl-set__btn,
+.f-hunk-file .yl-set__btn,
+.f-hunk-note .yl-set__btn {
+  height: 22px;
+  margin: -2px 0;
+  padding: 0 8px;
+  font: 400 12px / 1 var(--font-ui);
+}
+
+.f-hunk-acts .yl-set__btn:disabled,
+.f-hunk-file .yl-set__btn:disabled,
+.f-hunk-note .yl-set__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.f-hunk-acts .yl-set__btn:disabled::before,
+.f-hunk-file .yl-set__btn:disabled::before,
+.f-hunk-note .yl-set__btn:disabled::before {
+  display: none;
+}
+
+.f-hunk-kept,
+.f-hunk-file__state {
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+}
+
+.f-hunk-kept {
+  padding: 0 6px;
+}
+
+/* The file's line: over its diff, lined up with the diff's own left edge. */
+.f-hunk-file {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  margin: 2px 0 0 10px;
+  padding-left: 10px;
+}
+
+/* What was undone, with Put back, over the list. */
+.f-hunk-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 6px;
+}
+
+.f-hunk-note {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  padding-left: 10px;
+  animation: yl-np-row 280ms var(--yl-pop) backwards;
+}
+
+.f-hunk-note__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 12.5px / 18px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-hunk-note[data-tone='warn'] .f-hunk-note__text {
+  color: var(--yl-warn);
+  white-space: normal;
+}
+
+:is(.f-hunk-acts, .f-hunk-file, .f-hunk-note) .yl-set__btn:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}

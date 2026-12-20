@@ -1,0 +1,296 @@
+import { createHash } from 'node:crypto'
+import { readdir, stat } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import type { ProviderHistorySession, ProviderHistorySource } from '@harness/contracts'
+import { parseCodexHistory } from './history-transcript.js'
+import { object, timestamp } from './history-values.js'
+import { allowedFile, jsonLines, stateFiles } from './rollout-files.js'
+import { transcriptRecords } from './rollout-records.js'
+import { liveCodexSessions, type CodexLiveCache } from './live-sessions.js'
+import { readCodexSubagentTranscript } from './subagent-transcript.js'
+import {
+  previewTitle,
+  readStateIndex,
+  type IndexedSession,
+  type StateIndex,
+  rolloutKey,
+} from './state-index.js'
+
+type SavedFile = { file: string; archived: boolean; size: number; mtimeMs: number }
+type SessionName = { title: string; updatedAt: number }
+type SessionNames = Map<string, SessionName>
+type Signature = { signature: string; racy: boolean }
+const SESSION_NAMES_FILE = 'session_index.jsonl'
+// Codex commits to its state index whenever a session changes. While the index
+// is unchanged, indexed rollouts reuse their last file stats for this long.
+const INDEXED_STAT_REUSE_MS = 60_000
+// A rewrite that keeps a file's size within one timestamp tick keeps its mtime
+// too, so a signature taken this close to a write is checked again next time.
+const RACY_SIGNATURE_MS = 1_000
+
+export type CodexHistoryOptions = { codexHome?: string }
+
+/** Reads Codex's local store without starting app-server or changing its files. */
+export function createCodexHistorySource(options: CodexHistoryOptions = {}): ProviderHistorySource {
+  const home = path.resolve(
+    options.codexHome ?? process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'),
+  )
+  const known = new Map<string, ProviderHistorySession>()
+  const headers = new Map<string, { revision: string; session: ProviderHistorySession | null }>()
+  // The server lists again on every background refresh. Unchanged stores and rollouts
+  // reuse their previous results instead of re-reading the index and rehashing sessions.
+  let index: (Signature & { state: StateIndex | undefined }) | undefined
+  let sidecar: (Signature & { names: SessionNames }) | undefined
+  const results = new Map<string, { inputs: readonly unknown[]; session: ProviderHistorySession }>()
+  let stats: { at: number; files: Map<string, SavedFile> } | undefined
+  let listing: Promise<ProviderHistorySession[]> | undefined
+  const liveCache: CodexLiveCache = new Map()
+
+  async function list(): Promise<ProviderHistorySession[]> {
+    const databases = await stateFiles(home)
+    // A commit rewrites the database or its write-ahead log.
+    const indexFiles = await filesSignature(
+      home,
+      databases.flatMap((file) => [file, `${file}-wal`]),
+    )
+    // Rollouts whose index entries changed; their stats are taken again.
+    let changedFiles = new Set<string>()
+    if (index?.signature !== indexFiles.signature || index.racy) {
+      // A racy index is read again, but unchanged rows keep their sessions.
+      const read = await readStateIndex(home, databases, index?.state)
+      changedFiles = read.changedFiles
+      index = { ...indexFiles, state: read.index }
+    }
+    // By `rolloutKey`: Codex can record a rollout in another case than the one it is listed in.
+    const byKey = index.state?.byKey ?? new Map<string, IndexedSession>()
+    const byId = index.state?.byId
+    const changedKeys = new Set([...changedFiles].map((file) => rolloutKey(file)))
+    const namesFile = await filesSignature(home, [SESSION_NAMES_FILE])
+    if (sidecar?.signature !== namesFile.signature || sidecar.racy)
+      sidecar = { ...namesFile, names: await sessionNames(home) }
+    const names = sidecar.names
+    const now = Date.now()
+    const reusable =
+      databases.length > 0 && stats && now - stats.at < INDEXED_STAT_REUSE_MS
+        ? stats.files
+        : undefined
+    const files = await savedFiles(home, (file) => {
+      if (!reusable) return undefined
+      const key = rolloutKey(file)
+      return byKey.has(key) && !changedKeys.has(key) ? reusable.get(file) : undefined
+    })
+    if (!reusable) stats = { at: now, files: new Map() }
+    for (const saved of files) stats!.files.set(saved.file, saved)
+    const sessions = new Map<string, ProviderHistorySession>()
+    // Bound open files; a profile can contain thousands of transcripts.
+    for (let offset = 0; offset < files.length; offset += 32) {
+      await Promise.all(
+        files.slice(offset, offset + 32).map(async (saved) => {
+          const revision = `${saved.size}:${saved.mtimeMs}`
+          let indexed = byKey.get(rolloutKey(saved.file))
+          // Opening every rollout at startup read the first chunk of thousands of
+          // transcripts. The index already carries everything the header would add.
+          let header: ProviderHistorySession | null | undefined
+          if (indexed?.internal === undefined) {
+            const cached = headers.get(saved.file)
+            header = cached?.revision === revision ? cached.session : await readHeader(saved)
+            headers.set(saved.file, { revision, session: header })
+          }
+          // A Codex home copied or restored to another folder keeps the rollout paths of
+          // its old place; its rows still name each thread, so the title is found by id.
+          if (!indexed && header) indexed = byId?.get(header.id) ?? undefined
+          const session = indexed?.session ?? header
+          if (!session) return
+          const named = names.get(session.id)
+          const inputs = [revision, saved.archived, indexed, header, named] as const
+          const reused = results.get(saved.file)
+          const result = reused?.inputs.every((input, at) => input === inputs[at])
+            ? reused.session
+            : describeSession(session, saved, revision, indexed, header, named)
+          if (result !== reused?.session) results.set(saved.file, { inputs, session: result })
+          const previous = sessions.get(result.id)
+          if (!previous || previous.updatedAt < result.updatedAt) sessions.set(result.id, result)
+        }),
+      )
+    }
+    known.clear()
+    for (const [id, session] of sessions) known.set(id, session)
+    const existingFiles = new Set(files.map((file) => file.file))
+    for (const file of headers.keys()) if (!existingFiles.has(file)) headers.delete(file)
+    for (const file of results.keys()) if (!existingFiles.has(file)) results.delete(file)
+    return [...sessions.values()].sort(
+      (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id),
+    )
+  }
+
+  return {
+    list() {
+      listing ??= list().finally(() => {
+        listing = undefined
+      })
+      return listing
+    },
+    async read(session, options) {
+      if (!known.has(session.id)) await this.list()
+      // Locators from callers never grant access to arbitrary local files.
+      const saved = known.get(session.id)
+      if (saved?.internal || !saved?.locator || !(await allowedFile(home, saved.locator))) return []
+      return parseCodexHistory(await transcriptRecords(saved.locator, options?.localTurnIds), saved)
+    },
+    // Each sub-agent runs in a Codex thread of its own, whose id its snapshot carries;
+    // the parent's session is not needed to find its rollout.
+    live() {
+      return liveCodexSessions(home, known.values(), liveCache)
+    },
+    readSubagentTranscript(_session, item) {
+      const id = item.subagent?.transcriptId ?? item.subagent?.id
+      return id ? readCodexSubagentTranscript(home, id) : Promise.resolve([])
+    },
+    dispose() {
+      known.clear()
+      liveCache.clear()
+      headers.clear()
+      results.clear()
+      index = undefined
+      sidecar = undefined
+      stats = undefined
+    },
+  }
+}
+
+function describeSession(
+  session: ProviderHistorySession,
+  saved: SavedFile,
+  revision: string,
+  indexed: IndexedSession | undefined,
+  header: ProviderHistorySession | null | undefined,
+  named: SessionName | undefined,
+): ProviderHistorySession {
+  // `name` is the native user-facing title; `title`/`preview` can contain the full prompt.
+  // A newer sidecar record can precede the matching SQLite rename transaction.
+  const title =
+    named && (!indexed?.name || named.updatedAt > session.updatedAt)
+      ? named.title
+      : (indexed?.name ?? session.title)
+  return {
+    ...session,
+    ...((indexed?.internal ?? header?.internal) ? { internal: true } : {}),
+    title,
+    updatedAt: Math.max(session.updatedAt, named?.updatedAt ?? 0, saved.mtimeMs),
+    revision: createHash('sha256')
+      .update(
+        JSON.stringify([
+          revision,
+          session.updatedAt,
+          named?.updatedAt ?? 0,
+          title,
+          session.workspacePath,
+          saved.archived,
+        ]),
+      )
+      .digest('hex'),
+    archived: saved.archived,
+    locator: saved.file,
+  }
+}
+
+async function filesSignature(home: string, files: string[]): Promise<Signature> {
+  const now = Date.now()
+  let racy = false
+  const parts = await Promise.all(
+    files.map((file) =>
+      stat(path.join(home, file)).then(
+        (info) => {
+          racy ||= Math.abs(now - info.mtimeMs) < RACY_SIGNATURE_MS
+          return `${file}:${info.size}:${info.mtimeMs}`
+        },
+        () => `${file}:-`,
+      ),
+    ),
+  )
+  return { signature: parts.join('|'), racy }
+}
+
+async function savedFiles(
+  home: string,
+  known: (file: string) => SavedFile | undefined,
+): Promise<SavedFile[]> {
+  const result: SavedFile[] = []
+  async function walk(directory: string, archived: boolean): Promise<void> {
+    let entries
+    try {
+      entries = await readdir(directory, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const file = path.join(directory, entry.name)
+      if (entry.isDirectory()) await walk(file, archived)
+      else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+        const reused = known(file)
+        if (reused?.archived === archived) {
+          result.push(reused)
+          continue
+        }
+        try {
+          const info = await stat(file)
+          result.push({ file, archived, size: info.size, mtimeMs: info.mtimeMs })
+        } catch {
+          /* A provider can archive or remove a file during discovery. */
+        }
+      }
+    }
+  }
+  await Promise.all(
+    ['sessions', 'archived_sessions'].map((name) =>
+      walk(path.join(home, name), name === 'archived_sessions'),
+    ),
+  )
+  return result
+}
+
+async function sessionNames(home: string): Promise<SessionNames> {
+  const result: SessionNames = new Map()
+  for await (const record of jsonLines(path.join(home, SESSION_NAMES_FILE))) {
+    if (
+      typeof record.id === 'string' &&
+      typeof record.thread_name === 'string' &&
+      record.thread_name.trim()
+    ) {
+      const value = {
+        title: record.thread_name,
+        updatedAt: timestamp(record.updated_at, 0),
+      }
+      if (value.updatedAt >= (result.get(record.id)?.updatedAt ?? 0)) result.set(record.id, value)
+    }
+  }
+  return result
+}
+
+async function readHeader(saved: SavedFile): Promise<ProviderHistorySession | null> {
+  // Native rollouts start with metadata. Stop before loading the actual transcript.
+  let scanned = 0
+  for await (const record of jsonLines(saved.file)) {
+    if (++scanned > 16) break
+    const payload = object(record.payload)
+    if (
+      record.type !== 'session_meta' ||
+      typeof payload.id !== 'string' ||
+      typeof payload.cwd !== 'string'
+    )
+      continue
+    return {
+      id: payload.id,
+      workspacePath: payload.cwd,
+      title: previewTitle(payload.title),
+      createdAt: timestamp(payload.timestamp ?? record.timestamp, saved.mtimeMs),
+      updatedAt: saved.mtimeMs,
+      revision: `${saved.size}:${saved.mtimeMs}`,
+      locator: saved.file,
+      archived: saved.archived,
+      ...('subagent' in object(payload.source) ? { internal: true } : {}),
+    }
+  }
+  return null
+}

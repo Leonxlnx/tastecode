@@ -1,0 +1,274 @@
+/* ---------- Setting the agents up (settings/AddAgents.tsx, InstallCard.tsx, AgentGroups.tsx,
+   Models.tsx, ApiConnection.tsx; Welcome.tsx) ----------
+   Built from Settings' own parts (.yl-set__*, .yl-switch, .yl-acc, .yl-np__field); what's here
+   is only what those don't have. Tokens and raw values are his (DESIGN-LANGUAGE.md 1.2-1.6). */
+
+/* A heading's second tool sits with the first at the end (the heading spreads its children). */
+.f-agentset-tool {
+  margin-left: auto;
+  margin-right: 6px;
+}
+
+/* An install or update in an agent's sheet: a row like an account's, in the icon column
+   what's going on, then its words and the last line the tool printed, the thing to do at the
+   end. */
+.f-agentset-run {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  padding: 4px 4px 4px 10px;
+}
+
+.f-agentset-run__words {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.f-agentset-run__state {
+  flex: none;
+  color: var(--nd-text);
+}
+
+.f-agentset-run[data-phase='failed'] .f-agentset-run__state,
+.f-agentset-run[data-phase='stopped'] .f-agentset-run__state {
+  color: var(--nd-text-2);
+}
+
+.f-agentset-run[data-phase='failed'] .yl-set__icon {
+  color: var(--yl-error);
+}
+
+.f-agentset-run__line {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--nd-text-3);
+  font: 400 11.5px / 16px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-agentset-run__meta {
+  color: var(--nd-text-3);
+  font: 400 12px / 16px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.f-agentset-run .yl-set__btn + .yl-set__btn {
+  margin-left: 2px;
+}
+
+/* ---------- A sign-in in the agent's own terminal (settings/SignInScreen.tsx) ----------
+   Under its account's row while it runs: the code and the page it gave, then its terminal,
+   in the workspace terminal's frame. */
+.f-agentset-signin {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 4px 8px 30px;
+}
+
+.f-agentset-signin__step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.f-agentset-signin__code {
+  color: var(--nd-text);
+  font: 500 12.5px / 18px var(--font-mono);
+  letter-spacing: 0.04em;
+  user-select: all;
+}
+
+.f-agentset-signin__screen {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 8px 10px;
+  overflow: hidden;
+  border: 1px solid var(--nd-line);
+  border-radius: 8px;
+}
+
+/* On the card's own colour, as the workspace terminal sits on its panel's. */
+.f-agentset-signin__screen .xterm-viewport {
+  background: transparent !important;
+}
+
+/* ---------- The first run (Welcome.tsx) ----------
+   On New chat, the page grid's first cell, hung from its top: a page title, a line, then
+   Settings' sheets. While it's up the chat box takes the next cell, under it. */
+.f-agentset-welcome {
+  grid-area: 1 / 1;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(100%, 720px);
+  font: 400 14px / 18px var(--font-ui);
+}
+
+.f-agentset-welcome__title {
+  margin: 0;
+  padding: 0 14px;
+  color: var(--nd-text);
+  font: 600 20px / 24px var(--font-ui);
+  letter-spacing: -0.012em;
+}
+
+.f-agentset-welcome__lead {
+  margin: 0 0 4px;
+  padding: 0 14px;
+  color: var(--nd-text-2);
+  font: 400 13px / 18px var(--font-ui);
+  text-wrap: pretty;
+}
+
+.f-agentset-welcome__foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 4px;
+}
+
+/* Done shares its line with the chat box's note above the field (yl-chat__note, which says
+   the model can't send yet on a first run), and the note's box came on top: a click on
+   Done hit the note. Done is lifted over it; nothing moves. */
+.f-agentset-welcome__foot > .yl-set__btn {
+  position: relative;
+  z-index: 1;
+}
+
+/* While the sheet is up, New chat's page scrolls when the sheet and the chat box are taller
+   than the window (the card around it clips): Done and the chat box can always be reached.
+   Where they fit, nothing changes. The scrollbar is Settings' page's. */
+.nd-body:has(> .f-agentset-welcome) {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--yl-fg) / 14%) transparent;
+  /* As Settings' page: a gutter on both sides, so the centred sheet doesn't move over
+     when the scrollbar comes. */
+  scrollbar-gutter: stable both-edges;
+}
+
+/* An agent to list: its logo, its name over its state, then what to do and its switch. */
+.f-agentset-pick {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 6px 8px 6px 10px;
+}
+
+.f-agentset-pick > .yl-set__btn {
+  margin-left: 4px;
+}
+
+.f-agentset-pick__switch {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 24px;
+  padding: 0 4px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+}
+
+.f-agentset-pick__switch:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+/* ---------- Over a chat's box after a failed turn (chat/ErrorActions.tsx) ----------
+   The chat's own "now" row (.yl-now), with the way on at its end. */
+.f-agentset-cont__mark {
+  color: var(--nd-text-2);
+}
+
+.f-agentset-cont__gap {
+  flex: 1;
+}
+
+.f-agentset-cont__go {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 12px / 1 var(--font-ui);
+  transition: color var(--dur-hover) ease;
+}
+
+.f-agentset-cont__go:hover,
+.f-agentset-cont__go[aria-expanded='true'] {
+  color: var(--nd-text);
+}
+
+/* ---------- API connections and found accounts (settings/ApiConnection.tsx, AgentGroups.tsx) */
+
+/* A connection's new key: the field, Save at its end. */
+.f-agentset-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.f-agentset-key > .yl-np__field {
+  flex: 1;
+}
+
+/* An account folder found on this computer: where it is, when it was used, Add. */
+.f-agentset-found {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 6px 8px 6px 10px;
+}
+
+.f-agentset-found .yl-set__about {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.f-agentset-found__error {
+  padding: 0 12px 8px 35px;
+}
+
+/* An account's name being changed (Settings.tsx AccountRow): a field over the row from its
+   mark to its end, as the sidebar's rename field (sidebar.css .f-sidebar-rename) lies over a
+   chat or project row, with the row's own type. */
+.yl-set__line:has(> .f-agentset-rename) {
+  position: relative;
+}
+
+.f-agentset-rename {
+  position: absolute;
+  /* Over the row's own button at its end (Use, Sign in), which is positioned too. */
+  z-index: 1;
+  inset: 2px 4px 2px 30px;
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: 0 5px;
+  border: 0;
+  border-radius: calc(var(--yl-r-control) - 3px);
+  corner-shape: squircle;
+  outline: none;
+  background: var(--nd-main-bg);
+  box-shadow: 0 0 0 1px var(--yl-edge);
+  color: var(--nd-text);
+  font: 400 14px / 18px var(--font-ui);
+}
+
+.f-agentset-rename::placeholder {
+  color: var(--nd-text-3);
+}

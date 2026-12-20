@@ -1,0 +1,34 @@
+{
+  "name": "tastecode",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.8.0",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "node tools/scripts/dev.js",
+    "harness": "tsc -b apps/server && node apps/server/dist/cli.js",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "node --test tools/scripts/release-licenses.test.js tools/scripts/release-tools.test.js tools/scripts/check-update-feed.test.js tools/scripts/dev-process-ownership.test.js tools/scripts/tracked-secrets.test.js tools/scripts/product-name.test.js tools/scripts/check-product-name.test.js && pnpm -r test",
+    "licenses:verify": "node tools/scripts/release-licenses.js",
+    "licenses:report": "node tools/scripts/release-licenses.js --output release/license-metadata.json",
+    "release:check-updates": "node tools/scripts/check-update-feed.js",
+    "lint": "oxlint . && prettier --check .",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@oxlint/plugins": "1.78.0",
+    "@types/node": "^26.1.1",
+    "js-yaml": "4.3.1",
+    "oxlint": "1.78.0",
+    "prettier": "^3.9.6",
+    "typescript": "^5.9.3"
+  },
+  "workspaces": [
+    "apps/*",
+    "!apps/mobile",
+    "packages/*"
+  ]
+}

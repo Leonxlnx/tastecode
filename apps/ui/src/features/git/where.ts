@@ -1,0 +1,91 @@
+/**
+ * Where a chat runs, as TasteCode does it: the window's side of the engine's `branch.*` and
+ * `checkout.*` (engine/git/branches.ts). The desktop host reads git here (`readGit`,
+ * `readChanges`: the branches, what's changed); TasteCode's server switches a folder's branch
+ * and makes or removes a chat's private checkout.
+ *
+ * All of it is on only with the engine (`host.engine`): in a plain browser the chat box's
+ * chips stay the interface's own stand-ins.
+ */
+import { useEffect, useState } from 'react'
+import { host, readChanges, readGit, request } from '../../host'
+import '../../styles/features/git.css'
+
+/** Whether TasteCode's server does the work (the app, or a browser that has a server). */
+export const real = () => host.engine
+
+/** Switches a folder to one of its local branches. The branch it's on after, or why not. */
+export async function switchBranch(
+  cwd: string,
+  branch: string,
+): Promise<{ ok: boolean; branch?: string; error?: string }> {
+  const {
+    ok,
+    branch: now,
+    error,
+  } = await request((id) => ({ type: 'branch.switch', id, cwd, branch }), 'branch.switched')
+  return { ok, ...(now ? { branch: now } : {}), ...(error ? { error } : {}) }
+}
+
+/** Whether a chat has a private checkout, and whether it holds work nobody committed. */
+export async function checkoutOf(chat: string) {
+  const { isolated, uncommitted, error } = await request(
+    (id) => ({ type: 'checkout.check', id, chat }),
+    'checkout.state',
+  )
+  return { isolated, uncommitted, ...(error ? { error } : {}) }
+}
+
+/** Removes a chat's private checkout and the uncommitted work in it. */
+export async function discardCheckout(chat: string): Promise<{ ok: boolean; error?: string }> {
+  const { ok, error } = await request(
+    (id) => ({ type: 'checkout.discard', id, chat }),
+    'checkout.discarded',
+  )
+  return error ? { ok, error } : { ok }
+}
+
+/** A folder as git has it now: a repository or not, the branch it's on, what's uncommitted. */
+export type Repo = {
+  path: string
+  repo: boolean
+  branch: string | null
+  changed: { files: number; added: number; removed: number }
+}
+
+/**
+ * Reads a folder's git state through the host, again whenever `fresh` changes (a menu
+ * opening, a switch done). Null until the first answer, and with no folder.
+ */
+export function useRepo(path: string | null, fresh: number): Repo | null {
+  const [read, setRead] = useState<Repo | null>(null)
+  useEffect(() => {
+    if (!path || !real()) return
+    let live = true
+    void Promise.all([readGit(path), readChanges(path)]).then(([git, changes]) => {
+      if (!live) return
+      setRead({
+        path,
+        repo: changes.repo || git.branch !== null || git.branches.length > 0,
+        branch: git.branch,
+        changed: {
+          files: changes.files.length,
+          added: changes.files.reduce((sum, file) => sum + file.added, 0),
+          removed: changes.files.reduce((sum, file) => sum + file.removed, 0),
+        },
+      })
+    })
+    return () => {
+      live = false
+    }
+  }, [path, fresh])
+  return read?.path === path ? read : null
+}
+
+/** What's uncommitted, as a menu row's quiet note: "+12 −3", or "3 files" for new files only. */
+export function changedNote(changed: Repo['changed']): string | undefined {
+  if (changed.files === 0) return undefined
+  if (changed.added === 0 && changed.removed === 0)
+    return `${changed.files} ${changed.files === 1 ? 'file' : 'files'}`
+  return `+${changed.added} −${changed.removed}`
+}

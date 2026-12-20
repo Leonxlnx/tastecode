@@ -1,0 +1,32 @@
+{
+  "name": "@harness/design-agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./attachment": {
+      "types": "./dist/attachment.d.ts",
+      "default": "./dist/attachment.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --passWithNoTests --testTimeout=20000"
+  },
+  "dependencies": {
+    "@harness/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@harness/proc": "workspace:*",
+    "@types/node": "^26.1.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10"
+  }
+}

@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest'
+import type { DomainEvent, Item } from '../core/dev'
+import { ChatMirror } from './mirror'
+import { shortDetail } from '../../chat/step-text'
+import { doingOf, rowTitle } from './words'
+
+const SETUP = { agent: 'claude-code', model: '', effort: '', mode: 'ask' as const }
+
+const started: DomainEvent = {
+  type: 'turn.started',
+  turn: { id: 't1', threadId: 'th', status: 'running', createdAt: 1000 },
+}
+const step = (over: Partial<Item> & Pick<Item, 'id' | 'type'>, running = true): DomainEvent => ({
+  type: running ? 'item.started' : 'item.completed',
+  item: { turnId: 't1', status: running ? 'started' : 'completed', createdAt: 1000, ...over },
+})
+
+const doingAfter = (events: DomainEvent[]) => {
+  const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 5000 })
+  for (const [index, event] of events.entries()) chat.apply(event, index + 1)
+  return chat.history().info.doing
+}
+
+describe('the line over the chat box while a step runs', () => {
+  it('names the step under way and what it is on', () => {
+    const edit = { id: 'e1', type: 'file_change' as const, path: 'E:/work/app/src/index.html' }
+    expect(doingAfter([started, step(edit)])).toBe('Editing index.html')
+    const run = { id: 'r1', type: 'command' as const, command: 'npm test' }
+    expect(doingAfter([started, step(edit), step(run)])).toBe('Running npm test')
+  })
+
+  it('goes back to its word when that step ends, not when an earlier one does', () => {
+    const read = { id: 'a', type: 'tool_call' as const, text: 'Read\n{"file_path":"a.ts"}' }
+    const grep = { id: 'b', type: 'tool_call' as const, text: 'Grep\n{"pattern":"peek"}' }
+    // The search's own words follow the verb (they may name where it searches too).
+    expect(doingAfter([started, step(read), step(grep), step(read, false)])).toMatch(
+      /^Searching for .*peek/,
+    )
+    expect(doingAfter([started, step(read), step(read, false)])).toBe('')
+  })
+
+  it('reads its words from the row', () => {
+    expect(doingOf({ tool: 'other', title: 'Ask user question' })).toBe('Ask user question')
+    expect(doingOf({ tool: 'read', title: 'Read', detail: 'C:\\a\\b\\notes.md' })).toBe(
+      'Reading notes.md',
+    )
+  })
+
+  it('names every kind of step in plain words, also before its target arrives', () => {
+    const line = (name: string, args: string) =>
+      doingAfter([started, step({ id: 'x', type: 'tool_call', text: `${name}\n${args}` })])
+    expect(line('Read', '{"file_path":"E:/work/app/src/a.ts"}')).toBe('Reading a.ts')
+    expect(line('Grep', '{"pattern":"useState"}')).toMatch(/^Searching for "useState"/)
+    expect(line('WebFetch', '{"url":"https://example.com/docs"}')).toBe('Fetching example.com/docs')
+    expect(line('WebSearch', '{"query":"vite 7"}')).toBe('Searching the web for vite 7')
+    expect(line('Agent', '{"description":"Explore the repo"}')).toBe('Helper: Explore the repo')
+    expect(line('Skill', '{"skill":"design-taste"}')).toBe('Using the skill design-taste')
+    expect(line('mcp__github__list_issues', '{"repo":"a/b"}')).toBe('List issues · github')
+    expect(line('mcp__tastecode__browser_open', '{"url":"https://example.com"}')).toBe(
+      'Opening example.com in the Browser',
+    )
+    expect(line('AskUserQuestion', '{"questions":[]}')).toBe('Asking you a question')
+    expect(line('ExitPlanMode', '{"plan":"Do it"}')).toBe('Writing the plan')
+    expect(line('TodoWrite', '{"todos":[]}')).toBe('Updating the task list')
+    // A streamed call starts before its command or file arrives: never a bare verb.
+    // A search streams in with no input yet (seen live: "Searching for in the chat's folder").
+    expect(line('Grep', '{}')).toBe('Searching')
+    expect(line('Glob', '{}')).toBe('Searching')
+    expect(doingAfter([started, step({ id: 'c', type: 'command', command: '' })])).toBe(
+      'Running a command',
+    )
+    expect(doingAfter([started, step({ id: 'w', type: 'file_change', path: '' })])).toBe(
+      'Editing a file',
+    )
+    const newFile = {
+      id: 'n',
+      type: 'file_change' as const,
+      path: '',
+      text: ['--- /dev/null', '+++ /dev/null', '@@ -0,0 +0,0 @@'].join('\n'),
+    }
+    expect(doingAfter([started, step(newFile)])).toBe('Writing a file')
+  })
+
+  it('is as short as the step row: the verb and a short object, never a pipeline or a path', () => {
+    const pipeline =
+      'Get-ChildItem -Force -Recurse -Depth 2 | Select-Object FullName, Length | Sort-Object Length'
+    const run = doingAfter([started, step({ id: 'r', type: 'command', command: pipeline })]) ?? ''
+    expect(run).toBe(`Running ${shortDetail('run', pipeline)}`)
+    expect(run).toBe('Running Get-ChildItem -Force -Recurse -Depth 2…')
+    expect(run).not.toContain('|')
+    const deep = 'E:/work/app/apps/ui/src/features/composer/very/deep/folder/Composer.tsx'
+    expect(doingAfter([started, step({ id: 'e', type: 'file_change', path: deep })])).toBe(
+      'Editing Composer.tsx',
+    )
+    const line = (name: string, args: string) =>
+      doingAfter([started, step({ id: 'x', type: 'tool_call', text: `${name}\n${args}` })])
+    expect(line('Read', `{"file_path":"${deep}"}`)).toBe('Reading Composer.tsx')
+    const query = 'how do I keep a long running vite dev server from restarting on dist changes'
+    const web = line('WebSearch', JSON.stringify({ query })) ?? ''
+    expect(web).toBe(`Searching the web for ${shortDetail('web', query)}`)
+    expect(web.endsWith('…')).toBe(true)
+    const brief =
+      'Explore the repository and find every place where the working line is drawn and measured'
+    expect(line('Agent', JSON.stringify({ description: brief }))).toBe(
+      `Helper: ${shortDetail('agent', brief)}`,
+    )
+    // Every object is cut at a word, never inside one.
+    for (const said of [run, web]) {
+      const object = said.replace(/…$/, '').split(' ').at(-1)!
+      expect(pipeline + query).toContain(`${object} `)
+    }
+  })
+
+  it('cuts a title that carries its object as the row does', () => {
+    expect(doingOf({ tool: 'web', title: 'Web search: tide tables in Kiel' })).toBe(
+      'Web search · tide tables in Kiel',
+    )
+    expect(doingOf({ tool: 'web', title: 'Web search:' })).toBe('Web search')
+  })
+
+  it('gives a row with nothing it is on yet a name in plain words', () => {
+    expect(rowTitle({ title: 'Run' })).toBe('Run a command')
+    expect(rowTitle({ title: 'Run', detail: 'npm test' })).toBe('Run')
+    expect(rowTitle({ title: 'Write' })).toBe('Write a file')
+    expect(rowTitle({ title: 'Ask a question' })).toBe('Ask a question')
+  })
+})

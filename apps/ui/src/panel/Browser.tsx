@@ -1,0 +1,974 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  appZoom,
+  Downloads,
+  FindBar,
+  nextZoom,
+  useBrowserKeys,
+  useBrowserPageState,
+  ZoomLevel,
+  type PageView,
+} from '../features/browser/BrowserTools'
+import { browserShell, type BrowserKey } from '../features/browser/shell'
+import { notesToParts, type PageNote } from '../features/browser/notes'
+import {
+  NotesBar,
+  PAGE_ANSWER_MS,
+  pagePicture,
+  PageNotes,
+  withinTime,
+  type NotesState,
+  type NoteView,
+} from '../features/browser/PageNotes'
+import { critiqueParts, pageWidth } from '../features/browser/critique'
+import { handToBox } from '../features/answers/drafts'
+import { takeAsk, usePanelAsk } from '../features/links/open'
+import { useChatTakesImages, useCurrentChat } from '../chat/store'
+import { host, listPorts } from '../host'
+import {
+  ArrowIcon,
+  BrowserIcon,
+  NewTabIcon,
+  PencilIcon,
+  RefreshIcon,
+  ReviewIcon,
+  StopIcon,
+} from '../icons'
+import { CloseIcon } from '../pages/NavIcons'
+import type { BrowserTabState } from '../pageKinds'
+import type { PaneProps } from '../RightPanel'
+import { askTab, canAskTab } from '../tabAsk'
+import { AgentBar } from './AgentBar'
+import {
+  AGENT_BLANK,
+  SESSION_PARTITION,
+  useAgentBrowser,
+  type BrowserSessionKind,
+} from './AgentBrowser'
+import { Empty, Tool } from './parts'
+
+const PORTS_MS = 3000
+const DONE_MS = 420
+
+/** The part of Electron's <webview> used here. */
+type Webview = PageView &
+  NoteView & {
+    loadURL(url: string): Promise<void>
+    goBack(): void
+    goForward(): void
+    reload(): void
+    reloadIgnoringCache(): void
+    stop(): void
+    canGoBack(): boolean
+    canGoForward(): boolean
+  }
+
+type NavEvent = Event & { url: string; isMainFrame?: boolean }
+type FailEvent = Event & {
+  errorCode: number
+  errorDescription: string
+  validatedURL: string
+  isMainFrame: boolean
+}
+type GoneEvent = Event & { details?: { reason?: string } }
+
+/**
+ * What happened to the page's process, shown over it with Reload: it crashed (or was ended), or
+ * it stopped answering (a busy loop; Chromium notices once the user clicks or types in it, and it
+ * may answer again by itself).
+ */
+type Trouble = 'crashed' | 'unresponsive'
+const TROUBLE: Record<Trouble, { title: string; detail: string }> = {
+  crashed: { title: 'This page crashed', detail: 'Reload to open it again.' },
+  unresponsive: {
+    title: 'This page isn’t responding',
+    detail: 'It may recover by itself, or reload it.',
+  },
+}
+
+function toUrl(text: string) {
+  const typed = text.trim()
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(typed) || typed.startsWith('about:')) return typed
+  if (/^\d{2,5}$/.test(typed)) return `http://localhost:${typed}`
+  if (/^:\d{2,5}/.test(typed)) return `http://localhost${typed}`
+  if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?([/?#].*)?$/i.test(typed)) {
+    return `http://${typed}`
+  }
+  if (/^[^\s/]+\.[a-z]{2,}([/:?#]\S*)?$/i.test(typed)) return `https://${typed}`
+  return `https://duckduckgo.com/?q=${encodeURIComponent(typed)}`
+}
+
+/**
+ * A load the session cancelled before it started. Through the <webview> its rejection arrives as
+ * a plain message ("... ERR_FAILED (-2) loading '<url>'", seen in a packaged copy), without the
+ * errno and code a webContents' own loadURL error carries; both forms are read.
+ */
+const isBlocked = (error: unknown) => {
+  const { errno, code, message } = (error ?? {}) as {
+    errno?: unknown
+    code?: unknown
+    message?: unknown
+  }
+  return (
+    errno === -20 ||
+    errno === -2 ||
+    code === 'ERR_BLOCKED_BY_CLIENT' ||
+    code === 'ERR_FAILED' ||
+    (typeof message === 'string' &&
+      /\bERR_(?:BLOCKED_BY_CLIENT \(-20\)|FAILED \(-2\)) loading\b/.test(message))
+  )
+}
+const shown = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
+
+/**
+ * What the Browser says over a page that failed to load, from Chromium's error code
+ * (net_error_list.h): a plain sentence for the failures a person meets, the engine's own words
+ * for the rest. A site's own error page (a 404 or 500) is no failure: it loads and shows.
+ */
+export function loadFailure(
+  code: number,
+  reason: string,
+  url: string,
+): { title: string; detail: string } {
+  const where = shown(url)
+  // -200 to -299: the site's certificate.
+  if (code <= -200 && code > -300)
+    return {
+      title: "This site's certificate isn't trusted",
+      detail: `${where} · the connection isn't private, so the page wasn't opened`,
+    }
+  // Blocked by the Browser's own rules (only https, and http on this computer) or not a web address.
+  if (code === -20 || code === -10 || code === -300 || code === -301)
+    return {
+      title: "This address can't open here",
+      detail: `${where} · the Browser opens https pages, and http pages on this computer`,
+    }
+  if (code === -106) return { title: 'No internet connection', detail: where }
+  if (code === -105 || code === -137)
+    return { title: "Can't find this site", detail: `${where} · check the address` }
+  if (code === -102)
+    return { title: "Can't reach this page", detail: `${where} · nothing answered` }
+  return {
+    title: "Can't reach this page",
+    detail: `${where} · ${reason.replace(/^ERR_/, '').replace(/_/g, ' ').toLowerCase()}`,
+  }
+}
+
+/** What the address field says of a page in the agent's session, before its address. */
+const AGENT_WORD = 'Agent'
+const AGENT_TIP = "This page runs in the agent's own browser session, without your sign-ins."
+
+/**
+ * A web page's address as the field shows it at rest, in two parts: the host, which is never cut
+ * (as in a pop-up window's title, apps/desktop browser-popups.ts popupTitle: when even the host
+ * doesn't fit, its start goes and the site's own name at its end stays), and the rest (path,
+ * query, fragment), which is cut at its end. Null for an address that isn't http or https.
+ */
+export function addressParts(url: string): { host: string; rest: string } | null {
+  const host = /^https?:\/\/([^/?#]*)/i.exec(url)?.[1]
+  if (!host) return null
+  return { host, rest: shown(url).slice(host.length) }
+}
+
+/**
+ * What the address field shows for a page in this session: nothing for the empty page an agent's
+ * new view starts on (the agent's address follows from the shell), so the field never flashes
+ * "about:blank" while it starts. The user's own about:blank shows as he typed it.
+ */
+const shownIn = (url: string, session: BrowserSessionKind) =>
+  session === 'agent' && url === AGENT_BLANK ? '' : shown(url)
+
+/**
+ * Whether what the address field holds is the page's own address, in any spelling of it: the
+ * host in any case, with or without a slash at the end of the path, and without a scheme when the
+ * person left it out. Anything that can't be read as an address is another address.
+ */
+function sameAddress(text: string, current: string): boolean {
+  try {
+    const typed = new URL(toUrl(text))
+    const page = new URL(current)
+    const scheme = /^[a-z][a-z\d+.-]*:/i.test(text.trim())
+    const key = (url: URL) =>
+      `${scheme ? url.protocol : ''}//${url.host}${url.pathname.replace(/\/+$/, '')}${url.search}${url.hash}`
+    return key(typed) === key(page)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A Browser in a top tab rather than the right panel (pages/NewDesign.tsx): it starts on the
+ * page the tab had, says where it is for the tab's title, icon and saved address, and is never
+ * the Browser an agent's commands or a chat's links go to (those stay the panel's).
+ */
+export type BrowserTab = {
+  start: BrowserTabState
+  onPage: (page: BrowserTabState) => void
+  /** The chat this tab's notes go to: the chat last in front in a card tab; none, New chat's. */
+  chat?: string | null
+}
+
+const notesCount = (count: number) => (count === 1 ? '1 note' : `${count} notes`)
+/** How long the Browser says where its notes went. */
+const SAID_MS = 3_000
+/** What Critique says for a chat whose agent can't see a picture. */
+const CRITIQUE_NO_PICTURES = 'Critique needs an agent that takes pictures'
+
+const MOST_ICON = 4096
+
+/**
+ * The window is going away (the app quits): its pages go with it, and Electron still tells the
+ * window each <webview>'s 'destroyed' after 'pagehide' (seen in a packaged copy, 10 ms later). That
+ * is no page closing itself: the tab keeps the address it saved. Read as one, it put an ended
+ * Browser tab back on its start page at the next start (w12-lockout, A run 1).
+ */
+let leaving = false
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    leaving = true
+  })
+  window.addEventListener('pageshow', () => {
+    leaving = false
+  })
+}
+
+/**
+ * How long a page that flooded its console must run, loaded again, without the shell saying it
+ * floods before its tab forgets the flood. A document the shell said floods keeps it for as long
+ * as it is on screen: the shell may say so only once, and ends one that cannot be slowed.
+ */
+export const FLOOD_FORGET_MS = 10_000
+
+export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserTab }) {
+  const real = host.available
+  const start = tab?.start.url
+    ? { url: tab.start.url, session: real ? (tab.start.session ?? 'user') : ('user' as const) }
+    : null
+  // The address of a page that flooded its console (the shell slowed it down or ended it), kept
+  // on the tab as it happens. A tab that comes back on such a page waits for the user: it shows
+  // the address over the start page and loads it on Enter or Reload. Loaded by itself, the page
+  // froze the window for 9-15 s at every start while its tab stayed open (w12-lockout). Every
+  // other page loads as before.
+  const [flooded, setFlooded] = useState(() => tab?.start.flooded)
+  // The shell said the document on screen floods: it is not forgotten while it is up.
+  const [floodedHere, setFloodedHere] = useState(false)
+  const [waiting, setWaiting] = useState(() => !!start && tab?.start.flooded === start.url)
+  // The page first asked for (it mounts the view; later ones load into it), the session its
+  // view runs in (the user's, or the agent's: apps/desktop embedded-browser.ts) and which view it
+  // is (a new one whenever the session changes: a page can't change sessions), and where it is.
+  const [page, setPage] = useState<{
+    url: string
+    session: BrowserSessionKind
+    mount: number
+  } | null>(() => (start && !waiting ? { ...start, mount: 1 } : null))
+  const mounts = useRef(start && !waiting ? 1 : 0)
+  // Counts the loads asked of the view, so that a late answer to an earlier one changes nothing.
+  const loads = useRef(0)
+  // The view on screen was refused as it attached (see onGone): it can load nothing more.
+  const refused = useRef(false)
+  const first = page?.url ?? null
+  const session = page?.session ?? 'user'
+  // The page on screen runs in the agent's session: the field says so in every state, and stops
+  // saying it as soon as the page is closed or replaced by one in the user's session.
+  const agentPage = !!page && page.session === 'agent'
+  const tipId = useId()
+  const [url, setUrl] = useState(() => (waiting ? '' : (start?.url ?? '')))
+  const [address, setAddress] = useState(() => (start ? shownIn(start.url, start.session) : ''))
+  // The page's own title and icon, for a tab's title and icon.
+  const [title, setTitle] = useState<string | undefined>(() => tab?.start.title)
+  const [icon, setIcon] = useState<string | undefined>(undefined)
+  const [editing, setEditing] = useState(false)
+  // At rest, the page's own address is drawn over the field in two parts, so that a long one is
+  // cut in its path and never in its host; focused, the field shows the whole address itself.
+  const rest = !editing && url && address === shown(url) ? addressParts(url) : null
+  // Whether the address field holds words the user typed: false again whenever the app puts an
+  // address there itself (focus, a load, the page's navigation, Escape, leaving the field).
+  const typed = useRef(false)
+  const showAddress = (text: string) => {
+    typed.current = false
+    setAddress(text)
+  }
+  const [loading, setLoading] = useState(false)
+  const [line, setLine] = useState<'run' | 'done' | null>(null)
+  const [runs, setRuns] = useState(0)
+  const progress = useRef<HTMLSpanElement>(null)
+  const [nav, setNav] = useState({ back: false, forward: false })
+  const [failed, setFailed] = useState<{ url: string; reason: string; code: number } | null>(null)
+  const [trouble, setTrouble] = useState<Trouble | null>(null)
+  // A restart ends a page that doesn't answer before it loads it again: that end is no crash.
+  const restarting = useRef(false)
+  const [ports, setPorts] = useState<{ port: number; command: string }[] | null>(null)
+  const view = useRef<Webview | null>(null)
+  const frame = useRef<HTMLIFrameElement | null>(null)
+  const ready = useRef(false)
+  const field = useRef<HTMLInputElement>(null)
+  // The page's webContents (for the keys pressed in it), find and the page's zoom.
+  const [guest, setGuest] = useState<number | null>(null)
+  const [find, setFind] = useState({ open: false, ask: 0 })
+  const [zoom, setZoom] = useState(1)
+  // Notes on the page (features/browser/PageNotes.tsx): whether the mode is on, the round as it
+  // stands, and the chat box they go to: the panel's goes to the chat on screen (New chat's on
+  // New chat), a tab's to the chat its tab names.
+  const shownChat = useCurrentChat()
+  const boxChat = tab ? (tab.chat ?? null) : shownChat
+  const images = useChatTakesImages(boxChat)
+  const [notesOn, setNotesOn] = useState(false)
+  const [round, setRound] = useState<NotesState>({ notes: [], status: 'empty' })
+  const [said, setSaid] = useState<string | null>(null)
+  // The newest of these for a page event heard in an effect (a navigation ends the round).
+  const notesNow = useRef<{ on: boolean; notes: PageNote[]; chat: string | null }>({
+    on: false,
+    notes: [],
+    chat: null,
+  })
+  useLayoutEffect(() => {
+    notesNow.current = { on: notesOn, notes: round.notes, chat: boxChat }
+  })
+  /** Ends the mode; its notes go into the chat box, where the user sends them. */
+  const endNotes = () => {
+    const { on, notes, chat } = notesNow.current
+    if (!on) return
+    notesNow.current = { on: false, notes: [], chat }
+    setNotesOn(false)
+    setRound({ notes: [], status: 'empty' })
+    if (notes.length === 0) return
+    handToBox(chat, notesToParts(notes))
+    setSaid(`${notesCount(notes.length)} added to the chat box`)
+  }
+  useEffect(() => {
+    if (!said) return
+    const timer = window.setTimeout(() => setSaid(null), SAID_MS)
+    return () => clearTimeout(timer)
+  }, [said])
+  // An agent's commands are run by the panel's Browser only, never a tab's.
+  const agent = useAgentBrowser({
+    active: active && !tab,
+    view,
+    ready,
+    hasPage: !!first,
+    session,
+    mount: page?.mount ?? 0,
+    open: (to, by) => go(to, by),
+  })
+  // A link clicked in a chat (features/links), taken by the Browser that's up.
+  const asked = usePanelAsk('browser')
+  useEffect(() => {
+    if (active && !tab && asked && takeAsk(asked.id)) go(asked.url)
+  }, [active, asked, tab])
+
+  // Where a tab's page is, told to the tab when it changes (the latest teller is called).
+  const tell = useRef(tab?.onPage)
+  useEffect(() => {
+    tell.current = tab?.onPage
+  })
+  useEffect(() => {
+    // A waiting page keeps the tab's saved address, title, session and flood as they are.
+    if (!tell.current || waiting) return
+    if (!first || !/^https?:\/\//i.test(url)) return tell.current({})
+    tell.current({
+      url,
+      session,
+      ...(title ? { title } : {}),
+      ...(icon && icon.length <= MOST_ICON ? { icon } : {}),
+      ...(flooded === url ? { flooded } : {}),
+    })
+  }, [waiting, first, url, session, title, icon, flooded])
+
+  // Another address forgets the flood; so does the page loaded again once it has run
+  // FLOOD_FORGET_MS without flooding. A page the shell ended keeps it.
+  useEffect(() => {
+    if (!flooded || waiting || !first || !url) return
+    if (url !== flooded) return setFlooded(undefined)
+    if (floodedHere || trouble === 'crashed') return
+    const timer = setTimeout(() => setFlooded(undefined), FLOOD_FORGET_MS)
+    return () => clearTimeout(timer)
+  }, [flooded, floodedHere, waiting, first, url, trouble])
+
+  // `by`: whose page it is. The user's own (address field, start page, a chat link) always
+  // loads in the user's session, an agent's in the agent's; a view in the other session is
+  // replaced by a new one in the right session.
+  const go = (target: string, by: BrowserSessionKind = 'user') => {
+    const asked = ++loads.current
+    endNotes()
+    setWaiting(false)
+    if (loading) setRuns((n) => n + 1)
+    setFailed(null)
+    if (target !== url) {
+      setTitle(undefined)
+      setIcon(undefined)
+    }
+    // A crashed page's view loads the next address in a new process; one that doesn't answer
+    // keeps saying so until a page answers in it.
+    setTrouble((was) => (was === 'crashed' ? null : was))
+    setUrl(target)
+    showAddress(shownIn(target, by))
+    // A view main refused at attach is gone: the next address needs a new one.
+    if (!first || refused.current || (real && session !== by)) {
+      refused.current = false
+      ready.current = false
+      setGuest(null)
+      setLoading(false)
+      setNav({ back: false, forward: false })
+      mounts.current += 1
+      setPage({ url: target, session: real ? by : 'user', mount: mounts.current })
+    } else if (real && view.current && ready.current) {
+      void view.current.loadURL(target).catch((error: unknown) => {
+        // The Browser's own rules (https, and http only on this computer) cancel such a load
+        // before it starts: no did-fail-load comes, the view shows an empty error page. Only its
+        // rejection says so; without this the pane stayed blank without a word.
+        if (asked === loads.current && isBlocked(error))
+          setFailed({ url: target, reason: 'ERR_BLOCKED_BY_CLIENT', code: -20 })
+      })
+    } else if (frame.current) frame.current.src = target
+  }
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!address.trim()) {
+      // Enter on an emptied field loads nothing and puts the page's address back, as Escape does;
+      // on the start page there is no address to put back and the field stays as it is.
+      if (url) {
+        showAddress(shownIn(url, session))
+        field.current?.blur()
+      }
+      return
+    }
+    // Enter on a waiting tab's own address loads it in the session it was saved in.
+    if (waiting && start && !typed.current) {
+      field.current?.blur()
+      go(start.url, start.session)
+      return
+    }
+    const target = toUrl(address)
+    // Enter on the page's own address (not typed over, or typed in any spelling of it) loads it again in
+    // the page's session: an agent's address never loads with the user's sign-ins just because
+    // he pressed Enter on it. Only an address he typed goes to his session.
+    const again = !!url && (!typed.current || sameAddress(address, url))
+    // Leaving the field puts the page's address back, the one this render knows: it goes first,
+    // so the address just opened is what the field keeps, also while a new view hasn't navigated
+    // (or never does, when its load fails).
+    field.current?.blur()
+    if (again) go(url, session)
+    else go(target)
+  }
+
+  const closePage = () => {
+    endNotes()
+    setPage(null)
+    setTitle(undefined)
+    setIcon(undefined)
+    setUrl('')
+    showAddress('')
+    setLoading(false)
+    setFailed(null)
+    setTrouble(null)
+    restarting.current = false
+    setNav({ back: false, forward: false })
+    setGuest(null)
+    setFind({ open: false, ask: 0 })
+    setZoom(1)
+    ready.current = false
+    refused.current = false
+  }
+
+  const openFind = () => setFind((was) => ({ open: true, ask: was.ask + 1 }))
+  const zoomPage = (key: 'zoomIn' | 'zoomOut' | 'zoomReset') => {
+    const el = view.current
+    if (!el || !ready.current) return
+    // Levels are the page's own over the app window's zoom, which the page starts at.
+    const base = appZoom()
+    const level = nextZoom(el.getZoomFactor() / base, key)
+    el.setZoomFactor(level * base)
+    setZoom(level)
+  }
+  const onKey = (key: BrowserKey) => {
+    const el = view.current
+    if (key === 'address') {
+      field.current?.focus()
+      field.current?.select()
+    } else if (key === 'close') close?.()
+    else if (key === 'find') openFind()
+    else if (key === 'zoomIn' || key === 'zoomOut' || key === 'zoomReset') zoomPage(key)
+    else if (!el) return
+    else if (key === 'back') el.goBack()
+    else if (key === 'forward') el.goForward()
+    else if (key === 'reload') reload()
+    else if (key === 'hardReload') el.reloadIgnoringCache()
+  }
+  useBrowserKeys(guest, onKey)
+  useBrowserPageState(guest, (state) => {
+    if (state === 'flooded') {
+      if (/^https?:\/\//i.test(url)) {
+        setFlooded(url)
+        setFloodedHere(true)
+      }
+      return
+    }
+    setTrouble((was) =>
+      state === 'unresponsive' ? (was ?? 'unresponsive') : was === 'unresponsive' ? null : was,
+    )
+  })
+
+  // Loads the page again in a new process: the shell ends one that doesn't answer first (a plain
+  // reload would wait for it). Outside the desktop shell a reload is all there is.
+  const restart = () => {
+    const id = guest
+    const shell = browserShell()
+    setTrouble(null)
+    setFailed(null)
+    if (id !== null && shell.restartBrowserPage) {
+      restarting.current = true
+      void shell.restartBrowserPage(id).catch(() => {
+        restarting.current = false
+      })
+    } else view.current?.reload()
+  }
+
+  useEffect(() => {
+    const el = view.current
+    if (!real || !first || !el) return
+    const sync = () => setNav({ back: el.canGoBack(), forward: el.canGoForward() })
+    // This view was ready once (a page closing itself first says 'close', which resets `ready`).
+    let wasReady = false
+    const onReady = () => {
+      wasReady = true
+      ready.current = true
+      setGuest(el.getWebContentsId())
+      setZoom(el.getZoomFactor() / appZoom())
+      sync()
+    }
+    // The page is known by its webContents as soon as it is attached: a page that floods its
+    // console from its first script may say so (useBrowserPageState) before its DOM is ready.
+    const onAttach = () => {
+      try {
+        setGuest(el.getWebContentsId())
+      } catch {}
+    }
+    const onStart = () => {
+      setLoading(true)
+      setFailed(null)
+    }
+    const onStop = () => {
+      setLoading(false)
+      sync()
+    }
+    const onNavigate = (e: Event) => {
+      const { url: to, isMainFrame } = e as NavEvent
+      if (isMainFrame === false) return
+      // Another document: its own icon comes with it (the title too, or the address stands).
+      // A document came in: the page's process is up and answering.
+      if (e.type === 'did-navigate') {
+        // Notes were about the page that went.
+        endNotes()
+        setTitle(undefined)
+        setIcon(undefined)
+        restarting.current = false
+        setTrouble(null)
+        // A new document has not flooded (yet).
+        setFloodedHere(false)
+      }
+      setUrl(to)
+      showAddress(shownIn(to, session))
+      sync()
+      // Zoom is kept per site, so another site can bring another level.
+      if (ready.current) setZoom(el.getZoomFactor() / appZoom())
+    }
+    const onFail = (e: Event) => {
+      const fail = e as FailEvent
+      if (!fail.isMainFrame || fail.errorCode === -3) return
+      endNotes()
+      restarting.current = false
+      setTrouble(null)
+      setFailed({ url: fail.validatedURL, reason: fail.errorDescription, code: fail.errorCode })
+    }
+    // The page's process is gone (a crash, out of memory, ended): the view keeps its last
+    // picture and nothing in it answers. Not when a restart ended it on purpose.
+    const onCrash = (e: Event) => {
+      const reason = (e as GoneEvent).details?.reason
+      if (reason === 'clean-exit' || restarting.current) return
+      endNotes()
+      setLoading(false)
+      setTrouble('crashed')
+    }
+    // The page closed itself (window.close()): Electron destroys it but keeps its <webview>
+    // with the last picture, and nothing can be asked of it anymore. The tab goes back to its
+    // start page, as Close page does; the next page mounts a new view. Only while this view is
+    // still the tab's: a view already replaced has nothing to close.
+    const onGone = () => {
+      if (view.current !== el || leaving) return
+      // Destroyed before it was ever ready: main refused the view as it attached, because its
+      // address breaks the Browser's own rules (file:, plain http off this computer). That says
+      // so as a refused load over an open page does, instead of a start page without a word.
+      if (!wasReady) {
+        refused.current = true
+        setLoading(false)
+        setFailed({ url: first, reason: 'ERR_BLOCKED_BY_CLIENT', code: -20 })
+        return
+      }
+      closePage()
+    }
+    const onTitle = (e: Event) => setTitle((e as Event & { title?: string }).title || undefined)
+    const onIcon = (e: Event) => setIcon((e as Event & { favicons?: string[] }).favicons?.[0])
+    const events: [string, (e: Event) => void][] = [
+      ['page-title-updated', onTitle],
+      ['page-favicon-updated', onIcon],
+      ['did-attach', onAttach],
+      ['dom-ready', onReady],
+      ['did-start-loading', onStart],
+      ['did-stop-loading', onStop],
+      ['did-navigate', onNavigate],
+      ['did-navigate-in-page', onNavigate],
+      ['did-fail-load', onFail],
+      ['render-process-gone', onCrash],
+      ['close', onGone],
+      ['destroyed', onGone],
+    ]
+    for (const [name, handler] of events) el.addEventListener(name, handler)
+    return () => {
+      for (const [name, handler] of events) el.removeEventListener(name, handler)
+    }
+  }, [real, first, page?.mount])
+
+  const [wasLoading, setWasLoading] = useState(false)
+  if (loading !== wasLoading) {
+    setWasLoading(loading)
+    setLine(loading ? 'run' : 'done')
+    if (loading) setRuns((n) => n + 1)
+  }
+  useLayoutEffect(() => {
+    const el = progress.current
+    if (line !== 'done' || !el) return
+    const from = getComputedStyle(el).translate
+    const finish = el.animate(
+      [
+        { translate: from, opacity: 1 },
+        { translate: '0 0', opacity: 1, offset: 0.55 },
+        { translate: '0 0', opacity: 0 },
+      ],
+      { duration: DONE_MS, easing: 'ease', fill: 'forwards' },
+    )
+    const timer = window.setTimeout(() => setLine(null), DONE_MS)
+    return () => {
+      clearTimeout(timer)
+      finish.cancel()
+    }
+  }, [line])
+
+  useEffect(() => {
+    if (!active || first) return
+    let alive = true
+    const look = () =>
+      void listPorts().then((found) => {
+        if (alive) setPorts(found)
+      })
+    look()
+    const timer = window.setInterval(look, PORTS_MS)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [active, first])
+
+  useEffect(() => {
+    if (!active) return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault()
+        field.current?.focus()
+        field.current?.select()
+      }
+      // Find while focus is in this Browser's own bar (inside the page the shell sends it).
+      const inPane = field.current?.closest('.yl-pane')?.contains(document.activeElement)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f' && inPane && first) {
+        e.preventDefault()
+        openFind()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [active, first])
+
+  // The page goes up to a top tab of its own and leaves this Browser: it is shown once, in the
+  // tab (a page can't move between views, so the tab loads its address again), in the session
+  // it ran in here: an agent's page stays the agent's there.
+  const moveToTab = () => {
+    if (!first || !/^https?:\/\//i.test(url)) return
+    if (askTab({ page: 'browser', state: { url, session, ...(title ? { title } : {}) } }))
+      closePage()
+  }
+
+  // A page that is up and answering can take notes; its view, for them, once it's ready.
+  const notable = real && !!first && guest !== null && !failed && !trouble
+  const [notesView, setNotesView] = useState<NoteView | null>(null)
+  useEffect(() => setNotesView(guest !== null ? view.current : null), [guest])
+  // A page that goes (closed, crashed, failed) ends the round.
+  useEffect(() => {
+    if (!notable) endNotes()
+  }, [notable])
+
+  // Critique (features/browser/critique.ts): the visible page's picture and a request naming the
+  // taste skill go into the chat box; a chat whose agent takes no pictures is told instead.
+  const [critiquing, setCritiquing] = useState(false)
+  const critique = async () => {
+    const el = notesView
+    if (!el || critiquing) return
+    if (!images) {
+      setSaid(CRITIQUE_NO_PICTURES)
+      return
+    }
+    endNotes()
+    setCritiquing(true)
+    try {
+      // A page can make innerWidth a promise that never settles: past the time a healthy page
+      // takes, the width is not known (as when the read fails) and Critique goes on without it.
+      const width = pageWidth(
+        await withinTime(el.executeJavaScript('innerWidth'), PAGE_ANSWER_MS).catch(() => undefined),
+      )
+      const picture = await pagePicture(el, { width: width ?? 1, height: 1 })
+      handToBox(boxChat, critiqueParts(picture, el.getURL(), width))
+      setSaid('Critique added to the chat box')
+    } catch {
+      setSaid('Couldn’t take a picture of this page')
+    } finally {
+      setCritiquing(false)
+    }
+  }
+
+  const reload = () => {
+    if (waiting && start) go(start.url, start.session)
+    else if (trouble && real) restart()
+    else if (loading) view.current?.stop()
+    else if (failed) go(failed.url, session)
+    else if (real) view.current?.reload()
+    else if (frame.current) frame.current.src = url
+  }
+
+  return (
+    <>
+      <header className="yl-pane__head yl-browser__head">
+        <Tool label="Back" disabled={!nav.back} onClick={() => view.current?.goBack()}>
+          <ArrowIcon />
+        </Tool>
+        <Tool label="Forward" disabled={!nav.forward} onClick={() => view.current?.goForward()}>
+          <ArrowIcon forward />
+        </Tool>
+        <Tool label={loading ? 'Stop' : 'Reload'} disabled={!first && !waiting} onClick={reload}>
+          {loading ? <StopIcon /> : <RefreshIcon />}
+        </Tool>
+        <form className="yl-address" data-editing={editing || undefined} onSubmit={submit}>
+          {line && <span ref={progress} className="yl-progress" key={runs} />}
+          <BrowserIcon size={14} />
+          {agentPage && (
+            <span className="yl-address__session" title={AGENT_TIP} aria-hidden>
+              {AGENT_WORD}
+            </span>
+          )}
+          <span className="yl-address__box">
+            <input
+              ref={field}
+              className="yl-address__field"
+              data-rest={rest ? true : undefined}
+              value={address}
+              placeholder="Search or enter address"
+              spellCheck={false}
+              autoCapitalize="off"
+              aria-label={agentPage ? `Address (${AGENT_WORD})` : 'Address'}
+              aria-describedby={agentPage ? tipId : undefined}
+              onChange={(e) => {
+                typed.current = true
+                setAddress(e.target.value)
+              }}
+              onFocus={(e) => {
+                typed.current = false
+                setEditing(true)
+                if (url) showAddress(shownIn(url, session) ? url : '')
+                requestAnimationFrame(() => e.target.select())
+              }}
+              onBlur={() => {
+                setEditing(false)
+                if (url) showAddress(shownIn(url, session))
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  showAddress(url ? shownIn(url, session) : '')
+                  e.currentTarget.blur()
+                }
+              }}
+            />
+            {rest && (
+              <span className="yl-address__rest" aria-hidden>
+                <span className="yl-address__host">
+                  <bdi>{rest.host}</bdi>
+                </span>
+                <span className="yl-address__path">{rest.rest}</span>
+              </span>
+            )}
+          </span>
+          {agentPage && (
+            <span id={tipId} className="yl-sr">
+              {AGENT_TIP}
+            </span>
+          )}
+          {first && !editing && <ZoomLevel factor={zoom} onReset={() => zoomPage('zoomReset')} />}
+        </form>
+        {real && (
+          <span className="yl-browser__close" data-shown={notable || undefined} inert={!notable}>
+            <Tool
+              label={notesOn ? 'Stop taking notes' : 'Notes on the page'}
+              pressed={notesOn}
+              onClick={() => (notesOn ? endNotes() : setNotesOn(true))}
+            >
+              <PencilIcon />
+            </Tool>
+          </span>
+        )}
+        {real && (
+          <span className="yl-browser__close" data-shown={notable || undefined} inert={!notable}>
+            <Tool
+              label={images ? 'Critique' : CRITIQUE_NO_PICTURES}
+              disabled={critiquing}
+              onClick={() => void critique()}
+            >
+              <ReviewIcon />
+            </Tool>
+          </span>
+        )}
+        {!tab && canAskTab() && (
+          <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
+            <Tool label="Open in a tab" onClick={moveToTab}>
+              <NewTabIcon />
+            </Tool>
+          </span>
+        )}
+        <span className="yl-browser__close" data-shown={!!first || undefined} inert={!first}>
+          <Tool label="Close page" onClick={closePage}>
+            <CloseIcon />
+          </Tool>
+        </span>
+      </header>
+      <AgentBar use={agent.use} onStop={agent.stop} />
+      <NotesBar on={notesOn} round={round} images={images} said={said} onDone={endNotes} />
+      {real && (
+        <FindBar
+          view={view}
+          open={find.open && !!first}
+          ask={find.ask}
+          onClose={() => setFind((was) => ({ ...was, open: false }))}
+        />
+      )}
+      <div className="yl-pane__body yl-browser">
+        {first &&
+          (real ? (
+            <webview
+              key={page?.mount}
+              ref={(el) => {
+                view.current = el as Webview | null
+              }}
+              className="yl-browser__view"
+              src={first}
+              partition={SESSION_PARTITION[session]}
+            />
+          ) : (
+            <iframe
+              ref={frame}
+              className="yl-browser__view"
+              src={first}
+              title="Browser"
+              onLoad={() => setLoading(false)}
+            />
+          ))}
+        {notesOn && notable && notesView && (
+          <PageNotes
+            key={page?.mount}
+            view={notesView}
+            images={images}
+            onNotes={setRound}
+            onExit={endNotes}
+          />
+        )}
+        {failed && (
+          <div className="yl-browser__over">
+            <Empty
+              {...loadFailure(failed.code, failed.reason, failed.url)}
+              action={{
+                label: 'Try again',
+                icon: <RefreshIcon />,
+                onClick: () => go(failed.url, session),
+              }}
+            />
+          </div>
+        )}
+        {trouble && first && !failed && (
+          <div className="yl-browser__over">
+            <Empty
+              title={TROUBLE[trouble].title}
+              detail={TROUBLE[trouble].detail}
+              action={{ label: 'Reload', icon: <RefreshIcon />, onClick: restart }}
+            />
+          </div>
+        )}
+        {!first && <StartPage ports={ports} onOpen={go} waiting={waiting} />}
+      </div>
+      {real && <Downloads />}
+    </>
+  )
+}
+
+function ServerIcon({ port }: { port: number }) {
+  const [failed, setFailed] = useState(false)
+  if (failed) return <BrowserIcon size={14} />
+  return (
+    <img
+      className="yl-start__favicon"
+      src={`http://localhost:${port}/favicon.ico`}
+      alt=""
+      draggable={false}
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
+/** Said under "Open a page" for a tab held back because its page froze the window last time. */
+export const WAITING_DETAIL =
+  'This page froze the window last time, so it waits. Press Enter in the address or Reload to load it.'
+
+function StartPage({
+  ports,
+  onOpen,
+  waiting,
+}: {
+  ports: { port: number; command: string }[] | null
+  onOpen: (url: string) => void
+  waiting: boolean
+}) {
+  return (
+    <div className="yl-start">
+      <div className="yl-start__intro">
+        <p className="yl-empty__title">Open a page</p>
+        <p className="yl-empty__detail">
+          {waiting ? WAITING_DETAIL : 'Type an address above, or open a server on this machine.'}
+        </p>
+      </div>
+      <h3 className="yl-start__heading">Running here</h3>
+      {ports === null ? null : ports.length === 0 ? (
+        <p className="yl-start__none">No dev servers running.</p>
+      ) : (
+        <div className="yl-start__list">
+          {ports.map(({ port, command }) => (
+            <button
+              key={port}
+              className="yl-row yl-start__row"
+              onClick={() => onOpen(`http://localhost:${port}`)}
+            >
+              <span className="yl-row__icon">
+                <ServerIcon port={port} />
+              </span>
+              <span className="yl-start__port">localhost:{port}</span>
+              <span className="yl-start__command">{command}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

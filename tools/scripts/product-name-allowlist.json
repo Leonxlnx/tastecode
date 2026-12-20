@@ -1,0 +1,119 @@
+{
+  "$comment": "Places where the product's earlier name is still written out on purpose, read by check-product-name.js. files: a glob from the repository root. pattern: a regular expression for the line. kind identity: installed copies, stored chats or the release feed rely on the value, so it stays after a rename. kind kept: text people may read that keeps the earlier name on purpose for now, until someone decides its wording; the reason names that decision; never a failure. kind pending: visible text not yet read from product.json; allowed until product.json names something else, then a failure. Every entry must match at least one line. RENAME-SPEC refers to E:\\tcw\\coord\\luneri-1207\\RENAME-SPEC.md (Option A).",
+  "entries": [
+    {
+      "files": "tools/scripts/check-product-name.js",
+      "pattern": "LEGACY_(OS_)?NAME = |LEGACY_PATTERN = ",
+      "kind": "identity",
+      "reason": "The earlier name this script looks for."
+    },
+    {
+      "files": "apps/desktop/package.json",
+      "pattern": "\"artifactName\": \"TasteCode-",
+      "kind": "identity",
+      "reason": "Installer file names. Installed copies up to 0.5.1 look up exactly TasteCode-<version>-<os>-<arch> in the release; a rename publishes each installer under the new name and this one (RENAME-SPEC commit 8, question 9)."
+    },
+    {
+      "files": "apps/desktop/package.json",
+      "pattern": "\"executableName\": \"Taste Code\"",
+      "kind": "identity",
+      "reason": "Windows exe file name (and a fresh install's folder). An update keeps shortcuts and taskbar pins only when the exe it installs already exists at the old path, so it stays Taste Code.exe (RENAME-SPEC question 3, safe default)."
+    },
+    {
+      "files": "apps/desktop/src/github-release-provider.ts",
+      "pattern": "const name = `TasteCode-",
+      "kind": "identity",
+      "reason": "The installer name installed copies look up; becomes the legacy name beside a new one in the dual-name provider (RENAME-SPEC commit 8)."
+    },
+    {
+      "files": "tools/scripts/check-update-feed.js",
+      "pattern": "const name = `TasteCode-",
+      "kind": "identity",
+      "reason": "Mirrors the installer name installed copies look up; must check the legacy and the new name after a rename (RENAME-SPEC 1d, commit 8)."
+    },
+    {
+      "files": "apps/desktop/src/main.ts",
+      "pattern": "getPath\\('appData'\\), 'TasteCode'\\)",
+      "kind": "identity",
+      "reason": "Desktop profile and database folder of every installed copy (%APPDATA%\\TasteCode); another name starts the app empty (RENAME-SPEC 0.4, question 4)."
+    },
+    {
+      "files": "apps/desktop/src/main.ts",
+      "pattern": "getPath\\('temp'\\), 'TasteCode'",
+      "kind": "identity",
+      "reason": "Temporary folders; pasted-files paths are stored in transcripts and resolved again (viewed-image-path.ts)."
+    },
+    {
+      "files": "apps/desktop/src/release-updater.ts",
+      "pattern": "getAppCacheDir\\(\\), 'TasteCode'",
+      "kind": "identity",
+      "reason": "Update download cache of installed copies; updater code stays as it is until the dual-name provider (RENAME-SPEC 1c)."
+    },
+    {
+      "files": "apps/desktop/src/native-binding-proof.ts",
+      "pattern": "CREDENTIAL_SERVICE = 'TasteCode Native Binding Proof'",
+      "kind": "identity",
+      "reason": "A credential the release proof writes and deletes again; nobody sees it."
+    },
+    {
+      "files": "apps/desktop/src/embedded-browser.ts",
+      "pattern": "\\(\\?:TasteCode\\|PersonalHarness",
+      "kind": "identity",
+      "reason": "Takes earlier app tokens out of the embedded browser's user agent; a rename adds the new name beside these, it does not replace them."
+    },
+    {
+      "files": "apps/server/src/data-location.ts",
+      "pattern": "'TasteCode', 'tastecode\\.db'",
+      "kind": "identity",
+      "reason": "Database location of every installed copy (RENAME-SPEC 0.4, question 4)."
+    },
+    {
+      "files": "apps/server/src/uploaded-attachment.ts",
+      "pattern": "os\\.tmpdir\\(\\), 'TasteCode', 'attachments'",
+      "kind": "identity",
+      "reason": "Temporary attachment folder that stored transcripts point into."
+    },
+    {
+      "files": "apps/server/src/earlier-product-names.ts",
+      "pattern": "EARLIER_PRODUCT_NAMES: readonly string\\[\\] = \\['TasteCode'\\]",
+      "kind": "identity",
+      "reason": "The earlier name stored chats and provider histories hold in prompts and notices; their matchers accept it beside PRODUCT_NAME so old chats read back without wrapper text (RENAME-SPEC 1c, commit 9)."
+    },
+    {
+      "files": "apps/server/src/checkpoint.ts",
+      "pattern": "_NAME: 'TasteCode checkpoint'",
+      "kind": "kept",
+      "reason": "Git author of the hidden checkpoint commits under refs/harness/*; nothing compares it, but nobody sees it either unless they read those refs, so it stays until Leon wants it changed (RENAME-SPEC 1a)."
+    },
+    {
+      "files": "apps/server/src/feedback.ts",
+      "pattern": "TasteCode",
+      "kind": "kept",
+      "reason": "Feedback inbox user agent, metadata.app and the error block of a report: read in the Trecko inbox, which may filter on app = TasteCode. Stays until that is checked (RENAME-SPEC question 8)."
+    },
+    {
+      "files": "apps/desktop/package.json",
+      "pattern": "\"author\": \"Tasteskill Team\"",
+      "kind": "kept",
+      "reason": "Author in the exe properties and the installer: Leon words it (RENAME-SPEC question 7)."
+    },
+    {
+      "files": "apps/mobile/**",
+      "pattern": "TasteCode",
+      "kind": "kept",
+      "reason": "Phone app (Karol, redesign in progress): display name, permission texts and messages change in its own build; slug, scheme, bundle id, keychain service and link prologue stay (RENAME-SPEC 1f, commit 12, question 12)."
+    },
+    {
+      "files": "apps/ui/src/engine/chat/mirror.ts",
+      "pattern": "\\[PRODUCT_NAME, 'TasteCode'\\]",
+      "kind": "identity",
+      "reason": "The restart notice as stored chats written under the earlier name hold it; the interface still recognises it there."
+    },
+    {
+      "files": "packages/adapter-codex/src/voice.ts",
+      "pattern": "boundary = `TasteCode-|'User-Agent': 'TasteCode/",
+      "kind": "identity",
+      "reason": "Multipart boundary (internal) and the client name sent to OpenAI, which may key on it (RENAME-SPEC 1b)."
+    }
+  ]
+}

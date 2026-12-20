@@ -1,0 +1,193 @@
+/**
+ * A chat as the sidebar lists it, from the server's session (it comes inside its project in
+ * `projects.list`) and from what has happened in it since that list was read.
+ */
+import type { ChatKind, ChatState, ChatSummary, ChatWaiting } from '@yolren/contracts'
+import type { DomainEvent } from '../core/dev'
+import { sourceId } from '../core/sources'
+import { activityField } from '../shell/activity'
+import type { ServerProject, ServerSession } from '../core/types'
+
+/** What a chat's events have said since the list was last read. */
+export type Live = {
+  running: boolean
+  /** A message of yours is on its way and no turn has started for it yet: the agent may be
+      starting (seconds, on a chat's first message after the app starts). It counts as
+      working, so the working line and Stop show from the moment it's sent. */
+  starting: boolean
+  /** Stop was pressed while a message of yours was on its way: the chat is at rest at once,
+      and the turn that message starts is stopped as soon as it does (service.ts). */
+  stopping: boolean
+  failed: boolean
+  /** Asks and questions waiting for you. */
+  approvals: Set<string>
+  inputs: Set<string>
+  /** How many lists the server had sent (`ProjectsStore.heard`) when an event last changed
+      this: a list shown that came after it is newer, one that came before is not. */
+  heard?: number
+}
+
+const blank = (): Live => ({
+  running: false,
+  starting: false,
+  stopping: false,
+  failed: false,
+  approvals: new Set(),
+  inputs: new Set(),
+})
+
+/**
+ * Notes an event for the sidebar. Returns the chat's state as changed by it, or undefined
+ * for an event that says nothing about it (most: text, tools). `ended`: a turn just ended.
+ */
+export function track(
+  lives: Map<string, Live>,
+  threadId: string,
+  event: DomainEvent,
+): { ended: boolean } | undefined {
+  let live = lives.get(threadId)
+  const get = () => {
+    if (!live) lives.set(threadId, (live = blank()))
+    return live
+  }
+  switch (event.type) {
+    case 'turn.started':
+      Object.assign(get(), { running: true, starting: false, failed: false })
+      return { ended: false }
+    case 'turn.completed': {
+      const now = get()
+      now.running = false
+      now.starting = false
+      now.stopping = false
+      now.failed = event.status === 'failed'
+      // The turn's asks went with it; a question can outlive its turn.
+      now.approvals.clear()
+      return { ended: true }
+    }
+    case 'thread.error': {
+      const now = get()
+      const was = now.running
+      now.running = false
+      now.starting = false
+      now.stopping = false
+      now.failed = true
+      now.approvals.clear()
+      now.inputs.clear()
+      return { ended: was }
+    }
+    case 'approval.requested':
+      get().approvals.add(event.request.id)
+      return { ended: false }
+    case 'approval.resolved':
+      return live?.approvals.delete(event.id) ? { ended: false } : undefined
+    case 'user_input.requested':
+      get().inputs.add(event.request.id)
+      return { ended: false }
+    case 'user_input.resolved':
+      return live?.inputs.delete(event.id) ? { ended: false } : undefined
+    default:
+      return undefined
+  }
+}
+
+/** Whether what's noted for a chat says nothing the server's own list doesn't. */
+export const atRest = (live: Live) =>
+  !live.running &&
+  !live.starting &&
+  !live.stopping &&
+  live.approvals.size === 0 &&
+  live.inputs.size === 0
+
+/** A message of yours is on its way to a chat (`on`), or no longer (the turn started, it
+    waits in the queue, or it wasn't sent). Whether the chat's state changed. */
+export function sending(lives: Map<string, Live>, threadId: string, on: boolean): boolean {
+  const live = lives.get(threadId)
+  if ((live?.starting ?? false) === on) return false
+  if (live) live.starting = on
+  else lives.set(threadId, { ...blank(), starting: true })
+  return true
+}
+
+/** Stop was pressed for a message on its way (on: the chat is at rest from now, and a turn
+    that starts for it doesn't count), or that Stop is done with. Whether the state changed. */
+export function stopping(lives: Map<string, Live>, threadId: string, on: boolean): boolean {
+  const live = lives.get(threadId) ?? blank()
+  lives.set(threadId, live)
+  if (live.stopping === on && !(on && live.starting)) return false
+  live.stopping = on
+  if (on) live.starting = false
+  return true
+}
+
+/**
+ * idle, running, waiting (it needs you) or failed. What has happened since the list was read
+ * comes first, in the classic client's order (a failure, then what waits for you, then
+ * running); otherwise the server's own status for the chat.
+ */
+export function stateOf(session: ServerSession, live: Live | undefined): ChatState {
+  if (live) {
+    if (live.approvals.size > 0 || live.inputs.size > 0) return 'waiting'
+    if (!live.stopping && (live.running || live.starting)) return 'running'
+    if (live.failed) return 'failed'
+    return 'idle'
+  }
+  switch (session.status) {
+    case 'starting':
+    case 'working':
+      return 'running'
+    case 'approval':
+    case 'input':
+      return 'waiting'
+    case 'failed':
+      return 'failed'
+    // Messages wait, but no turn runs: after a Stop the server holds them until the user
+    // sends again (the classic client showed such a chat with no Stop, its queue held).
+    case 'queued':
+    case 'ready':
+    case 'idle':
+      return 'idle'
+    default:
+      return session.running || session.runningElsewhere ? 'running' : 'idle'
+  }
+}
+
+export function summaryOf(
+  project: ServerProject,
+  session: ServerSession,
+  more: {
+    id: string
+    live: Live | undefined
+    unread: boolean
+    kind: ChatKind | undefined
+    /** Put away: listed under Archived (places.ts says which are). */
+    archived: boolean
+    /** What waits for you in it (waiting.ts). */
+    waiting?: ChatWaiting[]
+  },
+): ChatSummary {
+  // A chat with no project works in a folder the server made for it: no folder of its own
+  // to the window, with that one as where its files are.
+  const alone = project.chat === true
+  return {
+    id: more.id,
+    title: session.title,
+    cwd: alone ? '' : project.path,
+    ...(session.worktreeBranch ? { branch: session.worktreeBranch } : {}),
+    // Its own checkout: where its files, changes and terminals are, not the project folder.
+    ...(session.worktreeBranch && session.worktreePath ? { checkout: session.worktreePath } : {}),
+    agent: sourceId(session),
+    created: session.createdAt,
+    updated: session.lastActiveAt ?? session.createdAt,
+    state: stateOf(session, more.live),
+    ...activityField(session, more.live),
+    unread: more.unread || session.unread === true || (!more.live && session.status === 'ready'),
+    // What has happened since the list was read comes first, as for the state.
+    ...(session.stopped === true && !more.live ? { stopped: true } : {}),
+    ...(more.kind ? { kind: more.kind } : {}),
+    ...(alone ? { work: project.path } : {}),
+    // The server keeps a chat's pin, so every client shows it.
+    pinned: session.pinned === true,
+    archived: more.archived,
+    ...(more.waiting ? { waiting: more.waiting } : {}),
+  }
+}

@@ -1,0 +1,198 @@
+import '@xterm/xterm/css/xterm.css'
+import { FitAddon } from '@xterm/addon-fit'
+import { WebglAddon } from '@xterm/addon-webgl'
+import { Terminal as XTerm, type ITheme } from '@xterm/xterm'
+import { useEffect, useRef } from 'react'
+import { host } from './host'
+import { PRODUCT_NAME } from './product'
+import { onLook, shownLook, type Look } from './theme'
+
+const FONT = '"Geist Mono Variable", ui-monospace, Menlo, Consolas, monospace'
+
+const LIGHT: ITheme = {
+  background: '#ffffff',
+  foreground: '#1f1f22',
+  cursor: '#1f1f22',
+  cursorAccent: '#ffffff',
+  selectionBackground: 'rgba(31, 31, 34, 0.13)',
+  black: '#1f1f22',
+  red: '#c4473a',
+  green: '#2f8a4e',
+  yellow: '#9a6a00',
+  blue: '#2f64c4',
+  magenta: '#8a48b8',
+  cyan: '#1d7f86',
+  white: '#8a8a90',
+  brightBlack: '#6b6b70',
+  brightRed: '#d65a4c',
+  brightGreen: '#3a9d5c',
+  brightYellow: '#b07c00',
+  brightBlue: '#3f76d8',
+  brightMagenta: '#9d5ccb',
+  brightCyan: '#279099',
+  brightWhite: '#b0b0b6',
+}
+
+const DARK: ITheme = {
+  background: '#131313',
+  foreground: '#e4e4e7',
+  cursor: '#ececee',
+  cursorAccent: '#131313',
+  selectionBackground: 'rgba(236, 236, 238, 0.16)',
+  black: '#3a3a40',
+  red: '#ee7064',
+  green: '#55c07f',
+  yellow: '#e3a83e',
+  blue: '#78a6f2',
+  magenta: '#c08ff0',
+  cyan: '#5ec4cc',
+  white: '#c8c8cd',
+  brightBlack: '#77777e',
+  brightRed: '#f48a7f',
+  brightGreen: '#72d396',
+  brightYellow: '#efbd5e',
+  brightBlue: '#94baf7',
+  brightMagenta: '#d0a8f5',
+  brightCyan: '#7ed4da',
+  brightWhite: '#f4f4f5',
+}
+
+export const THEMES: Record<Look, ITheme> = { light: LIGHT, dark: DARK }
+export const TERMINAL_FONT = FONT
+
+/**
+ * Keys the terminal leaves to the app. xterm turns a key it knows into input for the shell and
+ * stops it there, so the app's own handler never saw Ctrl+Tab: a Terminal tab kept the keyboard
+ * and a keyboard user could not leave it. No shell reads Ctrl+Tab or Ctrl+Shift+Tab, so they
+ * switch tabs here too, as do Ctrl+1 to Ctrl+9 (xterm sent Ctrl+3 to Ctrl+7 to the shell as
+ * old control codes that have keys of their own, Esc among them). Keys a shell does use (Ctrl+K,
+ * Ctrl+B, Ctrl+T, Ctrl+W) stay with the shell.
+ */
+export function leftToApp(
+  e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+) {
+  if (!e.ctrlKey || e.metaKey || e.altKey) return false
+  if (e.key === 'Tab') return true
+  return !e.shiftKey && /^Digit[1-9]$/.test(e.code)
+}
+
+export function Terminal({
+  cwd,
+  active,
+  onExit,
+}: {
+  cwd?: string
+  active: boolean
+  onExit?: (code: number) => void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const term = useRef<XTerm | null>(null)
+  const exit = useRef(onExit)
+  const activeNow = useRef(active)
+  useEffect(() => {
+    exit.current = onExit
+  })
+
+  useEffect(() => {
+    const container = ref.current
+    if (!container) return
+    let disposed = false
+    let unmount = () => {}
+
+    void document.fonts.load(`12px ${FONT}`).finally(() => {
+      if (disposed) return
+      const made = mount(container, cwd, (code) => exit.current?.(code))
+      term.current = made.term
+      unmount = made.dispose
+      if (activeNow.current) made.term.focus()
+    })
+
+    return () => {
+      disposed = true
+      term.current = null
+      unmount()
+    }
+  }, [])
+
+  useEffect(() => {
+    activeNow.current = active
+    if (active) term.current?.focus()
+  }, [active])
+
+  return <div ref={ref} className="terminal" />
+}
+
+function mount(container: HTMLElement, cwd: string | undefined, onExit: (code: number) => void) {
+  const term = new XTerm({
+    fontFamily: FONT,
+    fontSize: 12,
+    lineHeight: 1.35,
+    cursorBlink: true,
+    cursorStyle: 'bar',
+    cursorWidth: 2,
+    scrollback: 5000,
+    allowProposedApi: false,
+    theme: THEMES[shownLook()],
+  })
+  // false: xterm skips the key and it goes on to the window's own shortcuts.
+  term.attachCustomKeyEventHandler((e) => !leftToApp(e))
+  const fit = new FitAddon()
+  term.loadAddon(fit)
+  term.open(container)
+
+  try {
+    const webgl = new WebglAddon()
+    webgl.onContextLoss(() => webgl.dispose())
+    term.loadAddon(webgl)
+  } catch {}
+  fit.fit()
+
+  let frame = 0
+  const resizeObserver = new ResizeObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => {
+      if (container.clientWidth > 0 && container.clientHeight > 0) fit.fit()
+    })
+  })
+  resizeObserver.observe(container)
+  const stopLook = onLook((look) => {
+    term.options.theme = THEMES[look]
+  })
+
+  const teardown = () => {
+    stopLook()
+    cancelAnimationFrame(frame)
+    resizeObserver.disconnect()
+    term.dispose()
+  }
+
+  if (!host.available) {
+    term.writeln(`The terminal runs in the ${PRODUCT_NAME} desktop app.`)
+    return { term, dispose: teardown }
+  }
+
+  const id = crypto.randomUUID()
+  const off = host.on((message) => {
+    if (message.type === 'pty.data' && message.id === id) term.write(message.data)
+    else if (message.type === 'pty.exit' && message.id === id) {
+      term.write(`\r\n\x1b[90m[process exited with code ${message.code}]\x1b[0m\r\n`)
+      onExit(message.code)
+    }
+  })
+  const input = term.onData((data) => host.send({ type: 'pty.input', id, data }))
+  const resize = term.onResize(({ cols, rows }) =>
+    host.send({ type: 'pty.resize', id, cols, rows }),
+  )
+  host.send({ type: 'pty.open', id, cols: term.cols, rows: term.rows, ...(cwd ? { cwd } : {}) })
+
+  return {
+    term,
+    dispose: () => {
+      host.send({ type: 'pty.close', id })
+      off()
+      input.dispose()
+      resize.dispose()
+      teardown()
+    },
+  }
+}

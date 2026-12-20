@@ -1,0 +1,156 @@
+import type { DomainEvent, Item } from '@harness/contracts'
+import { projectHistoryItems } from './side-chat.js'
+import { orderProviderHistory } from './provider-history-order.js'
+
+type HistoryEntry = { seq: number; event: DomainEvent }
+
+const replayStateEvents = new Set<DomainEvent['type']>([
+  'diff.updated',
+  'plan.updated',
+  'usage.updated',
+])
+
+/**
+ * Removes superseded streaming and presentation events from a fresh replay.
+ * The durable log stays untouched, and incremental reads still return every
+ * event; only the state snapshot sent when opening a thread is compacted.
+ */
+export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryEntry[] {
+  if (entries.length === 0) return []
+  entries = orderProviderHistory(entries.slice())
+  if (!needsHistoryCompaction(entries)) return entries.slice()
+
+  const finalItems = new Map(projectHistoryItems(entries).map((item) => [item.id, item]))
+  const firstItemEvent = new Map<string, { index: number; type: DomainEvent['type'] }>()
+  let lastUsage = -1
+  // A report without a context window leaves the meter on the last one that had it, as the
+  // renderer's reducer does, so that one stays too.
+  let lastContextUsage = -1
+  /** Each turn's last change: the card of an ended turn reads its own (the window's mirror). */
+  const lastDiffs = new Map<string, number>()
+  let lastPlan = -1
+
+  for (let index = 0; index < entries.length; index += 1) {
+    const event = entries[index]!.event
+    if (event.type === 'turn.started') {
+      lastPlan = -1
+    } else if (event.type === 'usage.updated') {
+      lastUsage = index
+      if (carriesContextWindow(event)) lastContextUsage = index
+    } else if (event.type === 'diff.updated') lastDiffs.set(event.turnId, index)
+    else if (event.type === 'plan.updated') lastPlan = index
+
+    const itemId = historyItemId(event)
+    if (itemId !== undefined && !firstItemEvent.has(itemId)) {
+      firstItemEvent.set(itemId, { index, type: event.type })
+    }
+  }
+
+  const retainedState = new Set([lastUsage, lastContextUsage, ...lastDiffs.values(), lastPlan])
+  const compacted: HistoryEntry[] = []
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!
+    if (
+      replayStateEvents.has(entry.event.type) &&
+      !retainedState.has(index) &&
+      !countsTokens(entry.event)
+    )
+      continue
+
+    const itemId = historyItemId(entry.event)
+    if (itemId === undefined) {
+      compacted.push(entry)
+      continue
+    }
+
+    const first = firstItemEvent.get(itemId)
+    // A delta before an item boundary is legal recovery input, but its
+    // synthesized timestamp is renderer-owned. Keep that rare sequence exact.
+    if (!first || first.type === 'item.delta') {
+      compacted.push(entry)
+      continue
+    }
+    if (index !== first.index) continue
+
+    const item = finalItems.get(itemId)
+    compacted.push(item ? { ...entry, event: finalItemEvent(item) } : entry)
+  }
+
+  // The compacted state covers every durable event in the source replay. Keep
+  // that coverage visible to reconnecting clients even when the final source
+  // event was folded into an earlier item boundary.
+  const sourceTailSeq = entries.at(-1)!.seq
+  const compactedTail = compacted.at(-1)
+  if (compactedTail && compactedTail.seq !== sourceTailSeq) {
+    compacted[compacted.length - 1] = { ...compactedTail, seq: sourceTailSeq }
+  }
+  return compacted
+}
+
+/**
+ * A usage report with its own turn's token counts rather than running totals. A later
+ * report never replaces it: a client adds them up for what a chat has used (Chat info's
+ * tokens and API price), so the replay keeps each one.
+ */
+export function countsTokens(event: DomainEvent): boolean {
+  if (event.type !== 'usage.updated' || event.usage.cumulative) return false
+  const { inputTokens, cachedInputTokens, outputTokens, reasoningTokens, costUsd } = event.usage
+  return (
+    inputTokens !== 0 ||
+    cachedInputTokens !== 0 ||
+    outputTokens !== 0 ||
+    reasoningTokens !== 0 ||
+    (costUsd ?? 0) !== 0
+  )
+}
+
+/** A usage report that sets the context meter, not only the token counts. */
+export function carriesContextWindow(event: DomainEvent): boolean {
+  return event.type === 'usage.updated' && event.usage.contextWindow !== undefined
+}
+
+/** Whether compaction would change the replay at all. */
+export function needsHistoryCompaction(entries: readonly HistoryEntry[]): boolean {
+  const itemIds = new Set<string>()
+  let hasUsage = false
+  let hasDiff = false
+  let hasPlan = false
+
+  for (const { event } of entries) {
+    if (event.type === 'turn.started') {
+      hasDiff = false
+      hasPlan = false
+    } else if (event.type === 'usage.updated') {
+      // Each turn's own counts stay; only reports a later one replaces are folded.
+      if (!countsTokens(event)) {
+        if (hasUsage) return true
+        hasUsage = true
+      }
+    } else if (event.type === 'diff.updated') {
+      if (hasDiff) return true
+      hasDiff = true
+    } else if (event.type === 'plan.updated') {
+      if (hasPlan) return true
+      hasPlan = true
+    }
+
+    const itemId = historyItemId(event)
+    if (itemId === undefined) continue
+    if (itemIds.has(itemId)) return true
+    itemIds.add(itemId)
+  }
+  return false
+}
+
+/** The item an event streams into or finalizes. */
+export function historyItemId(event: DomainEvent): string | undefined {
+  if (event.type === 'item.started' || event.type === 'item.completed') return event.item.id
+  if (event.type === 'item.delta') return event.itemId
+  return undefined
+}
+
+function finalItemEvent(item: Item): DomainEvent {
+  return item.status === 'started'
+    ? { type: 'item.started', item }
+    : { type: 'item.completed', item }
+}

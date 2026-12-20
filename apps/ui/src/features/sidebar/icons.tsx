@@ -1,0 +1,75 @@
+/**
+ * The sidebar package's menu icons, drawn as Yolren's own (icons.tsx): 16×16, solid, in
+ * currentColor, with their details cut out rather than drawn. The two helpers are copies of
+ * icons.tsx's private ones.
+ */
+import { useId, type ReactNode } from 'react'
+import { FOLDER } from '../../pages/NavIcons'
+
+function useMaskId(name: string) {
+  return `f-sidebar-${name}-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+}
+
+/** Keeps everything except what's drawn inside it (in black). */
+function Cut({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <mask id={id} maskUnits="userSpaceOnUse" x="-4" y="-4" width="24" height="24">
+      <rect x="-4" y="-4" width="24" height="24" fill="#fff" />
+      {children}
+    </mask>
+  )
+}
+
+const cutLine = {
+  fill: 'none',
+  stroke: '#000',
+  strokeLinecap: 'round',
+  strokeLinejoin: 'round',
+} as const
+
+/** Archive: a solid box under its lid, the box's handle cut out. */
+export function ArchiveIcon({ size = 16 }: { size?: number }) {
+  const cut = useMaskId('archive')
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <defs>
+        <Cut id={cut}>
+          <path d="M6.4 9.1h3.2" strokeWidth="1.5" {...cutLine} />
+        </Cut>
+      </defs>
+      <rect x="1.25" y="2.25" width="13.5" height="3.5" rx="1.25" />
+      <path mask={`url(#${cut})`} d="M2.5 6.75h11v5.5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2Z" />
+    </svg>
+  )
+}
+
+/** Bring back from Archived: the same box, an arrow rising out of it cut out. */
+export function UnarchiveIcon({ size = 16 }: { size?: number }) {
+  const cut = useMaskId('unarchive')
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <defs>
+        <Cut id={cut}>
+          <path d="M8 12.1V8.6M6.35 10.1 8 8.45l1.65 1.65" strokeWidth="1.5" {...cutLine} />
+        </Cut>
+      </defs>
+      <rect x="1.25" y="2.25" width="13.5" height="3.5" rx="1.25" />
+      <path mask={`url(#${cut})`} d="M2.5 6.75h11v5.5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2Z" />
+    </svg>
+  )
+}
+
+/** Remove from the sidebar: a solid folder, a minus cut out of it. */
+export function RemoveFolderIcon({ size = 16 }: { size?: number }) {
+  const cut = useMaskId('remove-folder')
+  return (
+    <svg className="nd-icon" width={size} height={size} viewBox="0 0 16 16" aria-hidden>
+      <defs>
+        <Cut id={cut}>
+          <path d="M6 8.9h4" strokeWidth="1.5" {...cutLine} />
+        </Cut>
+      </defs>
+      <path mask={`url(#${cut})`} d={FOLDER} />
+    </svg>
+  )
+}

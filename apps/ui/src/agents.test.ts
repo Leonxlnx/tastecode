@@ -1,0 +1,82 @@
+// @vitest-environment happy-dom
+import type { Agent, AgentAccount } from '@yolren/contracts'
+import { describe, expect, it } from 'vitest'
+import { limitName, nameOf } from './agents'
+
+const account = (id: string, change: Partial<AgentAccount> = {}): AgentAccount => ({
+  id,
+  builtIn: id === 'default',
+  signedIn: true,
+  plan: 'Max',
+  limits: [],
+  standing: 'ready',
+  ...change,
+})
+
+const agent = (accounts: AgentAccount[]): Agent => ({
+  id: 'claude-code',
+  name: 'Claude Code',
+  installed: true,
+  active: 'default',
+  chosen: 'default',
+  accounts,
+})
+
+const names = (one: Agent) => one.accounts.map((each) => nameOf(one, each))
+
+describe('nameOf', () => {
+  it('numbers the second and later unnamed accounts on one plan', () => {
+    expect(names(agent([account('default'), account('a2'), account('a3')]))).toEqual([
+      'Max',
+      'Max 2',
+      'Max 3',
+    ])
+  })
+
+  it('lets a name or an address win, and numbers only those that still read alike', () => {
+    const one = agent([
+      account('default'),
+      account('a2', { label: 'Work' }),
+      account('a3', { email: 'me@example.com' }),
+      account('a4'),
+    ])
+    expect(names(one)).toEqual(['Max', 'Work', 'me@example.com', 'Max 2'])
+  })
+
+  it('keeps a single account and different plans unnumbered', () => {
+    expect(names(agent([account('default')]))).toEqual(['Max'])
+    expect(names(agent([account('default'), account('a2', { plan: 'Pro' })]))).toEqual([
+      'Max',
+      'Pro',
+    ])
+  })
+
+  it('counts in the order of the list, whichever account is in use', () => {
+    const one = agent([account('default'), account('a2'), account('a3')])
+    const later = { ...one, active: 'a3' }
+    expect(nameOf(later, later.accounts[2]!)).toBe('Max 3')
+    // The first takes a name: the other two are the plan's first and second.
+    const named = agent([account('default', { label: 'Home' }), account('a2'), account('a3')])
+    expect(names(named)).toEqual(['Home', 'Max', 'Max 2'])
+  })
+
+  it('numbers accounts not signed in the same way', () => {
+    const one = agent([
+      account('default', { signedIn: false, plan: undefined }),
+      account('a2', { signedIn: false, plan: undefined }),
+      account('a3', { signedIn: false, plan: undefined }),
+    ])
+    expect(names(one)).toEqual(['Claude Code', 'New account', 'New account 2'])
+  })
+})
+
+describe('limitName', () => {
+  it('reads as a sentence for every label an agent gives', () => {
+    expect(limitName('5 hours')).toBe('5-hour limit')
+    expect(limitName('5-hour limit')).toBe('5-hour limit')
+    expect(limitName('Session')).toBe('session limit')
+    expect(limitName('Weekly limit')).toBe('weekly limit')
+    expect(limitName('Opus weekly')).toBe('opus weekly limit')
+    expect(limitName(undefined)).toBe('usage limit')
+  })
+})

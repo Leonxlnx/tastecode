@@ -1,0 +1,516 @@
+import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import { describe, expect, it, vi } from 'vitest'
+
+// Exercise the registered handler without importing main.ts and starting Electron.
+const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8')
+const start = main.indexOf("  app.on('before-quit', (event) => {")
+const end = main.indexOf("\n  app.on('will-quit'", start)
+if (start < 0 || end < 0) throw new Error('The main before-quit handler was not found.')
+
+function fixture(
+  dispose: () => void | Promise<void>,
+  status = 'preparing',
+  serverSupervisor?: { stop: () => Promise<void> },
+  runningAgents = 0,
+  mainWindow?: { isDestroyed: () => boolean; hide: () => void; isFullScreen?: () => boolean },
+  platform: NodeJS.Platform = 'win32',
+  luneriHost?: { running: boolean; stop: () => Promise<void> },
+  closePipes: () => Promise<void> = () => Promise.resolve(),
+) {
+  const events: Array<{ preventDefault: ReturnType<typeof vi.fn> }> = []
+  const app = Object.assign(new EventEmitter(), {
+    quit: vi.fn(() => {
+      const event = { preventDefault: vi.fn() }
+      events.push(event)
+      app.emit('before-quit', event)
+    }),
+  })
+  const context = {
+    app,
+    appUpdater: {
+      state: () => ({ status }),
+      dispose: vi.fn(dispose),
+      prepareForQuit: vi.fn<(agentsRunning: boolean) => void>(),
+    },
+    runningAgents,
+    waitingForUpdateCleanup: false,
+    waitingForServerShutdown: false,
+    waitingForHostShutdown: false,
+    serverSupervisor,
+    luneriHost,
+    appIsQuitting: false,
+    previewCaptures: { cancelAll: vi.fn() },
+    browserPopups: { closeAll: vi.fn() },
+    mainWindowStatePersistence: { saveAndStop: vi.fn() },
+    mainWindow,
+    utilityPipes: { closeAll: vi.fn((_limitMs: number) => closePipes()) },
+    UTILITY_PIPES_CLOSE_LIMIT_MS: 1_500,
+    console: { warn: vi.fn() },
+    process: { platform },
+    Promise,
+  }
+  vm.runInNewContext(main.slice(start, end), context)
+  return { ...context, context, events }
+}
+
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+describe('quit during an app update', () => {
+  it.each(['downloading', 'preparing'])(
+    'blocks repeated quit while %s, then allows the final quit once',
+    async (status) => {
+      let finish!: () => void
+      const cleanup = new Promise<void>((resolve) => (finish = resolve))
+      const { app, appUpdater, context, events, mainWindowStatePersistence } = fixture(
+        () => cleanup,
+        status,
+      )
+
+      app.quit()
+      app.quit()
+      await flush()
+      app.quit()
+      expect(events).toHaveLength(3)
+      for (const event of events) expect(event.preventDefault).toHaveBeenCalledOnce()
+      expect(appUpdater.dispose).toHaveBeenCalledOnce()
+      expect(context.appIsQuitting).toBe(false)
+      expect(mainWindowStatePersistence.saveAndStop).not.toHaveBeenCalled()
+
+      finish()
+      await flush()
+      expect(app.quit).toHaveBeenCalledTimes(4)
+      expect(events[3]!.preventDefault).not.toHaveBeenCalled()
+      expect(appUpdater.dispose).toHaveBeenCalledOnce()
+      expect(context.waitingForUpdateCleanup).toBe(false)
+      expect(context.appIsQuitting).toBe(true)
+      expect(mainWindowStatePersistence.saveAndStop).toHaveBeenCalledOnce()
+    },
+  )
+
+  it.each(['throw', 'reject'])(
+    'finishes quitting without an unhandled failure when cleanup can %s',
+    async (failure) => {
+      const { app, appUpdater, events, context } = fixture(() => {
+        const error = new Error('Cleanup failed')
+        if (failure === 'throw') throw error
+        return Promise.reject(error)
+      })
+
+      expect(() => app.quit()).not.toThrow()
+      await flush()
+      expect(app.quit).toHaveBeenCalledTimes(2)
+      expect(events[0]!.preventDefault).toHaveBeenCalledOnce()
+      expect(events[1]!.preventDefault).not.toHaveBeenCalled()
+      expect(appUpdater.dispose).toHaveBeenCalledOnce()
+      expect(context.waitingForUpdateCleanup).toBe(false)
+      expect(context.appIsQuitting).toBe(true)
+    },
+  )
+
+  it('destroys every pop-up window first, on every quit request, before the server stops', async () => {
+    let finish!: () => void
+    const order: string[] = []
+    const stop = vi.fn(() => {
+      order.push('server stop')
+      return new Promise<void>((resolve) => (finish = resolve))
+    })
+    const mainWindow = { isDestroyed: () => false, hide: vi.fn(() => order.push('hide')) }
+    const { app, browserPopups } = fixture(() => {}, 'idle', { stop }, 0, mainWindow)
+    browserPopups.closeAll.mockImplementation(() => order.push('pop-ups'))
+    app.quit()
+    await flush()
+    // A page in a pop-up can't hold up the quit after the window is hidden and the server stops.
+    expect(order).toEqual(['pop-ups', 'hide', 'server stop'])
+    // All of them: no app window is named.
+    expect(browserPopups.closeAll).toHaveBeenCalledWith()
+    finish()
+    await flush()
+    expect(app.quit).toHaveBeenCalledTimes(2)
+    expect(browserPopups.closeAll).toHaveBeenCalledTimes(2)
+  })
+
+  it('allows an ordinary quit without starting update cleanup', () => {
+    const { app, appUpdater, events } = fixture(() => {}, 'idle')
+    app.quit()
+    expect(events[0]!.preventDefault).not.toHaveBeenCalled()
+    expect(appUpdater.dispose).not.toHaveBeenCalled()
+  })
+
+  it('holds repeated quit requests until the owned server flushes and exits', async () => {
+    let finish!: () => void
+    const stop = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    const { app, events, context, mainWindowStatePersistence } = fixture(() => {}, 'idle', { stop })
+    app.quit()
+    app.quit()
+    await flush()
+    expect(stop).toHaveBeenCalledOnce()
+    for (const event of events) expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(context.waitingForServerShutdown).toBe(true)
+    finish()
+    await flush()
+    expect(events).toHaveLength(3)
+    expect(events[2]!.preventDefault).not.toHaveBeenCalled()
+    expect(context.waitingForServerShutdown).toBe(false)
+    // Saved before the server stopped; the final quit's call is a no-op in the real persistence.
+    expect(mainWindowStatePersistence.saveAndStop).toHaveBeenCalledTimes(2)
+  })
+
+  it('hides the window, after saving its state, before the server stops', async () => {
+    const calls: string[] = []
+    const stop = vi.fn(() => {
+      calls.push('server')
+      return new Promise<void>(() => {})
+    })
+    const window = {
+      isDestroyed: () => false,
+      hide: vi.fn(() => {
+        calls.push('hide')
+      }),
+    }
+    const { app, events, mainWindowStatePersistence } = fixture(
+      () => {},
+      'idle',
+      { stop },
+      0,
+      window,
+    )
+    mainWindowStatePersistence.saveAndStop.mockImplementation(() => {
+      calls.push('save')
+    })
+    app.quit()
+    // At once, not after the server: a stop that never settles still leaves no window up.
+    expect(calls).toEqual(['save', 'hide'])
+    await flush()
+    expect(calls).toEqual(['save', 'hide', 'server'])
+    expect(events).toHaveLength(1)
+    app.quit()
+    expect(window.hide).toHaveBeenCalledOnce()
+  })
+
+  it('quits without a window to hide', async () => {
+    const stop = vi.fn(async () => {})
+    const destroyed = { isDestroyed: () => true, hide: vi.fn() }
+    const closed = fixture(() => {}, 'idle', { stop }, 0, destroyed)
+    expect(() => closed.app.quit()).not.toThrow()
+    expect(destroyed.hide).not.toHaveBeenCalled()
+    await flush()
+    expect(closed.events).toHaveLength(2)
+
+    const none = fixture(() => {}, 'idle', { stop: vi.fn(async () => {}) })
+    expect(() => none.app.quit()).not.toThrow()
+    await flush()
+    expect(none.events).toHaveLength(2)
+  })
+
+  it.each([
+    ['darwin', true, false],
+    ['darwin', false, true],
+    ['win32', true, true],
+  ] as const)(
+    'on %s with full screen %s hides the window: %s',
+    async (platform, fullScreen, hidden) => {
+      const calls: string[] = []
+      const stop = vi.fn(async () => {
+        calls.push('server')
+      })
+      const window = {
+        isDestroyed: () => false,
+        isFullScreen: () => fullScreen,
+        hide: vi.fn(() => {
+          calls.push('hide')
+        }),
+      }
+      const { app, events, mainWindowStatePersistence } = fixture(
+        () => {},
+        'idle',
+        { stop },
+        0,
+        window,
+        platform,
+      )
+      // The final quit's call is a no-op in the real persistence.
+      mainWindowStatePersistence.saveAndStop.mockImplementationOnce(() => {
+        calls.push('save')
+      })
+      app.quit()
+      await flush()
+      // A native full-screen window on macOS stays up while the server stops, as before.
+      expect(calls).toEqual(hidden ? ['save', 'hide', 'server'] : ['save', 'server'])
+      expect(events).toHaveLength(2)
+      expect(events[1]!.preventDefault).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['save', 'hide'])(
+    'still stops the server and quits when the %s fails',
+    async (failing) => {
+      const stop = vi.fn(async () => {})
+      const window = {
+        isDestroyed: () => false,
+        hide: vi.fn(() => {
+          if (failing === 'hide') throw new Error('hide failed')
+        }),
+      }
+      const { app, events, context, mainWindowStatePersistence } = fixture(
+        () => {},
+        'idle',
+        { stop },
+        0,
+        window,
+      )
+      if (failing === 'save') {
+        mainWindowStatePersistence.saveAndStop.mockImplementation(() => {
+          throw new Error('save failed')
+        })
+      }
+      expect(() => app.quit()).not.toThrow()
+      expect(context.console.warn).toHaveBeenCalledOnce()
+      await flush()
+      expect(stop).toHaveBeenCalledOnce()
+      expect(events).toHaveLength(2)
+      expect(events[1]!.preventDefault).not.toHaveBeenCalled()
+      expect(context.waitingForServerShutdown).toBe(false)
+      // A save that keeps failing is tried once more by the final quit, which still goes through.
+      expect(context.console.warn).toHaveBeenCalledTimes(failing === 'save' ? 2 : 1)
+    },
+  )
+
+  it('tells the updater whether agents ran before the server stops them', async () => {
+    const calls: string[] = []
+    const stop = vi.fn(async () => {
+      calls.push('server')
+    })
+    const { app, appUpdater, context } = fixture(() => {}, 'ready', { stop }, 2)
+    appUpdater.prepareForQuit.mockImplementation((running) => {
+      calls.push(`prepare ${running}`)
+    })
+    app.quit()
+    // The stopped agents report in while the server shuts down.
+    context.runningAgents = 0
+    await flush()
+    expect(calls).toEqual(['prepare true', 'server'])
+    expect(appUpdater.prepareForQuit.mock.calls[0]).toEqual([true])
+
+    const idle = fixture(() => {}, 'ready')
+    idle.app.quit()
+    expect(idle.appUpdater.prepareForQuit).toHaveBeenCalledWith(false)
+  })
+
+  it('detaches an update before hiding the window and waiting for server shutdown', async () => {
+    const calls: string[] = []
+    const stop = vi.fn(async () => {
+      calls.push('server')
+    })
+    const window = {
+      isDestroyed: () => false,
+      hide: () => {
+        calls.push('hide')
+      },
+    }
+    const { app, events } = fixture(
+      async () => {
+        calls.push('update')
+      },
+      'preparing',
+      { stop },
+      0,
+      window,
+    )
+    app.quit()
+    await flush()
+    expect(calls).toEqual(['update', 'hide', 'server'])
+    expect(events).toHaveLength(3)
+    expect(events[2]!.preventDefault).not.toHaveBeenCalled()
+  })
+})
+
+describe('quit with the interface host running', () => {
+  it('waits for the host to end its terminals when no server is owned', async () => {
+    let finish!: () => void
+    const stopped = new Promise<void>((resolve) => (finish = resolve))
+    const host = { running: true, stop: vi.fn(() => stopped) }
+    const { app, events, context } = fixture(
+      () => {},
+      'idle',
+      undefined,
+      0,
+      undefined,
+      'win32',
+      host,
+    )
+    app.quit()
+    expect(events[0]!.preventDefault).toHaveBeenCalledOnce()
+    await flush()
+    expect(host.stop).toHaveBeenCalledOnce()
+    app.quit()
+    expect(events[1]!.preventDefault).toHaveBeenCalledOnce()
+    host.running = false
+    finish()
+    await flush()
+    await flush()
+    expect(context.waitingForHostShutdown).toBe(false)
+    expect(app.quit).toHaveBeenCalledTimes(3)
+    expect(events[2]!.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('stops the host together with the owned server', async () => {
+    const host = {
+      running: true,
+      stop: vi.fn(async () => {
+        host.running = false
+      }),
+    }
+    const server = { stop: vi.fn(async () => {}) }
+    const { app, events } = fixture(() => {}, 'idle', server, 0, undefined, 'win32', host)
+    app.quit()
+    expect(server.stop).not.toHaveBeenCalled()
+    await flush()
+    expect(server.stop).toHaveBeenCalledOnce()
+    expect(host.stop).toHaveBeenCalledOnce()
+    await flush()
+    expect(events.at(-1)!.preventDefault).not.toHaveBeenCalled()
+  })
+})
+
+describe("the utility processes' output pipes", () => {
+  it.each([
+    ['the owned server', true],
+    ['only the host', false],
+  ])('closes them after %s stopped and quits only once they are closed', async (_, owned) => {
+    let closed!: () => void
+    const pipesClosed = new Promise<void>((resolve) => (closed = resolve))
+    const order: string[] = []
+    const host = {
+      running: true,
+      stop: vi.fn(async () => {
+        order.push('host stop')
+        host.running = false
+      }),
+    }
+    const server = owned
+      ? {
+          stop: vi.fn(async () => {
+            order.push('server stop')
+          }),
+        }
+      : undefined
+    const { app, utilityPipes } = fixture(
+      () => {},
+      'idle',
+      server,
+      0,
+      undefined,
+      'win32',
+      host,
+      () => {
+        order.push('pipes')
+        return pipesClosed
+      },
+    )
+    app.quit()
+    await flush()
+    await flush()
+    expect(utilityPipes.closeAll).toHaveBeenCalledOnce()
+    expect(order.at(-1)).toBe('pipes')
+    expect(app.quit).toHaveBeenCalledTimes(1)
+    closed()
+    await flush()
+    expect(app.quit).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['the owned server', true],
+    ['only the host', false],
+  ])('passes the limit and still quits after %s when closing them fails', async (_, owned) => {
+    const host = {
+      running: true,
+      stop: vi.fn(async () => {
+        host.running = false
+      }),
+    }
+    const server = owned ? { stop: vi.fn(async () => {}) } : undefined
+    const { app, utilityPipes } = fixture(
+      () => {},
+      'idle',
+      server,
+      0,
+      undefined,
+      'win32',
+      host,
+      () => Promise.reject(new Error('pipes failed')),
+    )
+    app.quit()
+    await flush()
+    await flush()
+    expect(utilityPipes.closeAll).toHaveBeenCalledWith(1_500)
+    expect(app.quit).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('while the app quits', () => {
+  it('does not bring the hidden window back', () => {
+    const source = main.slice(
+      main.indexOf('function showMainWindow(): void {'),
+      main.indexOf('\nfunction createBackgroundTray'),
+    )
+    const window = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      restore: vi.fn(),
+      show: vi.fn(),
+      focus: vi.fn(),
+    }
+    const context = {
+      appIsQuitting: true,
+      mainWindow: window as typeof window | undefined,
+      createWindow: vi.fn(),
+      restoreMainWindowPresence: vi.fn(),
+      process,
+      app: {},
+    }
+    // Drop the one return type annotation so the slice runs as JavaScript.
+    vm.runInNewContext(`${source.replace('(): void', '()')}\nshowMainWindow()`, context)
+    expect(window.show).not.toHaveBeenCalled()
+    expect(context.createWindow).not.toHaveBeenCalled()
+
+    context.appIsQuitting = false
+    vm.runInNewContext('showMainWindow()', context)
+    expect(window.show).toHaveBeenCalledOnce()
+    context.mainWindow = undefined
+    vm.runInNewContext('showMainWindow()', context)
+    expect(context.createWindow).toHaveBeenCalledOnce()
+  })
+
+  it('announces none of the chats the quit stops', () => {
+    const start = main.indexOf("ipcMain.on('harness:chatAttention'")
+    const source = main.slice(
+      start,
+      main.indexOf("\nipcMain.on('harness:suspendMenuShortcuts'", start),
+    )
+    let handler!: (event: { sender: unknown }, report: unknown) => void
+    const page = { send: vi.fn() }
+    const context = {
+      ipcMain: { on: (_channel: string, listener: typeof handler) => (handler = listener) },
+      isOwnRenderer: () => true,
+      mainWindow: { webContents: page },
+      chatNotifier: { report: vi.fn() },
+      chatToOpen: undefined,
+      appIsQuitting: false,
+    }
+    // Drop the handler's one type annotation so the slice runs as JavaScript.
+    vm.runInNewContext(source.replace('report: unknown', 'report'), context)
+    const report = { mode: 'needs-you-or-finished', chats: [] }
+    handler({ sender: page }, report)
+    expect(context.chatNotifier.report).toHaveBeenCalledExactlyOnceWith(report)
+    context.appIsQuitting = true
+    handler({ sender: page }, report)
+    expect(context.chatNotifier.report).toHaveBeenCalledOnce()
+  })
+})

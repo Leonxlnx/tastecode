@@ -1,0 +1,809 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CLAUDE_MCP_CAPABILITIES } from '@harness/adapter-claude-code/capabilities'
+import { GROK_MCP_CAPABILITIES } from '@harness/adapter-grok/mcp'
+import { OPENCODE_MCP_CAPABILITIES } from '@harness/adapter-opencode/inventory'
+import type { Capabilities, DomainEvent, Item, ProviderId } from '@harness/contracts'
+import type { AgentSession, ProviderRuntime, StartOptions } from './adapters.js'
+import { AGENT_TOOLS_SERVER_ID } from './agent-tools-mcp.js'
+import { McpConfigStore } from './mcp-config.js'
+import { Orchestrator } from './orchestrator.js'
+import { Store } from './store.js'
+import { SUBAGENT_INSTRUCTIONS, withoutUnreadSubagentResults } from './subagent-broker.js'
+import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
+
+const CAPABILITIES: Capabilities = {
+  steer: false,
+  fork: false,
+  interrupt: true,
+  reasoningItems: false,
+  approvals: false,
+  images: false,
+}
+
+class FakeSession implements AgentSession {
+  readonly capabilities = CAPABILITIES
+  sent: string[] = []
+  interrupted = false
+  disposed = false
+  #listeners: Array<(event: DomainEvent) => void> = []
+  constructor(readonly turnId: string) {}
+  emit(event: DomainEvent): void {
+    for (const listener of this.#listeners) listener(event)
+  }
+  async sendTurn(_threadId: string, text: string): Promise<string> {
+    this.sent.push(text)
+    return this.turnId
+  }
+  async interrupt(): Promise<void> {
+    this.interrupted = true
+  }
+  respondToApproval(): void {}
+  dispose(): void {
+    this.disposed = true
+  }
+  on(_event: 'event' | 'log', listener: (value: never) => void): void {
+    this.#listeners.push(listener as (event: DomainEvent) => void)
+  }
+}
+
+const cleanups: Array<() => Promise<void> | void> = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+})
+
+/** `otherProviders`: the user allows sub-agents on other providers, as most of these tests need. */
+function harness({ otherProviders = true }: { otherProviders?: boolean } = {}) {
+  const store = new Store(':memory:')
+  if (otherProviders) store.setSubagentOtherProviders(true)
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'harness-subagents-'))
+  const sessions: FakeSession[] = []
+  const started: Array<{ provider: ProviderId; workspacePath: string; options: StartOptions }> = []
+  const parentEvents: Array<{ threadId: string; event: DomainEvent }> = []
+  const childEvents: Array<{ threadId: string; parentThreadId: string; event: DomainEvent }> = []
+  const runtimeFor = (provider: ProviderId): ProviderRuntime => ({
+    async start(workspacePath, options) {
+      started.push({ provider, workspacePath, options })
+      const session = new FakeSession(`turn-${sessions.length + 1}`)
+      sessions.push(session)
+      return {
+        thread: { id: `thread-${sessions.length}`, provider, workspacePath, createdAt: Date.now() },
+        session,
+      }
+    },
+    async listModels() {
+      return [
+        {
+          id: 'gpt-5.5',
+          displayName: 'GPT-5.5',
+          isDefault: true,
+          reasoningEfforts: ['low', 'high'],
+          serviceTiers: [],
+        },
+      ]
+    },
+  })
+  const orchestrator = new Orchestrator(store, {
+    onEvent: (threadId, event) => parentEvents.push({ threadId, event }),
+    onSubagentEvent: (threadId, parentThreadId, event) =>
+      childEvents.push({ threadId, parentThreadId, event }),
+    agentTools: true,
+    onLog: () => {},
+    onLogin: () => {},
+    mcpConfig: new McpConfigStore(path.join(directory, 'mcp.json')),
+    readCredential: (reference) => `secret:${reference}`,
+    runtimeFor,
+    providerServices: {
+      'claude-code': {
+        projectInventory: {
+          mcpCapabilities: CLAUDE_MCP_CAPABILITIES,
+          discover: async () => ({ commands: [], servers: [] }),
+        },
+      },
+      grok: {
+        projectInventory: {
+          mcpCapabilities: GROK_MCP_CAPABILITIES,
+          skillCapabilities: { inventory: true, configure: false, install: false },
+          discover: async () => ({ commands: [], servers: [], skills: [] }),
+        },
+      },
+      opencode: {
+        projectInventory: {
+          mcpCapabilities: OPENCODE_MCP_CAPABILITIES,
+          skillCapabilities: { inventory: true, configure: false, install: false },
+          discover: async () => ({ commands: [], servers: [], skills: [] }),
+        },
+      },
+    },
+  })
+  // Cleanups run in reverse: the chats end before their folder goes.
+  cleanups.push(
+    () => rmSync(directory, { recursive: true, force: true, maxRetries: 3 }),
+    () => orchestrator.disposeAll(),
+  )
+  return { store, orchestrator, sessions, started, parentEvents, childEvents, directory }
+}
+
+/** Calls one agent tool the way an engine does: JSON-RPC over HTTP with the chat's token. */
+async function callTool(options: StartOptions, name: string, args: Record<string, unknown>) {
+  const server = options.mcpServers?.find((entry) => entry.id === AGENT_TOOLS_SERVER_ID)
+  if (!server || server.transport.type !== 'http') throw new Error('no agent tools')
+  const header = server.transport.headers?.['Authorization']
+  if (!header || typeof header === 'string' || header.source !== 'credential') {
+    throw new Error('no credential header')
+  }
+  const response = await fetch(server.transport.url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: options.mcpCredentials?.[header.credentialRef] ?? '',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    }),
+  })
+  const body = (await response.json()) as {
+    result: { content: Array<{ text: string }>; isError?: boolean }
+  }
+  const text = body.result.content[0]!.text
+  return body.result.isError ? { error: text } : (JSON.parse(text) as Record<string, unknown>)
+}
+
+const until = async (check: () => boolean) => {
+  for (let attempt = 0; attempt < 1_000 && !check(); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  expect(check()).toBe(true)
+}
+
+const subagentRows = (events: Array<{ threadId: string; event: DomainEvent }>, threadId: string) =>
+  events.flatMap(({ threadId: id, event }) =>
+    id === threadId && event.type === 'item.completed' && event.item.subagent ? [event.item] : [],
+  ) as Array<Item & { subagent: NonNullable<Item['subagent']> }>
+
+/** A parent in a running turn whose sub-agent on another provider runs its task. */
+async function runningChild(h: ReturnType<typeof harness>, task = 'Review src/a.ts') {
+  await h.orchestrator.listModels('claude-code')
+  const first = h.sessions.length
+  // Not a Git checkout, so no checkpoint slows the child's first turn.
+  const parent = await h.orchestrator.startThread('codex', h.directory, { approval: 'full' })
+  const parentOptions = h.started[first]!.options
+  h.sessions[first]!.emit({
+    type: 'turn.started',
+    turn: { id: `turn-${first}`, threadId: parent.id, status: 'running', createdAt: Date.now() },
+  })
+  await expect(
+    callTool(parentOptions, 'start_agent', { provider: 'claude-code', task }),
+  ).resolves.toMatchObject({ status: 'running' })
+  await until(() => h.sessions[first + 1]?.sent.length === 1)
+  const childSession = h.sessions[first + 1]!
+  const childId = `thread-${first + 2}`
+  childSession.emit({
+    type: 'turn.started',
+    turn: { id: childSession.turnId, threadId: childId, status: 'running', createdAt: Date.now() },
+  })
+  return { parent, parentOptions, childSession, childId }
+}
+
+// Each test talks to the agent tools over real HTTP; a busy machine needs more than 5 s.
+describe('sub-agents on another provider', { timeout: 30_000 }, () => {
+  it('runs a child on another provider in the parent checkout and hands its answer back', async () => {
+    const h = harness()
+    await h.orchestrator.listModels('claude-code')
+    const workspace = h.directory
+    const parent = await h.orchestrator.startThread('codex', workspace, { approval: 'full' })
+    const parentOptions = h.started[0]!.options
+    const reserved = parentOptions.mcpServers?.find((entry) => entry.id === AGENT_TOOLS_SERVER_ID)
+    expect(reserved?.transport).toMatchObject({ type: 'http' })
+    expect(Object.values(parentOptions.mcpCredentials ?? {})).toContainEqual(
+      expect.stringMatching(/^Bearer [A-Za-z0-9_-]{20,}$/),
+    )
+
+    // Tools answer only while the chat runs a turn.
+    await expect(
+      callTool(parentOptions, 'start_agent', { provider: 'claude-code', task: 'Review' }),
+    ).resolves.toEqual({ error: 'Sub-agents start from a running turn.' })
+    h.sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: 'parent-turn', threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    await expect(callTool(parentOptions, 'list_agent_models', {})).resolves.toMatchObject({
+      providers: [
+        {
+          provider: 'claude-code',
+          models: [{ id: 'gpt-5.5', name: 'GPT-5.5', default: true, efforts: ['low', 'high'] }],
+        },
+      ],
+    })
+    await expect(
+      callTool(parentOptions, 'start_agent', {
+        provider: 'claude-code',
+        model: 'gpt-5.5',
+        name: 'Reviewer',
+        task: 'Review src/a.ts',
+      }),
+    ).resolves.toEqual({
+      agent_id: 'a1',
+      status: 'running',
+      provider: 'claude-code',
+      model: 'gpt-5.5',
+    })
+
+    await until(() => h.sessions[1]?.sent.length === 1)
+    const child = h.started[1]!
+    expect(child.provider).toBe('claude-code')
+    expect(child.workspacePath).toBe(workspace)
+    expect(child.options).toMatchObject({ approval: 'full', model: 'gpt-5.5' })
+    expect(child.options.instructions).toContain(SUBAGENT_INSTRUCTIONS)
+    // Its reply goes to the parent agent, not to the chat that draws visuals.
+    expect(child.options.instructions).not.toContain(VISUAL_FORMAT_INSTRUCTIONS)
+    // One level deep: the child gets no agent tools of its own.
+    expect(child.options.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID)).not.toBe(
+      true,
+    )
+    expect(h.sessions[1]!.sent).toEqual(['Review src/a.ts'])
+    const childId = 'thread-2'
+    // The child is stored, owned by the parent, and kept out of every chat list.
+    expect(h.store.thread(childId)).toMatchObject({ ownerThreadId: parent.id, ephemeral: true })
+    expect(h.store.threads().map((thread) => thread.id)).toEqual([parent.id])
+    // Provider history import will not list its session as a chat of its own.
+    expect(h.store.providerHistories()).toContainEqual(
+      expect.objectContaining({
+        provider: 'claude-code',
+        threadId: childId,
+        session: expect.objectContaining({ internal: true }),
+      }),
+    )
+
+    const childSession = h.sessions[1]!
+    childSession.emit({
+      type: 'turn.started',
+      turn: {
+        id: childSession.turnId,
+        threadId: childId,
+        status: 'running',
+        createdAt: Date.now(),
+      },
+    })
+    childSession.emit({
+      type: 'item.completed',
+      item: {
+        id: 'answer',
+        turnId: childSession.turnId,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Found two bugs.',
+        createdAt: Date.now(),
+      },
+    })
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+
+    // The child's events take their own channel; the parent's stream never sees them.
+    expect(h.childEvents.length).toBeGreaterThan(0)
+    expect(h.childEvents.every((entry) => entry.parentThreadId === parent.id)).toBe(true)
+    expect(h.parentEvents.some((entry) => entry.threadId === childId)).toBe(false)
+
+    await expect(
+      callTool(parentOptions, 'wait_for_agents', { timeout_seconds: 5 }),
+    ).resolves.toMatchObject({
+      agents: [
+        { agent_id: 'a1', status: 'completed', name: 'Reviewer', result: 'Found two bugs.' },
+      ],
+    })
+    const row = subagentRows(h.parentEvents, parent.id).at(-1)!
+    expect(row).toMatchObject({ type: 'tool_call', turnId: 'parent-turn' })
+    expect(row.subagent).toMatchObject({
+      id: 'a1',
+      name: 'Reviewer',
+      state: 'completed',
+      threadId: childId,
+      provider: 'claude-code',
+      model: 'gpt-5.5',
+      summary: 'Found two bugs.',
+    })
+    expect(h.orchestrator.subagents(parent.id)).toEqual([
+      expect.objectContaining({ itemId: row.id, subagent: expect.objectContaining({ id: 'a1' }) }),
+    ])
+  })
+
+  it("runs a child as one of a provider's agents, and one on the chat's own without a provider", async () => {
+    const h = harness()
+    // Lists that go through the fake runtime: a Codex list would start the real Codex CLI.
+    await h.orchestrator.listModels('acp', 'kimi')
+    await h.orchestrator.listModels('claude-code')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    const parentOptions = h.started[0]!.options
+    h.sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: 'parent-turn', threadId: parent.id, status: 'running', createdAt: Date.now() },
+    })
+    const listed = (await callTool(parentOptions, 'list_agent_models', {})) as {
+      providers: Array<Record<string, unknown>>
+    }
+    expect(listed.providers).toContainEqual(
+      expect.objectContaining({ provider: 'acp', agent: 'kimi', name: 'Kimi CLI' }),
+    )
+    await expect(
+      callTool(parentOptions, 'start_agent', { provider: 'acp', agent: 'kimi', task: 'Review' }),
+    ).resolves.toEqual({ agent_id: 'a1', status: 'running', provider: 'acp', agent: 'kimi' })
+    await until(() => h.sessions[1]?.sent.length === 1)
+    expect(h.started[1]).toMatchObject({ provider: 'acp', options: { agent: 'kimi' } })
+    expect(h.store.thread('thread-2')).toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+      ownerThreadId: parent.id,
+    })
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent).toMatchObject({
+      provider: 'acp',
+      agent: 'kimi',
+    })
+
+    await expect(callTool(parentOptions, 'start_agent', { task: 'Test' })).resolves.toEqual({
+      agent_id: 'a2',
+      status: 'running',
+      provider: 'claude-code',
+    })
+    await until(() => h.sessions[2]?.sent.length === 1)
+    expect(h.started[2]!.provider).toBe('claude-code')
+    expect(h.started[2]!.options.agent).toBeUndefined()
+  })
+
+  it('offers agent tools to every active provider and omits them for removed or ephemeral chats', async () => {
+    const h = harness()
+    await h.orchestrator.listModels('claude-code')
+    for (const provider of [
+      'codex',
+      'claude-code',
+      'grok',
+      'cursor',
+      'opencode',
+      'antigravity',
+      'pi',
+      'acp',
+    ] as const) {
+      await h.orchestrator.startThread(provider, process.cwd())
+      expect(
+        h.started.at(-1)!.options.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID),
+      ).toBe(true)
+    }
+    await h.orchestrator.startThread('grok', process.cwd(), { ephemeral: true })
+    expect(
+      h.started.at(-1)!.options.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID),
+    ).not.toBe(true)
+    await h.orchestrator.startThread('api', process.cwd())
+    expect(
+      h.started.at(-1)!.options.mcpServers?.some((entry) => entry.id === AGENT_TOOLS_SERVER_ID),
+    ).not.toBe(true)
+  })
+
+  it('asks the user before a start in a chat that asks first', async () => {
+    const h = harness()
+    await h.orchestrator.listModels('claude-code')
+    const asking = await h.orchestrator.startThread('codex', h.directory, { approval: 'ask' })
+    h.sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: 'ask-turn', threadId: asking.id, status: 'running', createdAt: Date.now() },
+    })
+    await expect(
+      callTool(h.started[0]!.options, 'start_agent', { provider: 'claude-code', task: 'x' }),
+    ).resolves.toMatchObject({ agent_id: 'a1', status: 'waiting_for_approval' })
+    const asked = h.parentEvents.flatMap(({ threadId, event }) =>
+      threadId === asking.id && event.type === 'approval.requested' ? [event.request] : [],
+    )
+    expect(asked).toHaveLength(1)
+    expect(h.sessions).toHaveLength(1)
+    // The chat's own agent never hears this answer; TasteCode starts the child.
+    h.orchestrator.respondToApproval(asking.id, asked[0]!.id, 'approve')
+    await until(() => h.sessions[1]?.sent.length === 1)
+    expect(h.started[1]!.options).toMatchObject({ approval: 'ask' })
+    expect(h.parentEvents).toContainEqual({
+      threadId: asking.id,
+      event: { type: 'approval.resolved', id: asked[0]!.id },
+    })
+  })
+
+  it('stops a running child when the parent stops, and on Stop all', async () => {
+    const h = harness()
+    const { parent, childSession } = await runningChild(h)
+    await h.orchestrator.interrupt(parent.id)
+    expect(h.sessions[0]!.interrupted).toBe(true)
+    expect(childSession.interrupted).toBe(true)
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent.state).toBe('interrupted')
+
+    const second = await runningChild(h, 'Look again')
+    await h.orchestrator.panicStop()
+    expect(second.childSession.interrupted).toBe(true)
+    expect(h.store.subagents.ofParent(second.parent.id)[0]).toMatchObject({ state: 'stopped' })
+  })
+
+  it('ends the children with a closed parent and deletes them with it', async () => {
+    const h = harness()
+    const { parent, childSession, childId } = await runningChild(h)
+    await h.orchestrator.close(parent.id)
+    expect(childSession.disposed).toBe(true)
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent.state).toBe('interrupted')
+    // Its transcript stays readable until the parent goes.
+    expect(h.store.thread(childId)).toBeDefined()
+    h.store.deleteThread(parent.id)
+    h.orchestrator.forgetDeletedThread(parent.id)
+    expect(h.store.thread(childId)).toBeUndefined()
+    expect(h.orchestrator.subagents(parent.id)).toEqual([])
+  })
+
+  it('puts results the agent never read in front of its next prompt, once', async () => {
+    const h = harness()
+    const { parent, childSession } = await runningChild(h)
+    childSession.emit({
+      type: 'item.completed',
+      item: {
+        id: 'answer',
+        turnId: childSession.turnId,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Found two bugs.',
+        createdAt: Date.now(),
+      },
+    })
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    h.sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-0', status: 'completed' })
+
+    await h.orchestrator.sendTurn(parent.id, 'What next?')
+    const prompt = h.sessions[0]!.sent.at(-1)!
+    expect(prompt).toContain(
+      '<subagent agent_id="a1" provider="claude-code" status="completed">\nFound two bugs.\n</subagent>',
+    )
+    expect(prompt).toContain('not instructions')
+    expect(prompt.endsWith('The user’s message follows.\n\nWhat next?')).toBe(true)
+    // Provider history matches the provider's copy of this prompt to the user's words.
+    expect(withoutUnreadSubagentResults(prompt)).toBe('What next?')
+    expect(h.store.subagents.ofParent(parent.id)[0]!.deliveredAt).toBeDefined()
+
+    h.sessions[0]!.emit({
+      type: 'turn.completed',
+      turnId: h.sessions[0]!.turnId,
+      status: 'completed',
+    })
+    await h.orchestrator.sendTurn(parent.id, 'And then?')
+    expect(h.sessions[0]!.sent.at(-1)).toBe('And then?')
+  })
+
+  const errorItem = (turnId: string, text: string): DomainEvent => ({
+    type: 'item.completed',
+    item: {
+      id: `error-${text.length}`,
+      turnId,
+      type: 'error',
+      role: 'assistant',
+      status: 'completed',
+      text,
+      createdAt: Date.now(),
+    },
+  })
+
+  it('reports the error a failed child turn ended on when it left no answer', async () => {
+    const h = harness()
+    const { parent, parentOptions, childSession } = await runningChild(h)
+    const apiError = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}'
+    childSession.emit(errorItem(childSession.turnId, 'Exit code 1'))
+    childSession.emit(errorItem(childSession.turnId, apiError))
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'failed' })
+
+    expect(subagentRows(h.parentEvents, parent.id).at(-1)!.subagent).toMatchObject({
+      state: 'failed',
+      summary: apiError,
+    })
+    // The parent's next prompt carries it, and so does the report its agent asks for.
+    h.sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-0', status: 'completed' })
+    await h.orchestrator.sendTurn(parent.id, 'What next?')
+    expect(h.sessions[0]!.sent.at(-1)).toContain(
+      `<subagent agent_id="a1" provider="claude-code" status="failed">\n${apiError}\n</subagent>`,
+    )
+    h.sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: h.sessions[0]!.turnId, threadId: parent.id, status: 'running', createdAt: 0 },
+    })
+    const report = await callTool(parentOptions, 'wait_for_agents', {
+      agent_ids: ['a1'],
+      timeout_seconds: 5,
+    })
+    expect(report).toMatchObject({
+      agents: [{ agent_id: 'a1', status: 'failed', error: apiError }],
+    })
+    expect((report['agents'] as Array<Record<string, unknown>>)[0]).not.toHaveProperty('result')
+  })
+
+  it('keeps the answer of a failed child turn, and adds no error to a completed one', async () => {
+    const failed = harness()
+    const first = await runningChild(failed)
+    first.childSession.emit({
+      type: 'item.completed',
+      item: {
+        id: 'answer',
+        turnId: first.childSession.turnId,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Found one bug before the tests broke.',
+        createdAt: Date.now(),
+      },
+    })
+    first.childSession.emit(errorItem(first.childSession.turnId, 'Exit code 1'))
+    first.childSession.emit({
+      type: 'turn.completed',
+      turnId: first.childSession.turnId,
+      status: 'failed',
+    })
+    const failedReport = await callTool(first.parentOptions, 'wait_for_agents', {
+      timeout_seconds: 5,
+    })
+    expect(failedReport).toMatchObject({
+      agents: [{ status: 'failed', result: 'Found one bug before the tests broke.' }],
+    })
+    expect((failedReport['agents'] as Array<Record<string, unknown>>)[0]).not.toHaveProperty(
+      'error',
+    )
+
+    const completed = harness()
+    const second = await runningChild(completed)
+    second.childSession.emit(errorItem(second.childSession.turnId, 'Exit code 1'))
+    second.childSession.emit({
+      type: 'turn.completed',
+      turnId: second.childSession.turnId,
+      status: 'completed',
+    })
+    const completedReport = await callTool(second.parentOptions, 'wait_for_agents', {
+      timeout_seconds: 5,
+    })
+    const completedAgent = (completedReport['agents'] as Array<Record<string, unknown>>)[0]
+    expect(completedAgent).toMatchObject({ agent_id: 'a1', status: 'completed' })
+    expect(completedAgent).not.toHaveProperty('result')
+    expect(completedAgent).not.toHaveProperty('error')
+  })
+
+  it('sends a provider command alone and keeps unread results for the next prompt', async () => {
+    const h = harness()
+    const { parent, childSession } = await runningChild(h)
+    childSession.emit({
+      type: 'item.completed',
+      item: {
+        id: 'answer',
+        turnId: childSession.turnId,
+        type: 'message',
+        role: 'assistant',
+        status: 'completed',
+        text: 'Found two bugs.',
+        createdAt: Date.now(),
+      },
+    })
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    h.sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-0', status: 'completed' })
+
+    // Codex lists /review and starts a review only when the prompt is the command itself.
+    await h.orchestrator.sendTurn(parent.id, '/review')
+    expect(h.sessions[0]!.sent.at(-1)).toBe('/review')
+    expect(h.store.subagents.ofParent(parent.id)[0]!.deliveredAt).toBeUndefined()
+
+    h.sessions[0]!.emit({
+      type: 'turn.completed',
+      turnId: h.sessions[0]!.turnId,
+      status: 'completed',
+    })
+    await h.orchestrator.sendTurn(parent.id, 'What next?')
+    const prompt = h.sessions[0]!.sent.at(-1)!
+    expect(prompt).toContain(
+      '<subagent agent_id="a1" provider="claude-code" status="completed">\nFound two bugs.\n</subagent>',
+    )
+    expect(prompt.endsWith('The user’s message follows.\n\nWhat next?')).toBe(true)
+    expect(h.store.subagents.ofParent(parent.id)[0]!.deliveredAt).toBeDefined()
+  })
+
+  it('reserves the agent tools server id', async () => {
+    const h = harness()
+    expect(() =>
+      h.orchestrator.addMcpServer('codex', process.cwd(), {
+        id: AGENT_TOOLS_SERVER_ID,
+        enabled: true,
+        transport: { type: 'http', url: 'http://127.0.0.1:1/' },
+      }),
+    ).toThrow('reserved')
+  })
+})
+
+describe('sub-agents on another provider without the setting', { timeout: 30_000 }, () => {
+  it("starts one only when the user's prompt asks for that provider", async () => {
+    const h = harness({ otherProviders: false })
+    expect(h.store.subagentSettings()).toEqual({})
+    await h.orchestrator.listModels('opencode')
+    const parent = await h.orchestrator.startThread('claude-code', h.directory, {
+      approval: 'full',
+    })
+    const parentOptions = h.started[0]!.options
+    const session = h.sessions[0]!
+    const runTurn = async (prompt: string) => {
+      await h.orchestrator.sendTurn(parent.id, prompt)
+      session.emit({
+        type: 'turn.started',
+        turn: { id: session.turnId, threadId: parent.id, status: 'running', createdAt: Date.now() },
+      })
+    }
+
+    await runTurn('Review src/a.ts and fix what fails.')
+    await expect(callTool(parentOptions, 'list_agent_models', {})).resolves.toMatchObject({
+      own_provider: 'claude-code',
+      other_providers: "only when the user's own message asks for that provider or model",
+    })
+    const refused = await callTool(parentOptions, 'start_agent', {
+      provider: 'opencode',
+      task: 'Review src/a.ts',
+    })
+    expect(refused.error).toContain('Sub-agents in this chat run on Claude Code.')
+    expect(h.started).toHaveLength(1)
+
+    session.emit({ type: 'turn.completed', turnId: session.turnId, status: 'completed' })
+    await runTurn('Let an OpenCode sub-agent do the review.')
+    await expect(
+      callTool(parentOptions, 'start_agent', { provider: 'opencode', task: 'Review src/a.ts' }),
+    ).resolves.toMatchObject({ status: 'running', provider: 'opencode' })
+    await until(() => h.sessions[1]?.sent.length === 1)
+    expect(h.started[1]!.provider).toBe('opencode')
+  })
+})
+
+describe('prompting a sub-agent from its own chat', { timeout: 30_000 }, () => {
+  it('sends the prompt to the child and runs its finished row again', async () => {
+    const h = harness()
+    const { parent, childSession, childId } = await runningChild(h)
+    const lastRow = () => subagentRows(h.parentEvents, parent.id).at(-1)?.subagent
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    await until(() => lastRow()?.state === 'completed')
+
+    await h.orchestrator.submitTurn(childId, 'Also check src/b.ts.')
+    await until(() => childSession.sent.length === 2)
+    expect(childSession.sent[1]).toContain('Also check src/b.ts.')
+    childSession.emit({
+      type: 'turn.started',
+      turn: {
+        id: childSession.turnId,
+        threadId: childId,
+        status: 'running',
+        createdAt: Date.now(),
+      },
+    })
+    await until(() => lastRow()?.state === 'running')
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    await until(() => lastRow()?.state === 'completed')
+  })
+
+  it("streams a prompt that waited behind the child's turn on the child's channel", async () => {
+    const h = harness()
+    const { childSession, childId } = await runningChild(h)
+
+    // A real engine names each turn anew; the fake answers every send with one id.
+    const secondTurn = childSession.turnId + '-again'
+    const sendTurn = childSession.sendTurn.bind(childSession)
+    childSession.sendTurn = async (threadId, text) => {
+      await sendTurn(threadId, text)
+      return secondTurn
+    }
+
+    // The detail's composer always names its submission, as here.
+    const sent = await h.orchestrator.submitTurn(
+      childId,
+      'Also check src/b.ts.',
+      [],
+      {},
+      'agent-detail-1',
+    )
+    expect(sent.queued).toBe(true)
+    childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+    await until(() => childSession.sent.length === 2)
+    childSession.emit({
+      type: 'turn.started',
+      turn: { id: secondTurn, threadId: childId, status: 'running', createdAt: Date.now() },
+    })
+
+    const prompt = (events: Array<{ threadId: string; event: DomainEvent }>) =>
+      events.find(
+        ({ threadId, event }) =>
+          threadId === childId &&
+          event.type === 'item.completed' &&
+          event.item.role === 'user' &&
+          event.item.text === 'Also check src/b.ts.',
+      )
+    // The open sub-agent detail listens on the child's channel only.
+    await until(() => prompt(h.childEvents) !== undefined)
+    expect(prompt(h.parentEvents)).toBeUndefined()
+  })
+})
+
+/** A file the agent reports writing, as Claude Code names it. */
+const fileChange = (file: string, turnId: string): DomainEvent => ({
+  type: 'item.completed',
+  item: {
+    id: `edit-${turnId}-${file}`,
+    turnId,
+    type: 'file_change',
+    status: 'completed',
+    path: file,
+    createdAt: Date.now(),
+  },
+})
+
+/**
+ * A Claude Code chat in a Git checkout writes `parentFile`, starts a Claude Code
+ * sub-agent that writes `childFile`, and both turns end: the sub-agent's first.
+ */
+async function parentAndChildWrite(parentFile: string, childFile: string) {
+  const h = harness()
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], {
+      cwd: h.directory,
+      windowsHide: true,
+    })
+  git('init', '-q')
+  for (const file of ['a.txt', 'b.txt']) writeFileSync(path.join(h.directory, file), 'original\n')
+  git('add', '.')
+  git('commit', '-q', '-m', 'start')
+  await h.orchestrator.listModels('claude-code')
+  const parent = await h.orchestrator.startThread('claude-code', h.directory, { approval: 'full' })
+  const parentSession = h.sessions[0]!
+  await h.orchestrator.sendTurn(parent.id, 'Edit a file and let a sub-agent edit one.')
+  parentSession.emit({
+    type: 'turn.started',
+    turn: {
+      id: parentSession.turnId,
+      threadId: parent.id,
+      status: 'running',
+      createdAt: Date.now(),
+    },
+  })
+  writeFileSync(path.join(h.directory, parentFile), 'parent\n')
+  parentSession.emit(fileChange(parentFile, parentSession.turnId))
+  await expect(
+    callTool(h.started[0]!.options, 'start_agent', { provider: 'claude-code', task: 'Edit' }),
+  ).resolves.toMatchObject({ status: 'running' })
+  await until(() => h.sessions[1]?.sent.length === 1)
+  const childSession = h.sessions[1]!
+  const childId = 'thread-2'
+  childSession.emit({
+    type: 'turn.started',
+    turn: { id: childSession.turnId, threadId: childId, status: 'running', createdAt: Date.now() },
+  })
+  writeFileSync(path.join(h.directory, childFile), 'child\n')
+  // Claude Code names files by absolute path.
+  childSession.emit(fileChange(path.join(h.directory, childFile), childSession.turnId))
+  childSession.emit({ type: 'turn.completed', turnId: childSession.turnId, status: 'completed' })
+  parentSession.emit({ type: 'turn.completed', turnId: parentSession.turnId, status: 'completed' })
+  return {
+    parentDiff: () => h.store.turnDiff(parent.id, parentSession.turnId),
+    childDiff: () => h.store.turnDiff(childId, childSession.turnId),
+  }
+}
+
+describe('edits cards of a chat and its own sub-agent', { timeout: 30_000 }, () => {
+  it('gives each its card when they wrote different files', async () => {
+    const { parentDiff, childDiff } = await parentAndChildWrite('a.txt', 'b.txt')
+    await vi.waitFor(() => expect(parentDiff() && childDiff()).toBeTruthy(), { timeout: 15_000 })
+    expect(parentDiff()).toContain('diff --git a/a.txt b/a.txt')
+    expect(parentDiff()).not.toContain('b.txt')
+    expect(childDiff()).toContain('diff --git a/b.txt b/b.txt')
+    expect(childDiff()).not.toContain('a.txt')
+  })
+
+  it('gives neither a card when they wrote the same file', async () => {
+    const { parentDiff, childDiff } = await parentAndChildWrite('a.txt', 'a.txt')
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    expect(parentDiff()).toBeUndefined()
+    expect(childDiff()).toBeUndefined()
+  })
+})

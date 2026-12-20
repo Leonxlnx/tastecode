@@ -1,0 +1,118 @@
+{
+  "plugin": {
+    "name": "tastecode",
+    "description": "Agent Skills that ship with Syntax.",
+    "author": {
+      "name": "Syntax"
+    }
+  },
+  "skills": [
+    {
+      "folder": "cinetic",
+      "summary": "Remotion/React videos and existing Cinetic projects",
+      "repository": "Leonxlnx/cinetic",
+      "ref": "v3.0.0",
+      "commit": "ba59853731b5c1a8053fcdc979120f62921ce040",
+      "path": "skills/cinetic",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "archiveSha256": "847efbc3a04e13a66924af32e59e5b58e60e4894ce5bd9ad4b1ec086920be242",
+      "treeSha256": "cb6f6118417a2498af7f4828ac591806b156a8089d6ccd00be815ce0a6d7055b",
+      "files": 373,
+      "bytes": 4005681
+    },
+    {
+      "folder": "cinetic-studio",
+      "summary": "new launch films and motion graphics with music and sound",
+      "repository": "Leonxlnx/cinetic",
+      "ref": "v3.0.0",
+      "commit": "ba59853731b5c1a8053fcdc979120f62921ce040",
+      "path": "skills/cinetic-studio",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "archiveSha256": "847efbc3a04e13a66924af32e59e5b58e60e4894ce5bd9ad4b1ec086920be242",
+      "treeSha256": "b060abf24d92563ce784966e0072c719efb45f3510d1699f75ab5b2b3aa7e5d4",
+      "files": 26,
+      "bytes": 624372
+    },
+    {
+      "folder": "design-taste-frontend",
+      "summary": "art direction for websites and web dashboards (tasteskill)",
+      "repository": "Leonxlnx/taste-skill",
+      "ref": "v2.6.0",
+      "commit": "7de35f0ae302b709f3d3e402d637288bd0298632",
+      "path": "skills/taste-skill",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "archiveSha256": "ffee4bddc6ddbe46ee8603e8809bb2f4d4c132d7e755afda69b5f80451238c99",
+      "treeSha256": "f779984f656ca17c5193a1afe91ebc3ca09a062cc745e1f714f271ffc0a73ee8",
+      "files": 1784,
+      "bytes": 24171880,
+      "omit": {
+        "about": "Never bundled and never fetched: the photo library, the sample photographs of the demos and hero templates, the demo icon sets, the objects kit's sample posters and sample product specs, the sample film and poster of the video part's demo, the sample pictures of the toolbox demo pages, the photographs, stills, fonts and credits pages of the finished example pages (exemplars), the sample photographs of the move demos, the Three.js pieces' sample posters and stills, and their credits files. Syntax gives no default images (Leon, 2026-11-05).",
+        "paths": [
+          "assets/photos/",
+          "assets/layout/img/",
+          "assets/icons/demo/",
+          "assets/ui/icons/",
+          "assets/moments/_demo/",
+          "assets/scenes/_demo/",
+          "assets/objects/photo-kit/photos/",
+          "assets/objects/photo-kit/photos.json",
+          "assets/components/fx-photo/meeting-room.jpg",
+          "assets/objects/*/fallback*.png",
+          "assets/objects/product-render/specs/",
+          "assets/motion/parts/video-inview/proof.mp4",
+          "assets/motion/parts/video-inview/poster.svg",
+          "tools/*.png",
+          "tools/*.svg",
+          "assets/exemplars/*/img/*",
+          "assets/exemplars/*/stills/*.webp",
+          "assets/exemplars/*/fonts/*.woff2",
+          "assets/exemplars/*/credits.html",
+          "assets/moves/demo/img/",
+          "assets/three/*/poster.webp",
+          "assets/three/*/stills/*.webp"
+        ]
+      },
+      "patch": {
+        "about": "Syntax copies in patches/design-taste-frontend/ that point the skill at the user's own pictures; each value is the sha256 of the upstream file the copy was written against.",
+        "files": {
+          "SKILL.md": "227d4e7ceadf80dfe491dc864ad9576ff19cbb5a3db1fc52962b9cf815c54c1b",
+          "references/kit.md": "194a6b290493d9582097b76620f6af4c3b343a7b1d21fc3d643b0cf447031a7e",
+          "references/photos.md": "ec9b2e5b1afab0ef08303fb97e13c3618e96301100574475a72d4602678616a7",
+          "scripts/photos.mjs": "7add1259482d7dce21dc5b051e9e4f27bc7f276ad80c5d6d253ad33f8ba669d9"
+        }
+      }
+    },
+    {
+      "folder": "cook",
+      "summary": "ambitious demos, games and 3D scenes built in long loops",
+      "repository": "Leonxlnx/cook",
+      "ref": "main",
+      "commit": "b23cac6fd9439dfddcab61b14808e7bf72549b46",
+      "path": "",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "exclude": [".gitignore", "README.md"],
+      "archiveSha256": "da47160d18e41b31863a33ef74f72a8e3505ec38b9c926cce8dcb441d46ff708",
+      "treeSha256": "51681e41a3e59d2e4646e84d54d71499773f939025f63afead18277a33c7f0f4",
+      "files": 10,
+      "bytes": 44021
+    },
+    {
+      "folder": "earshot",
+      "summary": "sound effects made in code for apps, games and video",
+      "repository": "Leonxlnx/earshot",
+      "ref": "main",
+      "commit": "7a7f7c5c70d4a763a1eca4b3666af7c77e313f97",
+      "path": "skills/earshot",
+      "license": "MIT",
+      "licenseFile": "LICENSE",
+      "archiveSha256": "136763a49f1ad0c9d11ee3f4db8cd9afb0d838ce71366cd88e68943cadd31efa",
+      "treeSha256": "542a8dcc73b257813e349e22ac977a6ca2e4f7589257465a556a905c526e5a32",
+      "files": 2,
+      "bytes": 48833
+    }
+  ]
+}

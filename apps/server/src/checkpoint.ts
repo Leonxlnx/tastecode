@@ -1,0 +1,946 @@
+import { execFile } from 'node:child_process'
+import { lstat, mkdtemp, rm, stat, utimes } from 'node:fs/promises'
+import { createReadStream, createWriteStream, realpathSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { promisify } from 'node:util'
+import { indexTrustsWorkingTree } from './checkpoint-index.js'
+import { canonicalCheckoutRoot } from './checkout-access.js'
+import { ownershipRefusal } from './git-ownership.js'
+import { gitEnvironment } from './git-environment.js'
+
+const run = promisify(execFile)
+
+/** Snapshot commits by (repo, head, tree), so identical state reuses one. */
+const snapshotCommits = new Map<string, string>()
+
+/**
+ * A point a session can be returned to.
+ *
+ * An agent that has gone the wrong way for five turns leaves the user undoing
+ * it by hand. A checkpoint is a snapshot of the working tree taken before the
+ * agent writes, plus the point in the conversation it belongs to, so going back
+ * puts both halves right rather than only one.
+ *
+ * Snapshots are real git commit objects protected by app-owned refs — they do not
+ * appear in the log, on a branch, or in `git status`. Nothing here changes what
+ * the user would see in their own terminal until they ask to restore.
+ *
+ * The rule that makes this safe: **restoring takes a snapshot first**. Whatever
+ * state is being replaced becomes a checkpoint of its own, so no sequence of
+ * restores can reach a state nobody can get back to.
+ */
+
+export type Snapshot = {
+  /** A commit holding the tree, protected from Git garbage collection. */
+  commit: string
+  /** True when there was nothing to record — a clean tree at HEAD. */
+  clean: boolean
+}
+
+export class NotARepositoryForCheckpoint extends Error {
+  constructor(repoPath: string) {
+    super(`${repoPath} is not a git repository, so there is nothing to snapshot`)
+    this.name = 'NotARepositoryForCheckpoint'
+  }
+}
+
+export class RestoreSnapshotError extends AggregateError {
+  constructor(
+    readonly snapshot: Snapshot,
+    errors: unknown[],
+  ) {
+    super(
+      errors,
+      `Restore and rollback failed. Original files are saved in checkpoint ${snapshot.commit}.`,
+    )
+    this.name = 'RestoreSnapshotError'
+  }
+}
+
+/**
+ * Capture the working tree, including files git is not tracking yet.
+ *
+ * Staging into a temporary index rather than the real one: `git add -A` would
+ * otherwise stage the user's work as a side effect of us taking a backup, and
+ * they would find their own staging area rearranged by something they did not
+ * do.
+ *
+ * `retainIn` also keeps the snapshot as a checkpoint of that namespace (see
+ * retainCheckpoint), written in the same git run as the reference that
+ * protects it.
+ *
+ * `ignoredFiles` (relative to the checkout root) are captured although Git
+ * ignores them.
+ */
+export async function takeSnapshot(
+  repoPath: string,
+  options: { retainIn?: string; ignoredFiles?: readonly string[] } = {},
+): Promise<Snapshot> {
+  const retainIn = options.retainIn
+  const ignoredFiles = options.ignoredFiles ?? []
+  if (retainIn !== undefined && !/^[a-zA-Z0-9-]+$/.test(retainIn))
+    throw new Error('invalid checkpoint namespace')
+  const scope = path.relative(canonicalCheckoutRoot(repoPath), realpathSync(repoPath)) || '.'
+  repoPath = canonicalCheckoutRoot(repoPath)
+  // Every turn starts with a snapshot, and building one took about ten git
+  // runs in a row (23 s on a busy Windows machine) before the agent got the
+  // prompt. A checkout that matches HEAD needs only a status.
+  const [base, status] = await Promise.all([snapshotBase(repoPath), cleanStatus(repoPath, scope)])
+  // Before the first commit there is no HEAD; snapshots then start from the empty tree.
+  const head = base.head
+  if (
+    head &&
+    status === '' &&
+    ignoredFiles.length === 0 &&
+    (await indexTrustsWorkingTree(repoPath))
+  ) {
+    await protectSnapshot(repoPath, head, retainIn)
+    return { commit: head, clean: true }
+  }
+
+  const indexDir = await mkdtemp(path.join(os.tmpdir(), 'harness-index-'))
+  const indexFile = path.join(indexDir, 'index')
+
+  try {
+    const env = gitEnvironment({ GIT_INDEX_FILE: indexFile })
+    // Timeouts throughout: a hung git here leaves every diff/review RPC above
+    // this pending forever. Seed from HEAD so the snapshot is a diff against
+    // it rather than a tree built from nothing.
+    if (!head || !(await seedFromCheckoutIndex(repoPath, head, indexFile, env))) {
+      await run('git', head ? ['read-tree', head] : ['read-tree', '--empty'], {
+        cwd: repoPath,
+        env,
+        windowsHide: true,
+        timeout: 60_000,
+      })
+    }
+    // Ignored paths can still be tracked by the real index after a force-add.
+    // Seed just those entries so add -A captures their current working content too.
+    const indexedIgnored = await git(repoPath, [
+      'ls-files',
+      '--cached',
+      '--stage',
+      '--ignored',
+      '--exclude-standard',
+      '-z',
+      '--',
+      `:(literal)${scope}`,
+    ])
+    if (indexedIgnored === undefined) throw new Error('could not read tracked ignored files')
+    if (indexedIgnored) {
+      const input =
+        indexedIgnored
+          .split('\0')
+          .filter(Boolean)
+          .map((entry) => entry.replace(/^([0-7]+ [a-f0-9]+) [0-3]\t/, '$1 0\t'))
+          .join('\0') + '\0'
+      await new Promise<void>((resolve, reject) => {
+        const child = execFile(
+          'git',
+          ['update-index', '-z', '--index-info'],
+          { cwd: repoPath, env, windowsHide: true, timeout: 60_000 },
+          (error) => (error ? reject(error) : resolve()),
+        )
+        child.stdin?.on('error', reject)
+        child.stdin?.end(input)
+      })
+    }
+    // A folder with its own `.git` (an agent ran `git init` or `git clone` in
+    // it) is another repository. `add -A` would fail outright when it has no
+    // commit yet, and otherwise record only a gitlink that cannot bring its
+    // files back, so untracked nested repositories stay out of the snapshot.
+    const pathspecs = [
+      `:(literal)${scope}`,
+      ...(await nestedRepositories(repoPath, scope)).map((dir) => `:(exclude,literal)${dir}`),
+    ]
+    // Through stdin: one pathspec per nested repository could outgrow the
+    // Windows command line.
+    const add = (flag: string, specs: readonly string[]) =>
+      new Promise<void>((resolve, reject) => {
+        const child = execFile(
+          'git',
+          ['add', flag, '--pathspec-from-file=-', '--pathspec-file-nul'],
+          { cwd: repoPath, env, windowsHide: true, timeout: 60_000 },
+          (error) => (error ? reject(error) : resolve()),
+        )
+        child.stdin?.on('error', reject)
+        child.stdin?.end(specs.join('\0') + '\0')
+      })
+    await add('-A', pathspecs)
+    if (ignoredFiles.length > 0)
+      await add(
+        '--force',
+        ignoredFiles.map((file) => `:(literal)${file}`),
+      )
+    const { stdout: tree } = await run('git', ['write-tree'], {
+      cwd: repoPath,
+      env,
+      windowsHide: true,
+      timeout: 60_000,
+    })
+
+    const clean = tree.trim() === base.tree
+    if (clean && head) {
+      await protectSnapshot(repoPath, head, retainIn)
+      return { commit: head, clean: true }
+    }
+
+    // Identical working state must reuse its snapshot commit: commit objects
+    // embed a timestamp, so re-running commit-tree for the same tree litters
+    // the object database with a fresh dangling commit per diff render.
+    const cacheKey = `${repoPath}\0${head ?? ''}\0${tree.trim()}`
+    const cached = snapshotCommits.get(cacheKey)
+    if (cached && (await git(repoPath, ['cat-file', '-e', `${cached}^{commit}`])) !== undefined) {
+      await protectSnapshot(repoPath, cached, retainIn)
+      return { commit: cached, clean }
+    }
+
+    const { stdout: commit } = await run(
+      'git',
+      ['commit-tree', tree.trim(), ...(head ? ['-p', head] : []), '-m', 'harness checkpoint'],
+      // Hidden snapshot objects must not depend on, or claim, the user's identity.
+      {
+        cwd: repoPath,
+        env: gitEnvironment(SNAPSHOT_IDENTITY),
+        windowsHide: true,
+        timeout: 60_000,
+      },
+    )
+    snapshotCommits.set(cacheKey, commit.trim())
+    await protectSnapshot(repoPath, commit.trim(), retainIn)
+    if (snapshotCommits.size > 64) {
+      const oldest = snapshotCommits.keys().next().value
+      if (oldest !== undefined) snapshotCommits.delete(oldest)
+    }
+    return { commit: commit.trim(), clean }
+  } finally {
+    await rm(indexDir, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
+/**
+ * Seed the temporary index from a copy of the checkout's own index, reset to
+ * HEAD. A plain `read-tree` records no stat data, so `add -A` read and hashed
+ * every tracked file before each turn. Entries that still match HEAD keep the
+ * stat data git last recorded for them, and only files whose stat changed are
+ * read again; the tree written from the index is the same.
+ *
+ * False sends the caller back to a plain `read-tree`: the checkout has no index,
+ * the copy or merge failed, or an entry is marked assume-unchanged or
+ * skip-worktree. `add -A` trusts those marks, so it would record HEAD's content
+ * in place of the working file, and a restore would then overwrite that file.
+ */
+async function seedFromCheckoutIndex(
+  repoPath: string,
+  head: string,
+  indexFile: string,
+  env: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  try {
+    const location = await git(repoPath, ['rev-parse', '--git-path', 'index'])
+    if (!location) return false
+    const source = path.resolve(repoPath, location)
+    // Git re-reads an entry written in the same tick as its index. The copy keeps
+    // the source's time, read before copying and cut to milliseconds: an earlier
+    // index time only re-reads more entries.
+    const { atime, mtime } = await stat(source)
+    // Streamed through libuv's shared open, so a concurrent git on Windows can
+    // still replace the index. Not yet tried on Windows.
+    await pipeline(createReadStream(source), createWriteStream(indexFile))
+    await utimes(indexFile, atime, mtime)
+    // --reset replaces unmerged entries instead of refusing; -i leaves the
+    // working tree to `add -A`.
+    await run('git', ['read-tree', '--reset', '-i', head], {
+      cwd: repoPath,
+      env,
+      windowsHide: true,
+      timeout: 60_000,
+    })
+    const { stdout } = await run('git', ['ls-files', '-v', '-z'], {
+      cwd: repoPath,
+      env,
+      windowsHide: true,
+      timeout: 60_000,
+      maxBuffer: 256 * 1024 * 1024,
+    })
+    if (stdout.split('\0').every((entry) => entry === '' || entry.startsWith('H '))) return true
+  } catch {
+    // The caller's plain read-tree starts over from HEAD.
+  }
+  await rm(indexFile, { force: true }).catch(() => undefined)
+  await rm(`${indexFile}.lock`, { force: true }).catch(() => undefined)
+  return false
+}
+
+/**
+ * Empty when nothing in `scope` differs from HEAD: no staged or working
+ * change, no untracked file outside the ignore rules, and no submodule change.
+ * Ignored files never enter a snapshot, so they do not count. Undefined when
+ * git could not tell. Without optional locks, so the user's own git commands
+ * never find the index locked by a backup they did not ask for.
+ */
+async function cleanStatus(repoPath: string, scope: string): Promise<string | undefined> {
+  return git(repoPath, [
+    '--no-optional-locks',
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--untracked-files=all',
+    '--ignore-submodules=none',
+    '--',
+    `:(literal)${scope}`,
+  ])
+}
+
+/**
+ * Untracked folders inside `scope` that are Git repositories of their own.
+ * `ls-files` does not descend into them and lists each with a trailing slash.
+ */
+async function nestedRepositories(repoPath: string, scope: string): Promise<string[]> {
+  const { stdout } = await run(
+    'git',
+    ['ls-files', '--others', '--exclude-standard', '-z', '--', `:(literal)${scope}`],
+    {
+      cwd: repoPath,
+      env: gitEnvironment(),
+      windowsHide: true,
+      timeout: 60_000,
+      maxBuffer: 256 * 1024 * 1024,
+    },
+  )
+  return stdout
+    .split('\0')
+    .filter((entry) => entry.endsWith('/'))
+    .map((entry) => entry.slice(0, -1))
+}
+
+const SNAPSHOT_IDENTITY = {
+  GIT_AUTHOR_NAME: 'TasteCode checkpoint',
+  GIT_AUTHOR_EMAIL: 'checkpoint@tastecode.invalid',
+  GIT_COMMITTER_NAME: 'TasteCode checkpoint',
+  GIT_COMMITTER_EMAIL: 'checkpoint@tastecode.invalid',
+}
+
+/**
+ * What a working tree is compared against: HEAD and its tree, or only the empty
+ * tree in a repository whose first commit does not exist yet.
+ */
+export async function snapshotBase(
+  repoPath: string,
+): Promise<{ head: string | undefined; tree: string }> {
+  const head = await git(repoPath, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])
+  if (head) {
+    const tree = await git(repoPath, ['rev-parse', `${head}^{tree}`])
+    if (tree === undefined) throw new Error(`could not read the HEAD tree of ${repoPath}`)
+    return { head, tree }
+  }
+  try {
+    await run('git', ['rev-parse', '--git-dir'], {
+      cwd: repoPath,
+      env: gitEnvironment(),
+      windowsHide: true,
+      timeout: 20_000,
+    })
+  } catch (error) {
+    // Another user's repository fails here too; only git's stderr tells it apart.
+    throw ownershipRefusal(repoPath, error) ?? new NotARepositoryForCheckpoint(repoPath)
+  }
+  const tree = await new Promise<string>((resolve, reject) => {
+    const child = execFile(
+      'git',
+      ['hash-object', '-t', 'tree', '--stdin'],
+      { cwd: repoPath, env: gitEnvironment(), windowsHide: true, timeout: 20_000 },
+      (error, stdout) => (error ? reject(error) : resolve(stdout.trim())),
+    )
+    child.stdin?.on('error', reject)
+    child.stdin?.end('')
+  })
+  return { head: undefined, tree }
+}
+
+/** What a restore replaced, and with `only`, the files it put back. */
+export type RestoredSnapshot = Snapshot & {
+  /** Relative to the checkout's root, with `/`: the files of `only` that differed. */
+  files?: string[]
+}
+
+/**
+ * Put the working tree back to a snapshot.
+ *
+ * Returns a snapshot of what was replaced, so the caller can offer to undo the
+ * undo. Files the agent created after the checkpoint are removed — that is what
+ * "go back" means — but they are inside the returned snapshot, so nothing is
+ * actually gone.
+ *
+ * `only` (relative to the checkout's root, with `/`) limits the restore to
+ * those files: every other file stays as it is, whoever changed it. The
+ * snapshot of what was replaced still holds the whole folder.
+ */
+export async function restoreSnapshot(
+  repoPath: string,
+  commit: string,
+  namespace?: string,
+  only?: readonly string[],
+): Promise<RestoredSnapshot> {
+  const folder = repoPath
+  let replaced = await takeSnapshot(folder)
+  const scope = path.relative(canonicalCheckoutRoot(repoPath), realpathSync(repoPath)) || '.'
+  repoPath = canonicalCheckoutRoot(repoPath)
+  assertCommit(commit)
+  const keys = only === undefined ? undefined : new Set(only.map(fileKey))
+  const listed = (files: string) =>
+    keys === undefined
+      ? files
+      : files
+          .split('\0')
+          .filter((file) => file !== '' && keys.has(fileKey(file)))
+          .map((file) => `${file}\0`)
+          .join('')
+
+  // `add -A` leaves out a file that became ignored after the checkpoint, yet
+  // the restore below overwrites it with the checkpoint's version. The
+  // snapshot of what the restore replaces has to hold it.
+  const ignoredSince = await ignoredSinceCheckpoint(
+    repoPath,
+    commit,
+    replaced.commit,
+    scope,
+    listed,
+  )
+  if (ignoredSince.length > 0)
+    replaced = await takeSnapshot(folder, {
+      ...(namespace ? { retainIn: namespace } : {}),
+      ignoredFiles: ignoredSince,
+    })
+  else if (namespace) await retainCheckpoint(repoPath, namespace, replaced.commit)
+
+  // With `only`: those of its files that differ now, the only ones written.
+  let files: string[] | undefined
+  if (keys !== undefined) {
+    const differing = await git(repoPath, [
+      'diff',
+      '--no-renames',
+      '--name-only',
+      '-z',
+      commit,
+      replaced.commit,
+      '--',
+      `:(literal)${scope}`,
+    ])
+    if (differing === undefined) throw new Error('could not list files to restore')
+    files = listed(differing).split('\0').filter(Boolean)
+  }
+
+  // Anything that exists now and did not exist at the checkpoint. Computed
+  // against the snapshot we just took rather than the live tree, so untracked
+  // files are included. Treat renames as delete/add so their new paths are removed too.
+  // `-z`: with git's default quotePath, a non-ASCII filename comes out
+  // escape-quoted, the rm below silently no-ops, and the restore is partial
+  // without any error. NUL-delimited output is always the literal path.
+  const added = await git(repoPath, [
+    'diff',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    '--diff-filter=A',
+    commit,
+    replaced.commit,
+    '--',
+    `:(literal)${scope}`,
+  ])
+  if (added === undefined) throw new Error('could not list files to restore')
+  const rollbackAdded = await git(repoPath, [
+    'diff',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    '--diff-filter=A',
+    replaced.commit,
+    commit,
+    '--',
+    `:(literal)${scope}`,
+  ])
+  if (rollbackAdded === undefined) throw new Error('could not list files for restore rollback')
+  const blocking = await folderNoSnapshotHolds(repoPath, commit, replaced.commit, scope, listed)
+  if (blocking !== undefined)
+    throw new Error(
+      `Cannot restore: "${blocking}" is a folder now and holds files or a repository that no checkpoint can bring back. Move the folder elsewhere, then restore again.`,
+    )
+  try {
+    await restoreTree(repoPath, commit, scope, listed(added), files)
+  } catch (error) {
+    try {
+      await restoreTree(repoPath, replaced.commit, scope, listed(rollbackAdded), files)
+    } catch (rollbackError) {
+      throw new RestoreSnapshotError(replaced, [error, rollbackError])
+    }
+    throw error
+  }
+
+  return files === undefined ? replaced : { ...replaced, files }
+}
+
+/** One key per file, as the file system tells names apart. */
+export function fileKey(file: string): string {
+  return process.platform === 'win32' || process.platform === 'darwin' ? file.toLowerCase() : file
+}
+
+/**
+ * Files a checkpoint holds that a later snapshot of the same checkout does
+ * not, although they are on disk: Git ignores them now. A path below a
+ * symbolic link stays out; `git add` refuses it and the restore would fail.
+ * A file or link standing where the checkpoint has a folder is listed too:
+ * the restore deletes it to make the folder, and when Git ignores it no
+ * snapshot would hold it otherwise.
+ */
+async function ignoredSinceCheckpoint(
+  root: string,
+  checkpoint: string,
+  snapshot: string,
+  scope: string,
+  listed: (files: string) => string,
+): Promise<string[]> {
+  const missing = await git(root, [
+    'diff',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    '--diff-filter=D',
+    checkpoint,
+    snapshot,
+    '--',
+    `:(literal)${scope}`,
+  ])
+  if (missing === undefined) throw new Error('could not list files to restore')
+  const folders = new Map<string, Promise<boolean>>()
+  const realFolder = (folder: string): Promise<boolean> => {
+    if (folder === '.') return Promise.resolve(true)
+    let known = folders.get(folder)
+    if (known === undefined) {
+      known = (async () => {
+        const entry = await lstat(path.join(root, folder)).catch(() => undefined)
+        return entry?.isDirectory() === true && (await realFolder(path.posix.dirname(folder)))
+      })()
+      folders.set(folder, known)
+    }
+    return known
+  }
+  const files = new Set<string>()
+  for (const file of listed(missing).split('\0').filter(Boolean)) {
+    if (!(await realFolder(path.posix.dirname(file)))) {
+      const blocker = await blockingAncestor(root, file)
+      if (blocker !== undefined) files.add(blocker)
+      continue
+    }
+    const entry = await lstat(path.join(root, file)).catch(() => undefined)
+    if (entry !== undefined && !entry.isDirectory()) files.add(file)
+  }
+  return [...files]
+}
+
+/** The first folder of `file`'s path that is a file or a link on disk now. */
+async function blockingAncestor(root: string, file: string): Promise<string | undefined> {
+  const parts = path.posix.dirname(file).split('/')
+  for (let depth = 1; depth <= parts.length; depth += 1) {
+    const folder = parts.slice(0, depth).join('/')
+    const entry = await lstat(path.join(root, folder)).catch(() => undefined)
+    if (entry === undefined) return undefined
+    if (!entry.isDirectory()) return folder
+  }
+  return undefined
+}
+
+/**
+ * `files` (with `only`) limits the write to those files; the ones `commit`
+ * does not hold are among `added` and were removed already.
+ */
+async function restoreTree(
+  repoPath: string,
+  commit: string,
+  scope: string,
+  added: string,
+  files?: readonly string[],
+): Promise<void> {
+  const removed = new Set<string>()
+  for (const file of added.split('\0').filter(Boolean)) {
+    removed.add(file)
+    const target = path.join(repoPath, file)
+    // A directory here is a nested repository recorded as a gitlink. The
+    // snapshot holds only its commit id, not its files or history, so removing
+    // it could never be undone.
+    if ((await lstat(target).catch(() => undefined))?.isDirectory()) continue
+    await rm(target, { force: true })
+  }
+  if (files !== undefined) {
+    const written = files.filter((file) => !removed.has(file))
+    if (written.length === 0) return
+    // The flag and the sparse case as for the whole folder, below.
+    const sparse = await sparseCheckout(repoPath)
+    // Through stdin: a long list could outgrow the Windows command line.
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(
+        'git',
+        [
+          'restore',
+          '--source',
+          commit,
+          '--worktree',
+          ...(sparse ? [] : ['--ignore-skip-worktree-bits']),
+          '--pathspec-from-file=-',
+          '--pathspec-file-nul',
+        ],
+        { cwd: repoPath, env: gitEnvironment(), windowsHide: true, timeout: 60_000 },
+        (error) => (error ? reject(error) : resolve()),
+      )
+      child.stdin?.on('error', reject)
+      child.stdin?.end(written.map((file) => `:(literal)${file}\0`).join(''))
+    })
+    return
+  }
+  // A checkpoint taken before the folder held any file has nothing to write back,
+  // and git refuses a pathspec that matches nothing in the source. Removing what
+  // was added since is then the whole restore.
+  const held = await git(repoPath, [
+    'ls-tree',
+    '-r',
+    '--name-only',
+    commit,
+    '--',
+    `:(literal)${scope}`,
+  ])
+  if (held === undefined) throw new Error('could not read the checkpoint to restore')
+  if (held === '') return
+  // `restore --worktree` rather than `checkout`: checkout writes the index as
+  // well, so a rollback would stage everything it touched and hand the user a
+  // staging area they did not arrange. Nothing here moves HEAD or the branch
+  // either — a rollback restores files, it is not a commit.
+  // --ignore-skip-worktree-bits: a file marked skip-worktree is in the snapshot
+  // with its working content, and without it git would leave the file as it is.
+  // Not in a sparse checkout: its snapshot still holds every file the checkout
+  // leaves out, and the flag would write all of them to disk.
+  const sparse = await sparseCheckout(repoPath)
+  await run(
+    'git',
+    [
+      'restore',
+      '--source',
+      commit,
+      '--worktree',
+      ...(sparse ? [] : ['--ignore-skip-worktree-bits']),
+      '--',
+      `:(literal)${scope}`,
+    ],
+    { cwd: repoPath, env: gitEnvironment(), windowsHide: true, timeout: 60_000 },
+  )
+}
+
+async function sparseCheckout(repoPath: string): Promise<boolean> {
+  return (await git(repoPath, ['config', '--type=bool', '--get', 'core.sparseCheckout'])) === 'true'
+}
+
+/**
+ * The first file of a checkpoint whose path is a folder now, holding something
+ * the snapshot of the current state leaves out: ignored files, a nested
+ * repository or a submodule. To write the file, `git restore` deletes the
+ * whole folder, and nothing could bring those back.
+ */
+async function folderNoSnapshotHolds(
+  root: string,
+  checkpoint: string,
+  snapshot: string,
+  scope: string,
+  listed: (files: string) => string,
+): Promise<string | undefined> {
+  // Deleted, or changed type: a file the snapshot holds as a submodule's gitlink.
+  const replaced = await git(root, [
+    'diff',
+    '--no-renames',
+    '--name-only',
+    '-z',
+    '--diff-filter=DT',
+    checkpoint,
+    snapshot,
+    '--',
+    `:(literal)${scope}`,
+  ])
+  if (replaced === undefined) throw new Error('could not list files to restore')
+  for (const file of listed(replaced).split('\0').filter(Boolean)) {
+    if (!(await lstat(path.join(root, file)).catch(() => undefined))?.isDirectory()) continue
+    const inside = `:(literal)${file}/`
+    const ignored = await git(root, [
+      'ls-files',
+      '--others',
+      '--ignored',
+      '--exclude-standard',
+      '--directory',
+      '-z',
+      '--',
+      inside,
+    ])
+    // Untracked nested repositories are listed as folders, ending in "/".
+    const untracked = await git(root, [
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      '--',
+      inside,
+    ])
+    const tracked = await git(root, ['ls-files', '--stage', '-z', '--', inside])
+    if (ignored === undefined || untracked === undefined || tracked === undefined)
+      throw new Error('could not list files to restore')
+    if (
+      ignored !== '' ||
+      untracked.split('\0').some((entry) => entry.endsWith('/')) ||
+      tracked.split('\0').some((entry) => entry.startsWith('160000 '))
+    )
+      return file
+  }
+  return undefined
+}
+
+/** Files that differ between a snapshot and the working tree right now. */
+export async function changedSince(repoPath: string, commit: string): Promise<string[]> {
+  const now = await takeSnapshot(repoPath)
+  const root = canonicalCheckoutRoot(repoPath)
+  const scope = path.relative(root, realpathSync(repoPath)) || '.'
+  const out = await git(root, [
+    'diff',
+    '--name-only',
+    '-z',
+    commit,
+    now.commit,
+    '--',
+    `:(literal)${scope}`,
+  ])
+  if (out === undefined) throw new Error('could not read checkpoint changes')
+  return out.split('\0').filter(Boolean)
+}
+
+/**
+ * How `files` (relative to `repoPath`) changed since a snapshot, as one patch.
+ * Empty when they did not change; undefined when git cannot say. In a project
+ * that is a subfolder of its repository, paths are absolute, as Codex writes
+ * them: relative to the folder, a path such as `pkg/a.txt` can also name a file
+ * from the repository root, and Undo could not tell which one it meant.
+ */
+export async function patchSince(
+  repoPath: string,
+  commit: string,
+  files: readonly string[],
+): Promise<string | undefined> {
+  assertCommit(commit)
+  if (files.length === 0) return ''
+  const now = await takeSnapshot(repoPath)
+  if (now.commit === commit) return ''
+  const root = canonicalCheckoutRoot(repoPath)
+  const scope = path.relative(root, realpathSync(repoPath))
+  const posix = (value: string) => value.split(path.sep).join('/')
+  const out = await git(
+    root,
+    [
+      // A nested project's headers carry its absolute path. Quoted, git escapes the bytes of
+      // a folder such as C:\Users\Jörg together with the prefix, and the turn diff card
+      // could no longer shorten the path by the project folder.
+      ...(scope === '' ? [] : ['-c', 'core.quotePath=false']),
+      'diff',
+      '--binary',
+      '--no-color',
+      '--no-ext-diff',
+      // Undo applies this patch in reverse: the user's diff.noprefix or a textconv
+      // driver would give it headers or contents git apply cannot read back.
+      '--no-textconv',
+      ...(scope === ''
+        ? ['--src-prefix=a/', '--dst-prefix=b/']
+        : [
+            `--src-prefix=a/${posix(realpathSync(repoPath))}/`,
+            `--dst-prefix=b/${posix(realpathSync(repoPath))}/`,
+            `--relative=${posix(scope)}`,
+          ]),
+      commit,
+      now.commit,
+      '--',
+      ...files.map((file) => `:(literal)${posix(path.join(scope, file))}`),
+    ],
+    // A binary hunk ends in an empty line; trimmed, git apply calls the patch corrupt.
+    { untrimmed: true },
+  )
+  if (out === undefined) return undefined
+  return out.trim() === '' ? '' : out
+}
+
+const protectedSnapshots = new Map<string, { repoPath: string; commit: string }>()
+const SNAPSHOT_CACHE_LIMIT = 64
+
+function assertCommit(commit: string): void {
+  if (!/^[a-f0-9]{40,64}$/.test(commit)) throw new Error('invalid checkpoint commit')
+}
+
+/** A short cache protects diff-only snapshots; durable metadata uses its own namespace. */
+async function protectSnapshot(repoPath: string, commit: string, retainIn?: string): Promise<void> {
+  assertCommit(commit)
+  const refs = [`refs/harness/snapshots/${commit}`]
+  if (retainIn !== undefined) refs.push(`refs/harness/checkpoints/${retainIn}/${commit}`)
+  // One transaction for both: a turn's checkpoint wrote them in two git runs
+  // in a row, each costing seconds on a busy Windows machine.
+  await new Promise<void>((resolve, reject) => {
+    const child = execFile(
+      'git',
+      ['update-ref', '--stdin'],
+      { cwd: repoPath, env: gitEnvironment(), windowsHide: true, timeout: 20_000 },
+      (error) => (error ? reject(error) : resolve()),
+    )
+    child.stdin?.on('error', reject)
+    child.stdin?.end(refs.map((ref) => `update ${ref} ${commit}\n`).join(''))
+  })
+  const key = `${repoPath}\0${commit}`
+  protectedSnapshots.delete(key)
+  protectedSnapshots.set(key, { repoPath, commit })
+  while (protectedSnapshots.size > SNAPSHOT_CACHE_LIMIT) {
+    const oldest = protectedSnapshots.entries().next().value!
+    protectedSnapshots.delete(oldest[0])
+    await git(oldest[1].repoPath, [
+      'update-ref',
+      '-d',
+      `refs/harness/snapshots/${oldest[1].commit}`,
+    ])
+  }
+}
+
+export async function retainCheckpoint(
+  repoPath: string,
+  namespace: string,
+  commit: string,
+): Promise<void> {
+  assertCommit(commit)
+  if (!/^[a-zA-Z0-9-]+$/.test(namespace)) throw new Error('invalid checkpoint namespace')
+  await run('git', ['update-ref', `refs/harness/checkpoints/${namespace}/${commit}`, commit], {
+    cwd: repoPath,
+    env: gitEnvironment(),
+    windowsHide: true,
+    timeout: 20_000,
+  })
+}
+
+/** Worktrees share refs and objects even though their writable checkouts are separate. */
+export async function checkpointRepository(repoPath: string): Promise<string> {
+  const common = await git(repoPath, ['rev-parse', '--git-common-dir'])
+  if (common === undefined) throw new Error(`could not locate checkpoint storage for ${repoPath}`)
+  // Windows long paths and 8.3 aliases must share one checkpoint-ref namespace.
+  return realpathSync.native(path.resolve(repoPath, common))
+}
+
+/** Startup migration writes only missing refs, in bounded Git transactions. */
+export async function retainCheckpoints(
+  repoPath: string,
+  namespace: string,
+  commits: ReadonlySet<string>,
+): Promise<void> {
+  if (!/^[a-zA-Z0-9-]+$/.test(namespace)) throw new Error('invalid checkpoint namespace')
+  for (const commit of commits) assertCommit(commit)
+  const prefix = `refs/harness/checkpoints/${namespace}/`
+  const { stdout } = await run(
+    'git',
+    ['for-each-ref', '--format=%(refname) %(objectname)', prefix],
+    {
+      cwd: repoPath,
+      env: gitEnvironment(),
+      windowsHide: true,
+      timeout: 20_000,
+      maxBuffer: 8 * 1024 * 1024,
+    },
+  )
+  const protectedCommits = new Set(
+    stdout.split('\n').flatMap((line) => {
+      const [ref, commit] = line.split(' ')
+      return commit && ref === `${prefix}${commit}` ? [commit] : []
+    }),
+  )
+  let commands: string[] = []
+  const flush = async () => {
+    if (!commands.length) return
+    const input = commands.join('\n') + '\n'
+    commands = []
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(
+        'git',
+        ['update-ref', '--stdin'],
+        { cwd: repoPath, env: gitEnvironment(), windowsHide: true, timeout: 20_000 },
+        (error) => (error ? reject(error) : resolve()),
+      )
+      child.stdin?.on('error', reject)
+      child.stdin?.end(input)
+    })
+  }
+  for (const commit of commits) {
+    if (protectedCommits.has(commit)) continue
+    commands.push(`update ${prefix}${commit} ${commit}`)
+    if (commands.length >= 256) await flush()
+  }
+  await flush()
+}
+
+/** Explicit offline maintenance can discard diff caches after durable refs are protected. */
+export async function clearSnapshotRefs(repoPath: string): Promise<void> {
+  const refs = await git(repoPath, [
+    'for-each-ref',
+    '--format=%(refname)',
+    'refs/harness/snapshots/',
+  ])
+  if (refs === undefined) throw new Error('could not list snapshot cache references')
+  for (const ref of refs.split('\n').filter(Boolean)) {
+    await run('git', ['update-ref', '-d', ref], {
+      cwd: repoPath,
+      env: gitEnvironment(),
+      windowsHide: true,
+      timeout: 20_000,
+    })
+  }
+  snapshotCommits.clear()
+  protectedSnapshots.clear()
+}
+
+/** Called after explicit history cleanup. Other databases' references stay intact. */
+export async function syncCheckpointRefs(
+  repoPath: string,
+  namespace: string,
+  commits: ReadonlySet<string>,
+): Promise<void> {
+  if (!/^[a-zA-Z0-9-]+$/.test(namespace)) throw new Error('invalid checkpoint namespace')
+  for (const commit of commits) await retainCheckpoint(repoPath, namespace, commit)
+  const prefix = `refs/harness/checkpoints/${namespace}/`
+  const refs = await git(repoPath, ['for-each-ref', '--format=%(refname)', prefix])
+  if (refs === undefined) throw new Error('could not list checkpoint references')
+  for (const ref of refs.split('\n').filter(Boolean)) {
+    if (!commits.has(ref.slice(prefix.length)))
+      await run('git', ['update-ref', '-d', ref], {
+        cwd: repoPath,
+        env: gitEnvironment(),
+        windowsHide: true,
+        timeout: 20_000,
+      })
+  }
+}
+
+async function git(
+  cwd: string,
+  args: string[],
+  { untrimmed = false }: { untrimmed?: boolean } = {},
+): Promise<string | undefined> {
+  try {
+    // Path lists after an agent generated thousands of files outgrow Node's
+    // 1 MiB default, and the failed call would make undo unavailable.
+    const { stdout } = await run('git', args, {
+      cwd,
+      env: gitEnvironment(),
+      windowsHide: true,
+      timeout: 20000,
+      maxBuffer: 256 * 1024 * 1024,
+    })
+    return untrimmed || args.includes('-z') ? stdout : stdout.trim()
+  } catch {
+    return undefined
+  }
+}

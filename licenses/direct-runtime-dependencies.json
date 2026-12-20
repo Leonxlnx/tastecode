@@ -1,0 +1,321 @@
+{
+  "workspaceRoots": ["apps/desktop", "apps/ui"],
+  "runtimeDevDependencies": {
+    "@harness/desktop": ["electron"]
+  },
+  "dependencies": [
+    {
+      "name": "@anthropic-ai/claude-agent-sdk",
+      "use": "Claude Code adapter runtime",
+      "license": "LicenseRef-Anthropic-Commercial-Terms",
+      "metadataLicenses": ["SEE LICENSE IN LICENSE.md", "SEE LICENSE IN README.md"],
+      "source": "https://github.com/anthropics/claude-agent-sdk-typescript"
+    },
+    {
+      "name": "@codemirror/autocomplete",
+      "use": "Code editor completion",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/autocomplete"
+    },
+    {
+      "name": "@codemirror/commands",
+      "use": "Code editor commands",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/commands"
+    },
+    {
+      "name": "@codemirror/language",
+      "use": "Code editor language support",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/language"
+    },
+    {
+      "name": "@codemirror/language-data",
+      "use": "Code editor language registry",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/codemirror/language-data"
+    },
+    {
+      "name": "@codemirror/search",
+      "use": "Code editor search",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/search"
+    },
+    {
+      "name": "@codemirror/state",
+      "use": "Code editor state",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/state"
+    },
+    {
+      "name": "@codemirror/view",
+      "use": "Code editor view",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/codemirror/view"
+    },
+    {
+      "name": "@fontsource-variable/geist",
+      "use": "Geist variable font",
+      "license": "OFL-1.1",
+      "metadataLicenses": ["OFL-1.1"],
+      "source": "https://github.com/fontsource/font-files"
+    },
+    {
+      "name": "@fontsource-variable/geist-mono",
+      "use": "Geist Mono variable font",
+      "license": "OFL-1.1",
+      "metadataLicenses": ["OFL-1.1"],
+      "source": "https://github.com/fontsource/font-files"
+    },
+    {
+      "name": "@fontsource-variable/inter",
+      "use": "Inter variable font",
+      "license": "OFL-1.1",
+      "metadataLicenses": ["OFL-1.1"],
+      "source": "https://github.com/fontsource/font-files"
+    },
+    {
+      "name": "@lezer/highlight",
+      "use": "Code editor syntax highlighting",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://code.haverbeke.berlin/lezer/highlight"
+    },
+    {
+      "name": "@napi-rs/keyring",
+      "use": "OS credential-store integration",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/Brooooooklyn/keyring-node"
+    },
+    {
+      "name": "@opencode-ai/sdk",
+      "use": "OpenCode adapter client",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/anomalyco/opencode",
+      "bundledLicense": "licenses/npm/opencode-sdk-1.18.11-MIT.txt",
+      "licenseSource": "https://github.com/anomalyco/opencode/blob/012c2f57f976489d88bd4598a056b4bdcdd428ee/LICENSE"
+    },
+    {
+      "name": "@tabler/icons-react",
+      "use": "Interface icons",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/tabler/tabler-icons"
+    },
+    {
+      "name": "@xterm/addon-fit",
+      "use": "Terminal sizing",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/xtermjs/xterm.js"
+    },
+    {
+      "name": "@xterm/addon-webgl",
+      "use": "Terminal WebGL renderer",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/xtermjs/xterm.js"
+    },
+    {
+      "name": "@xterm/xterm",
+      "use": "Terminal UI",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/xtermjs/xterm.js"
+    },
+    {
+      "name": "electron",
+      "use": "Desktop runtime",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/electron/electron"
+    },
+    {
+      "name": "electron-updater",
+      "use": "Desktop update client",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/electron-userland/electron-builder"
+    },
+    {
+      "name": "katex",
+      "use": "Formulas in replies",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/KaTeX/KaTeX"
+    },
+    {
+      "name": "mermaid",
+      "use": "Diagrams in replies",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/mermaid-js/mermaid"
+    },
+    {
+      "name": "node-pty",
+      "use": "Pseudoterminal integration",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/microsoft/node-pty"
+    },
+    {
+      "name": "qrcode-generator",
+      "use": "Phone pairing code",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/kazuhikoarase/qrcode-generator",
+      "bundledLicense": "licenses/npm/qrcode-generator-2.0.4-MIT.txt",
+      "licenseSource": "https://github.com/kazuhikoarase/qrcode-generator/blob/83b7e8fe3fddd3b0368dbafd6ce56995bd25e3c8/LICENSE"
+    },
+    {
+      "name": "react",
+      "use": "Renderer UI",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/facebook/react"
+    },
+    {
+      "name": "react-dom",
+      "use": "Renderer DOM integration",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/facebook/react"
+    },
+    {
+      "name": "semver",
+      "use": "Desktop release version ordering",
+      "license": "ISC",
+      "metadataLicenses": ["ISC"],
+      "source": "https://github.com/npm/node-semver"
+    },
+    {
+      "name": "ws",
+      "use": "WebSocket runtime",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/websockets/ws"
+    },
+    {
+      "name": "zod",
+      "use": "Runtime schema validation",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "source": "https://github.com/colinhacks/zod"
+    }
+  ],
+  "reviewedTransitiveExceptions": [
+    {
+      "name": "fastdom",
+      "version": "1.0.12",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "bundledLicense": "licenses/npm/fastdom-1.0.12-MIT.txt",
+      "licenseSource": "https://github.com/wilsonpage/fastdom/blob/20e3e201c9bf4d875ad5fa8e9d99c6c61c2142d5/README.md#license"
+    },
+    {
+      "name": "strictdom",
+      "version": "1.0.1",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "bundledLicense": "licenses/npm/strictdom-1.0.1-MIT.txt",
+      "licenseSource": "https://github.com/wilsonpage/strictdom/blob/3b4a4138ccc94e3c09505c7873907e3a5cc2544e/README.md#license"
+    },
+    {
+      "name": "@anthropic-ai/claude-agent-sdk-win32-x64",
+      "version": "0.3.232",
+      "license": "LicenseRef-Anthropic-Commercial-Terms",
+      "metadataLicenses": ["SEE LICENSE IN LICENSE.md"]
+    },
+    {
+      "name": "@anthropic-ai/claude-agent-sdk-darwin-arm64",
+      "version": "0.3.232",
+      "license": "LicenseRef-Anthropic-Commercial-Terms",
+      "metadataLicenses": ["SEE LICENSE IN LICENSE.md"]
+    },
+    {
+      "name": "@anthropic-ai/claude-agent-sdk-darwin-x64",
+      "version": "0.3.232",
+      "license": "LicenseRef-Anthropic-Commercial-Terms",
+      "metadataLicenses": ["SEE LICENSE IN LICENSE.md"]
+    },
+    {
+      "name": "@napi-rs/keyring-darwin-arm64",
+      "version": "1.3.0",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "bundledLicense": "licenses/npm/napi-keyring-darwin-arm64-1.3.0-MIT.txt",
+      "licenseSource": "https://github.com/Brooooooklyn/keyring-node/blob/e46be75c3ba8d5fde6b88a17c6153b87ffe4b946/LICENSE"
+    },
+    {
+      "name": "@napi-rs/keyring-darwin-x64",
+      "version": "1.3.0",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "bundledLicense": "licenses/npm/napi-keyring-darwin-x64-1.3.0-MIT.txt",
+      "licenseSource": "https://github.com/Brooooooklyn/keyring-node/blob/e46be75c3ba8d5fde6b88a17c6153b87ffe4b946/LICENSE"
+    },
+    {
+      "name": "@napi-rs/keyring-win32-x64-msvc",
+      "version": "1.3.0",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "bundledLicense": "licenses/npm/napi-keyring-win32-x64-msvc-1.3.0-MIT.txt",
+      "licenseSource": "https://github.com/Brooooooklyn/keyring-node/blob/e46be75c3ba8d5fde6b88a17c6153b87ffe4b946/LICENSE"
+    },
+    {
+      "name": "@electron-internal/extract-zip",
+      "version": "1.0.4",
+      "license": "BSD-2-Clause",
+      "metadataLicenses": ["BSD-2-Clause"],
+      "bundledLicense": "licenses/npm/electron-extract-zip-1.0.4-BSD-2-Clause.txt",
+      "licenseSource": "https://github.com/electron/extract-zip/blob/3eb9258c8e5205cd522a84bc5872f3d18daba942/package.json"
+    },
+    {
+      "name": "khroma",
+      "version": "2.1.0",
+      "license": "MIT",
+      "allowMissingMetadata": true
+    },
+    {
+      "name": "lazy-val",
+      "version": "1.0.5",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "bundledLicense": "licenses/npm/lazy-val-1.0.5-MIT.txt",
+      "licenseSource": "https://github.com/develar/lazy-val/blob/b69ad4119f1b19bdab13c61ee2fcc88d46b89071/package.json"
+    },
+    {
+      "name": "lru_map",
+      "version": "0.4.1",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "bundledLicense": "licenses/npm/lru-map-0.4.1-MIT.txt",
+      "licenseSource": "https://github.com/rsms/js-lru/blob/5373f60c42259bca06a99d2bb10d872ebe4ae72b/LICENSE.txt"
+    },
+    {
+      "name": "standardwebhooks",
+      "version": "1.0.0",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "bundledLicense": "licenses/npm/standardwebhooks-1.0.0-MIT.txt",
+      "licenseSource": "https://github.com/standard-webhooks/standard-webhooks/blob/b03a68fe8b1904de92ba1df669dc8bd9c8226df3/libraries/LICENSE"
+    },
+    {
+      "name": "@napi-rs/keyring-linux-x64-gnu",
+      "version": "1.3.0",
+      "license": "MIT",
+      "metadataLicenses": ["MIT"],
+      "bundledLicense": "licenses/npm/napi-keyring-linux-x64-gnu-1.3.0-MIT.txt",
+      "licenseSource": "https://github.com/Brooooooklyn/keyring-node/blob/e46be75c3ba8d5fde6b88a17c6153b87ffe4b946/LICENSE"
+    }
+  ]
+}
