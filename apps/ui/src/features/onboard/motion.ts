@@ -305,8 +305,10 @@ export function leaveInto(
       fill: 'forwards',
     })
   const end = parts.dialog.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration: 280,
-    delay: 540,
+    // The layer lets go while the surface lands, so the real chat box (same material) shows
+    // through as it arrives: never an empty slab.
+    duration: 320,
+    delay: 380,
     easing: out,
     fill: 'forwards',
   })
