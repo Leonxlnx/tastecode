@@ -27,6 +27,7 @@ import { installAgent, listAgent, useSetup } from '../agentset/store'
 import { offerOf, useImports } from '../imports/imports'
 import { ImportPicker, type PickerActions } from '../imports/ImportPicker'
 import { answerImportOffer } from '../imports/ImportOffer'
+import { firstStartRoster, markOf } from './roster'
 import type { Step } from './state'
 
 const SignInScreen = lazy(() => import('../../settings/SignInScreen'))
@@ -59,39 +60,33 @@ export type StepMoves = {
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`
 
-const POINTS: { title: string; text: string }[] = [
-  {
-    title: 'Your agents, side by side',
-    text: 'Claude Code, Codex and more, each on its own account.',
-  },
-  { title: 'Your chats come along', text: 'Bring in what you already have, only what you choose.' },
-  {
-    title: 'Your projects, in reach',
-    text: 'Every chat works in a folder, with its changes in view.',
-  },
-]
+/** The agents' marks in a row under the welcome's line: what the app brings together. */
+function WelcomeAgents() {
+  const setup = useSetup()
+  const shown = firstStartRoster(setup.roster)
+  return (
+    <ul className="f-onboard__marks" aria-label="Agents">
+      {shown.map((choice, at) => (
+        <li
+          key={choice.id}
+          className="f-onboard__mark-agent"
+          style={{ '--at': at } as CSSProperties}
+          title={choice.name}
+        >
+          <ProviderLogo src={markOf(choice)} />
+          <span className="f-onboard__mark-name">{choice.name}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 function welcomeView(moves: StepMoves): StepView {
   return {
     hero: true,
     title: PRODUCT_NAME,
-    lead: 'A calm place to work with coding agents.',
-    body: (
-      <div className="f-onboard__hero">
-        <ul className="f-onboard__points">
-          {POINTS.map((one, at) => (
-            <li
-              key={one.title}
-              className="f-onboard__point"
-              style={{ '--at': at } as CSSProperties}
-            >
-              <span className="f-onboard__point-title">{one.title}</span>
-              <span className="f-onboard__point-text">{one.text}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    ),
+    lead: 'Every coding agent you use, in one calm place.',
+    body: <WelcomeAgents />,
     primary: { label: 'Get started', run: moves.next },
     skip: { label: 'Skip setup', run: moves.skipAll },
   }
