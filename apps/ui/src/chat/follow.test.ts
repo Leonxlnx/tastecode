@@ -188,6 +188,37 @@ describe('followEnd', () => {
     follower.stop()
   })
 
+  it('keeps following when its own scroll event comes after the next text was laid out', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.tall += 30
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(530)
+    // Resting at the end; the next 50 px of text are laid out before the scroll event of the
+    // follower's last move is handled (scroll events run before the ResizeObserver).
+    size.tall += 50
+    box.dispatchEvent(new Event('scroll'))
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(580)
+    follower.stop()
+  })
+
+  it('follows again when the reader scrolls back to where it left the view', () => {
+    const { box, inner, size } = scroller(1000, 500)
+    const follower = followEnd(box, inner)
+    size.top = 300
+    box.dispatchEvent(new Event('scroll'))
+    size.top = 500
+    box.dispatchEvent(new Event('scroll'))
+    size.tall += 30
+    layout()
+    for (let i = 0; i < 60; i++) frame()
+    expect(size.top).toBe(530)
+    follower.stop()
+  })
+
   it('goes to the end at the old pace when sent there', () => {
     const { box, inner, size } = scroller(5000, 500)
     const follower = followEnd(box, inner)
