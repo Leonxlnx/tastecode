@@ -1035,6 +1035,58 @@ describe('chat.send', () => {
     expect(asked('thread.changeProvider')).toEqual([])
     expect(asked('thread.sendTurn')[0]).not.toHaveProperty('model')
   })
+
+  // In a packaged copy, a Codex chat whose turn ran: Claude Code picked, a message sent. It went
+  // to Codex, with "Pick the other one again when it has ended".
+  it('moves a working chat when its turn ends, then sends the message there', async () => {
+    const order: string[] = []
+    const { service, asked, of, transport } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+      'thread.changeProvider': () => (order.push('move'), {}),
+      'thread.sendTurn': (params: { text: string }) => (
+        order.push(`send ${params.text}`),
+        { queued: false, turnId: 't2' }
+      ),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const claude = { agent: 'claude-code', model: '', effort: '', mode: 'ask' as const }
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'Summarise it' }],
+      setup: claude,
+    })
+    await wait()
+    // Waits for the turn: nothing goes to the agent being left.
+    expect(order).toEqual([])
+    // A second message sent meanwhile goes after it, to where the chat moved.
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'And then' }],
+      setup: claude,
+    })
+    await wait()
+    expect(order).toEqual([])
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'completed' },
+      seq: 2,
+    })
+    await wait(FLUSH_MS)
+    expect(order).toEqual(['move', 'send Summarise it', 'send And then'])
+    expect(asked('thread.changeProvider')).toEqual([
+      expect.objectContaining({ threadId: 'th-1', provider: 'claude-code' }),
+    ])
+    const said = of('chat.events').flatMap((one) => one.events)
+    expect(JSON.stringify(said)).not.toContain('Pick the other one again')
+  })
 })
 
 describe('a chat being started', () => {
