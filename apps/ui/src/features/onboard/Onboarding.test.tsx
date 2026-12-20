@@ -322,6 +322,32 @@ describe('the earlier chats step', () => {
     expect(title()).toBe('Pick a first project')
   })
 
+  it('keeps the step and its picker mounted when the chats are in: nothing enters again', () => {
+    fake.imports = {
+      ...fake.imports,
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
+    }
+    state.goToStep('chats')
+    draw()
+    const step = host.querySelector('.f-onboard__step')
+    const picker = host.querySelector('.picker')
+    const entered = (step as HTMLElement).dataset.enter
+    press('Bring in 1 chat')
+    // The chats are in: nothing is left to offer, and the picker shows its done state itself.
+    fake.imports = {
+      ...fake.imports,
+      chats: [{ ...chat('a', 'claude', 'E:/w/a'), imported: true }],
+    }
+    draw()
+    press('finish')
+    expect(host.querySelector('.f-onboard__step')).toBe(step)
+    expect(host.querySelector('.picker')).toBe(picker)
+    expect((step as HTMLElement).dataset.enter).toBe(entered)
+    expect(button('Continue')).toBeDefined()
+  })
+
   it('offers only the v1 agents, in their order: no Pi, no agents through ACP', () => {
     const was = fake.setup
     try {

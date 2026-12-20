@@ -62,6 +62,8 @@ export type StepView = {
   skip?: StepAction
   /** A quiet line beside the actions (the picker's running total). */
   note?: string
+  /** The primary's place is kept while the step has none yet (the chats step before a choice). */
+  reserve?: boolean
   /** Something runs that going back or past would leave unclear (chats being brought in). */
   busy?: boolean
   /** Drawn as the welcome: centred, the mark and what the app does. */
@@ -301,7 +303,11 @@ function AgentTile({
     : undefined
   const code = state.tone === 'busy' ? terminal?.code : undefined
   // One line under the name: who it is signed in as, what it is doing, or what went wrong.
-  const secondary = state.tone === 'ready' ? (state.hint ?? state.text) : state.text
+  // Always a second line, so the name keeps its baseline when the state changes.
+  const secondary =
+    state.tone === 'ready'
+      ? (state.hint ?? state.text)
+      : (state.text ?? (main?.label === 'Sign in' ? 'Not signed in' : undefined))
   const words = code ? (
     <span className="f-onboard__state">
       Enter
@@ -322,9 +328,8 @@ function AgentTile({
   // The tile's one control place: the action, the live sign while it works, or the settled tick.
   const control =
     state.tone === 'ready' ? (
-      <span className="f-onboard__done">
-        <CheckIcon size={14} />
-        Signed in
+      <span className="f-onboard__done" aria-label="Signed in">
+        <CheckIcon size={16} />
       </span>
     ) : cancel ? (
       <>
@@ -344,7 +349,12 @@ function AgentTile({
           </button>
         )}
         {!code && <RunningIcon kind="chase" />}
-        <button ref={stop} className="f-onboard__btn" aria-label={cancel.aria} onClick={cancel.run}>
+        <button
+          ref={stop}
+          className="f-onboard__mini"
+          aria-label={cancel.aria}
+          onClick={cancel.run}
+        >
           Cancel
         </button>
       </>
@@ -448,6 +458,7 @@ function useAgentsView(moves: StepMoves): StepView {
   )
   return {
     title: 'Your agents',
+    lead: 'Sign in to the ones you use.',
     body: <AgentList />,
     // With nobody signed in yet, going on is the quiet way past, not a done.
     primary: { label: 'Continue', run: moves.next, quiet: !any },
@@ -497,7 +508,9 @@ function useChatsView(moves: StepMoves): StepView {
       ),
       skip,
     }
-  if (offer.total === 0 && !actions?.done && imports.job?.state !== 'running')
+  // Once the picker is up it stays up: when the chats are in, the offer is empty, but the picker
+  // shows its done state in place (swapping it out here remounted the whole step's content).
+  if (offer.total === 0 && !actions && imports.job?.state !== 'running')
     return {
       title,
       aside,
@@ -526,6 +539,7 @@ function useChatsView(moves: StepMoves): StepView {
           ? { label: actions.label, run: actions.bring, disabled: actions.disabled }
           : undefined,
     ...(done || running ? {} : { skip }),
+    reserve: true,
     busy: running,
   }
 }

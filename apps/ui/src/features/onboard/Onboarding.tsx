@@ -51,10 +51,11 @@ const typesOrActs = (el: EventTarget) =>
   !!el.closest('button, a, input, textarea, select, [role="switch"], [role="checkbox"]')
 
 /** The steps this profile walks: the chats step only while chats may still be found or were. */
-export function visibleSteps(imports: ReturnType<typeof useImports>): Step[] {
+export function visibleSteps(imports: ReturnType<typeof useImports>, up?: Step): Step[] {
   const settled = imports.known && !imports.scanning
   const none = settled && offerOf(imports).total === 0 && !imports.job
-  return STEPS.filter((one) => one !== 'chats' || !none)
+  // The step that is up stays, even once its chats are all in.
+  return STEPS.filter((one) => one !== 'chats' || !none || up === 'chats')
 }
 
 function Pager({ at, count }: { at: number; count: number }) {
@@ -143,7 +144,7 @@ function Foot({
         )}
       </span>
       <Pager at={at} count={count} />
-      <span className="f-onboard__end">
+      <span className="f-onboard__end" key={view.title}>
         {view.skip && (
           <button
             className="f-onboard__skip"
@@ -164,6 +165,7 @@ function Foot({
             {view.primary.label}
           </button>
         )}
+        {!view.primary && view.reserve && <span className="f-onboard__go-slot" aria-hidden />}
       </span>
     </div>
   )
@@ -183,10 +185,10 @@ export function Onboarding({
 }) {
   const kept = useOnboardKept()
   const imports = useImports()
-  const steps = visibleSteps(imports)
   const keptStep: Step = (STEPS as readonly string[]).includes(kept ?? '')
     ? (kept as Step)
     : 'welcome'
+  const steps = visibleSteps(imports, keptStep)
   const frozen = useRef<Step | null>(null)
   // A step left out (no earlier chats) stands for the next one that is there.
   const live: Step =
@@ -245,7 +247,12 @@ export function Onboarding({
     if (leaving || target === step) return
     const dir: 1 | -1 = steps.indexOf(target) > at ? 1 : -1
     const from = liveStep()
-    if (from && echoes.current && !stillMotion()) wordsOut(from, echoes.current, dir)
+    if (from && echoes.current && !stillMotion()) {
+      wordsOut(from, echoes.current, dir)
+      // The foot's actions leave with the words; the new ones come in with the new words.
+      const end = box.current?.querySelector<HTMLElement>('.f-onboard__end')
+      if (end) wordsOut(end, echoes.current, dir, true)
+    }
     pending.current = { dir }
     goToStep(target)
   }
@@ -257,7 +264,8 @@ export function Onboarding({
       onDone?.()
     }
     const dialog = root.current
-    if (stillMotion() || !dialog || !ground.current || !surface.current || !onLeave) return finish()
+    if (stillMotion() || !dialog || !ground.current || !box.current || !surface.current || !onLeave)
+      return finish()
     // The app is drawn under the layer first, so nothing heavy runs while things move.
     frozen.current = step
     setLeaving(true)
@@ -268,6 +276,7 @@ export function Onboarding({
         {
           dialog,
           ground: ground.current!,
+          box: box.current!,
           surface: surface.current!,
           words: [
             ...(box.current?.querySelectorAll<HTMLElement>(

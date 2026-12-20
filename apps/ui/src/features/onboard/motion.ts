@@ -126,7 +126,7 @@ export function placeFlock(
           { transform: transformOf(to), opacity: 1 },
         ],
         // The gathering: slightly offset, no overshoot.
-        { duration: 620, delay: 200 + index * 25, easing: easeOut(), fill: 'backwards' },
+        { duration: 820, delay: 560 + index * 45, easing: easeOut(), fill: 'backwards' },
       )
     } else if (to && was) {
       el.animate(
@@ -163,7 +163,13 @@ export function resizeSurface(surface: HTMLElement, from: number, to: number) {
 }
 
 /** The leaving step's words as a still copy that is fully gone before the new words come in. */
-export function wordsOut(from: HTMLElement, layer: HTMLElement, dir: 1 | -1): HTMLElement {
+export function wordsOut(
+  from: HTMLElement,
+  layer: HTMLElement,
+  dir: 1 | -1,
+  /** Add to what is already leaving instead of replacing it. */
+  add = false,
+): HTMLElement {
   const copy = from.cloneNode(true) as HTMLElement
   for (const el of copy.querySelectorAll('[id]')) el.removeAttribute('id')
   for (const el of copy.querySelectorAll('[data-slot]')) el.removeAttribute('data-slot')
@@ -182,7 +188,8 @@ export function wordsOut(from: HTMLElement, layer: HTMLElement, dir: 1 | -1): HT
     width: `${was.width}px`,
     margin: '0',
   })
-  layer.replaceChildren(copy)
+  if (add) layer.append(copy)
+  else layer.replaceChildren(copy)
   const move = copy.animate(
     [
       { opacity: 1, transform: 'none' },
@@ -202,15 +209,17 @@ function onto(el: DOMRect, target: DOMRect) {
 }
 
 /**
- * The finish, in order: the words go; the surface moves onto the chat box and the signed-in marks
- * land on its model picker; then the window's ground settles into New chat's card, so the sidebar
- * and the tabs arrive around it; last, the whole layer lets go onto the app under it. `done` runs
- * once it has.
+ * The finish, as one move: the step's column (its surface with the words on it) travels onto the
+ * chat box and takes its height, the words fading as it goes; the signed-in marks land on the
+ * model picker; the window's ground settles into New chat's card while the sidebar's rows arrive
+ * in order (onboard.css, `f-onboard-arriving` on the root for as long as the move runs); last, the
+ * layer lets go onto the app under it as the column lands. `done` runs once it has.
  */
 export function leaveInto(
   parts: {
     dialog: HTMLElement
     ground: HTMLElement
+    box: HTMLElement
     surface: HTMLElement
     words: HTMLElement[]
     marks: HTMLElement[]
@@ -218,26 +227,35 @@ export function leaveInto(
   done: () => void,
 ) {
   const card = document.querySelector<HTMLElement>('.nd-body[data-on]')
-  const box = card?.querySelector<HTMLElement>('.yl-chat__card')
+  const chatBox = card?.querySelector<HTMLElement>('.yl-chat__card')
   const picker = card?.querySelector<HTMLElement>('.yl-chat__model')
   const out = dock()
   const move = rail()
+  const root = document.documentElement
+  root.classList.add('f-onboard-arriving')
   for (const words of parts.words)
     words.animate([{ opacity: 1 }, { opacity: 0 }], {
-      duration: WORDS_OUT_MS,
+      duration: 300,
+      delay: 20,
       easing: out,
       fill: 'forwards',
     })
-  const surfaceAt = parts.surface.getBoundingClientRect()
-  const boxAt = box?.getBoundingClientRect()
-  if (boxAt && boxAt.width > 0 && surfaceAt.width > 0) {
-    parts.surface.style.transformOrigin = '0 0'
-    parts.surface.animate([{ transform: 'none' }, { transform: onto(surfaceAt, boxAt) }], {
-      duration: 360,
-      delay: 40,
-      easing: move,
-      fill: 'forwards',
-    })
+  const boxAt = parts.box.getBoundingClientRect()
+  const chatAt = chatBox?.getBoundingClientRect()
+  if (chatAt && chatAt.width > 0 && boxAt.width > 0 && boxAt.height > 0) {
+    const scale = chatAt.width / boxAt.width
+    const dx = chatAt.left + chatAt.width / 2 - (boxAt.left + boxAt.width / 2)
+    const dy = chatAt.top + chatAt.height / 2 - (boxAt.top + boxAt.height / 2)
+    parts.box.style.transformOrigin = '50% 50%'
+    parts.box.animate(
+      [{ transform: 'none' }, { transform: `translate(${dx}px, ${dy}px) scale(${scale})` }],
+      { duration: 380, easing: move, fill: 'forwards' },
+    )
+    parts.surface.style.transformOrigin = '50% 50%'
+    parts.surface.animate(
+      [{ transform: 'none' }, { transform: `scaleY(${chatAt.height / (boxAt.height * scale)})` }],
+      { duration: 380, easing: move, fill: 'forwards' },
+    )
   }
   const pickerAt = picker?.getBoundingClientRect()
   for (const mark of parts.marks) {
@@ -252,21 +270,21 @@ export function leaveInto(
         { transform: to, opacity: 1, offset: 0.8 },
         { transform: to, opacity: 0 },
       ],
-      { duration: 420, delay: 40, easing: move, fill: 'forwards' },
+      { duration: 440, easing: move, fill: 'forwards' },
     )
   }
   const whole = parts.ground.getBoundingClientRect()
   const cardAt = card?.getBoundingClientRect()
   if (cardAt && cardAt.width > 0 && whole.width > 0)
     parts.ground.animate([{ transform: 'none' }, { transform: onto(whole, cardAt) }], {
-      duration: 380,
-      delay: 200,
+      duration: 360,
+      delay: 160,
       easing: move,
       fill: 'forwards',
     })
   const end = parts.dialog.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration: 240,
-    delay: 300,
+    duration: 220,
+    delay: 280,
     easing: out,
     fill: 'forwards',
   })
@@ -275,6 +293,8 @@ export function leaveInto(
     if (ran) return
     ran = true
     done()
+    // The rows have arrived by now; nothing of the move stays on the app.
+    setTimeout(() => root.classList.remove('f-onboard-arriving'), 400)
   }
   end.onfinish = finish
   end.oncancel = finish
