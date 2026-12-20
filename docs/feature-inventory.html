@@ -2545,13 +2545,17 @@
                   &quot;Launching skill: …&quot; line, live and in saved history; a failed call
                   keeps its words), so a row left with nothing does not open (#3169); a step row
                   names a file outside the chat's folder by its name alone and still opens it,
-                  AskUserQuestion rows say &quot;Ask a question&quot; (#3198); Claude Code's
-                  ToolSearch, a step meant only for the model, has no row, and the plan file its
-                  plan mode writes to the account folder reads &quot;Write the plan&quot;, opens to
-                  the plan, is counted as &quot;wrote the plan&quot; and never as an edit or a
-                  changed file; a new file is counted as &quot;wrote 1 file&quot;, not &quot;made 1
-                  edit&quot;; a batch's header counts only the steps that ended, never one that
-                  still runs or waits for approval</span
+                  AskUserQuestion rows say &quot;Ask a question&quot; (#3198); a step row says only
+                  the verb and its object (a file by its name, a command by its first words, a query
+                  by its start) and its whole command, path or query is the first line when opened;
+                  an opened Read shows the file calmly, its line numbers in their own quiet column,
+                  a long line wrapping under its own text, tabs two spaces wide, as high as any
+                  output box; Claude Code's ToolSearch, a step meant only for the model, has no row,
+                  and the plan file its plan mode writes to the account folder reads &quot;Write the
+                  plan&quot;, opens to the plan, is counted as &quot;wrote the plan&quot; and never
+                  as an edit or a changed file; a new file is counted as &quot;wrote 1 file&quot;,
+                  not &quot;made 1 edit&quot;; a batch's header counts only the steps that ended,
+                  never one that still runs or waits for approval</span
                 ></span
               ></label
             >

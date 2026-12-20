@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from 'react'
@@ -36,6 +37,7 @@ import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
 import { refill } from './refill'
+import { readLines, shortDetail, type ReadLine } from './step-text'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
@@ -247,6 +249,25 @@ function UndoSetting({ undo }: { undo: { key: string; value: string | boolean } 
   )
 }
 
+/** A file an agent read, calm: its line numbers in their own quiet column, a long line
+    wrapping under its own text, tabs as two spaces' width; as high as the output box. */
+function ReadOut({ lines, cut }: { lines: ReadLine[]; cut: boolean }) {
+  const digits = lines.reduce((most, line) => Math.max(most, line.n.length), 1)
+  return (
+    <div className="yl-tl__out yl-tl__lines" style={{ '--yl-n': `${digits}ch` } as CSSProperties}>
+      {lines.map((line, i) => (
+        <div key={i} className="yl-tl__line">
+          <span className="yl-tl__n" aria-hidden>
+            {line.n}
+          </span>
+          <span className="yl-tl__t">{line.text || '​'}</span>
+        </div>
+      ))}
+      {cut && <div className="yl-tl__cut">… and more</div>}
+    </div>
+  )
+}
+
 function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] }) {
   const [opened, setOpened] = useOpen(item.id)
   const asking = item.state === 'asking'
@@ -272,8 +293,6 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
     morphs.current.forEach((animation) => animation.cancel())
     morphs.current = []
   }, [card])
-  const body = Boolean(item.hunks?.length || item.output || kids.length)
-  const open = asking ? body : opened && body
   const Icon = ICONS[item.tool]
   const note = item.state === 'failed' ? 'Failed' : item.state === 'denied' ? 'Not allowed' : null
   // The file a read or an edit names, in the chat's folder: Ctrl, Shift and the right button
@@ -282,6 +301,19 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
     useContext(FilesRoot),
     item.file?.path ?? (item.tool === 'read' ? item.detail : undefined),
   )
+  // A file of the chat's folder by its place in it, never its long full path; on the row only
+  // the verb and its object (a file's name, a command's first words), the whole of it inside.
+  const full = !item.detail
+    ? ''
+    : named && item.detail === (item.file?.path ?? item.detail)
+      ? named.path
+      : item.detail
+  const pathy = item.tool === 'read' || (item.tool === 'edit' && Boolean(item.file))
+  const short = full && shortDetail(item.tool, full, pathy ? full : undefined)
+  const cut = short !== full
+  const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
+  const body = Boolean(item.hunks?.length || item.output || kids.length || cut)
+  const open = asking ? body : opened && body
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
   return (
     <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
@@ -303,12 +335,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           </span>
           <span className="yl-tl__words">
             <span className="yl-tl__title">{rowTitle(item)}</span>
-            {item.detail && (
+            {short && (
               <span className="yl-tl__detail" data-mono={item.tool === 'run' || undefined}>
-                {/* A file of the chat's folder by its place in it, never its long full path. */}
-                {named && item.detail === (item.file?.path ?? item.detail)
-                  ? named.path
-                  : item.detail}
+                {short}
               </span>
             )}
           </span>
@@ -319,12 +348,21 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
         </button>
         {menu}
         <Fold open={Boolean(open)}>
+          {cut && (
+            <p className="yl-tl__full" data-mono={item.tool === 'run' || undefined}>
+              {full}
+            </p>
+          )}
           {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
-          {item.output && (
-            <pre className="yl-tl__out">
-              {item.output}
-              {item.cut && <span className="yl-tl__cut">{'\n'}… and more</span>}
-            </pre>
+          {lines ? (
+            <ReadOut lines={lines} cut={Boolean(item.cut)} />
+          ) : (
+            item.output && (
+              <pre className="yl-tl__out">
+                {item.output}
+                {item.cut && <span className="yl-tl__cut">{'\n'}… and more</span>}
+              </pre>
+            )
           )}
           {kids.length > 0 && (
             <div className="yl-tl__kids">
