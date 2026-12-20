@@ -201,6 +201,8 @@ export function Onboarding({
   const shown = useRef<Step | null>(null)
   const height = useRef(0)
   const placed = useRef(new Map<string, Spot | null>())
+  // The welcome's gathering waits until its places are laid out (the steps' styles load with them).
+  const gatherDue = useRef(false)
   const [leaving, setLeaving] = useState(false)
 
   const setup = useSetup()
@@ -225,7 +227,13 @@ export function Onboarding({
     const marks = new Map<string, HTMLElement>()
     for (const mark of layer.querySelectorAll<HTMLElement>('[data-mark]'))
       marks.set(mark.dataset.mark!, mark)
-    placeFlock(marks, spotsOf(el, layer), placed.current, how)
+    const spots = spotsOf(el, layer)
+    if (gatherDue.current) {
+      if (spots.size === 0) return
+      gatherDue.current = false
+      how = 'gather'
+    }
+    placeFlock(marks, spots, placed.current, how)
   }
 
   /** Every way to another step comes through here, so the old words can leave first. */
@@ -295,7 +303,11 @@ export function Onboarding({
     seen.current.add(step)
     el.dataset.enter = first ? 'first' : move?.dir === -1 ? 'back' : again ? 'again' : 'forward'
     if (box.current) box.current.dataset.dir = move?.dir === -1 ? 'back' : 'forward'
-    placeMarks(first ? (step === 'welcome' ? 'gather' : 'instant') : 'move')
+    if (first && step === 'welcome') {
+      gatherDue.current = true
+      placeMarks('gather')
+      if (gatherDue.current) requestAnimationFrame(() => placeMarks('gather'))
+    } else placeMarks(first ? 'instant' : 'move')
   }, [step])
 
   // A sign-in, a state that lights a mark, or the content growing: the marks follow.
