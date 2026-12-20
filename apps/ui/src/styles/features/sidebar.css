@@ -93,3 +93,34 @@
 .f-sidebar-away {
   visibility: hidden;
 }
+
+/* Settings at the sidebar's foot (SettingsRow.tsx): the designer's nav row, under everything,
+   never taking room from what is above it. */
+.yl-foot {
+  flex: none;
+  margin-top: auto;
+  padding: 4px 8px 10px;
+}
+
+.yl-foot__settings {
+  width: 100%;
+}
+
+.yl-foot__settings[data-on] {
+  color: var(--nd-active-text);
+  background-color: var(--nd-active-bg);
+  border-color: var(--nd-active-edge);
+  box-shadow: var(--nd-active-shadow);
+}
+
+.yl-foot__keys {
+  margin-left: auto;
+  color: var(--nd-text-3);
+  font: 400 12px / 1 var(--font-ui);
+  opacity: 0;
+  transition: opacity var(--dur-hover) ease;
+}
+
+.yl-foot__settings:is(:hover, :focus-visible) .yl-foot__keys {
+  opacity: 1;
+}
