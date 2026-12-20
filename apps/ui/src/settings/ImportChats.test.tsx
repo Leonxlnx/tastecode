@@ -117,7 +117,7 @@ const row = (name: string) =>
     (one) => one.querySelector('.yl-ip__name')!.textContent === name,
   )!
 const segment = (label: string) =>
-  [...el.querySelectorAll('.yl-seg__tab')].find((one) => one.textContent === label)!
+  [...el.querySelectorAll('.yl-ip__span')].find((one) => one.textContent === label)!
 const search = async (words: string) => {
   const field = el.querySelector<HTMLInputElement>('.yl-ip__query')!
   await act(async () => {
@@ -131,7 +131,7 @@ const click = async (target: Element) => {
 }
 const openList = () => click(button('Choose chats'))
 /** The main action's words, which carry the count the choice gives. */
-const bringWords = () => el.querySelector('.yl-ip__foot [data-ink]')?.textContent ?? ''
+const bringWords = () => el.querySelector('.yl-ip__face[data-face="choose"] [data-ink]')?.textContent ?? ''
 
 beforeEach(() => {
   Object.assign(fake, { imports: SCANNED, started: [], scans: 0 })
@@ -224,7 +224,10 @@ describe('Settings › Import chats', () => {
       ),
     }
     await draw()
-    expect(agents()[1]).toEqual(['Codex', 'false', '0 chats'])
+    // It opens on a window in which every agent has chats; a narrower one leaves Codex with none.
+    expect(segment('All time').getAttribute('aria-checked')).toBe('true')
+    await click(segment('7 days'))
+    expect(agents()[1]).toEqual(['Codex', 'false', 'None'])
     expect(agent('Codex').hasAttribute('disabled')).toBe(true)
   })
 
@@ -341,7 +344,7 @@ describe('Settings › Import chats', () => {
     }
     await draw()
     expect(el.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe('1')
-    expect(el.querySelector('.yl-ip__agents')!.hasAttribute('inert')).toBe(true)
+    expect(el.querySelector('.yl-ip__paper')!.hasAttribute('inert')).toBe(true)
     await act(async () =>
       setImports({
         ...SCANNED,
