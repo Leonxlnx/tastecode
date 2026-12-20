@@ -270,8 +270,8 @@ const luminance = (p) => 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(
 function calm(p, u, v) {
   // An oval just holding the text column; the limit then rises over more than its own size again.
   const d = Math.hypot((u - 0.5) / 0.205, (v - 0.51) / 0.31)
-  const away = Math.min(1, Math.max(0, d - 0.85) / 1.8)
-  const limit = 0.03 + 0.5 * smooth(0, 1, away) ** 1.2
+  const away = Math.min(1, Math.max(0, d - 1) / 1.8)
+  const limit = 0.022 + 0.5 * smooth(0, 1, away) ** 1.2
   const l = luminance(p)
   // A soft minimum of the colour's own luminance and the limit: no crease where the limit starts to bite.
   const target = l / (1 + (l / limit) ** 2.5) ** (1 / 2.5)
