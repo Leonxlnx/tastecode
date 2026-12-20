@@ -321,6 +321,12 @@
 
 .yl-ip__agent .yl-switch {
   flex: none;
+  margin-left: 4px;
+}
+
+/* In the picker's column the field keeps its own height (its flex basis is a width in a row). */
+.yl-ip > .yl-ip__find {
+  flex: none;
 }
 
 .yl-ip__when {
@@ -328,7 +334,16 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  padding: 4px 2px 0;
+  padding: 4px 14px 0;
+}
+
+/* On the words' edge, as the line above the card: indented in Settings, flush in the first start. */
+.f-onboard .yl-ip__when {
+  padding-inline: 0;
+}
+
+.f-onboard .yl-ip__more {
+  margin-left: -8px;
 }
 
 .yl-ip__when-label {
@@ -342,7 +357,7 @@
   align-items: center;
   gap: 4px;
   height: 28px;
-  margin-left: -8px;
+  margin-left: 6px;
   padding: 0 8px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
