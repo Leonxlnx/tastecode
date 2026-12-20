@@ -182,7 +182,7 @@ export function rowState(
   if (account?.signingIn)
     return {
       tone: 'busy',
-      text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in',
+      text: account.signingIn === 'browser' ? 'Finish in your browser' : 'Signing in',
       act: {
         label: 'Cancel',
         aria: `Stop signing in to ${choice.name}`,
@@ -258,7 +258,7 @@ function AgentTile({
     pressed && agent && account
       ? {
           tone: 'busy',
-          text: 'Waiting for your browser',
+          text: 'Finish in your browser',
           act: {
             label: 'Cancel',
             aria: `Stop signing in to ${choice.name}`,
@@ -277,8 +277,9 @@ function AgentTile({
   const keep = useRef(false)
   useLayoutEffect(() => {
     if (!keep.current) return
-    if (cancel) stop.current?.focus({ preventScroll: true })
-    else if (main) hit.current?.focus({ preventScroll: true })
+    const quiet = { preventScroll: true, focusVisible: false } as FocusOptions
+    if (cancel) stop.current?.focus(quiet)
+    else if (main) hit.current?.focus(quiet)
     else return
     keep.current = false
   }, [!!cancel, !!main])
@@ -328,7 +329,7 @@ function AgentTile({
             Open again
           </button>
         )}
-        {terminal && !terminal.code && !terminal.url && (
+        {terminal && !terminal.code && !terminal.url && long && (
           <button className="f-onboard__mini" onClick={() => onDetails(choice.id)}>
             Details
           </button>

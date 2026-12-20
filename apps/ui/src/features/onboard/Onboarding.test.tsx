@@ -399,7 +399,7 @@ describe('an agent row: few words, one action', () => {
 
   it('a sign-in under way can be stopped', () => {
     const row = rowState(installed, agent({ signedIn: false, signingIn: 'browser' }), undefined)
-    expect(row).toMatchObject({ tone: 'busy', text: 'Waiting for your browser' })
+    expect(row).toMatchObject({ tone: 'busy', text: 'Finish in your browser' })
     expect(row.act?.label).toBe('Cancel')
   })
 

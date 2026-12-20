@@ -235,7 +235,7 @@ export function leaveInto(
   if (boxAt && boxAt.width > 0 && surfaceAt.width > 0) {
     parts.surface.style.transformOrigin = '0 0'
     parts.surface.animate([{ transform: 'none' }, { transform: onto(surfaceAt, boxAt) }], {
-      duration: 440,
+      duration: 360,
       delay: 40,
       easing: move,
       fill: 'forwards',
@@ -254,21 +254,21 @@ export function leaveInto(
         { transform: to, opacity: 1, offset: 0.8 },
         { transform: to, opacity: 0 },
       ],
-      { duration: 520, delay: 40, easing: move, fill: 'forwards' },
+      { duration: 420, delay: 40, easing: move, fill: 'forwards' },
     )
   }
   const whole = parts.ground.getBoundingClientRect()
   const cardAt = card?.getBoundingClientRect()
   if (cardAt && cardAt.width > 0 && whole.width > 0)
     parts.ground.animate([{ transform: 'none' }, { transform: onto(whole, cardAt) }], {
-      duration: 420,
-      delay: 280,
+      duration: 380,
+      delay: 200,
       easing: move,
       fill: 'forwards',
     })
   const end = parts.dialog.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration: 260,
-    delay: 420,
+    duration: 240,
+    delay: 300,
     easing: out,
     fill: 'forwards',
   })
