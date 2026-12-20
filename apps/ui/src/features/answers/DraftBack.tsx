@@ -39,6 +39,13 @@ function putBack(field: HTMLElement, draft: ChatDraftMessage, attach: Attach) {
   }
 }
 
+/** The box holds exactly the message's words, and the message is words only. */
+function inBoxAlready(field: HTMLElement, draft: ChatDraftMessage) {
+  if (!draft.parts.every((part) => 'text' in part)) return false
+  const words = draft.parts.map((part) => ('text' in part ? part.text : '')).join('')
+  return words !== '' && field.textContent === words && !field.querySelector('.yl-inline')
+}
+
 export function DraftBack({
   chat,
   field,
@@ -63,7 +70,9 @@ export function DraftBack({
       if (chat === null && !box.checkVisibility({ visibilityProperty: true })) return
       const draft = takeBack(chat)
       if (!draft) return
-      putBack(box, draft, attaching.current)
+      // Its words were kept as the box's draft (drafts.ts), which the box may have put in
+      // already as it was drawn: not twice.
+      if (!inBoxAlready(box, draft)) putBack(box, draft, attaching.current)
       if (draft.gone) setWhy(draft.why)
     }
     take()
