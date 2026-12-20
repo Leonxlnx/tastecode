@@ -97,3 +97,30 @@ describe('the open effort control beside other controls', () => {
     expect(chip.hasAttribute('data-effort-under')).toBe(false)
   })
 })
+
+describe('the open effort control inside its chat box', () => {
+  function inBox(left: number, width: number) {
+    const box = document.createElement('div')
+    box.className = 'yl-chat'
+    box.getBoundingClientRect = () =>
+      ({ left, right: left + width, top: 0, bottom: 150, width, height: 150 }) as DOMRect
+    nd.replaceWith(box)
+    box.append(nd)
+  }
+
+  it('stays inside a box wider than the slider, at full size', async () => {
+    inBox(300, 260)
+    const panel = await open(2)
+    expect(panel.style.left).toBe('304px')
+    expect(panel.style.transform).toBe('')
+  })
+
+  it('shows the whole control smaller in a box narrower than the slider', async () => {
+    inBox(300, 178)
+    const panel = await open(2)
+    expect(panel.style.left).toBe('304px')
+    const k = Number(/scale\(([\d.]+)\)/.exec(panel.style.transform)?.[1])
+    expect(k).toBeCloseTo(170 / 220, 3)
+    expect(304 + 220 * k).toBeLessThanOrEqual(300 + 178 - 4 + 0.01)
+  })
+})

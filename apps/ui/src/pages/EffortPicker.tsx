@@ -40,6 +40,8 @@ const MODE_W = 124
 const MODE_GAP = 6
 /** The pill above the slider: its height plus room for the level's tab. */
 const STACK_GAP = TAB_H + 6
+/** The open control keeps this far inside the chat box's edges. */
+const BOX_GAP = 4
 const ROW_HOVER = 'background-color var(--dur-hover) ease, color var(--dur-hover) ease'
 
 type Spring = {
@@ -296,7 +298,13 @@ function EffortPopup(
   const measure = useRef<HTMLSpanElement>(null)
   const widths = useRef<number[]>(levels.map(() => 0))
   const closing = useRef(false)
-  const [place, setPlace] = useState<{ left: number; top: number; stacked?: boolean } | null>(null)
+  const [place, setPlace] = useState<{
+    left: number
+    top: number
+    stacked?: boolean
+    /** Under 1 in a chat box narrower than the slider: the whole control at a smaller scale. */
+    k: number
+  } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [shown, setShown] = useState(false)
 
@@ -415,7 +423,7 @@ function EffortPopup(
   }
 
   const pill = (width = anchor.getBoundingClientRect().width) =>
-    `inset(-1px -1px -1px ${n(clamp(W - width, 0, W - H) - 1)}px round ${H / 2 + 1}px)`
+    `inset(-1px -1px -1px ${n(clamp(W - width / (place?.k ?? 1), 0, W - H) - 1)}px round ${H / 2 + 1}px)`
   const whole = `inset(-1px round ${H / 2 + 1}px)`
 
   const close = (focusBack: boolean) => {
@@ -476,15 +484,20 @@ function EffortPopup(
     // clear of the level's tab, so nothing leaves the box.
     const card = anchor.closest('.yl-chat')?.getBoundingClientRect()
     const stacked = !!props.modeRow && !!card && card.width < W + MODE_W + MODE_GAP + 16
+    // Inside the chat box, never past its edges: a box narrower than the slider (a side panel
+    // open in a narrow or zoomed window) shows the whole control smaller instead of cutting it.
+    const k = card ? clamp((card.width - 2 * BOX_GAP) / W, 0.5, 1) : 1
+    const wide = W * k
+    const lo =
+      Math.max(8, card ? card.left + BOX_GAP : 8) +
+      (props.modeRow && !stacked ? MODE_W + MODE_GAP : 0)
+    const hi = Math.min(innerWidth - 8, card ? card.right - BOX_GAP : innerWidth) - wide
     setPlace({
       stacked,
+      k,
       // Room on the left for the mode's pill beside the slider, when the model offers one.
-      left: clamp(
-        Math.round(at.right - W),
-        8 + (props.modeRow && !stacked ? MODE_W + MODE_GAP : 0),
-        innerWidth - W - 8,
-      ),
-      top: Math.round(at.top + (at.height - H) / 2),
+      left: Math.round(Math.max(lo, Math.min(hi, at.right - wide))),
+      top: Math.round(at.top + (at.height - H * k) / 2),
     })
     track.current?.focus({ preventScroll: true })
   }, [])
@@ -500,7 +513,7 @@ function EffortPopup(
   useLayoutEffect(() => {
     if (!place) return
     const from = place.left - (props.modeRow && !place.stacked ? MODE_W + MODE_GAP : 0) - 4
-    const to = place.left + W + 4
+    const to = place.left + W * place.k + 4
     const scope = anchor.closest<HTMLElement>('form, .yl-chat') ?? anchor.parentElement
     const row = anchor.closest('.nd-model')
     for (const one of scope?.querySelectorAll<HTMLElement>('button, [role="button"], a[href]') ??
@@ -509,8 +522,8 @@ function EffortPopup(
         continue
       const r = one.getBoundingClientRect()
       if (!r.width || r.right <= from || r.left >= to) continue
-      const above = place.stacked ? H + STACK_GAP : TAB_H
-      if (r.bottom <= place.top - above || r.top >= place.top + H) continue
+      const above = (place.stacked ? H + STACK_GAP : TAB_H) * place.k
+      if (r.bottom <= place.top - above || r.top >= place.top + H * place.k) continue
       one.setAttribute('data-effort-under', '')
       under.current.push(one)
     }
@@ -572,7 +585,7 @@ function EffortPopup(
 
   const fromPointer = (clientX: number) => {
     const left = track.current?.getBoundingClientRect().left ?? 0
-    return clamp(clientX - left, stopAt(0), stopAt(last))
+    return clamp((clientX - left) / (place?.k ?? 1), stopAt(0), stopAt(last))
   }
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -655,7 +668,15 @@ function EffortPopup(
       className="nd-effort"
       role="dialog"
       aria-label="Effort"
-      style={place ? { left: place.left, top: place.top } : { left: 0, top: 0, opacity: 0 }}
+      style={
+        place
+          ? {
+              left: place.left,
+              top: place.top,
+              ...(place.k < 1 ? { transform: `scale(${place.k})`, transformOrigin: '0 0' } : null),
+            }
+          : { left: 0, top: 0, opacity: 0 }
+      }
     >
       <span ref={measure} className="nd-effort__measure" aria-hidden>
         {levels.map((level) => (
