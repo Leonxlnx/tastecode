@@ -300,8 +300,9 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
    button stays, and Escape still stops. */
 .yl-thread__now {
   flex: none;
-  /* In the column under the message being answered: its mark on the steps' icon line. */
-  margin: -4px 0 -6px;
+  /* In the column under the message being answered: its mark on the steps' icon line, as high
+     as the turn's own line that takes its place when the turn ends. */
+  margin: -2px 0;
   animation: yl-step-in 220ms ease-out backwards;
   container: yl-now / inline-size;
 }
