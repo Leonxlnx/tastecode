@@ -131,7 +131,8 @@ const click = async (target: Element) => {
 }
 const openList = () => click(button('Choose chats'))
 /** The main action's words, which carry the count the choice gives. */
-const bringWords = () => el.querySelector('.yl-ip__face[data-face="choose"] [data-ink]')?.textContent ?? ''
+const bringWords = () =>
+  el.querySelector('.yl-ip__face[data-face="choose"] [data-ink]')?.textContent ?? ''
 
 beforeEach(() => {
   Object.assign(fake, { imports: SCANNED, started: [], scans: 0 })
