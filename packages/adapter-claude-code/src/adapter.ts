@@ -813,6 +813,14 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   readonly #startupTimeoutMs: number
   readonly #mcpActivateMs: number
   #mcpStartIssue: { servers: string[]; why: string } | undefined
+  /** Whether the chat was told which servers it started without (once, at the next turn). */
+  #mcpIssueTold = true
+  /** The servers handed over again before each turn while some are missing. */
+  #mcpRetry:
+    | { query: ClaudeQueryRuntime; servers: Parameters<typeof activateClaudeMcpServers>[2] }
+    | undefined
+  /** The names the person knows the session's MCP servers by, by id. */
+  #mcpNames = new Map<string, string>()
   readonly #stopTimeoutMs: number
   #workspacePath = ''
   #threadId = ''
@@ -1043,6 +1051,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     options: ClaudeTurnOptions = {},
   ): Promise<string> {
     const interruptCount = this.#interruptCount
+    this.#retryMcp()
     return this.#configure(async () =>
       this.#sendTurn(threadId, text, attachments, options, interruptCount),
     )
@@ -1106,7 +1115,51 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       type: 'turn.started',
       turn: { id: turnId, threadId: this.#threadId, status: 'running', createdAt: Date.now() },
     })
+    this.#tellMcpIssue(turnId)
     return turnId
+  }
+
+  /** One calm line in the chat, once, naming the servers the session started without. */
+  #tellMcpIssue(turnId: string): void {
+    const issue = this.#mcpStartIssue
+    if (!issue || this.#mcpIssueTold) return
+    this.#mcpIssueTold = true
+    const names = issue.servers.map((id) => this.#mcpNames.get(id) ?? id)
+    this.emit('event', {
+      type: 'item.completed',
+      item: {
+        id: `${turnId}-mcp-missing`,
+        turnId,
+        type: 'notice',
+        status: 'completed',
+        text: startedWithoutText(names),
+        createdAt: Date.now(),
+      },
+    })
+  }
+
+  /** Before a turn: servers still missing are handed over again; connected ones are done. */
+  #retryMcp(): void {
+    const retry = this.#mcpRetry
+    if (!retry || retry.query !== this.#query || !this.#mcpStartIssue) return
+    const missing = this.#mcpStartIssue.servers
+    void retry.query
+      .mcpServerStatus()
+      .then((statuses) => {
+        if (retry.query !== this.#query) return
+        const up = missing.every((id) =>
+          statuses.some((status) => status.name === id && status.status === 'connected'),
+        )
+        if (up) {
+          this.#mcpStartIssue = undefined
+          this.#mcpRetry = undefined
+          return
+        }
+        return retry.query.setMcpServers(retry.servers).then(() => undefined)
+      })
+      .catch((error: unknown) => {
+        this.#log(`Claude MCP retry failed: ${this.#redactor.redact(String(error))}`)
+      })
   }
 
   async steer(threadId: string, text: string, attachments: string[] = []): Promise<void> {
@@ -1780,6 +1833,13 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
   async #startQuery(resume?: string, options = this.#options): Promise<void> {
     const mcp = prepareClaudeMcpServers(options.mcpServers ?? [], options.mcpCredentials ?? {})
+    this.#mcpNames = new Map(
+      (options.mcpServers ?? []).map((server) => [
+        server.id,
+        (server.enabled ? server.displayName : undefined) || server.id,
+      ]),
+    )
+    this.#mcpStartIssue = undefined
     const redactor = new ClaudeMcpRedactor(mcp.secrets)
     this.#redactor = redactor
     const promptQueue = new PromptQueue()
@@ -1972,6 +2032,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         ? `not connected after ${describeDuration(this.#mcpActivateMs)}`
         : this.#redactor.redact(message)
       this.#mcpStartIssue = { servers: Object.keys(servers), why }
+      this.#mcpIssueTold = false
+      this.#mcpRetry = { query, servers }
       this.#log(
         `Claude MCP servers ${Object.keys(servers).join(', ')}: ${why}; the chat starts without waiting`,
       )
@@ -3223,6 +3285,15 @@ function claudeStartError(
     startExitCode,
     ...(typeof startExitDetail === 'string' ? { startExitDetail } : {}),
   })
+}
+
+/** The line a chat shows when its session started without some of its MCP servers. */
+export function startedWithoutText(names: string[]): string {
+  const list =
+    names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`
+  return names.length === 1
+    ? `Started without ${list}: it did not answer in time. It is tried again with your next message.`
+    : `Started without ${list}: they did not answer in time. They are tried again with your next message.`
 }
 
 function claudeStartupTimeoutMessage(timeoutMs: number): string {

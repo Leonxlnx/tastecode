@@ -23,6 +23,7 @@ import {
   CLAUDE_CAPABILITIES,
   CLAUDE_MODELS,
   claudeUserMessage,
+  startedWithoutText,
 } from './adapter.js'
 import type { ClaudeQueryFactory, ClaudeQueryRuntime } from './sdk-runtime.js'
 import { transcriptEvents } from './history.js'
@@ -487,6 +488,47 @@ describe('Claude Agent SDK session', () => {
       }
     },
   )
+
+  it('says at the next turn which MCP servers the chat started without', async () => {
+    const fake = harness()
+    const adapter = new ClaudeCodeAdapter({
+      mcpActivateMs: 25,
+      createQuery(input) {
+        const query = fake.createQuery(input) as FakeQuery
+        vi.spyOn(query, 'mcpServerStatus').mockImplementation(() => new Promise(() => {}))
+        return query
+      },
+    })
+    const events: DomainEvent[] = []
+    adapter.on('event', (event) => events.push(event))
+    try {
+      const thread = await adapter.startThread('/repo', {
+        mcpServers: [
+          {
+            id: 'figma',
+            displayName: 'Figma',
+            enabled: true,
+            transport: { type: 'http', url: 'https://example.test/mcp' },
+          },
+        ],
+      })
+      await adapter.sendTurn(thread.id, 'Work')
+      const notices = events.flatMap((event) =>
+        event.type === 'item.completed' && event.item.type === 'notice' ? [event.item] : [],
+      )
+      expect(notices.map((item) => item.text)).toEqual([
+        'Started without Figma: it did not answer in time. It is tried again with your next message.',
+      ])
+    } finally {
+      await adapter.dispose()
+    }
+  })
+
+  it('names several missing servers in one line', () => {
+    expect(startedWithoutText(['Syntax tools', 'Figma', 'Linear'])).toBe(
+      'Started without Syntax tools, Figma and Linear: they did not answer in time. They are tried again with your next message.',
+    )
+  })
 
   it('waits for bootstrap cleanup when disposed during bind', async () => {
     const fake = harness()
