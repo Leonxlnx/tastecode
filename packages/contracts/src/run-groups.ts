@@ -18,7 +18,9 @@ export const RUN_GROUP_CHANGED_FILES_MAX = 500
  * or waits in its queue, `needs_you` while an approval or a question waits for
  * the person, `done` once the turn ended, `failed` when the turn failed or the
  * run never got a chat, `stopped` once the person stopped it and it has not
- * been given a new turn since.
+ * been given a new turn since, `unconfirmed` when its chat exists but the
+ * prompt was never confirmed (the request timed out, or the app closed while it
+ * was being sent) and the chat is not working now: it may or may not have run.
  */
 export const RunGroupRunStateSchema = z.enum([
   'starting',
@@ -27,8 +29,11 @@ export const RunGroupRunStateSchema = z.enum([
   'done',
   'failed',
   'stopped',
+  'unconfirmed',
 ])
 export type RunGroupRunState = z.infer<typeof RunGroupRunStateSchema>
+
+const CommitHashSchema = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'expected a commit hash')
 
 const RunSetup = z.object({
   provider: ProviderIdSchema,
@@ -78,10 +83,7 @@ export const RunGroupRunSchema = RunSetup.extend({
   /** The branch its private checkout works on. It outlives the checkout. */
   branch: z.string().min(1).optional(),
   /** The commit its checkout started from. */
-  baseCommit: z
-    .string()
-    .regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'expected a commit hash')
-    .optional(),
+  baseCommit: CommitHashSchema.optional(),
   /** Its private checkout's folder, while it exists. */
   checkout: z.string().min(1).optional(),
   /**
@@ -91,8 +93,27 @@ export const RunGroupRunSchema = RunSetup.extend({
   checkoutRemoved: z.boolean(),
   /** Absent when git could not be read or the run never started. */
   result: RunGroupRunResultSchema.optional(),
+  /**
+   * Where the run's work is once its checkout was removed: the branch and the
+   * commit that saved its uncommitted and untracked files before the removal.
+   * Absent when there was nothing uncommitted to save (its branch has it all).
+   */
+  saved: z.object({ branch: z.string().min(1), commit: CommitHashSchema }).optional(),
+  /**
+   * Why its checkout was left in place when the group was kept: its work could not
+   * be saved, or the checkout could not be removed without throwing work away.
+   */
+  cleanupError: z.string().min(1).optional(),
 })
 export type RunGroupRun = z.infer<typeof RunGroupRunSchema>
+
+/** A folder that receives a kept run's changes, and the branch it had checked out. */
+export const RunGroupFolderSchema = z.object({
+  folder: z.string().min(1),
+  /** Absent when the folder's checkout is not on a branch. */
+  branch: z.string().min(1).optional(),
+})
+export type RunGroupFolder = z.infer<typeof RunGroupFolderSchema>
 
 /** One prompt given to several runs at once, each in its own checkout on its own branch. */
 export const RunGroupSchema = z.object({
@@ -108,6 +129,16 @@ export const RunGroupSchema = z.object({
   /** The run the person kept, once they kept one. */
   keptThreadId: z.string().min(1).optional(),
   keptAt: z.number().int().nonnegative().optional(),
+  /** Where a kept run's changes would go now: the folder and its current branch. */
+  target: RunGroupFolderSchema.optional(),
+  /** The same folder and branch as they were when the runs started. */
+  startTarget: RunGroupFolderSchema.optional(),
+  /** Where the kept run's changes really went, once one was kept. */
+  keptInto: RunGroupFolderSchema.optional(),
+  /** True while a Keep of this group is under way. */
+  keeping: z.boolean().optional(),
+  /** What happened to a Keep that did not finish, in words to show. */
+  keepNote: z.string().min(1).optional(),
   runs: z.array(RunGroupRunSchema),
 })
 export type RunGroup = z.infer<typeof RunGroupSchema>

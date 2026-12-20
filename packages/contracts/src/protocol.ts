@@ -52,6 +52,7 @@ import {
 import {
   RUN_GROUP_MAX_RUNS,
   RUN_GROUP_PROMPT_MAX,
+  RunGroupFolderSchema,
   RunGroupRunSetupSchema,
   RunGroupSchema,
 } from './run-groups.js'
@@ -2736,9 +2737,9 @@ export const methods = {
   /**
    * Remove one run's private checkout, the way any chat's checkout is discarded:
    * its chat is closed (the transcript is kept), its branch stays, and so do the
-   * other runs. Fails while the run is working, and when the checkout holds
-   * uncommitted work unless `force`, which is the person saying to throw that
-   * work away.
+   * other runs. Its uncommitted and untracked work is first saved as a commit on
+   * its branch; when that cannot be done the checkout stays and the call fails.
+   * `force` is accepted for older clients and no longer throws work away.
    */
   'runGroups.removeCheckout': {
     params: z.object({
@@ -2754,15 +2755,24 @@ export const methods = {
     result: z.object({ group: RunGroupSchema }),
   },
   /**
-   * Keep one run: its changes since its start commit (committed, uncommitted and
-   * untracked) are applied to the folder of the chat the prompt came from (its own
-   * checkout, or the project folder), and every run's checkout is then removed
-   * (their branches stay). Nothing is applied when that folder cannot take the
-   * changes cleanly; the error says so and every run stays as it was. Refused
-   * while any run of the group is working.
+   * Keep one run. Every run of the group is stopped first and the server waits for
+   * the stops. The kept run's changes since its start commit (committed,
+   * uncommitted and untracked) are applied to the folder of the chat the prompt
+   * came from (its own checkout, or the project folder) as one byte-exact patch:
+   * all of it or none of it, and a failure part-way puts the touched files back.
+   * Then every run's uncommitted and untracked work is saved as a commit on its own
+   * branch and its checkout is removed without force; a checkout whose work cannot
+   * be saved stays, with cleanupError saying why. Refused while another Keep of
+   * the group runs, while the source chat's own agent works, when the change
+   * touches a submodule, and when the target folder or its branch is not into
+   * (the folder and branch the person agreed to) after it changed since the start.
    */
   'runGroups.keep': {
-    params: z.object({ groupId: z.string().min(1), threadId: z.string().min(1) }),
+    params: z.object({
+      groupId: z.string().min(1),
+      threadId: z.string().min(1),
+      into: RunGroupFolderSchema.optional(),
+    }),
     result: z.object({ group: RunGroupSchema }),
   },
   'thread.sendTurn': {
