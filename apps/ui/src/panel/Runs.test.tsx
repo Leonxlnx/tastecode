@@ -182,7 +182,8 @@ describe('the Runs pane', () => {
           run(3, {
             checkout: 'E:/trees/cccc',
             branch: 'harness/cccc3333',
-            cleanupError: 'Its work could not be saved, so its checkout stays: its checkout is not on a branch',
+            cleanupError:
+              'Its work could not be saved, so its checkout stays: its checkout is not on a branch',
           }),
         ],
         { kept: 'th-1', keptInto: { folder: 'E:\\work\\shop', branch: 'feature' } },
