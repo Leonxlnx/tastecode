@@ -157,55 +157,49 @@
     animation: none;
   }
 }
-/* Drift over the gradient: the ring's highlight travels along it (the light moves, the shapes hold).
-   A bright wedge turns around the ring's centre (-10 %, 80 %), seen only through a band that
-   follows the ring; screen, so the colours under it keep their saturation. Transform only. */
+/* Drift over the gradient: the icon's inner glow near the top of the ring breathes, a little brighter
+   and larger and back (about 10 %), anchored where the icon has it, away from the content. Opacity
+   and transform only; screen, so the colours under it keep their saturation. */
 .yl-backdrop__sweep {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  opacity: calc(0.4 + 0.6 * var(--yl-drift, 0.5));
   mix-blend-mode: screen;
-  mask-image: radial-gradient(
-    ellipse 92% 95% at -10% 80%,
-    transparent 82%,
-    #000 92%,
-    #000 100%,
-    transparent 110%
-  );
 }
 
 .yl-backdrop__sweep i {
   position: absolute;
-  left: -160%;
-  top: -70%;
-  width: 300%;
-  height: 300%;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg,
-    transparent 48deg,
-    rgb(255 205 240 / 70%) 62deg,
-    transparent 78deg,
-    transparent 360deg
+  left: 21%;
+  top: -12%;
+  width: 30%;
+  height: 30%;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgb(255 196 236 / 55%),
+    rgb(255 160 222 / 22%) 55%,
+    transparent
   );
-  transform: rotate(-22deg);
-  animation: yl-sweep 12s var(--ease-in-out) infinite alternate;
+  opacity: calc(0.55 + 0.3 * var(--yl-drift, 0.5));
+  transform: scale(0.95);
+  animation: yl-breathe 12.5s var(--ease-in-out) infinite alternate;
   animation-play-state: paused;
 }
 
 .yl-backdrop[data-drift='on'] .yl-backdrop__sweep i {
   animation-play-state: running;
-  will-change: transform;
+  will-change: transform, opacity;
 }
 
-@keyframes yl-sweep {
+@keyframes yl-breathe {
   from {
-    transform: rotate(-22deg);
+    transform: scale(0.88);
+    opacity: calc(0.4 + 0.3 * var(--yl-drift, 0.5));
   }
 
   to {
-    transform: rotate(38deg);
+    transform: scale(1.12);
+    opacity: calc(0.7 + 0.3 * var(--yl-drift, 0.5));
   }
 }
 /* Grain (BackdropEffect): one tile of still noise over the picture, soft-light so it adds texture
@@ -412,10 +406,17 @@
   padding-left: 2px;
 }
 
-/* The live result at the top of the Background card: the page's backdrop as it is, small. */
+/* The live result at the top of the Background card: the whole New chat page in proportion (the
+   owner's window, 1536 x 902), with its heading and prompt bar in miniature. */
 .yl-bg__preview--live {
-  height: 120px;
-  margin: 6px 6px 2px;
+  width: min(100%, 360px);
+  height: auto;
+  aspect-ratio: 1536 / 902;
+  margin: 8px auto 4px;
+}
+
+.yl-bg__row--choice {
+  justify-content: center;
 }
 
 /* A continuous value: a slider with its number (Strength, Amount, Blur). */
@@ -459,4 +460,24 @@
   outline: 1.5px solid var(--nd-text);
   outline-offset: 3px;
   border-radius: 4px;
+}
+
+/* New chat's heading is loose text on the picture: over the Bright gradient or a picture (dark theme)
+   it gets one very soft, wide shadow in the picture's navy (the default Logo needs none: 5.5:1).
+   Nothing changes on the plain ground, in a chat or in the prompt bar. */
+:root[data-theme='dark']
+  .nd-body:has(> .yl-backdrop--gradient[data-look='bright'])
+  .f-home-line__text,
+:root[data-theme='dark'] .nd-body:has(> .yl-backdrop--picture) .f-home-line__text {
+  text-shadow:
+    0 0 22px rgb(20 24 60 / 75%),
+    0 0 52px rgb(20 24 60 / 55%);
+}
+
+/* One short line under the chosen background or effect. */
+.yl-bg__hint {
+  margin: -6px 14px 6px;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  text-align: center;
 }

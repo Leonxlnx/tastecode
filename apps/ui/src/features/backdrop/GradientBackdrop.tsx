@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import bright from '../../assets/backdrop/bright.png'
 import corner from '../../assets/backdrop/corner.png'
 import deeper from '../../assets/backdrop/deeper.png'
 import logo from '../../assets/backdrop/logo.png'
@@ -8,7 +9,7 @@ import type { GradientLook } from './config'
 import '../../styles/features/backdrop.css'
 
 /** The pictures, made from the logo by scripts/backdrop-logo.mjs. */
-export const GRADIENT_PICTURES: Record<GradientLook, string> = { logo, deeper, corner }
+export const GRADIENT_PICTURES: Record<GradientLook, string> = { logo, bright, deeper, corner }
 
 /**
  * The default backdrop: the logo's own ground (its blue-violet field, the magenta-to-pink band, the
