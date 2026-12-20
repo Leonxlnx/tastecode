@@ -149,10 +149,16 @@ for (let it = 0; it < 1500; it++) {
       for (let c = 0; c < 3; c++) {
         let s = 0
         let n = 0
-        if (x > 0) ((s += field[(i - 1) * 3 + c]), n++)
-        if (x < N - 1) ((s += field[(i + 1) * 3 + c]), n++)
-        if (y > 0) ((s += field[(i - N) * 3 + c]), n++)
-        if (y < N - 1) ((s += field[(i + N) * 3 + c]), n++)
+        for (const j of [
+          x > 0 ? i - 1 : -1,
+          x < N - 1 ? i + 1 : -1,
+          y > 0 ? i - N : -1,
+          y < N - 1 ? i + N : -1,
+        ]) {
+          if (j < 0) continue
+          s += field[j * 3 + c]
+          n += 1
+        }
         field[i * 3 + c] = s / n
       }
     }
