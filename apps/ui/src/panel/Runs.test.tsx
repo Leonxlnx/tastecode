@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const listed = vi.hoisted(() => ({
   groups: [] as ParallelGroup[],
   stopped: [] as string[],
-  kept: [] as Array<[string, string]>,
+  kept: [] as Array<[string, string, unknown?]>,
   tabs: [] as string[],
 }))
 
@@ -27,8 +27,8 @@ vi.mock('../features/parallel/store', async (original) => ({
     listed.stopped.push(group)
     return undefined
   },
-  keepRun: async (group: string, chat: string) => {
-    listed.kept.push([group, chat])
+  keepRun: async (group: string, chat: string, into?: unknown) => {
+    listed.kept.push(into ? [group, chat, into] : [group, chat])
     return undefined
   },
 }))
@@ -39,7 +39,7 @@ vi.mock('../tabAsk', () => ({
   },
 }))
 
-const { RunsPane, canKeep, changeWords } = await import('./Runs')
+const { RunsPane, canKeep, changeWords, keepQuestion } = await import('./Runs')
 
 const run = (number: number, over: Partial<ParallelRun> = {}): ParallelRun => ({
   number,
@@ -93,8 +93,12 @@ describe('the Runs pane', () => {
       changeWords(run(1, { result: { commits: 0, files: [], fileCount: 0, uncommitted: false } })),
     ).toBe('No changes')
     expect(canKeep(group([run(1), run(2)]), run(1))).toBe(true)
-    // Not while another still works, not twice, not without changes.
-    expect(canKeep(group([run(1), run(2, { state: 'working' })]), run(1))).toBe(false)
+    // While another still works (Keep stops it first), but not while this one works,
+    // not during another Keep, not twice, not without changes.
+    expect(canKeep(group([run(1), run(2, { state: 'working' })]), run(1))).toBe(true)
+    const working = run(1, { state: 'working' })
+    expect(canKeep(group([working]), working)).toBe(false)
+    expect(canKeep(group([run(1), run(2)], { keeping: true }), run(1))).toBe(false)
     expect(canKeep(group([run(1)], { kept: 'th-1' }), run(1))).toBe(false)
     const empty = run(1, { result: { commits: 0, files: [], fileCount: 0, uncommitted: false } })
     expect(canKeep(group([empty]), empty)).toBe(false)
@@ -116,7 +120,8 @@ describe('the Runs pane', () => {
       'Needs you',
     ])
     expect(host.querySelector('.yl-pane__detail')?.textContent).toBe('2 working')
-    expect(buttons('Keep')).toHaveLength(0)
+    // Only the run that is not working itself can be kept; Keep stops the others.
+    expect(buttons('Keep')).toHaveLength(1)
     await act(async () => buttons('Stop all')[0]!.click())
     expect(listed.stopped).toEqual(['g1'])
   })
@@ -134,17 +139,65 @@ describe('the Runs pane', () => {
     expect(listed.kept).toEqual([['g1', 'th-2']])
   })
 
+  it('says where the changes go and what happens to the others before keeping', async () => {
+    const target = { folder: 'E:\\work\\shop', branch: 'main' }
+    listed.groups = [group([run(1), run(2)], { target, startTarget: target })]
+    await act(async () => root.render(<RunsPane active />))
+    await act(async () => buttons('Keep')[0]!.click())
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      'Its changes go to shop on main. The other runs stop and stay on their own branches.',
+    )
+    await act(async () => buttons('Keep this one?')[0]!.click())
+    // The folder and branch it named go along, so a change meanwhile is refused.
+    expect(listed.kept).toEqual([['g1', 'th-1', target]])
+  })
+
+  it('names the new branch when the folder switched since the runs started', () => {
+    const moved = group([run(1)], {
+      target: { folder: 'E:/shop', branch: 'feature' },
+      startTarget: { folder: 'E:/shop', branch: 'main' },
+    })
+    expect(keepQuestion(moved)).toBe(
+      'Its changes go to shop on feature, not shop on main as when the runs started. The other runs stop and stay on their own branches.',
+    )
+  })
+
+  it('shows a run whose prompt was never confirmed as not confirmed, not failed', async () => {
+    listed.groups = [group([run(1, { state: 'unconfirmed' })])]
+    await act(async () => root.render(<RunsPane active />))
+    expect(host.querySelector('.yl-task__from')?.textContent).toBe('Not confirmed')
+  })
+
   it('says which run was kept and offers no more keeping', async () => {
     listed.groups = [
       group(
-        [run(1, { checkoutRemoved: true }), run(2, { state: 'stopped', checkoutRemoved: true })],
-        { kept: 'th-1' },
+        [
+          run(1, { checkoutRemoved: true, branch: 'harness/aaaa1111' }),
+          run(2, {
+            state: 'stopped',
+            checkoutRemoved: true,
+            branch: 'harness/bbbb2222',
+            saved: { branch: 'harness/bbbb2222', commit: 'c'.repeat(40) },
+          }),
+          run(3, {
+            checkout: 'E:/trees/cccc',
+            branch: 'harness/cccc3333',
+            cleanupError: 'Its work could not be saved, so its checkout stays: its checkout is not on a branch',
+          }),
+        ],
+        { kept: 'th-1', keptInto: { folder: 'E:\\work\\shop', branch: 'feature' } },
       ),
     ]
     await act(async () => root.render(<RunsPane active />))
     expect(host.querySelector('[role="status"]')?.textContent).toBe(
-      'Kept run 1. Its changes are in this chat’s folder.',
+      'Kept run 1. Its changes are in shop on feature.',
     )
+    // Where every other run's work is now, or why its checkout stayed.
+    const where = [...host.querySelectorAll('.yl-prun__where')].map((one) => one.textContent)
+    expect(where).toEqual([
+      'On harness/bbbb2222',
+      'Its work could not be saved, so its checkout stays: its checkout is not on a branch',
+    ])
     expect(buttons('Keep')).toHaveLength(0)
     expect(host.querySelector('.yl-task__from')?.textContent).toBe('Kept')
     // Its changes went to the chat's folder: the kept row counts none.

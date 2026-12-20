@@ -5,7 +5,7 @@
  * answer. One copy per window, so the chat box and the pane see the same groups.
  */
 import { useEffect, useSyncExternalStore } from 'react'
-import type { ParallelGroup, ParallelRunState } from '@yolren/contracts'
+import type { ParallelFolder, ParallelGroup, ParallelRunState } from '@yolren/contracts'
 import { request } from '../../host'
 
 /** How often a pane that is up reads the groups again while a run still works. */
@@ -51,9 +51,13 @@ export async function stopGroup(group: string): Promise<string | undefined> {
 }
 
 /** Keep one run. Resolves to an error to show, if any. */
-export async function keepRun(group: string, chat: string): Promise<string | undefined> {
+export async function keepRun(
+  group: string,
+  chat: string,
+  into?: ParallelFolder,
+): Promise<string | undefined> {
   const answer = await request(
-    (id) => ({ type: 'parallel.keep', id, group, chat }),
+    (id) => ({ type: 'parallel.keep', id, group, chat, ...(into ? { into } : {}) }),
     'parallel.kept',
   )
   if (answer.group) putGroup(answer.group)

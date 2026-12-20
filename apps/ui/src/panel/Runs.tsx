@@ -6,7 +6,7 @@
  * Stop all stops the runs that still work.
  */
 import { useEffect, useState } from 'react'
-import type { ParallelGroup, ParallelRun } from '@yolren/contracts'
+import type { ParallelFolder, ParallelGroup, ParallelRun } from '@yolren/contracts'
 import { useAgents } from '../agents'
 import { useCurrentChat, useSummary } from '../chat/store'
 import { runningLook } from '../chats'
@@ -45,6 +45,33 @@ const STATE_WORDS: Record<ParallelRun['state'], string> = {
   done: 'Done',
   failed: 'Failed',
   stopped: 'Stopped',
+  unconfirmed: 'Not confirmed',
+}
+
+/** A folder the way a person names it: its last part, and the branch it is on. */
+export function folderWords(target: ParallelFolder): string {
+  const name = target.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? target.folder
+  return target.branch ? `${name} on ${target.branch}` : name
+}
+
+/** Whether the folder the changes would go to is no longer the one the runs started from. */
+export function targetMoved(group: ParallelGroup): boolean {
+  const { target, startTarget } = group
+  return (
+    !!target &&
+    !!startTarget &&
+    (target.folder !== startTarget.folder || target.branch !== startTarget.branch)
+  )
+}
+
+/** What the person is asked before a run is kept: where its changes go and what happens to the others. */
+export function keepQuestion(group: ParallelGroup): string {
+  const others = 'The other runs stop and stay on their own branches.'
+  const target = group.target
+  if (!target) return others
+  if (targetMoved(group) && group.startTarget)
+    return `Its changes go to ${folderWords(target)}, not ${folderWords(group.startTarget)} as when the runs started. ${others}`
+  return `Its changes go to ${folderWords(target)}. ${others}`
 }
 
 /** What a run changed, in a few words: files and commits. */
@@ -57,12 +84,13 @@ export function changeWords(run: ParallelRun): string | undefined {
   return parts.join(', ')
 }
 
-/** Whether a run can be kept now: the group is quiet, nothing was kept, the run has a chat
-    and left something to keep. */
+/** Whether a run can be kept now: nothing was kept or is being kept, the run is not working
+    itself (the others are stopped by Keep), has a chat and left something to keep. */
 export function canKeep(group: ParallelGroup, run: ParallelRun): boolean {
   return (
     !group.kept &&
-    !groupBusy(group) &&
+    !group.keeping &&
+    !runBusy(run.state) &&
     !!run.chat &&
     !!run.result &&
     (run.result.fileCount > 0 || run.result.commits > 0)
@@ -124,7 +152,8 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
     if (asking !== run.number) return setAsking(run.number)
     setAsking(null)
     setPending(true)
-    void keepRun(group.id, run.chat!).then((error) => {
+    // The folder and branch the question named: the server refuses if they changed since.
+    void keepRun(group.id, run.chat!, group.target).then((error) => {
       setPending(false)
       setProblem(error ?? null)
     })
@@ -143,8 +172,25 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
         )}
       </div>
       {kept && (
+        <p className="yl-runs__said" role="status" title={group.keptInto?.folder}>
+          {group.keptInto
+            ? `Kept run ${kept.number}. Its changes are in ${folderWords(group.keptInto)}.`
+            : `Kept run ${kept.number}.`}
+        </p>
+      )}
+      {group.keeping && (
         <p className="yl-runs__said" role="status">
-          Kept run {kept.number}. Its changes are in this chat’s folder.
+          Keeping…
+        </p>
+      )}
+      {!kept && asking !== null && (
+        <p className="yl-runs__said" role="status" title={group.target?.folder}>
+          {keepQuestion(group)}
+        </p>
+      )}
+      {group.keepNote && !kept && (
+        <p className="yl-runs__said" role="status">
+          {group.keepNote}
         </p>
       )}
       {problem && (
@@ -179,7 +225,7 @@ function GroupBlock({ group }: { group: ParallelGroup }) {
 function Mark({ run }: { run: ParallelRun }) {
   if (run.state === 'starting' || run.state === 'working')
     return <RunningIcon {...runningLook(`run:${run.chat ?? run.number}`)} />
-  if (run.state === 'needs_you') return <WaitingIcon />
+  if (run.state === 'needs_you' || run.state === 'unconfirmed') return <WaitingIcon />
   if (run.state === 'failed') return <FailedIcon />
   if (run.state === 'stopped') return <StopIcon size={14} />
   return <CheckIcon size={14} />
@@ -208,6 +254,13 @@ function RunRow({
   const changes = kept ? undefined : changeWords(run)
   const status = kept ? 'done' : run.state === 'done' ? 'done' : run.state
   const files = run.result?.files ?? []
+  // Once its checkout is gone, its work lives on its branch: say which, so it can be found.
+  const home = run.saved?.branch ?? run.branch
+  const where = run.cleanupError
+    ? run.cleanupError
+    : run.checkoutRemoved && home && !kept
+      ? `On ${home}`
+      : undefined
   return (
     <div className="yl-task yl-prun" data-status={status}>
       <div className="yl-task__row">
@@ -232,6 +285,15 @@ function RunRow({
                 {run.error ? ` · ${run.error}` : ''}
               </span>
               {changes && <span className="yl-task__when">{changes}</span>}
+              {where && (
+                <span
+                  className="yl-task__when yl-prun__where"
+                  title={where}
+                  data-tone={run.cleanupError ? 'bad' : undefined}
+                >
+                  {where}
+                </span>
+              )}
             </span>
           </span>
         </button>

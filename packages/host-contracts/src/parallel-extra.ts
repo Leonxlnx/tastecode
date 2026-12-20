@@ -7,7 +7,18 @@ import type { ChatSetup } from './index'
 import type { ChatWhere } from './workspace-extra'
 
 /** Where one run stands, read from its chat whenever the group is read. */
-export type ParallelRunState = 'starting' | 'working' | 'needs_you' | 'done' | 'failed' | 'stopped'
+export type ParallelRunState =
+  | 'starting'
+  | 'working'
+  | 'needs_you'
+  | 'done'
+  | 'failed'
+  | 'stopped'
+  /** Its prompt was sent but never confirmed, and its chat does not work now. */
+  | 'unconfirmed'
+
+/** A folder that receives a kept run's changes, and the branch it has checked out. */
+export type ParallelFolder = { folder: string; branch?: string }
 
 export type ParallelRun = {
   /** From 1, in the order the runs were asked for. */
@@ -27,6 +38,10 @@ export type ParallelRun = {
   checkoutRemoved: boolean
   /** Read from git against the commit its checkout started from. */
   result?: { commits: number; files: string[]; fileCount: number; uncommitted: boolean }
+  /** Where its work is once its checkout was removed: the commit that saved its uncommitted files. */
+  saved?: { branch: string; commit: string }
+  /** Why its checkout stayed when the group was kept. */
+  cleanupError?: string
 }
 
 export type ParallelGroup = {
@@ -40,6 +55,16 @@ export type ParallelGroup = {
   source?: string
   /** The run the person kept, once they kept one. */
   kept?: string
+  /** Where a kept run's changes would go now. */
+  target?: ParallelFolder
+  /** The same folder and branch when the runs started. */
+  startTarget?: ParallelFolder
+  /** Where the kept run's changes really went. */
+  keptInto?: ParallelFolder
+  /** A Keep is under way. */
+  keeping?: boolean
+  /** What happened to a Keep that did not finish. */
+  keepNote?: string
   runs: ParallelRun[]
 }
 
@@ -61,12 +86,16 @@ export type ParallelClientMessage =
       source?: string
     }
   | { type: 'parallel.list'; id: string; cwd?: string }
-  /** Remove one run's checkout; `force` is the person saying to throw uncommitted work away. */
+  /** Remove one run's checkout after saving its uncommitted work on its branch. */
   | { type: 'parallel.remove'; id: string; group: string; chat: string; force?: boolean }
   /** Stop every run of the group that still works. */
   | { type: 'parallel.stop'; id: string; group: string }
-  /** Keep one run: its changes go to the source chat's folder, every checkout is removed. */
-  | { type: 'parallel.keep'; id: string; group: string; chat: string }
+  /**
+   * Keep one run: its changes go to the source chat's folder; every run is stopped, its work
+   * saved on its own branch and its checkout removed. `into` is the folder and branch the
+   * person agreed to; the server refuses when the target is no longer that.
+   */
+  | { type: 'parallel.keep'; id: string; group: string; chat: string; into?: ParallelFolder }
 
 /** Engine → window. */
 export type ParallelHostMessage =

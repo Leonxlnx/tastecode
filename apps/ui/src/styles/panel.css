@@ -2736,6 +2736,18 @@
   cursor: default;
 }
 
+/* Where a run's work is after Keep (its branch), or why its checkout stayed. */
+.yl-prun__where {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yl-prun__where[data-tone='bad'] {
+  color: var(--yl-error);
+}
+
 @keyframes yl-line-in {
   from {
     opacity: 0;

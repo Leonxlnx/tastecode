@@ -54,6 +54,8 @@ function runOf(run: ServerRun): ParallelRun {
           },
         }
       : {}),
+    ...(run.saved ? { saved: run.saved } : {}),
+    ...(run.cleanupError ? { cleanupError: run.cleanupError } : {}),
   }
 }
 
@@ -66,6 +68,11 @@ export function groupOf(group: ServerGroup): ParallelGroup {
     created: group.createdAt,
     ...(group.sourceThreadId ? { source: group.sourceThreadId } : {}),
     ...(group.keptThreadId ? { kept: group.keptThreadId } : {}),
+    ...(group.target ? { target: group.target } : {}),
+    ...(group.startTarget ? { startTarget: group.startTarget } : {}),
+    ...(group.keptInto ? { keptInto: group.keptInto } : {}),
+    ...(group.keeping ? { keeping: true } : {}),
+    ...(group.keepNote ? { keepNote: group.keepNote } : {}),
     runs: group.runs.map(runOf),
   }
 }
@@ -159,11 +166,12 @@ export function createParallelService(deps: {
   }
 
   async function keep(message: Extract<ParallelClientMessage, { type: 'parallel.keep' }>) {
-    const { id, group, chat } = message
+    const { id, group, chat, into } = message
     try {
       const answer = await request('runGroups.keep', {
         groupId: group,
         threadId: threadOf(chat) ?? chat,
+        ...(into ? { into } : {}),
       })
       emit({ type: 'parallel.kept', id, group: groupOf(answer.group) })
     } catch (error) {
