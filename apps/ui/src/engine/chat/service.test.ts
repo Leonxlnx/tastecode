@@ -1018,6 +1018,39 @@ describe('chat.send', () => {
     expect(of('chat.history')).toHaveLength(2)
   })
 
+  it('stops the turn for "Send now" on a message that waits to move the chat, and sends it there', async () => {
+    const order: string[] = []
+    const { service, out, transport } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+      'thread.interrupt': () => (order.push('stop'), {}),
+      'thread.steerQueuedTurn': () => (order.push('steer'), {}),
+      'thread.changeProvider': () => (order.push('move'), {}),
+      'thread.sendTurn': () => (order.push('send'), { queued: false, turnId: 't2' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const claude = { agent: 'claude-code', model: '', effort: '', mode: 'ask' as const }
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'Go' }], setup: claude })
+    await wait(FLUSH_MS)
+    const row = JSON.stringify(out).match(/"(local:[^"]+)"/)?.[1]
+    expect(row).toBeDefined()
+    service.handle({ type: 'chat.queued', chat: 'th-1', item: row! })
+    await wait()
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: { type: 'turn.completed', turnId: 't1', status: 'interrupted' },
+      seq: 2,
+    })
+    await wait(FLUSH_MS)
+    // Not asked of the server's queue, which never had it.
+    expect(order).toEqual(['stop', 'move', 'send'])
+  })
+
   it('says plainly that a chat cannot move to an API connection, and sends nothing', async () => {
     const { service, asked, out } = engine({
       'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
