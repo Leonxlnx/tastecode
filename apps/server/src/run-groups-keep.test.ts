@@ -319,7 +319,11 @@ describe('keeping a run', { timeout: 120_000 }, () => {
       }
       return result
     }
-    const groups = new RunGroups(open(database).runGroups, { ...fake.reads, git: flaky }, { backups })
+    const groups = new RunGroups(
+      open(database).runGroups,
+      { ...fake.reads, git: flaky },
+      { backups },
+    )
     const group = await startGroup(groups, fake, repo, 2)
     const checkout = group.runs[0]!.checkout!
     writeFileSync(path.join(checkout, 'long.txt'), `${[...lines.slice(0, 11), 'run'].join('\n')}\n`)
@@ -359,7 +363,9 @@ describe('keeping a run', { timeout: 120_000 }, () => {
     writeFileSync(path.join(group.runs[0]!.checkout!, 'landed.txt'), 'landed\n')
     const before = hashFolder(repo)
     void groups.keep(group.id, group.runs[0]!.threadId!)
-    await expect.poll(() => existsSync(path.join(repo, 'landed.txt')), { timeout: 20_000 }).toBe(true)
+    await expect
+      .poll(() => existsSync(path.join(repo, 'landed.txt')), { timeout: 20_000 })
+      .toBe(true)
     expect((await groups.get(group.id))?.keeping).toBe(true)
     store.close()
     stores.splice(stores.indexOf(store), 1)
@@ -382,7 +388,11 @@ describe('keeping a run', { timeout: 120_000 }, () => {
     )
     const groups = new RunGroups(open(database).runGroups, fake.reads, { backups })
     const group = await groups.start(
-      { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }, { provider: 'codex' }] },
+      {
+        projectPath: repo,
+        prompt: PROMPT,
+        runs: [{ provider: 'codex' }, { provider: 'codex' }, { provider: 'codex' }],
+      },
       fake.starts,
     )
     fake.statuses.set('thread-0', 'ready')

@@ -144,9 +144,17 @@ async function commitSaved(
     timeoutMs: KEEP_GIT_TIMEOUT_MS,
   })
   const commit = made.stdout.trim()
-  if (made.code !== 0 || !commit) throw new Error(firstLine(made.stderr) || 'git commit-tree failed')
+  if (made.code !== 0 || !commit)
+    throw new Error(firstLine(made.stderr) || 'git commit-tree failed')
   // Only if the branch did not move meanwhile.
-  const moved = await git(checkout, ['update-ref', '-m', message.split('\n')[0]!, ref, commit, parent])
+  const moved = await git(checkout, [
+    'update-ref',
+    '-m',
+    message.split('\n')[0]!,
+    ref,
+    commit,
+    parent,
+  ])
   if (moved.code !== 0) throw new Error(firstLine(moved.stderr) || 'its branch moved meanwhile')
   // The real index now matches the saved commit, so the checkout reads as clean.
   const reset = await git(checkout, ['read-tree', commit], { timeoutMs: KEEP_GIT_TIMEOUT_MS })
@@ -208,9 +216,13 @@ export async function writePatch(
   tip: string,
   file: string,
 ): Promise<number> {
-  const diff = await git(repo, [...DIFF_CONFIG, ...DIFF_ARGS, `--output=${file}`, base, tip, '--'], {
-    timeoutMs: KEEP_GIT_TIMEOUT_MS,
-  })
+  const diff = await git(
+    repo,
+    [...DIFF_CONFIG, ...DIFF_ARGS, `--output=${file}`, base, tip, '--'],
+    {
+      timeoutMs: KEEP_GIT_TIMEOUT_MS,
+    },
+  )
   if (diff.code !== 0) throw new Error(firstLine(diff.stderr) || 'git diff failed')
   return existsSync(file) ? lstatSync(file).size : 0
 }
@@ -258,7 +270,9 @@ export async function applyPatch(
     timeoutMs: KEEP_GIT_TIMEOUT_MS,
   })
   if (listed.code !== 0)
-    throw new Error(`These changes could not be read: ${firstLine(listed.stderr)} Nothing was changed.`)
+    throw new Error(
+      `These changes could not be read: ${firstLine(listed.stderr)} Nothing was changed.`,
+    )
   const paths = [
     ...new Set(
       listed.stdout
@@ -344,7 +358,9 @@ export function hasBackup(backupDir: string): boolean {
  * anyone after a restart. Returns the paths it could not restore.
  */
 export function restoreBackup(backupDir: string): string[] {
-  const manifest = JSON.parse(readFileSync(path.join(backupDir, MANIFEST), 'utf8')) as BackupManifest
+  const manifest = JSON.parse(
+    readFileSync(path.join(backupDir, MANIFEST), 'utf8'),
+  ) as BackupManifest
   const left: string[] = []
   for (const entry of manifest.entries) {
     try {

@@ -33,7 +33,9 @@ export const RunGroupRunStateSchema = z.enum([
 ])
 export type RunGroupRunState = z.infer<typeof RunGroupRunStateSchema>
 
-const CommitHashSchema = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'expected a commit hash')
+const CommitHashSchema = z
+  .string()
+  .regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/, 'expected a commit hash')
 
 const RunSetup = z.object({
   provider: ProviderIdSchema,

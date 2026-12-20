@@ -595,25 +595,29 @@ export function startServer(
     },
   })
   const checkpointProtection = orchestrator.protectStoredCheckpoints()
-  const runGroups = new RunGroups(store.runGroups, {
-    checkout: (threadId) => {
-      const thread = store.thread(threadId)
-      return thread?.worktreePath && thread.worktreeBranch
-        ? { path: thread.worktreePath, branch: thread.worktreeBranch }
-        : undefined
+  const runGroups = new RunGroups(
+    store.runGroups,
+    {
+      checkout: (threadId) => {
+        const thread = store.thread(threadId)
+        return thread?.worktreePath && thread.worktreeBranch
+          ? { path: thread.worktreePath, branch: thread.worktreeBranch }
+          : undefined
+      },
+      status: (threadId) => orchestrator.inboxStatus(threadId),
+      removeCheckout: (threadId, force) => orchestrator.discardWorktree(threadId, force),
+      interrupt: (threadId) => orchestrator.interrupt(threadId),
+      failure: (threadId) => lastTurnFailure(store.history(threadId).map(({ event }) => event)),
+      folder: (threadId) => store.thread(threadId)?.worktreePath ?? undefined,
     },
-    status: (threadId) => orchestrator.inboxStatus(threadId),
-    removeCheckout: (threadId, force) => orchestrator.discardWorktree(threadId, force),
-    interrupt: (threadId) => orchestrator.interrupt(threadId),
-    failure: (threadId) => lastTurnFailure(store.history(threadId).map(({ event }) => event)),
-    folder: (threadId) => store.thread(threadId)?.worktreePath ?? undefined,
-  }, {
-    // Keep's byte copies of the files it changes, beside the database so a restart finds them.
-    backups: path.join(
-      databasePath === ':memory:' ? os.tmpdir() : path.dirname(databasePath),
-      'run-keep',
-    ),
-  })
+    {
+      // Keep's byte copies of the files it changes, beside the database so a restart finds them.
+      backups: path.join(
+        databasePath === ':memory:' ? os.tmpdir() : path.dirname(databasePath),
+        'run-keep',
+      ),
+    },
+  )
   const chatFolders = chatFoldersRoot()
   const projectList = createProjectListProjector({
     includeDefaults: process.env['HARNESS_PROJECT_LIST_INCLUDE_DEFAULTS'] === '1',

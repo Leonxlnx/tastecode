@@ -447,7 +447,9 @@ const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : typeof error === 'string' ? error : 'unknown error'
 
 const describeFolder = (target: RunGroupFolder): string =>
-  target.branch ? `${target.folder} on branch ${target.branch}` : `${target.folder} (not on a branch)`
+  target.branch
+    ? `${target.folder} on branch ${target.branch}`
+    : `${target.folder} (not on a branch)`
 
 export class RunGroups {
   readonly #table: RunGroupTable
@@ -635,7 +637,9 @@ export class RunGroups {
           checkout.path,
           saveMessage(run.position, 'its checkout was removed'),
         ).catch((error: unknown) => {
-          throw new Error(`This run's work could not be saved, so its checkout stays: ${errorText(error)}`)
+          throw new Error(
+            `This run's work could not be saved, so its checkout stays: ${errorText(error)}`,
+          )
         })
         if (saved) this.#table.update(groupId, run.position, toSaved(saved))
       }
@@ -703,7 +707,9 @@ export class RunGroups {
     const target = await this.#targetOf(stored.projectPath, stored.sourceThreadId)
     if (into) {
       if (into.folder !== target.folder || into.branch !== target.branch)
-        throw new Error(`The folder changed meanwhile: it is now ${describeFolder(target)}. Nothing was changed.`)
+        throw new Error(
+          `The folder changed meanwhile: it is now ${describeFolder(target)}. Nothing was changed.`,
+        )
     } else if (
       stored.startTarget &&
       (stored.startTarget.folder !== target.folder || stored.startTarget.branch !== target.branch)
@@ -725,14 +731,21 @@ export class RunGroups {
       if (submodules.length > 0) throw submoduleRefusal(submodules)
       const patchFile = path.join(backup, 'changes.patch')
       mkdirSync(backup, { recursive: true })
-      const size = await writePatch(this.#git, tip.repo, run.baseCommit, tip.commit, patchFile).catch(
-        (error: unknown) => {
-          throw new Error(`This run's changes could not be read: ${errorText(error)} Nothing was changed.`)
-        },
-      )
+      const size = await writePatch(
+        this.#git,
+        tip.repo,
+        run.baseCommit,
+        tip.commit,
+        patchFile,
+      ).catch((error: unknown) => {
+        throw new Error(
+          `This run's changes could not be read: ${errorText(error)} Nothing was changed.`,
+        )
+      })
       if (size > 0) {
         const top = await this.#git(target.folder, ['rev-parse', '--show-toplevel'])
-        const root = top.code === 0 && top.stdout.trim() ? path.resolve(top.stdout.trim()) : target.folder
+        const root =
+          top.code === 0 && top.stdout.trim() ? path.resolve(top.stdout.trim()) : target.folder
         await applyPatch(this.#git, root, patchFile, backup)
       }
       this.#table.keep(groupId, threadId, Date.now(), target)
@@ -774,7 +787,11 @@ export class RunGroups {
   async #keptTip(group: StoredGroup, run: StoredRun): Promise<{ repo: string; commit: string }> {
     const checkout = this.#reads.checkout(run.threadId!)
     if (!checkout) {
-      const tip = await this.#git(group.projectPath, ['rev-parse', '--verify', `refs/heads/${run.branch}^{commit}`])
+      const tip = await this.#git(group.projectPath, [
+        'rev-parse',
+        '--verify',
+        `refs/heads/${run.branch}^{commit}`,
+      ])
       if (tip.code !== 0)
         throw new Error(`This run's branch ${run.branch} is gone, so there is nothing to keep.`)
       return { repo: group.projectPath, commit: tip.stdout.trim() }
@@ -822,7 +839,10 @@ export class RunGroups {
   }
 
   /** The folder a kept run's changes go to, and the branch it has checked out now. */
-  async #targetOf(projectPath: string, sourceThreadId: string | undefined): Promise<RunGroupFolder> {
+  async #targetOf(
+    projectPath: string,
+    sourceThreadId: string | undefined,
+  ): Promise<RunGroupFolder> {
     const folder = (sourceThreadId ? this.#reads.folder(sourceThreadId) : undefined) ?? projectPath
     const head = await this.#git(folder, ['symbolic-ref', '-q', '--short', 'HEAD'])
     const branch = head.code === 0 ? head.stdout.trim() : ''
@@ -833,7 +853,9 @@ export class RunGroups {
     const starting = this.#starting.has(group.id)
     const [runs, target] = await Promise.all([
       Promise.all(group.runs.map((run) => this.#runView(group, run, starting))),
-      group.keptThreadId ? Promise.resolve(undefined) : this.#targetOf(group.projectPath, group.sourceThreadId),
+      group.keptThreadId
+        ? Promise.resolve(undefined)
+        : this.#targetOf(group.projectPath, group.sourceThreadId),
     ])
     return {
       id: group.id,
