@@ -767,28 +767,63 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   background: color-mix(in oklab, var(--yl-tone) var(--yl-tone-mix), currentColor);
 }
 
+/* The agents' own marks, as each vendor publishes them (assets/providers/brand): drawn as
+   pictures in their original colours, not as shapes in a tone. The mask a place sets inline
+   is lifted. A mark with an ink for each ground (OpenAI, Grok, Cursor, OpenCode) takes the one
+   its vendor made for the theme's ground; Claude's spark and Antigravity's icon are the same
+   on both. Every place that draws `.yl-logo` with `data-tone` (logo-tones.ts) gets them. */
+.yl-logo[data-tone='anthropic'],
+.yl-logo[data-tone='openai'],
+.yl-logo[data-tone='grok'],
+.yl-logo[data-tone='cursor'],
+.yl-logo[data-tone='opencode'],
+.yl-logo[data-tone='antigravity'] {
+  -webkit-mask: none !important;
+  mask: none !important;
+  background-color: transparent;
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+}
+
 .yl-logo[data-tone='anthropic'] {
-  --yl-tone: #d97757;
+  background-image: url('../assets/providers/brand/claude-spark.svg');
 }
 
 .yl-logo[data-tone='openai'] {
-  --yl-tone: #10a37f;
+  background-image: url('../assets/providers/brand/openai-blossom-on-light.svg');
 }
 
 .yl-logo[data-tone='grok'] {
-  --yl-tone: #8b8cf6;
+  background-image: url('../assets/providers/brand/grok-on-light.svg');
 }
 
 .yl-logo[data-tone='cursor'] {
-  --yl-tone: #5fb4d4;
+  background-image: url('../assets/providers/brand/cursor-cube-on-light.svg');
 }
 
 .yl-logo[data-tone='opencode'] {
-  --yl-tone: #d9a54a;
+  background-image: url('../assets/providers/brand/opencode-on-light.svg');
 }
 
 .yl-logo[data-tone='antigravity'] {
-  --yl-tone: #5b8def;
+  background-image: url('../assets/providers/brand/antigravity.svg');
+}
+
+:root[data-theme='dark'] .yl-logo[data-tone='openai'] {
+  background-image: url('../assets/providers/brand/openai-blossom-on-dark.svg');
+}
+
+:root[data-theme='dark'] .yl-logo[data-tone='grok'] {
+  background-image: url('../assets/providers/brand/grok-on-dark.svg');
+}
+
+:root[data-theme='dark'] .yl-logo[data-tone='cursor'] {
+  background-image: url('../assets/providers/brand/cursor-cube-on-dark.svg');
+}
+
+:root[data-theme='dark'] .yl-logo[data-tone='opencode'] {
+  background-image: url('../assets/providers/brand/opencode-on-dark.svg');
 }
 
 .yl-logo[data-tone='devin'] {

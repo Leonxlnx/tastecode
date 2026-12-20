@@ -38,6 +38,7 @@ import { HelpIcon, KeyboardIcon, PlusIcon, ProfileIcon, SettingsIcon } from './i
 import { CheckIcon, ChevronIcon } from './pages/NavIcons'
 import { Tip } from './Tip'
 import { light } from './menu'
+import { toneOf } from './logo-tones'
 import { profilePick, profileRows } from './features/entries'
 
 const HELP = HELP_LINKS.map((link) => link.label)
@@ -52,7 +53,13 @@ const ICON_MID = 4 + 10 + 8
 
 function Logo({ src }: { src: string }) {
   const image = `url("${src}")`
-  return <span className="yl-logo" style={{ maskImage: image, WebkitMaskImage: image }} />
+  return (
+    <span
+      className="yl-logo"
+      data-tone={toneOf(src)}
+      style={{ maskImage: image, WebkitMaskImage: image }}
+    />
+  )
 }
 
 export function ProfileMenu({
