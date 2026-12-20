@@ -4615,15 +4615,32 @@
           <li>
             <label
               ><input type="checkbox" /><span
-                >Animated background behind New chat, from Sable
+                >Gradient background behind first start and New chat, the default
                 <span
                   class="ui ui-yes"
-                  title="#2839; on by default as the Quiet preset since the PR that made it the default (a background switched off stays off). Not ported: Sable's image source and effect, the band behind a chat's composer, beats on send and done, the per-agent colours."
+                  title="Replaces the dither field as the default backdrop (the owner, 20 Dec: a clean gradient wallpaper in the logo's colours). A kept choice of the animation, a picture or off stays as it was."
                   >new UI</span
                 >
                 <span class="d"
-                  >Settings › Appearance › Animated background (on by default as the Quiet preset,
-                  shown as picked; Reset returns to it) draws Sable's light field over the New chat
+                  >Settings › Appearance › Gradient background (on by default; Reset returns to it):
+                  a still CSS gradient in the logo's colours (blue-violet low left, magenta low right,
+                  deep navy rising from the bottom edge), in its own dark and light strength. No
+                  canvas, worker or animation: painted once, nothing on the per-frame path.</span
+                ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
+                >Animated background behind New chat, from Sable
+                <span
+                  class="ui ui-yes"
+                  title="#2839; the default until the gradient replaced it (20 Dec); turned on, it starts as the Quiet preset. Not ported: Sable's image source and effect, the band behind a chat's composer, beats on send and done, the per-agent colours."
+                  >new UI</span
+                >
+                <span class="d"
+                  >Settings › Appearance › Animated background (off by default since the gradient;
+                  turned on, it starts as the Quiet preset) draws Sable's light field over the New chat
                   page's white card: Streaks, Tubes, Tiles or Aurora as Dither, ASCII, Halftone or
                   Soft, in Ember, Iris, Mint, Forest, Spectrum, Mono or a custom hue, with Amount,
                   Reach, Detail, Speed and Angle steppers, a live miniature whose focus point can be
