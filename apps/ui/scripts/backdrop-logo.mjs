@@ -423,6 +423,12 @@ const INDIGO = (-88 * Math.PI) / 180
       table[i + 2] = C * Math.sin(h)
     }
   }
+  // Across angles the icon's ground varies only a little, but where its pixels run out (its corners)
+  // that variation breaks into blotches at window size: it is smoothed over about 16 degrees.
+  {
+    const wide = smooth(table, 3, 0.5, 4)
+    for (let i = 0; i < table.length; i++) table[i] += (wide[i] - table[i]) * 0.75
+  }
   // The fall from the pink into the navy is short in the icon (40 px of 256); at window size it reads
   // as an edge. Beyond the band it is drawn FALL times as wide, so the light fades behind the page.
   const FROM = 235
@@ -457,8 +463,8 @@ const INDIGO = (-88 * Math.PI) / 180
 // picture is turned (positive: clockwise). Content is centred, so the band keeps its place next to it at any
 // width.
 const FRAMINGS = {
-  logo: { x: -1.3, y: 0.2, scale: 270, turn: 0 },
-  side: { x: -1.4, y: 0.8, scale: 240, turn: -15 },
+  logo: { x: -1.12, y: 0.5, scale: 350, turn: -30 },
+  corner: { x: -1.33, y: 0.2, scale: 270, turn: 0 },
   horizon: { x: 0, y: 2.1, scale: 180, turn: -45 },
 }
 

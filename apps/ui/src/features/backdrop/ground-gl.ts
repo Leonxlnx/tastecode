@@ -65,8 +65,11 @@ void main() {
   lab.x *= light;
   lab.yz *= mix(0.6, 1.0, light);
   // Light theme: the bands keep their order and hue, lifted to a pale sky dark text reads on.
-  lab.x = mix(lab.x, 0.8 + 0.17 * lab.x, pale);
-  lab.yz *= mix(1.0, 0.75, pale);
+  lab.x = mix(lab.x, 0.82 + 0.15 * lab.x, pale);
+  float chroma = length(lab.yz);
+  // ... and never grey: a pale sky keeps a little of its blue.
+  float pastel = max(chroma * 0.8, 0.04);
+  lab.yz *= mix(1.0, chroma > 0.0001 ? pastel / chroma : 1.0, pale);
   vec3 c = toSrgb(toLinear(lab)) * 255.0;
   ivec2 q = ivec2(gl_FragCoord.xy);
   vec3 n = vec3(
