@@ -198,3 +198,22 @@ describe('All chats with 2,000 chats', () => {
     expect(height()).toBe(MANY * ROW)
   })
 })
+
+describe("A project's Show more with many chats", () => {
+  it('makes only the rows near the visible part when it opens', async () => {
+    localStorage.setItem(
+      'yolren.chats.view',
+      JSON.stringify({ organize: 'project', sort: 'updated', collapsed: [], more: [] }),
+    )
+    await show()
+    const group = host.querySelector<HTMLElement>('.yl-chats__group--project')!
+    const more = group.querySelector<HTMLButtonElement>('.yl-chats__more')!
+    // 100 chats in each of the 20 folders.
+    expect(more.textContent).toMatch(/Show \d+ more/)
+    const hidden = Number(more.textContent!.replace(/\D/g, ''))
+    await act(async () => more.click())
+    const made = group.querySelectorAll('.yl-crow').length
+    expect(made).toBeLessThanOrEqual(100 - hidden + VIEW / ROW + 2 * WINDOW_OVER + 10)
+    expect(made).toBeLessThan(100)
+  })
+})
