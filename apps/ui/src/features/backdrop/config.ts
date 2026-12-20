@@ -16,8 +16,8 @@ import type { DitherPalette } from './field'
  */
 export type BackdropSource = 'gradient' | 'pattern' | 'picture' | 'off'
 /** The gradient's picture (GradientBackdrop): the logo's ground, deeper, or from the corner. */
-export type GradientLook = 'logo' | 'deeper' | 'corner'
-export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'deeper', 'corner']
+export type GradientLook = 'logo' | 'bright' | 'deeper' | 'corner'
+export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'bright', 'deeper', 'corner']
 /** A layer over the gradient or the picture (BackdropEffect). */
 export type BackdropEffect = 'none' | 'grain' | 'dither' | 'drift'
 export const BACKDROP_EFFECTS: readonly BackdropEffect[] = ['none', 'grain', 'dither', 'drift']

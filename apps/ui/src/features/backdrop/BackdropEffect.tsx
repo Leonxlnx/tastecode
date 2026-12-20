@@ -1,5 +1,6 @@
 import { useEffect, useRef, type CSSProperties } from 'react'
 import type { BackdropEffect as Effect } from './config'
+import { BLUE_NOISE } from './bluenoise'
 import { usePictureLook } from './picture'
 
 /**
@@ -80,67 +81,87 @@ function Grain({ amount }: { amount: number }) {
 
 // ── dither ──
 
-/** Colours in the dither's palette, taken from the picture itself. */
-const PALETTE = 4
 /** One cell, in DEVICE pixels: the same pitch at every zoom, drawn at an exact multiple. */
-const CELL_DEVICE = 4
+const CELL_DEVICE = 3
 
-/** Bayer 8 x 8 thresholds in 0..1: the ordered dither of Sable's field. */
-const BAYER8 = (() => {
-  const out: number[] = []
+/** The blue-noise threshold tile (64 x 64, 0..1), decoded once. */
+let noise: Float32Array | null = null
+function blueNoise(): Float32Array {
+  if (noise) return noise
+  const bytes = atob(BLUE_NOISE)
+  noise = Float32Array.from(bytes, (ch) => (ch.charCodeAt(0) + 0.5) / 256)
+  return noise
+}
 
-  for (let y = 0; y < 8; y++)
-    for (let x = 0; x < 8; x++) {
-      let v = 0
-      let xi = x
-      let yi = y
-      for (let bit = 0; bit < 3; bit++) {
-        v = (v << 2) | (((xi & 1) ^ (yi & 1)) << 1) | (yi & 1)
-        xi >>= 1
-        yi >>= 1
-      }
-      out.push((v + 0.5) / 64)
-    }
-  return out
-})()
+const toLin = (v: number) => {
+  const x = v / 255
+  return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+}
+const toByte = (x: number) =>
+  255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.max(0, x) ** (1 / 2.4) - 0.055)
+function oklab(r: number, g: number, b: number): [number, number, number] {
+  const [lr, lg, lb] = [toLin(r), toLin(g), toLin(b)]
+  const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
+  const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
+  const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ]
+}
+function rgb(L: number, A: number, B: number): [number, number, number] {
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3
+  const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3
+  const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map((x) => Math.min(255, Math.max(0, toByte(x)))) as [number, number, number]
+}
 
 /**
- * Redraws `pixels` as a dither of the picture in a palette of its own colours: the picture's
- * luminance is split into four equal shares, each share's mean colour is one palette colour, and
- * every cell takes the palette colour below or above its own luminance by an ordered threshold.
- * One rule from shadow to highlight; the darkest share is drawn plain (nothing on the blacks).
+ * Redraws `pixels` as a dither of the picture's own light: every cell keeps its own hue and chroma,
+ * and only its lightness is reduced to `levels` steps between a cut just above the picture's darkest
+ * tone and its lightest, the step chosen by a blue-noise threshold. Below the cut a cell is the
+ * picture's darkest tone, with no dots. Density depends on lightness only.
  */
-export function ditherPixels(pixels: Uint8ClampedArray, cols: number): void {
+export function ditherPixels(pixels: Uint8ClampedArray, cols: number, levels = 4): void {
   const count = pixels.length / 4
-  const lum = new Float32Array(count)
-  for (let i = 0; i < count; i++)
-    lum[i] = 0.2126 * pixels[i * 4]! + 0.7152 * pixels[i * 4 + 1]! + 0.0722 * pixels[i * 4 + 2]!
-  const order = [...lum.keys()].sort((a, b) => lum[a]! - lum[b]!)
-  const palette: { lum: number; rgb: number[] }[] = []
-  for (let k = 0; k < PALETTE; k++) {
-    const from = Math.floor((k * count) / PALETTE)
-    const to = Math.max(from + 1, Math.floor(((k + 1) * count) / PALETTE))
-    const rgb = [0, 0, 0]
-    let l = 0
-    for (let j = from; j < to; j++) {
-      const i = order[j]!
-      for (let c = 0; c < 3; c++) rgb[c]! += pixels[i * 4 + c]!
-      l += lum[i]!
-    }
-    const n = to - from
-    palette.push({ lum: l / n, rgb: rgb.map((v) => v / n) })
-  }
+  const lab = new Float32Array(count * 3)
+  let darkest = 0
+  let lo = 1
+  let hi = 0
   for (let i = 0; i < count; i++) {
-    const l = lum[i]!
-    let k = 0
-    while (k < PALETTE - 2 && l > palette[k + 1]!.lum) k += 1
-    const lo = palette[k]!
-    const hi = palette[k + 1]!
-    const t = Math.min(1, Math.max(0, (l - lo.lum) / Math.max(1, hi.lum - lo.lum)))
-    const x = i % cols
-    const y = Math.floor(i / cols)
-    const pick = l <= palette[0]!.lum || t <= BAYER8[(y % 8) * 8 + (x % 8)]! ? lo : hi
-    for (let c = 0; c < 3; c++) pixels[i * 4 + c] = pick.rgb[c]!
+    const [L, A, B] = oklab(pixels[i * 4]!, pixels[i * 4 + 1]!, pixels[i * 4 + 2]!)
+    lab[i * 3] = L
+    lab[i * 3 + 1] = A
+    lab[i * 3 + 2] = B
+    if (L < lo) {
+      lo = L
+      darkest = i
+    }
+    if (L > hi) hi = L
+  }
+  const dark = [pixels[darkest * 4]!, pixels[darkest * 4 + 1]!, pixels[darkest * 4 + 2]!]
+  const cut = lo + 0.08
+  const steps = Math.max(2, levels) - 1
+  const span = Math.max(0.001, hi - cut)
+  const tile = blueNoise()
+  for (let i = 0; i < count; i++) {
+    const L = lab[i * 3]!
+    let out = dark
+    if (L > cut) {
+      const x = i % cols
+      const y = Math.floor(i / cols)
+      const t = ((L - cut) / span) * steps
+      const k = Math.min(steps, Math.floor(t + tile[(y % 64) * 64 + (x % 64)]!))
+      out = k <= 0 ? dark : rgb(cut + (k / steps) * span, lab[i * 3 + 1]!, lab[i * 3 + 2]!)
+    }
+    pixels[i * 4] = out[0]!
+    pixels[i * 4 + 1] = out[1]!
+    pixels[i * 4 + 2] = out[2]!
     pixels[i * 4 + 3] = 255
   }
 }
@@ -181,7 +202,7 @@ function Dither({ amount, src, fit }: { amount: number; src: string; fit: 'stret
         sc.drawImage(picture, (cols - w) / 2, (rows - h) / 2, w, h)
       }
       const image = sc.getImageData(0, 0, cols, rows)
-      ditherPixels(image.data, cols)
+      ditherPixels(image.data, cols, 2 + Math.round(((100 - amount) / 100) * 5))
       sc.putImageData(image, 0, 0)
       canvas.width = width
       canvas.height = height
@@ -203,12 +224,12 @@ function Dither({ amount, src, fit }: { amount: number; src: string; fit: 'stret
       clearTimeout(timer)
       resized.disconnect()
     }
-  }, [src, fit])
+  }, [src, fit, amount])
   return (
     <div
       className="yl-backdrop yl-backdrop--dither"
       data-base={fit === 'stretch' ? 'gradient' : 'picture'}
-      style={{ '--yl-fx': amount / 100, '--yl-pic-show': look.amount / 100 } as CSSProperties}
+      style={{ '--yl-fx': 1, '--yl-pic-show': look.amount / 100 } as CSSProperties}
       aria-hidden
     >
       <canvas ref={ref} />
