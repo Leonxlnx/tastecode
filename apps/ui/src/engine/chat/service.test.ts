@@ -1363,6 +1363,89 @@ describe('what the server says about a chat', () => {
     ])
   })
 
+  // The owner read "Switched to Claude Code · fable": the model by its id, not by the name the
+  // model menu shows.
+  const moved = (model: string) => ({
+    'thread.history': () => ({
+      events: [
+        {
+          seq: 1,
+          event: {
+            type: 'item.completed',
+            item: {
+              id: 'n1',
+              turnId: '',
+              type: 'notice',
+              status: 'completed',
+              createdAt: 5,
+              notice: { kind: 'provider', provider: 'claude-code', model },
+            },
+          },
+        },
+      ],
+      running: false,
+      page: { olderCursor: null, snapshotSeq: 1 },
+    }),
+  })
+  const withModels = (sources: Source[]): Source[] =>
+    sources.map((one) =>
+      one.id === 'claude-code'
+        ? {
+            ...one,
+            models: [
+              {
+                id: 'fable',
+                displayName: 'Fable 5.2',
+                reasoningEfforts: [],
+                isDefault: true,
+              } as unknown as Source['models'][number],
+            ],
+          }
+        : one,
+    )
+
+  it('names the model of a move as the model menu does, not by its id', async () => {
+    const listed = withModels(SOURCES)
+    const { service, of } = engine(moved('fable'), memory(), {
+      ...roster,
+      sources: () => listed,
+      source: (id) => listed.find((one) => one.id === id),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(of('chat.history')[0]?.items).toEqual([
+      { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · Fable 5.2' },
+    ])
+  })
+
+  it('words a move again by its names once the agents’ list comes', async () => {
+    const late = lateRoster()
+    let known = false
+    const listed = withModels(SOURCES)
+    const sources: RosterStore = {
+      ...late,
+      get known() {
+        return known
+      },
+      source: (id) => (known ? listed.find((one) => one.id === id) : undefined),
+    }
+    const { service, of } = engine(moved('fable'), memory(), sources)
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    // Before the list: the agent's proper name (never "claude-code"), the model's id.
+    expect(of('chat.history')[0]?.items).toEqual([
+      { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · fable' },
+    ])
+    known = true
+    late.arrive()
+    await wait(FLUSH_MS)
+    expect(of('chat.events').at(-1)?.events).toContainEqual({
+      item: { id: 'n1', kind: 'notice', text: 'Switched to Claude Code · Fable 5.2' },
+    })
+  })
+
   it('reads a chat again when the server says its log changed under it', async () => {
     let calls = 0
     const { service, of, transport, asked } = engine({

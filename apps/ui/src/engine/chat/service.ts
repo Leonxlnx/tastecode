@@ -44,6 +44,7 @@ import type {
 } from '../core/types'
 import { readImage } from './images'
 import { startOptions } from '../git/branches'
+import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
 import type { ShownPart } from './items'
 import { keptFailedStarts } from './failed-starts'
@@ -128,6 +129,16 @@ const why = (error: unknown) =>
   (error instanceof Error ? error.message : typeof error === 'string' ? error : '') || NO_REASON
 
 const DEFAULT_SETUP: ChatSetup = { agent: '', model: '', effort: '', mode: 'ask' }
+
+/** An agent's proper name while the agents' list hasn't come (or doesn't have it): from the
+    window's own table of agents; a provider it has no name for, by its id. */
+function properName(provider: ProviderId, agent: string | undefined): string {
+  try {
+    return sessionSourcePresentation(provider, agent).label || agent || provider
+  } catch {
+    return agent ?? provider
+  }
+}
 
 /** A list of a chat's waiting messages as the server gave it, numbered in the order the
     window heard such lists (`heard`): the higher one is the newer. */
@@ -415,13 +426,19 @@ export function createChatService(deps: {
     }
   }
 
+  /** A "moved to another agent" line names the agent and the model as the model menu does:
+      the agent's listed name and the model's display name, never their ids (the owner read
+      "Switched to Claude Code · fable"). Until the agents' list has come, the agent's proper
+      name and the model's id; `renameNotices` words the line again when the list comes. */
   function noticeText(notice: ProviderNotice): string {
-    const name =
-      sourceOf(sourceId({ provider: notice.provider, agent: notice.agent }))?.name ??
-      notice.agent ??
-      sourceOf(notice.provider)?.name ??
-      notice.provider
-    const where = [name, notice.model].filter(Boolean).join(' · ')
+    const source =
+      sourceOf(sourceId({ provider: notice.provider, agent: notice.agent })) ??
+      (notice.agent ? undefined : sourceOf(notice.provider))
+    const name = source?.name ?? properName(notice.provider, notice.agent)
+    const model = notice.model
+      ? (source?.models.find((one) => one.id === notice.model)?.displayName ?? notice.model)
+      : undefined
+    const where = [name, model].filter(Boolean).join(' · ')
     return notice.reason === 'session_missing' ? newSession(where) : switchedTo(where)
   }
 
@@ -504,6 +521,8 @@ export function createChatService(deps: {
   // chat opened before the list came was told only what was known then.
   roster.subscribe(() => {
     for (const chat of chats.values()) {
+      // Its "Switched to" lines name the agent and model as the list has them.
+      if (chat.mirror.renameNotices()) schedule(chat)
       const before = chat.mirror.info.can
       if (!before) continue
       const can = canOf(sourceOf(chat.source), chat.elsewhere)
