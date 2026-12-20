@@ -1078,6 +1078,51 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text-3);
 }
 
+/* An opened step's whole command, path or query (its row shows the first words). */
+.yl-tl__full {
+  margin: 2px 8px 6px 32px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 18px var(--font-ui);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* A change waiting for your answer: what it will write, said once over its patch. */
+.yl-tl__will {
+  margin: 2px 8px 4px 32px;
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+}
+
+.yl-tl__full[data-mono] {
+  font: 400 11.5px / 18px var(--font-mono);
+}
+
+/* An opened Read: the numbers in their own quiet column, a long line wraps under its text. */
+.yl-tl__lines {
+  white-space: normal;
+}
+
+.yl-tl__line {
+  display: grid;
+  grid-template-columns: var(--yl-n, 2ch) minmax(0, 1fr);
+  column-gap: 14px;
+}
+
+.yl-tl__n {
+  color: var(--nd-text-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+  user-select: none;
+}
+
+.yl-tl__t {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
 .yl-tl__kids {
   display: flex;
   flex-direction: column;
