@@ -114,9 +114,9 @@ describe('Settings › Appearance', () => {
     expect(checked('Background')).toBe('Gradient')
     expect(checked('Gradient')).toBe('Logo')
     expect(q('.yl-bg__presets')).toBeNull()
-    await choose('From the corner')
-    expect(config.backdrop().look).toBe('corner')
-    expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"corner"')
+    await choose('Rim')
+    expect(config.backdrop().look).toBe('rim')
+    expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"rim"')
     // One effect, with one strength.
     expect(checked('Effect')).toBe('None')
     expect(q('input[aria-label="Effect amount"]')).toBeNull()

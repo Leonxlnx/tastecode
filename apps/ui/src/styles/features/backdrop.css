@@ -59,10 +59,10 @@
   background-size: var(--cell) var(--cell);
 }
 
-/* The gradient wallpaper (GradientBackdrop), the default: the logo's own ground enlarged to the page
-   (assets/backdrop/*.png, made from assets/logo.png by scripts/backdrop-logo.mjs; fine noise baked in
-   so an 8-bit panel shows no bands). Stretched, never cropped, so no seam at any window size. Still:
-   painted once, nothing on the per-frame path. */
+/* The gradient wallpaper (GradientBackdrop), the default: the app icon's own ground, measured from it
+   (features/backdrop/ground.ts, made by scripts/backdrop-logo.mjs). The still picture paints at once;
+   the shader's canvas draws the same picture over it at the page's exact size and fades in on its
+   first frame. */
 .yl-backdrop--gradient {
   transition: none;
   background: var(--nd-main-bg);
@@ -71,7 +71,21 @@
 .yl-backdrop--gradient .yl-backdrop__pic {
   position: absolute;
   inset: 0;
-  background: var(--yl-backdrop-picture) center / 100% 100% no-repeat;
+  background: var(--yl-backdrop-picture) center / cover no-repeat;
+}
+
+.yl-backdrop__gl {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 240ms var(--ease-out);
+}
+
+.yl-backdrop__gl[data-ready] {
+  opacity: 1;
 }
 
 /* Light: the same picture, lighter. The wash is strongest where the pages' text sits (the picture's

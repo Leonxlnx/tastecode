@@ -15,21 +15,18 @@ const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backd
  */
 export function HomeBackdrop() {
   const cfg = useBackdrop()
-  const still = cfg.source === 'gradient' || cfg.source === 'picture'
-  const drift = still && cfg.effect === 'drift' && cfg.effectAmount > 0
-  const moving = useBackdropAwake(drift)
+  const gradient = cfg.source === 'gradient'
+  const drift = cfg.source === 'picture' && cfg.effect === 'drift' && cfg.effectAmount > 0
+  // The gradient lives unless it is set still or Dither redraws it (awake.ts: never with reduced
+  // motion, hidden, unfocused or left alone).
+  const alive = gradient && !cfg.still && cfg.effect !== 'dither'
+  const moving = useBackdropAwake(drift || alive)
   const pictureUrl = usePictureUrl()
   if (cfg.source === 'gradient' || cfg.source === 'picture') {
-    const gradient = cfg.source === 'gradient'
     return (
       <>
         {gradient ? (
-          <GradientBackdrop
-            look={cfg.look}
-            drift={drift}
-            moving={moving}
-            strength={cfg.effectAmount}
-          />
+          <GradientBackdrop look={cfg.look} alive={alive && moving} />
         ) : (
           <PictureBackdrop
             url={pictureUrl}

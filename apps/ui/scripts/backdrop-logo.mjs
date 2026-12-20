@@ -1,11 +1,17 @@
-// Renders the gradient backdrops from the app's own logo (src/assets/logo.png): the logo's ground (its
-// blue-violet field, the magenta-to-pink band and the deep navy outside it), with the white mark painted out,
-// enlarged to a window and kept calm behind the pages' text. Writes src/assets/backdrop/<look>.png.
+// The gradient wallpaper, measured from the app's own icon (src/assets/logo.png), not painted.
 //
 //   node apps/ui/scripts/backdrop-logo.mjs
 //
-// The pictures are made here, not by hand, so a new logo only needs this run again. No dependencies: the PNG is
-// read and written with node:zlib.
+// The icon's ground is a radial picture: bands of colour by distance from a centre just off its left edge,
+// a little below the middle. This script
+//   1. masks the white mark and converts the ground to OKLab,
+//   2. finds that centre: the point around which the colour varies least along each ring,
+//   3. measures the colour by distance and angle around it (a table of 2 icon px by 4 degrees, smoothed; where the
+//      icon has no pixels, each ring's own mean colour),
+//   4. writes the table and the framings to src/features/backdrop/ground.ts (the wallpaper's shader reads it),
+//   5. renders each framing as a still at 1280 x 800 in floating point, converted to 8 bit with blue-noise
+//      dithering, to src/assets/backdrop/<look>.png (the first paint and the picture under Dither).
+// A new icon only needs this run again. No dependencies: the PNG is read and written with node:zlib.
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
@@ -13,9 +19,10 @@ import zlib from 'node:zlib'
 const ui = path.resolve(import.meta.dirname, '..')
 const SOURCE = path.join(ui, 'src', 'assets', 'logo.png')
 const OUT = path.join(ui, 'src', 'assets', 'backdrop')
-/** Output size: drawn stretched to the page (background-size 100% 100%), so it is never cropped or seamed. */
-const W = 960
-const H = 600
+const TABLE = path.join(ui, 'src', 'features', 'backdrop', 'ground.ts')
+/** The stills: the first paint before the shader draws, and the picture Dither redraws. */
+const W = 1280
+const H = 800
 
 // ── PNG in and out ──
 
@@ -106,139 +113,18 @@ function writePng(file, rgb, width, height) {
   fs.writeFileSync(file, png)
 }
 
-// ── the logo's ground, without the mark ──
 
-const logo = readPng(SOURCE)
-const N = logo.width
-const field = new Float64Array(N * N * 3)
-const hole = new Uint8Array(N * N)
-for (let i = 0; i < N * N; i++) {
-  const r = logo.px[i * logo.bpp]
-  const g = logo.px[i * logo.bpp + 1]
-  const b = logo.px[i * logo.bpp + 2]
-  const a = logo.bpp === 4 ? logo.px[i * logo.bpp + 3] : 255
-  field[i * 3] = r
-  field[i * 3 + 1] = g
-  field[i * 3 + 2] = b
-  // The mark is near-white and nearly grey; the pink glow (#e394e0) is not.
-  const lo = Math.min(r, g, b)
-  if ((lo > 165 && Math.max(r, g, b) - lo < 70) || a < 250) hole[i] = 1
-}
-// Its soft edge too.
-for (let pass = 0; pass < 4; pass++) {
-  const grow = hole.slice()
-  for (let y = 1; y < N - 1; y++)
-    for (let x = 1; x < N - 1; x++)
-      if (
-        !hole[y * N + x] &&
-        (hole[y * N + x - 1] ||
-          hole[y * N + x + 1] ||
-          hole[(y - 1) * N + x] ||
-          hole[(y + 1) * N + x])
-      )
-        grow[y * N + x] = 1
-  hole.set(grow)
-}
-// Painted out from around it: each hole pixel settles to the mean of its neighbours.
-for (let i = 0; i < N * N; i++) if (hole[i]) for (let c = 0; c < 3; c++) field[i * 3 + c] = 128
-for (let it = 0; it < 1500; it++) {
-  for (let y = 0; y < N; y++)
-    for (let x = 0; x < N; x++) {
-      const i = y * N + x
-      if (!hole[i]) continue
-      for (let c = 0; c < 3; c++) {
-        let s = 0
-        let n = 0
-        for (const j of [
-          x > 0 ? i - 1 : -1,
-          x < N - 1 ? i + 1 : -1,
-          y > 0 ? i - N : -1,
-          y < N - 1 ? i + N : -1,
-        ]) {
-          if (j < 0) continue
-          s += field[j * 3 + c]
-          n += 1
-        }
-        field[i * 3 + c] = s / n
-      }
-    }
-}
-// Soft as the logo's ground is: a wide blur takes out any trace of the mark.
-function blur(src, sigma) {
-  const r = Math.ceil(sigma * 3)
-  const k = Array.from({ length: r * 2 + 1 }, (_, j) =>
-    Math.exp(-((j - r) ** 2) / (2 * sigma * sigma)),
-  )
-  const ks = k.reduce((a, b) => a + b, 0)
-  const pass = (from, dx, dy) => {
-    const to = new Float64Array(from.length)
-    for (let y = 0; y < N; y++)
-      for (let x = 0; x < N; x++)
-        for (let c = 0; c < 3; c++) {
-          let s = 0
-          for (let j = -r; j <= r; j++) {
-            const xx = Math.min(N - 1, Math.max(0, x + j * dx))
-            const yy = Math.min(N - 1, Math.max(0, y + j * dy))
-            s += from[(yy * N + xx) * 3 + c] * k[j + r]
-          }
-          to[(y * N + x) * 3 + c] = s / ks
-        }
-    return to
-  }
-  return pass(pass(src, 1, 0), 0, 1)
-}
-// Only as soft as needed to hide the painted-out mark: the ring keeps its own defined edge.
-const ground = blur(field, 2.5)
+// ── OKLab ──
 
-// ── the icon's ground, at window size ──
-//
-// The page shows the icon's own ground (lit blue-violet disc, its glowing magenta ring with the light core,
-// deep navy beyond) stretched to the window, so it is the same picture at any size. Readability is not the
-// picture's job: the pages' content sits on the designer's panels. The ring runs through the right third
-// of the page, as in the icon, so the large headings in the middle keep 3:1 on the lit violet.
-
-const smooth = (a, b, t) => {
-  const x = Math.min(1, Math.max(0, (t - a) / (b - a)))
-  return x * x * (3 - 2 * x)
+const toLin = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+const toSrgb = (x) => {
+  const c = Math.min(1, Math.max(0, x))
+  return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055
 }
-
-/** Catmull-Rom weights: a smooth, sharp-enough enlargement of the 256 px icon. */
-const cr = (t) => [
-  ((-t + 2) * t - 1) * t * 0.5,
-  ((3 * t - 5) * t * t + 2) * 0.5,
-  ((-3 * t + 4) * t + 1) * t * 0.5,
-  (t - 1) * t * t * 0.5,
-]
-/** The icon's ground at (u, v) in 0..1 (or another field of the same size). */
-function at(u, v, from = ground) {
-  const fx = Math.min(N - 1, Math.max(0, u * N - 0.5))
-  const fy = Math.min(N - 1, Math.max(0, v * N - 0.5))
-  const x0 = Math.floor(fx)
-  const y0 = Math.floor(fy)
-  const wx = cr(fx - x0)
-  const wy = cr(fy - y0)
-  const out = [0, 0, 0]
-  for (let j = 0; j < 4; j++)
-    for (let i = 0; i < 4; i++) {
-      const xx = Math.min(N - 1, Math.max(0, x0 - 1 + i))
-      const yy = Math.min(N - 1, Math.max(0, y0 - 1 + j))
-      const w = wx[i] * wy[j]
-      for (let c = 0; c < 3; c++) out[c] += from[(yy * N + xx) * 3 + c] * w
-    }
-  return out.map((v) => Math.min(255, Math.max(0, v)))
-}
-
-/** The icon's own light (one uniform factor, the same everywhere). */
-const EXPOSURE = 1
-const toLin = (v) => {
-  const x = v / 255
-  return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
-}
-const toSrgb = (x) =>
-  255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.max(0, x) ** (1 / 2.4) - 0.055)
-/** sRGB to OKLab and back: an exposure there lowers lightness without washing the colour grey. */
-function oklab(p) {
-  const [r, g, b] = p.map(toLin)
+function oklab(r8, g8, b8) {
+  const r = toLin(r8 / 255)
+  const g = toLin(g8 / 255)
+  const b = toLin(b8 / 255)
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
@@ -248,269 +134,339 @@ function oklab(p) {
     0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
   ]
 }
-function fromOklab([L, A, B]) {
-  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3
-  const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3
-  const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3
+/** OKLab to sRGB 0-1 (not yet quantised). */
+function srgb(L, a, b) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
   return [
-    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-  ].map((x) => Math.min(255, Math.max(0, toSrgb(x))))
-}
-/** The ground far softer: what a point is brighter than, for the ring's own local contrast. */
-const broad = blur(ground, 10)
-/** Carries the ring a little to the right in the middle of the page, so the centred headings sit on the violet. */
-const SHIFT = 0.08
-/** In gamut: chroma lowered (never lightness or hue) until the colour fits sRGB. */
-function inGamut(L, C, h) {
-  const fits = (c) => {
-    const [l, m, s] = [
-      (L + 0.3963377774 * c * Math.cos(h) + 0.2158037573 * c * Math.sin(h)) ** 3,
-      (L - 0.1055613458 * c * Math.cos(h) - 0.0638541728 * c * Math.sin(h)) ** 3,
-      (L - 0.0894841775 * c * Math.cos(h) - 1.291485548 * c * Math.sin(h)) ** 3,
-    ]
-    const rgb = [
-      4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-      -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-    ]
-    return rgb.every((x) => x >= -0.0005 && x <= 1.0005)
-  }
-  let lo = 0
-  let hi = C
-  if (fits(C)) return fromOklab([L, C * Math.cos(h), C * Math.sin(h)])
-  for (let i = 0; i < 12; i++) {
-    const mid = (lo + hi) / 2
-    if (fits(mid)) lo = mid
-    else hi = mid
-  }
-  return fromOklab([L, lo * Math.cos(h), lo * Math.sin(h)])
-}
-/**
- * The icon's ground graded in OKLCH (chroma held, never a blend through grey): the ring and the
- * light just inside it gain local contrast and colour (a lit band, one peak on the arc), the whole
- * picture one exposure step lower with a natural fall of value toward the page's edges.
- */
-const turn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from))
-/** OKLab hues (radians) the grade leans toward. */
-const PINK = -0.5
-const MAGENTA_H = -0.45
-const NAVY_H = -1.75
-function grade(u, v, k = EXPOSURE) {
-  const iu = u - SHIFT * Math.sin(Math.PI * Math.min(1, Math.max(0, u)))
-  const [L0, A, B] = oklab(at(iu, v))
-  const [Ls] = oklab(at(iu, v, broad))
-  const C0 = Math.hypot(A, B)
-  const h = Math.atan2(B, A)
-  // Local contrast only where the picture is light (the ring and its inner band): the darks stay clean.
-  let L = L0 + 0.5 * smooth(0.58, 0.8, Ls) * (L0 - Ls)
-  // Nothing grey: light and mid tones get a chroma floor, and weak hues lean to the icon's pink-lilac.
-  const pale = smooth(0.5, 0.75, L) * smooth(0.14, 0.04, C0)
-  let C = Math.max(C0 * (1 + 0.1 * smooth(0.55, 0.8, L)), 0.16 * smooth(0.45, 0.72, L))
-  let hue = h + turn(h, PINK) * pale
-  // The bottom right's darks lean to the icon's navy, never maroon.
-  const dark = smooth(0.42, 0.22, L) * smooth(0.55, 0.95, u) * smooth(0.55, 0.95, v)
-  hue += turn(hue, NAVY_H) * dark * 0.8
-  // The ring (an ellipse round (-10 %, 80 %) of the icon): a narrow bright magenta line on its outer
-  // edge, strongest at the top, and one pale pink haze inside it near the top centre.
-  const r = Math.hypot((iu + 0.1) / 0.92, (v - 0.8) / 0.95)
-  const rim = Math.exp(-(((r - 1.03) / 0.014) ** 2)) * (1 - 0.45 * v)
-  L += 0.1 * rim
-  C = C + (0.22 - C) * 0.6 * rim
-  hue += turn(hue, MAGENTA_H) * rim
-  const haze = Math.exp(-(((iu - 0.46) / 0.15) ** 2 + ((v - 0.13) / 0.1) ** 2))
-  L += 0.09 * haze
-  hue += turn(hue, PINK) * haze * 0.6
-  const edge = Math.min(1, Math.hypot((u - 0.5) / 0.5, (v - 0.5) / 0.5) / Math.SQRT2)
-  return inGamut(L * k * (1 - 0.08 * edge * edge), C, hue)
-}
-/**
- * The default: the icon's deep, saturated ground. The disc is a saturated, fairly dark violet,
- * deeper toward the bottom left; nothing pale; the brightest tone is ONE thin rim on the arc's outer
- * edge (hot magenta to a near-white pink core, falling off outward only) with one contained bloom
- * near the top; the navy beyond the arc fills about the top-right quarter, near black.
- */
-function deep(u, v) {
-  // The icon drawn a little to the left, so its navy side takes the icon's share of the frame.
-  const iu = 0.14 + u * 0.86
-  const [L0, A, B] = oklab(at(iu, v))
-  const C0 = Math.hypot(A, B)
-  let hue = Math.atan2(B, A)
-  // Ring geometry, in the icon's own fractions (see grade()).
-  const r = Math.hypot((iu + 0.1) / 0.92, (v - 0.8) / 0.95)
-  const outside = smooth(1.0, 1.09, r)
-  // Lightness: never pale (soft ceiling), deeper overall and toward the bottom left.
-  const ceiling = 0.56
-  let L = L0 < ceiling - 0.08 ? L0 : ceiling - 0.08 + 0.08 * Math.tanh((L0 - ceiling + 0.08) / 0.08)
-  L *= 0.86 - 0.12 * smooth(0.3, 1, Math.hypot(1 - u, v) / Math.SQRT2) * (1 - outside)
-  // Colour: saturated, and pale greyish tones become violet-magenta (nothing chalky).
-  let C = Math.max(C0 * 1.15, 0.15 * (1 - outside))
-  hue += turn(hue, -0.85) * smooth(0.12, 0.04, C0) * (1 - outside)
-  // Beyond the arc: deep, near-black navy.
-  L = L * (1 - 0.45 * outside)
-  hue += turn(hue, NAVY_H) * outside
-  C = C * (1 - 0.35 * outside)
-  // The rim: one thin bright line on the arc's outer edge, falling off outward; a bloom near the top.
-  const d = r - 1.0
-  const rim = d < 0 ? Math.exp(-((d / 0.006) ** 2)) : Math.exp(-((d / 0.022) ** 2))
-  const top = Math.exp(-(((iu - 0.5) / 0.12) ** 2 + ((v - 0.06) / 0.09) ** 2))
-  const glow = rim * (0.55 + 0.45 * Math.max(0, 1 - v)) + 0.6 * top * rim + 0.18 * top
-  L += 0.34 * glow
-  C = C + (0.2 - C) * Math.min(1, glow)
-  hue += turn(hue, MAGENTA_H) * Math.min(1, rim)
-  // A gentle vignette toward the canvas edges.
-  const edge = Math.min(1, Math.hypot((u - 0.5) / 0.5, (v - 0.5) / 0.5) / Math.SQRT2)
-  return inGamut(Math.min(0.97, L * (1 - 0.12 * edge * edge)), C, hue)
+    toSrgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    toSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    toSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+  ]
 }
 
-const LOOKS = {
-  logo: (u, v) => deep(u, v),
-  // The icon at its own light: lit, luminous, brighter than the default.
-  bright: (u, v) => grade(u, v),
-  // The default picture one step darker, for calmer panels.
-  deeper: (u, v) => {
-    const [L, A, B] = oklab(deep(u, v))
-    return fromOklab([L * 0.8, A * 0.92, B * 0.92])
-  },
-  // The default picture, half as large again, anchored at the bottom right.
-  corner: (u, v) => deep(0.3 + u * 0.7, 0.3 + v * 0.7),
+// ── 1. the icon's ground, without the mark ──
+
+const logo = readPng(SOURCE)
+const N = logo.width
+const lab = new Float64Array(N * N * 3)
+let mark = new Uint8Array(N * N)
+for (let i = 0; i < N * N; i++) {
+  const p = logo.px.subarray(i * logo.bpp, i * logo.bpp + 3)
+  const [L, a, b] = oklab(p[0], p[1], p[2])
+  lab.set([L, a, b], i * 3)
+  const x = i % N
+  const y = (i / N) | 0
+  const inBox = x > N * 0.23 && x < N * 0.78 && y > N * 0.2 && y < N * 0.78
+  // The mark: near-white and nearly colourless, in the middle of the icon.
+  if (inBox && L > 0.86 && Math.hypot(a, b) < 0.08) mark[i] = 1
 }
-const lin = (v) => {
-  const x = v / 255
-  return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
+const grow = (m, times) => {
+  for (let t = 0; t < times; t++) {
+    const n = m.slice()
+    for (let y = 0; y < N; y++)
+      for (let x = 0; x < N; x++) {
+        const i = y * N + x
+        if (m[i]) continue
+        if ((x > 0 && m[i - 1]) || (x < N - 1 && m[i + 1]) || (y > 0 && m[i - N]) || (y < N - 1 && m[i + N]))
+          n[i] = 1
+      }
+    m = n
+  }
+  return m
 }
-const luminance = (p) => 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2])
+const shrink = (m, times) => grow(m.map((v) => 1 - v), times).map((v) => 1 - v)
+mark = shrink(grow(mark, 3), 3)
+// Its holes (the hourglass inside the mark is tinted by it): everything not reachable from the border.
+{
+  const out = new Uint8Array(N * N)
+  const stack = []
+  for (let i = 0; i < N; i++) stack.push(i, (N - 1) * N + i, i * N, i * N + N - 1)
+  while (stack.length) {
+    const i = stack.pop()
+    if (out[i] || mark[i]) continue
+    out[i] = 1
+    const x = i % N
+    if (x > 0) stack.push(i - 1)
+    if (x < N - 1) stack.push(i + 1)
+    if (i >= N) stack.push(i - N)
+    if (i < N * (N - 1)) stack.push(i + N)
+  }
+  mark = out.map((v) => 1 - v)
+}
+// Its soft edge and shadow.
+mark = grow(mark, 6)
+const ground = []
+for (let y = 3; y < N - 3; y++)
+  for (let x = 3; x < N - 3; x++) if (!mark[y * N + x]) ground.push(y * N + x)
+
+// ── 2. the centre: the colour varies least along each ring around it ──
+
+function ringVariance(cx, cy) {
+  const bins = new Map()
+  for (const i of ground) {
+    const r = Math.hypot((i % N) + 0.5 - cx, ((i / N) | 0) + 0.5 - cy)
+    const k = (r / 2) | 0
+    let b = bins.get(k)
+    if (!b) bins.set(k, (b = new Float64Array(7)))
+    b[0]++
+    for (let c = 0; c < 3; c++) {
+      const v = lab[i * 3 + c]
+      b[1 + c] += v
+      b[4 + c] += v * v
+    }
+  }
+  let sum = 0
+  for (const b of bins.values()) for (let c = 0; c < 3; c++) sum += b[4 + c] - (b[1 + c] * b[1 + c]) / b[0]
+  return sum / ground.length
+}
+let best = [Infinity, 0, 0]
+for (let cx = -400; cx < 200; cx += 10)
+  for (let cy = 100; cy < 700; cy += 10) {
+    const v = ringVariance(cx, cy)
+    if (v < best[0]) best = [v, cx, cy]
+  }
+for (let cx = best[1] - 10; cx <= best[1] + 10; cx++)
+  for (let cy = best[2] - 10; cy <= best[2] + 10; cy++) {
+    const v = ringVariance(cx, cy)
+    if (v < best[0]) best = [v, cx, cy]
+  }
+const [residual, CX, CY] = best
+let total = 0
+{
+  const mean = [0, 0, 0]
+  for (const i of ground) for (let c = 0; c < 3; c++) mean[c] += lab[i * 3 + c] / ground.length
+  for (const i of ground) for (let c = 0; c < 3; c++) total += (lab[i * 3 + c] - mean[c]) ** 2 / ground.length
+}
+console.log(
+  `centre (${CX}, ${CY}) of ${N} px; ring variance ${residual.toFixed(5)} of ${total.toFixed(5)} (${((residual / total) * 100).toFixed(1)} % left)`,
+)
+
+// ── 3. colour by distance and angle ──
+
+const DR = 2
+const DT = 4
+const TMIN = -130
+const TMAX = 110
+const RMAX = 420
+const NR = RMAX / DR
+const NT = (TMAX - TMIN) / DT
+const sum = new Float64Array(NR * NT * 3)
+const weight = new Float64Array(NR * NT)
+for (const i of ground) {
+  const x = (i % N) + 0.5 - CX
+  const y = ((i / N) | 0) + 0.5 - CY
+  const ri = Math.hypot(x, y) / DR - 0.5
+  const ti = ((Math.atan2(y, x) * 180) / Math.PI - TMIN) / DT - 0.5
+  const r0 = Math.floor(ri)
+  const t0 = Math.floor(ti)
+  for (const [dr, wr] of [
+    [0, 1 - (ri - r0)],
+    [1, ri - r0],
+  ])
+    for (const [dt, wt] of [
+      [0, 1 - (ti - t0)],
+      [1, ti - t0],
+    ]) {
+      const a = Math.min(NR - 1, Math.max(0, r0 + dr))
+      const b = Math.min(NT - 1, Math.max(0, t0 + dt))
+      const w = wr * wt
+      weight[a * NT + b] += w
+      for (let c = 0; c < 3; c++) sum[(a * NT + b) * 3 + c] += w * lab[i * 3 + c]
+    }
+}
+/** Separable Gaussian over the table (edges held), `stride` values per cell. */
+function smooth(src, stride, sr, st) {
+  const kernel = (s) => {
+    const n = Math.ceil(s * 4)
+    const k = Array.from({ length: 2 * n + 1 }, (_, i) => Math.exp(-((i - n) ** 2) / (2 * s * s)))
+    const t = k.reduce((p, q) => p + q, 0)
+    return { n, k: k.map((v) => v / t) }
+  }
+  const pass = (from, sigma, alongR) => {
+    const { n, k } = kernel(sigma)
+    const to = new Float64Array(from.length)
+    for (let r = 0; r < NR; r++)
+      for (let t = 0; t < NT; t++)
+        for (let c = 0; c < stride; c++) {
+          let v = 0
+          for (let j = -n; j <= n; j++) {
+            const rr = alongR ? Math.min(NR - 1, Math.max(0, r + j)) : r
+            const tt = alongR ? t : Math.min(NT - 1, Math.max(0, t + j))
+            v += k[j + n] * from[(rr * NT + tt) * stride + c]
+          }
+          to[(r * NT + t) * stride + c] = v
+        }
+    return to
+  }
+  return pass(pass(src, sr, true), st, false)
+}
+// Each ring's own mean colour: what the table falls back to where the icon has no pixels at that angle.
+const ring = new Float64Array(NR * 3)
+{
+  const has = []
+  for (let r = 0; r < NR; r++) {
+    let w = 0
+    const s = [0, 0, 0]
+    for (let t = 0; t < NT; t++) {
+      w += weight[r * NT + t]
+      for (let c = 0; c < 3; c++) s[c] += sum[(r * NT + t) * 3 + c]
+    }
+    if (w > 0) {
+      has.push(r)
+      for (let c = 0; c < 3; c++) ring[r * 3 + c] = s[c] / w
+    }
+  }
+  for (let r = 0; r < NR; r++) {
+    if (has.includes(r)) continue
+    const lo = has.filter((h) => h < r).at(-1)
+    const hi = has.find((h) => h > r)
+    for (let c = 0; c < 3; c++)
+      ring[r * 3 + c] =
+        lo === undefined
+          ? ring[hi * 3 + c]
+          : hi === undefined
+            ? ring[lo * 3 + c]
+            : ring[lo * 3 + c] + ((ring[hi * 3 + c] - ring[lo * 3 + c]) * (r - lo)) / (hi - lo)
+  }
+}
+const PRIOR = 0.02
+const num = smooth(sum, 3, 1, 1.2)
+const den = smooth(weight, 1, 1, 1.2)
+const table = new Float64Array(NR * NT * 3)
+for (let r = 0; r < NR; r++)
+  for (let t = 0; t < NT; t++)
+    for (let c = 0; c < 3; c++) {
+      const i = r * NT + t
+      table[i * 3 + c] = (num[i * 3 + c] + PRIOR * ring[r * 3 + c]) / (den[i] + PRIOR)
+    }
+/** The table at icon distance r and angle th (degrees), bilinear. */
+function at(r, th) {
+  const ri = Math.min(NR - 1, Math.max(0, r / DR - 0.5))
+  const ti = Math.min(NT - 1, Math.max(0, (th - TMIN) / DT - 0.5))
+  const r0 = Math.min(NR - 2, Math.floor(ri))
+  const t0 = Math.min(NT - 2, Math.floor(ti))
+  const fr = ri - r0
+  const ft = ti - t0
+  const out = [0, 0, 0]
+  for (let c = 0; c < 3; c++) {
+    const v = (a, b) => table[(a * NT + b) * 3 + c]
+    out[c] =
+      (v(r0, t0) * (1 - ft) + v(r0, t0 + 1) * ft) * (1 - fr) +
+      (v(r0 + 1, t0) * (1 - ft) + v(r0 + 1, t0 + 1) * ft) * fr
+  }
+  return out
+}
+{
+  let e = 0
+  const errs = []
+  for (const i of ground) {
+    const x = (i % N) + 0.5 - CX
+    const y = ((i / N) | 0) + 0.5 - CY
+    const p = at(Math.hypot(x, y), (Math.atan2(y, x) * 180) / Math.PI)
+    const d = Math.hypot(p[0] - lab[i * 3], p[1] - lab[i * 3 + 1], p[2] - lab[i * 3 + 2]) * 100
+    e += d
+    errs.push(d)
+  }
+  errs.sort((a, b) => a - b)
+  console.log(
+    `table vs icon ground: dE(OKLab x 100) mean ${(e / ground.length).toFixed(2)}, median ${errs[errs.length >> 1].toFixed(2)}, p95 ${errs[Math.floor(errs.length * 0.95)].toFixed(2)}`,
+  )
+}
+
+// ── 4. the framings: where the icon's centre sits relative to the page ──
+//
+// x: from the page's middle, in page heights (negative: to the left); y: from the top, in page heights;
+// scale: icon px per page height (larger shows more of the icon: more navy, thinner bands); turn: degrees the
+// picture is turned (positive: clockwise). Content is centred, so the band keeps its place next to it at any
+// width.
+const FRAMINGS = {
+  logo: { x: -0.88, y: 1.25, scale: 240, turn: 10 },
+  icon: { x: -0.95, y: 0.98, scale: 256, turn: 0 },
+  rim: { x: -0.99, y: 0.85, scale: 175, turn: 0 },
+  far: { x: -0.79, y: 0.8, scale: 300, turn: -4 },
+  wide: { x: -0.79, y: 1.1, scale: 200, turn: 0 },
+  turned: { x: -0.83, y: -0.25, scale: 260, turn: -75 },
+}
+
+{
+  const words = new Uint16Array(NR * NT * 3)
+  for (let i = 0; i < NR * NT; i++) {
+    words[i * 3] = Math.round(Math.min(1, Math.max(0, table[i * 3])) * 65535)
+    words[i * 3 + 1] = Math.round(Math.min(1, Math.max(0, table[i * 3 + 1] + 0.5)) * 65535)
+    words[i * 3 + 2] = Math.round(Math.min(1, Math.max(0, table[i * 3 + 2] + 0.5)) * 65535)
+  }
+  const bytes = Buffer.from(words.buffer)
+  fs.writeFileSync(
+    TABLE,
+    `// Made by scripts/backdrop-logo.mjs from src/assets/logo.png; run it again instead of editing.
+//
+// The icon's ground as colour by distance and angle around its centre: OKLab, 16 bit per value
+// (L, a + 0.5, b + 0.5), rows by distance (${DR} icon px each), columns by angle (${DT} degrees from ${TMIN}).
+
+/** The ring centre in icon px (the icon is ${N} px). */
+export const CENTRE = { x: ${CX}, y: ${CY}, size: ${N} } as const
+export const TABLE = {
+  rows: ${NR},
+  columns: ${NT},
+  /** Icon px per row. */
+  dr: ${DR},
+  /** Degrees per column and the first column's angle. */
+  dt: ${DT},
+  t0: ${TMIN},
+  data: '${bytes.toString('base64')}',
+} as const
+
+export interface Framing {
+  /** The centre from the page's middle, in page heights. */
+  x: number
+  /** The centre from the page's top, in page heights. */
+  y: number
+  /** Icon px per page height. */
+  scale: number
+  /** Degrees the picture is turned. */
+  turn: number
+}
+export const FRAMINGS = ${JSON.stringify(FRAMINGS, null, 2).replace(/"(\w+)":/g, '$1:')} as const satisfies Record<string, Framing>
+`,
+  )
+  console.log(`${path.relative(ui, TABLE)} ${Math.round(fs.statSync(TABLE).size / 1024)} KB`)
+}
+
+// ── 5. the stills: floating point, then 8 bit with blue noise ──
+
+const noise = Buffer.from(
+  fs
+    .readFileSync(path.join(ui, 'src', 'features', 'backdrop', 'bluenoise.ts'), 'utf8')
+    .match(/'([^']+)'/)[1],
+  'base64',
+)
+const thresholds = [
+  [0, 0],
+  [17, 31],
+  [41, 7],
+]
 fs.mkdirSync(OUT, { recursive: true })
-let seed = 20261220
-const rand = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32
-for (const [name, look] of Object.entries(LOOKS)) {
+for (const [name, f] of Object.entries(FRAMINGS)) {
   const rgb = Buffer.alloc(W * H * 3)
+  const k = f.scale / H
+  const cx = W / 2 + f.x * H
+  const cy = f.y * H
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
-      const p = look((x + 0.5) / W, (y + 0.5) / H)
+      const dx = x + 0.5 - cx
+      const dy = y + 0.5 - cy
+      let th = (Math.atan2(dy, dx) * 180) / Math.PI - f.turn
+      th = ((th + 540) % 360) - 180
+      const p = srgb(...at(Math.hypot(dx, dy) * k, th))
       for (let c = 0; c < 3; c++) {
-        // A faint static grain (two steps, triangular): the long bright gradients show no bands on 8 bits.
-        const v = p[c] + (rand() + rand() - 1) * 2
-        rgb[(y * W + x) * 3 + c] = Math.min(255, Math.max(0, Math.round(v)))
+        const [oy, ox] = thresholds[c]
+        const n = noise[((y + oy) & 63) * 64 + ((x + ox) & 63)] / 256
+        rgb[(y * W + x) * 3 + c] = Math.min(255, Math.max(0, Math.floor(p[c] * 255 + n)))
       }
     }
   const file = path.join(OUT, `${name}.png`)
   writePng(file, rgb, W, H)
-  console.log(
-    `${path.relative(ui, file)} ${W}x${H} ${Math.round(fs.statSync(file).size / 1024)} KB`,
-  )
-}
-
-// ── the dither's threshold: a 64 x 64 blue-noise tile (high-passed white noise, ranked), written once ──
-
-{
-  const S = 64
-  let tile = Float64Array.from({ length: S * S }, () => rand())
-  for (let pass = 0; pass < 4; pass++) {
-    const soft = new Float64Array(S * S)
-    for (let y = 0; y < S; y++)
-      for (let x = 0; x < S; x++) {
-        let sum = 0
-        let w = 0
-        for (let dy = -3; dy <= 3; dy++)
-          for (let dx = -3; dx <= 3; dx++) {
-            const k = Math.exp(-(dx * dx + dy * dy) / (2 * 1.6 * 1.6))
-            sum += tile[((y + dy + S) % S) * S + ((x + dx + S) % S)] * k
-            w += k
-          }
-        soft[y * S + x] = sum / w
-      }
-    tile = tile.map((v, i) => v - soft[i])
-  }
-  const order = [...tile.keys()].sort((a, b) => tile[a] - tile[b])
-  const ranked = new Uint8Array(S * S)
-  order.forEach((i, rank) => (ranked[i] = Math.floor((rank / (S * S)) * 256)))
-  const file = path.join(ui, 'src', 'features', 'backdrop', 'bluenoise.ts')
-  fs.writeFileSync(
-    file,
-    `// Made by scripts/backdrop-logo.mjs: a 64 x 64 blue-noise threshold tile, one byte per cell.\nexport const BLUE_NOISE = '${Buffer.from(ranked).toString('base64')}'\n`,
-  )
-}
-// ── how close it is to the icon (--compare <dir>): the page squeezed to a square beside the icon ──
-
-const compare = process.argv.indexOf('--compare')
-if (compare > 0) {
-  const dir = process.argv[compare + 1]
-  fs.mkdirSync(dir, { recursive: true })
-  const lab = (p) => {
-    const [r, g, b] = p.map(lin)
-    const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116)
-    const X = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505)
-    const Y = f(0.2126 * r + 0.7152 * g + 0.0722 * b)
-    const Z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089)
-    return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)]
-  }
-  const S = 256
-  const side = Buffer.alloc(S * 2 * S * 3)
-  const rows = []
-  for (const [name, paint] of [
-    ['ground', (u, v) => at(u, v)],
-    ['logo', LOOKS.logo],
-    [
-      'logo with its one exposure step undone',
-      (u, v) => {
-        const [L, A, B] = oklab(LOOKS.logo(u, v))
-        return fromOklab([L / EXPOSURE, A / 1.12, B / 1.12])
-      },
-    ],
-  ]) {
-    const cells = []
-    for (let gy = 0; gy < 4; gy++) {
-      const row = []
-      for (let gx = 0; gx < 4; gx++) {
-        const a = [0, 0, 0]
-        const b = [0, 0, 0]
-        let n = 0
-        for (let y = gy * 64; y < gy * 64 + 64; y += 2)
-          for (let x = gx * 64; x < gx * 64 + 64; x += 2) {
-            if (hole[y * N + x]) continue
-            const p = paint((x + 0.5) / S, (y + 0.5) / S)
-            for (let c = 0; c < 3; c++) {
-              a[c] += p[c]
-              b[c] += logo.px[(y * N + x) * logo.bpp + c]
-            }
-            n += 1
-          }
-        if (!n) {
-          row.push('mark')
-          continue
-        }
-        const la = lab(a.map((v) => v / n))
-        const lb = lab(b.map((v) => v / n))
-        row.push(Math.round(Math.hypot(la[0] - lb[0], la[1] - lb[1], la[2] - lb[2])))
-      }
-      cells.push(row.join(' '))
-    }
-    rows.push(`${name} (deltaE76 per quarter, rows top to bottom): ${cells.join(' | ')}`)
-  }
-  for (let y = 0; y < S; y++)
-    for (let x = 0; x < S; x++) {
-      const p = LOOKS.logo((x + 0.5) / S, (y + 0.5) / S)
-      for (let c = 0; c < 3; c++) {
-        side[(y * S * 2 + x) * 3 + c] = Math.round(p[c])
-        side[(y * S * 2 + S + x) * 3 + c] = logo.px[(y * N + x) * logo.bpp + c]
-      }
-    }
-  // Loose white text over the picture: the brightest spot behind it, against #e6e6e7.
-  const BOXES = {
-    'New chat heading': [0.5, 0.385, 0.625, 0.42],
-    'welcome heading': [0.35, 0.28, 0.44, 0.34],
-    'centre column': [0.38, 0.3, 0.62, 0.72],
-  }
-  for (const [look, paint] of Object.entries(LOOKS))
-    for (const [box, [u0, v0, u1, v1]] of Object.entries(BOXES)) {
-      let most = 0
-      for (let v = v0; v <= v1; v += 0.004)
-        for (let u = u0; u <= u1; u += 0.004) most = Math.max(most, luminance(paint(u, v)))
-      rows.push(`contrast ${look} ${box}: ${(0.79 / (most + 0.05)).toFixed(2)}`)
-    }
-  writePng(path.join(dir, 'overlay-icon.png'), side, S * 2, S)
-  fs.writeFileSync(path.join(dir, 'overlay-deltas.txt'), rows.join('\n') + '\n')
-  console.log(rows.join('\n'))
+  console.log(`${path.relative(ui, file)} ${W}x${H} ${Math.round(fs.statSync(file).size / 1024)} KB`)
 }

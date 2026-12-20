@@ -117,8 +117,8 @@ export function Appearance() {
                 onChange={(look) => setBackdrop({ look })}
                 options={[
                   { id: 'logo', label: 'Logo' },
-                  { id: 'deeper', label: 'Deeper' },
-                  { id: 'corner', label: 'From the corner' },
+                  { id: 'icon', label: 'Icon' },
+                  { id: 'rim', label: 'Rim' },
                 ]}
               />
             </Row>

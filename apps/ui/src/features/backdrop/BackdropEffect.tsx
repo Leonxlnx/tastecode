@@ -19,7 +19,7 @@ export function BackdropEffect({
   amount: number
   /** The picture under the layer, for Dither. */
   src: string | null
-  /** How the picture under it is drawn: stretched (the gradient) or covering (a picture). */
+  /** What lies under it: the gradient's still ('stretch', kept as the name) or a person's picture. Both cover the page. */
   fit: 'stretch' | 'cover'
 }) {
   if (amount <= 0) return null
@@ -257,8 +257,7 @@ function Dither({ amount, src, fit }: { amount: number; src: string; fit: 'stret
       const context = canvas.getContext('2d')
       if (!sc || !context) return
       sc.imageSmoothingQuality = 'high'
-      if (fit === 'stretch') sc.drawImage(picture, 0, 0, cols, rows)
-      else {
+      {
         const scale = Math.max(cols / picture.naturalWidth, rows / picture.naturalHeight)
         const w = picture.naturalWidth * scale
         const h = picture.naturalHeight * scale

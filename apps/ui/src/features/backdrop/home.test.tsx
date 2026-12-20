@@ -34,19 +34,28 @@ async function show() {
 }
 
 describe('the New chat backdrop', () => {
-  it('is the still gradient for someone who never set it: no canvas, no animation', async () => {
+  it('is the icon gradient for someone who never set it: its still picture and one shader canvas, no field', async () => {
     await show()
     const layer = page.querySelector('.yl-backdrop--gradient')
     expect(layer).not.toBeNull()
     expect(layer?.getAttribute('aria-hidden')).toBe('true')
-    expect(page.querySelector('canvas, [data-field]')).toBeNull()
+    expect(layer?.querySelector('.yl-backdrop__pic')).not.toBeNull()
+    expect(page.querySelectorAll('canvas')).toHaveLength(1)
+    expect(page.querySelector('[data-field]')).toBeNull()
     expect(layer?.getAttribute('data-look')).toBe('logo')
   })
 
-  it('shows the kept gradient picture', async () => {
+  it('shows the kept framing, and the default for a look that no longer exists', async () => {
+    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'gradient', look: 'rim' }))
+    await show()
+    expect(page.querySelector('.yl-backdrop--gradient')?.getAttribute('data-look')).toBe('rim')
+
+    act(() => root.unmount())
+    root = createRoot(page)
+    vi.resetModules()
     localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'gradient', look: 'deeper' }))
     await show()
-    expect(page.querySelector('.yl-backdrop--gradient')?.getAttribute('data-look')).toBe('deeper')
+    expect(page.querySelector('.yl-backdrop--gradient')?.getAttribute('data-look')).toBe('logo')
   })
 
   it('keeps the animation for whoever chose it, and nothing while it is off', async () => {
