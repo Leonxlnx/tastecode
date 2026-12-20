@@ -772,6 +772,33 @@ export function ChatView({
     (row) => row.kind === 'steps' || row.item.kind === 'text' || row.item.kind === 'turn',
   )
   const flow = chatflow({ chat: id, working, queue, points })
+  // What the agent is doing now, in the column right under the message it answers (where the
+  // answer comes), its steps appearing under it: the page is never empty while it works. A
+  // turn that began with no message of yours (carried on) has it at the column's end.
+  const liveFrom = working && last?.kind !== 'turn' ? rows[starts.at(-1) ?? -1] : undefined
+  const nowAfter =
+    liveFrom?.kind === 'item' && liveFrom.item.kind === 'user' ? liveFrom.item.id : undefined
+  const nowLine = working ? (
+    <div key="now" className="yl-thread__now">
+      <div className="yl-now" role="status">
+        <span className="yl-now__mark">
+          {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
+        </span>
+        <span className="yl-now__doing">
+          {/* `still`: a new word mid-turn (the agent's text arrived) swapped letter by
+            letter, the old word's letters flying out over the new one's: the line
+            read "Th" doubled and blurred for most of a second. */}
+          {waiting ? 'Waiting for you' : info?.doing ? info.doing : <SwapText text={word} still />}
+        </span>
+        {info?.since ? <Clock since={info.since} /> : null}
+        {!waiting && <Stuck key={quietSince} since={quietSince} />}
+        <span className="yl-thread__gap" />
+        <button className="yl-now__stop yl-hov" onClick={() => stopChat(id)}>
+          <kbd>esc</kbd> to stop
+        </button>
+      </div>
+    </div>
+  ) : null
   // TasteCode's: the plan that can be built or changed, the newest with nothing said since.
   // Looked for only at rest, among the rows after your last message: nothing while it streams.
   let readyPlan: string | undefined
@@ -823,8 +850,11 @@ export function ChatView({
         answer={item?.kind === 'text' ? answerTo(item) : undefined}
       />
     )
-    // Restore's card goes under a message of yours or a turn's line.
-    return item?.kind === 'user' || item?.kind === 'turn' ? [drawn, flow.card(item.id)] : drawn
+    // Restore's card goes under a message of yours or a turn's line; the working line under
+    // the message the agent is answering now.
+    return item?.kind === 'user' || item?.kind === 'turn'
+      ? [drawn, flow.card(item.id), item.id === nowAfter ? nowLine : null]
+      : drawn
   }
   // The drawn turns (window.ts), each in a box of its own that lays out as if it weren't there.
   const drawTurn = (turn: number) => {
@@ -932,6 +962,7 @@ export function ChatView({
                 <>
                   {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
                   {drawnTurns}
+                  {nowAfter === undefined && nowLine}
                   <Restored chat={id} working={working} lastUser={lastUser} />
                 </>
               )}
@@ -959,33 +990,6 @@ export function ChatView({
           <ChevronIcon size={14} />
           Latest
         </button>
-        <div className="yl-acc yl-thread__now" data-open={working || undefined} inert={!working}>
-          <div className="yl-acc__inner">
-            <div className="yl-now" role="status">
-              <span className="yl-now__mark">
-                {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
-              </span>
-              <span className="yl-now__doing">
-                {/* `still`: a new word mid-turn (the agent's text arrived) swapped letter by
-                    letter, the old word's letters flying out over the new one's: the line
-                    read "Th" doubled and blurred for most of a second. */}
-                {waiting ? (
-                  'Waiting for you'
-                ) : info?.doing ? (
-                  info.doing
-                ) : (
-                  <SwapText text={word} still />
-                )}
-              </span>
-              {info?.since ? <Clock since={info.since} /> : null}
-              {!waiting && <Stuck key={quietSince} since={quietSince} />}
-              <span className="yl-thread__gap" />
-              <button className="yl-now__stop yl-hov" onClick={() => stopChat(id)}>
-                <kbd>esc</kbd> to stop
-              </button>
-            </div>
-          </div>
-        </div>
         <ComputerRow chat={id} />
         <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
           <div className="yl-acc__inner">

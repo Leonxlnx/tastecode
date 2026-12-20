@@ -298,8 +298,17 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 /* In a narrow chat (a side panel open) the line keeps what is happening whole ("Waiting for you"
    was cut to "Wai…" beside the hint): the "esc to stop" hint goes first; the box's own Stop
    button stays, and Escape still stops. */
-.yl-thread__now > .yl-acc__inner {
+.yl-thread__now {
+  flex: none;
+  /* In the column under the message being answered: its mark on the steps' icon line. */
+  margin: -4px 0 -6px;
+  animation: yl-step-in 220ms ease-out backwards;
   container: yl-now / inline-size;
+}
+
+.yl-thread__now > .yl-now {
+  height: 28px;
+  padding: 0 0 0 0;
 }
 
 @container yl-now (width < 340px) {
