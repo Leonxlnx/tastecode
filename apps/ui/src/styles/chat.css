@@ -467,7 +467,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   align-items: flex-end;
   gap: 4px;
   align-self: flex-end;
-  max-width: min(86%, 600px);
+  max-width: min(80%, 540px);
   transform-origin: 100% 100%;
   animation: yl-bubble-in 420ms var(--nd-glide) backwards;
 }
@@ -520,6 +520,23 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   letter-spacing: -0.003em;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* TasteCode's: a new turn starts a little apart from the one before it, so turns read as units. */
+.yl-thread__col > * + * > .yl-msg:first-child {
+  margin-top: 8px;
+}
+
+/* A line of the prompt that is a list item (BULLET in items.tsx) hangs its marker, so its
+   wrapped lines start under the words, not under the dot. */
+.yl-msg__line {
+  display: block;
+}
+
+.yl-msg__li {
+  display: block;
+  padding-left: 1.05em;
+  text-indent: -1.05em;
 }
 
 /* A long prompt folds to its first seven lines, its words fading out within the last line and a
@@ -753,6 +770,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   overflow-wrap: anywhere;
 }
 
+/* TasteCode's: prose keeps a reading measure of about 75 characters; code blocks, tables,
+   pictures and diagrams still use the column's whole width. */
+.yl-md > :is(p, ul, ol, blockquote, h2, h3, h4, h5, h6) {
+  max-width: 620px;
+}
+
 .yl-md > :first-child {
   margin-top: 0;
 }
@@ -850,6 +873,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-md ol > li::marker {
+  color: var(--nd-text-2);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
@@ -954,8 +978,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-md blockquote {
   margin: 0 0 12px;
   padding: 1px 0 1px 15px;
-  border-left: 2px solid var(--yl-th-edge);
-  color: var(--nd-text-2);
+  border-left: 2px solid rgb(var(--yl-fg) / 16%);
+  color: color-mix(in oklab, var(--nd-text) 72%, var(--nd-text-2));
+}
+
+.yl-md blockquote > :last-child {
+  margin-bottom: 0;
 }
 
 .yl-md hr {
@@ -1662,6 +1690,21 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   min-width: 0;
   color: var(--nd-text);
   user-select: text;
+}
+
+/* A failed turn: a quiet notice of its own (after Sable's), the warm mark carrying the colour,
+   its way on a real secondary button. */
+.yl-turn[data-state='failed'] {
+  align-self: flex-start;
+  gap: 10px;
+  margin-top: 2px;
+  padding: 7px 8px 7px 12px;
+  border: 1px solid var(--yl-menu-line);
+  border-radius: 12px;
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 2.5%);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 /* A failed turn: its way on is a real secondary button, not a word. */
@@ -5061,9 +5104,9 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-navrail__mark[data-on] {
-  width: 12px;
+  width: 11px;
   background: var(--nd-text);
-  opacity: 0.85;
+  opacity: 0.6;
 }
 
 /* A form: a few questions answered at once, sent as the user's reply. */

@@ -993,7 +993,9 @@ export function UserMessage({
           <PromptFold long={long}>
             {item.parts.map((part, i) =>
               'text' in part ? (
-                <span key={i}>{bullets ? part.text.replace(BULLET, '$1• ') : part.text}</span>
+                <span key={i}>
+                  {promptLines(bullets ? part.text.replace(BULLET, '$1• ') : part.text)}
+                </span>
               ) : 'image' in part ? (
                 <PictureChip key={i} chat={chat} picture={part} n={imageNumber(item.parts, i)} />
               ) : (
@@ -1024,6 +1026,20 @@ export function UserMessage({
       )}
     </div>
   )
+}
+
+const LIST_LINE = /^\s*(?:[•*-]|\d{1,3}[.)])\s/
+
+/** A prompt's words as typed; where some lines are list items, each line on its own so a list
+    item hangs its marker (its wrapped lines start under its words). */
+export function promptLines(text: string): ReactNode {
+  const lines = text.split('\n')
+  if (!lines.some((line) => LIST_LINE.test(line))) return text
+  return lines.map((line, i) => (
+    <span key={i} className={LIST_LINE.test(line) ? 'yl-msg__li' : 'yl-msg__line'}>
+      {line || '​'}
+    </span>
+  ))
 }
 
 /** A long prompt's words in a box of their own, which folds and fades (the bubble's fill and

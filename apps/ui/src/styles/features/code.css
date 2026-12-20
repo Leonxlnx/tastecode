@@ -21,7 +21,9 @@
   align-items: center;
   gap: 2px;
   height: 34px;
+  margin-bottom: 8px;
   padding: 0 6px 0 15px;
+  box-shadow: inset 0 -1px rgb(var(--yl-fg) / 4.5%);
   user-select: none;
 }
 
@@ -144,16 +146,16 @@
 }
 
 .f-code-k {
-  color: light-dark(#6a4fd6, #c5b8ff);
+  color: light-dark(#6b58b8, #b9b0e0);
 }
 
 .f-code-s,
 .f-code-r {
-  color: light-dark(#9a5530, #efc6aa);
+  color: light-dark(#8a5a3e, #d9c0ae);
 }
 
 .f-code-n {
-  color: light-dark(#b23f78, #f2abc9);
+  color: light-dark(#9c4a72, #dbb0c4);
 }
 
 .f-code-a,
