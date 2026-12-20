@@ -26,6 +26,8 @@ import {
   hasBackup,
   KeepRestoreError,
   restoreBackup,
+  restoreTrouble,
+  unfinishedOperation,
   saveWork,
   writePatch,
 } from './run-keep.js'
@@ -487,20 +489,21 @@ export class RunGroups {
       if (group.keepingAt === undefined) continue
       const backup = group.keepBackup
       if (backup && hasBackup(backup)) {
-        const left = (() => {
+        const result = (() => {
           try {
             return restoreBackup(backup)
           } catch {
-            return ['(the list of files)']
+            return { left: ['(the list of files)'], changed: [] }
           }
         })()
-        if (left.length === 0) {
+        const trouble = restoreTrouble(result, backup)
+        if (!trouble) {
           rmSync(backup, { recursive: true, force: true })
           this.#table.stopKeeping(group.id, KEEP_INTERRUPTED_RESTORED)
         } else {
           this.#table.stopKeeping(
             group.id,
-            `${PRODUCT_NAME} closed during Keep and could not put back ${left.slice(0, 5).join(', ')}. Their earlier copies are in ${backup}.`,
+            `${PRODUCT_NAME} closed during Keep and put the folder back where nobody changed it since. ${trouble}`,
           )
         }
       } else {
@@ -636,6 +639,7 @@ export class RunGroups {
           this.#git,
           checkout.path,
           saveMessage(run.position, 'its checkout was removed'),
+          run.branch,
         ).catch((error: unknown) => {
           throw new Error(
             `This run's work could not be saved, so its checkout stays: ${errorText(error)}`,
@@ -699,6 +703,8 @@ export class RunGroups {
     const run = stored.runs.find((entry) => entry.threadId === threadId)
     if (!run) throw new Error('That chat is not a run of this group.')
     if (!run.baseCommit || !run.branch) throw new Error('This run has no changes to keep.')
+    if (this.#starting.has(groupId))
+      throw new Error('These runs are still starting. Keep one when all of them have started.')
     if (stored.sourceThreadId && BUSY.has(STATES[this.#reads.status(stored.sourceThreadId)])) {
       throw new Error(
         'The chat you started these runs from is still working. Wait for it or stop it, then keep a run.',
@@ -796,12 +802,18 @@ export class RunGroups {
         throw new Error(`This run's branch ${run.branch} is gone, so there is nothing to keep.`)
       return { repo: group.projectPath, commit: tip.stdout.trim() }
     }
+    const unfinished = await unfinishedOperation(this.#git, checkout.path)
+    if (unfinished)
+      throw new Error(
+        `Run ${run.position + 1} stopped in the middle of ${unfinished}, so its files may hold conflict markers. Finish or undo it in that run first. Nothing was changed.`,
+      )
     const dirty = await dirtySubmodules(this.#git, checkout.path)
     if (dirty.length > 0) throw submoduleRefusal(dirty)
     const saved = await saveWork(
       this.#git,
       checkout.path,
       saveMessage(run.position, `run ${run.position + 1} was kept`),
+      run.branch,
     ).catch((error: unknown) => {
       throw new Error(`This run's work could not be read: ${errorText(error)} Nothing was changed.`)
     })
@@ -821,7 +833,9 @@ export class RunGroups {
         this.#git,
         checkout.path,
         saveMessage(run.position, `run ${keptPosition + 1} was kept`),
+        run.branch,
       )
+
       if (saved) this.#table.update(groupId, run.position, toSaved(saved))
     } catch (error) {
       this.#table.update(groupId, run.position, {
