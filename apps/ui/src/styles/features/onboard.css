@@ -88,8 +88,8 @@
 .f-onboard__title {
   margin: 0;
   color: var(--nd-text);
-  font: 600 32px / 38px var(--font-ui);
-  letter-spacing: -0.025em;
+  font: 500 30px / 36px var(--font-ui);
+  letter-spacing: -0.02em;
   text-wrap: balance;
 }
 
@@ -137,8 +137,9 @@
 
 .f-onboard__step[data-hero] .f-onboard__title {
   font-size: 56px;
+  font-weight: 550;
   line-height: 60px;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.04em;
 }
 
 .f-onboard__step[data-hero] .f-onboard__lead {
@@ -803,7 +804,8 @@ button.f-onboard__row:hover,
 
 /* Marks carried in: the list stays put, its panel appears, each mark flies to its tile, and the
    row's name and action follow once it is nearly there. */
-.f-onboard__step[data-enter='forward'][data-carried] .f-onboard__body {
+.f-onboard__step[data-step='agents'][data-enter='forward'][data-carried] .f-onboard__body,
+.f-onboard__step[data-enter='forward'][data-carried] .f-onboard__from {
   animation: none;
 }
 
