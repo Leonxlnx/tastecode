@@ -941,6 +941,10 @@ export function demoReply(prompt: string, providerName: string) {
     thinking: `The user wrote "${shown}". This is the design sandbox, so I will look around briefly and answer with placeholder text that streams like a real reply.`,
     toolArgs: { pattern: keyword, path: 'apps/web/src' },
     toolOutput: 'apps/web/src/ui/Composer.tsx:118\napps/web/src/ui/Thread.tsx:2294',
-    answer: `This is a dummy answer from the design sandbox, streamed as ${providerName} would stream it. No provider ran and nothing left this browser tab.\n\nYou asked: “${shown}”\n\n- The prompt bar, sidebar and transcript are the real components.\n- This text arrives word by word through \`item.delta\` events, as in a real turn.\n- **Stop** ends the turn; a prompt sent meanwhile waits in the queue or steers it.\n\n\`\`\`ts\nconst sandbox = { provider: '${providerName}', streaming: true }\n\`\`\`\n\nEdit a stylesheet and Vite reloads it in place, so you can restyle this answer while it streams.`,
+    // "specimen" in the prompt: the reading specimen's answer three times, a long answer
+    // with headings, a table and code blocks to measure a stream by.
+    answer: /specimen/i.test(quoted)
+      ? [SPECIMEN_ANSWER, SPECIMEN_ANSWER, SPECIMEN_ANSWER].join('\n\n')
+      : `This is a dummy answer from the design sandbox, streamed as ${providerName} would stream it. No provider ran and nothing left this browser tab.\n\nYou asked: “${shown}”\n\n- The prompt bar, sidebar and transcript are the real components.\n- This text arrives word by word through \`item.delta\` events, as in a real turn.\n- **Stop** ends the turn; a prompt sent meanwhile waits in the queue or steers it.\n\n\`\`\`ts\nconst sandbox = { provider: '${providerName}', streaming: true }\n\`\`\`\n\nEdit a stylesheet and Vite reloads it in place, so you can restyle this answer while it streams.`,
   }
 }
