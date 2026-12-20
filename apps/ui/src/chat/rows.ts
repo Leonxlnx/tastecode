@@ -21,6 +21,9 @@ export type WorkRow = {
   end: TurnEnd
   /** The rows it replaces. */
   from: Row[]
+  /** What of `from` stays in sight under its line, in order (a plan, a notice, a question
+      still open): drawn as before, between the work and the answer. */
+  kept: Row[]
 }
 
 /** A row of the chat's own column: a finished turn's work comes as one row (`chatRowsOf`). */
@@ -61,7 +64,8 @@ const works = new WeakMap<ChatItem, WorkRow>()
 
 const isAnswer = (row: Row) => row.kind === 'item' && row.item.kind === 'text' && !row.item.plan
 /** What folds into a finished turn's work: its steps, the texts it wrote on the way (a plan
-    stays out: it has its own card to build from) and a question it asked and got answered. */
+    stays out: it has its own card to build from) and a question it asked and got answered.
+    What doesn't fold stays in sight under the work's line. */
 const folds = (row: Row) =>
   row.kind === 'steps' ||
   isAnswer(row) ||
@@ -70,8 +74,9 @@ const folds = (row: Row) =>
 /**
  * A turn that ended well, from `start` (its first row) to the rows' end: what came between
  * your message and the agent's last words becomes one work row (with nothing between, an
- * empty one: its line still stands over the answer). A turn with something that must stay in
- * sight (a notice, a plan) stays as it was. Only the
+ * empty one: its line still stands over the answer). What must stay in sight (a plan, a
+ * notice, a question still open) is not folded: it follows the work's line, in its order,
+ * over the answer. Only the
  * turn's tail moves (its answer), and a turn already folded is handed back as the same row
  * when its rows are the same objects (items are never changed in place): a settled turn costs
  * a comparison per row while an answer streams under it, no new arrays.
@@ -88,19 +93,27 @@ function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: nu
     was.from.length === to - from &&
     was.from.every((row, i) => row === rows[from + i])
   ) {
-    rows.splice(from, to - from, was)
+    rows.splice(from, to - from, was, ...was.kept)
     return
   }
   const inner = rows.slice(from, to) as Row[]
-  if (!inner.every(folds)) return
+  const kept = inner.filter((one) => !folds(one))
   // What the work opens to: thinking alone draws no step (Steps shows tools), so a turn that
   // only thought has nothing to open.
   const shown = inner.filter(
-    (one) => one.kind !== 'steps' || one.items.some((step) => step.kind === 'tool'),
+    (one) => folds(one) && (one.kind !== 'steps' || one.items.some((step) => step.kind === 'tool')),
   )
-  const row: WorkRow = { kind: 'work', id: `work:${end.id}`, rows: shown, turn, end, from: inner }
+  const row: WorkRow = {
+    kind: 'work',
+    id: `work:${end.id}`,
+    rows: shown,
+    turn,
+    end,
+    from: inner,
+    kept,
+  }
   works.set(end, row)
-  rows.splice(from, to - from, row)
+  rows.splice(from, to - from, row, ...kept)
 }
 
 const isUserRow = (row: Row) => row.kind === 'item' && row.item.kind === 'user'
