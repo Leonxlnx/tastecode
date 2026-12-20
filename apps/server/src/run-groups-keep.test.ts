@@ -140,10 +140,14 @@ function hashFolder(folder: string): string {
 
 const PROMPT = 'Make the cart survive a sign-out.'
 
-/** Whether two paths are the same folder (macOS hands out /var for /private/var). */
+/** Whether two paths are the same folder (macOS hands out /var for /private/var, Windows runners an 8.3 short name). */
 function isFolder(a: string, b: string): boolean {
   try {
-    return realpathSync(a) === realpathSync(b)
+    const real = (p: string) => {
+      const full = realpathSync.native(p)
+      return process.platform === 'win32' ? full.toLowerCase() : full
+    }
+    return real(a) === real(b)
   } catch {
     return false
   }
