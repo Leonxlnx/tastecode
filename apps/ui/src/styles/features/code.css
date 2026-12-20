@@ -12,20 +12,49 @@
 /* Beside his Copy pill, in his block's corner, under the pointer or the keys as it is: the
    language (quiet words on the code's grey), Wrap and Download, each his pill (white, his
    card edge, 22px), Copy in his place at the end. Wrap, while it's on, takes the ink. */
+/* A code block's own quiet header (after Sable's): the language on the left, Copy on the right
+   in the third text colour, always there; Wrap and Download join it under the pointer or the
+   keys. No band and no rule: the header is the block's own surface. A diagram's bar
+   (Mermaid.tsx) still floats over its drawing. */
 .f-code-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 0 6px 0 15px;
+  user-select: none;
+}
+
+.f-mermaid > .f-code-bar {
   position: absolute;
   top: 6px;
   right: 6px;
-  display: flex;
-  align-items: center;
+  height: auto;
+  padding: 0;
   gap: 4px;
   opacity: 0;
-  user-select: none;
   transition: opacity 120ms ease;
 }
 
-.yl-md__code:hover .f-code-bar,
-.f-code-bar:focus-within {
+.f-mermaid:hover > .f-code-bar,
+.f-mermaid > .f-code-bar:focus-within {
+  opacity: 1;
+}
+
+.f-code-gap {
+  flex: 1;
+}
+
+.f-code-bar > .f-code-pill:not([data-copy]) {
+  opacity: 0;
+  transition:
+    opacity 120ms ease,
+    color var(--dur-hover) ease;
+}
+
+.yl-md__code:hover .f-code-pill,
+.f-code-bar:focus-within .f-code-pill,
+.f-code-bar > .f-code-pill[aria-pressed='true'] {
   opacity: 1;
 }
 
@@ -52,30 +81,46 @@
 }
 
 .f-code-lang {
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 7px;
-  background: var(--yl-code-bg);
+  min-width: 0;
+  overflow: hidden;
   color: var(--nd-text-3);
-  font: 400 11.5px / 22px var(--font-ui);
+  font: 500 12px / 34px var(--font-ui);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .f-code-pill {
-  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
   padding: 0 8px;
-  border-radius: 7px;
-  background: var(--yl-paper);
-  color: var(--nd-text-2);
-  font: 500 11.5px / 1 var(--font-ui);
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-3);
+  font: 500 12px / 1 var(--font-ui);
   white-space: nowrap;
-  box-shadow: var(--yl-card-edge);
-  transition: color var(--dur-hover) ease;
+  transition:
+    color var(--dur-hover) ease,
+    background-color var(--dur-hover) ease;
 }
 
 .f-code-pill:hover,
-.f-code-pill[aria-pressed='true'] {
+.f-code-pill[aria-pressed='true'],
+.f-code-pill[data-copied] {
+  background: rgb(var(--yl-fg) / 6%);
   color: var(--nd-text);
+}
+
+.f-mermaid .f-code-pill {
+  background: var(--yl-paper);
+  box-shadow: var(--yl-card-edge);
+}
+
+.f-code-icon {
+  display: grid;
+  place-items: center;
+  animation: yl-act-in 220ms var(--nd-glide);
 }
 
 .f-code-pill:focus-visible {

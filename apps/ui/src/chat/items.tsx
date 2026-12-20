@@ -622,6 +622,7 @@ function CopyAct({ text, hints }: { text: () => string; hints: boolean }) {
       <span className="yl-act__icon" key={String(done)}>
         {done ? <CheckIcon size={14} /> : <DuplicateIcon size={14} />}
       </span>
+      {done && <span className="yl-act__said">Copied</span>}
     </Act>
   )
 }
@@ -921,6 +922,8 @@ export function UserMessage({
   const { near, on } = useNear()
   const plain = item.parts.every((part) => 'text' in part)
   const bullets = useBullets()
+  const [open, setOpen] = useState(false)
+  const long = isLongPrompt(wordsOf(item))
   if (shown)
     return (
       <EditMessage
@@ -981,7 +984,12 @@ export function UserMessage({
           </div>
         )}
         {item.queued && waits?.acts(near)}
-        <div className="yl-msg__bubble" ref={bubble}>
+        <div
+          className="yl-msg__bubble"
+          ref={bubble}
+          data-long={long || undefined}
+          data-open={(long && open) || undefined}
+        >
           {item.parts.map((part, i) =>
             'text' in part ? (
               <span key={i}>{bullets ? part.text.replace(BULLET, '$1• ') : part.text}</span>
@@ -996,11 +1004,34 @@ export function UserMessage({
           )}
         </div>
       </div>
+      {long && (
+        <button
+          className="yl-msg__more yl-hov"
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open)
+            if (open) bubble.current?.scrollIntoView({ block: 'nearest' })
+          }}
+        >
+          {open ? 'Show less' : 'Show more'}
+          <ChevronIcon size={14} />
+        </button>
+      )}
       {item.queued && (
         <span className="yl-msg__note">{waits?.note ?? 'Goes when this turn ends'}</span>
       )}
     </div>
   )
+}
+
+/** A prompt this long folds to its first lines, with Show more under it (after Sable: more
+    than 18 lines or 1,400 characters). Read from the text, never from the layout. */
+export function isLongPrompt(text: string): boolean {
+  if (text.length > 1400) return true
+  let lines = 1
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1))
+    if (++lines > 18) return true
+  return false
 }
 
 export function Question({ chat, item }: { chat: string; item: Of<'question'> }) {
