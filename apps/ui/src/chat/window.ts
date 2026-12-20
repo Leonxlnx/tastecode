@@ -13,7 +13,8 @@
  *   take no space: they're drawn STEP at a time as you near the top, the way a long chat's
  *   earlier turns come in from the server (ChatView's OLDER_NEAR).
  * - With find open every turn is drawn: FindBar searches the page.
- * - Chats of FIRST_TURNS or fewer are drawn whole, as before.
+ * - Chats of FIRST_TURNS or fewer are drawn whole, as before, unless their column is very
+ *   tall (TALL_PX: a few long replies).
  *
  * Nothing here runs per streamed piece: `update` runs on scroll, when the number of turns
  * changes and when find closes.
@@ -24,12 +25,17 @@ import { flushSync } from 'react-dom'
 /** Turns drawn when a long chat opens: more than the newest turns it comes with from the
     server (NEWEST_TURNS, 30), so it opens as before. */
 export const FIRST_TURNS = 40
+/** A long chat (more turns than FIRST_TURNS, or earlier ones still on the server) opens with
+    only its newest OPEN_TURNS drawn, and STEP more at a time before the first paint until the
+    screen and a margin are full: its newest 30 turns laid out at once made one frame of 320 to
+    440 ms (a chat of 400 or 2,000 messages, CPU x1). */
+const OPEN_TURNS = 8
 /** The newest turns, always drawn. */
 const TAIL = 2
 /** Turns never drawn here, drawn at a time as you near the top. */
 const STEP = 10
-/** Prepended turns drawn at once when the column starts at the chat's first turn (a page of
-    earlier turns from the server comes in whole, as before). */
+/** Prepended turns of which STEP are drawn at once when the column starts at the chat's first
+    turn (a page of earlier turns from the server, as you scroll up). */
 const PAGE = 50
 /** After turns came back, how long the turn at the top of the screen is kept in place while
     what came back settles (a picture in it loads, a code block is painted). */
@@ -40,6 +46,16 @@ const SETTLE_MS = 2000
 const QUIET_MS = 1000
 /** Nearer the end than this, the column follows the end (follow.ts) and nothing is kept. */
 const FOLLOWING = 48
+/** A chat of FIRST_TURNS or fewer whose column is taller than this (and than TALL_VIEWS
+    screens) is drawn near the screen as a long chat is: a few long replies (code, logs) made
+    every frame of the next answer slower, as each was laid out again while it streamed
+    (four 18,000-character code replies: frames 76 to 183 ms at CPU x4, flat with them out of
+    the page). */
+const TALL_PX = 12000
+const TALL_VIEWS = 8
+
+const tall = (box: HTMLElement) =>
+  box.scrollHeight > Math.max(TALL_PX, TALL_VIEWS * box.clientHeight)
 
 export type Span = {
   /** The first drawn turn. */
@@ -73,6 +89,9 @@ type Win = {
   gap: number
   /** A chat of FIRST_TURNS or fewer drawn in part: narrowed before it rested, until all of it is drawn again. */
   part: boolean
+  /** A chat just opened with its newest OPEN_TURNS: more are drawn before the first paint
+      until the screen is full. */
+  fill?: boolean
 }
 
 const BLANK: Win = {
@@ -214,6 +233,7 @@ function turnTop(col: HTMLElement, key: string, base: number) {
 export function useTurnWindow({
   count,
   keyOf,
+  more = false,
   finding,
   scroller,
   column,
@@ -223,6 +243,8 @@ export function useTurnWindow({
   count: number
   /** A turn's key (its first row's). */
   keyOf: (turn: number) => string
+  /** The chat has earlier turns still on the server (a long chat). */
+  more?: boolean
   finding: boolean
   scroller: RefObject<HTMLElement | null>
   column: RefObject<HTMLElement | null>
@@ -249,7 +271,9 @@ export function useTurnWindow({
     if (win.from === null || from < 0 || to < 0 || tail < 0) {
       // A chat opening (or what was drawn is gone: a turn was restored or sent again in
       // other words): its newest turns, with space above for any drawn before.
-      from = count > FIRST_TURNS ? count - FIRST_TURNS : 0
+      const start = count > FIRST_TURNS ? count - FIRST_TURNS : 0
+      from =
+        (more || count > FIRST_TURNS) && count - OPEN_TURNS > start ? count - OPEN_TURNS : start
       let above = 0
       for (let i = 0; i < from; i++) above += sizes.get(keyOf(i)) ?? 0
       setWin({
@@ -258,11 +282,21 @@ export function useTurnWindow({
         fromAt: from,
         above: above > 0 ? above - win.gap : null,
         gap: win.gap,
+        part: count <= FIRST_TURNS && from > 0,
+        fill: from > start,
       })
     } else if (from > 0 && win.fromAt === 0 && win.from !== null && from <= PAGE) {
-      // Earlier turns came in above the chat's first turn: drawn at once, as before.
-      setWin({ ...win, from: keyOf(0), fromAt: 0 })
-      span = { from: 0, to, tail, above: win.above, between: win.between }
+      // Earlier turns came in above the chat's first turn: the newest STEP of them are drawn
+      // at once, the rest STEP at a time as you near the top (a page of 30 drawn at once made
+      // one frame of 250 to 550 ms each time one came in while scrolling up).
+      const first = Math.max(0, from - STEP)
+      setWin({
+        ...win,
+        from: keyOf(first),
+        fromAt: first,
+        part: win.part || (count <= FIRST_TURNS && first > 0),
+      })
+      span = { from: first, to, tail, above: win.above, between: win.between }
     } else {
       span = { from, to, tail, above: win.above, between: win.between }
       // Earlier turns came in: where the drawn ones are now, so they're found at once again.
@@ -270,6 +304,36 @@ export function useTurnWindow({
         setWin({ ...win, fromAt: from, toAt: to, tailAt: tail })
     }
   }
+
+  // A chat just opened with its newest OPEN_TURNS: STEP more, before the first paint, until
+  // the screen and a margin above it are full (or its newest FIRST_TURNS are drawn). An update
+  // in a layout effect is drawn again before the browser paints.
+  useLayoutEffect(() => {
+    if (!win.fill || finding || win.all) return
+    const box = scroller.current
+    const col = column.current
+    const now = at(win.from, win.fromAt)
+    const start = count > FIRST_TURNS ? count - FIRST_TURNS : 0
+    const space = col?.querySelector(':scope > [data-space="above"]')
+    const drawnHeight =
+      (col?.getBoundingClientRect().height ?? 0) - (space?.getBoundingClientRect().height ?? 0)
+    const need = box ? box.clientHeight + Math.max(600, box.clientHeight * 1.5) : 0
+    if (!box || !col || now <= start || drawnHeight >= need) {
+      setWin((was) => (was.fill ? { ...was, fill: false } : was))
+      return
+    }
+    const from = Math.max(start, now - STEP)
+    let above = 0
+    for (let i = 0; i < from; i++) above += sizes.get(keyOf(i)) ?? 0
+    setWin({
+      ...win,
+      from: keyOf(from),
+      fromAt: from,
+      above: above > 0 ? above - win.gap : null,
+      part: count <= FIRST_TURNS && from > 0,
+      fill: from > start,
+    })
+  })
 
   const live = useRef({ count, keyOf, finding, win, span, resting })
   useLayoutEffect(() => {
@@ -298,7 +362,7 @@ export function useTurnWindow({
       const box = scroller.current
       const col = column.current
       if (!box || !col || n === 0 || busy || out) return
-      if (n <= FIRST_TURNS && !tight && !was.part) {
+      if (n <= FIRST_TURNS && !tight && !was.part && !tall(box)) {
         if (was.all) flushSync(() => setWin({ ...was, all: false }))
         return
       }

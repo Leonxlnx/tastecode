@@ -293,18 +293,24 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-19 dev 520f70966; the fix rounds of 19 December landed 47 pull requests after
-          #3210: Office files opened marked as downloaded, a limit reset that asks first, Background
-          tasks with Stop, folders in replies as links, charts drawn once, the chat's follow of a
-          streaming answer, narrow widths, first-start words and tests made deterministic; the night
-          to 19 December (run 7) landed seventeen pull requests: formulas in replies, "Reply before
+          >2026-12-20 dev f031b02c4; the evening of 19 December and the night to 20 December landed
+          25 pull requests after #3264: long chats that open and scroll without long frames, a
+          message whose chat could not start kept in that chat and over a restart, a change of agent
+          that waits for the running turn, 100 % zoom on a fresh profile, Cursor and CLI sign-ins
+          that end, formulas decided by whether they read as mathematics, Grok web-search rows and a
+          faster Undo; 26 drafts of that night wait on Leon (25 stacked in preview/1220, #3308
+          against main); the fix rounds of 19 December landed 47 pull requests after #3210: Office
+          files opened marked as downloaded, a limit reset that asks first, Background tasks with
+          Stop, folders in replies as links, charts drawn once, the chat's follow of a streaming
+          answer, narrow widths, first-start words and tests made deterministic; the night to 19
+          December (run 7) landed seventeen pull requests: formulas in replies, "Reply before
           working", the app's tools named by what they do, a folder dropped on the sidebar as a
           project and fixes to steps, menus, imports, limits and Files; the 38 further drafts of
           that night merged through #3209 after Leon's yes on 19 December, and #3208 after them;
           phone pairing, the smoother follow of a streaming answer and three more drafts wait
           (#3057, #3066, #3119, #3065, #3103, #3104); run 6 landed Leon's items 2 to 8 and 100 pull
           requests from 05b8a72ca to 34d762802, the build of 18 December for Leon's machine, and
-          this docs commit makes dev one commit newer than 520f70966, on dev since 3317d2ad6 the
+          this docs commit makes dev one commit newer than f031b02c4, on dev since 3317d2ad6 the
           luneri-ui landing (PR #2712, base 26f261e61) · the launch is delayed (Leon, 15 December,
           about 00:30) · parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f ·
           main dd8f4264</span
@@ -1603,6 +1609,115 @@
           <a href="https://github.com/Leonxlnx/tastecode/pull/3261">#3261</a>); Codex persistent's
           one real turn is recorded (<a href="https://github.com/Leonxlnx/tastecode/pull/3221"
             >#3221</a
+          >).
+        </p>
+        <p class="sub">
+          Evening of 19 December and the night to 20 December, dev f031b02c4: 25 pull requests
+          landed after <a href="https://github.com/Leonxlnx/tastecode/pull/3264">#3264</a>. Changes:
+          Undo, Keep and Put back change their row at once, reading only that file again (median 60
+          ms in a packaged copy, before about 1.5 s;
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3248">#3248</a>). Release build: the
+          chat import lists no chats of an agent the build does not offer (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3265"
+            >#3265</a
+          >), an old API key chat names OpenCode only where the build offers it (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3266"
+            >#3266</a
+          >) and the docs say a release build offers Claude Code, Codex, Grok and Cursor (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3267"
+            >#3267</a
+          >). Sign-in: Cursor's sign-in reads the link cursor-agent login prints and the app opens
+          the page itself (<a href="https://github.com/Leonxlnx/tastecode/pull/3278">#3278</a>); a
+          CLI sign-in whose tool stays open (Antigravity) ends once the account reads signed in,
+          read every 6 s (<a href="https://github.com/Leonxlnx/tastecode/pull/3297">#3297</a>).
+          Chat: a dollar formula is drawn when its body reads as mathematics, so $f(x)$ is drawn and
+          prices stay text (a corpus of 104 cases,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3290">#3290</a>); a Grok web search
+          row reads "Search the web" with its query and opens to what was found (field names from
+          Grok's own client, no real Grok run,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3295">#3295</a>); an agent that thinks
+          or runs a step is never called "Quiet" (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3276"
+            >#3276</a
+          >); the chat keeps following a long answer when text came in before its own scroll (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3318"
+            >#3318</a
+          >). Start: a fresh profile opens at 100 % zoom (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3274"
+            >#3274</a
+          >); Claude Code's start keeps its minute and its MCP servers get 30 s of their own, so a
+          slow or failing one no longer refuses the message (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3280"
+            >#3280</a
+          >); a new chat whose start fails stays in the sidebar, marked failed, with its message
+          back in its own box, never joined with another chat's, and the empty folder the refused
+          start made is removed (<a href="https://github.com/Leonxlnx/tastecode/pull/3283">#3283</a
+          >); that chat and its words come back after an app restart (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3306"
+            >#3306</a
+          >). Long chats and many chats: a short chat of very long replies uses the turn window (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3302"
+            >#3302</a
+          >), Show more in a sidebar project builds only the rows near the visible part (a 2,802 ms
+          frame became 47 ms with 2,000 chats,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3303">#3303</a>), a long chat opens
+          with only the turns that fill the screen (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3305"
+            >#3305</a
+          >) and a page of earlier turns is drawn a few at a time while scrolling up (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3307"
+            >#3307</a
+          >). Changing the agent in a chat: the switch line names the agent and model as the model
+          menu does (<a href="https://github.com/Leonxlnx/tastecode/pull/3304">#3304</a>) and stands
+          above the message that asked for it (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3310"
+            >#3310</a
+          >); a message sent to another agent while a turn runs waits for that turn to end and then
+          goes to the agent picked (<a href="https://github.com/Leonxlnx/tastecode/pull/3311"
+            >#3311</a
+          >), and Send now on it stops the turn at once (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3315"
+            >#3315</a
+          >); picking an API connection's model in an agent's chat says the chat can't move there
+          instead of sending to the old agent (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3313"
+            >#3313</a
+          >). Desktop: notifications held during computer use survive one that fails, and at most
+          the newest 20 are held (<a href="https://github.com/Leonxlnx/tastecode/pull/3309">#3309</a
+          >); the Office hold's helper uses 1.1 to 1.4 s of processor time a minute instead of 4.5
+          to 5.4 s and has its two missing tests (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3314"
+            >#3314</a
+          >). Open drafts that wait on Leon, not merged: the night's look drafts and parallel runs,
+          stacked in preview/1220 (<a href="https://github.com/Leonxlnx/tastecode/pull/3275"
+            >#3275</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3277">#3277</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3279">#3279</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3281">#3281</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3282">#3282</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3284">#3284</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3285">#3285</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3286">#3286</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3287">#3287</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3288">#3288</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3289">#3289</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3291">#3291</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3292">#3292</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3293">#3293</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3294">#3294</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3296">#3296</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3298">#3298</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3299">#3299</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3300">#3300</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3301">#3301</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3312">#3312</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3316">#3316</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2806">#2806</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2808">#2808</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/2809">#2809</a>), and the fix that
+          undoes the clicked copy of repeated lines, against main (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3308"
+            >#3308</a
           >).
         </p>
         <p class="sub">

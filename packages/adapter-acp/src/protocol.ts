@@ -161,6 +161,7 @@ const ToolCallFields = {
   content: nullish(z.array(ToolCallContentSchema)),
   locations: nullish(z.array(z.object({ path: z.string().optional(), line: nullish(z.number()) }))),
   rawInput: z.json().optional(),
+  rawOutput: z.json().optional(),
 }
 
 export const ToolCallFieldsSchema = z.object(ToolCallFields)

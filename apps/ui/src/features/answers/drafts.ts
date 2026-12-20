@@ -7,6 +7,7 @@
  */
 import type { ChatDraftMessage, ChatPart } from '@yolren/contracts'
 import { host } from '../../host'
+import { keepDraft, keptDraft } from '../drafts/kept'
 import { keepPath } from './paths'
 
 // Holds the window's state: a hot update reloads the page instead (the chat store does).
@@ -35,6 +36,13 @@ export function handedBack(message: ChatDraftMessage) {
     : message.chat
   const was = waiting.get(key)
   waiting.set(key, was ? joined(was, message) : message)
+  // A chat's own: its words are kept as the box's draft at once, so a restart before the box
+  // takes them (a new chat whose start failed outlives the window) finds them in its box. Not
+  // over a draft kept already: the box takes this message after it, and keeps what it holds.
+  if (!message.gone && !keptDraft(key)) {
+    const words = message.parts.map((part) => ('text' in part ? part.text : '')).join('')
+    if (words.trim()) keepDraft(key, words)
+  }
   for (const listener of listeners) listener()
 }
 

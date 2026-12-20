@@ -101,8 +101,12 @@ export function followEnd(
     frame = requestAnimationFrame(tick)
   }
   const onScroll = () => {
+    // Its own scroll is never the reader's, with a frame asked for or not: the scroll event
+    // comes in the next frame, and text laid out by then (a long frame on a slow machine) put
+    // the end more than NEAR away, so the follower stopped following for the rest of the answer.
+    if ((frame || stuck) && Math.abs(box.scrollTop - put) <= 2)
+      return onFar?.(end() - box.scrollTop)
     if (frame) {
-      if (Math.abs(box.scrollTop - put) <= 2) return onFar?.(end() - box.scrollTop)
       cancelAnimationFrame(frame)
       frame = 0
     }

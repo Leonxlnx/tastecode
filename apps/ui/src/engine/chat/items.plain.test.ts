@@ -41,3 +41,25 @@ describe('rows in plain words', () => {
     })
   })
 })
+
+describe('a web search row of any agent', () => {
+  it('names the query and opens to what was found (the text the ACP adapter writes for Grok)', () => {
+    const row = toolRow(
+      'w',
+      {
+        id: 'w',
+        turnId: 't',
+        type: 'tool_call',
+        status: 'completed',
+        createdAt: 0,
+        text: 'WebSearch\n{"query":"Node.js LTS version"}\nhttps://nodejs.org/en/about/previous-releases',
+      },
+      CWD,
+    )
+    expect(row).toMatchObject({
+      title: 'Search the web',
+      detail: 'Node.js LTS version',
+      output: 'https://nodejs.org/en/about/previous-releases',
+    })
+  })
+})
