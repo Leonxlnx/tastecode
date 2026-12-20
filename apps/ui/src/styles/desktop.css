@@ -2270,6 +2270,36 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   .yl-chat[data-docked] .yl-chat__row {
     padding-bottom: 6px;
   }
+
+  /* Beside send the effort keeps its word (a bare chevron read as unfinished, 19 Dec at 903 px
+     with a panel open): when the model and its effort do not fit, the effort goes under the
+     model, right-aligned beside send. */
+  .yl-chat[data-docked] .yl-chat__model {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 2px;
+  }
+
+  .yl-chat[data-docked] .yl-chat__model > .nd-effort-trigger {
+    flex: none;
+  }
+}
+
+/* Narrower still: no hairline left at a line's end, and the two buttons hold their words more
+   closely, so a short pair (Opus 5.5, High) still shares one line beside send. */
+@container yl-chat (width < 256px) {
+  .yl-chat[data-docked] .yl-chat__model {
+    column-gap: 2px;
+  }
+
+  .yl-chat[data-docked] .yl-chat__model > .yl-chat__sep {
+    display: none;
+  }
+
+  .yl-chat[data-docked] .yl-chat__model .yl-chat__part--model,
+  .yl-chat[data-docked] .yl-chat__model .nd-effort-trigger {
+    padding-inline: 6px 4px;
+  }
 }
 
 /* Send takes room on the first line here, so Creatify and the permissions go to their icons a
