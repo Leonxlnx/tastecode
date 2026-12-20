@@ -4,7 +4,16 @@
  * here, and the first project. Nothing here starts a sign-in, an install, an import or a clone
  * by itself: each starts only from its own button.
  */
-import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import type { Agent, AgentChoice, AgentRun, SignInTerminal } from '@yolren/contracts'
 import { cancelSignIn, nameOf, signIn as signInTo, useAgents } from '../../agents'
 import { pickFolder } from '../../host'
@@ -36,6 +45,8 @@ export type StepAction = { label: string; run: () => void; disabled?: boolean; a
 
 export type StepView = {
   title: string
+  /** Beside the title (the chats step: the marks of the agents the chats come from). */
+  aside?: ReactNode
   lead?: string
   body?: ReactNode
   /** What Enter does; none while there is nothing to go on with yet. */
@@ -60,7 +71,11 @@ export type StepMoves = {
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`
 
-/** The agents' marks in a row under the welcome's line: what the app brings together. */
+/** An agent's mark keeps this key on every step, so it can fly from one step to the next. */
+const carryOf = (id: string) => `agent:${id}`
+
+/** The agents' marks in a row under the welcome's line: what the app brings together. They
+    gather from outside into the row (`--off`: how far from its middle a mark sits). */
 function WelcomeAgents() {
   const setup = useSetup()
   const shown = firstStartRoster(setup.roster)
@@ -70,7 +85,8 @@ function WelcomeAgents() {
         <li
           key={choice.id}
           className="f-onboard__mark-agent"
-          style={{ '--at': at } as CSSProperties}
+          data-carry={carryOf(choice.id)}
+          style={{ '--off': at - (shown.length - 1) / 2 } as CSSProperties}
           title={choice.name}
         >
           <ProviderLogo src={markOf(choice)} />
@@ -234,33 +250,88 @@ function SignInPanel({
   )
 }
 
+/** A press on Sign in answers in the same frame: the row waits for the browser at once, before
+    the agent reports that its sign-in started (or after a few seconds without word, it lets go). */
+function usePressed(account: Agent['accounts'][number] | undefined) {
+  const [pressed, setPressed] = useState(false)
+  const answered = !!account?.signingIn || !!account?.signedIn || !!account?.problem
+  useEffect(() => {
+    if (!pressed) return
+    if (answered) return setPressed(false)
+    const stop = setTimeout(() => setPressed(false), 8000)
+    return () => clearTimeout(stop)
+  }, [pressed, answered])
+  return [pressed && !answered, () => setPressed(true)] as const
+}
+
 function AgentRow({ choice, agent, run }: { choice: AgentChoice; agent?: Agent; run?: AgentRun }) {
-  const state = rowState(choice, agent, run)
   const account = agent?.accounts.find((one) => one.id === agent.active)
+  const [pressed, press] = usePressed(account)
+  const found = rowState(choice, agent, run)
+  const state: RowState =
+    pressed && agent && account
+      ? {
+          tone: 'busy',
+          text: 'Waiting for your browser',
+          act: {
+            label: 'Cancel',
+            aria: `Stop signing in to ${choice.name}`,
+            run: () => cancelSignIn(agent.id, account.id),
+          },
+        }
+      : found
+  // A state that changes after the row is up lands (the cell swaps, a sign-in lights the mark);
+  // the row's first state just arrives with the step.
+  const up = useRef(false)
+  const was = useRef(state.tone)
+  const item = useRef<HTMLLIElement>(null)
+  useLayoutEffect(() => {
+    if (up.current && was.current !== 'ready' && state.tone === 'ready' && item.current) {
+      delete item.current.dataset.landed
+      void item.current.offsetWidth
+      item.current.dataset.landed = ''
+    }
+    was.current = state.tone
+    up.current = true
+  }, [state.tone])
+  const act = state.act
+  const onAct =
+    act && act.label === 'Sign in'
+      ? () => {
+          press()
+          act.run()
+        }
+      : act?.run
   return (
-    <li className="f-onboard__agent" data-tone={state.tone}>
+    <li className="f-onboard__agent" data-tone={state.tone} data-agent={choice.id} ref={item}>
       <div className="f-onboard__row">
-        <span className="f-onboard__logo">
+        <span className="f-onboard__logo" data-carry={carryOf(choice.id)}>
           <ProviderLogo src={markOf(choice)} />
         </span>
         <span className="f-onboard__name">{choice.name}</span>
-        {state.text && (
-          <span className="f-onboard__state" title={state.hint}>
-            {state.tone === 'ready' && <CheckIcon size={14} />}
-            {state.tone === 'busy' && <RunningIcon kind="chase" />}
-            {state.text}
-          </span>
-        )}
-        {state.act && (
-          <button
-            className="f-onboard__act"
-            data-quiet={state.act.label === 'Cancel' || undefined}
-            aria-label={state.act.aria}
-            onClick={state.act.run}
-          >
-            {state.act.label}
-          </button>
-        )}
+        <span
+          className="f-onboard__cell"
+          key={`${state.tone}:${state.text ?? ''}:${act?.label ?? ''}`}
+          data-swap={up.current || undefined}
+        >
+          {state.text && (
+            <span className="f-onboard__state" title={state.hint}>
+              {state.tone === 'ready' && <CheckIcon size={14} />}
+              {state.tone === 'busy' && <RunningIcon kind="chase" />}
+              {state.text}
+            </span>
+          )}
+          {act && (
+            <button
+              className="f-onboard__act"
+              data-quiet={act.label === 'Cancel' || undefined}
+              aria-label={act.aria}
+              onClick={onAct}
+            >
+              {act.label}
+            </button>
+          )}
+        </span>
       </div>
       {run?.phase === 'running' && (
         <span
@@ -319,12 +390,33 @@ function agentsView(moves: StepMoves): StepView {
   }
 }
 
+/** Beside the chats step's title: the marks of the agents signed in on the step before, the
+    places the chats come from. They fly here from their rows. */
+function ChatsFrom() {
+  const setup = useSetup()
+  const { agents } = useAgents()
+  const signed = firstStartRoster(setup.roster).filter((choice) =>
+    agents.find((one) => one.id === choice.id)?.accounts.some((one) => one.signedIn),
+  )
+  if (signed.length === 0) return null
+  return (
+    <span className="f-onboard__from" aria-hidden>
+      {signed.map((choice) => (
+        <span key={choice.id} className="f-onboard__from-mark" data-carry={carryOf(choice.id)}>
+          <ProviderLogo src={markOf(choice)} />
+        </span>
+      ))}
+    </span>
+  )
+}
+
 function useChatsView(moves: StepMoves): StepView {
   const imports = useImports()
   const [actions, setActions] = useState<PickerActions | null>(null)
   const offer = offerOf(imports)
   const looking = !imports.known || imports.scanning
   const title = 'Bring your chats along'
+  const aside = <ChatsFrom />
   const leave = () => {
     answerImportOffer()
     moves.next()
@@ -333,6 +425,7 @@ function useChatsView(moves: StepMoves): StepView {
   if (looking && !actions)
     return {
       title,
+      aside,
       lead: 'Looking for chats other agents saved on this computer.',
       body: (
         <p className="f-onboard__looking" role="status">
@@ -344,12 +437,14 @@ function useChatsView(moves: StepMoves): StepView {
   if (offer.total === 0 && !actions?.done && imports.job?.state !== 'running')
     return {
       title,
+      aside,
       lead: 'No chats from other agents on this computer.',
       primary: { label: 'Continue', run: leave },
     }
   const done = !!actions?.done
   return {
     title,
+    aside,
     body: (
       <ImportPicker
         listHeight={300}
@@ -441,7 +536,7 @@ function useProjectView(moves: StepMoves): StepView {
   ]
   return {
     title: 'Pick a first project',
-    lead: 'The folder your agents work in. You can add more any time.',
+    lead: 'Where your agents work. You can add more later.',
     body: (
       <div className="f-onboard__list" role="radiogroup" aria-label="First project">
         {rows.map((one, at) => (
@@ -451,6 +546,7 @@ function useProjectView(moves: StepMoves): StepView {
             role="radio"
             aria-checked={picked?.id === one.id}
             data-on={picked?.id === one.id || undefined}
+            data-group={at < 3 ? 'ways' : 'recent'}
             data-recent={at === 3 || undefined}
             onClick={one.run}
           >
