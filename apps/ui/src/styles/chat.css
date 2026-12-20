@@ -5226,3 +5226,8 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   opacity: 0.35;
   cursor: default;
 }
+
+/* TasteCode's: a selection in the transcript in the logo's violet, not the system's blue. */
+.yl-thread__col ::selection {
+  background: light-dark(rgb(118 86 230 / 20%), rgb(170 150 255 / 30%));
+}
