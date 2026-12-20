@@ -429,6 +429,7 @@ function EffortPopup(
           ? `opacity ${settle}ms ease ${wait}ms, ${ROW_HOVER}`
           : `opacity 0s, ${ROW_HOVER}`
     }
+    uncover()
     flushSync(props.onLeaving)
     const done = () => {
       for (const item of row) item.style.transition = ''
@@ -480,6 +481,33 @@ function EffortPopup(
     })
     track.current?.focus({ preventScroll: true })
   }, [])
+
+  // Never half over another control: what the open control (the slider and the mode's pill) would
+  // touch in the chat box, beyond the model row it replaces, is gone while it is open, as the
+  // model row is (data-effort-covered); it comes back as the control closes.
+  const under = useRef<HTMLElement[]>([])
+  const uncover = () => {
+    for (const one of under.current) one.removeAttribute('data-effort-under')
+    under.current = []
+  }
+  useLayoutEffect(() => {
+    if (!place) return
+    const from = place.left - (props.modeRow ? MODE_W + MODE_GAP : 0) - 4
+    const to = place.left + W + 4
+    const scope = anchor.closest<HTMLElement>('form, .yl-chat') ?? anchor.parentElement
+    const row = anchor.closest('.nd-model')
+    for (const one of scope?.querySelectorAll<HTMLElement>('button, [role="button"], a[href]') ??
+      []) {
+      if (row?.contains(one) || panel.current?.contains(one) || one.closest('[data-effort-under]'))
+        continue
+      const r = one.getBoundingClientRect()
+      if (!r.width || r.right <= from || r.left >= to) continue
+      if (r.bottom <= place.top - TAB_H || r.top >= place.top + H) continue
+      one.setAttribute('data-effort-under', '')
+      under.current.push(one)
+    }
+    return uncover
+  }, [place])
 
   useLayoutEffect(() => {
     const box = panel.current

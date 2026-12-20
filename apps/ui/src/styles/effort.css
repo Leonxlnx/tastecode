@@ -41,6 +41,13 @@
   transition-duration: 140ms;
 }
 
+/* A control of the chat box the open effort control would touch, beyond the model row it
+   replaces (EffortPicker): gone while it is open, never half covered. */
+[data-effort-under] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
 .nd-effort {
   position: fixed;
   z-index: 60;

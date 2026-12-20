@@ -17,6 +17,9 @@ proto['animate'] ??= () => ({
   onfinish: null,
 })
 
+const svg = SVGElement.prototype as unknown as Record<string, unknown>
+svg['animate'] ??= proto['animate']
+
 const SEVEN = ['Low', 'Medium', 'High', 'XHigh', 'Max', 'Ultra', 'Persistent']
 
 let root: Root
@@ -69,5 +72,28 @@ describe('the effort control as the designer made it', () => {
       slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
     })
     expect(seen).toEqual([6])
+  })
+})
+
+describe('the open effort control beside other controls', () => {
+  it('hides a control it would touch while open, and brings it back when it closes', async () => {
+    const form = document.createElement('form')
+    nd.replaceWith(form)
+    form.append(nd)
+    const chip = document.createElement('button')
+    chip.textContent = 'Creatify'
+    chip.getBoundingClientRect = () =>
+      ({ left: 100, right: 160, top: -10, bottom: 10, width: 60, height: 20 }) as DOMRect
+    const far = document.createElement('button')
+    far.getBoundingClientRect = () =>
+      ({ left: 600, right: 660, top: -10, bottom: 10, width: 60, height: 20 }) as DOMRect
+    form.prepend(chip, far)
+    await open(2)
+    expect(chip.hasAttribute('data-effort-under')).toBe(true)
+    expect(far.hasAttribute('data-effort-under')).toBe(false)
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(chip.hasAttribute('data-effort-under')).toBe(false)
   })
 })
