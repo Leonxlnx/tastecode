@@ -69,6 +69,16 @@ function Pager({ at, count }: { at: number; count: number }) {
   )
 }
 
+/** The promise, word by word, so the first paint can set it in one reading pass. */
+function Words({ text }: { text: string }) {
+  return text.split(' ').map((word, index, all) => (
+    <span key={index} className="f-onboard__word" style={{ '--w': index } as CSSProperties}>
+      {word}
+      {index < all.length - 1 ? ' ' : ''}
+    </span>
+  ))
+}
+
 /** What changes with the step: its words and its content. */
 function Content({
   step,
@@ -95,7 +105,7 @@ function Content({
       {view.hero && <WelcomeMark />}
       <div className="f-onboard__head">
         <h1 id={titleId} className="f-onboard__title f-onboard__w">
-          {view.title}
+          {view.hero ? <Words text={view.title} /> : view.title}
         </h1>
         {view.aside}
       </div>
@@ -406,6 +416,8 @@ export function Onboarding({
       </div>
       {/* A soft dusk under the words, so they read on any wallpaper without a panel. */}
       <div className="f-onboard__veil" aria-hidden />
+      {/* The first paint's dark, lifting as the light arrives (onboard.css). */}
+      <div className="f-onboard__dawn" aria-hidden />
       <div className="f-onboard__drag" aria-hidden />
       <WindowControls />
       <div className="f-onboard__stage" ref={stage} inert={leaving || undefined}>

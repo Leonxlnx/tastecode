@@ -1547,12 +1547,318 @@ button.f-onboard__btn:hover {
 /* The foot stands at one place on every step (the column keeps one height; only a step that
    grows, the chats list opening, moves it, in one piece). */
 .f-onboard__box:not([data-hero]) {
-  min-height: 540px;
+  min-height: 600px;
 }
 
 .f-onboard__box:not([data-hero]) .f-onboard__foot {
   margin-top: auto;
   padding-top: 40px;
+}
+
+/* ---------- The film (round 5) ----------
+   One continuous piece: the first paint about 2.3 s, each step 0.8 to 1.1 s. The old words leave
+   in 200 ms (--f-onboard-out, motion.ts WORDS_OUT_MS); the new ones arrive in a reading pass;
+   a tile's words come only once its mark has landed in it. Generous ease-out (the designer's
+   --ease-out), no bounce; transform and opacity only. */
+
+.f-onboard__box {
+  --f-onboard-out: 200ms;
+}
+
+.f-onboard__dawn {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: #06030f;
+  opacity: 0;
+}
+
+@keyframes f-onboard-dawn {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes f-onboard-light {
+  from {
+    transform: scale(1.08);
+  }
+}
+
+@keyframes f-onboard-form {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.7);
+  }
+
+  60% {
+    opacity: 1;
+  }
+}
+
+@keyframes f-onboard-word {
+  from {
+    opacity: 0;
+    transform: translateY(0.42em);
+  }
+}
+
+/* First paint: the light arrives in the wallpaper (0 to 1.4 s) ... */
+.f-onboard--window:has(.f-onboard__step[data-enter='first'][data-hero]) .f-onboard__dawn {
+  animation: f-onboard-dawn 1400ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+.f-onboard--window:has(.f-onboard__step[data-enter='first'][data-hero]) .f-onboard__ground {
+  animation: f-onboard-light 2200ms var(--ease-out) both;
+}
+
+/* ... the app's mark forms (0.25 s) ... */
+.f-onboard__step[data-enter='first'][data-hero] .f-onboard__mark {
+  animation: f-onboard-form 900ms var(--ease-out) 250ms both;
+}
+
+/* ... the promise is set, word by word (0.55 s) ... */
+.f-onboard__word {
+  display: inline-block;
+  white-space: pre;
+}
+
+.f-onboard__step[data-enter='first'][data-hero] .f-onboard__title {
+  animation: none;
+}
+
+.f-onboard__step[data-enter='first'][data-hero] .f-onboard__word {
+  animation: f-onboard-word 760ms var(--ease-out) both;
+  animation-delay: calc(550ms + var(--w, 0) * 50ms);
+}
+
+/* ... the six marks gather (1.05 s, motion.ts GATHER_AT) and the one action arrives last. */
+.f-onboard__step[data-enter='first'][data-hero] .f-onboard__hero-acts {
+  animation: f-onboard-rise 640ms var(--ease-out) 1800ms both;
+}
+
+/* A step change: the new words in a reading pass, from the side the person moves to. */
+.f-onboard__step:is(
+    [data-enter='forward'],
+    [data-enter='again'],
+    [data-enter='first']:not([data-hero])
+  )
+  .f-onboard__w {
+  animation: f-onboard-from-end 620ms var(--ease-out) var(--f-onboard-out) both;
+}
+
+.f-onboard__step[data-enter='back'] .f-onboard__w {
+  animation: f-onboard-from-start 620ms var(--ease-out) var(--f-onboard-out) both;
+}
+
+.f-onboard__step:is([data-enter='forward'], [data-enter='again'], [data-enter='back'])
+  .f-onboard__lead {
+  animation-delay: calc(var(--f-onboard-out) + 70ms);
+}
+
+@keyframes f-onboard-from-end {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@keyframes f-onboard-from-start {
+  from {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+}
+
+/* The agents step: each tile grows around its arriving mark (the mark travels 60 to 780 ms);
+   its name and its line come once the mark is in. */
+@keyframes f-onboard-tile {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes f-onboard-label {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+}
+
+.f-onboard__step[data-step='agents'][data-enter] .f-onboard__tile {
+  animation: f-onboard-tile 640ms var(--ease-out) both;
+  animation-delay: calc(var(--f-onboard-out) + 80ms + var(--i, 0) * 45ms);
+}
+
+.f-onboard__step[data-step='agents'][data-enter]
+  .f-onboard__tile
+  :is(.f-onboard__tile-words, .f-onboard__control) {
+  animation: f-onboard-label 460ms var(--ease-out) both;
+  animation-delay: calc(640ms + var(--i, 0) * 45ms);
+}
+
+.f-onboard__step[data-step='agents'][data-enter='back'] .f-onboard__tile,
+.f-onboard__step[data-step='agents'][data-enter='back']
+  .f-onboard__tile
+  :is(.f-onboard__tile-words, .f-onboard__control) {
+  animation-delay: calc(var(--f-onboard-out) + var(--i, 0) * 30ms);
+}
+
+/* The project step: the three ways arrive one after another, rising into place. */
+@keyframes f-onboard-card {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.97);
+  }
+}
+
+.f-onboard__step[data-step='project'][data-enter] :is(.f-onboard__pick, .f-onboard__way) {
+  animation: f-onboard-card 680ms var(--ease-out) both;
+  animation-delay: calc(var(--f-onboard-out) + 80ms + var(--i, 0) * 70ms);
+}
+
+/* The ways after the recent folders (when there are some), each in its own beat. */
+.f-onboard__ways > :nth-child(1) {
+  --i: 0;
+}
+
+.f-onboard__ways > :nth-child(2) {
+  --i: 1;
+}
+
+.f-onboard__ways > :nth-child(3) {
+  --i: 2;
+}
+
+.f-onboard__choices:has(.f-onboard__rows) .f-onboard__ways > :nth-child(1) {
+  --i: 4;
+}
+
+.f-onboard__choices:has(.f-onboard__rows) .f-onboard__ways > :nth-child(2) {
+  --i: 5;
+}
+
+.f-onboard__choices:has(.f-onboard__rows) .f-onboard__ways > :nth-child(3) {
+  --i: 6;
+}
+
+/* The chats step: the glass sheet opens from its top, its rows follow in order. */
+@keyframes f-onboard-sheet {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scaleY(0.96);
+  }
+}
+
+.f-onboard__step[data-step='chats'][data-enter] .f-onboard__body {
+  animation: f-onboard-sheet 680ms var(--ease-out) calc(var(--f-onboard-out) + 100ms) both;
+  transform-origin: 50% 0;
+}
+
+@keyframes f-onboard-row {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.f-onboard__step[data-step='chats'][data-enter] .yl-ip__agent {
+  animation: f-onboard-row 560ms var(--ease-out) both;
+  animation-delay: calc(var(--f-onboard-out) + 260ms + var(--r, 0) * 55ms);
+}
+
+.f-onboard__step[data-step='chats'] .yl-ip__agent:nth-child(2) {
+  --r: 1;
+}
+
+.f-onboard__step[data-step='chats'] .yl-ip__agent:nth-child(3) {
+  --r: 2;
+}
+
+.f-onboard__step[data-step='chats'] .yl-ip__agent:nth-child(4) {
+  --r: 3;
+}
+
+.f-onboard__step[data-step='chats'] .yl-ip__agent:nth-child(5) {
+  --r: 4;
+}
+
+.f-onboard__step[data-step='chats'] .yl-ip__agent:nth-child(n + 6) {
+  --r: 5;
+}
+
+/* Signed in: the line slides in with the account, the tick draws itself, the tile brightens. */
+@keyframes f-onboard-account {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+
+@keyframes f-onboard-draw {
+  from {
+    stroke-dashoffset: 13;
+  }
+}
+
+.f-onboard__tile[data-tone='ready'] .f-onboard__state {
+  animation: f-onboard-account 520ms var(--ease-out) 120ms both;
+}
+
+.f-onboard__done {
+  animation: none;
+}
+
+.f-onboard__done path {
+  stroke-dasharray: 13;
+  animation: f-onboard-draw 520ms var(--ease-out) 260ms both;
+}
+
+.f-onboard__done svg {
+  color: #fff;
+}
+
+/* The primary's white fill arrives (with the first sign-in) and leaves as one layer. */
+.f-onboard__go {
+  isolation: isolate;
+}
+
+.f-onboard__go::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(#fff, #f3f1f8);
+  opacity: 1;
+  transition: opacity 520ms var(--ease-out);
+}
+
+.f-onboard__go,
+.f-onboard__go:hover,
+.f-onboard__hero-acts .f-onboard__go {
+  background: rgb(255 255 255 / 12%);
+}
+
+.f-onboard__go:hover::before {
+  background: #fff;
+}
+
+.f-onboard__go[data-quiet]::before {
+  opacity: 0;
+}
+
+.f-onboard__go {
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 520ms var(--ease-out),
+    color 520ms var(--ease-out);
 }
 
 @media (max-width: 960px) {
@@ -1590,7 +1896,16 @@ button.f-onboard__btn:hover {
 
   .f-onboard__here,
   .f-onboard__tile,
-  .f-onboard__flock-inner {
+  .f-onboard__flock-inner,
+  .f-onboard__flock-ghost,
+  .f-onboard__go,
+  .f-onboard__go::before {
     transition: none;
+  }
+
+  .f-onboard__dawn,
+  .f-onboard__ground,
+  .f-onboard__flock-inner {
+    animation: none !important;
   }
 }

@@ -41,7 +41,11 @@ const easeOut = () => token('--ease-out', 'cubic-bezier(0.23, 1, 0.32, 1)')
 const dock = () => token('--ease-dock', 'cubic-bezier(0.45, 0, 0.2, 1)')
 
 /** How long the leaving words take; the new words wait this long (onboard.css, --f-onboard-out). */
-export const WORDS_OUT_MS = 120
+export const WORDS_OUT_MS = 200
+
+/** When the six marks start to gather on the first paint: after the light, the app's mark and
+    the promise (onboard.css times those to this). */
+export const GATHER_AT = 1050
 
 /** The size a mark is drawn at; every place scales it from this. */
 export const MARK = 40
@@ -126,7 +130,7 @@ export function placeFlock(
           { transform: transformOf(to), opacity: 1 },
         ],
         // The gathering: slightly offset, no overshoot.
-        { duration: 820, delay: 560 + index * 45, easing: easeOut(), fill: 'backwards' },
+        { duration: 900, delay: GATHER_AT + index * 55, easing: easeOut(), fill: 'backwards' },
       )
     } else if (to && was) {
       el.animate(
@@ -193,7 +197,7 @@ export function wordsOut(
   const move = copy.animate(
     [
       { opacity: 1, transform: 'none' },
-      { opacity: 0, transform: `translateY(${-dir * 8}px)` },
+      { opacity: 0, transform: `translateY(${-dir * 12}px)` },
     ],
     { duration: WORDS_OUT_MS, easing: dock(), fill: 'forwards' },
   )
