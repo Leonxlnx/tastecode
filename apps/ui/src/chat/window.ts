@@ -13,7 +13,8 @@
  *   take no space: they're drawn STEP at a time as you near the top, the way a long chat's
  *   earlier turns come in from the server (ChatView's OLDER_NEAR).
  * - With find open every turn is drawn: FindBar searches the page.
- * - Chats of FIRST_TURNS or fewer are drawn whole, as before.
+ * - Chats of FIRST_TURNS or fewer are drawn whole, as before, unless their column is very
+ *   tall (TALL_PX: a few long replies).
  *
  * Nothing here runs per streamed piece: `update` runs on scroll, when the number of turns
  * changes and when find closes.
@@ -40,6 +41,16 @@ const SETTLE_MS = 2000
 const QUIET_MS = 1000
 /** Nearer the end than this, the column follows the end (follow.ts) and nothing is kept. */
 const FOLLOWING = 48
+/** A chat of FIRST_TURNS or fewer whose column is taller than this (and than TALL_VIEWS
+    screens) is drawn near the screen as a long chat is: a few long replies (code, logs) made
+    every frame of the next answer slower, as each was laid out again while it streamed
+    (four 18,000-character code replies: frames 76 to 183 ms at CPU x4, flat with them out of
+    the page). */
+const TALL_PX = 12000
+const TALL_VIEWS = 8
+
+const tall = (box: HTMLElement) =>
+  box.scrollHeight > Math.max(TALL_PX, TALL_VIEWS * box.clientHeight)
 
 export type Span = {
   /** The first drawn turn. */
@@ -298,7 +309,7 @@ export function useTurnWindow({
       const box = scroller.current
       const col = column.current
       if (!box || !col || n === 0 || busy || out) return
-      if (n <= FIRST_TURNS && !tight && !was.part) {
+      if (n <= FIRST_TURNS && !tight && !was.part && !tall(box)) {
         if (was.all) flushSync(() => setWin({ ...was, all: false }))
         return
       }

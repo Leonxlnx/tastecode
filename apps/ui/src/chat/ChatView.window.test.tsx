@@ -294,6 +294,26 @@ describe('a long chat in the column', () => {
     expect(spaces()).toEqual([])
   })
 
+  it('draws a short chat of very tall turns near the screen, as a long chat', async () => {
+    await open(turns(1, 12))
+    expect(drawn()).toHaveLength(12)
+    // Long replies (code, logs): every row 2,000 px, the column far taller than TALL_PX.
+    for (const row of document.querySelectorAll<HTMLElement>('.yl-thread__col [data-turn] > *'))
+      row.dataset.grown = '2000'
+    await scrollTo(box().scrollHeight)
+    const whole = total
+    await settle()
+    await scrollTo(box().scrollHeight)
+    expect(drawn().length).toBeLessThan(12)
+    expect(drawn().at(-1)).toBe('u12')
+    expect(drawn()).not.toContain('u1')
+    // The turns that left are a space as tall as they were: the end is where it was.
+    expect(total).toBe(whole)
+    // Scrolled back up, they come back.
+    for (let step = 0; step < 30 && drawn()[0] !== 'u1'; step++) await scrollTo(0)
+    expect(drawn()[0]).toBe('u1')
+  })
+
   it('opens a long chat at its end with only its newest turns in the page', async () => {
     await open(turns(1, 100))
     // It opens with its newest 40, then keeps those near the screen.
