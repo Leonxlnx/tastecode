@@ -70,10 +70,13 @@ import {
   notStopped,
   SECRET_ANSWER,
   switchedTo,
+  switchingTo,
 } from './words'
 
 /** What happens in a chat goes to the window together, this often (the host's `FLUSH_MS`). */
 export const FLUSH_MS = 24
+/** How long the line of a move stays when the server's own line doesn't come to replace it. */
+const MOVE_SIGN_MS = 10_000
 /** How many of a chat's newest turns come when it's opened, and how many more per ask. */
 export const NEWEST_TURNS = 30
 export const OLDER_TURNS = 30
@@ -432,6 +435,11 @@ export function createChatService(deps: {
       "Switched to Claude Code · fable"). Until the agents' list has come, the agent's proper
       name and the model's id; `renameNotices` words the line again when the list comes. */
   function noticeText(notice: ProviderNotice): string {
+    const where = whereOf(notice)
+    return notice.reason === 'session_missing' ? newSession(where) : switchedTo(where)
+  }
+
+  function whereOf(notice: Pick<ProviderNotice, 'provider' | 'agent' | 'model'>): string {
     const source =
       sourceOf(sourceId({ provider: notice.provider, agent: notice.agent })) ??
       (notice.agent ? undefined : sourceOf(notice.provider))
@@ -439,8 +447,7 @@ export function createChatService(deps: {
     const model = notice.model
       ? (source?.models.find((one) => one.id === notice.model)?.displayName ?? notice.model)
       : undefined
-    const where = [name, model].filter(Boolean).join(' · ')
-    return notice.reason === 'session_missing' ? newSession(where) : switchedTo(where)
+    return [name, model].filter(Boolean).join(' · ')
   }
 
   /** `folder`: the folder the chat's agent works in, when `cwd` (a chat with no project: '')
@@ -1071,7 +1078,7 @@ export function createChatService(deps: {
 
   /** Moves a chat to the source picked for it, or to another account of its agent, before
       its next message goes. A move to another source starts on that source's own account. */
-  async function moveIfAsked(chat: Open, threadId: string, setup: ChatSetup) {
+  async function moveIfAsked(chat: Open, threadId: string, setup: ChatSetup, row?: string) {
     // A message sent while an earlier one moves the chat goes after it, to where it moved.
     while (chat.moving) await chat.moving.catch(() => undefined)
     const moving = chat.move && chat.move !== chat.source ? chat.move : undefined
@@ -1083,20 +1090,48 @@ export function createChatService(deps: {
     const ref = parseSourceId(to)
     // The server has no way to move a chat to an API connection.
     if (!ref || ref.connectionId) return
+    // A move to another agent says so at once, above the message it is for: starting the next
+    // agent can take seconds, and a turn under way longer. The server's "Switched to" line
+    // takes its place.
+    const sign = moving ? `move:${row ?? crypto.randomUUID()}` : undefined
+    const where = whereOf({
+      provider: ref.provider,
+      agent: ref.agent,
+      model: choice(setup, to).model,
+    })
+    const show = (afterTurn: boolean) => {
+      if (!sign) return
+      chat.mirror.startMove(sign, switchingTo(where, afterTurn), row)
+      schedule(chat)
+    }
     const move = (async () => {
       // Sent while a turn runs: the message waits for it to end, then the chat moves and the
       // message goes there. (It went to the agent just left, with a note to pick again.)
+      if (chat.mirror.running) show(true)
       while (chat.mirror.running && chats.get(chat.ui) === chat)
         await new Promise<void>((resolve) => chat.atRest.push(resolve))
+      show(false)
       const chosen = choice(setup, to)
-      await request('thread.changeProvider', {
-        threadId,
-        provider: ref.provider,
-        ...(ref.agent ? { agent: ref.agent } : {}),
-        ...(account ? { accountId: account } : {}),
-        approval: MODES[setup.mode] ?? 'ask',
-        ...chosen,
-      })
+      try {
+        await request('thread.changeProvider', {
+          threadId,
+          provider: ref.provider,
+          ...(ref.agent ? { agent: ref.agent } : {}),
+          ...(account ? { accountId: account } : {}),
+          approval: MODES[setup.mode] ?? 'ask',
+          ...chosen,
+        })
+      } catch (error) {
+        // Not moved: the message's own note says why.
+        if (sign) chat.mirror.endMove(sign)
+        throw error
+      }
+      // Its line came with the move; should it not, this one doesn't stay.
+      if (sign)
+        setTimeout(() => {
+          chat.mirror.endMove(sign)
+          schedule(chat)
+        }, MOVE_SIGN_MS)
       chat.source = to
       chat.mirror.patchInfo({
         setup: {
@@ -1145,7 +1180,7 @@ export function createChatService(deps: {
       // says nothing about a chat that runs on something else.
       const says =
         !isLegacySource(setup.agent) || parseSourceId(setup.agent)?.provider === chat.source
-      if (says) await moveIfAsked(chat, threadId, setup)
+      if (says) await moveIfAsked(chat, threadId, setup, id)
       const { text, attachments } = await outgoing(chat, parts)
       const result = await request('thread.sendTurn', {
         threadId,

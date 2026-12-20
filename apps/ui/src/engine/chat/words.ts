@@ -170,6 +170,10 @@ export const allowedBy = (mode: ApprovalMode | undefined) =>
 /** A chat moved to another provider, agent or model. Classic client (ui/Thread.tsx,
     providerNoticeLabel). `where`: the names, joined with " · ". */
 export const switchedTo = (where: string) => `Switched to ${where}`
+/** While the move runs (the new agent starts), and while it waits for the turn under way.
+    New; the words are the owner's call (report w21-handoff). */
+export const switchingTo = (where: string, afterTurn: boolean) =>
+  afterTurn ? `Switching to ${where} after this turn` : `Switching to ${where}…`
 export const newSession = (where: string) =>
   `New ${where} session: the saved one could not be reopened, so the chat so far was carried over`
 
