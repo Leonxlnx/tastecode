@@ -322,6 +322,12 @@ button.f-onboard__tile:active {
   background: rgb(var(--yl-fg) / 10%);
 }
 
+/* Signed in: the tile stands forward a little; the ones still to sign in stay quiet. */
+.f-onboard__tile[data-tone='ready'] {
+  border-color: rgb(var(--yl-fg) / 12%);
+  background: rgb(var(--yl-fg) / 6.5%);
+}
+
 .f-onboard__tile[data-tone='busy'] {
   border-color: rgb(var(--yl-fg) / 12%);
 }
@@ -738,7 +744,11 @@ button.f-onboard__tile:active {
   animation: f-onboard-appear 260ms var(--ease-out) var(--f-onboard-out) both;
 }
 
-/* The foot arrives once, with the first step that has it, and then stays. */
+/* The foot arrives once, with the first step that has it, and then stays; its actions swap. */
+.f-onboard__end {
+  animation: f-onboard-appear 220ms var(--ease-out) var(--f-onboard-out) both;
+}
+
 .f-onboard__foot {
   animation: f-onboard-appear 260ms var(--ease-out) var(--f-onboard-out) both;
 }

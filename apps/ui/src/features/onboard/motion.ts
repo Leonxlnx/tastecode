@@ -214,7 +214,7 @@ export function leaveInto(
     dialog: HTMLElement
     ground: HTMLElement
     surface: HTMLElement
-    words: HTMLElement | null
+    words: HTMLElement[]
     marks: HTMLElement[]
   },
   done: () => void,
@@ -224,18 +224,19 @@ export function leaveInto(
   const picker = card?.querySelector<HTMLElement>('.yl-chat__model')
   const out = dock()
   const move = rail()
-  parts.words?.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration: WORDS_OUT_MS,
-    easing: out,
-    fill: 'forwards',
-  })
+  for (const words of parts.words)
+    words.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: WORDS_OUT_MS,
+      easing: out,
+      fill: 'forwards',
+    })
   const surfaceAt = parts.surface.getBoundingClientRect()
   const boxAt = box?.getBoundingClientRect()
   if (boxAt && boxAt.width > 0 && surfaceAt.width > 0) {
     parts.surface.style.transformOrigin = '0 0'
     parts.surface.animate([{ transform: 'none' }, { transform: onto(surfaceAt, boxAt) }], {
-      duration: 520,
-      delay: 60,
+      duration: 440,
+      delay: 40,
       easing: move,
       fill: 'forwards',
     })
@@ -253,7 +254,7 @@ export function leaveInto(
         { transform: to, opacity: 1, offset: 0.8 },
         { transform: to, opacity: 0 },
       ],
-      { duration: 620, delay: 60, easing: move, fill: 'forwards' },
+      { duration: 520, delay: 40, easing: move, fill: 'forwards' },
     )
   }
   const whole = parts.ground.getBoundingClientRect()
@@ -261,13 +262,13 @@ export function leaveInto(
   if (cardAt && cardAt.width > 0 && whole.width > 0)
     parts.ground.animate([{ transform: 'none' }, { transform: onto(whole, cardAt) }], {
       duration: 420,
-      delay: 440,
+      delay: 280,
       easing: move,
       fill: 'forwards',
     })
   const end = parts.dialog.animate([{ opacity: 1 }, { opacity: 0 }], {
-    duration: 160,
-    delay: 820,
+    duration: 260,
+    delay: 420,
     easing: out,
     fill: 'forwards',
   })

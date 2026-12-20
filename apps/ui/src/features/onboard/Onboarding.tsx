@@ -143,7 +143,8 @@ function Foot({
         )}
       </span>
       <Pager at={at} count={count} />
-      <span className="f-onboard__end">
+      {/* The step's own actions swap with its words: keyed, so they come in after the old are out. */}
+      <span className="f-onboard__end" key={view.title}>
         {view.skip && (
           <button
             className="f-onboard__skip"
@@ -154,13 +155,8 @@ function Foot({
             {view.skip.label}
           </button>
         )}
-        {view.primary && (
-          <button
-            className="f-onboard__go"
-            data-primary=""
-            disabled={view.primary.disabled}
-            onClick={view.primary.run}
-          >
+        {view.primary && !view.primary.disabled && (
+          <button className="f-onboard__go" data-primary="" onClick={view.primary.run}>
             {view.primary.label}
           </button>
         )}
@@ -261,7 +257,11 @@ export function Onboarding({
           dialog,
           ground: ground.current!,
           surface: surface.current!,
-          words: box.current?.querySelector<HTMLElement>('.f-onboard__content') ?? null,
+          words: [
+            ...(box.current?.querySelectorAll<HTMLElement>(
+              '.f-onboard__content, .f-onboard__foot',
+            ) ?? []),
+          ],
           marks: [...(flock.current?.querySelectorAll<HTMLElement>('[data-mark]') ?? [])],
         },
         () => left(),

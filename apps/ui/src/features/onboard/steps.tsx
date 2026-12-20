@@ -317,13 +317,13 @@ function AgentTile({
           onClick={onMain}
         />
       )}
-      <Slot id={choice.id} size={36} />
+      <Slot id={choice.id} size={32} />
       <span className="f-onboard__tile-words">
         <span className="f-onboard__name">{choice.name}</span>
         {line}
       </span>
       <span className="f-onboard__tile-acts">
-        {terminal?.url && long && (
+        {terminal?.url && !terminal.code && long && (
           <button className="f-onboard__mini" onClick={() => openPage(terminal.url!)}>
             Open again
           </button>
@@ -533,7 +533,7 @@ function useProjectView(moves: StepMoves): StepView {
     {
       id: 'folder',
       label: 'Open a folder',
-      detail: 'One already on this computer',
+      detail: 'On this computer',
       icon: <FolderOpenIcon />,
       run: () =>
         void pickFolder().then(async (path) => {
@@ -545,14 +545,14 @@ function useProjectView(moves: StepMoves): StepView {
     {
       id: 'empty',
       label: 'New empty folder',
-      detail: 'A fresh folder, ready for code',
+      detail: 'Start from nothing',
       icon: <NewProjectIcon />,
       run: () => viaDialog('empty'),
     },
     {
       id: 'clone',
       label: 'Clone a repository',
-      detail: 'From GitHub or any git address',
+      detail: 'From GitHub or a link',
       icon: <CloneIcon />,
       run: () => viaDialog('clone'),
     },
