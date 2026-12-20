@@ -629,12 +629,17 @@ export function ImportPicker({
                   {/* One slot, one size, in every state: the switch; a dim ring before its turn;
                       the turning ring while its chats come in; a check once they are in. */}
                   <span className="yl-ip__slot" aria-hidden>
-                    <span className="yl-switch" data-on={on ? '' : undefined} />
-                    <span className="yl-ip__wait" />
-                    <span className="yl-ip__ring" />
-                    <span className="yl-ip__tick-done">
-                      <CheckIcon size={16} />
-                    </span>
+                    {/* Only the sign that is due is drawn: a state can never show an earlier sign. */}
+                    {(state === 'on' || state === 'off') && (
+                      <span className="yl-switch" data-on={on ? '' : undefined} />
+                    )}
+                    {state === 'queued' && <span className="yl-ip__wait" />}
+                    {state === 'active' && <span className="yl-ip__ring" />}
+                    {state === 'in' && (
+                      <span className="yl-ip__tick-done">
+                        <CheckIcon size={16} />
+                      </span>
+                    )}
                   </span>
                 </button>
               )

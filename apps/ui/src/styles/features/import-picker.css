@@ -267,19 +267,16 @@
   height: 20px;
 }
 
-.yl-ip__slot > * {
+/* The sign that is due rises in once the last has gone (it is no longer drawn). */
+.yl-ip__wait,
+.yl-ip__ring,
+.yl-ip__tick-done {
   grid-area: 1 / 1;
-  opacity: 0;
-  transition: opacity 100ms ease-in;
+  animation: yl-ip-rise 150ms var(--ease-out) 100ms both;
 }
 
-/* The sign that is due comes in only after the last has gone (out 100 ms, in 150 ms). */
-.yl-ip__agent:is([data-run='on'], [data-run='off']) .yl-ip__slot .yl-switch,
-.yl-ip__agent[data-run='queued'] .yl-ip__wait,
-.yl-ip__agent[data-run='active'] .yl-ip__ring,
-.yl-ip__agent[data-run='in'] .yl-ip__tick-done {
-  opacity: 1;
-  transition: opacity 150ms var(--ease-out) 100ms;
+.yl-ip__slot > .yl-switch {
+  grid-area: 1 / 1;
 }
 
 .yl-ip__slot .yl-switch {
@@ -295,15 +292,7 @@
 }
 
 .yl-ip .yl-switch {
-  transition:
-    background-color 140ms var(--ease-out),
-    opacity 100ms ease-in;
-}
-
-.yl-ip .yl-ip__agent:is([data-run='on'], [data-run='off']) .yl-switch {
-  transition:
-    background-color 140ms var(--ease-out),
-    opacity 150ms var(--ease-out) 100ms;
+  transition: background-color 140ms var(--ease-out);
 }
 
 /* Before its turn: a dim ring of the slot's size. */
@@ -324,7 +313,9 @@
 }
 
 .yl-ip__agent[data-run='active'] .yl-ip__ring {
-  animation: yl-ip-turn 900ms linear infinite;
+  animation:
+    yl-ip-rise 150ms var(--ease-out) 100ms both,
+    yl-ip-turn 900ms linear 250ms infinite;
 }
 
 @keyframes yl-ip-turn {
