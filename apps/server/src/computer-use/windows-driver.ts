@@ -18,6 +18,11 @@ const IDLE_MS = 5 * 60_000
 const OWN_WINDOW = 'OWN_WINDOW'
 /** What the agent reads instead. */
 export const OWN_WINDOW_REFUSED = `Cannot act on ${PRODUCT_NAME} itself. Continue without it.`
+/**
+ * Written over the app's own windows in the agent's screenshots: the agent does not see the
+ * person's other chats, and knows what the plain box is.
+ */
+export const OWN_WINDOW_COVER = `${PRODUCT_NAME} (hidden from the agent)`
 
 export type HelperProcess = Pick<ChildProcessWithoutNullStreams, 'stdin' | 'stdout' | 'stderr'> & {
   kill(): unknown
@@ -121,7 +126,17 @@ export class WindowsComputerDriver implements ComputerDriver {
   }
 
   async screenshot(picture: Size, signal: AbortSignal) {
-    const answer = await this.#call({ op: 'screenshot', ...picture }, signal)
+    // The app's own windows are covered in the picture (never sent uncovered): the helper needs
+    // their processes for that, as for input.
+    const answer = await this.#call(
+      {
+        op: 'screenshot',
+        ...picture,
+        protect: [...this.#options.protectedPids],
+        label: OWN_WINDOW_COVER,
+      },
+      signal,
+    )
     const png = answer['png']
     if (typeof png !== 'string' || png.length === 0) {
       throw new ComputerDriverError('The screen could not be read.')

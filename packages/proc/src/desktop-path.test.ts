@@ -240,7 +240,9 @@ describe('registry PATH', () => {
   })
 })
 
-describe('isInstalled', () => {
+// These start real processes (where.exe, reg.exe, cmd.exe for a .cmd shim); on a loaded hosted
+// Windows runner that took longer than the default 5 s. Speed is not what they prove.
+describe('isInstalled', { timeout: 30_000 }, () => {
   it.skipIf(process.platform !== 'win32')(
     'finds and launches a program from an Explorer-style Path environment',
     async () => {

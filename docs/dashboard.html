@@ -293,17 +293,21 @@
           <a href="./CLAUDE-HANDOFF.md">Claude handoff</a>
         </nav>
         <span class="meta"
-          >2026-12-19 dev 256dea8d3; the night to 19 December (run 7) landed seventeen pull
-          requests: formulas in replies, "Reply before working", the app's tools named by what they
-          do, a folder dropped on the sidebar as a project and fixes to steps, menus, imports,
-          limits and Files; the 38 further drafts of that night merged through #3209 after Leon's
-          yes on 19 December, and #3208 after them; phone pairing, the smoother follow of a
-          streaming answer and three more drafts wait (#3057, #3066, #3119, #3065, #3103, #3104);
-          run 6 landed Leon's items 2 to 8 and 100 pull requests from 05b8a72ca to 34d762802, the
-          build of 18 December for Leon's machine, and this docs commit makes dev one commit newer
-          than 256dea8d3, on dev since 3317d2ad6 the luneri-ui landing (PR #2712, base 26f261e61) ·
-          the launch is delayed (Leon, 15 December, about 00:30) · parallel runs #2806, #2808, #2809
-          after the launch · nightly 8a60342f · main dd8f4264</span
+          >2026-12-19 dev 520f70966; the fix rounds of 19 December landed 47 pull requests after
+          #3210: Office files opened marked as downloaded, a limit reset that asks first, Background
+          tasks with Stop, folders in replies as links, charts drawn once, the chat's follow of a
+          streaming answer, narrow widths, first-start words and tests made deterministic; the night
+          to 19 December (run 7) landed seventeen pull requests: formulas in replies, "Reply before
+          working", the app's tools named by what they do, a folder dropped on the sidebar as a
+          project and fixes to steps, menus, imports, limits and Files; the 38 further drafts of
+          that night merged through #3209 after Leon's yes on 19 December, and #3208 after them;
+          phone pairing, the smoother follow of a streaming answer and three more drafts wait
+          (#3057, #3066, #3119, #3065, #3103, #3104); run 6 landed Leon's items 2 to 8 and 100 pull
+          requests from 05b8a72ca to 34d762802, the build of 18 December for Leon's machine, and
+          this docs commit makes dev one commit newer than 520f70966, on dev since 3317d2ad6 the
+          luneri-ui landing (PR #2712, base 26f261e61) · the launch is delayed (Leon, 15 December,
+          about 00:30) · parallel runs #2806, #2808, #2809 after the launch · nightly 8a60342f ·
+          main dd8f4264</span
         >
       </div>
     </div>
@@ -1488,6 +1492,117 @@
           >). At 13:57 a formula is held back until it closes while a reply streams (<a
             href="https://github.com/Leonxlnx/tastecode/pull/3208"
             >#3208</a
+          >).
+        </p>
+        <p class="sub">
+          Evening of 19 December, dev 520f70966: 47 pull requests landed after
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3210">#3210</a>. Files: on Windows a
+          .docx, .xlsx or .pptx opens in Microsoft Office once it is marked as downloaded, so Office
+          uses Protected View (<a href="https://github.com/Leonxlnx/tastecode/pull/3211">#3211</a>),
+          and the hold that keeps the file still ends once Office, also Office Starter, has it open,
+          with the reason in the log (<a href="https://github.com/Leonxlnx/tastecode/pull/3246"
+            >#3246</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3247">#3247</a>); a folder named in
+          a reply opens in Files (<a href="https://github.com/Leonxlnx/tastecode/pull/3212">#3212</a
+          >); the Files header never cuts its path inside a name (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3218"
+            >#3218</a
+          >); no branch chip for a folder with no git (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3223"
+            >#3223</a
+          >); no gap between a code pill and the punctuation after it (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3224"
+            >#3224</a
+          >). Limit reset: Reset in Claude Code asks first, with Cancel and Yes, reset now, runs in
+          a new empty folder each time, reads the limits again every 15 s while it is open and has
+          Cancel to close it (<a href="https://github.com/Leonxlnx/tastecode/pull/3220">#3220</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3225">#3225</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3241">#3241</a>). Background tasks:
+          the shells Claude Code leaves running are listed in the Background tasks tool, one row
+          each with Stop (<a href="https://github.com/Leonxlnx/tastecode/pull/3237">#3237</a>,
+          contracts, <a href="https://github.com/Leonxlnx/tastecode/pull/3244">#3244</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3245">#3245</a>). Stop: a real failure
+          stays Failed after a restart when Stop came right after it (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3239"
+            >#3239</a
+          >, contracts, <a href="https://github.com/Leonxlnx/tastecode/pull/3240">#3240</a>). Chat:
+          the chat follows a streaming answer without hiding its newest line (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3243"
+            >#3243</a
+          >); a chart is drawn once, whole, at its final size (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3227"
+            >#3227</a
+          >) with room kept for a line chart's headline (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3236"
+            >#3236</a
+          >); a mindmap's centre label stays whole and pie slices are told apart in dark (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3228"
+            >#3228</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3229">#3229</a>); a number formula
+          is held back while it streams (<a href="https://github.com/Leonxlnx/tastecode/pull/3214"
+            >#3214</a
+          >) and an interval or a primed letter between dollars is drawn (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3258"
+            >#3258</a
+          >); an edit card counts the lines an edit changes (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3234"
+            >#3234</a
+          >); steps name what they do while their target streams in (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3213"
+            >#3213</a
+          >), a plan turn counts its plan (<a href="https://github.com/Leonxlnx/tastecode/pull/3215"
+            >#3215</a
+          >), a step that still runs stays out of its group's header (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3238"
+            >#3238</a
+          >) and the agent's Browser bar goes when the turn ends (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3217"
+            >#3217</a
+          >). Narrow widths: the effort keeps its word (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3230"
+            >#3230</a
+          >), the chat box keeps one line down to a 560 px column (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3231"
+            >#3231</a
+          >), the model's detail card stays off a side panel (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3232"
+            >#3232</a
+          >), a permission card's buttons sit evenly (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3233"
+            >#3233</a
+          >) and the working line keeps its words whole (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3242"
+            >#3242</a
+          >). First start: the import picker opens on the narrowest window that has chats (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3216"
+            >#3216</a
+          >), thousands are grouped (<a href="https://github.com/Leonxlnx/tastecode/pull/3219"
+            >#3219</a
+          >), the time a limit lifts is never cut in Settings &gt; Agents (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3222"
+            >#3222</a
+          >), an agent whose process exited reads "Couldn't check sign-in" (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3226"
+            >#3226</a
+          >) and no agent is said to be found when none is installed (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3235"
+            >#3235</a
+          >). Computer use: the app's own windows are covered in the agent's screenshots (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3251"
+            >#3251</a
+          >), and a test on the Windows CI runner shows that the pill neither shows in nor blocks
+          the agent's actions (<a href="https://github.com/Leonxlnx/tastecode/pull/3249">#3249</a>).
+          Tests made deterministic or given honest room on a busy runner (<a
+            href="https://github.com/Leonxlnx/tastecode/pull/3254"
+            >#3254</a
+          >, <a href="https://github.com/Leonxlnx/tastecode/pull/3255">#3255</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3256">#3256</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3257">#3257</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3259">#3259</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3260">#3260</a>,
+          <a href="https://github.com/Leonxlnx/tastecode/pull/3261">#3261</a>); Codex persistent's
+          one real turn is recorded (<a href="https://github.com/Leonxlnx/tastecode/pull/3221"
+            >#3221</a
           >).
         </p>
         <p class="sub">
@@ -5186,11 +5301,12 @@
         <p class="sub">
           In the code on dev but not on main, and left out of release builds. A dev build (pnpm dev
           and other unpackaged runs, or a local package from pnpm run dist or dist:dir) offers the
-          providers below; a release build offers only Claude Code, Codex, Grok, Cursor and
-          Antigravity. Cursor and Antigravity left this list with v0.5 (#2007). Phone access is
-          separate: it needs HARNESS_PHONE_ACCESS=1, which pnpm dev sets. On dev the designer's
-          interface lists every provider the server offers; pairing a phone from Settings › Phone
-          came with #2754 (#2717) and shows only when the server has phone access.
+          providers below; a release build offers only Claude Code, Codex, Grok and Cursor. Cursor
+          and Antigravity left this list with v0.5 (#2007); Antigravity left release builds again on
+          2026-11-03 and is offered by dev builds only. Phone access is separate: it needs
+          HARNESS_PHONE_ACCESS=1, which pnpm dev sets. On dev the designer's interface lists every
+          provider the server offers; pairing a phone from Settings › Phone came with #2754 (#2717)
+          and shows only when the server has phone access.
         </p>
         <div class="parked">
           <span>OpenCode adapter, also for a user's own API key</span>

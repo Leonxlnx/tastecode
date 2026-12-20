@@ -1,8 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createChatFolder, isChatFolder, repositoryCandidates } from './chat-folder.js'
+import {
+  createChatFolder,
+  isChatFolder,
+  removeEmptyChatFolder,
+  repositoryCandidates,
+} from './chat-folder.js'
 
 const roots: string[] = []
 
@@ -43,6 +48,21 @@ describe('chat folders', () => {
     mkdirSync(path.join(root, '2026-11-01-amber-badger-2'))
     const folder = createChatFolder(root, { now, random: () => 0 })
     expect(folder).toBe(path.join(root, '2026-11-01-amber-badger-3'))
+  })
+
+  it('takes away only an empty chat folder (a start that was refused leaves none behind)', () => {
+    const root = tempRoot()
+    const empty = createChatFolder(root, { now, random: () => 0 })
+    expect(removeEmptyChatFolder(root, empty)).toBe(true)
+    expect(existsSync(empty)).toBe(false)
+    const used = createChatFolder(root, { now, random: () => 0.5 })
+    writeFileSync(path.join(used, 'notes.txt'), 'kept')
+    expect(removeEmptyChatFolder(root, used)).toBe(false)
+    expect(readdirSync(used)).toEqual(['notes.txt'])
+    const elsewhere = path.join(path.dirname(root), 'project')
+    mkdirSync(elsewhere)
+    expect(removeEmptyChatFolder(root, elsewhere)).toBe(false)
+    expect(existsSync(elsewhere)).toBe(true)
   })
 
   it('recognises only folders directly inside the root', () => {

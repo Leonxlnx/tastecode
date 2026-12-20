@@ -95,18 +95,34 @@ const tool = (name: string, args: object, output: string, seconds: number) =>
 
 const ID = '8900acdd-cf49-4a34-a974-d3c13113a0db'
 
-function conversation(id: string, steps: Array<[number, Buffer]>) {
-  const db = new DatabaseSync(path.join(root, 'conversations', `${id}.db`))
-  db.exec(
-    'CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, status integer, step_payload blob)',
-  )
-  const insert = db.prepare('INSERT INTO steps VALUES (?, ?, 3, ?)')
-  steps.forEach(([type, payload], index) => insert.run(index, type, payload))
+/**
+ * A fixture database written in one transaction without flushing to disk: every statement on
+ * its own made SQLite create a journal and flush it, and those flushes stalled for seconds on
+ * a busy Windows runner. The reader opens the finished file either way.
+ */
+function fixture(file: string, write: (db: DatabaseSync) => void) {
+  const db = new DatabaseSync(file)
+  db.exec('PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; BEGIN')
+  write(db)
+  db.exec('COMMIT')
   db.close()
 }
 
+function conversation(id: string, steps: Array<[number, Buffer]>) {
+  fixture(path.join(root, 'conversations', `${id}.db`), (db) => {
+    db.exec(
+      'CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, status integer, step_payload blob)',
+    )
+    const insert = db.prepare('INSERT INTO steps VALUES (?, ?, 3, ?)')
+    steps.forEach(([type, payload], index) => insert.run(index, type, payload))
+  })
+}
+
 function summaries(rows: Array<Record<string, unknown>>) {
-  const db = new DatabaseSync(path.join(root, 'conversation_summaries.db'))
+  fixture(path.join(root, 'conversation_summaries.db'), (db) => writeSummaries(db, rows))
+}
+
+function writeSummaries(db: DatabaseSync, rows: Array<Record<string, unknown>>) {
   db.exec(`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text, preview text,
     step_count integer, last_modified_time datetime, workspace_uris text, status text, not_fully_idle numeric,
     killed numeric, parent_conversation_id text, nesting_depth integer)`)
@@ -128,7 +144,6 @@ function summaries(rows: Array<Record<string, unknown>>) {
       Number(row['depth'] ?? 0),
     )
   }
-  db.close()
 }
 
 describe('Antigravity history', () => {

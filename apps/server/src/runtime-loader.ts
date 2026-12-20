@@ -9,7 +9,7 @@ import type {
 import { PRODUCT_NAME } from '@harness/contracts'
 import { retryableLazy } from './retryable-lazy.js'
 import { PROVIDER_CAPABILITIES } from './provider-capabilities.js'
-import { assertProviderOffered } from './provider-edition.js'
+import { assertProviderOffered, providerOffered } from './provider-edition.js'
 
 type AdaptersModule = typeof import('./adapters.js')
 
@@ -63,8 +63,11 @@ export function providerRuntime(
   accountHome?: string,
 ): ProviderRuntime {
   if (provider === 'api') {
+    // Only a build that offers OpenCode points there; a release build does not.
     throw new Error(
-      `API key connections were removed from ${PRODUCT_NAME}. This chat stays readable; to use your own key, sign in to OpenCode with it.`,
+      providerOffered('opencode')
+        ? `API key connections were removed from ${PRODUCT_NAME}. This chat stays readable; to use your own key, sign in to OpenCode with it.`
+        : `API key connections were removed from ${PRODUCT_NAME}. This chat stays readable.`,
     )
   }
   assertProviderOffered(provider)

@@ -35,6 +35,10 @@ function chat(
   const directory = path.join(root, 'folderhash', id)
   mkdirSync(directory, { recursive: true })
   const db = new DatabaseSync(path.join(directory, 'store.db'))
+  // One transaction and no flush to disk: every statement on its own made SQLite create a
+  // journal and flush it, and those flushes stalled for seconds on a busy Windows runner.
+  // The reader opens the finished file either way.
+  db.exec('PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; BEGIN')
   db.exec(
     'CREATE TABLE blobs (id TEXT PRIMARY KEY, data BLOB); CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);',
   )
@@ -57,6 +61,7 @@ function chat(
   db.prepare(`INSERT INTO meta VALUES ('0', ?)`).run(
     Buffer.from(JSON.stringify(meta)).toString('hex'),
   )
+  db.exec('COMMIT')
   db.close()
   if (options.quietFor) {
     const at = (Date.now() - options.quietFor) / 1000
