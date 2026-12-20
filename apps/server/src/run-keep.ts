@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { mkdtemp } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -89,21 +90,84 @@ export function gitSentence(text: string): string {
 export type SavedWork = { branch: string; commit: string }
 
 /**
- * Save everything in a checkout that is not committed (tracked edits, deletions,
- * untracked files; not ignored ones) as one commit on the branch it has checked
- * out, then make its index match so `git worktree remove` without force accepts it.
- * Undefined when there was nothing to save. Throws, changing nothing, when the
- * checkout is not on a branch or git cannot do it. No hook runs and nothing is
- * signed: the commit is made with plumbing on a temporary index.
+ * Environment variables that change what git writes or where it looks, whatever
+ * the command line says: GIT_DIFF_OPTS outranks --unified, GIT_EXTERNAL_DIFF and
+ * GIT_DIFF_PATH_* belong to an external diff, and the GIT_DIR family would point
+ * git at another repository, index or object store. Keep's git runs without them
+ * (the server may have been started from a git hook or a shell that set them).
  */
-export async function saveWork(
+export const KEEP_DROPPED_ENV = [
+  'GIT_DIFF_OPTS',
+  'GIT_EXTERNAL_DIFF',
+  'GIT_DIFF_PATH_COUNTER',
+  'GIT_DIFF_PATH_TOTAL',
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_NAMESPACE',
+  'GIT_PREFIX',
+  'GIT_CONFIG_PARAMETERS',
+] as const
+
+/** `git` with the variables above removed; what a call sets itself still applies. */
+export function keepGit(git: GitCommand): GitCommand {
+  const cleared = Object.fromEntries(KEEP_DROPPED_ENV.map((name) => [name, undefined]))
+  return (cwd, args, options = {}) =>
+    git(cwd, args, { ...options, env: { ...cleared, ...options.env } })
+}
+
+/** A merge, rebase, cherry-pick or revert that stopped half-way in a checkout, or undefined. */
+export async function unfinishedOperation(
   git: GitCommand,
   checkout: string,
+): Promise<string | undefined> {
+  const dir = await keepGit(git)(checkout, ['rev-parse', '--absolute-git-dir'])
+  const gitDir = dir.stdout.trim()
+  if (dir.code !== 0 || !gitDir) return undefined
+  const found: Array<[string, string]> = [
+    ['MERGE_HEAD', 'a merge'],
+    ['rebase-merge', 'a rebase'],
+    ['rebase-apply', 'a rebase'],
+    ['CHERRY_PICK_HEAD', 'a cherry-pick'],
+    ['REVERT_HEAD', 'a revert'],
+  ]
+  return found.find(([name]) => existsSync(path.join(gitDir, name)))?.[1]
+}
+
+const ZERO = '0'.repeat(40)
+
+/**
+ * Save everything in a checkout that is not committed (staged changes, tracked
+ * edits, deletions, untracked files; not ignored ones) as commits on its run
+ * branch, then make its index match so `git worktree remove` without force
+ * accepts it. The temporary index starts as a copy of the checkout's own, so
+ * staged-only facts (a mode change with core.filemode=false, a case-only rename)
+ * are kept and unchanged files are not hashed again; a staged version that
+ * differs from the file on disk is saved as its own commit first.
+ *
+ * The save only ever lands on a `harness/` branch: when the checkout is on any
+ * other branch (an agent switched it to one of the person's), a new
+ * `<ownBranch>-saved` branch is made for it and the checkout is moved onto it;
+ * the other branch is never written. Undefined when there was nothing to save.
+ * Throws, changing nothing, when the checkout is not on a branch, is in the
+ * middle of a merge or rebase, or git cannot do it. No hook runs and nothing is
+ * signed: the commits are made with plumbing.
+ */
+export async function saveWork(
+  gitIn: GitCommand,
+  checkout: string,
   message: string,
+  ownBranch?: string,
 ): Promise<SavedWork | undefined> {
+  const git = keepGit(gitIn)
+  const unfinished = await unfinishedOperation(git, checkout)
+  if (unfinished) throw new Error(`its checkout is in the middle of ${unfinished}`)
   const symbolic = await git(checkout, ['symbolic-ref', '-q', 'HEAD'])
-  const ref = symbolic.stdout.trim()
-  if (symbolic.code !== 0 || !ref.startsWith('refs/heads/'))
+  const current = symbolic.stdout.trim()
+  if (symbolic.code !== 0 || !current.startsWith('refs/heads/'))
     throw new Error('its checkout is not on a branch')
   const head = await git(checkout, ['rev-parse', '--verify', 'HEAD'])
   const parent = head.stdout.trim()
@@ -112,33 +176,81 @@ export async function saveWork(
   const indexDir = await mkdtemp(path.join(os.tmpdir(), 'harness-run-save-'))
   const env = { GIT_INDEX_FILE: path.join(indexDir, 'index') }
   try {
-    const step = async (args: string[], extra: Record<string, string> = {}) => {
-      const result = await git(checkout, args, {
-        env: { ...env, ...extra },
-        timeoutMs: KEEP_GIT_TIMEOUT_MS,
-      })
+    const step = async (args: string[]) => {
+      const result = await git(checkout, args, { env, timeoutMs: KEEP_GIT_TIMEOUT_MS })
       if (result.code !== 0) throw new Error(firstLine(result.stderr) || `git ${args[0]} failed`)
       return result.stdout.trim()
     }
-    await step(['read-tree', parent])
+    const own = await git(checkout, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])
+    const realIndex = own.stdout.trim()
+    let staged: string | undefined
+    if (own.code === 0 && realIndex && existsSync(realIndex)) {
+      copyFileSync(realIndex, env.GIT_INDEX_FILE)
+      staged = await step(['write-tree']).catch(() => undefined)
+    }
+    if (staged === undefined) {
+      rmSync(env.GIT_INDEX_FILE, { force: true })
+      await step(['read-tree', parent])
+    }
     await step(['add', '-A', '--', ':/'])
     const tree = await step(['write-tree'])
     const before = await step(['rev-parse', `${parent}^{tree}`])
-    if (tree === before) return undefined
-    return await commitSaved(git, checkout, ref, parent, tree, message)
+    if (tree === before && (staged === undefined || staged === before)) return undefined
+
+    const ownRef = ownBranch ? `refs/heads/${ownBranch}` : current
+    const onOwn = current === ownRef && ownRef.startsWith('refs/heads/harness/')
+    const ref = onOwn ? current : await freeBranch(git, checkout, `${ownRef}-saved`)
+    let base = parent
+    if (staged !== undefined && staged !== before && staged !== tree) {
+      base = await makeCommit(git, checkout, staged, base, `${message.split('\n')[0]} (staged)`)
+    }
+    // Here the tree differs from both HEAD's and the staged commit's.
+    const commit = await makeCommit(git, checkout, tree, base, message)
+    // Only if the branch did not move meanwhile; a new branch only if it does not exist.
+    const moved = await git(checkout, [
+      'update-ref',
+      '-m',
+      message.split('\n')[0]!,
+      ref,
+      commit,
+      onOwn ? parent : ZERO,
+    ])
+    if (moved.code !== 0) throw new Error(firstLine(moved.stderr) || 'its branch moved meanwhile')
+    if (!onOwn) {
+      const switched = await git(checkout, ['symbolic-ref', 'HEAD', ref])
+      if (switched.code !== 0)
+        throw new Error(firstLine(switched.stderr) || 'git symbolic-ref failed')
+    }
+    // The real index now matches the saved commit, so the checkout reads as clean.
+    const reset = await git(checkout, ['read-tree', commit], { timeoutMs: KEEP_GIT_TIMEOUT_MS })
+    if (reset.code !== 0) throw new Error(firstLine(reset.stderr) || 'git read-tree failed')
+    await git(checkout, ['update-index', '-q', '--refresh'], { timeoutMs: KEEP_GIT_TIMEOUT_MS })
+    return { branch: ref.slice('refs/heads/'.length), commit }
   } finally {
     rmSync(indexDir, { recursive: true, force: true })
   }
 }
 
-async function commitSaved(
+/** `wanted`, or `wanted-2`, `-3`… : the first branch name that does not exist yet. */
+async function freeBranch(git: GitCommand, checkout: string, wanted: string): Promise<string> {
+  const name = wanted.startsWith('refs/heads/harness/')
+    ? wanted
+    : `refs/heads/harness/${wanted.slice('refs/heads/'.length).replace(/^harness\//, '')}`
+  for (let n = 1; n < 100; n += 1) {
+    const candidate = n === 1 ? name : `${name}-${n}`
+    const seen = await git(checkout, ['rev-parse', '--verify', '-q', candidate])
+    if (seen.code !== 0) return candidate
+  }
+  throw new Error('no free branch name to save it on')
+}
+
+async function makeCommit(
   git: GitCommand,
   checkout: string,
-  ref: string,
-  parent: string,
   tree: string,
+  parent: string,
   message: string,
-): Promise<SavedWork> {
+): Promise<string> {
   // The message travels on stdin.
   const made = await git(checkout, ['commit-tree', tree, '-p', parent, '-F', '-'], {
     stdin: message,
@@ -153,23 +265,8 @@ async function commitSaved(
   const commit = made.stdout.trim()
   if (made.code !== 0 || !commit)
     throw new Error(firstLine(made.stderr) || 'git commit-tree failed')
-  // Only if the branch did not move meanwhile.
-  const moved = await git(checkout, [
-    'update-ref',
-    '-m',
-    message.split('\n')[0]!,
-    ref,
-    commit,
-    parent,
-  ])
-  if (moved.code !== 0) throw new Error(firstLine(moved.stderr) || 'its branch moved meanwhile')
-  // The real index now matches the saved commit, so the checkout reads as clean.
-  const reset = await git(checkout, ['read-tree', commit], { timeoutMs: KEEP_GIT_TIMEOUT_MS })
-  if (reset.code !== 0) throw new Error(firstLine(reset.stderr) || 'git read-tree failed')
-  await git(checkout, ['update-index', '-q', '--refresh'], { timeoutMs: KEEP_GIT_TIMEOUT_MS })
-  return { branch: ref.slice('refs/heads/'.length), commit }
+  return commit
 }
-
 /** Submodules whose pointer differs between two commits. */
 export async function changedSubmodules(
   git: GitCommand,
@@ -177,6 +274,7 @@ export async function changedSubmodules(
   base: string,
   tip: string,
 ): Promise<string[]> {
+  git = keepGit(git)
   const raw = await git(
     repo,
     ['diff', '--raw', '-z', '--no-renames', '--no-ext-diff', '--ignore-submodules=none', base, tip],
@@ -194,6 +292,7 @@ export async function changedSubmodules(
 
 /** Submodules in a checkout with changes of their own (new commits, edits, untracked files). */
 export async function dirtySubmodules(git: GitCommand, checkout: string): Promise<string[]> {
+  git = keepGit(git)
   const status = await git(
     checkout,
     ['status', '--porcelain=v2', '-z', '--ignore-submodules=none', '--untracked-files=no'],
@@ -223,6 +322,7 @@ export async function writePatch(
   tip: string,
   file: string,
 ): Promise<number> {
+  git = keepGit(git)
   const diff = await git(
     repo,
     [...DIFF_CONFIG, ...DIFF_ARGS, `--output=${file}`, base, tip, '--'],
@@ -242,6 +342,20 @@ type BackupEntry = {
   copy?: string
   link?: string
   mode?: number
+  /**
+   * What the apply will leave at this path, worked out before it runs: the
+   * SHA-256 of the bytes, or `gone`. Put-back only touches a path that still
+   * holds this (or nothing): anything else was changed by someone meanwhile.
+   */
+  after?: string
+}
+
+/** What putting a backup back did. */
+export type RestoreResult = {
+  /** Paths that should have been put back but could not be written. */
+  left: string[]
+  /** Paths left as they are because they changed after the apply wrote them. */
+  changed: string[]
 }
 
 type BackupManifest = { root: string; entries: BackupEntry[]; createdDirs: string[] }
@@ -266,6 +380,7 @@ export async function applyPatch(
   patchFile: string,
   backupDir: string,
 ): Promise<void> {
+  git = keepGit(git)
   const check = await git(root, [...APPLY_CONFIG, ...APPLY_ARGS, '--check', patchFile], {
     timeoutMs: KEEP_GIT_TIMEOUT_MS,
   })
@@ -289,20 +404,91 @@ export async function applyPatch(
         .filter(Boolean),
     ),
   ]
-  writeBackup(root, paths, backupDir)
+  const manifest = writeBackup(root, paths, backupDir)
+  await predictAfter(git, root, patchFile, backupDir, manifest)
 
   const apply = await git(root, [...APPLY_CONFIG, ...APPLY_ARGS, patchFile], {
     timeoutMs: KEEP_GIT_TIMEOUT_MS,
   })
   if (apply.code === 0) return
-  const left = restoreBackup(backupDir)
-  if (left.length > 0)
+  const result = restoreBackup(backupDir)
+  const trouble = restoreTrouble(result, backupDir)
+  if (trouble)
     throw new KeepRestoreError(
-      `These changes could not be applied (${firstLine(apply.stderr)}), and ${left.length} file${left.length === 1 ? '' : 's'} could not be put back: ${left.slice(0, 5).join(', ')}. Their earlier copies are in ${backupDir}.`,
+      `These changes could not be applied: ${gitSentence(apply.stderr)} ${trouble}`,
     )
   throw new Error(
     `These changes could not be applied: ${gitSentence(apply.stderr)} The folder was put back as it was.`,
   )
+}
+
+/** The sentences for a put-back that was not complete, or undefined when it was. */
+export function restoreTrouble(result: RestoreResult, backupDir: string): string | undefined {
+  const parts: string[] = []
+  const list = (paths: string[]) => paths.slice(0, 5).join(', ') + (paths.length > 5 ? ', …' : '')
+  if (result.changed.length > 0)
+    parts.push(
+      `${list(result.changed)} changed after the apply wrote ${result.changed.length === 1 ? 'it' : 'them'}, so ${result.changed.length === 1 ? 'it was' : 'they were'} left as ${result.changed.length === 1 ? 'it is' : 'they are'}.`,
+    )
+  if (result.left.length > 0) parts.push(`${list(result.left)} could not be put back.`)
+  if (parts.length === 0) return undefined
+  return `${parts.join(' ')} The earlier copies are in ${backupDir}.`
+}
+
+const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
+
+/**
+ * Work out what the apply will leave at every path: the same patch applied with
+ * the person's repository (its config, filters and line-ending settings) to a
+ * scratch work tree holding the backed-up files and the tracked .gitattributes.
+ * Recorded in the manifest before the real apply. If it cannot be worked out,
+ * nothing is recorded and put-back leaves every path that differs from its copy.
+ */
+async function predictAfter(
+  git: GitCommand,
+  root: string,
+  patchFile: string,
+  backupDir: string,
+  manifest: BackupManifest,
+): Promise<void> {
+  const scratch = path.join(backupDir, 'after')
+  try {
+    const gitDir = (await git(root, ['rev-parse', '--absolute-git-dir'])).stdout.trim()
+    if (!gitDir) return
+    mkdirSync(scratch, { recursive: true })
+    const attributes = await git(root, ['ls-files', '-z', '--', ':(glob)**/.gitattributes'])
+    for (const relative of attributes.stdout.split('\0').filter(Boolean)) {
+      const from = path.join(root, ...relative.split('/'))
+      if (!existsSync(from)) continue
+      const to = path.join(scratch, ...relative.split('/'))
+      mkdirSync(path.dirname(to), { recursive: true })
+      copyFileSync(from, to)
+    }
+    for (const entry of manifest.entries) {
+      if (!entry.copy) continue
+      const to = path.join(scratch, ...entry.path.split('/'))
+      mkdirSync(path.dirname(to), { recursive: true })
+      copyFileSync(path.join(backupDir, entry.copy), to)
+    }
+    const dry = await git(scratch, [...APPLY_CONFIG, ...APPLY_ARGS, patchFile], {
+      env: {
+        GIT_DIR: gitDir,
+        GIT_WORK_TREE: scratch,
+        GIT_INDEX_FILE: path.join(backupDir, 'after.index'),
+      },
+      timeoutMs: KEEP_GIT_TIMEOUT_MS,
+    })
+    if (dry.code !== 0) return
+    for (const entry of manifest.entries) {
+      if (entry.link !== undefined) continue
+      const out = path.join(scratch, ...entry.path.split('/'))
+      entry.after = existsSync(out) ? sha256(readFileSync(out)) : 'gone'
+    }
+    writeFileSync(path.join(backupDir, MANIFEST), JSON.stringify(manifest))
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+    rmSync(path.join(backupDir, 'after.index'), { force: true })
+  }
 }
 
 function inside(root: string, relative: string): string {
@@ -313,7 +499,7 @@ function inside(root: string, relative: string): string {
   return full
 }
 
-function writeBackup(root: string, paths: string[], backupDir: string): void {
+function writeBackup(root: string, paths: string[], backupDir: string): BackupManifest {
   mkdirSync(backupDir, { recursive: true })
   const entries: BackupEntry[] = []
   const createdDirs = new Set<string>()
@@ -351,6 +537,7 @@ function writeBackup(root: string, paths: string[], backupDir: string): void {
     createdDirs: [...createdDirs].sort((a, b) => b.length - a.length),
   }
   writeFileSync(path.join(backupDir, MANIFEST), JSON.stringify(manifest))
+  return manifest
 }
 
 /** Whether a backup folder holds a manifest, which means its folder may have been touched. */
@@ -358,59 +545,95 @@ export function hasBackup(backupDir: string): boolean {
   return existsSync(path.join(backupDir, MANIFEST))
 }
 
-/** Whether `full` is a plain file with exactly the bytes of `saved`. */
-function holdsBytes(full: string, saved: string): boolean {
+type PathState =
+  { kind: 'absent' } | { kind: 'link' } | { kind: 'file'; bytes: Buffer; mode: number }
+
+function stateOf(full: string): PathState {
+  let stat: ReturnType<typeof lstatSync>
   try {
-    if (!lstatSync(full).isFile()) return false
-    return readFileSync(full).equals(readFileSync(saved))
+    stat = lstatSync(full)
   } catch {
-    return false
+    return { kind: 'absent' }
+  }
+  if (!stat.isFile()) return { kind: 'link' }
+  return { kind: 'file', bytes: readFileSync(full), mode: stat.mode }
+}
+
+function setMode(full: string, mode: number | undefined, current: number | undefined): void {
+  if (mode === undefined || (current !== undefined && (current & 0o7777) === (mode & 0o7777)))
+    return
+  try {
+    chmodSync(full, mode & 0o7777)
+  } catch {
+    // Modes are advisory on Windows.
   }
 }
 
 /**
- * Put every path of a backup back as it was: saved bytes, links and modes
- * restored, paths that did not exist deleted, the folders the apply created
+ * Put the paths of a backup back as they were, but only where nobody changed
+ * them after the apply: a path is written back (or deleted, if it did not exist)
+ * only when it still holds exactly what the apply left there (`after`) or holds
+ * nothing. A path that already holds its saved bytes only gets its mode back. Any
+ * other path was changed by someone since, an edit saved during the apply or
+ * after a crash, and is left as it is and named. Folders the apply created are
  * removed when empty. Synchronous, so it can run before the server answers
- * anyone after a restart. Returns the paths it could not restore.
+ * anyone after a restart.
  */
-export function restoreBackup(backupDir: string): string[] {
+export function restoreBackup(backupDir: string): RestoreResult {
   const manifest = JSON.parse(
     readFileSync(path.join(backupDir, MANIFEST), 'utf8'),
   ) as BackupManifest
-  const left: string[] = []
+  const result: RestoreResult = { left: [], changed: [] }
   for (const entry of manifest.entries) {
     try {
       const full = inside(manifest.root, entry.path)
+      const now = stateOf(full)
+      const wroteIt =
+        entry.after !== undefined &&
+        (entry.after === 'gone'
+          ? now.kind === 'absent'
+          : now.kind === 'file' && sha256(now.bytes) === entry.after)
       if (!entry.existed) {
-        rmSync(full, { force: true })
+        if (now.kind === 'absent') continue
+        if (!wroteIt) {
+          result.changed.push(entry.path)
+          continue
+        }
+        try {
+          rmSync(full, { force: true })
+        } catch {
+          result.left.push(entry.path)
+        }
         continue
       }
-      mkdirSync(path.dirname(full), { recursive: true })
       if (entry.link !== undefined) {
+        // Links carry no bytes to compare; they are put back as before.
+        mkdirSync(path.dirname(full), { recursive: true })
         rmSync(full, { force: true })
         symlinkSync(entry.link, full)
         continue
       }
-      const saved = path.join(backupDir, entry.copy!)
-      // A file the apply could not replace (held open by another program) still
-      // holds its saved bytes: it is back already, and writing it would fail.
-      if (holdsBytes(full, saved)) continue
-      try {
-        if (lstatSync(full).isSymbolicLink()) rmSync(full, { force: true })
-      } catch {
-        // Gone: the copy below makes it again.
+      const saved = readFileSync(path.join(backupDir, entry.copy!))
+      if (now.kind === 'file' && now.bytes.equals(saved)) {
+        // Unchanged bytes (a file the apply could not replace, or a mode-only
+        // change): only the mode can differ.
+        setMode(full, entry.mode, now.mode)
+        continue
       }
-      copyFileSync(saved, full)
-      if (entry.mode !== undefined) {
-        try {
-          chmodSync(full, entry.mode & 0o7777)
-        } catch {
-          // Modes are advisory on Windows.
-        }
+      if (now.kind !== 'absent' && !wroteIt) {
+        result.changed.push(entry.path)
+        continue
+      }
+      try {
+        mkdirSync(path.dirname(full), { recursive: true })
+        if (now.kind === 'link') rmSync(full, { force: true })
+        writeFileSync(full, saved)
+        setMode(full, entry.mode, undefined)
+      } catch {
+        result.left.push(entry.path)
       }
     } catch {
-      left.push(entry.path)
+      result.left.push(entry.path)
     }
   }
   for (const dir of manifest.createdDirs) {
@@ -420,5 +643,5 @@ export function restoreBackup(backupDir: string): string[] {
       // Not empty (something else is in it now) or already gone.
     }
   }
-  return left
+  return result
 }
