@@ -19,6 +19,8 @@ export type Chat = {
   created: number
   updated: number
   status: ChatStatus
+  /** The agent the chat talks to: its mark shows on the row while a turn runs. */
+  agent?: string
   real?: boolean
   /** Pinned, as TasteCode's server keeps it (every client shows it). None: the host keeps no
       pins, the list's own say. */
@@ -42,6 +44,7 @@ export function listed(chat: ChatSummary): Chat {
             ? 'ready'
             : 'idle'
         : chat.state,
+    ...(chat.agent ? { agent: chat.agent } : {}),
     real: true,
     ...(chat.pinned === undefined ? {} : { pinned: chat.pinned }),
     ...(chat.archived === undefined ? {} : { archived: chat.archived }),

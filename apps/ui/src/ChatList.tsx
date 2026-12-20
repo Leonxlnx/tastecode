@@ -74,6 +74,7 @@ import { SwapText } from './pages/SwapText'
 import { NO_FOLDER, type Project } from './places'
 import { colorClass } from './projectLook'
 import { PRODUCT_NAME } from './product'
+import { WorkingMark } from './WorkingMark'
 import { ArchiveIcon, UnarchiveIcon } from './features/sidebar/icons'
 import { ProjectMenu } from './features/sidebar/ProjectMenu'
 import {
@@ -151,8 +152,9 @@ type Lifted = { id: string; box: DOMRect; dx: number; dy: number }
 const shownRow = (row: HTMLElement) =>
   row.getClientRects().length > 0 && !row.closest('.yl-acc:not([data-open])')
 
-function Mark({ status, id }: { status: ChatStatus | null; id: string }) {
-  if (status === 'running') return <RunningIcon {...runningLook(id)} />
+function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; agent?: string }) {
+  // Which agent works on it: its own mark, one calm sign (WorkingMark.tsx).
+  if (status === 'running') return agent ? <WorkingMark agent={agent} /> : <RunningIcon {...runningLook(id)} />
   if (status === 'failed') return <FailedIcon />
   if (status === 'waiting') return <WaitingIcon />
   if (status === 'ready') return <span className="yl-dot" />
@@ -1177,7 +1179,7 @@ export function ChatList({
           onKeyDown={(e) => onRowKey(e, chat, pinAt)}
         >
           <span className="yl-crow__mark" key={chat.status}>
-            <Mark status={chat.status} id={chat.id} />
+            <Mark status={chat.status} id={chat.id} agent={chat.agent} />
             {SAID[chat.status] && <span className="yl-sr">{SAID[chat.status]}: </span>}
           </span>
           <span className="yl-crow__title">
@@ -1394,7 +1396,11 @@ export function ChatList({
                       </span>
                       {quiet && (
                         <span className="yl-cproj__mark" key={quiet}>
-                          <Mark status={quiet} id={section.key} />
+                          <Mark
+                            status={quiet}
+                            id={section.key}
+                            agent={section.chats.find((one) => one.status === 'running')?.agent}
+                          />
                         </span>
                       )}
                       <span className="yl-cproj__room" aria-hidden />
@@ -1664,7 +1670,7 @@ export function ChatList({
             }}
           >
             <span className="yl-crow__mark">
-              <Mark status={dragged.status} id={dragged.id} />
+              <Mark status={dragged.status} id={dragged.id} agent={dragged.agent} />
             </span>
             <span className="yl-crow__title">{dragged.title}</span>
           </div>,

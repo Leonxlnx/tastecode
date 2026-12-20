@@ -3520,6 +3520,33 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 }
 
+/* Which agent works on a chat (WorkingMark.tsx): its own mark, breathing slowly, on the
+   chat's row and in its header. One opacity animation for the compositor; nothing on a
+   streamed answer's path. Gone when the turn ends. */
+.yl-working {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  animation: yl-working 2s ease-in-out infinite;
+}
+
+.yl-working > .yl-logo {
+  width: 14px;
+  height: 14px;
+}
+
+.yl-thread__chip > .yl-working {
+  margin-block: 1px;
+}
+
+@keyframes yl-working {
+  50% {
+    opacity: 0.4;
+  }
+}
+
 .yl-dot {
   width: 6px;
   height: 6px;
@@ -3973,7 +4000,8 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   }
 
   .yl-crow__mark,
-  .yl-cproj__mark {
+  .yl-cproj__mark,
+  .yl-working {
     animation: none;
   }
 
