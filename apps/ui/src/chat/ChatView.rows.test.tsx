@@ -140,6 +140,13 @@ describe('the chat column while an answer streams', () => {
     expect(drawn.get('md:30')).toBe(3)
   })
 
+  it('shows the working line in the column, not over the chat box', () => {
+    expect(document.querySelector('.yl-thread__dock .yl-thread__now')).toBeNull()
+    const line = document.querySelector('.yl-thread__col .yl-thread__now')
+    expect(line).not.toBeNull()
+    // Under the message being answered: the rows after it are the turn's own.
+    expect(line!.closest('[data-turn]')).not.toBeNull()
+  })
   it('says Writing while words arrive and Thinking between, without a letter swap', async () => {
     const word = () =>
       document.querySelector('.yl-now__doing .nd-swap__word:not([data-out])')?.textContent
