@@ -38,6 +38,8 @@ const DISSOLVE_AT = 0.5
 const SWEEP_FADE_MIN = 60
 const MODE_W = 124
 const MODE_GAP = 6
+/** The pill above the slider: its height plus room for the level's tab. */
+const STACK_GAP = TAB_H + 6
 const ROW_HOVER = 'background-color var(--dur-hover) ease, color var(--dur-hover) ease'
 
 type Spring = {
@@ -294,7 +296,7 @@ function EffortPopup(
   const measure = useRef<HTMLSpanElement>(null)
   const widths = useRef<number[]>(levels.map(() => 0))
   const closing = useRef(false)
-  const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
+  const [place, setPlace] = useState<{ left: number; top: number; stacked?: boolean } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [shown, setShown] = useState(false)
 
@@ -470,11 +472,16 @@ function EffortPopup(
     s.cx.value = s.cx.target = tabCentre(stopAt(value), s.tw.value)
     paint()
     const at = anchor.getBoundingClientRect()
+    // In a chat box too narrow for the pill beside the slider, it stands above the slider instead,
+    // clear of the level's tab, so nothing leaves the box.
+    const card = anchor.closest('.yl-chat')?.getBoundingClientRect()
+    const stacked = !!props.modeRow && !!card && card.width < W + MODE_W + MODE_GAP + 16
     setPlace({
+      stacked,
       // Room on the left for the mode's pill beside the slider, when the model offers one.
       left: clamp(
         Math.round(at.right - W),
-        8 + (props.modeRow ? MODE_W + MODE_GAP : 0),
+        8 + (props.modeRow && !stacked ? MODE_W + MODE_GAP : 0),
         innerWidth - W - 8,
       ),
       top: Math.round(at.top + (at.height - H) / 2),
@@ -492,7 +499,7 @@ function EffortPopup(
   }
   useLayoutEffect(() => {
     if (!place) return
-    const from = place.left - (props.modeRow ? MODE_W + MODE_GAP : 0) - 4
+    const from = place.left - (props.modeRow && !place.stacked ? MODE_W + MODE_GAP : 0) - 4
     const to = place.left + W + 4
     const scope = anchor.closest<HTMLElement>('form, .yl-chat') ?? anchor.parentElement
     const row = anchor.closest('.nd-model')
@@ -502,7 +509,8 @@ function EffortPopup(
         continue
       const r = one.getBoundingClientRect()
       if (!r.width || r.right <= from || r.left >= to) continue
-      if (r.bottom <= place.top - TAB_H || r.top >= place.top + H) continue
+      const above = place.stacked ? H + STACK_GAP : TAB_H
+      if (r.bottom <= place.top - above || r.top >= place.top + H) continue
       one.setAttribute('data-effort-under', '')
       under.current.push(one)
     }
@@ -710,7 +718,11 @@ function EffortPopup(
           className="nd-effort__mode"
           aria-checked={props.modeRow.on}
           title={props.modeRow.description}
-          style={{ width: MODE_W, right: W + MODE_GAP }}
+          style={
+            place?.stacked
+              ? { width: MODE_W, right: 0, top: -(H + STACK_GAP) }
+              : { width: MODE_W, right: W + MODE_GAP }
+          }
           onClick={() => props.modeRow?.set(!props.modeRow.on)}
         >
           <span className="nd-effort__mode-name">{props.modeRow.name}</span>
