@@ -743,7 +743,7 @@ export function startServer(
     },
     {
       provider: 'cursor',
-      name: 'Cursor',
+      name: 'Grok Build',
       load: async () =>
         (await import('@harness/adapter-cursor/history')).createCursorHistorySource(),
     },
