@@ -13,6 +13,7 @@ import {
   BACKDROP_PRESETS,
   DEFAULT_BACKDROP,
   DIRECTIONAL,
+  presetOf,
   sameBackdrop,
   setBackdrop,
   useBackdrop,
@@ -20,6 +21,7 @@ import {
   type BackdropConfig,
   type BackdropPattern,
   type BackdropStyle,
+  type GradientLook,
 } from './config'
 import {
   PictureError,
@@ -68,6 +70,20 @@ export function Appearance() {
             on={cfg.source === 'gradient'}
             onChange={(next) => setBackdrop({ source: next ? 'gradient' : 'off' })}
           />
+          {cfg.source === 'gradient' && (
+            <Row label="Gradient">
+              <Segments<GradientLook>
+                label="Gradient"
+                value={cfg.look}
+                onChange={(look) => setBackdrop({ look })}
+                options={[
+                  { id: 'logo', label: 'Logo' },
+                  { id: 'deeper', label: 'Deeper' },
+                  { id: 'corner', label: 'From the corner' },
+                ]}
+              />
+            </Row>
+          )}
           <Toggle
             label="Animated background"
             detail="A moving pattern behind New chat. It holds still while the window is in the background and comes to rest when you leave it alone."
@@ -385,7 +401,7 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
   return (
     <div className="yl-bg__presets" role="radiogroup" aria-label="Presets">
       {BACKDROP_PRESETS.map((p) => {
-        const on = sameBackdrop(cfg, p.config)
+        const on = presetOf(cfg)?.id === p.id
         return (
           <button
             key={p.id}
@@ -393,7 +409,7 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
             role="radio"
             aria-checked={on}
             className="yl-bg__preset"
-            onClick={() => setBackdrop(p.config)}
+            onClick={() => setBackdrop({ ...p.config, look: cfg.look })}
           >
             <span className="yl-bg__swatch">
               <Suspense fallback={null}>

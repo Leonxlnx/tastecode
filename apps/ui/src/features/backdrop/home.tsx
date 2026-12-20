@@ -12,7 +12,7 @@ const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backd
  */
 export function HomeBackdrop() {
   const cfg = useBackdrop()
-  if (cfg.source === 'gradient') return <GradientBackdrop />
+  if (cfg.source === 'gradient') return <GradientBackdrop look={cfg.look} />
   if (cfg.source === 'picture') return <PictureBackdrop />
   if (cfg.source === 'off' || cfg.amount <= 0) return null
   return (

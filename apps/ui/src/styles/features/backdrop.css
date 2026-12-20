@@ -59,23 +59,27 @@
   background-size: var(--cell) var(--cell);
 }
 
-/* The gradient wallpaper (GradientBackdrop), the default: the logo's colours (blue-violet #5c4ed9,
-   magenta #c861ac, deep navy #18224a, read from assets/logo.png) rising from the bottom edge, so the
-   headline and the chat box keep their own ground. Still: painted once, nothing on the per-frame path.
-   Chromium dithers gradients, so the long dark fades show no bands. */
+/* The gradient wallpaper (GradientBackdrop), the default: the logo's own ground enlarged to the page
+   (assets/backdrop/*.png, made from assets/logo.png by scripts/backdrop-logo.mjs; fine noise baked in
+   so an 8-bit panel shows no bands). Stretched, never cropped, so no seam at any window size. Still:
+   painted once, nothing on the per-frame path. */
 .yl-backdrop--gradient {
   transition: none;
-  background:
-    radial-gradient(65% 70% at 8% 108%, rgb(92 78 217 / 14%) 0%, rgb(92 78 217 / 0%) 70%),
-    radial-gradient(65% 70% at 92% 108%, rgb(200 97 172 / 13%) 0%, rgb(200 97 172 / 0%) 70%),
-    linear-gradient(to top, rgb(92 78 217 / 5%) 0%, rgb(92 78 217 / 0%) 62%);
+  background: var(--yl-backdrop-picture) center / 100% 100% no-repeat var(--nd-main-bg);
 }
 
-:root[data-theme='dark'] .yl-backdrop--gradient {
-  background:
-    radial-gradient(65% 70% at 8% 108%, rgb(92 78 217 / 34%) 0%, rgb(92 78 217 / 0%) 70%),
-    radial-gradient(65% 70% at 92% 108%, rgb(200 97 172 / 30%) 0%, rgb(200 97 172 / 0%) 70%),
-    linear-gradient(to top, rgb(24 34 74 / 42%) 0%, rgb(24 34 74 / 0%) 62%);
+/* Light: the same picture, lighter. The wash is strongest where the pages' text sits (the picture's
+   own calm middle), so dark text keeps its contrast; the logo's colours stay at the edges. */
+:root:not([data-theme='dark']) .yl-backdrop--gradient::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 41% 61% at 50% 52%,
+    rgb(255 255 255 / 94%) 0%,
+    rgb(255 255 255 / 90%) 40%,
+    rgb(255 255 255 / 50%) 100%
+  );
 }
 
 /* The user's picture (PictureBackdrop): a plain bitmap covering the page; any blur is baked in. */

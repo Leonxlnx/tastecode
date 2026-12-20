@@ -103,7 +103,13 @@ describe('Settings › Appearance', () => {
     expect(named('switch', 'Gradient background')?.getAttribute('aria-checked')).toBe('true')
     expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('false')
     expect(q('.yl-bg__presets')).toBeNull()
+    // Its three pictures, Logo first; a choice is kept.
+    expect(config.backdrop().look).toBe('logo')
+    await press(named('radio', 'From the corner'))
+    expect(config.backdrop().look).toBe('corner')
+    expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"corner"')
     await animate()
+    expect(named('radiogroup', 'Gradient')).toBeNull()
     expect(config.backdrop().source).toBe('pattern')
     expect(named('switch', 'Gradient background')?.getAttribute('aria-checked')).toBe('false')
     expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(8)
