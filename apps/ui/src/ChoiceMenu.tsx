@@ -91,6 +91,7 @@ export function ChoiceMenu({
   point: pointIn,
   heading,
   numbered: numberedIn,
+  hint: hintIn,
   onPick,
   onCreate,
   onClose,
@@ -111,6 +112,9 @@ export function ChoiceMenu({
   point?: { x: number; y: number } | null
   heading?: string
   numbered?: boolean
+  /** One line under the rows with the description of the row pointed at (else the chosen one),
+      instead of a second line on every row. */
+  hint?: boolean
   onPick: (id: string) => void
   onCreate?: (name: string) => void
   onClose: (returnFocus: boolean) => void
@@ -121,6 +125,7 @@ export function ChoiceMenu({
   const centred = centredIn ?? false
   const point = pointIn ?? null
   const numbered = numberedIn ?? false
+  const hint = hintIn ?? false
   const id = useId()
   const [shown, setShown] = useState(open)
   const [closing, setClosing] = useState(false)
@@ -447,6 +452,7 @@ export function ChoiceMenu({
                   role="option"
                   aria-selected={choice.id === value}
                   aria-checked={choice.on}
+                  aria-description={hint ? choice.detail : undefined}
                   onClick={() => pick({ key, kind: 'choice', choice }, false)}
                 >
                   <span className="yl-dd__icon">{choice.icon}</span>
@@ -479,6 +485,14 @@ export function ChoiceMenu({
             )}
           </div>
         </div>
+        {hint && (
+          <p className="yl-dd__hint" aria-hidden>
+            {(
+              choices.find((choice) => active === `choice:${choice.id}`) ??
+              choices.find((choice) => choice.id === value)
+            )?.detail ?? '\u00a0'}
+          </p>
+        )}
       </div>
 
       {actions.length > 0 && (
