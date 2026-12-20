@@ -108,15 +108,35 @@ describe('Settings › Appearance', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
 
+  it('shows the gradient framings as pictures, moves the choice with the arrows, and has Motion for the gradient', async () => {
+    const config = await open()
+    const tiles = [...page.querySelectorAll<HTMLElement>('.yl-bg__look')]
+    expect(tiles.map((t) => t.textContent)).toEqual(['Halo', 'Side', 'Horizon'])
+    expect(tiles.every((t) => t.querySelector('img')?.getAttribute('src'))).toBe(true)
+    await act(async () => {
+      tiles[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(config.backdrop().look).toBe('far')
+    expect(checked('Gradient')).toBe('Side')
+    // The gradient lives unless Motion is off; Drift is a picture's effect only.
+    const motion = [...page.querySelectorAll<HTMLElement>('[role="switch"]')].find((el) =>
+      el.textContent?.startsWith('Motion'),
+    )
+    expect(motion?.getAttribute('aria-checked')).toBe('true')
+    await press(motion!)
+    expect(config.backdrop().still).toBe(true)
+    expect(named('radio', 'Drift')).toBeNull()
+  })
+
   it('offers one choice of background, the gradient first, with its look and one effect', async () => {
     const config = await open()
     expect(config.backdrop().source).toBe('gradient')
     expect(checked('Background')).toBe('Gradient')
-    expect(checked('Gradient')).toBe('Logo')
+    expect(checked('Gradient')).toBe('Halo')
     expect(q('.yl-bg__presets')).toBeNull()
-    await choose('Rim')
-    expect(config.backdrop().look).toBe('rim')
-    expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"rim"')
+    await choose('Horizon')
+    expect(config.backdrop().look).toBe('wide')
+    expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"wide"')
     // One effect, with one strength.
     expect(checked('Effect')).toBe('None')
     expect(q('input[aria-label="Effect amount"]')).toBeNull()

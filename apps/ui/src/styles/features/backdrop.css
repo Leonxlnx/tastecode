@@ -495,3 +495,67 @@
   font: 400 12px / 16px var(--font-ui);
   text-align: left;
 }
+
+/* The gradient's framings as pictures of themselves (LookTiles): three small tiles, the chosen one
+   ringed in the text colour as the designer's swatches are. */
+.yl-bg__looks {
+  display: flex;
+  gap: 10px;
+  padding: 4px 14px 12px;
+}
+
+.yl-bg__look {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  color: var(--nd-text-2);
+  font: 500 12px / 16px var(--font-ui);
+  text-align: left;
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-bg__look img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  box-shadow: 0 0 0 0.5px rgb(var(--yl-fg) / 10%);
+  transition: box-shadow var(--dur-hover) ease;
+}
+
+.yl-bg__look:hover,
+.yl-bg__look[aria-checked='true'] {
+  color: var(--nd-text);
+}
+
+.yl-bg__look[aria-checked='true'] img {
+  box-shadow:
+    0 0 0 1.5px var(--nd-main-bg),
+    0 0 0 3px var(--nd-text);
+}
+
+.yl-bg__look:focus-visible {
+  outline: none;
+}
+
+.yl-bg__look:focus-visible img {
+  box-shadow:
+    0 0 0 1.5px var(--nd-main-bg),
+    0 0 0 3px var(--nd-text);
+}
+
+/* Change… and Remove: the designer's quiet secondary (a faint fill, the text in full). */
+.yl-set__btn[data-soft] {
+  height: 28px;
+  padding: 0 12px;
+  background: rgb(var(--yl-fg) / 5%);
+  color: var(--nd-text);
+}
+
+.yl-set__btn[data-soft]:hover {
+  background: rgb(var(--yl-fg) / 8%);
+}

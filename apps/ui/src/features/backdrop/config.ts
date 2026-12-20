@@ -25,6 +25,12 @@ export const GRADIENT_LOOKS: readonly GradientLook[] = [
   'wide',
   'turned',
 ]
+/** The framings offered in Settings, first the default. */
+export const GRADIENT_CHOICES: readonly { id: GradientLook; label: string }[] = [
+  { id: 'logo', label: 'Halo' },
+  { id: 'far', label: 'Side' },
+  { id: 'wide', label: 'Horizon' },
+]
 /** A layer over the gradient or the picture (BackdropEffect). */
 export type BackdropEffect = 'none' | 'grain' | 'dither' | 'drift'
 export const BACKDROP_EFFECTS: readonly BackdropEffect[] = ['none', 'grain', 'dither', 'drift']

@@ -394,25 +394,32 @@ function at(r, th) {
 //  - its cream band (L 0.77, chroma 0.09) reads as grey "mud" next to the saturated bands: chroma is held to at
 //    least CREAM in the light part of the band, hue and lightness kept;
 //  - the faint texture inside the violet disc becomes cloudy blotches: the inside is smoothed more;
-//  - beyond the icon's corner the navy would be one flat field: it keeps falling off, slowly, so it has depth.
-const CREAM = 0.125
+//  - where the pink darkens into the navy it mixes through plum and brown: it turns to indigo instead.
+const CREAM = 0.15
+const INDIGO = (-88 * Math.PI) / 180
 {
   const soft = smooth(table, 3, 4, 8)
   for (let r = 0; r < NR; r++) {
     const rr = (r + 0.5) * DR
     const inner = Math.min(1, Math.max(0, (185 - rr) / 60))
-    const fall = rr > 300 ? Math.exp(-(rr - 300) / 650) : 1
     for (let t = 0; t < NT; t++) {
       const i = (r * NT + t) * 3
       for (let c = 0; c < 3; c++) table[i + c] += (soft[i + c] - table[i + c]) * inner
-      const [L, a, b] = [table[i], table[i + 1], table[i + 2]]
-      const C = Math.hypot(a, b)
+      const L = table[i]
+      let C = Math.hypot(table[i + 1], table[i + 2])
+      let h = Math.atan2(table[i + 2], table[i + 1])
+      // The cream glows: chroma held up where the band is light.
       const light = Math.min(1, Math.max(0, (L - 0.56) / 0.12))
-      const want = C + (Math.max(C, CREAM) - C) * light
-      const k = C > 1e-6 ? want / C : 1
-      table[i] = L * fall
-      table[i + 1] = a * k
-      table[i + 2] = b * k
+      C += (Math.max(C, CREAM) - C) * light
+      // Outside the band, where the pink darkens into navy, it turns to indigo instead of passing
+      // through plum and brown: hue toward indigo, chroma kept up while it falls.
+      if (rr > 215) {
+        const dusk = Math.min(1, Math.max(0, (0.56 - L) / 0.22))
+        h += Math.atan2(Math.sin(INDIGO - h), Math.cos(INDIGO - h)) * dusk
+        C = Math.max(C, 0.09 * dusk * Math.min(1, Math.max(0, (L - 0.2) / 0.12)))
+      }
+      table[i + 1] = C * Math.cos(h)
+      table[i + 2] = C * Math.sin(h)
     }
   }
   let e = 0
@@ -432,12 +439,12 @@ const CREAM = 0.125
 // picture is turned (positive: clockwise). Content is centred, so the band keeps its place next to it at any
 // width.
 const FRAMINGS = {
-  logo: { x: 0, y: 2.0, scale: 190, turn: -40 },
+  logo: { x: 0, y: 0.5, scale: 300, turn: 45 },
   icon: { x: -0.95, y: 0.98, scale: 256, turn: 0 },
-  rim: { x: -0.6, y: 0.95, scale: 150, turn: 0 },
-  far: { x: -1.0, y: 1.15, scale: 270, turn: 4 },
-  wide: { x: 0, y: 1.75, scale: 200, turn: -40 },
-  turned: { x: -0.9, y: -0.3, scale: 280, turn: 50 },
+  rim: { x: -0.5, y: 0.3, scale: 150, turn: 0 },
+  far: { x: -1.4, y: 0.7, scale: 240, turn: -15 },
+  wide: { x: 0, y: 2.1, scale: 180, turn: -60 },
+  turned: { x: -1.3, y: 0.2, scale: 270, turn: 0 },
 }
 
 {
@@ -521,4 +528,34 @@ for (const [name, f] of Object.entries(FRAMINGS)) {
   console.log(
     `${path.relative(ui, file)} ${W}x${H} ${Math.round(fs.statSync(file).size / 1024)} KB`,
   )
+}
+
+// ── how white text reads on each framing (printed, not written) ──
+{
+  const lum = (p) => {
+    const c = srgb(...p).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+  }
+  // Boxes in page heights from the page's middle (x) and top (y), at the start page's 1.52 aspect.
+  const boxes = {
+    heading: [-0.25, 0.25, 0.27, 0.33],
+    note: [-0.45, 0.45, 0.34, 0.37],
+    firstStart: [-0.4, 0.35, 0.25, 0.75],
+  }
+  for (const [name, f] of Object.entries(FRAMINGS)) {
+    const out = []
+    for (const [box, [x0, x1, y0, y1]] of Object.entries(boxes)) {
+      let worst = Infinity
+      for (let y = y0; y <= y1; y += 0.01)
+        for (let x = x0; x <= x1; x += 0.01) {
+          const dx = x - f.x
+          const dy = y - f.y
+          let th = (Math.atan2(dy, dx) * 180) / Math.PI - f.turn
+          th = ((th + 540) % 360) - 180
+          worst = Math.min(worst, 1.05 / (lum(at(Math.hypot(dx, dy) * f.scale, th)) + 0.05))
+        }
+      out.push(`${box} ${worst.toFixed(2)}`)
+    }
+    console.log(`white text on ${name}: ${out.join(', ')}`)
+  }
 }

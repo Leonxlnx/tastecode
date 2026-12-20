@@ -25,6 +25,7 @@ import {
   type BackdropStyle,
   type BackdropEffect as EffectKind,
   type GradientLook,
+  GRADIENT_CHOICES,
 } from './config'
 import {
   PictureError,
@@ -109,19 +110,14 @@ export function Appearance() {
           <p className="yl-bg__hint">
             {SOURCE_HINT[on || cfg.source !== 'pattern' ? cfg.source : 'off']}
           </p>
+          {cfg.source === 'gradient' && <LookTiles value={cfg.look} />}
           {cfg.source === 'gradient' && (
-            <Row label="Gradient">
-              <Segments<GradientLook>
-                label="Gradient"
-                value={cfg.look}
-                onChange={(look) => setBackdrop({ look })}
-                options={[
-                  { id: 'logo', label: 'Logo' },
-                  { id: 'icon', label: 'Icon' },
-                  { id: 'rim', label: 'Rim' },
-                ]}
-              />
-            </Row>
+            <Toggle
+              label="Motion"
+              detail="The light breathes and answers your agents."
+              on={!cfg.still}
+              onChange={(moving) => setBackdrop({ still: !moving })}
+            />
           )}
         </div>
       </div>
@@ -138,24 +134,25 @@ export function Appearance() {
             <Row label="Effect">
               <Segments<EffectKind>
                 label="Effect"
-                value={cfg.effect}
+                // The gradient moves by itself (Motion); Drift is for a picture.
+                value={cfg.source === 'gradient' && cfg.effect === 'drift' ? 'none' : cfg.effect}
                 onChange={(effect) => setBackdrop({ effect })}
                 options={[
                   { id: 'none', label: 'None' },
                   { id: 'grain', label: 'Grain' },
                   { id: 'dither', label: 'Dither' },
-                  { id: 'drift', label: 'Drift' },
+                  ...(cfg.source === 'picture' ? [{ id: 'drift' as const, label: 'Drift' }] : []),
                 ]}
               />
             </Row>
-            {cfg.effect !== 'none' && (
+            {cfg.effect !== 'none' && !(cfg.source === 'gradient' && cfg.effect === 'drift') && (
               <p className="yl-bg__hint">
                 {cfg.effect === 'drift' && cfg.source === 'picture'
                   ? 'Your picture turns very slowly.'
                   : EFFECT_HINT[cfg.effect]}
               </p>
             )}
-            {cfg.effect !== 'none' && (
+            {cfg.effect !== 'none' && !(cfg.source === 'gradient' && cfg.effect === 'drift') && (
               <Slider
                 label="Effect amount"
                 value={cfg.effectAmount}
@@ -295,6 +292,44 @@ export function AppearanceNavIcon({ size = 16 }: { size?: number }) {
       <rect x="9.5" y="2.5" width="4" height="4" rx="1.25" opacity="0.5" />
       <rect x="2.5" y="9.5" width="4" height="4" rx="1.25" opacity="0.5" />
     </svg>
+  )
+}
+
+/** The gradient's framings as small pictures of themselves, one to choose. */
+function LookTiles({ value }: { value: GradientLook }) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([])
+  const at = Math.max(
+    0,
+    GRADIENT_CHOICES.findIndex((one) => one.id === value),
+  )
+  const key = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    const next = (at + step + GRADIENT_CHOICES.length) % GRADIENT_CHOICES.length
+    setBackdrop({ look: GRADIENT_CHOICES[next]!.id })
+    refs.current[next]?.focus()
+  }
+  return (
+    <div className="yl-bg__looks" role="radiogroup" aria-label="Gradient" onKeyDown={key}>
+      {GRADIENT_CHOICES.map((one, i) => (
+        <button
+          key={one.id}
+          ref={(el) => {
+            refs.current[i] = el
+          }}
+          type="button"
+          role="radio"
+          aria-checked={i === at}
+          tabIndex={i === at ? 0 : -1}
+          className="yl-bg__look"
+          onClick={() => setBackdrop({ look: one.id })}
+        >
+          <img src={GRADIENT_PICTURES[one.id]} alt="" draggable={false} />
+          <span>{one.label}</span>
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -537,6 +572,7 @@ function PictureRows() {
           <button
             type="button"
             className="yl-set__btn"
+            data-soft=""
             disabled={busy}
             onClick={() => picker.current?.click()}
           >
@@ -546,6 +582,7 @@ function PictureRows() {
             <button
               type="button"
               className="yl-set__btn"
+              data-soft=""
               disabled={busy}
               onClick={() => {
                 setProblem(null)
