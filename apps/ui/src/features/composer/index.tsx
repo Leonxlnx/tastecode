@@ -9,6 +9,7 @@ import type { ChatPart } from '@yolren/contracts'
 import '../../styles/features/composer.css'
 import { useResourceMenu } from '../../ResourceMenu'
 import { Voice } from '../../Voice'
+import { DICTATION_IN_BUILD } from './voice'
 import { CreatifyButton } from './CreatifyButton'
 import { creatifyStarted, isCreatify, withCreatify } from './creatify'
 
@@ -51,7 +52,12 @@ export function useComposerExtras({
     /** In the row, after the permissions. */
     creatify: <CreatifyButton chat={chat} />,
     /** In the row, between its two ends: it takes the room there, the microphone at its end. */
-    voice: <Voice agent={agent} busy={busy} field={field} form={form} place={place} />,
+    voice: DICTATION_IN_BUILD ? (
+      <Voice agent={agent} busy={busy} field={field} form={form} place={place} />
+    ) : (
+      // Not offered in this build: the empty room the slot keeps when no agent can dictate.
+      <div className="f-composer-voice" />
+    ),
     /** The message as it goes: with Creatify's marker while Creatify is on. */
     outgoing: (parts: ChatPart[]) => (isCreatify(chat) ? withCreatify(parts) : parts),
     /** New chat started a chat: it keeps Creatify. */

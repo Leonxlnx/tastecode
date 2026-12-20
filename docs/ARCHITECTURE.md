@@ -559,7 +559,9 @@ agent features) · a `switch` on provider in the orchestrator.
 
 ### Voice dictation uses the signed-in Codex account
 
-Desktop Codex chats offer dictation immediately to the left of Send. The renderer records
+Desktop Codex chats offer dictation immediately to the left of Send. It is not offered in v1:
+the interface shows the microphone only when built with `VITE_DICTATION=1`
+(`DICTATION_IN_BUILD` in `apps/ui/src/features/composer/voice.ts`). The renderer records
 bounded mono 24 kHz PCM WAV and sends audio through the existing local voice protocol.
 The Codex adapter obtains account authorization through app-server `getAuthStatus` and
 uploads the clip to the fixed ChatGPT transcription endpoint. It refreshes authorization
