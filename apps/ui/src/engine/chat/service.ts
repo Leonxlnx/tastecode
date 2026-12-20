@@ -209,6 +209,8 @@ type Open = {
   atRest: Array<() => void>
   /** The move under way, while a message waits for it. */
   moving?: Promise<void> | undefined
+  /** Messages of yours held here (not on the server's queue) until the chat has moved. */
+  held: Set<string>
 }
 
 export function createChatService(deps: {
@@ -498,6 +500,7 @@ export function createChatService(deps: {
       unsure: new Set(),
       elsewhere: false,
       atRest: [],
+      held: new Set(),
     }
     chats.set(ui, chat)
     if (thread) threads.set(thread, chat)
@@ -1198,7 +1201,14 @@ export function createChatService(deps: {
       // says nothing about a chat that runs on something else.
       const says =
         !isLegacySource(setup.agent) || parseSourceId(setup.agent)?.provider === chat.source
-      if (says) await moveIfAsked(chat, threadId, setup, id)
+      if (says) {
+        chat.held.add(id)
+        try {
+          await moveIfAsked(chat, threadId, setup, id)
+        } finally {
+          chat.held.delete(id)
+        }
+      }
       const { text, attachments } = await outgoing(chat, parts)
       const result = await request('thread.sendTurn', {
         threadId,
@@ -1424,6 +1434,15 @@ export function createChatService(deps: {
   function sendNow(ui: string, item: string) {
     const chat = chats.get(ui)
     if (!chat) return
+    // Held here until the chat moves (behind the chain, which waits for the turn): the turn is
+    // stopped now, and its end lets the message go, to where the chat moves.
+    if (chat.held.has(item)) {
+      if (chat.thread && chat.mirror.running)
+        request('thread.interrupt', { threadId: chat.thread }).catch((error: unknown) =>
+          note(chat, notStopped(why(error))),
+        )
+      return
+    }
     chat.chain = chat.chain.then(async () => {
       const threadId = chat.thread
       if (!threadId || !chat.mirror.userRow(item)?.queued) return
