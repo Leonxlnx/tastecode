@@ -1088,17 +1088,22 @@ export function createChatService(deps: {
       // message goes there. (It went to the agent just left, with a note to pick again.)
       while (chat.mirror.running && chats.get(chat.ui) === chat)
         await new Promise<void>((resolve) => chat.atRest.push(resolve))
+      const chosen = choice(setup, to)
       await request('thread.changeProvider', {
         threadId,
         provider: ref.provider,
         ...(ref.agent ? { agent: ref.agent } : {}),
         ...(account ? { accountId: account } : {}),
         approval: MODES[setup.mode] ?? 'ask',
-        ...choice(setup, to),
+        ...chosen,
       })
       chat.source = to
       chat.mirror.patchInfo({
-        setup: { ...chat.mirror.info.setup, agent: to },
+        setup: {
+          ...chat.mirror.info.setup,
+          agent: to,
+          ...(chosen.model ? { model: chosen.model } : {}),
+        },
         can: canOf(sourceOf(to), chat.elsewhere),
         ...(account ? { account } : {}),
       })
@@ -1296,13 +1301,10 @@ export function createChatService(deps: {
         })
         tellList()
       }
-    } else if (
-      message.setup?.agent &&
-      !isLegacySource(message.setup.agent) &&
-      message.setup.agent !== chat.source
-    ) {
-      // The window sends its picker's agent with every message: another one moves the chat.
-      chat.move = message.setup.agent
+    } else if (message.setup?.agent && !isLegacySource(message.setup.agent)) {
+      // The window sends its picker's agent with every message: another one moves the chat,
+      // its own agent calls an earlier pick off.
+      chat.move = message.setup.agent !== chat.source ? message.setup.agent : undefined
     }
     const id = `local:${crypto.randomUUID()}`
     const target = chat
@@ -1434,8 +1436,10 @@ export function createChatService(deps: {
     const before = chat.mirror.info.setup
     const next: ChatSetup = { ...before, ...change, agent: before.agent }
     const threadId = chat.thread
-    if (change.agent && !isLegacySource(change.agent) && change.agent !== chat.source)
-      chat.move = change.agent
+    // The picker's agent: another one moves the chat with the next message; its own agent
+    // picked again calls that move off.
+    if (change.agent && !isLegacySource(change.agent))
+      chat.move = change.agent !== chat.source ? change.agent : undefined
     chat.mirror.patchInfo({ setup: next })
     schedule(chat)
     if (!threadId) {
@@ -1469,7 +1473,9 @@ export function createChatService(deps: {
     // settings at once: one left out goes back to its default.
     const legacy =
       isLegacySource(before.agent) || (change.agent ? isLegacySource(change.agent) : false)
-    if ((change.model !== undefined || change.effort !== undefined) && !legacy) {
+    // A model of the agent the chat moves to goes with the move: told to the agent it leaves,
+    // it was dropped for that agent's default, and the box showed that one again.
+    if ((change.model !== undefined || change.effort !== undefined) && !legacy && !chat.move) {
       const chosen = choice(next, chat.source)
       chat.chain = chat.chain.then(() =>
         request('thread.setSettings', {
