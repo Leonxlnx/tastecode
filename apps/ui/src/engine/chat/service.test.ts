@@ -1087,6 +1087,39 @@ describe('chat.send', () => {
     const said = of('chat.events').flatMap((one) => one.events)
     expect(JSON.stringify(said)).not.toContain('Pick the other one again')
   })
+
+  it('keeps a model picked for another agent for the move, and calls the move off when picked back', async () => {
+    const { service, asked } = engine({
+      'thread.history': () => ({
+        events: [{ seq: 1, event: started() }],
+        running: true,
+        page: { olderCursor: null, snapshotSeq: 1 },
+      }),
+      'thread.setSettings': () => ({}),
+      'thread.changeProvider': () => ({}),
+      'thread.sendTurn': () => ({ queued: true }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    // Picked while the turn runs: not told to the agent it would leave (which dropped it for
+    // its own default, and the box showed that one again).
+    service.handle({
+      type: 'chat.setup',
+      chat: 'th-1',
+      setup: { agent: 'claude-code', model: 'opus' },
+    })
+    await wait()
+    expect(asked('thread.setSettings')).toEqual([])
+    // Its own agent picked back: no move with the next message.
+    service.handle({ type: 'chat.setup', chat: 'th-1', setup: { agent: 'codex', model: 'gpt-a' } })
+    await wait()
+    const codex = { agent: 'codex', model: 'gpt-a', effort: '', mode: 'ask' as const }
+    service.handle({ type: 'chat.send', chat: 'th-1', parts: [{ text: 'Stay' }], setup: codex })
+    await wait()
+    expect(asked('thread.changeProvider')).toEqual([])
+    expect(asked('thread.sendTurn')).toHaveLength(1)
+  })
 })
 
 describe('a chat being started', () => {
