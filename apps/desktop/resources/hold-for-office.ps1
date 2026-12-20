@@ -20,7 +20,10 @@ param(
   [switch]$NoProcessListing,
   # Tests only: say CHECK before each handle check, and answer every check as refused.
   [switch]$TraceChecks,
-  [switch]$RefuseChecks
+  [switch]$RefuseChecks,
+  # Tests only: every process table row names a parent one off the real one, as if each id had
+  # been taken over by another process between the table and the process's own handle.
+  [switch]$SkewSnapshotParents
 )
 
 $ErrorActionPreference = 'Stop'
@@ -97,6 +100,7 @@ public static class OfficeHold {
 
   [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int infoClass, IntPtr info, int size, out int needed);
   public static bool NoProcessListing; // tests only: behave as if the per-process listing were refused
+  public static bool SkewParents; // tests only: every table row's parent one off (SkewSnapshotParents)
 
   /** (handle value, object type index) of one process's handles, by ProcessHandleInformation; null if refused. */
   static List<KeyValuePair<long, uint>> ProcessHandles(IntPtr process) {
@@ -319,7 +323,7 @@ public static class OfficeHold {
       var entry = new PROCESSENTRY32W();
       entry.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
       for (bool more = Process32FirstW(snapshot, ref entry); more; more = Process32NextW(snapshot, ref entry))
-        rows.Add(new ProcRow { ProcessId = (int)entry.th32ProcessID, ParentProcessId = (int)entry.th32ParentProcessID, Name = entry.szExeFile });
+        rows.Add(new ProcRow { ProcessId = (int)entry.th32ProcessID, ParentProcessId = (int)entry.th32ParentProcessID + (SkewParents ? 1 : 0), Name = entry.szExeFile });
     } finally { CloseHandle(snapshot); }
     return rows;
   }
@@ -407,6 +411,7 @@ try {
   $nextRm = [DateTime]::UtcNow
   $firstCheck = @{}
   if ($NoProcessListing) { [OfficeHold]::NoProcessListing = $true }
+  if ($SkewSnapshotParents) { [OfficeHold]::SkewParents = $true }
   $lastRm = $null
   $nextScan = [DateTime]::UtcNow
   $openedAt = [DateTime]::UtcNow
