@@ -426,6 +426,10 @@ export function useTurnWindow({
       let between = 0
       if (to !== null) for (let i = to; i < tail; i++) between += ext[i]!
       quiet.current.until = performance.now() + QUIET_MS
+      // At the end, the follower keeps the column there (follow.ts): a scroll from here would
+      // read to it as the reader scrolling away, and the column stopped following a stream (a
+      // turn above folding or settling while it left the page moved the anchor by a few px).
+      const following = box.scrollHeight - height - top < FOLLOWING
       const wasDrawn = new Set<string>()
       for (let i = 0; i < n; i++) if (drawn(i)) wasDrawn.add(key(i))
       flushSync(() =>
@@ -448,7 +452,7 @@ export function useTurnWindow({
           (wrap) => !wasDrawn.has(wrap.dataset.turn!),
         ),
       )
-      if (!anchor) return
+      if (!anchor || following) return
       const moved = turnTop(col, anchor.key, box.getBoundingClientRect().top - box.scrollTop)
       if (moved === null) return
       if (Math.abs(moved - anchor.top) >= 0.5) box.scrollTop += moved - anchor.top
