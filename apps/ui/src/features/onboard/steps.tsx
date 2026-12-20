@@ -285,7 +285,13 @@ function AgentRow({ choice, agent, run }: { choice: AgentChoice; agent?: Agent; 
   const up = useRef(false)
   const was = useRef(state.tone)
   const item = useRef<HTMLLIElement>(null)
+  // The pressed button gives way to the next one in the same box: the focus goes with it.
+  const keep = useRef(false)
   useLayoutEffect(() => {
+    if (keep.current) {
+      keep.current = false
+      item.current?.querySelector<HTMLElement>('.f-onboard__act')?.focus({ preventScroll: true })
+    }
     if (up.current && was.current !== 'ready' && state.tone === 'ready' && item.current) {
       delete item.current.dataset.landed
       void item.current.offsetWidth
@@ -298,6 +304,7 @@ function AgentRow({ choice, agent, run }: { choice: AgentChoice; agent?: Agent; 
   const onAct =
     act && act.label === 'Sign in'
       ? () => {
+          keep.current = true
           press()
           act.run()
         }
