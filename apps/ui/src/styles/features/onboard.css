@@ -22,7 +22,7 @@
 
   /* The panel the lists sit on: the window's own ground, a little see-through, like the chat box
      over New chat's backdrop. (New: no designer token covers a panel over the backdrop.) */
-  --f-onboard-panel: color-mix(in srgb, var(--nd-main-bg) 84%, transparent);
+  --f-onboard-panel: color-mix(in srgb, var(--nd-main-bg) 94%, transparent);
 }
 
 .f-onboard--window::backdrop {
@@ -53,9 +53,12 @@
 .f-onboard__stage {
   position: relative;
   display: grid;
-  place-items: center;
+  align-items: start;
+  justify-items: center;
   height: 100%;
-  padding: calc(var(--nd-head-h) + 24px) 40px 48px;
+  /* The column's top is pinned, so a step that grows (the picker opening) grows downwards and its
+     title never jumps. Only the welcome sits in the middle. */
+  padding: max(calc(var(--nd-head-h) + 24px), 13vh) 40px 48px;
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
 }
@@ -73,10 +76,27 @@
 }
 
 .f-onboard__step {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
-  width: min(100%, 560px);
+  width: min(100%, 640px);
   min-width: 0;
+  padding: 32px 36px 28px;
+}
+
+/* Every step sits on one calm surface of the designer's panel language (the chat box's material),
+   so its words never rely on the backdrop being dark there. The surface is its own layer: it can
+   arrive without fading the marks that fly onto it. */
+.f-onboard__step::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid var(--nd-card-edge);
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  background: var(--f-onboard-panel);
+  content: '';
 }
 
 .f-onboard__head {
@@ -88,8 +108,8 @@
 .f-onboard__title {
   margin: 0;
   color: var(--nd-text);
-  font: 500 30px / 36px var(--font-ui);
-  letter-spacing: -0.02em;
+  font: 500 28px / 34px var(--font-ui);
+  letter-spacing: -0.01em;
   text-wrap: balance;
 }
 
@@ -118,8 +138,10 @@
 /* ---------- The welcome ---------- */
 
 .f-onboard__step[data-hero] {
+  align-self: center;
   align-items: center;
   width: min(100%, 640px);
+  padding: 48px 40px 36px;
   text-align: center;
 }
 
@@ -136,10 +158,10 @@
 }
 
 .f-onboard__step[data-hero] .f-onboard__title {
-  font-size: 56px;
+  font-size: 48px;
   font-weight: 550;
-  line-height: 60px;
-  letter-spacing: -0.04em;
+  line-height: 52px;
+  letter-spacing: -0.035em;
 }
 
 .f-onboard__step[data-hero] .f-onboard__lead {
@@ -221,14 +243,15 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 0;
-  padding: 6px;
+  margin: 0 -10px;
+  padding: 0;
   list-style: none;
 }
 
 /* The panel is its own layer, so it can arrive without moving the marks that fly onto it. */
 .f-onboard__list::before,
 .f-onboard__agents::before {
+  display: none;
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -668,6 +691,8 @@ button.f-onboard__row:hover,
 }
 
 .f-onboard__go {
+  /* One width while its label changes (Bring in, Bring in 4 chats, Continue). */
+  min-width: 128px;
   padding: 0 18px;
   background: var(--nd-text);
   color: var(--yl-on-ink);
@@ -826,6 +851,17 @@ button.f-onboard__row:hover,
   animation-delay: 400ms;
 }
 
+/* The surface: it arrives with the first paint and when the column moves from the welcome's middle to
+   the top; between later steps it stays where it is and only what is on it changes. */
+.f-onboard__step[data-enter='first']::before,
+.f-onboard__step[data-step='agents'][data-enter='forward']::before {
+  animation: f-onboard-appear 480ms var(--ease-out) both;
+}
+
+.f-onboard__echo:not([data-hero])::before {
+  display: none;
+}
+
 .f-onboard__step[data-enter='back'] {
   animation: f-onboard-from-start var(--dur-slow) var(--ease-out) both;
 }
@@ -850,6 +886,7 @@ button.f-onboard__row:hover,
 
 @media (prefers-reduced-motion: reduce) {
   .f-onboard__step,
+  .f-onboard__step::before,
   .f-onboard__step *,
   .f-onboard__step *::before {
     animation: none !important;

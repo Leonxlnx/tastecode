@@ -55,6 +55,8 @@ export type StepView = {
   skip?: StepAction
   /** A quiet line beside the actions (the picker's running total). */
   note?: string
+  /** Something runs that going back or past would leave unclear (chats being brought in). */
+  busy?: boolean
   /** Drawn as the welcome: centred, the mark and what the app does. */
   hero?: boolean
 }
@@ -449,6 +451,7 @@ function useChatsView(moves: StepMoves): StepView {
       primary: { label: 'Continue', run: leave },
     }
   const done = !!actions?.done
+  const running = imports.job?.state === 'running'
   return {
     title,
     aside,
@@ -464,7 +467,8 @@ function useChatsView(moves: StepMoves): StepView {
       : actions
         ? { label: actions.label, run: actions.bring, disabled: actions.disabled }
         : undefined,
-    ...(done ? {} : { skip }),
+    ...(done || running ? {} : { skip }),
+    busy: running,
   }
 }
 

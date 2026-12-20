@@ -93,7 +93,7 @@ function Content({
       {view.body && <div className="f-onboard__body">{view.body}</div>}
       <div className="f-onboard__foot">
         <span className="f-onboard__start">
-          {onBack && (
+          {onBack && !view.busy && (
             <button className="f-onboard__back" onClick={onBack}>
               Back
             </button>
