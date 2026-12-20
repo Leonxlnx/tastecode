@@ -43,6 +43,8 @@ vi.mock('./items', async (original) => {
   const { useContext } = await import('react')
   return {
     ...items,
+    // A finished turn's work drawn open, so its steps are rows to find and click.
+    Work: ({ children }: { children?: unknown }) => <>{children as never}</>,
     // A run of steps, opened and closed as the real one is: in the chat's Folds.
     Steps: ({ items: steps }: { items: ChatItem[] }) => {
       const folds = useContext(items.Folds)

@@ -393,10 +393,14 @@ export function Steps({
   chat,
   items,
   live,
+  flat = false,
 }: {
   chat: string
   items: (Tool | Of<'thinking'>)[]
   live: boolean
+  /** Every step a row of its own, no summary over them (inside a finished turn's work, which
+      is the summary already). */
+  flat?: boolean
 }) {
   const [opened, setOpened] = useOpen(`steps:${items[0]?.id ?? ''}`)
   const tools = items.filter((item): item is Tool => item.kind === 'tool')
@@ -414,7 +418,7 @@ export function Steps({
       : unfinished < 0
         ? tops.length
         : unfinished
-  const folds = tops.length > LOOSE && count > 0
+  const folds = !flat && tops.length > LOOSE && count > 0
   const behind = folds ? tops.slice(0, count) : []
   if (tops.length === 0) return null
   return (
@@ -445,6 +449,67 @@ function StepFold({ open, children }: { open: boolean; children: ReactNode }) {
   return (
     <div className="yl-acc" data-open={open || undefined} inert={!open}>
       <div className="yl-acc__inner">{children}</div>
+    </div>
+  )
+}
+
+const gathered = new Set<string>()
+
+/** What a finished turn's line says: how long it worked, and its tokens when known. */
+export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
+  `Worked for ${took(turn.ms)}${turn.tokens ? ` · ${count(turn.tokens)} tokens` : ''}`
+
+/**
+ * A finished turn's work, folded into one line over its answer ("Worked for 44s"): opened,
+ * the short texts the agent wrote on the way and its steps, in order, each step opening again.
+ * `gather`: the turn has just ended in front of the reader, so its work is shown open for a
+ * moment and folds up, instead of vanishing from under the answer at once.
+ */
+export function Work({
+  id,
+  end,
+  gather,
+  children,
+}: {
+  id: string
+  end: Of<'turn'>
+  gather: boolean
+  children: ReactNode
+}) {
+  const [opened, setOpened] = useOpen(id)
+  // Once per turn: drawn again later (scrolled back into the page), it is simply folded.
+  const [gathering, setGathering] = useState(() => gather && !gathered.has(id))
+  useEffect(() => {
+    if (!gathering) return
+    gathered.add(id)
+    // Two frames: the open work is painted once, then folds with the accordion's own motion.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setGathering(false))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [gathering, id])
+  const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
+  const open = has && (opened || gathering)
+  return (
+    <div className="yl-work" data-open={open || undefined}>
+      <button
+        className="yl-tl__row yl-hov yl-steps__sum yl-work__head"
+        aria-expanded={has ? opened : undefined}
+        disabled={!has}
+        onClick={() => setOpened(!opened)}
+      >
+        {has && (
+          <span className="yl-tl__icon">
+            <ChevronIcon className="yl-tl__chev" size={14} />
+          </span>
+        )}
+        <span className="yl-tl__detail">{workedFor(end)}</span>
+      </button>
+      {has && (
+        <Fold open={open}>
+          <div className="yl-work__body">{children}</div>
+        </Fold>
+      )}
     </div>
   )
 }
@@ -1071,8 +1136,11 @@ export function Turn({
   onSay,
   more,
   undo,
+  folded = false,
 }: {
   item: Of<'turn'>
+  /** Its work is folded over its answer, whose line already says how long it worked. */
+  folded?: boolean
   patches: Map<string, ChatHunk[]>
   last: boolean
   busy: boolean
@@ -1187,7 +1255,13 @@ export function Turn({
         />
       )}
       {(!cutCard || said || onFork || more) && (
-        <p className="yl-turn" data-state={item.state} hidden={card || undefined} {...on}>
+        <p
+          className="yl-turn"
+          data-state={item.state}
+          data-folded={folded || undefined}
+          hidden={card || undefined}
+          {...on}
+        >
           {cutCard ? null : item.cut ? (
             item.ms >= 1000 ? (
               `Cut off after ${took(item.ms)} when ${PRODUCT_NAME} closed`
@@ -1217,8 +1291,8 @@ export function Turn({
             </>
           ) : item.state === 'stopped' ? (
             `Stopped after ${took(item.ms)}`
-          ) : (
-            `Worked for ${took(item.ms)}${item.tokens ? ` · ${count(item.tokens)} tokens` : ''}`
+          ) : folded ? null : (
+            workedFor(item)
           )}
           {(said || onFork || more) && (
             <span className="yl-turn__acts">

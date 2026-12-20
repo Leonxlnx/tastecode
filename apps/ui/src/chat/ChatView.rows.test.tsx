@@ -49,6 +49,8 @@ vi.mock('./items', async (original) => {
   const items = await original<typeof import('./items')>()
   return {
     ...items,
+    // A finished turn's work drawn open, so its steps are rows to find and click.
+    Work: ({ children }: { children?: unknown }) => <>{children as never}</>,
     Steps: ({ items: steps }: { items: ChatItem[] }) => {
       count(steps[0]!.id)
       return <div />
