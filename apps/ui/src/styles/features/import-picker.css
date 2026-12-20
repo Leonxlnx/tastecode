@@ -67,7 +67,6 @@
   color: var(--nd-text-2);
   font: 500 13.5px / 1 var(--font-ui);
   white-space: nowrap;
-  transition: color var(--dur-fast) var(--ease-out);
 }
 
 .yl-ip__span:hover,
@@ -153,7 +152,6 @@
   min-width: 4em;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: color var(--dur-fast) var(--ease-out);
 }
 
 .yl-ip__count {
@@ -297,9 +295,7 @@
   color: var(--nd-text-3);
   font: 500 13px / 16px var(--font-ui);
   white-space: nowrap;
-  transition:
-    color var(--dur-hover) ease,
-    background-color var(--dur-hover) ease;
+  transition: background-color var(--dur-hover) ease;
 }
 
 .yl-ip__more:hover,
@@ -511,8 +507,10 @@
 }
 
 .yl-ip__hit .yl-ip__count {
+  display: flex;
+  align-items: baseline;
   gap: 10px;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .yl-ip__day {
