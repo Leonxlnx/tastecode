@@ -223,7 +223,7 @@ const deepen = (p, t) =>
   mix(
     p.map((v) => v * (1 - 0.75 * t)),
     NAVY,
-    0.5 * t,
+    0.68 * t,
   )
 /**
  * Where the pages' text sits (the first start's centred column, the New chat heading): the picture deepens

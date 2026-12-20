@@ -8,21 +8,38 @@ import type { GradientLook } from './config'
 import '../../styles/features/backdrop.css'
 
 /** The pictures, made from the logo by scripts/backdrop-logo.mjs. */
-const PICTURES: Record<GradientLook, string> = { logo, deeper, corner }
+export const GRADIENT_PICTURES: Record<GradientLook, string> = { logo, deeper, corner }
 
 /**
  * The default backdrop: the logo's own ground (its blue-violet field, the magenta-to-pink band, the
  * navy outside it) enlarged to the page, deeper where the page's text sits. A still picture: no
- * canvas, no worker, no animation; it is painted once and never again while a chat streams.
+ * canvas, no worker; painted once. `drift`: it moves very slowly while `moving` (compositor only).
  */
-export function GradientBackdrop({ look }: { look: GradientLook }) {
+export function GradientBackdrop({
+  look,
+  drift = false,
+  moving = false,
+  strength = 50,
+}: {
+  look: GradientLook
+  drift?: boolean
+  moving?: boolean
+  /** Drift's distance, 0-100. */
+  strength?: number
+}) {
   return (
     <div
       className="yl-backdrop yl-backdrop--gradient"
       data-look={look}
       data-ready
-      style={{ '--yl-backdrop-picture': `url(${PICTURES[look]})` } as CSSProperties}
+      data-drift={drift ? (moving ? 'on' : 'rest') : undefined}
+      style={{ '--yl-drift': strength / 100 } as CSSProperties}
       aria-hidden
-    />
+    >
+      <div
+        className="yl-backdrop__pic"
+        style={{ '--yl-backdrop-picture': `url(${GRADIENT_PICTURES[look]})` } as CSSProperties}
+      />
+    </div>
   )
 }

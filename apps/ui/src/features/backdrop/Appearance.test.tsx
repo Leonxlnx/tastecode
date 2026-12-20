@@ -46,7 +46,7 @@ vi.mock('../../pages/SwapText', () => ({ SwapText: ({ text }: { text: string }) 
 // No field here: the canvas and its worker are DitherField's (DitherField.test.tsx).
 vi.mock('./Backdrop', () => ({ Backdrop: () => null }))
 // No picture drawn here either: its copy is picture.ts's (picture.test.ts).
-vi.mock('./PictureBackdrop', () => ({ PictureBackdrop: () => null }))
+vi.mock('./PictureBackdrop', () => ({ PictureBackdrop: () => null, usePictureUrl: () => null }))
 // Each case imports a fresh copy of the section after vi.resetModules(), so it starts from its own
 // stored config. Cold, the first of those imports also pays the transform of the section and its
 // imports (2.3 s of the first case alone on a busy machine, 4-40 ms in the cases after it), and the
@@ -108,8 +108,16 @@ describe('Settings › Appearance', () => {
     await press(named('radio', 'From the corner'))
     expect(config.backdrop().look).toBe('corner')
     expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"corner"')
+    // One effect over it, with one strength; kept.
+    expect(config.backdrop().effect).toBe('none')
+    expect(q('[aria-label="More strength"]')).toBeNull()
+    await press(named('radio', 'Dither'))
+    expect(config.backdrop().effect).toBe('dither')
+    await press(q('[aria-label="More strength"]'))
+    expect(config.backdrop().effectAmount).toBe(55)
     await animate()
     expect(named('radiogroup', 'Gradient')).toBeNull()
+    expect(named('radiogroup', 'Effect')).toBeNull()
     expect(config.backdrop().source).toBe('pattern')
     expect(named('switch', 'Gradient background')?.getAttribute('aria-checked')).toBe('false')
     expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(8)

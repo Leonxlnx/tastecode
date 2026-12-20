@@ -21,6 +21,7 @@ import {
   type BackdropConfig,
   type BackdropPattern,
   type BackdropStyle,
+  type BackdropEffect as EffectKind,
   type GradientLook,
 } from './config'
 import {
@@ -32,7 +33,9 @@ import {
   useKeptPicture,
   usePictureLook,
 } from './picture'
-import { PictureBackdrop } from './PictureBackdrop'
+import { BackdropEffect } from './BackdropEffect'
+import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
+import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
 
 /** The field's code (the engine and its worker) loads once the background is on, not with Settings. */
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
@@ -219,6 +222,7 @@ export function Appearance() {
         </>
       )}
       <PictureSection showing={cfg.source === 'picture'} />
+      {(cfg.source === 'gradient' || cfg.source === 'picture') && <EffectSection cfg={cfg} />}
     </>
   )
 }
@@ -409,7 +413,14 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
             role="radio"
             aria-checked={on}
             className="yl-bg__preset"
-            onClick={() => setBackdrop({ ...p.config, look: cfg.look })}
+            onClick={() =>
+              setBackdrop({
+                ...p.config,
+                look: cfg.look,
+                effect: cfg.effect,
+                effectAmount: cfg.effectAmount,
+              })
+            }
           >
             <span className="yl-bg__swatch">
               <Suspense fallback={null}>
@@ -433,6 +444,7 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
  */
 function PictureSection({ showing }: { showing: boolean }) {
   const { picture } = useKeptPicture()
+  const url = usePictureUrl()
   const look = usePictureLook()
   const picker = useRef<HTMLInputElement>(null)
   const [problem, setProblem] = useState<string | null>(null)
@@ -471,7 +483,7 @@ function PictureSection({ showing }: { showing: boolean }) {
         <div className="yl-set__sheet">
           <div className="yl-set__card yl-bg__card">
             <div className="yl-bg__preview">
-              <PictureBackdrop />
+              <PictureBackdrop url={url} />
               <div className="yl-bg__mini" aria-hidden>
                 <i className="yl-bg__mini-title" />
                 <i className="yl-bg__mini-box" />
@@ -529,6 +541,59 @@ function PictureSection({ showing }: { showing: boolean }) {
           e.target.value = ''
         }}
       />
+    </>
+  )
+}
+
+// ── effect ──
+
+/**
+ * The layer over the gradient or the picture: None, Grain, Dither or Drift, and one strength.
+ * The miniature shows the result live.
+ */
+function EffectSection({ cfg }: { cfg: BackdropConfig }) {
+  const pictureUrl = usePictureUrl()
+  const gradient = cfg.source === 'gradient'
+  return (
+    <>
+      <Heading title="Effect" />
+      <div className="yl-set__sheet">
+        <div className="yl-set__card yl-bg__card">
+          <div className="yl-bg__preview">
+            {gradient ? <GradientBackdrop look={cfg.look} /> : <PictureBackdrop url={pictureUrl} />}
+            <BackdropEffect
+              effect={cfg.effect}
+              amount={cfg.effectAmount}
+              src={gradient ? GRADIENT_PICTURES[cfg.look] : pictureUrl}
+              fit={gradient ? 'stretch' : 'cover'}
+            />
+            <div className="yl-bg__mini" aria-hidden>
+              <i className="yl-bg__mini-title" />
+              <i className="yl-bg__mini-box" />
+            </div>
+          </div>
+          <Row label="Effect">
+            <Segments<EffectKind>
+              label="Effect"
+              value={cfg.effect}
+              onChange={(effect) => setBackdrop({ effect })}
+              options={[
+                { id: 'none', label: 'None' },
+                { id: 'grain', label: 'Grain' },
+                { id: 'dither', label: 'Dither' },
+                { id: 'drift', label: 'Drift' },
+              ]}
+            />
+          </Row>
+          {cfg.effect !== 'none' && (
+            <Stepper
+              label="Strength"
+              value={cfg.effectAmount}
+              onChange={(effectAmount) => setBackdrop({ effectAmount })}
+            />
+          )}
+        </div>
+      </div>
     </>
   )
 }
