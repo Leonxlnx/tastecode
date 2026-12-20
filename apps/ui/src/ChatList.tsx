@@ -1236,6 +1236,13 @@ export function ChatList({
     )
   }
 
+  // Rows a windowed list always makes, wherever they are (WindowedRows).
+  const madeAlways = [
+    drag && `chat:${drag.id}`,
+    menu === 'chat' && menuChat ? `chat:${menuChat}` : null,
+    renaming && `chat:${renaming}`,
+    aim && `chat:${aim.id}`,
+  ]
   const rowsOf = (key: string, all: Chat[], first: number) => {
     const shown = all.filter((chat, index) => index < first || chat.id === selected)
     const rest = all.filter((chat) => !shown.includes(chat))
@@ -1247,7 +1254,21 @@ export function ChatList({
           <>
             <div className="yl-acc" data-open={more || undefined} inert={!more}>
               <div className="yl-acc__inner">
-                <FoldedRows open={more}>{() => rest.map((chat) => row(chat))}</FoldedRows>
+                {/* Opened, a project's rest can be thousands of rows: only those near the
+                    visible part are made (2,001 rows took 2.8 s to appear). */}
+                <FoldedRows open={more}>
+                  {() => (
+                    <WindowedRows
+                      items={rest}
+                      flipOf={(chat) => `chat:${chat.id}`}
+                      step={STEP}
+                      scroller={scroller}
+                      keep={madeAlways}
+                    >
+                      {(chat) => row(chat)}
+                    </WindowedRows>
+                  )}
+                </FoldedRows>
               </div>
             </div>
             <button
@@ -1489,12 +1510,7 @@ export function ChatList({
                   flipOf={(chat) => `chat:${chat.id}`}
                   step={STEP}
                   scroller={scroller}
-                  keep={[
-                    drag && `chat:${drag.id}`,
-                    menu === 'chat' && menuChat ? `chat:${menuChat}` : null,
-                    renaming && `chat:${renaming}`,
-                    aim && `chat:${aim.id}`,
-                  ]}
+                  keep={madeAlways}
                   places={windowPlaces}
                 >
                   {(chat) => row(chat)}

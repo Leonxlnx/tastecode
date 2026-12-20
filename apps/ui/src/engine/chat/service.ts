@@ -47,6 +47,7 @@ import { readImage } from './images'
 import { startOptions } from '../git/branches'
 import { createCheckpoints } from './checkpoints'
 import type { ShownPart } from './items'
+import { keptFailedStarts } from './failed-starts'
 import { createLocal } from './local'
 import { blankInfo, ChatMirror, type Entry, type ProviderNotice } from './mirror'
 import { createQueue } from './queue'
@@ -221,6 +222,7 @@ export function createChatService(deps: {
   const { connection, projects, roster, emit } = deps
   const places = deps.places ?? ARCHIVED_BY_YOU
   const local = createLocal(deps.kept)
+  const failedStarts = keptFailedStarts(deps.kept)
   const request = connection.request
 
   /** By the window's id, and by the server's. */
@@ -1008,6 +1010,7 @@ export function createChatService(deps: {
     local.alias(chat.ui, threadId)
     for (const listener of started) listener(chat.ui, threadId)
     const row = fresh.get(chat.ui)
+    failedStarts.forget(chat.ui)
     if (row) {
       row.thread = threadId
       if (row.summary.kind) local.setKind(threadId, row.summary.kind)
@@ -1158,7 +1161,7 @@ export function createChatService(deps: {
       }
       // Not sent: what was written goes back to its box, and why is said.
       const said = isIndeterminate(error) ? MAYBE_NOT_SENT : notSent(why(error))
-      if (!chat.thread) return failedStart(chat, id, parts, said, !isIndeterminate(error))
+      if (!chat.thread) return failedStart(chat, id, parts, said, !isIndeterminate(error), setup)
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, said)
       flush(chat)
@@ -1171,7 +1174,14 @@ export function createChatService(deps: {
       from the window and hand its message to New chat's box, where a second failed start's
       message was joined to the first's and both landed in whichever New chat was in view. A
       side chat's or the editor's has no box of its own to wait in: it goes as before. */
-  function failedStart(chat: Open, id: string, parts: ChatPart[], said: string, refused: boolean) {
+  function failedStart(
+    chat: Open,
+    id: string,
+    parts: ChatPart[],
+    said: string,
+    refused: boolean,
+    setup: ChatSetup,
+  ) {
     // The folder made for a chat of no folder, for a start the server refused: no chat is in
     // it, so it goes (an empty project was left behind for every refused start). A start
     // that may have got there keeps it: the chat may be in it.
@@ -1182,6 +1192,8 @@ export function createChatService(deps: {
     const row = fresh.get(chat.ui)
     if (row && !row.summary.kind) {
       row.summary = { ...row.summary, state: 'failed', updated: Date.now() }
+      // Kept past a restart: the server never had it (failed-starts.ts).
+      failedStarts.keep({ summary: row.summary, setup, why: said })
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, said)
       flush(chat)
@@ -1456,6 +1468,7 @@ export function createChatService(deps: {
     if (!threadId) {
       const row = fresh.get(ui)
       if (row) row.summary = { ...row.summary, title }
+      failedStarts.retitle(ui, title)
       return tellList()
     }
     projects.patch(threadId, { title })
@@ -1487,6 +1500,7 @@ export function createChatService(deps: {
     const threadId = chat?.thread ?? threadOf(ui)
     if (chat) forget(chat)
     fresh.delete(ui)
+    failedStarts.forget(ui)
     if (!threadId) return tellList()
     projects.remove(threadId)
     lives.delete(threadId)
@@ -1712,6 +1726,19 @@ export function createChatService(deps: {
       approval: MODES[setup.mode] ?? 'ask',
       ...choice(setup, source),
     }
+  }
+
+  // New chats whose start failed before the window last closed: back in the list, marked
+  // failed, with why above their box (their words are the box's kept draft).
+  for (const { summary, setup, why } of failedStarts.all()) {
+    if (chats.has(summary.id) || local.aliased(summary.id)) {
+      failedStarts.forget(summary.id)
+      continue
+    }
+    const chat = make(summary.id, undefined, summary.cwd, setup)
+    chat.mirror.patchInfo({ since: summary.created })
+    chat.mirror.note(`note:failed-start`, why)
+    fresh.set(summary.id, { summary })
   }
 
   return {

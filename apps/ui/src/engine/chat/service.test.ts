@@ -1171,6 +1171,108 @@ describe('a chat being started', () => {
     expect(asked('projects.remove')).toEqual([{ path: 'E:/data/chats/new' }])
   })
 
+  it('keeps a chat whose start failed past a restart, and starts it when it is sent again', async () => {
+    const said = "That message wasn't sent: Codex is not installed."
+    const first = engine({
+      'projects.createChatFolder': folder,
+      'projects.remove': () => ({}),
+      'thread.start': () => {
+        throw new Error('Codex is not installed.')
+      },
+    })
+    first.service.handle({ type: 'chat.watch' })
+    await wait()
+    first.service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'go' }],
+      setup,
+      cwd: '',
+    })
+    await wait(FLUSH_MS)
+    // The app quits and starts again: a new engine on what was kept.
+    let listed = PROJECTS
+    const again = engine(
+      {
+        'projects.list': () => ({ projects: listed }),
+        'projects.createChatFolder': folder,
+        'thread.start': () => {
+          listed = [...PROJECTS, { ...folder(), sessions: [session({ id: 'th-new' })] }]
+          return { threadId: 'th-new' }
+        },
+        'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+      },
+      first.kept,
+    )
+    again.service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(
+      again
+        .of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'ui-1'),
+    ).toMatchObject({ state: 'failed', title: 'go', cwd: '' })
+    // Opened: why it was not sent is said in it, and nothing of it is missing.
+    again.service.handle({ type: 'chat.open', chat: 'ui-1' })
+    await wait(FLUSH_MS)
+    const history = again.of('chat.history').at(-1)
+    expect(history?.missing).toBeUndefined()
+    expect(JSON.stringify(history?.items)).toContain(said)
+    // Retry: sent again from its own box, it starts and the message goes.
+    again.service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'go' }],
+      setup,
+      cwd: '',
+    })
+    await wait(FLUSH_MS)
+    expect(again.asked('thread.start')).toHaveLength(1)
+    expect(again.asked('thread.sendTurn').at(-1)).toMatchObject({ threadId: 'th-new' })
+    // Started: it is no longer kept as a failed start.
+    expect(JSON.parse(first.kept.all.get('tastecode.ui.failedStarts') ?? '[]')).toEqual([])
+    const third = engine({}, first.kept)
+    third.service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(
+      third
+        .of('chat.list')
+        .at(-1)
+        ?.chats.some((chat) => chat.id === 'ui-1' && chat.state === 'failed'),
+    ).toBe(false)
+  })
+
+  it('forgets a failed start that is deleted', async () => {
+    const first = engine({
+      'projects.createChatFolder': folder,
+      'projects.remove': () => ({}),
+      'thread.start': () => {
+        throw new Error('Codex is not installed.')
+      },
+    })
+    first.service.handle({ type: 'chat.watch' })
+    await wait()
+    first.service.handle({
+      type: 'chat.send',
+      chat: 'ui-1',
+      parts: [{ text: 'go' }],
+      setup,
+      cwd: '',
+    })
+    await wait(FLUSH_MS)
+    first.service.handle({ type: 'chat.delete', chat: 'ui-1' })
+    await wait()
+    const again = engine({}, first.kept)
+    again.service.handle({ type: 'chat.watch' })
+    await wait()
+    expect(
+      again
+        .of('chat.list')
+        .at(-1)
+        ?.chats.some((chat) => chat.id === 'ui-1'),
+    ).toBe(false)
+  })
+
   it('keeps two failed starts apart, each message in its own chat', async () => {
     let starts = 0
     let listed = PROJECTS
