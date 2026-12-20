@@ -154,7 +154,8 @@ const shownRow = (row: HTMLElement) =>
 
 function Mark({ status, id, agent }: { status: ChatStatus | null; id: string; agent?: string }) {
   // Which agent works on it: its own mark, one calm sign (WorkingMark.tsx).
-  if (status === 'running') return agent ? <WorkingMark agent={agent} /> : <RunningIcon {...runningLook(id)} />
+  if (status === 'running')
+    return agent ? <WorkingMark agent={agent} /> : <RunningIcon {...runningLook(id)} />
   if (status === 'failed') return <FailedIcon />
   if (status === 'waiting') return <WaitingIcon />
   if (status === 'ready') return <span className="yl-dot" />
