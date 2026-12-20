@@ -10,3 +10,17 @@ export function nowWord(items: ChatItem[]): 'Writing' | 'Thinking' {
   const last = items[items.length - 1]
   return last?.kind === 'text' && last.live ? 'Writing' : 'Thinking'
 }
+
+/**
+ * Whether the agent is known to be at work although nothing new arrives: a thinking block is
+ * open, or a step runs (`doing`: a command running, a tool's input still being written). Then
+ * the line says what it does and never "Quiet for". Claude's thinking streams no words (only
+ * its start and end), so a long think sent nothing for minutes and read as stuck: a real
+ * Claude Code turn thought for 91 s and the line showed "Quiet for 1m 25s". Looks at the last
+ * row only, so it costs nothing per delta.
+ */
+export function atWork(items: ChatItem[], doing: string | undefined): boolean {
+  if (doing) return true
+  const last = items[items.length - 1]
+  return last?.kind === 'thinking' && last.live === true
+}
