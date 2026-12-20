@@ -27,7 +27,7 @@ import { installAgent, listAgent, useSetup } from '../agentset/store'
 import { offerOf, useImports } from '../imports/imports'
 import { ImportPicker, type PickerActions } from '../imports/ImportPicker'
 import { answerImportOffer } from '../imports/ImportOffer'
-import { firstStartRoster } from './roster'
+import { firstStartRoster, markOf } from './roster'
 import type { Step } from './state'
 
 const SignInScreen = lazy(() => import('../../settings/SignInScreen'))
@@ -236,9 +236,6 @@ function SignInPanel({
     </div>
   )
 }
-
-const markOf = (choice: AgentChoice) =>
-  logoFor({ id: choice.id, ...(choice.logo ? { logo: choice.logo } : {}) })
 
 function AgentRow({ choice, agent, run }: { choice: AgentChoice; agent?: Agent; run?: AgentRun }) {
   const state = rowState(choice, agent, run)
