@@ -1146,7 +1146,7 @@ export function createChatService(deps: {
       }
       // Not sent: what was written goes back to its box, and why is said.
       const said = isIndeterminate(error) ? MAYBE_NOT_SENT : notSent(why(error))
-      if (!chat.thread) return failedStart(chat, parts, said)
+      if (!chat.thread) return failedStart(chat, id, parts, said, !isIndeterminate(error))
       chat.mirror.removeItem(id)
       chat.mirror.note(`note:${id}`, said)
       flush(chat)
@@ -1154,10 +1154,29 @@ export function createChatService(deps: {
     }
   }
 
-  /** A new chat the server didn't make: it goes from the window as it came, and what was
-      written in it goes back to New chat's box, with why. */
-  function failedStart(chat: Open, parts: ChatPart[], said: string) {
-    const kind = fresh.get(chat.ui)?.summary.kind
+  /** A new chat the server didn't make. It stays in the list, marked failed, with what was
+      written back in its own box and why above it: sending again starts it anew. It used to go
+      from the window and hand its message to New chat's box, where a second failed start's
+      message was joined to the first's and both landed in whichever New chat was in view. A
+      side chat's or the editor's has no box of its own to wait in: it goes as before. */
+  function failedStart(chat: Open, id: string, parts: ChatPart[], said: string, refused: boolean) {
+    // The folder made for a chat of no folder, for a start the server refused: no chat is in
+    // it, so it goes (an empty project was left behind for every refused start). A start
+    // that may have got there keeps it: the chat may be in it.
+    if (refused && chat.cwd === '' && chat.folder) {
+      void request('projects.remove', { path: chat.folder }).catch(() => {})
+      chat.folder = ''
+    }
+    const row = fresh.get(chat.ui)
+    if (row && !row.summary.kind) {
+      row.summary = { ...row.summary, state: 'failed', updated: Date.now() }
+      chat.mirror.removeItem(id)
+      chat.mirror.note(`note:${id}`, said)
+      flush(chat)
+      emit({ type: 'chat.draft', chat: chat.ui, parts, why: said })
+      return tellList()
+    }
+    const kind = row?.summary.kind
     forget(chat)
     fresh.delete(chat.ui)
     emit({
@@ -1239,6 +1258,12 @@ export function createChatService(deps: {
     }
     const id = `local:${crypto.randomUUID()}`
     const target = chat
+    // Sent again in a chat whose start failed: it starts anew, and the list says so.
+    const again = fresh.get(target.ui)
+    if (!target.thread && again?.summary.state === 'failed') {
+      again.summary = { ...again.summary, state: 'running', updated: Date.now() }
+      tellList()
+    }
     const waits = target.mirror.running || lives.get(target.thread ?? '')?.running === true
     target.mirror.addUser(id, shownParts(parts), Date.now(), waits)
     schedule(target)

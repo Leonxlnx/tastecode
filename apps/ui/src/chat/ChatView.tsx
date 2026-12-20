@@ -80,7 +80,7 @@ import {
 import { ChatRail } from './ChatRail'
 import { SayRow } from './smooth'
 import { VisualAnswer } from './visualKit'
-import { nowWord } from './words'
+import { atWork, nowWord } from './words'
 import { REVEAL } from '../system'
 
 /**
@@ -402,7 +402,8 @@ export function ChatView({
   const lastUserAt = data.items.findLastIndex((item) => item.kind === 'user')
   const look = runningLook(id)
   const last = data.items[data.items.length - 1]
-  const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}`
+  const busy = atWork(data.items, info?.doing)
+  const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}:${busy}`
   const [quietSince, setQuietSince] = useState(() => Date.now())
   // The message the working line stands under (it stays a moment past the turn's end).
   const [lineFor, setLineFor] = useState<string | null>(null)
@@ -810,7 +811,7 @@ export function ChatView({
             )}
           </span>
           {info?.since ? <Clock since={info.since} /> : null}
-          {!waiting && <Stuck key={quietSince} since={quietSince} />}
+          {!waiting && !busy && <Stuck key={quietSince} since={quietSince} />}
           <span className="yl-thread__gap" />
           <button className="yl-now__stop yl-hov" onClick={() => stopChat(id)}>
             <kbd>esc</kbd> to stop
