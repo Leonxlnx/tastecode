@@ -36,6 +36,8 @@ const RETREAT = { duration: 420, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
 const INSIDES_OUT = 120
 const DISSOLVE_AT = 0.5
 const SWEEP_FADE_MIN = 60
+const MODE_W = 124
+const MODE_GAP = 6
 const ROW_HOVER = 'background-color var(--dur-hover) ease, color var(--dur-hover) ease'
 
 type Spring = {
@@ -468,7 +470,12 @@ function EffortPopup(
     paint()
     const at = anchor.getBoundingClientRect()
     setPlace({
-      left: clamp(Math.round(at.right - W), 8, innerWidth - W - 8),
+      // Room on the left for the mode's pill beside the slider, when the model offers one.
+      left: clamp(
+        Math.round(at.right - W),
+        8 + (props.modeRow ? MODE_W + MODE_GAP : 0),
+        innerWidth - W - 8,
+      ),
       top: Math.round(at.top + (at.height - H) / 2),
     })
     track.current?.focus({ preventScroll: true })
@@ -665,8 +672,9 @@ function EffortPopup(
           </span>
         </div>
       </div>
-      {/* A mode the model offers beside its effort (Ultracode): one switch row under the
-          slider, its own name and the agent's words as the tip; the level stays as chosen. */}
+      {/* A mode the model offers beside its effort (Ultracode): a pill of its own just left of
+          the slider, on the same line (a row under it would fall off a chat box at the window's
+          foot), its name and a switch, the agent's words as the tip; the level stays as chosen. */}
       {props.modeRow && (
         <button
           type="button"
@@ -674,7 +682,7 @@ function EffortPopup(
           className="nd-effort__mode"
           aria-checked={props.modeRow.on}
           title={props.modeRow.description}
-          style={{ width: W }}
+          style={{ width: MODE_W, right: W + MODE_GAP }}
           onClick={() => props.modeRow?.set(!props.modeRow.on)}
         >
           <span className="nd-effort__mode-name">{props.modeRow.name}</span>
