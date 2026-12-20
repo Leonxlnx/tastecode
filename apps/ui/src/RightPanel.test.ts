@@ -16,6 +16,7 @@ describe('the right panel tools', () => {
       'files',
       'chat',
       'tasks',
+      'runs',
       'helpers',
       'info',
     ])
@@ -32,6 +33,7 @@ describe('the right panel tools', () => {
     expect(keys.chat).toEqual({ mod: 'primary', code: 'BracketLeft' })
     expect(keys.tasks).toEqual({ mod: 'primary', key: 't', shift: true })
     expect(keys.helpers).toEqual({ mod: 'primary', key: 'h', shift: true })
+    expect(keys.runs).toEqual({ mod: 'primary', key: 'u', shift: true })
   })
 
   it("leave a person's own tab order as they put it", () => {
