@@ -1,4 +1,0 @@
-{
-  "extends": "../../tsconfig.luneri.json",
-  "include": ["src"]
-}
