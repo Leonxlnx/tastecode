@@ -758,7 +758,7 @@ button.f-onboard__btn:hover {
    tiles appear in place; the marks have already moved. */
 
 .f-onboard__box {
-  --f-onboard-out: 140ms;
+  --f-onboard-out: 120ms;
 }
 
 @keyframes f-onboard-appear {

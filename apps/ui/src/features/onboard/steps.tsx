@@ -511,16 +511,20 @@ function useChatsView(moves: StepMoves): StepView {
     aside,
     body: (
       <ImportPicker
+        surface="bare"
         listHeight={300}
         onActions={setActions}
         onFinished={() => answerImportOffer()}
       />
     ),
+    // While chats come in, the picker's own line says how far; the foot waits without a button.
     primary: done
       ? { label: 'Continue', run: leave }
-      : actions
-        ? { label: actions.label, run: actions.bring, disabled: actions.disabled }
-        : undefined,
+      : running
+        ? undefined
+        : actions
+          ? { label: actions.label, run: actions.bring, disabled: actions.disabled }
+          : undefined,
     ...(done || running ? {} : { skip }),
     busy: running,
   }

@@ -41,7 +41,7 @@ const easeOut = () => token('--ease-out', 'cubic-bezier(0.23, 1, 0.32, 1)')
 const dock = () => token('--ease-dock', 'cubic-bezier(0.45, 0, 0.2, 1)')
 
 /** How long the leaving words take; the new words wait this long (onboard.css, --f-onboard-out). */
-export const WORDS_OUT_MS = 140
+export const WORDS_OUT_MS = 120
 
 /** The size a mark is drawn at; every place scales it from this. */
 export const MARK = 40
