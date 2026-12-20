@@ -201,7 +201,6 @@ const smooth = (a, b, t) => {
   const x = Math.min(1, Math.max(0, (t - a) / (b - a)))
   return x * x * (3 - 2 * x)
 }
-const mix = (p, q, t) => p.map((v, c) => v + (q[c] - v) * t)
 
 /** Catmull-Rom weights: a smooth, sharp-enough enlargement of the 256 px icon. */
 const cr = (t) => [
@@ -231,7 +230,6 @@ function at(u, v, from = ground) {
 
 /** The icon's own light (one uniform factor, the same everywhere). */
 const EXPOSURE = 1
-const NAVY = [22, 29, 54]
 const toLin = (v) => {
   const x = v / 255
   return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
@@ -327,22 +325,57 @@ function grade(u, v, k = EXPOSURE) {
   const edge = Math.min(1, Math.hypot((u - 0.5) / 0.5, (v - 0.5) / 0.5) / Math.SQRT2)
   return inGamut(L * k * (1 - 0.08 * edge * edge), C, hue)
 }
-const LOOKS = {
-  logo: (u, v) => grade(u, v),
-  // The same picture, one uniform step darker and a little less saturated, for calmer panels.
-  deeper: (u, v) => {
-    const p = grade(u, v, EXPOSURE * 0.68)
-    const luma = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
-    return mix(p, [luma, luma, luma], 0.12)
-  },
-  // The same picture, half as large again, anchored at the bottom right; deep navy toward the top left.
-  corner: (u, v) => {
-    const p = grade(0.3 + u * 0.7, 0.3 + v * 0.7)
-    const far = Math.hypot(1 - u, (1 - v) * 0.9) / Math.hypot(1, 0.9)
-    return mix(p, NAVY, smooth(0.5, 1.05, far))
-  },
+/**
+ * The default: the icon's deep, saturated ground. The disc is a saturated, fairly dark violet,
+ * deeper toward the bottom left; nothing pale; the brightest tone is ONE thin rim on the arc's outer
+ * edge (hot magenta to a near-white pink core, falling off outward only) with one contained bloom
+ * near the top; the navy beyond the arc fills about the top-right quarter, near black.
+ */
+function deep(u, v) {
+  // The icon drawn a little to the left, so its navy side takes the icon's share of the frame.
+  const iu = 0.14 + u * 0.86
+  const [L0, A, B] = oklab(at(iu, v))
+  const C0 = Math.hypot(A, B)
+  let hue = Math.atan2(B, A)
+  // Ring geometry, in the icon's own fractions (see grade()).
+  const r = Math.hypot((iu + 0.1) / 0.92, (v - 0.8) / 0.95)
+  const outside = smooth(1.0, 1.09, r)
+  // Lightness: never pale (soft ceiling), deeper overall and toward the bottom left.
+  const ceiling = 0.56
+  let L = L0 < ceiling - 0.08 ? L0 : ceiling - 0.08 + 0.08 * Math.tanh((L0 - ceiling + 0.08) / 0.08)
+  L *= 0.86 - 0.12 * smooth(0.3, 1, Math.hypot(1 - u, v) / Math.SQRT2) * (1 - outside)
+  // Colour: saturated, and pale greyish tones become violet-magenta (nothing chalky).
+  let C = Math.max(C0 * 1.15, 0.15 * (1 - outside))
+  hue += turn(hue, -0.85) * smooth(0.12, 0.04, C0) * (1 - outside)
+  // Beyond the arc: deep, near-black navy.
+  L = L * (1 - 0.45 * outside)
+  hue += turn(hue, NAVY_H) * outside
+  C = C * (1 - 0.35 * outside)
+  // The rim: one thin bright line on the arc's outer edge, falling off outward; a bloom near the top.
+  const d = r - 1.0
+  const rim = d < 0 ? Math.exp(-((d / 0.006) ** 2)) : Math.exp(-((d / 0.022) ** 2))
+  const top = Math.exp(-(((iu - 0.5) / 0.12) ** 2 + ((v - 0.06) / 0.09) ** 2))
+  const glow = rim * (0.55 + 0.45 * Math.max(0, 1 - v)) + 0.6 * top * rim + 0.18 * top
+  L += 0.34 * glow
+  C = C + (0.2 - C) * Math.min(1, glow)
+  hue += turn(hue, MAGENTA_H) * Math.min(1, rim)
+  // A gentle vignette toward the canvas edges.
+  const edge = Math.min(1, Math.hypot((u - 0.5) / 0.5, (v - 0.5) / 0.5) / Math.SQRT2)
+  return inGamut(Math.min(0.97, L * (1 - 0.12 * edge * edge)), C, hue)
 }
 
+const LOOKS = {
+  logo: (u, v) => deep(u, v),
+  // The icon at its own light: lit, luminous, brighter than the default.
+  bright: (u, v) => grade(u, v),
+  // The default picture one step darker, for calmer panels.
+  deeper: (u, v) => {
+    const [L, A, B] = oklab(deep(u, v))
+    return fromOklab([L * 0.8, A * 0.92, B * 0.92])
+  },
+  // The default picture, half as large again, anchored at the bottom right.
+  corner: (u, v) => deep(0.3 + u * 0.7, 0.3 + v * 0.7),
+}
 const lin = (v) => {
   const x = v / 255
   return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4
@@ -369,6 +402,36 @@ for (const [name, look] of Object.entries(LOOKS)) {
   )
 }
 
+// ── the dither's threshold: a 64 x 64 blue-noise tile (high-passed white noise, ranked), written once ──
+
+{
+  const S = 64
+  let tile = Float64Array.from({ length: S * S }, () => rand())
+  for (let pass = 0; pass < 4; pass++) {
+    const soft = new Float64Array(S * S)
+    for (let y = 0; y < S; y++)
+      for (let x = 0; x < S; x++) {
+        let sum = 0
+        let w = 0
+        for (let dy = -3; dy <= 3; dy++)
+          for (let dx = -3; dx <= 3; dx++) {
+            const k = Math.exp(-(dx * dx + dy * dy) / (2 * 1.6 * 1.6))
+            sum += tile[((y + dy + S) % S) * S + ((x + dx + S) % S)] * k
+            w += k
+          }
+        soft[y * S + x] = sum / w
+      }
+    tile = tile.map((v, i) => v - soft[i])
+  }
+  const order = [...tile.keys()].sort((a, b) => tile[a] - tile[b])
+  const ranked = new Uint8Array(S * S)
+  order.forEach((i, rank) => (ranked[i] = Math.floor((rank / (S * S)) * 256)))
+  const file = path.join(ui, 'src', 'features', 'backdrop', 'bluenoise.ts')
+  fs.writeFileSync(
+    file,
+    `// Made by scripts/backdrop-logo.mjs: a 64 x 64 blue-noise threshold tile, one byte per cell.\nexport const BLUE_NOISE = '${Buffer.from(ranked).toString('base64')}'\n`,
+  )
+}
 // ── how close it is to the icon (--compare <dir>): the page squeezed to a square beside the icon ──
 
 const compare = process.argv.indexOf('--compare')

@@ -49,6 +49,20 @@ const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backd
  * the presets, and every part of the look. Changes show at once and are kept at once. The fields
  * here exist only while this page is open, and stop with it like any other.
  */
+/** One short line under the chosen background and effect: what a person gets. */
+const SOURCE_HINT: Record<BackdropSource, string> = {
+  gradient: 'The app’s own colours, still.',
+  pattern: 'A slowly moving pattern.',
+  picture: 'A picture of yours.',
+  off: 'The plain dark page.',
+}
+const EFFECT_HINT: Record<EffectKind, string> = {
+  none: '',
+  grain: 'A fine film grain.',
+  dither: 'Dots in the picture’s own colours.',
+  drift: 'The light on the ring breathes slowly.',
+}
+
 export function Appearance() {
   const cfg = useBackdrop()
   // TasteCode's: an amount of 0 draws nothing (home.tsx), so the switch says off then. Taking
@@ -92,6 +106,9 @@ export function Appearance() {
               ]}
             />
           </div>
+          <p className="yl-bg__hint">
+            {SOURCE_HINT[on || cfg.source !== 'pattern' ? cfg.source : 'off']}
+          </p>
           {cfg.source === 'gradient' && (
             <Row label="Gradient">
               <Segments<GradientLook>
@@ -100,6 +117,7 @@ export function Appearance() {
                 onChange={(look) => setBackdrop({ look })}
                 options={[
                   { id: 'logo', label: 'Logo' },
+                  { id: 'bright', label: 'Bright' },
                   { id: 'deeper', label: 'Deeper' },
                   { id: 'corner', label: 'From the corner' },
                 ]}
@@ -131,6 +149,7 @@ export function Appearance() {
                 ]}
               />
             </Row>
+            {cfg.effect !== 'none' && <p className="yl-bg__hint">{EFFECT_HINT[cfg.effect]}</p>}
             {cfg.effect !== 'none' && (
               <Slider
                 label="Effect amount"
@@ -606,7 +625,7 @@ function Slider({
           style={{ '--yl-slide': value / 100 } as CSSProperties}
           onChange={(e) => onChange(Number(e.currentTarget.value))}
         />
-        <span className="yl-bg__value">{value}</span>
+        <span className="yl-bg__value">{value} %</span>
       </span>
     </div>
   )

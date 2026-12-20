@@ -169,10 +169,10 @@
 
 .yl-backdrop__sweep i {
   position: absolute;
-  left: 22%;
-  top: -18%;
-  width: 46%;
-  height: 46%;
+  left: 21%;
+  top: -12%;
+  width: 30%;
+  height: 30%;
   border-radius: 50%;
   background: radial-gradient(
     closest-side,
@@ -182,7 +182,7 @@
   );
   opacity: calc(0.55 + 0.3 * var(--yl-drift, 0.5));
   transform: scale(0.95);
-  animation: yl-breathe 7s var(--ease-in-out) infinite alternate;
+  animation: yl-breathe 12.5s var(--ease-in-out) infinite alternate;
   animation-play-state: paused;
 }
 
@@ -193,13 +193,13 @@
 
 @keyframes yl-breathe {
   from {
-    transform: scale(0.95);
-    opacity: calc(0.5 + 0.3 * var(--yl-drift, 0.5));
+    transform: scale(0.88);
+    opacity: calc(0.4 + 0.3 * var(--yl-drift, 0.5));
   }
 
   to {
-    transform: scale(1.05);
-    opacity: calc(0.62 + 0.3 * var(--yl-drift, 0.5));
+    transform: scale(1.12);
+    opacity: calc(0.7 + 0.3 * var(--yl-drift, 0.5));
   }
 }
 /* Grain (BackdropEffect): one tile of still noise over the picture, soft-light so it adds texture
@@ -460,4 +460,24 @@
   outline: 1.5px solid var(--nd-text);
   outline-offset: 3px;
   border-radius: 4px;
+}
+
+/* New chat's heading is loose text on the picture: over the Bright gradient or a picture (dark theme)
+   it gets one very soft, wide shadow in the picture's navy (the default Logo needs none: 5.5:1).
+   Nothing changes on the plain ground, in a chat or in the prompt bar. */
+:root[data-theme='dark']
+  .nd-body:has(> .yl-backdrop--gradient[data-look='bright'])
+  .f-home-line__text,
+:root[data-theme='dark'] .nd-body:has(> .yl-backdrop--picture) .f-home-line__text {
+  text-shadow:
+    0 0 22px rgb(20 24 60 / 75%),
+    0 0 52px rgb(20 24 60 / 55%);
+}
+
+/* One short line under the chosen background or effect. */
+.yl-bg__hint {
+  margin: -6px 14px 6px;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  text-align: center;
 }
