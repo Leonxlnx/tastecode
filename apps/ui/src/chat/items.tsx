@@ -1037,7 +1037,7 @@ export function promptLines(text: string): ReactNode {
   if (!lines.some((line) => LIST_LINE.test(line))) return text
   return lines.map((line, i) =>
     line ? (
-      <span key={i} className={LIST_LINE.test(line) ? 'yl-msg__li' : 'yl-msg__line'}>
+      <span key={i} className={lineKind(line, lines[i + 1])}>
         {line}
       </span>
     ) : (
@@ -1045,6 +1045,15 @@ export function promptLines(text: string): ReactNode {
       <span key={i} className="yl-msg__gap" />
     ),
   )
+}
+
+/** A list item; a short line without an end mark right over a list (a heading the person
+    typed, "Goal"); or a plain line. */
+function lineKind(line: string, next: string | undefined): string {
+  if (LIST_LINE.test(line)) return 'yl-msg__li'
+  if (line.length <= 40 && !/[.:!?,;]\s*$/.test(line) && next !== undefined && LIST_LINE.test(next))
+    return 'yl-msg__head'
+  return 'yl-msg__line'
 }
 
 /** A long prompt's words in a box of their own, which folds and fades (the bubble's fill and

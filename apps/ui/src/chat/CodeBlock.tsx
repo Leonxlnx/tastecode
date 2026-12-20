@@ -154,7 +154,12 @@ export function CodeBlock({
   const fits = coloured !== null && coloured.lang === lang && text.startsWith(coloured.text)
   const groups = groupsOf(text, fits ? coloured : null)
   return (
-    <div className="yl-md__code" ref={root} data-wrap={wrap || undefined}>
+    <div
+      className="yl-md__code"
+      ref={root}
+      data-wrap={wrap || undefined}
+      data-one={(closed && !text.trimEnd().includes('\n')) || undefined}
+    >
       <span className="f-code-bar">
         <span className="f-code-lang">{labelOf(lang)}</span>
         <span className="f-code-gap" />

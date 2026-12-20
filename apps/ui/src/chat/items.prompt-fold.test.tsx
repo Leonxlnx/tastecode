@@ -17,7 +17,7 @@ describe("a prompt's list lines", () => {
     expect(promptLines('Just one line.')).toBe('Just one line.')
     const lines = promptLines('Goal\n• one\n2. two\n\nend') as { props: { className: string } }[]
     expect(lines.map((line) => line.props.className)).toEqual([
-      'yl-msg__line',
+      'yl-msg__head',
       'yl-msg__li',
       'yl-msg__li',
       'yl-msg__gap',

@@ -161,7 +161,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
     to bottom,
     transparent 0,
     #000 18px,
-    #000 calc(100% - 36px),
+    #000 calc(100% - 56px),
     transparent 100%
   );
 }
@@ -234,10 +234,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   border: 0.5px solid var(--yl-card-line);
   color: var(--nd-text-2);
   font: 500 12.5px / 1 var(--font-ui);
-  /* TasteCode's: a halo of the page around it, so it never reads as sitting on a line of text. */
-  box-shadow:
-    var(--yl-card-float),
-    0 0 14px 12px var(--nd-main-bg);
+  box-shadow: var(--yl-card-float);
   opacity: 0;
   translate: round(-50%, 1px) 4px;
   transition:
@@ -494,12 +491,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   max-width: 100%;
 }
 
-/* TasteCode's: a prompt's own controls come up under its bubble, at its right edge (they sat
-   beside it, mid-height, where they read as stray marks). */
+/* TasteCode's: a prompt's own controls come up over its bubble's top right corner (Sable's
+   place), in the space a turn leaves above it, so they never meet the line under the bubble. */
 .yl-msg__acts {
   position: absolute;
   z-index: 1;
-  top: calc(100% + 2px);
+  bottom: calc(100% + 2px);
   right: 2px;
   display: flex;
   align-items: center;
@@ -538,6 +535,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   display: block;
 }
 
+.yl-msg__head {
+  display: block;
+  font-weight: 500;
+}
+
 .yl-msg__gap {
   display: block;
   height: 8px;
@@ -570,6 +572,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   color: var(--nd-text-2);
   font: 500 12.5px / 1 var(--font-ui);
   transition: color var(--dur-hover) ease;
+}
+
+.yl-msg__more[aria-expanded='false'] {
+  position: relative;
+  margin-top: -20px;
 }
 
 .yl-msg__more:is(:hover, :focus-visible) {
@@ -867,6 +874,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   font-size: 15px;
   line-height: 22px;
   letter-spacing: -0.01em;
+}
+
+.yl-md > :is(h2, h3, h4, h5, h6):first-child {
+  margin-top: 0;
 }
 
 .yl-md strong {
