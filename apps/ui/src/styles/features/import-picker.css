@@ -244,7 +244,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding-left: 4px;
+  padding-left: 14px;
   color: var(--nd-text-2);
   font: 400 12.5px / 16px var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -376,4 +376,10 @@
 
 .yl-ip__more[aria-expanded='true'] .nd-chevron {
   rotate: 0deg;
+}
+
+/* Bring in with nothing chosen reads off, as the first start's own main action does. */
+.yl-ip__foot .yl-set__btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
