@@ -116,8 +116,20 @@ const row = (name: string) =>
   [...el.querySelectorAll<HTMLElement>('.yl-ip__row')].find(
     (one) => one.querySelector('.yl-ip__name')!.textContent === name,
   )!
-const segment = (label: string) =>
-  [...el.querySelectorAll('.yl-ip__span')].find((one) => one.textContent === label)!
+/** The span the trigger shows, and choosing one from the designer's menu it opens. */
+const when = () => el.querySelector('.yl-ip__when .yl-swap__sr')?.textContent ?? ''
+const spanOptions = () =>
+  [...document.querySelectorAll('[role="option"]')].map((one) => one.textContent?.trim() ?? '')
+const openSpans = async () => {
+  await act(async () => el.querySelector<HTMLElement>('.yl-ip__when')!.click())
+}
+const chooseSpan = async (label: string) => {
+  await openSpans()
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (one) => one.textContent?.trim() === label,
+  )!
+  await act(async () => option.click())
+}
 const search = async (words: string) => {
   const field = el.querySelector<HTMLInputElement>('.yl-ip__query')!
   await act(async () => {
@@ -129,7 +141,7 @@ const search = async (words: string) => {
 const click = async (target: Element) => {
   await act(async () => (target as HTMLElement).click())
 }
-const openList = () => click(button('Choose chats'))
+const openList = () => click(button('Pick single chats'))
 /** The main action's words, which carry the count the choice gives. */
 const bringWords = () => el.querySelector('.yl-ip__foot [data-ink]')?.textContent ?? ''
 
@@ -137,6 +149,8 @@ beforeEach(() => {
   Object.assign(fake, { imports: SCANNED, started: [], scans: 0 })
   fake.listeners.clear()
   el = document.createElement('div')
+  // The designer's menus open inside the app's root.
+  el.className = 'nd'
   document.body.append(el)
   root = createRoot(el)
 })
@@ -150,8 +164,8 @@ describe('Settings › Import chats', () => {
   it('opens with nothing on: one switch per agent with its count, and no long list', async () => {
     await draw()
     expect(agents()).toEqual([
-      ['Claude Code', 'false', '3'],
-      ['Codex', 'false', '1'],
+      ['Claude Code', 'false', '3 chats'],
+      ['Codex', 'false', '1 chat'],
     ])
     expect(el.querySelector('.yl-ip__list')).toBeNull()
     expect(bringWords()).toBe('Bring in')
@@ -177,9 +191,9 @@ describe('Settings › Import chats', () => {
   it('switches an agent off again', async () => {
     await draw()
     await click(agent('Codex'))
-    expect(agents()[1]).toEqual(['Codex', 'true', '1'])
+    expect(agents()[1]).toEqual(['Codex', 'true', '1 chat'])
     await click(agent('Codex'))
-    expect(agents()[1]).toEqual(['Codex', 'false', '1'])
+    expect(agents()[1]).toEqual(['Codex', 'false', '1 chat'])
     expect(bringWords()).toBe('Bring in')
   })
 
@@ -188,10 +202,10 @@ describe('Settings › Import chats', () => {
     await click(agent('Claude Code'))
     expect(bringWords()).toBe('Bring in 3 chats')
     // An agent's switch stands for all its chats; the window says from when.
-    await click(segment('All time'))
-    expect(agents()[0]).toEqual(['Claude Code', 'true', '4'])
+    await chooseSpan('All time')
+    expect(agents()[0]).toEqual(['Claude Code', 'true', '4 chats'])
     expect(bringWords()).toBe('Bring in 4 chats')
-    await click(segment('7 days'))
+    await chooseSpan('7 days')
     expect(bringWords()).toBe('Bring in 3 chats')
   })
 
@@ -202,16 +216,16 @@ describe('Settings › Import chats', () => {
       chats: SCANNED.chats.map((one) => ({ ...one, updatedAt: NOW - 400 * DAY })),
     }
     await draw()
-    expect(segment('All time').getAttribute('aria-checked')).toBe('true')
-    for (const label of ['7 days', '30 days', 'This year'])
-      expect(segment(label).hasAttribute('disabled')).toBe(true)
+    expect(when()).toBe('All time')
+    await openSpans()
+    expect(spanOptions()).toEqual(['All time'])
     expect(text()).not.toContain('No chats in this time.')
     expect(agents().length).toBeGreaterThan(0)
   })
 
   it('opens on the last 7 days when that window has chats', async () => {
     await draw()
-    expect(segment('7 days').getAttribute('aria-checked')).toBe('true')
+    expect(when()).toBe('7 days')
     await openList()
     expect(rows().map((one) => one[1])).not.toContain('Old login fix')
   })
@@ -225,9 +239,9 @@ describe('Settings › Import chats', () => {
     }
     await draw()
     // It opens on a window in which every agent has chats; a narrower one leaves Codex with none.
-    expect(segment('All time').getAttribute('aria-checked')).toBe('true')
-    await click(segment('7 days'))
-    expect(agents()[1]).toEqual(['Codex', 'false', 'None'])
+    expect(when()).toBe('All time')
+    await chooseSpan('7 days')
+    expect(agents()[1]).toEqual(['Codex', 'false', 'None in this time'])
     expect(agent('Codex').hasAttribute('disabled')).toBe(true)
   })
 
@@ -257,7 +271,7 @@ describe('Settings › Import chats', () => {
     ])
     expect(row('Fix the login page').textContent).toContain('Scratch space')
     expect(row('Fix the login page').textContent).not.toContain('scratch-2026')
-    await click(button('Choose chats'))
+    await click(button('Pick single chats'))
     expect(el.querySelector('.yl-ip__list')).toBeNull()
   })
 
@@ -265,13 +279,13 @@ describe('Settings › Import chats', () => {
     await draw()
     await openList()
     await search('login')
-    expect(segment('All time').getAttribute('aria-checked')).toBe('true')
+    expect(when()).toBe('All time')
     expect(rows()).toEqual([
       ['project', 'site', 'false'],
       ['chat', 'Old login fix', 'false'],
     ])
-    await click(button('Choose chats'))
-    expect(segment('7 days').getAttribute('aria-checked')).toBe('true')
+    await click(button('Pick single chats'))
+    expect(when()).toBe('7 days')
   })
 
   it('leaves out a folder or one chat', async () => {
@@ -286,7 +300,7 @@ describe('Settings › Import chats', () => {
     await click(el.querySelectorAll('.yl-ip__row')[0]!.querySelector('.yl-ip__fold')!)
     await click(row('Chat c').querySelector('[role="checkbox"]')!)
     expect(rows()[0]).toEqual(['project', 'api', 'mixed'])
-    expect(agents()[0]).toEqual(['Claude Code', 'true', '2 of 3'])
+    expect(agents()[0]).toEqual(['Claude Code', 'true', '2 of 3 chats'])
     await click(button('Bring in 2 chats'))
     expect([...fake.started[0]!].sort()).toEqual(['claude-code:a', 't3-code:t'])
   })
@@ -362,7 +376,7 @@ describe('Settings › Import chats', () => {
         },
       }),
     )
-    expect(text()).toContain('3 chats brought in')
+    expect(text()).toContain('3 chats are in your chat list')
     expect(text()).toContain('1 chat could not be read: Chat d.')
     const scans = fake.scans
     await click(button('Bring in more'))
@@ -401,7 +415,7 @@ describe('Settings › Import chats', () => {
         },
       }),
     )
-    expect(text()).toContain('Stopped. 1 chat brought in')
+    expect(text()).toContain('Stopped. 1 chat is in your chat list')
     // One way on after a stop.
     expect(button('Bring in more')).toBeUndefined()
     await click(button('Bring in the rest'))
@@ -476,7 +490,7 @@ describe('Settings › Import chats', () => {
     )
     expect(runs()).toEqual(['in', 'in'])
     // Said once: the rows carry checks, the tray the total.
-    expect(text().split('brought in').length - 1).toBe(1)
+    expect(text().split('in your chat list').length - 1).toBe(1)
   })
 
   it('writes counts with thousands separators', async () => {
@@ -485,7 +499,7 @@ describe('Settings › Import chats', () => {
     )
     fake.imports = { ...SCANNED, chats: many, folders: [] }
     await draw()
-    expect(agents()[0]).toEqual(['Claude Code', 'false', '1,500'])
+    expect(agents()[0]).toEqual(['Claude Code', 'false', '1,500 chats'])
     await click(agent('Claude Code'))
     expect(button('Bring in 1,500 chats')).toBeDefined()
   })

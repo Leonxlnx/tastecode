@@ -1,17 +1,17 @@
-/* The import picker (features/imports/ImportPicker.tsx): ONE object, as the designer's turn card
-   ("1 file changed"): one surface, one hairline, his panel radius, generous inner padding. Its
-   head holds the time span and "Choose chats", and later, in the same place, how the import goes
-   and what came in; one row per agent with chats; one slot at each row's end (his switch, a ring
-   while that agent's chats come in, "Waiting" before its turn, a quiet check once they are in);
-   one progress line along the card's lower edge. Settings' tokens and parts only.
+/* The import picker (features/imports/ImportPicker.tsx): one object. As a card (Settings) one
+   surface, one hairline, his panel radius; as `bare` (the first start's panel) no surface of its
+   own. Its head: one quiet trigger in the composer's language (the span) and "Pick single
+   chats"; later, in the same place and as the card's primary text, how the import goes and what
+   came in. One tight unit per row: mark, name, its count with its word, and one trailing slot of
+   one size (his switch; a dim ring before its turn; the turning ring; a check).
 
-   Motion: words that change cross-fade in place (no empty frame); the span's thumb slides; the
-   switch's knob and track cross together; a chosen row comes forward. Transform and opacity
-   only (the switch's own track colour aside); with reduced motion every state is there at once. */
+   Motion: every swap is out first (100 ms), then in (150 ms with a 4 px rise): no frame ever
+   shows two values in one place. Row states only move forward. Transform and opacity only (the
+   switch's own track colour aside); with reduced motion every state is there at once. */
 
 .yl-ip {
-  --yl-ip-pad: 20px;
-  --yl-ip-row: 56px;
+  --yl-ip-pad: 16px;
+  --yl-ip-row: 44px;
 
   display: flex;
   flex-direction: column;
@@ -19,25 +19,23 @@
   min-width: 0;
 }
 
-/* Narrow windows: the same card, tighter. */
 @media (max-width: 1000px) {
   .yl-ip {
-    --yl-ip-pad: 14px;
-    --yl-ip-row: 50px;
+    --yl-ip-pad: 12px;
+    --yl-ip-row: 42px;
   }
 }
 
-/* Focus shows only for keyboard use (the picker notes the last kind of input), as the
-   designer's calm surface lift, never a ring. */
+/* Focus shows only for keyboard use, as the designer's calm surface lift, never a ring. */
 .yl-ip :focus-visible {
   outline: none;
 }
 
 .yl-ip[data-keys] .yl-ip__agent:focus-visible,
 .yl-ip[data-keys] .yl-ip__more:focus-visible,
+.yl-ip[data-keys] .yl-ip__when:focus-visible,
 .yl-ip[data-keys] .yl-ip__hit:focus-visible,
-.yl-ip[data-keys] .yl-ip__fold:focus-visible,
-.yl-ip[data-keys] .yl-ip__span:focus-visible {
+.yl-ip[data-keys] .yl-ip__fold:focus-visible {
   background-color: var(--nd-row-hover);
 }
 
@@ -52,7 +50,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 6px calc(var(--yl-ip-pad) - 12px) calc(var(--yl-ip-pad) - 12px);
+  padding: 6px calc(var(--yl-ip-pad) - 12px) calc(var(--yl-ip-pad) - 10px);
   border: 1px solid var(--yl-th-edge);
   border-radius: var(--yl-r-panel);
   corner-shape: squircle;
@@ -61,15 +59,22 @@
   box-shadow: 0 2px 4px -2px rgb(0 0 0 / 5%);
 }
 
-/* ---------- Its head: when, and "Choose chats"; later how it goes ---------- */
+/* Bare: on the host's own surface, no second slab. */
+.yl-ip[data-surface='bare'] .yl-ip__card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  overflow: visible;
+  margin-inline: -12px;
+}
+
+/* ---------- The head ---------- */
 
 .yl-ip__head {
   display: grid;
-  overflow: clip;
-  min-height: 52px;
-  margin: 0 0 4px;
-  padding: 0 4px;
-  border-bottom: 0.5px solid var(--yl-seam);
+  min-height: 44px;
 }
 
 .yl-ip__face {
@@ -80,79 +85,53 @@
   gap: 8px;
   min-width: 0;
   opacity: 0;
-  translate: 0 24px;
   visibility: hidden;
   transition:
-    opacity 160ms var(--ease-out),
-    translate 220ms var(--ease-out),
-    visibility 0s 220ms;
+    opacity 100ms ease-in,
+    visibility 0s 100ms;
 }
 
-/* One vertical tick, clipped to the head: the last face goes up and out while the next comes up
-   from below, so there is never a blank and never two faces on one spot. */
-.yl-ip:is([data-state='running'], [data-state='done']) .yl-ip__face[data-face='choose'] {
-  translate: 0 -24px;
-}
-
+/* Out first, then in with a small rise: the head never shows two faces at once. */
 .yl-ip:is([data-state='ready'], [data-state='looking']) .yl-ip__face[data-face='choose'],
 .yl-ip:is([data-state='running'], [data-state='done']) .yl-ip__face[data-face='status'] {
   opacity: 1;
-  translate: 0 0;
   visibility: visible;
+  animation: yl-ip-rise 150ms var(--ease-out) 100ms both;
   transition:
-    opacity 160ms var(--ease-out),
-    translate 220ms var(--ease-out),
-    visibility 0s;
+    opacity 0s 100ms,
+    visibility 0s 100ms;
 }
 
-.yl-ip__spans {
-  position: relative;
-  display: flex;
-  gap: 2px;
+@keyframes yl-ip-rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
 }
 
-/* On the card's paper the sidebar's selected surface would vanish; the same lift, measured
-   against the paper. */
-.yl-ip__thumb {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
+/* From when: as the composer's model trigger (label, small chevron); its text starts on the
+   marks' column. */
+.yl-ip__when {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 32px;
+  padding: 0 7px 0 12px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: rgb(var(--yl-fg) / 11%);
-  box-shadow: inset 0 0 0 0.5px rgb(var(--yl-fg) / 6%);
-  transform-origin: left center;
-  pointer-events: none;
-}
-
-/* One weight for every pill (the chosen one only brightens), so no label moves. */
-.yl-ip__span {
-  position: relative;
-  height: 30px;
-  padding: 0 11px;
-  border: 1px solid transparent;
-  border-radius: var(--yl-r-control);
-  corner-shape: squircle;
-  color: var(--nd-text-2);
+  color: var(--nd-text);
   font: 500 13.5px / 1 var(--font-ui);
   white-space: nowrap;
+  transition: background-color var(--dur-hover) ease;
 }
 
-.yl-ip__span:hover {
-  color: var(--nd-text);
+.yl-ip__when:hover,
+.yl-ip__when[aria-expanded='true'] {
+  background-color: var(--nd-row-hover);
 }
 
-/* The chosen label lights as the thumb reaches it (half-way through its 180 ms slide). */
-.yl-ip__span[aria-checked='true'] {
-  color: var(--nd-text);
-  transition: color 0s 90ms;
-}
-
-.yl-ip__span:disabled,
-.yl-ip__span:disabled:hover {
+.yl-ip__when .nd-chevron {
   color: var(--nd-text-3);
-  cursor: default;
 }
 
 .yl-ip__more {
@@ -160,12 +139,12 @@
   flex: none;
   align-items: center;
   gap: 4px;
-  height: 30px;
+  height: 32px;
   margin-left: auto;
-  padding: 0 6px 0 10px;
+  padding: 0 8px 0 10px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  color: var(--nd-text-3);
+  color: var(--nd-text-2);
   font: 500 13px / 16px var(--font-ui);
   white-space: nowrap;
   transition: background-color var(--dur-hover) ease;
@@ -176,6 +155,7 @@
 }
 
 .yl-ip__more .nd-chevron {
+  color: var(--nd-text-3);
   transition: rotate var(--dur-slow) var(--ease-out);
 }
 
@@ -185,22 +165,22 @@
 
 .yl-ip__still {
   margin-left: auto;
-  padding: 0 6px;
+  padding: 0 8px;
   color: var(--nd-text-3);
   font: 400 13px / 16px var(--font-ui);
   white-space: nowrap;
 }
 
-/* How the import goes, then what came in: one quiet line at text weight. */
+/* How it goes, then what came in: the card's primary text. */
 .yl-ip__said {
-  padding: 0 7px;
-  color: var(--nd-text-2);
-  font: 400 13.5px / 18px var(--font-ui);
+  padding: 0 12px;
+  color: var(--nd-text);
+  font: 500 14.5px / 20px var(--font-ui);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-/* ---------- The agents ---------- */
+/* ---------- The agents: one tight unit per row ---------- */
 
 .yl-ip__rows-box {
   display: flex;
@@ -210,19 +190,18 @@
 .yl-ip__agent {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
   height: var(--yl-ip-row);
   padding: 0 12px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   color: var(--nd-text);
-  font: 500 14.5px / 20px var(--font-ui);
+  font: 500 14px / 18px var(--font-ui);
   text-align: left;
   transition: background-color var(--dur-hover) ease;
 }
 
-/* The whole row is the target, with his hover surface. */
 .yl-ip__agent:not(:disabled):hover {
   background-color: var(--nd-row-hover);
 }
@@ -239,12 +218,11 @@
   height: 16px;
 }
 
-/* The marks at one optical size: an outline mark (Codex) a touch larger than a solid one. */
 .yl-ip__agent .yl-ip__logo,
 .yl-ip__agent .yl-ip__logo img,
 .yl-ip__agent .yl-ip__logo .yl-logo {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
 }
 
 .yl-ip__agent .yl-ip__logo .yl-logo[data-tone='openai'] {
@@ -252,111 +230,96 @@
 }
 
 .yl-ip__name {
+  flex: none;
   overflow: hidden;
-  min-width: 4em;
+  max-width: 50%;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Figures without the repeated word, in aligned numerals. */
+/* The count right after the name, as secondary text with its word. */
 .yl-ip__count {
-  flex: none;
-  margin-left: auto;
-  color: var(--nd-text);
-  font: 400 14px / 18px var(--font-ui);
+  flex: 1;
+  min-width: 0;
+  color: var(--nd-text-3);
+  font: 400 13.5px / 18px var(--font-ui);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  opacity: 0.5;
-  transition: opacity 150ms var(--ease-out);
 }
 
-/* Chosen: the row comes forward (its count, with the switch). */
-.yl-ip__agent[data-run='on'] .yl-ip__count,
-.yl-ip__agent:is([data-run='active'], [data-run='queued'], [data-run='in']) .yl-ip__count {
-  opacity: 1;
+.yl-ip__agent:is([data-run='on'], [data-run='active'], [data-run='queued'], [data-run='in'])
+  .yl-ip__count {
+  color: var(--nd-text-2);
 }
 
-/* Nothing in this span, or left out of a run: the name steps back, nothing to press. */
+/* Nothing in this span, or left out of a run: the row steps back, nothing to press. */
 .yl-ip__agent:is([data-run='none'], [data-run='left']) .yl-ip__name,
 .yl-ip__agent:is([data-run='none'], [data-run='left']) .yl-ip__logo {
   opacity: 0.55;
 }
 
-.yl-ip__agent:is([data-run='none'], [data-run='left']) .yl-ip__count {
-  opacity: 0.4;
-}
-
-/* One slot, one size, in every state. */
+/* One trailing slot of one size. */
 .yl-ip__slot {
   display: grid;
   flex: none;
-  place-items: center end;
-  width: 56px;
+  place-items: center;
+  width: 28px;
   height: 20px;
-}
-
-/* One sign at a time, as one vertical tick clipped to the slot: a sign whose moment has passed
-   goes up and out, the next comes up from below; never a blank, never two on one spot. */
-.yl-ip__slot {
-  overflow: clip;
 }
 
 .yl-ip__slot > * {
   grid-area: 1 / 1;
   opacity: 0;
-  translate: 0 12px;
-  transition:
-    opacity 160ms var(--ease-out),
-    translate 200ms var(--ease-out);
+  transition: opacity 100ms ease-in;
 }
 
-.yl-ip__agent:is(
-    [data-run='queued'],
-    [data-run='active'],
-    [data-run='in'],
-    [data-run='left'],
-    [data-run='none']
-  )
-  .yl-switch,
-.yl-ip__agent:is([data-run='active'], [data-run='in']) .yl-ip__wait,
-.yl-ip__agent[data-run='in'] .yl-ip__ring {
-  translate: 0 -12px;
-}
-
-.yl-ip__agent:is([data-run='on'], [data-run='off']) .yl-switch,
-.yl-ip__agent[data-run='active'] .yl-ip__ring,
+/* The sign that is due comes in only after the last has gone (out 100 ms, in 150 ms). */
+.yl-ip__agent:is([data-run='on'], [data-run='off']) .yl-ip__slot .yl-switch,
 .yl-ip__agent[data-run='queued'] .yl-ip__wait,
+.yl-ip__agent[data-run='active'] .yl-ip__ring,
 .yl-ip__agent[data-run='in'] .yl-ip__tick-done {
   opacity: 1;
-  translate: 0 0;
+  transition: opacity 150ms var(--ease-out) 100ms;
 }
 
 .yl-ip__slot .yl-switch {
   margin-left: 0;
 }
 
-/* The designer's switch as it is; only its timing here: the knob slides in 150 ms and changes
-   colour at its middle while the track crosses, so neither is ever lost against the other. */
-.yl-ip .yl-switch {
-  transition:
-    background-color 150ms ease,
-    opacity 160ms var(--ease-out),
-    translate 200ms var(--ease-out);
-}
-
+/* The designer's switch as it is; only its timing: a crisp knob, 140 ms ease-out, the track
+   colour with it. */
 .yl-ip .yl-switch::after {
   transition:
-    translate 150ms var(--ease-out),
-    background-color 0s 75ms;
+    translate 140ms var(--ease-out),
+    background-color 140ms var(--ease-out);
 }
 
-/* While that agent's chats come in: a ring the switch's height. */
+.yl-ip .yl-switch {
+  transition:
+    background-color 140ms var(--ease-out),
+    opacity 100ms ease-in;
+}
+
+.yl-ip .yl-ip__agent:is([data-run='on'], [data-run='off']) .yl-switch {
+  transition:
+    background-color 140ms var(--ease-out),
+    opacity 150ms var(--ease-out) 100ms;
+}
+
+/* Before its turn: a dim ring of the slot's size. */
+.yl-ip__wait {
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid rgb(var(--yl-fg) / 16%);
+  border-radius: 50%;
+}
+
+/* While its chats come in: the same ring, turning. */
 .yl-ip__ring {
   width: 14px;
   height: 14px;
-  margin-right: 5px;
   border: 1.5px solid rgb(var(--yl-fg) / 16%);
-  border-top-color: var(--nd-text-2);
+  border-top-color: var(--nd-text);
   border-radius: 50%;
 }
 
@@ -370,46 +333,11 @@
   }
 }
 
-.yl-ip__wait {
-  color: var(--nd-text-3);
-  font: 400 13px / 18px var(--font-ui);
-}
-
-/* Done: a quiet check at text weight. */
+/* Done: a check at icon size in the text colour. */
 .yl-ip__tick-done {
   display: grid;
   place-items: center;
-  margin-right: 4px;
-  color: var(--nd-text-2);
-}
-
-/* ---------- The one progress line ---------- */
-
-.yl-ip__line {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 2px;
-  background: var(--nd-text-2);
-  opacity: 0;
-  transform: scaleX(var(--p, 0));
-  transform-origin: left center;
-  transition:
-    transform 600ms linear,
-    opacity 300ms var(--ease-out);
-}
-
-.yl-ip[data-state='running'] .yl-ip__line {
-  opacity: 1;
-}
-
-/* At done it fills and then leaves, after the last row's check. */
-.yl-ip[data-state='done'] .yl-ip__line {
-  opacity: 0;
-  transition:
-    transform 300ms var(--ease-out),
-    opacity 400ms var(--ease-out) 500ms;
+  color: var(--nd-text);
 }
 
 /* ---------- The chats one by one, on request ---------- */
@@ -662,8 +590,6 @@
   position: relative;
   display: inline-block;
   white-space: pre;
-  /* Clipped above and below only: a longer old word is never cut at the sides. */
-  clip-path: inset(0 -20em);
 }
 
 .yl-swap__sr {
@@ -679,18 +605,18 @@
   content: attr(data-t);
 }
 
-/* One vertical tick in place: the old words go up and out while the new come up from below,
-   clipped to the line, so there is never a blank frame and never two strings on one spot. */
+/* Out first, then in: the old words are fully gone (100 ms) before the new ones rise 4 px into
+   place (150 ms), so no frame shows two values in one place. */
 .yl-swap__face[data-in] {
   display: inline-block;
-  animation: yl-swap-in 180ms var(--ease-out) both;
+  animation: yl-swap-in 150ms var(--ease-out) 100ms both;
 }
 
 .yl-swap__out {
   position: absolute;
   top: 0;
   right: 0;
-  animation: yl-swap-out 180ms var(--ease-out) both;
+  animation: yl-swap-out 100ms ease-in both;
 }
 
 .yl-swap[data-align='start'] .yl-swap__out {
@@ -701,14 +627,13 @@
 @keyframes yl-swap-in {
   from {
     opacity: 0;
-    transform: translateY(70%);
+    transform: translateY(4px);
   }
 }
 
 @keyframes yl-swap-out {
   to {
     opacity: 0;
-    transform: translateY(-70%);
   }
 }
 
