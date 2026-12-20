@@ -313,7 +313,6 @@ function AgentTile({
       >
         {code}
       </button>
-      in your browser
     </span>
   ) : secondary ? (
     <span className="f-onboard__state" title={state.hint}>
