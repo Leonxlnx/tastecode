@@ -154,6 +154,54 @@ function Clock({ since }: { since: number }) {
   return <span className="yl-now__time">{took(Math.max(0, now - since))}</span>
 }
 
+/**
+ * What the agent is doing, as words that drop whole from the end when the column is too
+ * narrow for all of them, the last one shown then ending in an ellipsis: the line is never two
+ * lines and never cut inside a word, its seconds right after the last word. A word that does
+ * not fit wraps onto a line that is never shown (CSS); the words on the first line are counted
+ * and only those drawn. Measured when the words change (a step starts or ends; the caller keys
+ * it by its text) and when the line's width changes, never per streamed piece.
+ */
+const DoingWords = memo(function DoingWords({ text }: { text: string }) {
+  const words = text.split(' ')
+  const box = useRef<HTMLSpanElement>(null)
+  const [fit, setFit] = useState(words.length)
+  const [pass, setPass] = useState(0)
+  useLayoutEffect(() => {
+    const kids = [...(box.current?.children ?? [])] as HTMLElement[]
+    const top = kids[0]?.offsetTop ?? 0
+    const shown = kids.filter((kid) => kid.offsetTop === top).length
+    // Fewer each time (the ellipsis can push one more word out), never under one word.
+    if (shown < fit) setFit(Math.max(1, shown))
+  }, [fit, pass])
+  useEffect(() => {
+    const line = box.current?.closest('.yl-now')
+    if (!line || typeof ResizeObserver === 'undefined') return
+    let width = -1
+    const sizes = new ResizeObserver(([entry]) => {
+      const now = Math.round(entry?.contentRect.width ?? 0)
+      if (now === width) return
+      width = now
+      // From all the words again: a wider line may hold more of them.
+      setFit(words.length)
+      setPass((n) => n + 1)
+    })
+    sizes.observe(line)
+    return () => sizes.disconnect()
+  }, [words.length])
+  return (
+    <span className="yl-now__words" ref={box}>
+      {/* The space inside each word keeps the text whole for a reader and a copy; at the start
+          of its own box it takes no room (the gap is the flex gap). */}
+      {words.slice(0, fit).map((word, i) => (
+        <span key={i} data-cut={i === fit - 1 && fit < words.length ? '' : undefined}>
+          {i > 0 ? ` ${word}` : word}
+        </span>
+      ))}
+    </span>
+  )
+})
+
 const STUCK_MS = 60_000
 
 const sizeOf = (item: ChatItem | undefined) => {
@@ -851,7 +899,7 @@ export function ChatView({
             {waiting ? (
               'Waiting for you'
             ) : info?.doing ? (
-              info.doing
+              <DoingWords key={info.doing} text={info.doing} />
             ) : (
               <SwapText text={word} still />
             )}

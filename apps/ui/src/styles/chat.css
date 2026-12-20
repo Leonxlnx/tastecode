@@ -271,6 +271,21 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   text-overflow: ellipsis;
 }
 
+/* A step's words: one line whatever the width. A word that no longer fits goes whole onto a
+   second line that is never shown, so nothing is cut inside a word and the seconds stay right
+   after the last word shown (ChatView, DoingWords). */
+.yl-now__words {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.27em;
+  height: 18px;
+  overflow: hidden;
+}
+
+.yl-now__words > [data-cut]::after {
+  content: '…';
+}
+
 .yl-now__time {
   flex: none;
   color: var(--nd-text-3);
