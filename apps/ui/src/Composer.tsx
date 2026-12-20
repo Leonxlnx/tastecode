@@ -1431,12 +1431,12 @@ export function Composer({
         label="Mode"
         heading="Mode"
         numbered
-        width={300}
-        twoLine
+        hint
+        width={260}
         choices={[...modes, ...(canPlan ? [PLAN_MODE] : [])].map((one) => ({
           id: one.id,
           label: one.label,
-          detail: one.detail,
+          detail: one.short,
           icon: (
             <span className="yl-mode-icon" data-mode={one.id}>
               <one.icon />
