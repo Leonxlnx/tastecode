@@ -182,6 +182,35 @@ describe('the chat column while an answer streams', () => {
     expect(line.querySelector('.yl-now__time')).not.toBeNull()
     expect(line.querySelector('.yl-now__stop')).not.toBeNull()
   })
+  it('drops the words that do not fit whole, the last one shown ending in an ellipsis', async () => {
+    // happy-dom lays nothing out: the fourth word on and every later one wrap to the hidden line.
+    const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')
+    Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
+      configurable: true,
+      get(this: HTMLElement) {
+        const parent = this.parentElement
+        if (!parent?.classList.contains('yl-now__words')) return 0
+        return [...parent.children].indexOf(this) >= 3 ? 18 : 0
+      },
+    })
+    try {
+      await tell({
+        type: 'chat.events',
+        chat: 'c1',
+        events: [{ info: { doing: 'Searching the web for tide tables in Kiel', since: 1 } }],
+      })
+      const words = document.querySelector('.yl-now__words')!
+      expect([...words.children].map((one) => one.textContent!.trim())).toEqual([
+        'Searching',
+        'the',
+        'web',
+      ])
+      expect(words.lastElementChild!.hasAttribute('data-cut')).toBe(true)
+      expect(words.firstElementChild!.hasAttribute('data-cut')).toBe(false)
+    } finally {
+      if (was) Object.defineProperty(HTMLElement.prototype, 'offsetTop', was)
+    }
+  })
   it('draws a row again when what it shows changed', async () => {
     drawn.clear()
     await tell({

@@ -282,6 +282,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   overflow: hidden;
 }
 
+.yl-now__words > [data-cut]::after {
+  content: '…';
+}
+
 .yl-now__time {
   flex: none;
   color: var(--nd-text-3);

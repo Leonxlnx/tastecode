@@ -25,5 +25,7 @@ describe('the working line in a narrow chat', () => {
     expect(words).toMatch(/height:\s*18px;/)
     expect(words).toMatch(/overflow:\s*hidden;/)
     expect(css).toMatch(/\.yl-now__time \{\s*flex:\s*none;/)
+    // The last word shown says that more followed.
+    expect(css).toMatch(/\.yl-now__words > \[data-cut\]::after \{\s*content:\s*'…';/)
   })
 })
