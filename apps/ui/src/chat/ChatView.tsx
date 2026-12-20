@@ -41,7 +41,17 @@ import { runningLook } from '../chats'
 import { Tip } from '../Tip'
 import { FindBar } from './FindBar'
 import { followEnd, type Follower } from './follow'
-import { Folds, imageNumber, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
+import {
+  Folds,
+  imageNumber,
+  Notice,
+  Question,
+  Steps,
+  Turn,
+  UserMessage,
+  Work,
+  WrapBox,
+} from './items'
 import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
 import { QueueRowActs, useQueue, waitsForYou, type Queue } from './Queued'
@@ -65,7 +75,7 @@ import {
 import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
 import { ComputerRow } from '../features/computer/ComputerRow'
-import { rowsOf, type Row } from './rows'
+import { chatRowsOf, type ChatRowOf, type Row } from './rows'
 import { useTurnWindow } from './window'
 import {
   doneJump,
@@ -254,7 +264,20 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
   )
 }
 
-const rowKey = (row: Row) => (row.kind === 'steps' ? row.id : row.item.id)
+const rowKey = (row: ChatRowOf) => (row.kind === 'item' ? row.item.id : row.id)
+
+/** One row inside a finished turn's work: its steps (each its own row) and its short texts. */
+function WorkRowView({ row, chat }: { row: Row; chat: string }) {
+  if (row.kind === 'steps') return <Steps chat={chat} items={row.items} live={false} flat />
+  const item = row.item
+  if (item.kind === 'question') return <Question chat={chat} item={item} />
+  if (item.kind !== 'text') return null
+  return (
+    <div className="yl-work__said">
+      <SayRow item={item} chat={chat} />
+    </div>
+  )
+}
 
 /**
  * One row of the column, drawn again only when what it shows changed: while an answer
@@ -282,8 +305,10 @@ const ChatRow = memo(function ChatRow({
   said,
   early,
   answer,
+  folded,
+  gather,
 }: {
-  row: Row
+  row: ChatRowOf
   id: string
   working: boolean
   info: ChatInfo | null
@@ -308,9 +333,22 @@ const ChatRow = memo(function ChatRow({
   early: boolean
   /** A reply with visuals: your next message after it (undefined: none yet). */
   answer: string | undefined
+  /** A turn: its work is folded over its answer. */
+  folded: boolean
+  /** A turn's work: it has just ended in front of the reader (Work folds it up). */
+  gather: boolean
 }) {
   const flow = chatflow({ chat: id, working, queue, points })
   if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
+  if (row.kind === 'work')
+    return (
+      <Work id={row.id} end={row.end} gather={gather}>
+        {row.rows.length > 0 &&
+          row.rows.map((one) => (
+            <WorkRowView key={one.kind === 'item' ? one.item.id : one.id} row={one} chat={id} />
+          ))}
+      </Work>
+    )
   const item = row.item
   switch (item.kind) {
     case 'user':
@@ -359,6 +397,7 @@ const ChatRow = memo(function ChatRow({
           onSay={say}
           more={flow.more(item.id, 'turn')}
           undo={flow.undo(item.id)}
+          folded={folded}
         />
       )
     case 'wrap':
@@ -388,7 +427,10 @@ export function ChatView({
   const data = useChat(id)
   const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
-  const { rows, patches, said, starts } = rowsOf(
+  // A turn seen working here: its work folds up in front of the reader when it ends (Work).
+  const [sawWorking, setSawWorking] = useState<string | null>(null)
+  if (working && sawWorking !== id) setSawWorking(id)
+  const { rows, patches, said, starts } = chatRowsOf(
     data.items.filter((item) => !(item.kind === 'user' && item.queued)),
   )
   const queued = data.items.filter((item) => item.kind === 'user' && item.queued)
@@ -771,7 +813,9 @@ export function ChatView({
         .every((one) => one.kind === 'notice' || one.kind === 'wrap'))
   const waiting = summary.state === 'waiting'
   const lastWork = rows.findLast(
-    (row) => row.kind === 'steps' || row.item.kind === 'text' || row.item.kind === 'turn',
+    (row) =>
+      row.kind === 'steps' ||
+      (row.kind === 'item' && (row.item.kind === 'text' || row.item.kind === 'turn')),
   )
   const flow = chatflow({ chat: id, working, queue, points })
   // TasteCode's: the plan that can be built or changed, the newest with nothing said since.
@@ -795,7 +839,7 @@ export function ChatView({
       ? next.parts.map((part) => ('text' in part ? part.text : '')).join('')
       : undefined
   }
-  const drawRow = (row: Row) => {
+  const drawRow = (row: ChatRowOf, folded: boolean) => {
     const item = row.kind === 'item' ? row.item : undefined
     const drawn = (
       <ChatRow
@@ -823,6 +867,8 @@ export function ChatView({
             : item?.kind === 'text' && !!item.plan && item.id !== readyPlan
         }
         answer={item?.kind === 'text' ? answerTo(item) : undefined}
+        folded={item?.kind === 'turn' && folded}
+        gather={row.kind === 'work' && row.end.id === lastTurn && sawWorking === id}
       />
     )
     // Restore's card goes under a message of yours or a turn's line.
@@ -832,9 +878,11 @@ export function ChatView({
   const drawTurn = (turn: number) => {
     const key = keyOf(turn)
     const at = starts[turn]!
+    const own = rows.slice(at, starts[turn + 1] ?? rows.length)
+    const folded = own.some((row) => row.kind === 'work')
     return (
       <div key={key} data-turn={key} style={{ display: 'contents' }}>
-        {rows.slice(at, starts[turn + 1] ?? rows.length).map(drawRow)}
+        {own.map((row) => drawRow(row, folded))}
       </div>
     )
   }

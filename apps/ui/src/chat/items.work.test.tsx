@@ -1,0 +1,77 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { ChatItem } from '@yolren/contracts'
+import { Work } from './items'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const end = {
+  id: 'turn1',
+  kind: 'turn',
+  state: 'done',
+  ms: 44_000,
+  tokens: 4300,
+  files: [],
+} as Extract<ChatItem, { kind: 'turn' }>
+
+let host: HTMLElement
+let root: Root
+beforeEach(() => {
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+const head = () => host.querySelector<HTMLButtonElement>('.yl-work__head')!
+const body = () => host.querySelector('.yl-work__body')
+
+describe("a finished turn's work", () => {
+  it('reads as one folded line that opens to its steps and texts', () => {
+    act(() =>
+      root.render(
+        <Work id="work:turn1" end={end} gather={false}>
+          <p className="said">Let me look</p>
+        </Work>,
+      ),
+    )
+    expect(head().textContent).toBe('Worked for 44s · 4.3k tokens')
+    expect(head().getAttribute('aria-expanded')).toBe('false')
+    // Folded, nothing inside is drawn.
+    expect(body()).toBeNull()
+    act(() => head().click())
+    expect(head().getAttribute('aria-expanded')).toBe('true')
+    expect(body()!.textContent).toBe('Let me look')
+  })
+
+  it('is a plain line when the turn did nothing to open', () => {
+    act(() =>
+      root.render(
+        <Work id="work:turn2" end={end} gather={false}>
+          {false}
+        </Work>,
+      ),
+    )
+    expect(head().disabled).toBe(true)
+    expect(head().hasAttribute('aria-expanded')).toBe(false)
+    expect(host.querySelector('.yl-tl__chev')).toBeNull()
+  })
+
+  it('shows the work of a turn that just ended, then folds it', async () => {
+    act(() =>
+      root.render(
+        <Work id="work:turn3" end={end} gather>
+          <p>step</p>
+        </Work>,
+      ),
+    )
+    expect(host.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(true)
+    await act(() => new Promise((done) => setTimeout(done, 80)))
+    expect(host.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(false)
+  })
+})

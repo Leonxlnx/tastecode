@@ -1491,6 +1491,62 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   user-select: text;
 }
 
+/* A finished turn's work, one line over its answer (Work in items.tsx): the steps summary's own
+   row, quieter at rest (it reads as the old "Worked for" line) and as the row on hover. */
+.yl-work {
+  display: flex;
+  flex-direction: column;
+  margin: -2px -8px;
+}
+
+.yl-work__head .yl-tl__detail {
+  color: var(--nd-text-3);
+  font-size: 12.5px;
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-work__head:is(:hover, :focus-visible, [aria-expanded='true']) .yl-tl__detail {
+  color: var(--nd-text-2);
+}
+
+.yl-work__head .yl-tl__chev {
+  color: var(--nd-text-3);
+}
+
+/* Opened: the texts and the steps one step in, under the line's words; the texts small. */
+.yl-work__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0 6px 24px;
+}
+
+.yl-work__body .yl-steps {
+  margin: 0;
+}
+
+.yl-work__said {
+  padding: 0 8px;
+}
+
+.yl-work__said .yl-md {
+  color: var(--nd-text-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* Already there when the work folds: no step comes in again. */
+.yl-work .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl,
+.yl-work .yl-say {
+  animation: none;
+}
+
+/* The turn's own line under the answer keeps only its Copy and Fork: no empty row at rest. */
+.yl-turn[data-folded] {
+  min-height: 0;
+  margin-top: -10px;
+}
+
 .yl-wrap__card {
   padding: 13px 44px 14px 16px;
 }

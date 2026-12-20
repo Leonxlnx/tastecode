@@ -8,6 +8,24 @@ export type Row =
   | { kind: 'steps'; id: string; items: Step[]; turn: number }
   | { kind: 'item'; item: Other; turn: number }
 
+type TurnEnd = Extract<ChatItem, { kind: 'turn' }>
+
+/** A finished turn's work, folded into one row over its answer: the steps and the short
+    texts the agent wrote on the way, in order (`rows`), under one "Worked for" line. */
+export type WorkRow = {
+  kind: 'work'
+  id: string
+  /** What it opens to (`from` without runs that draw nothing). */
+  rows: Row[]
+  turn: number
+  end: TurnEnd
+  /** The rows it replaces. */
+  from: Row[]
+}
+
+/** A row of the chat's own column: a finished turn's work comes as one row (`chatRowsOf`). */
+export type ChatRowOf = Row | WorkRow
+
 /*
  * Rows and changes worked out before, by the item they start with (a run of steps by its
  * first step, a turn's changes by the turn's own item). Items are never changed in place
@@ -39,11 +57,69 @@ function keptItem(item: Other, turn: number) {
   return row
 }
 
+const works = new WeakMap<ChatItem, WorkRow>()
+
+const isAnswer = (row: Row) => row.kind === 'item' && row.item.kind === 'text' && !row.item.plan
+/** What folds into a finished turn's work: its steps, the texts it wrote on the way (a plan
+    stays out: it has its own card to build from) and a question it asked and got answered. */
+const folds = (row: Row) =>
+  row.kind === 'steps' ||
+  isAnswer(row) ||
+  (row.kind === 'item' && row.item.kind === 'question' && row.item.state !== 'open')
+
+/**
+ * A turn that ended well, from `start` (its first row) to the rows' end: what came between
+ * your message and the agent's last words becomes one work row (with nothing between, an
+ * empty one: its line still stands over the answer). A turn with something that must stay in
+ * sight (a notice, a plan) stays as it was. Only the
+ * turn's tail moves (its answer), and a turn already folded is handed back as the same row
+ * when its rows are the same objects (items are never changed in place): a settled turn costs
+ * a comparison per row while an answer streams under it, no new arrays.
+ */
+function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: number) {
+  let from = start
+  while (from < rows.length && isUserRow(rows[from] as Row)) from++
+  let to = rows.length
+  while (to > from && isAnswer(rows[to - 1] as Row)) to--
+  const was = works.get(end)
+  if (
+    was &&
+    was.turn === turn &&
+    was.from.length === to - from &&
+    was.from.every((row, i) => row === rows[from + i])
+  ) {
+    rows.splice(from, to - from, was)
+    return
+  }
+  const inner = rows.slice(from, to) as Row[]
+  if (!inner.every(folds)) return
+  // What the work opens to: thinking alone draws no step (Steps shows tools), so a turn that
+  // only thought has nothing to open.
+  const shown = inner.filter(
+    (one) => one.kind !== 'steps' || one.items.some((step) => step.kind === 'tool'),
+  )
+  const row: WorkRow = { kind: 'work', id: `work:${end.id}`, rows: shown, turn, end, from: inner }
+  works.set(end, row)
+  rows.splice(from, to - from, row)
+}
+
+const isUserRow = (row: Row) => row.kind === 'item' && row.item.kind === 'user'
+
 /** The items as rows, with each finished turn's changes by file (for its files card) and
     what the agent wrote in it (for its Copy), and where each turn's rows start (`starts`,
     the index of its first row: the column draws a long chat by turns, window.ts). */
 export function rowsOf(list: ChatItem[]) {
-  const rows: Row[] = []
+  return rowsWith(list, false) as Omit<ReturnType<typeof rowsWith>, 'rows'> & { rows: Row[] }
+}
+
+/** rowsOf for a chat's own column: each turn that ended well has its work folded into one
+    row over its answer (a side chat and a helper's panel keep every row). */
+export function chatRowsOf(list: ChatItem[]) {
+  return rowsWith(list, true)
+}
+
+function rowsWith(list: ChatItem[], fold: boolean) {
+  const rows: (Row | WorkRow)[] = []
   const patches = new Map<string, Map<string, ChatHunk[]>>()
   const said = new Map<string, string>()
   const starts: number[] = []
@@ -71,6 +147,8 @@ export function rowsOf(list: ChatItem[]) {
     endRun()
     if (turn !== started) starts.push(rows.length)
     started = turn
+    if (fold && item.kind === 'turn' && item.state === 'done')
+      foldWork(rows, starts[turn]!, item, turn)
     rows.push(keptItem(item, turn))
     if (item.kind === 'text' && item.text.trim()) words.push(item.text.trim())
     if (item.kind === 'turn') {

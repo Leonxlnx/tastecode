@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from '@yolren/contracts'
-import { rowsOf } from './rows'
+import { chatRowsOf, rowsOf, type ChatRowOf } from './rows'
 
 const tool = (id: string, more: Record<string, unknown> = {}) =>
   ({ id, kind: 'tool', name: 'Edit', state: 'done', ...more }) as unknown as ChatItem
@@ -66,5 +66,75 @@ describe('rowsOf', () => {
     expect(after.rows[0]).toBe(before.rows[0])
     expect(after.rows[1]).not.toBe(before.rows[1])
     expect(after.rows[1]!.kind === 'steps' && after.rows[1]!.items.length).toBe(2)
+  })
+})
+
+describe('chatRowsOf', () => {
+  const name = (row: ChatRowOf): string =>
+    row.kind === 'steps'
+      ? `steps:${row.items.length}`
+      : row.kind === 'work'
+        ? `work[${row.rows.map(name).join(',')}]`
+        : row.item.id
+
+  it("folds a finished turn's work into one row over its answer", () => {
+    const { rows, starts } = chatRowsOf([
+      user('u1'),
+      text('x0', 'Let me look'),
+      tool('t1'),
+      text('x1', 'Found it'),
+      edit('t2', 'a.ts'),
+      text('x2', 'Done: the answer'),
+      turn('turn1'),
+      user('u2'),
+      tool('t3'),
+      text('x3', 'still going'),
+    ])
+    expect(rows.map(name)).toEqual([
+      'u1',
+      'work[x0,steps:1,x1,steps:1]',
+      'x2',
+      'turn1',
+      'u2',
+      'steps:1',
+      'x3',
+    ])
+    expect(starts).toEqual([0, 4])
+    // A side chat keeps every row.
+    expect(rowsOf([user('u1'), tool('t1'), text('x1', 'a'), turn('turn1')]).rows).toHaveLength(4)
+  })
+
+  it('hands back the same work row while text streams under it', () => {
+    const done = [user('u1'), tool('t1'), text('x1', 'answer'), turn('turn1'), user('u2')]
+    const before = chatRowsOf([...done, text('x2', 'wri')])
+    const after = chatRowsOf([...done, text('x2', 'writing')])
+    expect(after.rows[1]).toBe(before.rows[1])
+    expect(after.rows[1]!.kind).toBe('work')
+  })
+
+  it('leaves a turn that stopped, or one with a notice in its work, as it was', () => {
+    const stopped = {
+      id: 'turn1',
+      kind: 'turn',
+      state: 'stopped',
+      files: [],
+    } as unknown as ChatItem
+    expect(chatRowsOf([user('u1'), tool('t1'), text('x1', 'a'), stopped]).rows.map(name)).toEqual([
+      'u1',
+      'steps:1',
+      'x1',
+      'turn1',
+    ])
+    const notice = { id: 'n1', kind: 'notice', text: 'x' } as unknown as ChatItem
+    expect(
+      chatRowsOf([user('u1'), tool('t1'), notice, text('x1', 'a'), turn('turn1')]).rows.map(name),
+    ).toEqual(['u1', 'steps:1', 'n1', 'x1', 'turn1'])
+  })
+
+  it('gives a turn with nothing to open an empty work row (its line over the answer)', () => {
+    const thought = { id: 'th1', kind: 'thinking', text: 'hm' } as unknown as ChatItem
+    expect(
+      chatRowsOf([user('u1'), thought, text('x1', 'a'), turn('turn1')]).rows.map(name),
+    ).toEqual(['u1', 'work[]', 'x1', 'turn1'])
   })
 })
