@@ -1,16 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest'
-import { captureCarry, carryIn, echoOut, ms, stillMotion } from './motion'
+import { ms, placeFlock, spotsOf, stillMotion, wordsOut, type Spot } from './motion'
 
 const rect = (left: number, top: number, width: number, height = width) =>
   ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect
-
-function markAt(key: string, box: DOMRect) {
-  const el = document.createElement('span')
-  el.dataset.carry = key
-  el.getBoundingClientRect = () => box
-  return el
-}
 
 type Animate = (keyframes: Keyframe[], options: KeyframeAnimationOptions) => Animation
 
@@ -46,32 +39,53 @@ describe('the first start moves', () => {
     expect(ms('--f-test-none', 7)).toBe(7)
   })
 
-  it('flies a carried mark from its old place and size to its new one', () => {
-    const calls = fakeAnimate()
-    const before = document.createElement('div')
-    before.append(markAt('agent:codex', rect(100, 200, 52)))
-    const carried = captureCarry(before)
-    const after = document.createElement('div')
-    after.append(markAt('agent:codex', rect(40, 300, 36)), markAt('agent:grok', rect(0, 0, 36)))
-    expect(carryIn(after, carried)).toEqual(['agent:codex'])
-    expect(calls).toHaveLength(1)
-    // Centre to centre: (126, 226) to (58, 318); 52 px onto 36 px.
-    expect(calls[0]!.keyframes[0]!.transform).toBe(`translate(68px, -92px) scale(${52 / 36})`)
-    expect(calls[0]!.keyframes[1]!.transform).toBe('none')
+  it('finds each slot as a centre and a size in the layer', () => {
+    const layer = document.createElement('div')
+    layer.getBoundingClientRect = () => rect(10, 20, 1000)
+    const step = document.createElement('div')
+    const slot = document.createElement('span')
+    slot.dataset.slot = 'codex'
+    slot.getBoundingClientRect = () => rect(110, 220, 36)
+    step.append(slot)
+    expect(spotsOf(step, layer).get('codex')).toEqual({ x: 118, y: 218, size: 36 })
   })
 
-  it('leaves a still copy without ids that moves off the way the person goes', () => {
+  it('moves a mark to its new place and lets one without a place go', () => {
+    const calls = fakeAnimate()
+    const a = document.createElement('span')
+    const b = document.createElement('span')
+    document.body.append(a, b)
+    const kept = new Map<string, Spot | null>([
+      ['a', { x: 100, y: 100, size: 40 }],
+      ['b', { x: 200, y: 100, size: 40 }],
+    ])
+    placeFlock(
+      new Map([
+        ['a', a],
+        ['b', b],
+      ]),
+      new Map([['a', { x: 300, y: 140, size: 20 }]]),
+      kept,
+      'move',
+    )
+    expect(a.style.transform).toBe('translate(280px, 120px) scale(0.5)')
+    expect(b.style.opacity).toBe('0')
+    expect(kept.get('b')).toBeNull()
+    expect(calls.map((one) => one.el)).toEqual([a, b])
+  })
+
+  it('leaves the old words as a still copy without ids or slots', () => {
     const calls = fakeAnimate()
     const layer = document.createElement('div')
     layer.getBoundingClientRect = () => rect(0, 0, 1000)
     const step = document.createElement('div')
-    step.innerHTML = '<h1 id="t">Title</h1>'
+    step.innerHTML = '<h1 id="t">Title</h1><span data-slot="codex"></span>'
     step.getBoundingClientRect = () => rect(200, 100, 560, 400)
     document.body.append(layer, step)
-    const copy = echoOut(step, layer, 1)
+    const copy = wordsOut(step, layer, 1)
     expect(copy.querySelector('[id]')).toBeNull()
+    expect(copy.querySelector('[data-slot]')).toBeNull()
     expect(copy.style.left).toBe('200px')
-    expect(layer.contains(copy)).toBe(true)
-    expect(calls[0]!.keyframes[1]).toMatchObject({ opacity: 0, transform: 'translateX(-36px)' })
+    expect(calls[0]!.keyframes[1]).toMatchObject({ opacity: 0, transform: 'translateX(-12px)' })
   })
 })
