@@ -5,12 +5,12 @@
  * by itself: each starts only from its own button.
  */
 import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from 'react'
-import type { Agent, AgentChoice } from '@yolren/contracts'
-import { nameOf, logoFor, signIn, useAgents } from '../../agents'
+import type { Agent, AgentChoice, AgentRun, SignInTerminal } from '@yolren/contracts'
+import { cancelSignIn, nameOf, logoFor, signIn as signInTo, useAgents } from '../../agents'
 import { pickFolder } from '../../host'
 import { RunningIcon } from '../../icons'
 import {
-  ChevronIcon,
+  CheckIcon,
   CloneIcon,
   FolderOpenIcon,
   NewProjectIcon,
@@ -27,6 +27,7 @@ import { installAgent, listAgent, useSetup } from '../agentset/store'
 import { offerOf, useImports } from '../imports/imports'
 import { ImportPicker, type PickerActions } from '../imports/ImportPicker'
 import { answerImportOffer } from '../imports/ImportOffer'
+import { firstStartRoster } from './roster'
 import type { Step } from './state'
 
 const SignInScreen = lazy(() => import('../../settings/SignInScreen'))
@@ -55,9 +56,6 @@ export type StepMoves = {
   /** Finished, with New chat up. */
   finish: () => void
 }
-
-const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count} ${count === 1 ? one : many}`
 
 const POINTS: { title: string; text: string }[] = [
   {
@@ -102,144 +100,216 @@ export function WelcomeMark() {
   return <img className="f-onboard__mark" src={logo} alt="" draggable={false} />
 }
 
-type RowState = { text: string; act?: StepAction; install?: string }
+/** How a row reads: `ready` (a check), `busy` (it works on it), `idle` (quiet words), `problem`. */
+export type RowTone = 'ready' | 'busy' | 'idle' | 'problem'
 
-/** What an agent's row says, and the one thing to do with it, as Settings › Agents says it. */
+export type RowState = {
+  tone: RowTone
+  /** The row's few words beside the action; none where the action says it all. */
+  text?: string
+  /** The one thing to do with it. */
+  act?: StepAction
+  /** A longer word for a hover (the account it is signed in as). */
+  hint?: string
+}
+
+/** What an agent's row says and offers, as few words as can say it. Nothing here starts
+    anything; each action starts only from its button. */
 export function rowState(
   choice: AgentChoice,
   agent: Agent | undefined,
-  running: boolean,
+  run: AgentRun | undefined,
 ): RowState {
-  if (running) return { text: 'Installing…' }
-  if (choice.installed === null) return { text: 'Looking for it' }
+  if (run?.phase === 'running') return { tone: 'busy', text: 'Installing' }
+  if (choice.installed === null) return { tone: 'busy', text: 'Looking' }
   if (!choice.installed) {
+    const install: StepAction = {
+      label: run?.phase === 'failed' ? 'Try again' : 'Install',
+      aria: `Install ${choice.name}`,
+      run: () => installAgent(choice.id),
+    }
     if (choice.canInstall)
-      return {
-        text: 'Not installed',
-        act: { label: 'Install', run: () => installAgent(choice.id) },
-      }
-    const how = agent?.install?.command ?? agent?.install?.url
-    return how ? { text: 'Not installed', install: how } : { text: 'Not installed' }
+      return run?.phase === 'failed'
+        ? { tone: 'problem', text: 'Couldn’t install', act: install }
+        : { tone: 'idle', act: install }
+    const page = agent?.install?.url
+    return page
+      ? {
+          tone: 'idle',
+          act: {
+            label: 'Get it',
+            aria: `Get ${choice.name} from its website`,
+            run: () => openPage(page),
+          },
+        }
+      : { tone: 'idle', text: 'Not installed' }
   }
   if (!choice.added || !agent)
-    return { text: 'Installed', act: { label: 'Add', run: () => listAgent(choice.id, true) } }
-  const account = agent.accounts.find((one) => one.id === agent.active)
-  if (account?.problem && !account.signingIn) return { text: plainProblem(account.problem) }
-  if (account?.signingIn)
-    return { text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in' }
-  if (account?.signedIn) return { text: `Signed in · ${nameOf(agent, account)}` }
-  if (account?.signedIn === false && agent.login)
     return {
-      text: 'Signed out',
-      act: { label: 'Sign in', run: () => signIn(agent.id, account.id) },
+      tone: 'idle',
+      act: { label: 'Add', aria: `Add ${choice.name}`, run: () => listAgent(choice.id, true) },
     }
-  if (account?.signedIn === null && !account.problem) return { text: 'Checking' }
-  return { text: 'Installed' }
+  const account = agent.accounts.find((one) => one.id === agent.active)
+  const signIn: StepAction | undefined =
+    account && agent.login
+      ? {
+          label: 'Sign in',
+          aria: `Sign in to ${choice.name}`,
+          run: () => signInTo(agent.id, account.id),
+        }
+      : undefined
+  if (account?.signingIn)
+    return {
+      tone: 'busy',
+      text: account.signingIn === 'browser' ? 'Waiting for your browser' : 'Signing in',
+      act: {
+        label: 'Cancel',
+        aria: `Stop signing in to ${choice.name}`,
+        run: () => cancelSignIn(agent.id, account.id),
+      },
+    }
+  if (account?.problem)
+    return {
+      tone: 'problem',
+      text: plainProblem(account.problem),
+      ...(signIn ? { act: signIn } : {}),
+    }
+  if (account?.signedIn) return { tone: 'ready', text: 'Signed in', hint: nameOf(agent, account) }
+  if (account?.signedIn === false && signIn) return { tone: 'idle', act: signIn }
+  if (account?.signedIn === null) return { tone: 'busy', text: 'Checking' }
+  return { tone: 'ready', text: 'Ready' }
 }
 
-function AgentRow({
-  choice,
+/** A page in the person's own browser (the desktop shell sends a window.open there). */
+const openPage = (url: string) => window.open(url, '_blank', 'noopener,noreferrer')
+
+/** While a sign-in in the tool's own terminal runs: its code and page, plainly; the terminal
+    itself only folded away, or open when the tool asks something there. */
+function SignInPanel({
   agent,
-  running,
+  account,
+  terminal,
 }: {
-  choice: AgentChoice
-  agent?: Agent
-  running: boolean
+  agent: Agent
+  account: string
+  terminal: SignInTerminal
 }) {
-  const state = rowState(choice, agent, running)
-  const account = agent?.accounts.find((one) => one.id === agent.active)
+  const plain = !!(terminal.code || terminal.url)
+  const [open, setOpen] = useState(false)
   return (
-    <div className="f-onboard__agent">
-      <div className="f-onboard__row">
-        <span className="yl-set__icon">
-          <ProviderLogo
-            src={logoFor({ id: choice.id, ...(choice.logo ? { logo: choice.logo } : {}) })}
-          />
-        </span>
-        <span className="yl-set__words">
-          <span className="yl-set__label">{choice.name}</span>
-          <span className="yl-set__about">{state.text}</span>
-        </span>
-        {running && <RunningIcon kind="chase" />}
-        {state.act && (
-          <button className="yl-set__btn" onClick={state.act.run}>
-            {state.act.label}
+    <div className="f-onboard__signin">
+      {terminal.code && (
+        <p className="f-onboard__code">
+          <span className="f-onboard__code-value">{terminal.code}</span>
+          <button
+            className="f-onboard__mini"
+            onClick={() => void navigator.clipboard?.writeText(terminal.code!)}
+          >
+            Copy
           </button>
-        )}
-      </div>
-      {state.install && (
-        <p className="f-onboard__install">
-          Install it in a terminal, then come back: <code>{state.install}</code>
         </p>
       )}
-      {agent && account?.signingIn && account.signInTerminal && (
+      {plain && (
+        <p className="f-onboard__signin-acts">
+          {terminal.url && (
+            <button className="f-onboard__mini" onClick={() => openPage(terminal.url!)}>
+              Open the page again
+            </button>
+          )}
+          <button className="f-onboard__mini" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? 'Hide details' : 'Details'}
+          </button>
+        </p>
+      )}
+      {(!plain || open) && (
         <Suspense fallback={null}>
-          <SignInScreen agent={agent.id} account={account.id} terminal={account.signInTerminal} />
+          <SignInScreen
+            agent={agent.id}
+            account={account}
+            terminal={{ output: terminal.output, offset: terminal.offset }}
+          />
         </Suspense>
       )}
     </div>
   )
 }
 
-const signedIn = (agent: Agent | undefined) => !!agent?.accounts.some((account) => account.signedIn)
+const markOf = (choice: AgentChoice) =>
+  logoFor({ id: choice.id, ...(choice.logo ? { logo: choice.logo } : {}) })
+
+function AgentRow({ choice, agent, run }: { choice: AgentChoice; agent?: Agent; run?: AgentRun }) {
+  const state = rowState(choice, agent, run)
+  const account = agent?.accounts.find((one) => one.id === agent.active)
+  return (
+    <li className="f-onboard__agent" data-tone={state.tone}>
+      <div className="f-onboard__row">
+        <span className="f-onboard__logo">
+          <ProviderLogo src={markOf(choice)} />
+        </span>
+        <span className="f-onboard__name">{choice.name}</span>
+        {state.text && (
+          <span className="f-onboard__state" title={state.hint}>
+            {state.tone === 'ready' && <CheckIcon size={14} />}
+            {state.tone === 'busy' && <RunningIcon kind="chase" />}
+            {state.text}
+          </span>
+        )}
+        {state.act && (
+          <button
+            className="f-onboard__act"
+            data-quiet={state.act.label === 'Cancel' || undefined}
+            aria-label={state.act.aria}
+            onClick={state.act.run}
+          >
+            {state.act.label}
+          </button>
+        )}
+      </div>
+      {run?.phase === 'running' && (
+        <span
+          className="f-onboard__progress"
+          role="progressbar"
+          aria-label={`Installing ${choice.name}`}
+        >
+          <span />
+        </span>
+      )}
+      {agent && account?.signingIn && account.signInTerminal && (
+        <SignInPanel agent={agent} account={account.id} terminal={account.signInTerminal} />
+      )}
+    </li>
+  )
+}
 
 function AgentList() {
   const setup = useSetup()
   const { agents } = useAgents()
-  const [more, setMore] = useState(false)
   if (!setup.known)
     return (
       <p className="f-onboard__looking" role="status">
         <RunningIcon kind="chase" /> Looking…
       </p>
     )
-  const agentOf = (choice: AgentChoice) => agents.find((one) => one.id === choice.id)
-  const runningOf = (choice: AgentChoice) =>
-    setup.runs.some((run) => run.agent === choice.id && run.phase === 'running')
-  const own = setup.roster.filter((choice) => !choice.through)
-  const through = setup.roster.filter((choice) => choice.through)
-  const shown = through.filter((choice) => signedIn(agentOf(choice)))
-  const folded = through.filter((choice) => !signedIn(agentOf(choice)))
-  const row = (choice: AgentChoice) => (
-    <AgentRow key={choice.id} choice={choice} agent={agentOf(choice)} running={runningOf(choice)} />
-  )
   return (
-    <div className="f-onboard__list">
-      {own.map(row)}
-      {shown.map(row)}
-      {folded.length > 0 && (
-        <>
-          <button
-            className="f-onboard__row f-onboard__fold"
-            aria-expanded={more}
-            onClick={() => setMore(!more)}
-          >
-            <span className="yl-set__icon">
-              <ChevronIcon size={12} />
-            </span>
-            <span className="yl-set__words">
-              <span className="yl-set__label">More agents</span>
-              <span className="yl-set__about">{plural(folded.length, 'agent')} through ACP</span>
-            </span>
-          </button>
-          <div className="yl-acc" data-open={more ? '' : undefined} inert={!more}>
-            <div className="yl-acc__inner">{folded.map(row)}</div>
-          </div>
-        </>
-      )}
-    </div>
+    <ul className="f-onboard__agents">
+      {firstStartRoster(setup.roster).map((choice) => (
+        <AgentRow
+          key={choice.id}
+          choice={choice}
+          agent={agents.find((one) => one.id === choice.id)}
+          run={setup.runs.find((one) => one.agent === choice.id && one.kind === 'install')}
+        />
+      ))}
+    </ul>
   )
 }
 
-/** `none`: the look is done and no agent of the roster is on this computer, so the list is
-    only what could be installed; "Found on this computer" would not be true. */
-function agentsView(moves: StepMoves, none: boolean): StepView {
+function agentsView(moves: StepMoves): StepView {
   return {
     title: 'Your agents',
-    lead: none ? 'None found on this computer yet. Install one below.' : 'Found on this computer.',
+    lead: 'Sign in to the ones you use.',
     body: <AgentList />,
     primary: { label: 'Continue', run: moves.next },
-    skip: { label: 'Skip', aria: 'Skip this step', run: moves.next },
   }
 }
 
@@ -399,13 +469,8 @@ function useProjectView(moves: StepMoves): StepView {
 export function useStepView(step: Step, moves: StepMoves): StepView {
   const chats = useChatsView(moves)
   const project = useProjectView(moves)
-  const setup = useSetup()
-  const none =
-    setup.known &&
-    setup.roster.length > 0 &&
-    setup.roster.every((choice) => choice.installed === false)
   if (step === 'welcome') return welcomeView(moves)
-  if (step === 'agents') return agentsView(moves, none)
+  if (step === 'agents') return agentsView(moves)
   if (step === 'chats') return chats
   return project
 }
