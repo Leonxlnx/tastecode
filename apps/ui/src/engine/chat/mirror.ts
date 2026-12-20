@@ -474,14 +474,17 @@ export class ChatMirror {
     if (item.type === 'notice') {
       const notice = item.notice
       if (!notice) return
+      const fresh = !this.at.has(item.id)
       this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
       this.notices.add(item.id)
-      return this.put({
+      this.put({
         id: item.id,
         kind: 'notice',
         text: this.noticeText(notice),
         ...(notice.reason === 'session_missing' ? { tone: 'warn' as const } : {}),
       })
+      if (fresh) this.aboveUnsent(item.id)
+      return
     }
     this.did(item, was)
   }
@@ -1117,6 +1120,26 @@ export class ChatMirror {
   }
 
   /** Moves a row to the chat's end. Events can't say that: the window gets the chat whole. */
+  /**
+   * A move to another agent is recorded before the message that asked for it reaches the
+   * server, but that message is already shown: the line goes above it, where reading the chat
+   * again puts it (the switch line stood under the message it was for while it happened).
+   */
+  private aboveUnsent(id: string): void {
+    const index = this.at.get(id)
+    if (index === undefined) return
+    let start = index
+    while (start > 0) {
+      const before = this.items[start - 1]!
+      if (before.kind !== 'user' || this.confirmed(before.id) || this.waiting.has(before.id)) break
+      start -= 1
+    }
+    if (start === index) return
+    this.items.splice(start, 0, ...this.items.splice(index, 1))
+    this.reindex()
+    this.resetOwed = true
+  }
+
   private toEnd(id: string): void {
     const index = this.at.get(id)
     if (index === undefined || index === this.items.length - 1) return

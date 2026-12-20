@@ -1250,3 +1250,47 @@ describe('earlier turns', () => {
     expect(chat.info.worked).toBe(3500)
   })
 })
+
+describe('a move to another agent', () => {
+  const moved = end({
+    id: 'n1',
+    turnId: '',
+    type: 'notice',
+    notice: { kind: 'provider', provider: 'claude-code', model: 'opus' },
+  })
+
+  it('puts the switch line above the message that asked for it, as the chat reads again', () => {
+    const chat = run([
+      started(),
+      end({ id: 'u1', type: 'message', role: 'user', text: 'Write a poem' }),
+      end({ id: 'm1', type: 'message', role: 'assistant', text: 'A poem' }),
+      completed(),
+    ])
+    chat.addUser('local:2', [{ text: 'Summarise it' }], 5000, false)
+    chat.apply(moved, 5)
+    expect(chat.drain().reset).toBe(true)
+    const live = chat.items.map((one) => one.id)
+    expect(live.slice(-2)).toEqual(['n1', 'local:2'])
+    // Read again from the server: the same order.
+    const again = run([
+      started(),
+      end({ id: 'u1', type: 'message', role: 'user', text: 'Write a poem' }),
+      end({ id: 'm1', type: 'message', role: 'assistant', text: 'A poem' }),
+      completed(),
+      moved,
+      started('t2', 6000),
+      end({ id: 'local:2', turnId: 't2', type: 'message', role: 'user', text: 'Summarise it' }),
+    ])
+    expect(again.items.map((one) => one.id).filter((id) => live.includes(id))).toEqual(live)
+  })
+
+  it('keeps it in place when no message of yours is on its way', () => {
+    const chat = run([
+      started(),
+      end({ id: 'u1', type: 'message', role: 'user', text: 'Write a poem' }),
+      completed(),
+    ])
+    chat.apply(moved, 4)
+    expect(chat.items.at(-1)?.id).toBe('n1')
+  })
+})

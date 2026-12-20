@@ -1051,6 +1051,25 @@ describe('chat.send', () => {
     expect(order).toEqual(['stop', 'move', 'send'])
   })
 
+  it('says plainly that a chat cannot move to an API connection, and sends nothing', async () => {
+    const { service, asked, out } = engine({
+      'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'x' }],
+      setup: { agent: 'api:personal', model: 'gpt', effort: '', mode: 'ask' },
+    })
+    await wait(FLUSH_MS)
+    expect(asked('thread.changeProvider')).toEqual([])
+    expect(asked('thread.sendTurn')).toEqual([])
+    expect(JSON.stringify(out)).toContain('can’t move to an API connection')
+  })
+
   it('does not move a chat for the interface’s old agent name', async () => {
     const { service, asked } = engine({
       'thread.sendTurn': () => ({ queued: false, turnId: 't1' }),

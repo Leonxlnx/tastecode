@@ -62,6 +62,7 @@ import {
   MAYBE_NOT_SENT,
   newSession,
   NEW_CHAT,
+  NO_MOVE_TO_CONNECTION,
   NO_EDIT,
   NO_REASON,
   notAnswered,
@@ -1087,8 +1088,10 @@ export function createChatService(deps: {
     chat.move = undefined
     const to = moving ?? chat.source
     const ref = parseSourceId(to)
-    // The server has no way to move a chat to an API connection.
-    if (!ref || ref.connectionId) return
+    if (!ref) return
+    // The server has no way to move a chat there: said, rather than the message going to the
+    // agent the person had just left without a word.
+    if (ref.connectionId) throw new Error(NO_MOVE_TO_CONNECTION)
     const move = (async () => {
       // Sent while a turn runs: the message waits for it to end, then the chat moves and the
       // message goes there. (It went to the agent just left, with a note to pick again.)
