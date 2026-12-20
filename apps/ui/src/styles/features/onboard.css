@@ -2072,6 +2072,23 @@ button.f-onboard__btn:hover {
   animation-delay: calc(var(--f-onboard-out) + 80ms + var(--r, 0) * 45ms);
 }
 
+/* Asked for again from Settings: no dark, no light arriving; the layer itself comes in over the
+   lit app, then the welcome plays as usual. */
+@keyframes f-onboard-layer-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.f-onboard--window[data-again] {
+  animation: f-onboard-layer-in 420ms var(--ease-out) both;
+}
+
+.f-onboard--window[data-again] .f-onboard__dawn,
+.f-onboard--window[data-again] .f-onboard__ground {
+  animation: none !important;
+}
+
 @media (max-width: 960px) {
   .f-onboard__title {
     font-size: 36px;
@@ -2116,7 +2133,8 @@ button.f-onboard__btn:hover {
 
   .f-onboard__dawn,
   .f-onboard__ground,
-  .f-onboard__flock-inner {
+  .f-onboard__flock-inner,
+  .f-onboard--window[data-again] {
     animation: none !important;
   }
 }

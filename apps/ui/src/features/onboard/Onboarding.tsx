@@ -32,7 +32,7 @@ import { WindowControls } from '../../WindowControls'
 import { useSetup } from '../agentset/store'
 import { offerOf, useImports } from '../imports/imports'
 import { firstStartRoster, markOf } from './roster'
-import { finishOnboard, goToStep, STEPS, useOnboardKept, type Step } from './state'
+import { finishOnboard, goToStep, STEPS, useOnboardAsked, useOnboardKept, type Step } from './state'
 import { useStepView, WelcomeMark, type StepMoves, type StepView } from './steps'
 import {
   leaveInto,
@@ -194,6 +194,9 @@ export function Onboarding({
   onLeave?: () => () => void
 }) {
   const kept = useOnboardKept()
+  // Asked for again from Settings: the app is already lit, so the layer comes in over it
+  // instead of rising from the dark of a first start.
+  const again = useOnboardAsked() > 0
   const imports = useImports()
   const keptStep: Step = (STEPS as readonly string[]).includes(kept ?? '')
     ? (kept as Step)
@@ -409,6 +412,7 @@ export function Onboarding({
       className="f-onboard f-onboard--window"
       aria-label="Welcome"
       data-leaving={leaving || undefined}
+      data-again={again || undefined}
       onKeyDown={onKeyDown}
       onCancel={(e) => e.preventDefault()}
     >
