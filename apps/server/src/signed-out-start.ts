@@ -1,4 +1,5 @@
 import { mkdirSync, statSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { setCommandEnvironment } from '@harness/proc/cli'
 
@@ -13,6 +14,10 @@ import { setCommandEnvironment } from '@harness/proc/cli'
  * OpenCode's data folder, Cursor's `%APPDATA%\Cursor`, Antigravity's `~/.gemini`) are never
  * opened. Removing or renaming the folder brings the computer's own sign-ins back at the next
  * start. It changes nothing for anyone who does not create it.
+ *
+ * The history readers are the exception: the chats step and provider history keep reading the
+ * person's own Claude Code, Codex, Grok and OpenCode homes (`historyHomes`), read-only, so their
+ * chats can still be brought along. Nothing is written there.
  *
  * Each tool is moved by the variable it reads itself: Claude Code CLAUDE_CONFIG_DIR, Codex
  * CODEX_HOME, Grok GROK_HOME, OpenCode XDG_DATA_HOME, Cursor CURSOR_CONFIG_DIR and, for its
@@ -30,6 +35,56 @@ export type SignedOutStart = {
   environment: Record<string, string>
   /** The variables only one command gets, by command. */
   commands: Record<string, Record<string, string>>
+  /**
+   * Where each agent's saved chats are read from by the history readers (the chats step and
+   * provider history): the person's own homes, as their environment named them before the
+   * switch, so their chats can still be brought along. The readers only ever read there (the
+   * history sources open files and OpenCode's database read-only); signing in, running an agent
+   * and its settings use the homes inside `root`.
+   */
+  historyHomes: Record<HistoryHomeProvider, string>
+  /** The same per agent inside `root`, where chats run in the app are saved. */
+  agentHistoryHomes: Record<HistoryHomeProvider, string>
+}
+
+/** The agents whose saved chats live in a home the switch moves. */
+export type HistoryHomeProvider = 'claude-code' | 'codex' | 'grok' | 'opencode'
+
+/**
+ * The folder each history reader takes as its root, from an environment: Claude Code's config
+ * folder, CODEX_HOME, GROK_HOME and OpenCode's data folder, with the same fallbacks the readers
+ * use (`~/.claude`, `~/.codex`, `~/.grok`, `<XDG_DATA_HOME or ~/.local/share>/opencode`).
+ */
+export function historyHomesOf(
+  env: NodeJS.ProcessEnv,
+  home: string = os.homedir(),
+): Record<HistoryHomeProvider, string> {
+  return {
+    'claude-code': env['CLAUDE_CONFIG_DIR'] ?? path.join(home, '.claude'),
+    codex: env['CODEX_HOME'] ?? path.join(home, '.codex'),
+    grok: env['GROK_HOME']?.trim() || path.join(home, '.grok'),
+    opencode:
+      env['OPENCODE_DATA_DIR'] ??
+      path.join(env['XDG_DATA_HOME'] ?? path.join(home, '.local', 'share'), 'opencode'),
+  }
+}
+
+let entered: SignedOutStart | undefined
+
+/**
+ * The home a history reader of this agent reads when no account names one: the person's own
+ * while the switch is on, undefined otherwise (the reader then follows the environment).
+ */
+export function historyHome(provider: string): string | undefined {
+  return entered?.historyHomes[provider as HistoryHomeProvider]
+}
+
+/**
+ * While the switch is on, the home a chat run in the app on the default account saved its
+ * session in (for reading its sub-agents back); undefined otherwise.
+ */
+export function agentHistoryHome(provider: string): string | undefined {
+  return entered?.agentHistoryHomes[provider as HistoryHomeProvider]
 }
 
 function isFolder(folder: string): boolean {
@@ -44,21 +99,26 @@ function isFolder(folder: string): boolean {
 export function signedOutStart(
   dataFolder: string,
   platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
 ): SignedOutStart | undefined {
   const root = path.join(dataFolder, SIGNED_OUT_FOLDER)
   if (!isFolder(root)) return undefined
   const home = (name: string) => path.join(root, name)
   const cursorHome = home('cursor')
   const agyHome = home('antigravity')
+  const environment = {
+    CLAUDE_CONFIG_DIR: home('claude-code'),
+    CODEX_HOME: home('codex'),
+    GROK_HOME: home('grok'),
+    XDG_DATA_HOME: home('opencode'),
+    CURSOR_CONFIG_DIR: path.join(cursorHome, 'config'),
+  }
   return {
     root,
-    environment: {
-      CLAUDE_CONFIG_DIR: home('claude-code'),
-      CODEX_HOME: home('codex'),
-      GROK_HOME: home('grok'),
-      XDG_DATA_HOME: home('opencode'),
-      CURSOR_CONFIG_DIR: path.join(cursorHome, 'config'),
-    },
+    environment,
+    // Read from the environment before the switch changes it.
+    historyHomes: historyHomesOf(env),
+    agentHistoryHomes: historyHomesOf({ ...env, ...environment }),
     commands: {
       'cursor-agent':
         platform === 'win32'
@@ -80,7 +140,8 @@ export function enterSignedOutStart(
   env: NodeJS.ProcessEnv = process.env,
   log: (line: string) => void = (line) => console.log(line),
 ): SignedOutStart | undefined {
-  const start = signedOutStart(dataFolder)
+  const start = signedOutStart(dataFolder, process.platform, env)
+  entered = start
   if (!start) return undefined
   env['HARNESS_DATA_DIR'] ??= dataFolder
   const folders = [

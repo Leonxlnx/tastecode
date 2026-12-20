@@ -21,6 +21,7 @@ import {
 import { applyDesktopPath } from '@harness/proc/desktop-path'
 import { commandEnvironment } from '@harness/proc/cli'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
+import { agentHistoryHome, historyHome } from './signed-out-start.js'
 import {
   restoreProviderExecutablePaths,
   selectedProviderShellCommand,
@@ -702,6 +703,18 @@ export function startServer(
   schedules.start()
   let historyClosing = false
   let historySessionStarts = 0
+  /**
+   * A reader's options: an account's home, else, while separate sign-ins are on, the person's
+   * own home (signed-out-start.ts; read-only), else none (the reader follows the environment).
+   */
+  const fromHome = <T>(
+    accountHome: string | undefined,
+    provider: ProviderId,
+    options: (home: string) => T,
+  ): T | Record<string, never> => {
+    const home = accountHome ?? historyHome(provider)
+    return home === undefined ? {} : options(home)
+  }
   // Each provider's saved chats load on their own: an adapter that cannot be
   // loaded must not keep local chats, or another provider's, from opening.
   const historySources = [
@@ -710,7 +723,7 @@ export function startServer(
       name: 'Codex',
       load: async (accountHome?: string) =>
         (await import('@harness/adapter-codex')).createCodexHistorySource(
-          accountHome === undefined ? {} : { codexHome: accountHome },
+          fromHome(accountHome, 'codex', (codexHome) => ({ codexHome })),
         ),
     },
     {
@@ -718,7 +731,7 @@ export function startServer(
       name: 'Claude Code',
       load: async (accountHome?: string) =>
         (await import('@harness/adapter-claude-code')).createClaudeHistorySource(
-          accountHome === undefined ? {} : { configDir: accountHome },
+          fromHome(accountHome, 'claude-code', (configDir) => ({ configDir })),
         ),
     },
     {
@@ -726,7 +739,7 @@ export function startServer(
       name: 'Grok',
       load: async (accountHome?: string) =>
         (await import('@harness/adapter-grok')).createGrokHistorySource(
-          accountHome === undefined ? {} : { root: accountHome },
+          fromHome(accountHome, 'grok', (root) => ({ root })),
         ),
     },
     {
@@ -734,7 +747,7 @@ export function startServer(
       name: 'OpenCode',
       load: async (accountHome?: string) =>
         (await import('@harness/adapter-opencode/history')).createOpenCodeHistorySource(
-          accountHome === undefined ? {} : { root: accountHome },
+          fromHome(accountHome, 'opencode', (root) => ({ root })),
         ),
     },
     {
@@ -809,7 +822,11 @@ export function startServer(
             accountHome: (threadId) => {
               const thread = store.thread(threadId)
               if (!thread) throw new Error('Thread not found')
-              return accounts.home(thread.provider, thread.accountId)
+              // With separate sign-ins, a chat run here saved its session in the separate home.
+              return (
+                accounts.home(thread.provider, thread.accountId) ??
+                (threadId.startsWith('external:') ? undefined : agentHistoryHome(thread.provider))
+              )
             },
           },
         ),
