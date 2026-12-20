@@ -85,6 +85,20 @@ export function cueGround(cue: GroundCue) {
   for (const l of listeners) l(cue)
 }
 
+/**
+ * Stepped time, for pictures of the motion: every wallpaper draws at exactly `seconds` of its own
+ * time (breathing, a wave or bloom cued while stepped) instead of the clock. `null` gives the clock
+ * back. Reached by the picture harness as `globalThis.__ground`.
+ */
+let stepped: number | null = null
+const redraws = new Set<() => void>()
+export function stepGround(seconds: number | null) {
+  stepped = seconds
+  for (const r of redraws) r()
+}
+const clockNow = () => (stepped === null ? performance.now() : stepped * 1000)
+;(globalThis as { __ground?: unknown }).__ground = { step: stepGround, cue: cueGround }
+
 let table: Float32Array | undefined
 function lutData() {
   if (table) return table
@@ -236,10 +250,13 @@ export class Ground {
     size.observe(canvas)
     const listener = (cue: GroundCue) => this.cue(cue)
     listeners.add(listener)
+    const redraw = () => this.request()
+    redraws.add(redraw)
     const unlook = onLook(() => this.request())
     this.stop = () => {
       size.disconnect()
       unlook()
+      redraws.delete(redraw)
       listeners.delete(listener)
     }
     this.request()
@@ -252,10 +269,11 @@ export class Ground {
   }
 
   cue(cue: GroundCue) {
-    const now = performance.now()
+    const now = clockNow()
     // Reduced motion: no wave, no bloom; the work glow is simply on or off.
     // Software drawing (no GPU) too: there every frame is costly.
-    const calm = this.software || matchMedia('(prefers-reduced-motion: reduce)').matches
+    const calm =
+      stepped === null && (this.software || matchMedia('(prefers-reduced-motion: reduce)').matches)
     const glowNow = this.glowValue(now)
     if (cue === 'pulse' && !calm) this.waveAt = now
     if (cue === 'bloom' && !calm) this.bloomAt = now
@@ -292,8 +310,14 @@ export class Ground {
     if (!this.frame) this.frame = requestAnimationFrame((t) => this.tick(t))
   }
 
-  private tick(now: number) {
+  private tick(frameAt: number) {
     this.frame = 0
+    if (stepped !== null) {
+      this.clock = stepped
+      this.draw(clockNow())
+      return
+    }
+    const now = frameAt
     const alive = this.opts.alive && !this.software
     const busy = this.busy(now)
     // 30 frames a second while only breathing; every frame while a wave or bloom runs.
