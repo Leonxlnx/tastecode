@@ -60,8 +60,8 @@ void main() {
   // A wave of light out through the bands, and the steady light of work on the band itself.
   float band = exp(-pow((r - 212.0) / 46.0, 2.0));
   float w = wave.z * exp(-pow((r - wave.x) / wave.y, 2.0));
-  lab.x += 0.08 * w + 0.06 * glow * band;
-  lab.yz *= 1.0 + 0.15 * w + 0.12 * glow * band;
+  lab.x += 0.13 * w + 0.09 * glow * band;
+  lab.yz *= 1.0 + 0.25 * w + 0.18 * glow * band;
   lab.x *= light;
   lab.yz *= mix(0.6, 1.0, light);
   // Light theme: the bands keep their order and hue, lifted to a pale sky dark text reads on.
@@ -302,7 +302,7 @@ export class Ground {
     const value = this.glowFrom + (this.glowTo - this.glowFrom) * ease(t)
     // Finishing: one soft swell of light before it rests, so the moment reads as done.
     return this.glowTo < this.glowFrom
-      ? value + 0.6 * this.glowFrom * Math.sin(Math.PI * t) * (1 - t)
+      ? value + this.glowFrom * Math.sin(Math.PI * t) * (1 - t)
       : value
   }
 
@@ -399,7 +399,7 @@ export class Ground {
     gl.uniform3f(
       this.u['wave']!,
       120 + 300 * w,
-      24,
+      40,
       w < 1 ? Math.min(1, w / 0.15) * (1 - w) ** 1.5 : 0,
     )
     const g = this.glowValue(now)

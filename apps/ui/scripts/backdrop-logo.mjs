@@ -415,9 +415,9 @@ const INDIGO = (-88 * Math.PI) / 180
       // Outside the band, where the pink darkens into navy, it turns to indigo instead of passing
       // through plum and brown: hue toward indigo, chroma kept up while it falls.
       if (rr > 215) {
-        const dusk = Math.min(1, Math.max(0, (0.56 - L) / 0.22))
+        const dusk = Math.min(1, Math.max(0, (0.6 - L) / 0.25))
         h += Math.atan2(Math.sin(INDIGO - h), Math.cos(INDIGO - h)) * dusk
-        C = Math.max(C, 0.09 * dusk * Math.min(1, Math.max(0, (L - 0.2) / 0.12)))
+        C = Math.max(C, 0.11 * dusk * Math.min(1, Math.max(0, (L - 0.2) / 0.12)))
       }
       table[i + 1] = C * Math.cos(h)
       table[i + 2] = C * Math.sin(h)
@@ -428,6 +428,11 @@ const INDIGO = (-88 * Math.PI) / 180
   {
     const wide = smooth(table, 3, 0.5, 4)
     for (let i = 0; i < table.length; i++) table[i] += (wide[i] - table[i]) * 0.75
+  }
+  // ... and the bands blend into each other a little more, so they read as one glow, not stripes.
+  {
+    const soft = smooth(table, 3, 3, 0.5)
+    for (let i = 0; i < table.length; i++) table[i] += (soft[i] - table[i]) * 0.6
   }
   // The fall from the pink into the navy is short in the icon (40 px of 256); at window size it reads
   // as an edge. Beyond the band it is drawn FALL times as wide, so the light fades behind the page.
