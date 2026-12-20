@@ -123,10 +123,15 @@
 /* Drift: the picture turns a few degrees, slowly, around the ring's own centre off the left edge, so
    light sweeps along the ring; bright and dark move together. Transform only, on the compositor, and
    only while someone is at the window (awake.ts): paused when it is hidden, unfocused or left alone
-   for 20 s, never with reduced motion. An alternating loop has no seam. Scaled up so no edge shows. */
+   for 20 s, never with reduced motion. An alternating loop has no seam. Drawn larger than the page so no edge shows. */
 .yl-backdrop[data-drift] .yl-backdrop__pic {
-  transform-origin: -10% 80%;
-  transform: scale(1.16) rotate(calc(-3deg * var(--yl-drift, 0.5)));
+  position: absolute;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  /* The ring's centre (-10 %, 80 % of the page) in the enlarged picture's own box. */
+  transform-origin: 1.6% 74%;
+  transform: rotate(calc(-3deg * var(--yl-drift, 0.5)));
   animation: yl-drift 36s var(--ease-in-out) infinite alternate;
   animation-play-state: paused;
 }
@@ -138,11 +143,11 @@
 
 @keyframes yl-drift {
   from {
-    transform: scale(1.16) rotate(calc(-3deg * var(--yl-drift, 0.5)));
+    transform: rotate(calc(-3deg * var(--yl-drift, 0.5)));
   }
 
   to {
-    transform: scale(1.16) rotate(calc(3deg * var(--yl-drift, 0.5)));
+    transform: rotate(calc(3deg * var(--yl-drift, 0.5)));
   }
 }
 
