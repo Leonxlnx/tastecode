@@ -1077,6 +1077,13 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   user-select: text;
 }
 
+/* A change waiting for your answer: what it will write, said once over its patch. */
+.yl-tl__will {
+  margin: 2px 8px 4px 32px;
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+}
+
 .yl-tl__full[data-mono] {
   font: 400 11.5px / 18px var(--font-mono);
 }

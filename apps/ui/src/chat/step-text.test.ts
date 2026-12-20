@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { firstWords, readLines, shortDetail } from './step-text'
+import { firstWords, readLines, shortDetail, verbAndObject } from './step-text'
 
 describe("a step row's words", () => {
   it('names a file by its name and a command by its first words', () => {
@@ -37,5 +37,21 @@ describe('an opened Read', () => {
   it('leaves text that is no numbered listing as it came', () => {
     expect(readLines('File does not exist.')).toBeUndefined()
     expect(readLines('a\nb\n 3\tc')).toBeUndefined()
+  })
+})
+
+describe("a row's verb and object", () => {
+  it('splits a title that carries its object, and drops a dangling colon', () => {
+    expect(verbAndObject('Web search: tide tables in Kiel')).toEqual({
+      verb: 'Web search',
+      object: 'tide tables in Kiel',
+    })
+    expect(verbAndObject('Web search:')).toEqual({ verb: 'Web search', object: '' })
+    expect(verbAndObject('Web search:', 'tide tables')).toEqual({
+      verb: 'Web search',
+      object: 'tide tables',
+    })
+    expect(verbAndObject('Read', 'a.ts')).toEqual({ verb: 'Read', object: 'a.ts' })
+    expect(verbAndObject('Run')).toEqual({ verb: 'Run', object: '' })
   })
 })

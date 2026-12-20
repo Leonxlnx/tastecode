@@ -37,7 +37,7 @@ import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
 import { refill } from './refill'
-import { readLines, shortDetail, type ReadLine } from './step-text'
+import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
@@ -294,7 +294,14 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
     morphs.current = []
   }, [card])
   const Icon = ICONS[item.tool]
-  const note = item.state === 'failed' ? 'Failed' : item.state === 'denied' ? 'Not allowed' : null
+  // A step waiting for your answer is not done: its row says so, its counts wait for the answer.
+  const note = asking
+    ? 'Waiting'
+    : item.state === 'failed'
+      ? 'Failed'
+      : item.state === 'denied'
+        ? 'Not allowed'
+        : null
   // The file a read or an edit names, in the chat's folder: Ctrl, Shift and the right button
   // open it (features/links); a plain click still folds the row.
   const named = inFolder(
@@ -303,11 +310,14 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
   )
   // A file of the chat's folder by its place in it, never its long full path; on the row only
   // the verb and its object (a file's name, a command's first words), the whole of it inside.
-  const full = !item.detail
+  // A title that carries its object ("Web search: tide tables") is split; one with nothing after its
+  // colon reads as the bare verb.
+  const { verb, object } = verbAndObject(rowTitle(item), item.detail)
+  const full = !object
     ? ''
-    : named && item.detail === (item.file?.path ?? item.detail)
+    : object === item.detail && named && item.detail === (item.file?.path ?? item.detail)
       ? named.path
-      : item.detail
+      : object
   const pathy = item.tool === 'read' || (item.tool === 'edit' && Boolean(item.file))
   const short = full && shortDetail(item.tool, full, pathy ? full : undefined)
   const cut = short !== full
@@ -334,7 +344,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             {item.state === 'running' ? <RunningIcon kind="chase" /> : <Icon size={14} />}
           </span>
           <span className="yl-tl__words">
-            <span className="yl-tl__title">{rowTitle(item)}</span>
+            <span className="yl-tl__title">{verb}</span>
             {short && (
               <span className="yl-tl__detail" data-mono={item.tool === 'run' || undefined}>
                 {short}
@@ -342,7 +352,7 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             )}
           </span>
           {item.helper && <HelperMeta helper={item.helper} />}
-          {item.file && <Counts file={item.file} />}
+          {item.file && !asking && <Counts file={item.file} />}
           {note && <span className="yl-tl__note">{note}</span>}
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
         </button>
@@ -352,6 +362,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             <p className="yl-tl__full" data-mono={item.tool === 'run' || undefined}>
               {full}
             </p>
+          )}
+          {asking && item.hunks && item.hunks.length > 0 && (
+            <p className="yl-tl__will">Will be written once you allow it</p>
           )}
           {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
           {lines ? (

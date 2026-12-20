@@ -48,3 +48,16 @@ export function readLines(output: string): ReadLine[] | undefined {
   }
   return numbered >= Math.max(1, Math.ceil(raw.length * 0.6)) ? lines : undefined
 }
+
+/**
+ * A row's verb and its object. Some tools name both in their title ("Web search: tide tables")
+ * and give no detail: the title is split at its colon. A title that ends in a colon with nothing
+ * after it reads as the bare verb, never "Web search:".
+ */
+export function verbAndObject(title: string, detail?: string): { verb: string; object: string } {
+  const said = title.trim()
+  if (detail) return { verb: said.replace(/\s*:\s*$/, ''), object: detail }
+  const found = /^([^:]{1,32}):\s*([\s\S]*)$/.exec(said)
+  if (found) return { verb: found[1]!.trim(), object: found[2]!.trim() }
+  return { verb: said, object: '' }
+}
