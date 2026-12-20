@@ -58,7 +58,6 @@ import {
   FILE_NOT_ATTACHED,
   IMAGE_NOT_ATTACHED,
   MAYBE_NOT_SENT,
-  MOVE_LATER,
   newSession,
   NEW_CHAT,
   NO_EDIT,
@@ -183,6 +182,10 @@ type Open = {
   unsure: Set<string>
   /** A turn runs outside TasteCode: it can't be stopped from here. */
   elsewhere: boolean
+  /** Messages that wait for the turn under way to end before the chat moves (moveIfAsked). */
+  atRest: Array<() => void>
+  /** The move under way, while a message waits for it. */
+  moving?: Promise<void> | undefined
 }
 
 export function createChatService(deps: {
@@ -455,6 +458,7 @@ export function createChatService(deps: {
       later: undefined,
       unsure: new Set(),
       elsewhere: false,
+      atRest: [],
     }
     chats.set(ui, chat)
     if (thread) threads.set(thread, chat)
@@ -568,7 +572,10 @@ export function createChatService(deps: {
     if (chat.loading) chat.buffer.push({ seq, event })
     else {
       chat.mirror.apply(event, seq)
-      if (event.type === 'turn.completed' || event.type === 'thread.error') chat.elsewhere = false
+      if (event.type === 'turn.completed' || event.type === 'thread.error') {
+        chat.elsewhere = false
+        rested(chat)
+      }
       schedule(chat)
     }
   })
@@ -770,6 +777,7 @@ export function createChatService(deps: {
       chat.loading = false
       sendHistory(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
+      rested(chat)
     } catch (error) {
       chat.loading = false
       chat.buffer = []
@@ -821,6 +829,7 @@ export function createChatService(deps: {
       confirm(chat, queue?.items.map((item) => item.id) ?? [])
       flush(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
+      rested(chat)
     } catch {
       // Still no connection: the next one tries again.
       chat.loading = false
@@ -867,6 +876,7 @@ export function createChatService(deps: {
 
   function forget(chat: Open) {
     clearTimeout(chat.timer)
+    rested(chat, true)
     chats.delete(chat.ui)
     if (chat.thread) threads.delete(chat.thread)
   }
@@ -1043,6 +1053,8 @@ export function createChatService(deps: {
   /** Moves a chat to the source picked for it, or to another account of its agent, before
       its next message goes. A move to another source starts on that source's own account. */
   async function moveIfAsked(chat: Open, threadId: string, setup: ChatSetup) {
+    // A message sent while an earlier one moves the chat goes after it, to where it moved.
+    while (chat.moving) await chat.moving.catch(() => undefined)
     const moving = chat.move && chat.move !== chat.source ? chat.move : undefined
     const account = moving ? undefined : chat.account
     chat.account = undefined
@@ -1052,22 +1064,39 @@ export function createChatService(deps: {
     const ref = parseSourceId(to)
     // The server has no way to move a chat to an API connection.
     if (!ref || ref.connectionId) return
-    if (chat.mirror.running) return note(chat, moving ? MOVE_LATER : ACCOUNT_LATER)
-    await request('thread.changeProvider', {
-      threadId,
-      provider: ref.provider,
-      ...(ref.agent ? { agent: ref.agent } : {}),
-      ...(account ? { accountId: account } : {}),
-      approval: MODES[setup.mode] ?? 'ask',
-      ...choice(setup, to),
-    })
-    chat.source = to
-    chat.mirror.patchInfo({
-      setup: { ...chat.mirror.info.setup, agent: to },
-      can: canOf(sourceOf(to), chat.elsewhere),
-      ...(account ? { account } : {}),
-    })
-    void projects.refresh()
+    const move = (async () => {
+      // Sent while a turn runs: the message waits for it to end, then the chat moves and the
+      // message goes there. (It went to the agent just left, with a note to pick again.)
+      while (chat.mirror.running && chats.get(chat.ui) === chat)
+        await new Promise<void>((resolve) => chat.atRest.push(resolve))
+      await request('thread.changeProvider', {
+        threadId,
+        provider: ref.provider,
+        ...(ref.agent ? { agent: ref.agent } : {}),
+        ...(account ? { accountId: account } : {}),
+        approval: MODES[setup.mode] ?? 'ask',
+        ...choice(setup, to),
+      })
+      chat.source = to
+      chat.mirror.patchInfo({
+        setup: { ...chat.mirror.info.setup, agent: to },
+        can: canOf(sourceOf(to), chat.elsewhere),
+        ...(account ? { account } : {}),
+      })
+      void projects.refresh()
+    })()
+    chat.moving = move
+    try {
+      await move
+    } finally {
+      if (chat.moving === move) chat.moving = undefined
+    }
+  }
+
+  /** The turn under way ended (or the chat is gone): what waited for it to move the chat goes. */
+  function rested(chat: Open, gone = false) {
+    if (chat.atRest.length === 0 || (!gone && chat.mirror.running)) return
+    for (const go of chat.atRest.splice(0)) go()
   }
 
   async function deliver(
