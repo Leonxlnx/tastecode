@@ -471,6 +471,11 @@ export class ChatMirror {
     }
     if (item.type === 'notice') {
       const notice = item.notice
+      // An agent's own line in its words (a session that started without some of its tools).
+      if (!notice && item.text) {
+        this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
+        return this.put({ id: item.id, kind: 'notice', text: item.text })
+      }
       if (!notice) return
       this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
       return this.put({

@@ -2429,7 +2429,7 @@ export class Orchestrator {
     const server: McpServerConfig = {
       id: AGENT_TOOLS_SERVER_ID,
       enabled: true,
-      displayName: `${PRODUCT_NAME} agents`,
+      displayName: `${PRODUCT_NAME} tools`,
       transport: {
         type: 'http',
         url,
