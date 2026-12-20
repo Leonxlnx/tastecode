@@ -387,15 +387,27 @@ export function ImportPicker({
 
   // What the last Bring in sent, agent by agent in the rows' order, and the rows as they stood
   // then: while it runs and once it is done the card keeps those rows.
-  const [sent, setSent] = useState<{ ids: string[]; shares: Map<string, number> }>({
+  const [sent, setSent] = useState<{
+    ids: string[]
+    shares: Map<string, number>
+    rows: Map<string, string>
+  }>({
     ids: [],
     shares: new Map(),
+    rows: new Map(),
   })
   const [kept, setKept] = useState<AgentLine[] | null>(null)
   const bring = (ids = listing.chosen) => {
     if (!ids.length) return
     const order = new Map(groups.map((agent, i) => [agent.source.id, i]))
-    const agentOf = new Map(imports.chats.map((chat) => [chat.id, chat.source]))
+    // By the row a chat sits under (a chat another app saved sits under the agent that continues it).
+    const agentOf = new Map(
+      groups.flatMap((agent) =>
+        agent.projects.flatMap((project) =>
+          project.chats.map((chat) => [chat.id, agent.source.id] as const),
+        ),
+      ),
+    )
     const ranked = (id: string) => order.get(agentOf.get(id) ?? '') ?? groups.length
     const ordered = [...ids].sort((a, b) => ranked(a) - ranked(b))
     const shares = new Map<string, number>()
@@ -406,7 +418,7 @@ export function ImportPicker({
     setStarted(true)
     setKept(lines)
     setDetail(false)
-    setSent({ ids: ordered, shares })
+    setSent({ ids: ordered, shares, rows: agentOf })
     told.current = undefined
     startImport(ordered)
   }
@@ -454,7 +466,10 @@ export function ImportPicker({
     for (const chat of imports.chats)
       if (chat.imported && sentIds.has(chat.id)) {
         any = true
-        counts.set(chat.source, (counts.get(chat.source) ?? 0) + 1)
+        {
+          const row = sent.rows.get(chat.id) ?? chat.source
+          counts.set(row, (counts.get(row) ?? 0) + 1)
+        }
       }
     return any ? counts : null
   }, [finished, imports.chats, sent])
@@ -639,7 +654,8 @@ export function ImportPicker({
                 >
                   Bringing in{' '}
                   <span className="yl-ip__run-count">
-                    <Swap text={`${grouped(job?.done ?? 0)} of ${grouped(job?.total ?? 0)}`} />
+                    {/* Until the first chat is in, the row's working sign says it; then real counts. */}
+                    <Swap text={job?.done ? `${grouped(job.done)} of ${grouped(job.total)}` : ''} />
                   </span>
                 </span>
                 {!onActions && (

@@ -436,6 +436,46 @@ describe('Settings › Import chats', () => {
     expect(text()).toContain('Couldn’t read Codex’s chats yet. Trying again.')
   })
 
+  it('brings chats in agent by agent and checks each row the moment its chats are in', async () => {
+    await draw()
+    await click(agent('Claude Code'))
+    await click(agent('Codex'))
+    await click(button('Bring in 4 chats'))
+    // Sent in the rows' order (T3 Code's chat sits under Claude Code), so the done count says which row runs.
+    expect(fake.started[0]!.at(-1)).toBe('codex:d')
+    expect([...fake.started[0]!.slice(0, 3)].sort()).toEqual([
+      'claude-code:a',
+      'claude-code:c',
+      't3-code:t',
+    ])
+    const runs = () =>
+      [...el.querySelectorAll<HTMLElement>('.yl-ip__agent')].map((one) => one.dataset['run'])
+    await act(async () =>
+      setImports({
+        ...SCANNED,
+        job: { state: 'running', done: 0, total: 4, imported: 0, failed: 0, projects: [] },
+      }),
+    )
+    expect(runs()).toEqual(['active', 'queued'])
+    await act(async () =>
+      setImports({
+        ...SCANNED,
+        job: { state: 'running', done: 3, total: 4, imported: 3, failed: 0, projects: [] },
+      }),
+    )
+    expect(runs()).toEqual(['in', 'active'])
+    await act(async () =>
+      setImports({
+        ...SCANNED,
+        chats: SCANNED.chats.map((one) => ({ ...one, imported: true })),
+        job: { state: 'finished', done: 4, total: 4, imported: 4, failed: 0, projects: [] },
+      }),
+    )
+    expect(runs()).toEqual(['in', 'in'])
+    // Said once: the rows carry checks, the tray the total.
+    expect(text().split('brought in').length - 1).toBe(1)
+  })
+
   it('writes counts with thousands separators', async () => {
     const many = Array.from({ length: 1500 }, (_, i) =>
       chat(`m${i}`, 'claude-code', `/w/p${i % 40}`, { updatedAt: NOW - DAY }),
