@@ -12,9 +12,7 @@ const css = readFileSync(
 
 describe('the working line in a narrow chat', () => {
   it('drops the "esc to stop" hint before it cuts what is happening', () => {
-    expect(css).toMatch(
-      /\.yl-thread__now \{[^}]*container:\s*yl-now \/ inline-size;/,
-    )
+    expect(css).toMatch(/\.yl-thread__now \{[^}]*container:\s*yl-now \/ inline-size;/)
     expect(css).toMatch(
       /@container yl-now \(width < 340px\) \{\s*\.yl-now__stop \{\s*display:\s*none;/,
     )
