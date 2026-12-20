@@ -2,7 +2,12 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import { spawnCli } from '@harness/proc'
-import { captureCli, commandOverride, type CapturedCli } from '@harness/proc/cli'
+import {
+  captureCli,
+  commandEnvironment,
+  commandOverride,
+  type CapturedCli,
+} from '@harness/proc/cli'
 
 /**
  * How cursor-agent really starts on Windows.
@@ -86,9 +91,10 @@ export function spawnCursorAgent(
       ? findCursorWindowsLauncher()
       : undefined
   if (!launcher) return spawnCli(command, args, options)
+  // Started as node.exe, so the variables kept for cursor-agent are added here.
   return spawnCli(launcher.node, [launcher.script, ...args], {
     ...options,
-    env: { ...launcher.env, ...options.env },
+    env: { ...launcher.env, ...options.env, ...commandEnvironment(command) },
   })
 }
 

@@ -2,7 +2,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { spawnCli, spawnOwned } from '@harness/proc'
-import { commandOverride } from '@harness/proc/cli'
+import { commandEnvironment, commandOverride } from '@harness/proc/cli'
 
 /** Resolve the binary: PATH name normally, the installer's fixed Windows home
  *  as a fallback because the installing shell's PATH update needs a restart. */
@@ -51,8 +51,11 @@ export type AgySpawn = (
   options: AgySpawnOptions,
 ) => ChildProcessWithoutNullStreams
 
-/** The built-in spawn: owned for its lifetime, with this process's environment. */
-export const spawnAgy: AgySpawn = (command, args, options) =>
-  commandOverride('agy')
-    ? spawnCli(command, args, { ...options, env: { ...process.env, ...options.env } })
-    : spawnOwned(command, args, { ...options, env: { ...process.env, ...options.env } })
+/** The built-in spawn: owned for its lifetime, with this process's environment and the
+    variables kept for agy (signed-out-start.ts in the server). */
+export const spawnAgy: AgySpawn = (command, args, options) => {
+  const env = { ...process.env, ...options.env, ...commandEnvironment('agy') }
+  return commandOverride('agy')
+    ? spawnCli(command, args, { ...options, env })
+    : spawnOwned(command, args, { ...options, env })
+}

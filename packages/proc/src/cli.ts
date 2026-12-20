@@ -18,6 +18,28 @@ export function commandOverride(command: string): string | undefined {
   return commandOverrides.get(command)
 }
 
+const commandEnvironments = new Map<string, NodeJS.ProcessEnv>()
+
+/** A command's name without its folder or extension, as the environments are keyed. */
+function commandName(command: string): string {
+  return path.win32.parse(command).name.toLowerCase()
+}
+
+/**
+ * Variables every start of a named command gets on top of its own, whatever
+ * folder it is started from (`agy`, `C:\...\agy.exe`); none clears them. For
+ * a CLI that keeps its sign-in somewhere no variable of its own can move
+ * (signed-out-start.ts).
+ */
+export function setCommandEnvironment(command: string, environment?: NodeJS.ProcessEnv): void {
+  if (environment === undefined) commandEnvironments.delete(commandName(command))
+  else commandEnvironments.set(commandName(command), environment)
+}
+
+export function commandEnvironment(command: string): NodeJS.ProcessEnv | undefined {
+  return commandEnvironments.get(commandName(command))
+}
+
 /**
  * Spawn a CLI that may have been installed as an npm shim.
  *
@@ -40,10 +62,12 @@ export function spawnCli(
     keepGroupAfterExit?: boolean
   } = {},
 ): ChildProcessWithoutNullStreams {
+  const named = commandEnvironment(command)
   command = commandOverride(command) ?? command
+  const added = named ?? commandEnvironment(command)
   const spawnOptions = {
     ...(!(options.cwd === undefined) ? { cwd: options.cwd } : {}),
-    env: childEnvironment(options),
+    env: added ? { ...childEnvironment(options), ...added } : childEnvironment(options),
     stdio: ['pipe', 'pipe', 'pipe'] satisfies ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
     ...(options.keepGroupAfterExit ? { keepGroupAfterExit: true } : {}),

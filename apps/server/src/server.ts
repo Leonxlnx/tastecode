@@ -19,6 +19,7 @@ import {
   PRODUCT_NAME,
 } from '@harness/contracts'
 import { applyDesktopPath } from '@harness/proc/desktop-path'
+import { commandEnvironment } from '@harness/proc/cli'
 import { cliProbe, invalidateCliProbes } from './cli-probe.js'
 import {
   restoreProviderExecutablePaths,
@@ -1543,6 +1544,9 @@ export function startServer(
           accountId === undefined || accountId === DEFAULT_ACCOUNT_ID
             ? undefined
             : { id: accountId, environment }
+        // A CLI whose sign-in no variable of its own moves gets the ones kept for it
+        // (signed-out-start.ts), in its sign-in terminal as in every other start.
+        const kept = commandEnvironment(command.split(' ')[0] ?? command)
         return {
           terminalId: setupTerminal(
             orchestrator.launchProviderLogin(
@@ -1554,6 +1558,7 @@ export function startServer(
               p.columns,
               p.rows,
               account,
+              kept,
             ),
           ),
         }

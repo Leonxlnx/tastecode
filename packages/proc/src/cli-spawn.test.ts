@@ -8,6 +8,7 @@ import {
   locateCommand,
   locateCommandSync,
   quoteCmdArgument,
+  setCommandEnvironment,
   spawnCli,
 } from './cli.js'
 import { applyDesktopPath } from './desktop-path.js'
@@ -246,5 +247,21 @@ describe('Windows command lookup cache', () => {
     spawnCli('gh', [], search)
     spawnCli('gh', [], { ...search, env: { ...search.env, Path: 'C:\\other' } })
     expect(launched()?.[0]).toBe('C:\\other\\gh.EXE')
+  })
+})
+
+describe('variables kept for one command', () => {
+  afterEach(() => setCommandEnvironment('agy'))
+
+  it('reach every start of that command, by name or by path, and no other', () => {
+    files('C:\\tools\\agy.EXE', 'C:\\tools\\gh.EXE')
+    setCommandEnvironment('agy', { USERPROFILE: 'D:\\separate\\antigravity' })
+    spawnCli('agy', ['--version'], options)
+    spawnCli('C:\\Users\\x\\AppData\\Local\\agy\\bin\\agy.exe', ['--version'], options)
+    spawnCli('gh', ['--version'], options)
+    const envs = vi.mocked(spawnOwned).mock.calls.map((call) => call[2]?.env)
+    expect(envs[0]).toMatchObject({ Path: 'C:\\tools', USERPROFILE: 'D:\\separate\\antigravity' })
+    expect(envs[1]).toMatchObject({ USERPROFILE: 'D:\\separate\\antigravity' })
+    expect(envs[2]).toEqual(options.env)
   })
 })
