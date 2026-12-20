@@ -5254,3 +5254,9 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-thread__col ::selection {
   background: light-dark(rgb(118 86 230 / 20%), rgb(170 150 255 / 30%));
 }
+
+/* Under an answer, the first control's icon sits on the text's left edge (its button hangs 6px
+   into the margin, as Sable's do). */
+.yl-turn[data-folded] .yl-turn__acts {
+  margin-left: -6px;
+}
