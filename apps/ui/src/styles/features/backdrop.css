@@ -75,10 +75,10 @@
   position: absolute;
   inset: 0;
   background: radial-gradient(
-    ellipse 41% 61% at 50% 52%,
-    rgb(255 255 255 / 94%) 0%,
-    rgb(255 255 255 / 90%) 40%,
-    rgb(255 255 255 / 50%) 100%
+    ellipse 44% 64% at 50% 52%,
+    rgb(255 255 255 / 95%) 0%,
+    rgb(255 255 255 / 93%) 50%,
+    rgb(255 255 255 / 55%) 100%
   );
 }
 
