@@ -1,4 +1,5 @@
 import { captureCli, spawnCli } from '@harness/proc/cli'
+import { applyDesktopPath } from '@harness/proc/desktop-path'
 import { ownershipRefusal } from './git-ownership.js'
 import { gitEnvironment } from './git-environment.js'
 
@@ -17,16 +18,30 @@ export type GitCommandResult = { code: number; stdout: string; stderr: string }
 export type GitCommand = (
   cwd: string,
   args: string[],
-  options?: { stdin?: string; timeoutMs?: number; env?: Record<string, string> },
+  options?: { stdin?: string; timeoutMs?: number; env?: Record<string, string | undefined> },
 ) => Promise<GitCommandResult>
+
+/**
+ * The environment for one git command: the server's own, `env` on top, where an
+ * entry set to undefined removes that variable (names compared without case,
+ * as Windows does).
+ */
+function commandEnvironment(env: Record<string, string | undefined> = {}) {
+  const unset = Object.keys(env)
+    .filter((name) => env[name] === undefined)
+    .map((name) => name.toUpperCase())
+  const full = gitEnvironment({ ...env, GIT_TERMINAL_PROMPT: '0' })
+  if (unset.length === 0) return { env: full, replaceEnv: false }
+  // spawnCli would merge the server's environment back in, so hand it the whole one.
+  applyDesktopPath(full)
+  for (const name of Object.keys(full)) if (unset.includes(name.toUpperCase())) delete full[name]
+  return { env: full, replaceEnv: true }
+}
 
 export const runGitCommand: GitCommand = async (cwd, args, options = {}) => {
   try {
     // A credential prompt has no terminal to answer it; fail instead of waiting.
-    const child = spawnCli('git', args, {
-      cwd,
-      env: gitEnvironment({ ...options.env, GIT_TERMINAL_PROMPT: '0' }),
-    })
+    const child = spawnCli('git', args, { cwd, ...commandEnvironment(options.env) })
     const captured = captureCli(child, options.timeoutMs ?? READ_TIMEOUT_MS, OUTPUT_LIMIT)
     child.stdin.on('error', () => undefined)
     child.stdin.end(options.stdin)

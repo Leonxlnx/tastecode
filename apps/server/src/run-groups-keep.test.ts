@@ -7,7 +7,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
@@ -137,6 +139,19 @@ function hashFolder(folder: string): string {
 }
 
 const PROMPT = 'Make the cart survive a sign-out.'
+
+/** Whether two paths are the same folder (macOS hands out /var for /private/var, Windows runners an 8.3 short name). */
+function isFolder(a: string, b: string): boolean {
+  try {
+    const real = (p: string) => {
+      const full = realpathSync.native(p)
+      return process.platform === 'win32' ? full.toLowerCase() : full
+    }
+    return real(a) === real(b)
+  } catch {
+    return false
+  }
+}
 
 /** The apply that writes, not its check or its list of paths. */
 const isRealApply = (args: string[]) =>
@@ -314,9 +329,8 @@ describe('keeping a run', { timeout: 120_000 }, () => {
     let failApply = true
     const flaky: GitCommand = async (cwd, args, options) => {
       const result = await runGitCommand(cwd, args, options)
-      if (failApply && isRealApply(args)) {
-        // Half-written: touched files are damaged, then the apply dies.
-        writeFileSync(path.join(cwd, 'long.txt'), 'garbage')
+      if (failApply && isRealApply(args) && isFolder(cwd, repo)) {
+        // The files are written, then the apply dies before it reports.
         return { code: -1, stdout: '', stderr: 'Git did not finish in time.' }
       }
       return result
@@ -356,7 +370,7 @@ describe('keeping a run', { timeout: 120_000 }, () => {
     const fake = chats(repo, trees)
     const hang: GitCommand = async (cwd, args, options) => {
       const result = await runGitCommand(cwd, args, options)
-      if (isRealApply(args)) return new Promise(() => undefined)
+      if (isRealApply(args) && isFolder(cwd, repo)) return new Promise(() => undefined)
       return result
     }
     const store = open(database)
@@ -524,7 +538,11 @@ describe('keeping a run', { timeout: 120_000 }, () => {
           createdDirs: [],
         }),
       )
-      expect(restoreBackup(backup)).toEqual(['changed.txt'])
+      const manifest = JSON.parse(readFileSync(path.join(backup, 'manifest.json'), 'utf8'))
+      // changed.txt holds what the apply wrote, so it should go back, but cannot be written.
+      manifest.entries[1].after = createHash('sha256').update('half applied\n').digest('hex')
+      writeFileSync(path.join(backup, 'manifest.json'), JSON.stringify(manifest))
+      expect(restoreBackup(backup)).toEqual({ left: ['changed.txt'], changed: [] })
     } finally {
       for (const name of ['held.txt', 'changed.txt']) chmodSync(path.join(root, name), 0o644)
       rmSync(root, { recursive: true, force: true })
@@ -537,5 +555,234 @@ describe('keeping a run', { timeout: 120_000 }, () => {
     )
     expect(gitSentence('Git did not finish in time.')).toBe('Git did not finish in time.')
     expect(gitSentence('  ')).toBe('Git gave no reason.')
+  })
+})
+
+describe('keeping a run, second review', { timeout: 120_000 }, () => {
+  it('after a crash during Keep, leaves and names every file changed since the apply', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const fake = chats(repo, trees)
+    const hang: GitCommand = async (cwd, args, options) => {
+      const result = await runGitCommand(cwd, args, options)
+      if (isRealApply(args) && isFolder(cwd, repo)) return new Promise(() => undefined)
+      return result
+    }
+    const store = open(database)
+    const groups = new RunGroups(store.runGroups, { ...fake.reads, git: hang }, { backups })
+    const group = await startGroup(groups, fake, repo, 2)
+    const checkout = group.runs[0]!.checkout!
+    writeFileSync(path.join(checkout, 'file.txt'), 'run\n')
+    writeFileSync(path.join(checkout, 'landed.txt'), 'landed\n')
+    writeFileSync(path.join(checkout, 'other.txt'), 'other\n')
+    void groups.keep(group.id, group.runs[0]!.threadId!)
+    await expect
+      .poll(() => existsSync(path.join(repo, 'other.txt')), { timeout: 20_000 })
+      .toBe(true)
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+    // The person goes on working before the app starts again.
+    writeFileSync(path.join(repo, 'file.txt'), 'run\nmy edit\n')
+    writeFileSync(path.join(repo, 'landed.txt'), 'landed\nmy edit\n')
+
+    const restarted = new RunGroups(open(database).runGroups, fake.reads, { backups })
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('run\nmy edit\n')
+    expect(readFileSync(path.join(repo, 'landed.txt'), 'utf8')).toBe('landed\nmy edit\n')
+    // What nobody touched since is put back.
+    expect(existsSync(path.join(repo, 'other.txt'))).toBe(false)
+    const view = await restarted.get(group.id)
+    expect(view?.keepNote).toMatch(/file\.txt, landed\.txt changed after the apply wrote them/)
+    expect(view?.keepNote).not.toMatch(/put back as it was/)
+    expect(existsSync(path.join(backups, group.id))).toBe(true)
+  })
+
+  it('never overwrites an edit saved while the apply ran', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const fake = chats(repo, trees)
+    const flaky: GitCommand = async (cwd, args, options) => {
+      const result = await runGitCommand(cwd, args, options)
+      if (isRealApply(args) && isFolder(cwd, repo)) {
+        writeFileSync(path.join(cwd, 'file.txt'), 'saved by my editor meanwhile\n')
+        return { code: 1, stdout: '', stderr: 'error: unable to write' }
+      }
+      return result
+    }
+    const groups = new RunGroups(
+      open(database).runGroups,
+      { ...fake.reads, git: flaky },
+      { backups },
+    )
+    const group = await startGroup(groups, fake, repo, 2)
+    writeFileSync(path.join(group.runs[0]!.checkout!, 'file.txt'), 'run\n')
+    writeFileSync(path.join(group.runs[0]!.checkout!, 'new.txt'), 'new\n')
+    await expect(groups.keep(group.id, group.runs[0]!.threadId!)).rejects.toThrow(
+      /file\.txt changed after the apply wrote it, so it was left as it is/,
+    )
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('saved by my editor meanwhile\n')
+    expect(existsSync(path.join(repo, 'new.txt'))).toBe(false)
+  })
+
+  it('refuses to keep a run stopped in the middle of a merge, and leaves such a run alone', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads, { backups })
+    const group = await startGroup(groups, fake, repo, 3)
+    // Run 2 and run 3 each start a merge that stops on a conflict.
+    git(repo, 'branch', 'side')
+    const side = path.join(trees, 'side')
+    git(repo, 'worktree', 'add', '-q', side, 'side')
+    writeFileSync(path.join(side, 'file.txt'), 'side\n')
+    git(side, 'commit', '-qam', 'side')
+    for (const run of group.runs.slice(1)) {
+      writeFileSync(path.join(run.checkout!, 'file.txt'), 'mine\n')
+      git(run.checkout!, '-c', 'user.name=T', '-c', 'user.email=t@x', 'commit', '-qam', 'mine')
+      try {
+        git(run.checkout!, '-c', 'user.name=T', '-c', 'user.email=t@x', 'merge', 'side')
+      } catch {
+        // The conflict.
+      }
+    }
+    await expect(groups.keep(group.id, group.runs[1]!.threadId!)).rejects.toThrow(
+      /Run 2 stopped in the middle of a merge.*Nothing was changed/,
+    )
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
+    const kept = await groups.keep(group.id, group.runs[0]!.threadId!)
+    expect(kept.runs[2]!.checkoutRemoved).toBe(false)
+    expect(kept.runs[2]!.cleanupError).toMatch(/middle of a merge/)
+    expect(readFileSync(path.join(group.runs[2]!.checkout!, 'file.txt'), 'utf8')).toMatch(/<<<<<<</)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).not.toMatch(/<<<<<<</)
+  })
+
+  it('makes the same patch whatever GIT_DIFF_OPTS and the GIT_DIR family say', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const lines = Array.from({ length: 12 }, (_, at) => `line ${at + 1}`)
+    writeFileSync(path.join(repo, 'long.txt'), `${lines.join('\n')}\n`)
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-m', 'long')
+    const fake = chats(repo, trees)
+    const seen: Array<Record<string, string | undefined>> = []
+    const watch: GitCommand = async (cwd, args, options) => {
+      seen.push({ ...options?.env })
+      return runGitCommand(cwd, args, options)
+    }
+    const groups = new RunGroups(
+      open(database).runGroups,
+      { ...fake.reads, git: watch },
+      { backups },
+    )
+    const group = await startGroup(groups, fake, repo, 2)
+    const changed = [...lines]
+    changed[5] = 'run'
+    writeFileSync(path.join(group.runs[0]!.checkout!, 'long.txt'), `${changed.join('\n')}\n`)
+    const saved = { ...process.env }
+    process.env['GIT_DIFF_OPTS'] = '--unified=0'
+    process.env['GIT_EXTERNAL_DIFF'] = 'false'
+    try {
+      await groups.keep(group.id, group.runs[0]!.threadId!)
+    } finally {
+      for (const name of ['GIT_DIFF_OPTS', 'GIT_EXTERNAL_DIFF']) {
+        if (saved[name] === undefined) delete process.env[name]
+        else process.env[name] = saved[name]
+      }
+    }
+    expect(readFileSync(path.join(repo, 'long.txt'), 'utf8')).toBe(`${changed.join('\n')}\n`)
+    const keepCalls = seen.filter((env) => 'GIT_DIFF_OPTS' in env)
+    expect(keepCalls.length).toBeGreaterThan(0)
+    for (const env of keepCalls) {
+      expect(env['GIT_DIFF_OPTS']).toBeUndefined()
+      expect(env['GIT_EXTERNAL_DIFF']).toBeUndefined()
+    }
+  })
+
+  it('saves a staged version and a staged-only mode change, starting from the run index', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads, { backups })
+    const group = await startGroup(groups, fake, repo, 2)
+    const run = group.runs[1]!
+    git(run.checkout!, 'config', 'core.filemode', 'false')
+    writeFileSync(path.join(run.checkout!, 'file.txt'), 'staged\n')
+    git(run.checkout!, 'add', 'file.txt')
+    writeFileSync(path.join(run.checkout!, 'file.txt'), 'on disk\n')
+    writeFileSync(path.join(run.checkout!, 'tool.sh'), 'echo hi\n')
+    git(run.checkout!, 'add', 'tool.sh')
+    git(run.checkout!, 'update-index', '--chmod=+x', 'tool.sh')
+    const kept = await groups.keep(group.id, group.runs[0]!.threadId!)
+    expect(kept.runs[1]!.checkoutRemoved).toBe(true)
+    expect(git(repo, 'show', `${run.branch}:file.txt`)).toBe('on disk')
+    expect(git(repo, 'show', `${run.branch}~1:file.txt`)).toBe('staged')
+    expect(git(repo, 'ls-tree', run.branch!, 'tool.sh')).toMatch(/^100755 /)
+  })
+
+  it('never saves onto a branch of the person: a new harness branch gets the work', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads, { backups })
+    const group = await startGroup(groups, fake, repo, 2)
+    const run = group.runs[1]!
+    git(repo, 'branch', 'feature')
+    const feature = git(repo, 'rev-parse', 'feature')
+    git(run.checkout!, 'checkout', '-q', 'feature')
+    writeFileSync(path.join(run.checkout!, 'wip.txt'), 'wip\n')
+    const kept = await groups.keep(group.id, group.runs[0]!.threadId!)
+    expect(git(repo, 'rev-parse', 'feature')).toBe(feature)
+    expect(kept.runs[1]!.saved?.branch).toBe(`${run.branch}-saved`)
+    expect(git(repo, 'show', `${run.branch}-saved:wip.txt`)).toBe('wip')
+    expect(kept.runs[1]!.checkoutRemoved).toBe(true)
+  })
+
+  it('refuses Keep while the group is still starting runs', async () => {
+    const { repo, trees, database, backups } = fixture()
+    const fake = chats(repo, trees)
+    const groups = new RunGroups(open(database).runGroups, fake.reads, { backups })
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let calls = 0
+    const slow: RunGroupStarts = {
+      ...fake.starts,
+      async startChat(input) {
+        if (calls++ === 1) await gate
+        return fake.starts.startChat(input)
+      },
+    }
+    const starting = groups.start(
+      { projectPath: repo, prompt: PROMPT, runs: [{ provider: 'codex' }, { provider: 'codex' }] },
+      slow,
+    )
+    let first: { id: string; threadId: string } | undefined
+    await expect
+      .poll(
+        async () => {
+          const [group] = await groups.list()
+          const threadId = group?.runs[0]?.threadId
+          if (group && threadId) first = { id: group.id, threadId }
+          return Boolean(first)
+        },
+        { timeout: 20_000 },
+      )
+      .toBe(true)
+    fake.statuses.set(first!.threadId, 'ready')
+    await expect(groups.keep(first!.id, first!.threadId)).rejects.toThrow(/still starting/)
+    release()
+    await starting
+  })
+
+  it.skipIf(process.platform === 'win32')('puts a mode-only change back', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'keep-mode-'))
+    roots.push(root)
+    const backup = path.join(root, '.backup')
+    mkdirSync(backup)
+    writeFileSync(path.join(root, 'run.sh'), 'echo\n')
+    chmodSync(path.join(root, 'run.sh'), 0o755)
+    writeFileSync(path.join(backup, '0.bin'), 'echo\n')
+    writeFileSync(
+      path.join(backup, 'manifest.json'),
+      JSON.stringify({
+        root,
+        entries: [{ path: 'run.sh', existed: true, copy: '0.bin', mode: 0o100644 }],
+        createdDirs: [],
+      }),
+    )
+    expect(restoreBackup(backup)).toEqual({ left: [], changed: [] })
+    expect(statSync(path.join(root, 'run.sh')).mode & 0o777).toBe(0o644)
   })
 })
