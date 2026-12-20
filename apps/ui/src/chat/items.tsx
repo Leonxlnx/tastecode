@@ -1035,11 +1035,16 @@ const LIST_LINE = /^\s*(?:[•*-]|\d{1,3}[.)])\s/
 export function promptLines(text: string): ReactNode {
   const lines = text.split('\n')
   if (!lines.some((line) => LIST_LINE.test(line))) return text
-  return lines.map((line, i) => (
-    <span key={i} className={LIST_LINE.test(line) ? 'yl-msg__li' : 'yl-msg__line'}>
-      {line || '​'}
-    </span>
-  ))
+  return lines.map((line, i) =>
+    line ? (
+      <span key={i} className={LIST_LINE.test(line) ? 'yl-msg__li' : 'yl-msg__line'}>
+        {line}
+      </span>
+    ) : (
+      // A blank line between them: a small gap, not a whole empty line.
+      <span key={i} className="yl-msg__gap" />
+    ),
+  )
 }
 
 /** A long prompt's words in a box of their own, which folds and fades (the bubble's fill and

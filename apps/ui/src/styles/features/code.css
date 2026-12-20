@@ -113,7 +113,9 @@
   color: var(--nd-text);
 }
 
-.f-code-pill[data-copied] {
+.f-code-pill[data-copied],
+.f-code-pill[data-copied]:hover {
+  background: none;
   color: var(--nd-text);
 }
 
@@ -137,7 +139,7 @@
    answer's white, and three faint tints from the logo's own bands (violet for keywords, peach for
    strings, rose for numbers) so a block has hierarchy without bold blotches. */
 .yl-md__code pre {
-  color: color-mix(in oklab, var(--nd-text) 86%, var(--nd-text-2));
+  color: color-mix(in oklab, var(--nd-text) 92%, var(--nd-text-2));
 }
 
 .f-code-h,

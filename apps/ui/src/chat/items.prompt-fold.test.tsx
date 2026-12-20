@@ -20,7 +20,7 @@ describe("a prompt's list lines", () => {
       'yl-msg__line',
       'yl-msg__li',
       'yl-msg__li',
-      'yl-msg__line',
+      'yl-msg__gap',
       'yl-msg__line',
     ])
   })

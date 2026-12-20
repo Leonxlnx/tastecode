@@ -234,7 +234,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   border: 0.5px solid var(--yl-card-line);
   color: var(--nd-text-2);
   font: 500 12.5px / 1 var(--font-ui);
-  box-shadow: var(--yl-card-float);
+  /* TasteCode's: a halo of the page around it, so it never reads as sitting on a line of text. */
+  box-shadow:
+    var(--yl-card-float),
+    0 0 14px 12px var(--nd-main-bg);
   opacity: 0;
   translate: round(-50%, 1px) 4px;
   transition:
@@ -491,14 +494,16 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   max-width: 100%;
 }
 
+/* TasteCode's: a prompt's own controls come up under its bubble, at its right edge (they sat
+   beside it, mid-height, where they read as stray marks). */
 .yl-msg__acts {
   position: absolute;
-  right: 100%;
-  bottom: 6px;
+  z-index: 1;
+  top: calc(100% + 2px);
+  right: 2px;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding-right: 6px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 140ms ease;
@@ -533,6 +538,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   display: block;
 }
 
+.yl-msg__gap {
+  display: block;
+  height: 8px;
+}
+
 .yl-msg__li {
   display: block;
   padding-left: 1.05em;
@@ -545,7 +555,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-msg__bubble[data-long]:not([data-open]) .yl-msg__fold {
   max-height: calc(7 * 22px);
   overflow: clip;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent calc(100% - 2px));
 }
 
 .yl-msg__more {
@@ -553,7 +563,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   align-items: center;
   gap: 3px;
   height: 24px;
-  margin: 4px -8px -3px auto;
+  margin: 6px -8px -1px auto;
   padding: 0 6px 0 8px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
@@ -635,6 +645,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 /* Copied, in words beside the tick, for a moment (CopyAct in items.tsx): quiet, no fill. */
 .yl-act:has(> .yl-act__said) {
+  --yl-hover: transparent;
   display: inline-flex;
   gap: 5px;
   width: auto;
@@ -773,7 +784,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 /* TasteCode's: prose keeps a reading measure of about 75 characters; code blocks, tables,
    pictures and diagrams still use the column's whole width. */
 .yl-md > :is(p, ul, ol, blockquote, h2, h3, h4, h5, h6) {
-  max-width: 620px;
+  max-width: 660px;
 }
 
 .yl-md > :first-child {
@@ -944,7 +955,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin: 0;
   padding: 2px 15px 13px;
   overflow-x: auto;
-  font: 360 12px / 19px var(--font-mono);
+  font: 400 12.5px / 20px var(--font-mono);
   white-space: pre;
 }
 
@@ -1008,14 +1019,14 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-md :is(th, td) {
-  padding: 8px 24px 8px 0;
+  padding: 6px 24px 6px 0;
   border-bottom: 1px solid var(--yl-menu-line);
   text-align: left;
   vertical-align: top;
 }
 
 .yl-md :is(th, td):last-child {
-  padding-right: 0;
+  padding-right: 8px;
 }
 
 .yl-md tr:last-child > td {
@@ -1695,7 +1706,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 /* A failed turn: a quiet notice of its own (after Sable's), the warm mark carrying the colour,
    its way on a real secondary button. */
 .yl-turn[data-state='failed'] {
-  align-self: flex-start;
+  align-self: stretch;
   gap: 10px;
   margin-top: 2px;
   padding: 7px 8px 7px 12px;
@@ -1710,6 +1721,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 /* A failed turn: its way on is a real secondary button, not a word. */
 .yl-turn[data-state='failed'] .yl-set__btn {
   background: rgb(var(--yl-fg) / 7%);
+  margin-left: auto;
   color: var(--nd-text);
 }
 
@@ -1774,7 +1786,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 /* The turn's own line under the answer keeps only its Copy and Fork: no empty row at rest. */
 .yl-turn[data-folded] {
   min-height: 0;
-  margin-top: -10px;
+  margin-top: -4px;
 }
 
 .yl-wrap__card {
