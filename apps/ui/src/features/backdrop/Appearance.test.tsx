@@ -119,9 +119,7 @@ describe('Settings › Appearance', () => {
     expect(config.backdrop().look).toBe('far')
     expect(checked('Gradient')).toBe('Side')
     // The gradient lives unless Motion is off; Drift is a picture's effect only.
-    const motion = [...page.querySelectorAll<HTMLElement>('[role="switch"]')].find((el) =>
-      el.textContent?.startsWith('Motion'),
-    )
+    const motion = named('switch', 'Motion')
     expect(motion?.getAttribute('aria-checked')).toBe('true')
     await press(motion!)
     expect(config.backdrop().still).toBe(true)
