@@ -136,7 +136,13 @@ const REGION = 6
  * picture's colour smoothed around the cell, so a bright rim does not break into dots of other hues; level 0 is the
  * picture's darkest tone, with no dots.
  */
-export function ditherPixels(pixels: Uint8ClampedArray, cols: number, cap = 0.72): void {
+export function ditherPixels(
+  pixels: Uint8ClampedArray,
+  cols: number,
+  cap = 0.72,
+  /** The gradient: its darkest level is its own navy, in colour, not near-black. */
+  keepDarks = false,
+): void {
   const count = pixels.length / 4
   const rows = count / cols
   const L = new Float32Array(count)
@@ -218,9 +224,10 @@ export function ditherPixels(pixels: Uint8ClampedArray, cols: number, cap = 0.72
   const sb = blur(B, REGION)
   for (let i = 0; i < count; i++) {
     const k = level[i]!
-    const lightness = k === 0 ? 0.08 : 0.08 + (k / steps) * (cap - 0.08)
-    // The darkest level carries less colour, so the darks stay deep instead of tinted.
-    const chroma = k === 0 ? 0.35 : 1
+    const floor = keepDarks ? Math.max(0.08, black) : 0.08
+    const lightness = floor + (k / steps) * (cap - floor)
+    // The darkest level carries less colour, so the darks stay deep instead of tinted (a picture).
+    const chroma = k === 0 && !keepDarks ? 0.35 : 1
     const out = rgb(lightness, sa[i]! * chroma, sb[i]! * chroma)
     pixels[i * 4] = out[0]
     pixels[i * 4 + 1] = out[1]
@@ -264,7 +271,12 @@ function Dither({ amount, src, fit }: { amount: number; src: string; fit: 'stret
         sc.drawImage(picture, (cols - w) / 2, (rows - h) / 2, w, h)
       }
       const image = sc.getImageData(0, 0, cols, rows)
-      ditherPixels(image.data, cols, fit === 'stretch' ? 0.8 : 0.42 + 0.3 * (look.amount / 100))
+      ditherPixels(
+        image.data,
+        cols,
+        fit === 'stretch' ? 0.8 : 0.42 + 0.3 * (look.amount / 100),
+        fit === 'stretch',
+      )
       sc.putImageData(image, 0, 0)
       canvas.width = width
       canvas.height = height

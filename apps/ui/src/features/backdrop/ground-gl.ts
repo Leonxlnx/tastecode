@@ -294,6 +294,7 @@ export class Ground {
   private glowValue(now: number) {
     // Work arrives over 1.2 s and settles over 1.8 s.
     const span = this.glowTo > this.glowFrom ? 1200 : 1800
+    if (now < this.glowAt) return this.glowTo
     return this.glowFrom + (this.glowTo - this.glowFrom) * ease((now - this.glowAt) / span)
   }
 
@@ -374,7 +375,7 @@ export class Ground {
     let light = 1
     let swell = 1
     if (this.bloomAt >= 0) {
-      const b = ease((now - this.bloomAt) / 1800)
+      const b = now < this.bloomAt ? 1 : ease((now - this.bloomAt) / 1800)
       light = 0.55 + 0.45 * b
       swell = 0.9 + 0.1 * b
     }
@@ -385,7 +386,8 @@ export class Ground {
     gl.uniform1f(this.u['light']!, light)
     gl.uniform1f(this.u['pale']!, shownLook() === 'light' ? 1 : 0)
     // The wave: a front of light from inside the disc out past the band in 1.8 s, quick to come, slow to go.
-    const w = this.waveAt >= 0 ? (now - this.waveAt) / 1800 : 1
+    // Never before its start (stepped pictures go back in time; the clock never does).
+    const w = this.waveAt >= 0 && now >= this.waveAt ? (now - this.waveAt) / 1800 : 1
     gl.uniform3f(
       this.u['wave']!,
       120 + 300 * ease(w),
