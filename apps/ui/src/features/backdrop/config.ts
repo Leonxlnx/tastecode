@@ -62,7 +62,7 @@ const BASE: BackdropConfig = {
   source: 'pattern',
   look: 'logo',
   effect: 'none',
-  effectAmount: 35,
+  effectAmount: 60,
   pattern: 'streaks',
   style: 'dither',
   amount: 8,

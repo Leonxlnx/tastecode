@@ -20,6 +20,7 @@ import {
   useBackdrop,
   type BackdropColour,
   type BackdropConfig,
+  type BackdropSource,
   type BackdropPattern,
   type BackdropStyle,
   type BackdropEffect as EffectKind,
@@ -69,12 +70,28 @@ export function Appearance() {
       <div className="yl-set__sheet">
         <div className="yl-set__card yl-bg__card">
           {(cfg.source === 'gradient' || cfg.source === 'picture') && <LivePreview cfg={cfg} />}
-          <Toggle
-            label="Gradient background"
-            detail="A still wash of the app's colours behind New chat."
-            on={cfg.source === 'gradient'}
-            onChange={(next) => setBackdrop({ source: next ? 'gradient' : 'off' })}
-          />
+          <Row label="Background">
+            <Segments<BackdropSource>
+              label="Background"
+              value={on || cfg.source !== 'pattern' ? cfg.source : 'off'}
+              onChange={(source) =>
+                setBackdrop(
+                  source === 'pattern'
+                    ? {
+                        source,
+                        ...(cfg.amount > 0 ? {} : { amount: DEFAULT_BACKDROP.amount }),
+                      }
+                    : { source },
+                )
+              }
+              options={[
+                { id: 'gradient', label: 'Gradient' },
+                { id: 'pattern', label: 'Animated' },
+                { id: 'picture', label: 'Picture' },
+                { id: 'off', label: 'Off' },
+              ]}
+            />
+          </Row>
           {cfg.source === 'gradient' && (
             <Row label="Gradient">
               <Segments<GradientLook>
@@ -89,6 +106,7 @@ export function Appearance() {
               />
             </Row>
           )}
+          {cfg.source === 'picture' && <PictureRows />}
           {(cfg.source === 'gradient' || cfg.source === 'picture') && (
             <>
               <Row label="Effect">
@@ -106,30 +124,15 @@ export function Appearance() {
               </Row>
               {cfg.effect !== 'none' && (
                 <Slider
-                  label="Strength"
+                  label="Effect strength"
                   value={cfg.effectAmount}
                   onChange={(effectAmount) => setBackdrop({ effectAmount })}
                 />
               )}
             </>
           )}
-          <Toggle
-            label="Animated background"
-            detail="A moving pattern behind New chat. It holds still while the window is in the background and comes to rest when you leave it alone."
-            on={on}
-            onChange={(next) =>
-              setBackdrop(
-                !next
-                  ? { source: 'off' }
-                  : {
-                      source: 'pattern',
-                      ...(cfg.amount > 0 ? {} : { amount: DEFAULT_BACKDROP.amount }),
-                    },
-              )
-            }
-          />
         </div>
-      </div>
+      </div>{' '}
       {on && (
         <>
           <div className="yl-set__sheet">
@@ -247,7 +250,6 @@ export function Appearance() {
           </div>
         </>
       )}
-      <PictureSection showing={cfg.source === 'picture'} />
     </>
   )
 }
@@ -463,11 +465,11 @@ function Presets({ cfg }: { cfg: BackdropConfig }) {
 // ── picture ──
 
 /**
- * The user's own picture in place of the animation (picture.ts): a switch, then the picture in
- * the miniature, the way to choose, change or remove it, and how strongly and how blurred it
- * shows. Turning it on without a picture draws nothing until one is chosen.
+ * The user's own picture (picture.ts), while Picture is the chosen background: the way to choose,
+ * change or remove it, and how strongly and how blurred it shows. Nothing is drawn until one is
+ * chosen.
  */
-function PictureSection({ showing }: { showing: boolean }) {
+function PictureRows() {
   const { picture } = useKeptPicture()
   const look = usePictureLook()
   const picker = useRef<HTMLInputElement>(null)
@@ -492,61 +494,48 @@ function PictureSection({ showing }: { showing: boolean }) {
 
   return (
     <>
-      <Heading title="Picture" />
-      <div className="yl-set__sheet">
-        <div className="yl-set__card">
-          <Toggle
-            label="Picture background"
-            detail="A picture of yours behind New chat, in place of the animation. It is copied into the app's data and never leaves this computer."
-            on={showing}
-            onChange={(next) => setBackdrop({ source: next ? 'picture' : 'off' })}
-          />
-        </div>
+      <div className="yl-bg__row">
+        <span className="yl-set__words">
+          <span className="yl-set__label">{picture ? 'Your picture' : 'No picture yet'}</span>
+          <span className="yl-set__about" role={problem ? 'alert' : undefined}>
+            {problem ?? 'PNG, JPEG or WebP, up to 50 MB.'}
+          </span>
+        </span>
+        <span className="yl-bg__actions">
+          <button
+            type="button"
+            className="yl-set__btn"
+            disabled={busy}
+            onClick={() => picker.current?.click()}
+          >
+            {picture ? 'Change…' : 'Choose…'}
+          </button>
+          {picture && (
+            <button
+              type="button"
+              className="yl-set__btn"
+              disabled={busy}
+              onClick={() => {
+                setProblem(null)
+                savePicture(null)
+                setBackdrop({ source: 'off' })
+              }}
+            >
+              Remove
+            </button>
+          )}
+        </span>
       </div>
-      {showing && (
-        <div className="yl-set__sheet">
-          <div className="yl-set__card yl-bg__card">
-            <div className="yl-bg__row">
-              <span className="yl-set__words">
-                <span className="yl-set__label">{picture ? 'Your picture' : 'No picture yet'}</span>
-                <span className="yl-set__about" role={problem ? 'alert' : undefined}>
-                  {problem ?? 'PNG, JPEG or WebP, up to 50 MB.'}
-                </span>
-              </span>
-              <span className="yl-bg__actions">
-                <button
-                  type="button"
-                  className="yl-set__btn"
-                  disabled={busy}
-                  onClick={() => picker.current?.click()}
-                >
-                  {picture ? 'Change…' : 'Choose…'}
-                </button>
-                {picture && (
-                  <button
-                    type="button"
-                    className="yl-set__btn"
-                    disabled={busy}
-                    onClick={() => {
-                      setProblem(null)
-                      savePicture(null)
-                      setBackdrop({ source: 'off' })
-                    }}
-                  >
-                    Remove
-                  </button>
-                )}
-              </span>
-            </div>
-            <Slider
-              label="Amount"
-              value={look.amount}
-              onChange={(amount) => setPictureLook({ amount })}
-            />
-            <Slider label="Blur" value={look.blur} onChange={(blur) => setPictureLook({ blur })} />
-          </div>
-        </div>
-      )}
+      <Slider
+        label="Picture strength"
+        value={look.amount}
+        onChange={(amount) => setPictureLook({ amount })}
+      />
+      <Slider
+        label="Picture blur"
+        value={look.blur}
+        onChange={(blur) => setPictureLook({ blur })}
+      />
       <input
         ref={picker}
         type="file"

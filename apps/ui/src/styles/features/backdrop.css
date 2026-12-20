@@ -407,12 +407,3 @@
   outline-offset: 3px;
   border-radius: 4px;
 }
-
-/* The chosen look or effect reads at a glance: a clear pill and full-strength text. */
-.yl-bg__row .yl-seg__pill {
-  background: rgb(var(--yl-fg) / 16%);
-}
-
-.yl-bg__row .yl-seg__tab[aria-checked='true'] {
-  color: var(--nd-text);
-}
