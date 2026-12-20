@@ -381,3 +381,29 @@ describe('an agent row says what Settings › Agents says', () => {
     expect(row).toEqual({ text: 'Not installed', install: 'npm i -g x' })
   })
 })
+
+describe('the welcome', () => {
+  it('shows the v1 agents as marks instead of three paragraphs, and one main action', () => {
+    const was = fake.setup
+    try {
+      fake.setup = {
+        ...was,
+        roster: [
+          { id: 'pi', name: 'Pi', installed: true },
+          { id: 'codex', name: 'Codex', installed: true },
+          { id: 'acp:gemini', name: 'Gemini', installed: false, through: 'ACP' },
+          { id: 'claude-code', name: 'Claude Code', installed: true },
+        ],
+      }
+      draw()
+      const marks = [...host.querySelectorAll('.f-onboard__mark-agent')].map((one) =>
+        one.getAttribute('title'),
+      )
+      expect(marks).toEqual(['Claude Code', 'Codex'])
+      expect(host.querySelectorAll('.f-onboard__go')).toHaveLength(1)
+      expect(host.textContent).not.toContain('side by side')
+    } finally {
+      fake.setup = was
+    }
+  })
+})

@@ -95,14 +95,16 @@
 /* ---------- The welcome ---------- */
 
 .f-onboard__step[data-hero] {
-  width: min(100%, 560px);
+  align-items: center;
+  width: min(100%, 600px);
+  text-align: center;
 }
 
 .f-onboard__mark {
-  width: 56px;
-  height: 56px;
-  margin-bottom: 28px;
-  border-radius: 14px;
+  width: 72px;
+  height: 72px;
+  margin-bottom: 32px;
+  border-radius: 18px;
   corner-shape: squircle;
   animation: f-onboard-mark 640ms var(--nd-glide) both;
 }
@@ -115,51 +117,82 @@
 }
 
 .f-onboard__step[data-hero] .f-onboard__title {
-  font-size: 44px;
-  line-height: 50px;
-  letter-spacing: -0.03em;
+  font-size: 52px;
+  line-height: 56px;
+  letter-spacing: -0.035em;
 }
 
 .f-onboard__step[data-hero] .f-onboard__lead {
-  margin-top: 12px;
+  margin-top: 14px;
   font-size: 17px;
   line-height: 24px;
 }
 
 .f-onboard__step[data-hero] .f-onboard__body {
-  margin-top: 36px;
+  margin-top: 40px;
   max-height: none;
   overflow: visible;
 }
 
-.f-onboard__points {
-  display: grid;
-  gap: 18px;
+/* The agents' marks in a row: what the app brings together, shown instead of described. */
+.f-onboard__marks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.f-onboard__point {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.f-onboard__mark-agent {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 5%);
   animation: f-onboard-in 520ms var(--nd-glide) both;
-  animation-delay: calc(160ms + var(--at, 0) * 90ms);
+  animation-delay: calc(200ms + var(--at, 0) * 60ms);
 }
 
-.f-onboard__point-title {
-  color: var(--nd-text);
-  font: 500 14px / 20px var(--font-ui);
+.f-onboard__mark-agent .yl-logo {
+  width: 22px;
+  height: 22px;
 }
 
-.f-onboard__point-text {
-  color: var(--nd-text-2);
-  font: 400 13px / 18px var(--font-ui);
+.f-onboard__mark-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .f-onboard__step[data-hero] .f-onboard__foot {
-  margin-top: 40px;
+  display: flex;
+  flex-direction: column;
+  margin-top: 48px;
+}
+
+/* The welcome's foot: the main action alone, the way past quietly under it. */
+.f-onboard__step[data-hero] .f-onboard__start,
+.f-onboard__step[data-hero] .f-onboard__dots {
+  display: none;
+}
+
+.f-onboard__step[data-hero] .f-onboard__end {
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 10px;
+}
+
+.f-onboard__step[data-hero] .f-onboard__go {
+  height: 40px;
+  padding: 0 28px;
+  font-size: 14px;
 }
 
 /* ---------- Lists ---------- */
@@ -338,15 +371,15 @@ button.f-onboard__row:hover,
 
 @media (max-width: 960px) {
   .f-onboard__step[data-hero] .f-onboard__title {
-    font-size: 38px;
-    line-height: 44px;
+    font-size: 44px;
+    line-height: 50px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .f-onboard__step,
   .f-onboard__mark,
-  .f-onboard__point {
+  .f-onboard__mark-agent {
     animation: none;
   }
 
