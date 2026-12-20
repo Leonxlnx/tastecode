@@ -351,6 +351,16 @@ export function hasBackup(backupDir: string): boolean {
   return existsSync(path.join(backupDir, MANIFEST))
 }
 
+/** Whether `full` is a plain file with exactly the bytes of `saved`. */
+function holdsBytes(full: string, saved: string): boolean {
+  try {
+    if (!lstatSync(full).isFile()) return false
+    return readFileSync(full).equals(readFileSync(saved))
+  } catch {
+    return false
+  }
+}
+
 /**
  * Put every path of a backup back as it was: saved bytes, links and modes
  * restored, paths that did not exist deleted, the folders the apply created
@@ -375,12 +385,16 @@ export function restoreBackup(backupDir: string): string[] {
         symlinkSync(entry.link, full)
         continue
       }
+      const saved = path.join(backupDir, entry.copy!)
+      // A file the apply could not replace (held open by another program) still
+      // holds its saved bytes: it is back already, and writing it would fail.
+      if (holdsBytes(full, saved)) continue
       try {
         if (lstatSync(full).isSymbolicLink()) rmSync(full, { force: true })
       } catch {
         // Gone: the copy below makes it again.
       }
-      copyFileSync(path.join(backupDir, entry.copy!), full)
+      copyFileSync(saved, full)
       if (entry.mode !== undefined) {
         try {
           chmodSync(full, entry.mode & 0o7777)
