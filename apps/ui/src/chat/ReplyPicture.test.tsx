@@ -26,7 +26,11 @@ vi.mock('../host', () => ({
     return { type: 'chat.image', id: 'ask-1', url: 'data:image/png;base64,SHOT' }
   },
 }))
-vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
+vi.mock('../icons', () => ({
+  DuplicateIcon: () => null,
+  PlusIcon: () => null,
+  RunningIcon: () => null,
+}))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 describe('pictures in a reply', () => {

@@ -124,6 +124,7 @@ import {
 } from './NavIcons'
 import { openNewProject, useNewProject } from '../projectDialog'
 import { onSettingsAsk } from '../settingsAsk'
+import { SettingsRow } from '../features/sidebar/SettingsRow'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
 import { HomeBackdrop } from '../features/backdrop/home'
@@ -1146,6 +1147,11 @@ export function NewDesign() {
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
           {/* Its Accounts button: the agents' accounts (Settings › Agents). */}
           <AgentsCard onOpen={() => openSettings('agents')} />
+          {/* TasteCode's: Settings at the sidebar's foot (features/sidebar/SettingsRow.tsx). */}
+          <SettingsRow
+            open={active === 'settings'}
+            onToggle={() => (active === 'settings' ? closeSettings() : openSettings())}
+          />
         </div>
       </aside>
       <main className="nd-main" ref={mainCard} inert={panel.open && panel.wide}>

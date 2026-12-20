@@ -9,7 +9,11 @@ vi.mock('../host', () => ({
   listAllFiles: async () => ({ files: [] }),
   listFolder: async () => ({ entries: [] }),
 }))
-vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
+vi.mock('../icons', () => ({
+  DuplicateIcon: () => null,
+  PlusIcon: () => null,
+  RunningIcon: () => null,
+}))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 const { Markdown } = await import('./Markdown')

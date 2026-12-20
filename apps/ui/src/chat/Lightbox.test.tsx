@@ -23,7 +23,11 @@ vi.mock('../host', () => ({
     return { type: 'chat.image', id: 'ask-1', ...(server.url ? { url: server.url } : {}) }
   },
 }))
-vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
+vi.mock('../icons', () => ({
+  DuplicateIcon: () => null,
+  PlusIcon: () => null,
+  RunningIcon: () => null,
+}))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 let page: HTMLDivElement
