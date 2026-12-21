@@ -2582,6 +2582,19 @@ button.f-onboard__btn:hover,
   cursor: default;
 }
 
+/* The finish: the surface that becomes the chat box starts as the picked row's glass. */
+.f-onboard--window[data-leaving] .f-onboard__surface {
+  background: var(--f-onboard-glass);
+  box-shadow: var(--f-onboard-glass-shadow);
+  border-radius: var(--f-onboard-r);
+}
+
+/* The welcome's button arrives with the marks' settle, not after a pause. */
+.f-onboard__step[data-enter='first'][data-hero] .f-onboard__hero-acts,
+.f-onboard--window[data-first] .f-onboard__step[data-hero] .f-onboard__hero-acts {
+  animation: f-onboard-arrive-up 700ms var(--ease-out) 1550ms both;
+}
+
 /* ---------- The light theme ----------
    The light wallpaper is bright: the words turn to the wallpaper's own deep plum, the dusk under
    them becomes a soft haze of light, the glass is a brighter milk, and the one primary is the

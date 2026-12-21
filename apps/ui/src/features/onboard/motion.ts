@@ -290,9 +290,10 @@ export function leaveInto(
         : `translate(0px, ${boxAt.height * 0.04}px) scale(1, 0.92)`
     parts.surface.style.transformOrigin = '0 0'
     parts.surface.animate(
+      // In the picked row's own glass from its first frame (the row itself leaves with the
+      // words), so the eye follows the folder into the place it becomes.
       [
-        { transform: start, opacity: 0 },
-        { opacity: 1, offset: 0.35 },
+        { transform: start, opacity: 1 },
         { transform: last, opacity: 1 },
       ],
       { duration: 700, easing: move, fill: 'forwards' },
@@ -326,8 +327,8 @@ export function leaveInto(
   const end = parts.dialog.animate([{ opacity: 1 }, { opacity: 0 }], {
     // The layer lets go while the surface lands, so the real chat box (same material) shows
     // through as it arrives: never an empty slab.
-    duration: 320,
-    delay: 380,
+    duration: 340,
+    delay: 340,
     easing: out,
     fill: 'forwards',
   })

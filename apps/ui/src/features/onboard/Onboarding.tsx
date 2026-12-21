@@ -73,8 +73,22 @@ function Pager({ at, count }: { at: number; count: number }) {
 
 /** The promise, word by word, so the first paint can set it in one reading pass. */
 function Words({ text }: { text: string }) {
+  // Each line rises as one, the second a beat after the first: the words of a line share its
+  // index (read once from the laid-out text, before the first paint).
+  const spans = useRef<HTMLSpanElement[]>([])
+  useLayoutEffect(() => {
+    const tops = [...new Set(spans.current.map((one) => one.offsetTop))].sort((a, b) => a - b)
+    for (const one of spans.current)
+      one.style.setProperty('--w', String(tops.indexOf(one.offsetTop) * 3))
+  }, [text])
   return text.split(' ').map((word, index, all) => (
-    <span key={index} className="f-onboard__word" style={{ '--w': index } as CSSProperties}>
+    <span
+      key={index}
+      ref={(el) => {
+        if (el) spans.current[index] = el
+      }}
+      className="f-onboard__word"
+    >
       {word}
       {index < all.length - 1 ? ' ' : ''}
     </span>
