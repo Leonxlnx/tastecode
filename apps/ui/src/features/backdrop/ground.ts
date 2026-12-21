@@ -28,16 +28,16 @@ export interface Framing {
 }
 export const FRAMINGS = {
   logo: {
-    x: -0.5,
-    y: 1.6,
-    scale: 240,
-    turn: -20,
+    x: -0.45,
+    y: 1.27,
+    scale: 340,
+    turn: -30,
   },
   right: {
-    x: 0.5,
-    y: 1.6,
-    scale: 240,
-    turn: -65,
+    x: 0.45,
+    y: 1.27,
+    scale: 340,
+    turn: -75,
   },
   horizon: {
     x: 0,

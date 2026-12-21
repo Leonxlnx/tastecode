@@ -487,8 +487,8 @@ const INDIGO = (-88 * Math.PI) / 180
 // picture is turned (positive: clockwise). Content is centred, so the band keeps its place next to it at any
 // width.
 const FRAMINGS = {
-  logo: { x: -0.5, y: 1.6, scale: 240, turn: -20 },
-  right: { x: 0.5, y: 1.6, scale: 240, turn: -65 },
+  logo: { x: -0.45, y: 1.27, scale: 340, turn: -30 },
+  right: { x: 0.45, y: 1.27, scale: 340, turn: -75 },
   horizon: { x: 0, y: 2.1, scale: 180, turn: -45 },
 }
 
