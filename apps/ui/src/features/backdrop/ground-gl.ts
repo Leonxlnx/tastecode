@@ -149,7 +149,7 @@ export class Ground {
   private waveAt = -1
   private glowFrom = 0
   private glowTo = 0
-  private glowAt = 0
+  private glowAt = -Infinity
   private bloomAt = -1
   private stop: () => void
   readonly software: boolean
