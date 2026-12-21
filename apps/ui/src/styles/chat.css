@@ -5264,12 +5264,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin-top: 0;
 }
 
-/* A short turn's "Worked for" line (no steps to open, so no chevron) starts where a longer
-   turn's does, after the chevron's place, so the two forms line up. */
-.yl-work__head:not(:has(.yl-tl__chev)) .yl-tl__detail {
-  margin-left: 24px;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .yl-act__said,
   .f-code-icon {
@@ -5286,4 +5280,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-msg__bubble .yl-msg__chip {
   margin: 0 4px 0 -3px;
+}
+
+/* A turn's "Worked for" line starts on the column's edge in both its forms: where it can open,
+   its chevron hangs into the margin (as a list marker does) instead of pushing the words in. */
+.yl-work__head:has(.yl-tl__chev) {
+  margin-left: -22px;
 }
