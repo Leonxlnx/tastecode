@@ -143,7 +143,7 @@
 .f-code-icon {
   display: grid;
   place-items: center;
-  animation: yl-act-in 220ms var(--nd-glide);
+  animation: f-code-swap 180ms var(--nd-glide) backwards;
 }
 
 .f-code-pill:focus-visible {
@@ -393,7 +393,15 @@
 
 /* Copy turning into Copied: the word arrives with its tick, a short rise from under the line. */
 .f-code-word {
-  animation: yl-th-in 200ms var(--nd-glide) backwards;
+  animation: f-code-swap 180ms var(--nd-glide) backwards;
+}
+
+/* The swap never blanks: the new mark and word start part-way in, so no frame is empty. */
+@keyframes f-code-swap {
+  from {
+    opacity: 0.4;
+    scale: 0.85;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
