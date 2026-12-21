@@ -34,7 +34,7 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
       label: 'Background',
       words: 'wallpaper backdrop gradient animated pattern picture image photo',
     },
-    { label: 'Gradient', words: 'logo side horizon icon colours wallpaper framing' },
+    { label: 'Gradient', words: 'logo right horizon icon colours wallpaper framing' },
     { label: 'Motion', words: 'moving animated alive breathes still wallpaper' },
     { label: 'Behind chats', words: 'chat wallpaper gradient quiet background' },
     { label: 'Effect', words: 'grain dither drift texture' },

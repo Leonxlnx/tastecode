@@ -33,11 +33,11 @@ export const FRAMINGS = {
     scale: 240,
     turn: -20,
   },
-  side: {
-    x: -1.12,
-    y: 0.5,
-    scale: 350,
-    turn: -30,
+  right: {
+    x: 0.5,
+    y: 1.6,
+    scale: 240,
+    turn: -65,
   },
   horizon: {
     x: 0,

@@ -36,8 +36,8 @@ describe('the wallpaper behind a chat', () => {
   })
 
   it('draws the chosen framing quietly once it is on', async () => {
-    const { html } = await show({ source: 'gradient', look: 'side', behindChats: true })
+    const { html } = await show({ source: 'gradient', look: 'right', behindChats: true })
     expect(html).toContain('yl-backdrop-chat')
-    expect(html).toContain('data-ground="side"')
+    expect(html).toContain('data-ground="right"')
   })
 })
