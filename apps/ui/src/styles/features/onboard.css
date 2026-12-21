@@ -2772,6 +2772,22 @@ button.f-onboard__btn:hover,
   animation-delay: calc(var(--f-onboard-out) + 200ms);
 }
 
+/* A long wait offers "Open again" beside Cancel: both compact, and the name never gives way. */
+.f-onboard__tile .f-onboard__mini {
+  height: 26px;
+  padding: 0 7px;
+  font-size: 12.5px;
+}
+
+.f-onboard__tile .f-onboard__control {
+  gap: 2px;
+}
+
+.f-onboard__tile .f-onboard__name {
+  flex: none;
+  overflow: visible;
+}
+
 /* ---------- The light theme ----------
    The light wallpaper is bright: the words turn to the wallpaper's own deep plum, the dusk under
    them becomes a soft haze of light, the glass is a brighter milk, and the one primary is the
