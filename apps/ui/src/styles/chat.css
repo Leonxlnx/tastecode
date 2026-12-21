@@ -5295,3 +5295,20 @@ html[data-render='soft'] .yl-thread__scroll {
 .yl-work__head:has(.yl-tl__chev) {
   margin-left: -22px;
 }
+
+/* TasteCode's: a step reads as the quiet working part of a turn (after Sable): its name in the
+   second text colour, lit only while it runs or under the pointer; a step that failed carries
+   its colour on its mark. */
+.yl-tl__row .yl-tl__title {
+  color: var(--nd-text-2);
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-tl[data-state='running'] .yl-tl__title,
+.yl-tl__row:is(:hover, :focus-visible) .yl-tl__title {
+  color: var(--nd-text);
+}
+
+.yl-tl[data-state='failed'] .yl-tl__icon {
+  color: var(--yl-del);
+}
