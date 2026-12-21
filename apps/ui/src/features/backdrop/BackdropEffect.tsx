@@ -175,7 +175,10 @@ export function ditherPixels(
       soft[y * cols + x] = Math.min(1, Math.max(0, (sum / n - black) / (white - black)))
     }
   // The gradient is smooth: more levels, so its bands read as a fine colourful dither, not steps.
-  const steps = (keepDarks ? 6 : LEVELS) - 1
+  const steps = (keepDarks ? 7 : LEVELS) - 1
+  // The gradient's dots cover the whole step between two levels, so it reads as one fine colourful
+  // grain and no contour shows; a picture keeps its narrow band.
+  const band = keepDarks ? 0.5 : BAND
   const tile = blueNoise()
   const level = new Uint8Array(count)
   for (let i = 0; i < count; i++) {
@@ -183,11 +186,11 @@ export function ditherPixels(
     const k = Math.floor(t)
     const f = t - k
     let pick = k
-    if (f > 0.5 + BAND) pick = k + 1
-    else if (f > 0.5 - BAND) {
+    if (f > 0.5 + band) pick = k + 1
+    else if (f > 0.5 - band) {
       const x = i % cols
       const y = Math.floor(i / cols)
-      pick = (f - (0.5 - BAND)) / (2 * BAND) > tile[(y % 64) * 64 + (x % 64)]! ? k + 1 : k
+      pick = (f - (0.5 - band)) / (2 * band) > tile[(y % 64) * 64 + (x % 64)]! ? k + 1 : k
     }
     level[i] = Math.min(steps, pick)
   }
