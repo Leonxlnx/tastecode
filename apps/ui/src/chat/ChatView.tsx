@@ -77,6 +77,7 @@ import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
 import { ComputerRow } from '../features/computer/ComputerRow'
 import { chatRowsOf, type ChatRowOf, type Row } from './rows'
+import { KeepPlace } from './KeepPlace'
 import { useTurnWindow } from './window'
 import {
   doneJump,
@@ -649,15 +650,6 @@ export function ChatView({
     return () => box.removeEventListener('scroll', near)
   }, [id, more, count, atTop])
   const first = data.items[0]?.id
-  const top = useRef({ chat: id, first, height: 0 })
-  useLayoutEffect(() => {
-    const box = scroller.current
-    if (!box) return
-    const was = top.current
-    if (was.chat === id && was.first && was.first !== first && box.scrollHeight > was.height)
-      box.scrollTop += box.scrollHeight - was.height
-    top.current = { chat: id, first, height: box.scrollHeight }
-  })
   useEffect(() => {
     if (findAsk) doneFind(findAsk.run)
   }, [findAsk])
@@ -1072,6 +1064,7 @@ export function ChatView({
         </HeadTool>
       </header>
 
+      <KeepPlace chat={id} first={first} box={scroller} />
       <div className="yl-thread__scroll" ref={scroller}>
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>

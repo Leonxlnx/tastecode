@@ -200,13 +200,48 @@ function notify(was: ChatSummary[], now: ChatSummary[]) {
   }
 }
 
+/** Whether two values read from the list are the same (plain data: objects, arrays, primitives). */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const ak = Object.keys(a)
+  const bk = Object.keys(b)
+  if (ak.length !== bk.length) return false
+  for (const key of ak)
+    if (!same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+      return false
+  return true
+}
+
+/**
+ * The list as it comes, with every chat that did not change kept as the object the window
+ * already holds (and the whole list kept when nothing changed). The engine builds the list
+ * afresh for each change of any one chat; without this, each of those redraws every row and
+ * makes the sidebar measure and copy all its rows (beforeChatsChange) for nothing.
+ */
+function keepSame(was: ChatSummary[], next: ChatSummary[]): ChatSummary[] {
+  if (!was.length) return next
+  const held = new Map(was.map((chat) => [chat.id, chat]))
+  let changed = was.length !== next.length
+  const kept = next.map((chat, i) => {
+    const old = held.get(chat.id)
+    const keep = old !== undefined && same(old, chat)
+    if (!keep || was[i] !== old) changed = true
+    return keep ? old : chat
+  })
+  return changed ? kept : was
+}
+
 function hear(message: HostMessage) {
   if (message.type === 'chat.list') {
     notify(state.chats, message.chats)
     const theirs = new Set(message.chats.map((chat) => chat.id))
     for (const id of pending) if (theirs.has(id)) pending.delete(id)
     const mine = state.chats.filter((chat) => pending.has(chat.id))
-    set({ known: true, chats: mine.length ? [...mine, ...message.chats] : message.chats })
+    const chats = keepSame(state.chats, mine.length ? [...mine, ...message.chats] : message.chats)
+    if (state.known && chats === state.chats) return seen()
+    set({ known: true, chats })
     seen()
   } else if (message.type === 'chat.history') {
     if (message.missing && pending.delete(message.chat))
