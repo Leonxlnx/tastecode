@@ -5282,3 +5282,14 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
     animation: none;
   }
 }
+
+/* A prompt's pictures and files on a row of their own over its words (after Sable), not woven
+   into the first line of the sentence. */
+.yl-msg__bubble .yl-msg__chip + span:not(.yl-msg__chip) {
+  display: block;
+  margin-top: 6px;
+}
+
+.yl-msg__bubble .yl-msg__chip {
+  margin: 0 4px 0 -3px;
+}

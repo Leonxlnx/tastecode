@@ -390,6 +390,8 @@ export type DemoTurn = {
   usage?: DemoUsage
   /** A turn that ended on this error. */
   error?: string
+  /** Files that went with the prompt. */
+  attachments?: string[]
 }
 
 export type DemoChat = {
@@ -621,6 +623,7 @@ export const DEMO_PROJECTS: ReadonlyArray<DemoProject> = [
           },
           {
             prompt: 'Run the end-to-end tests for drafts and push the branch.',
+            attachments: ['/home/demo/Desktop/conflict-dialog.png', '/home/demo/notes/e2e-plan.md'],
             agoMs: 20 * 60_000,
             durationMs: 21_000,
             items: [
