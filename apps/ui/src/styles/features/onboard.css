@@ -2573,6 +2573,15 @@ button.f-onboard__btn:hover,
   animation-delay: 460ms;
 }
 
+/* What is under way, in the primary's place: the bar keeps its shape while chats come in. */
+.f-onboard__go[data-working] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: default;
+}
+
 /* ---------- The light theme ----------
    The light wallpaper is bright: the words turn to the wallpaper's own deep plum, the dusk under
    them becomes a soft haze of light, the glass is a brighter milk, and the one primary is the

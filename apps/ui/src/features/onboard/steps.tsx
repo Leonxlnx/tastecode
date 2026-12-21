@@ -48,6 +48,8 @@ export type StepAction = {
   aria?: string
   /** Drawn as the quiet way on, not the white primary. */
   quiet?: boolean
+  /** Not a button: what is under way, in the primary's place (chats being brought in). */
+  working?: boolean
 }
 
 export type StepView = {
@@ -560,7 +562,7 @@ function useChatsView(moves: StepMoves): StepView {
     primary: done
       ? { label: 'Continue', run: leave }
       : running
-        ? undefined
+        ? { label: 'Bringing in', run: () => {}, working: true }
         : actions
           ? { label: actions.label, run: actions.bring, disabled: actions.disabled }
           : undefined,

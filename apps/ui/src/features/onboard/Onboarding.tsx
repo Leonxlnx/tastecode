@@ -25,6 +25,7 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { useAgents } from '../../agents'
+import { RunningIcon } from '../../icons'
 import { useNewProject } from '../../projectDialog'
 import { ProviderLogo } from '../../ProviderLogo'
 import { HomeBackdrop } from '../backdrop/home'
@@ -166,7 +167,13 @@ function Foot({
             {view.skip.label}
           </button>
         )}
-        {view.primary && !view.primary.disabled && (
+        {view.primary?.working && (
+          <span className="f-onboard__go" data-quiet="" data-working="" role="status">
+            <RunningIcon kind="loop" />
+            {view.primary.label}
+          </span>
+        )}
+        {view.primary && !view.primary.disabled && !view.primary.working && (
           <button
             className="f-onboard__go"
             data-primary=""
@@ -432,7 +439,7 @@ export function Onboarding({
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || e.defaultPrevented || typesOrActs(e.target)) return
-    if (!view.primary || view.primary.disabled) return
+    if (!view.primary || view.primary.disabled || view.primary.working) return
     e.preventDefault()
     view.primary.run()
   }

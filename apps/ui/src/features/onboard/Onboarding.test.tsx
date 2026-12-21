@@ -322,6 +322,22 @@ describe('the earlier chats step', () => {
     expect(title()).toBe('Pick a first project')
   })
 
+  it("keeps the bar while chats come in: what is under way in the main action's place, no button", () => {
+    fake.imports = {
+      ...fake.imports,
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
+      job: { state: 'running', done: 0, total: 1, imported: 0, failed: 0, projects: [] },
+    }
+    state.goToStep('chats')
+    draw()
+    const working = host.querySelector('.f-onboard__foot [role="status"]')
+    expect(working?.textContent).toContain('Bringing in')
+    expect(working?.tagName).not.toBe('BUTTON')
+    expect(button('Not now')).toBeUndefined()
+  })
+
   it('keeps the step and its picker mounted when the chats are in: nothing enters again', () => {
     fake.imports = {
       ...fake.imports,
