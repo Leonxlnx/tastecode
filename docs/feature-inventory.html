@@ -5183,6 +5183,25 @@
           <li>
             <label
               ><input type="checkbox" /><span
+                >Preview update channel for developer builds: at each update check a dev-edition
+                build asks the person's own <code>gh auth token</code> (never stored, logged or
+                shown) and reads the private <code>Leonxlnx/tastecode-preview</code> releases first,
+                following the highest version published there, so internal builds update the same
+                way a release does without a public release. Once that feed has answered it decides
+                alone (a preview build never moves to the older public release); without gh, a
+                sign-in, access or a network, and in every release build, which never runs gh, the
+                public feed works as before (unit-tested; not yet run in a packaged build)
+                <span
+                  class="ui ui-na"
+                  title="No interface change: the existing About status and sidebar update button show it."
+                  >no new UI</span
+                ></span
+              ></label
+            >
+          </li>
+          <li>
+            <label
+              ><input type="checkbox" /><span
                 >Full keyboard dialog behavior
                 <span class="ui ui-na">not compared</span>
                 <span class="d"
