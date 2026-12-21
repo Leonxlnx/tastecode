@@ -163,6 +163,17 @@ function Clock({ since }: { since: number }) {
  * and only those drawn. Measured when the words change (a step starts or ends; the caller keys
  * it by its text) and when the line's width changes, never per streamed piece.
  */
+/** The working line's stop: its own component, so the line ChatView keeps between renders holds
+    no closure over ChatView's render (one did, and through it every earlier render stayed alive
+    while the chat was open: about 1.7 MB per answer). */
+function StopTurn({ chat }: { chat: string }) {
+  return (
+    <button className="yl-now__stop yl-hov" onClick={() => stopChat(chat)}>
+      <kbd>esc</kbd> to stop
+    </button>
+  )
+}
+
 const DoingWords = memo(function DoingWords({ text }: { text: string }) {
   const words = text.split(' ')
   const box = useRef<HTMLSpanElement>(null)
@@ -899,9 +910,7 @@ export function ChatView({
           {info?.since ? <Clock since={info.since} /> : null}
           {!waiting && !busy && <Stuck key={quietSince} since={quietSince} />}
           <span className="yl-thread__gap" />
-          <button className="yl-now__stop yl-hov" onClick={() => stopChat(id)}>
-            <kbd>esc</kbd> to stop
-          </button>
+          <StopTurn chat={id} />
         </div>
       </div>
     ) : null
