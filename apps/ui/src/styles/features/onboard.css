@@ -2634,6 +2634,35 @@ button.f-onboard__btn:hover,
   --f-onboard-shade: 0 1px 2px rgb(14 8 40 / 55%);
 }
 
+/* The app's mark sits on the headline's axis: the left: 50% of the time it was placed absolutely
+   no longer applies now that it is in the flow (it stood 56 px right of the axis). */
+.f-onboard__step[data-hero] .f-onboard__mark {
+  inset: auto;
+  margin: 0;
+}
+
+/* A filled primary has no glass under its white (it showed as a lilac rim at the edge). */
+.f-onboard__go:not([data-quiet]),
+.f-onboard__go:not([data-quiet]):hover {
+  background: transparent;
+}
+
+/* Signed in: a small white disc with a plum tick (a grey disc read as disabled). */
+.f-onboard__done {
+  background: rgb(255 255 255 / 92%);
+  box-shadow: none;
+}
+
+.f-onboard__done svg {
+  color: #2a1548;
+}
+
+/* One place for the bar and the dots on every step (the tallest usual step, the chats with six
+   agents, is 484 px): they only travel when a step grows past it (the chats list opening). */
+.f-onboard__box:not([data-hero]) .f-onboard__content {
+  min-height: min(520px, calc(100vh - 260px));
+}
+
 /* ---------- The light theme ----------
    The light wallpaper is bright: the words turn to the wallpaper's own deep plum, the dusk under
    them becomes a soft haze of light, the glass is a brighter milk, and the one primary is the
