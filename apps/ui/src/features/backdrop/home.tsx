@@ -53,3 +53,20 @@ export function HomeBackdrop() {
     </Suspense>
   )
 }
+
+/**
+ * Behind a chat (Settings › Appearance › Behind chats, off by default): the same gradient, very
+ * quiet and still, so a long read stays calm. It only answers the work cues (a glow while an agent
+ * works). Nothing is drawn unless the gradient is the background and the switch is on.
+ */
+export function ChatBackdrop() {
+  const cfg = useBackdrop()
+  const on = cfg.source === 'gradient' && cfg.behindChats
+  useGroundCues(on)
+  if (!on) return null
+  return (
+    <div className="yl-backdrop-chat" aria-hidden>
+      <GradientBackdrop look={cfg.look} />
+    </div>
+  )
+}

@@ -467,7 +467,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   align-items: flex-end;
   gap: 4px;
   align-self: flex-end;
-  max-width: min(80%, 540px);
+  max-width: min(78%, 500px);
   transform-origin: 100% 100%;
   animation: yl-bubble-in 420ms var(--nd-glide) backwards;
 }
@@ -564,7 +564,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
    half while the fill stays whole; Show more sits inside the bubble's foot and opens the rest at
    once (isLongPrompt in items.tsx). */
 .yl-msg__bubble[data-long]:not([data-open]) .yl-msg__fold {
-  max-height: calc(7 * 22px);
+  max-height: calc(6 * 22px + 8px);
   overflow: clip;
   mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent calc(100% - 2px));
 }
@@ -574,18 +574,13 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   align-items: center;
   gap: 3px;
   height: 24px;
-  margin: 6px -8px -1px auto;
+  margin: 4px -8px -2px auto;
   padding: 0 6px 0 8px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
   color: var(--nd-text-2);
   font: 500 12.5px / 1 var(--font-ui);
   transition: color var(--dur-hover) ease;
-}
-
-.yl-msg__more[aria-expanded='false'] {
-  position: relative;
-  margin-top: -20px;
 }
 
 .yl-msg__more:is(:hover, :focus-visible) {
@@ -667,7 +662,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   width: auto;
   padding: 0 8px 0 6px;
   background: none;
-  color: var(--nd-text-2);
+  color: var(--nd-text);
 }
 
 .yl-act__said {
@@ -5253,4 +5248,37 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 /* TasteCode's: a selection in the transcript in the logo's violet, not the system's blue. */
 .yl-thread__col ::selection {
   background: light-dark(rgb(118 86 230 / 20%), rgb(170 150 255 / 30%));
+}
+
+/* Under an answer, the first control's icon sits on the text's left edge (its button hangs 6px
+   into the margin, as Sable's do). */
+.yl-turn[data-folded] .yl-turn__acts {
+  margin-left: -6px;
+}
+
+/* An earlier answer's Copy and Fork take no room of their own (they come up under the pointer,
+   over the gap before the next turn), so every turn ends the same distance from the next prompt.
+   The newest turn keeps its row, where they always show. */
+.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] {
+  align-items: flex-start;
+  height: 0;
+  margin-bottom: 4px;
+  overflow: visible;
+}
+
+.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] .yl-turn__acts {
+  margin-top: 0;
+}
+
+/* A short turn's "Worked for" line (no steps to open, so no chevron) starts where a longer
+   turn's does, after the chevron's place, so the two forms line up. */
+.yl-work__head:not(:has(.yl-tl__chev)) .yl-tl__detail {
+  margin-left: 24px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-act__said,
+  .f-code-icon {
+    animation: none;
+  }
 }

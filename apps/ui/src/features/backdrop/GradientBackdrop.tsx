@@ -1,7 +1,7 @@
 import { useEffect, useRef, type CSSProperties } from 'react'
 import horizon from '../../assets/backdrop/horizon.png'
 import logo from '../../assets/backdrop/logo.png'
-import side from '../../assets/backdrop/side.png'
+import right from '../../assets/backdrop/right.png'
 import type { GradientLook } from './config'
 import { FRAMINGS } from './ground'
 import { Ground } from './ground-gl'
@@ -10,7 +10,7 @@ import { Ground } from './ground-gl'
 import '../../styles/features/backdrop.css'
 
 /** The stills, made from the icon by scripts/backdrop-logo.mjs (first paint, and under Dither). */
-export const GRADIENT_PICTURES: Record<GradientLook, string> = { logo, side, horizon }
+export const GRADIENT_PICTURES: Record<GradientLook, string> = { logo, right, horizon }
 
 let bloomed = false
 
