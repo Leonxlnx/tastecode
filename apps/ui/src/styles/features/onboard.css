@@ -2755,7 +2755,7 @@ button.f-onboard__btn:hover,
    The words stand on the wallpaper like the lead line; a halo of the wallpaper's night colour
    (a tight layer for the edge, a wide soft one) keeps them legible on its brightest part. */
 .f-onboard--window {
-  --f-onboard-halo: 0 0 3px rgb(14 8 38 / 95%), 0 0 22px rgb(14 8 38 / 90%);
+  --f-onboard-halo: 0 0 4px rgb(14 8 38), 0 0 26px rgb(14 8 38);
 }
 
 .f-onboard__back,
