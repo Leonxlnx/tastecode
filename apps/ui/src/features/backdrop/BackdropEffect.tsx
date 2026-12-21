@@ -174,7 +174,8 @@ export function ditherPixels(
         }
       soft[y * cols + x] = Math.min(1, Math.max(0, (sum / n - black) / (white - black)))
     }
-  const steps = LEVELS - 1
+  // The gradient is smooth: more levels, so its bands read as a fine colourful dither, not steps.
+  const steps = (keepDarks ? 6 : LEVELS) - 1
   const tile = blueNoise()
   const level = new Uint8Array(count)
   for (let i = 0; i < count; i++) {

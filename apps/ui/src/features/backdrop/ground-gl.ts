@@ -60,15 +60,15 @@ void main() {
   // A wave of light out through the bands, and the steady light of work on the band itself.
   float band = exp(-pow((r - 212.0) / 46.0, 2.0));
   float w = wave.z * exp(-pow((r - wave.x) / wave.y, 2.0));
-  lab.x += 0.12 * w + 0.09 * glow * band;
-  lab.yz *= 1.0 + 0.15 * w + 0.15 * glow * band;
+  lab.x += 0.1 * w + 0.08 * glow * band;
+  lab.yz *= 1.0 + 0.12 * w + 0.12 * glow * band;
   lab.x *= light;
   lab.yz *= mix(0.6, 1.0, light);
   // Light theme: the bands keep their order and hue, lifted to a pale sky dark text reads on.
-  lab.x = mix(lab.x, 0.82 + 0.15 * lab.x, pale);
+  lab.x = mix(lab.x, 0.86 + 0.12 * lab.x, pale);
   float chroma = length(lab.yz);
   // ... and never grey: a pale sky keeps a little of its blue.
-  float pastel = max(chroma * 0.8, 0.04);
+  float pastel = max(chroma * 0.55, 0.035);
   lab.yz *= mix(1.0, chroma > 0.0001 ? pastel / chroma : 1.0, pale);
   vec3 c = toSrgb(toLinear(lab)) * 255.0;
   ivec2 q = ivec2(gl_FragCoord.xy);
@@ -283,7 +283,9 @@ export class Ground {
     if (cue === 'work' || cue === 'rest') {
       this.glowTo = cue === 'work' ? 1 : 0
       this.glowFrom = calm ? this.glowTo : glowNow
-      this.glowAt = calm ? now - 10_000 : now
+      // Work begins as the wave passes: its glow arrives after the crest, so the two read apart.
+      const afterWave = cue === 'work' && this.waveAt >= 0 && now - this.waveAt < 900
+      this.glowAt = calm ? now - 10_000 : afterWave ? this.waveAt + 900 : now
     }
     this.request()
   }
@@ -295,15 +297,12 @@ export class Ground {
   }
 
   private glowValue(now: number) {
-    // Work arrives over 1.2 s and settles over 1.8 s.
-    const span = this.glowTo > this.glowFrom ? 1200 : 1800
-    if (now < this.glowAt) return this.glowTo
+    // Work arrives over 1.2 s; finishing is one slow dimming back to rest (2.4 s).
+    const span = this.glowTo > this.glowFrom ? 1200 : 2400
+    if (now < this.glowAt) return this.glowFrom
     const t = Math.min(1, (now - this.glowAt) / span)
     const value = this.glowFrom + (this.glowTo - this.glowFrom) * ease(t)
-    // Finishing: one soft swell of light before it rests, so the moment reads as done.
-    return this.glowTo < this.glowFrom
-      ? value + this.glowFrom * Math.sin(Math.PI * t) * (1 - t)
-      : value
+    return value
   }
 
   /** Whether something time-bound runs (a wave, the bloom, a glow coming or going). */
@@ -311,7 +310,7 @@ export class Ground {
     return (
       (this.waveAt >= 0 && now - this.waveAt < 1800) ||
       (this.bloomAt >= 0 && now - this.bloomAt < 2000) ||
-      now - this.glowAt < 1800
+      now - this.glowAt < 2400
     )
   }
 
@@ -399,7 +398,7 @@ export class Ground {
     gl.uniform3f(
       this.u['wave']!,
       120 + 300 * w,
-      40,
+      30,
       w < 1 ? Math.min(1, w / 0.15) * (1 - w) ** 1.5 : 0,
     )
     const g = this.glowValue(now)
