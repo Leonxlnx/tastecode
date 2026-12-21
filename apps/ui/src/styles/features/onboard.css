@@ -2595,6 +2595,25 @@ button.f-onboard__btn:hover,
   animation: f-onboard-arrive-up 700ms var(--ease-out) 1550ms both;
 }
 
+/* The three ways in arrive from the middle out. */
+.f-onboard__ways > :nth-child(1),
+.f-onboard__ways > :nth-child(3) {
+  --i: 1;
+}
+
+.f-onboard__ways > :nth-child(2) {
+  --i: 0;
+}
+
+.f-onboard__choices:has(.f-onboard__rows) .f-onboard__ways > :nth-child(1),
+.f-onboard__choices:has(.f-onboard__rows) .f-onboard__ways > :nth-child(3) {
+  --i: 5;
+}
+
+.f-onboard__choices:has(.f-onboard__rows) .f-onboard__ways > :nth-child(2) {
+  --i: 4;
+}
+
 /* ---------- The light theme ----------
    The light wallpaper is bright: the words turn to the wallpaper's own deep plum, the dusk under
    them becomes a soft haze of light, the glass is a brighter milk, and the one primary is the
