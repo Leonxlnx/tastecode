@@ -14,7 +14,7 @@
  * - Source: the repository on GitHub, opened in your browser; in the desktop app also the
  *   folder of the open-source licences that ship with it.
  *
- * The sidebar's update button offers the same (UpdateButton.tsx); both follow signals.ts.
+ * The sidebar's update row offers the same (features/sidebar/UpdateRow.tsx); both follow signals.ts.
  */
 import { useEffect, useState } from 'react'
 import type { SourceCheck } from '@yolren/contracts'

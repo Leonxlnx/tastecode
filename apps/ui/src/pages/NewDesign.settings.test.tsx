@@ -53,7 +53,7 @@ vi.mock('../features/sidebar/ConnectionLine', () => ({ ConnectionLine: nothing }
 vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
 vi.mock('../ImagePeek', () => ({ ImagePeek: nothing }))
 vi.mock('../ProfileMenu', () => ({ ProfileMenu: nothing }))
-vi.mock('../UpdateButton', () => ({ UpdateButton: nothing }))
+vi.mock('../features/sidebar/UpdateRow', () => ({ UpdateRow: nothing }))
 vi.mock('../WindowControls', () => ({ WindowControls: nothing }))
 vi.mock('../Tip', () => ({ Tip: nothing }))
 

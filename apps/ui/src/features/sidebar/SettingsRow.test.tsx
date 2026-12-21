@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { SettingsRow } from './SettingsRow'
 
+vi.mock('./UpdateRow', () => ({ UpdateRow: () => null }))
+
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 describe('Settings at the sidebar foot', () => {
