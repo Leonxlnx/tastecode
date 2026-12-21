@@ -83,9 +83,9 @@ describe('the update', () => {
   it('is offered at the foot over Settings, not in the top bar, in the sidebar that shows both', async () => {
     await act(async () => root.render(<NewDesign />))
     const top = host.querySelector('.nd-top__actions')!
-    expect([...top.querySelectorAll('button')].map((one) => one.getAttribute('aria-label'))).toEqual([
-      'Search',
-    ])
+    expect(
+      [...top.querySelectorAll('button')].map((one) => one.getAttribute('aria-label')),
+    ).toEqual(['Search'])
     const row = host.querySelector('[data-update-row]')!
     expect(row.parentElement!.classList.contains('yl-foot')).toBe(true)
     expect(row.nextElementSibling!.textContent).toContain('Settings')

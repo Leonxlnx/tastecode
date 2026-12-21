@@ -147,7 +147,9 @@ describe('the update row at the sidebar foot', () => {
     settings().focus()
     expect(document.activeElement).toBe(settings())
     // A button's keyboard press arrives as a click with no pointer detail.
-    await act(async () => settings().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })))
+    await act(async () =>
+      settings().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })),
+    )
     expect(toggle).toHaveBeenCalledTimes(2)
   })
 })
