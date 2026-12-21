@@ -791,12 +791,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   overflow-wrap: anywhere;
 }
 
-/* TasteCode's: prose keeps a reading measure of about 75 characters; code blocks, tables,
-   pictures and diagrams still use the column's whole width. */
-.yl-md > :is(p, ul, ol, blockquote, h2, h3, h4, h5, h6) {
-  max-width: 660px;
-}
-
 .yl-md > :first-child {
   margin-top: 0;
 }
