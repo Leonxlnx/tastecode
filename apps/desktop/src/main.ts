@@ -2022,6 +2022,8 @@ if (ownsSingleInstance) {
           // no browsing cookies ride along to GitHub.
           fetch: (url, init) =>
             session.fromPartition('electron-updater', { cache: false }).fetch(url, init),
+          // A developer build asks the team's private preview feed first.
+          edition: app.isPackaged ? readPackagedEdition() : undefined,
         }),
       currentVersion: app.getVersion(),
       enabled: app.isPackaged && !devServer && ['darwin', 'win32'].includes(process.platform),
