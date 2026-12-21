@@ -2614,6 +2614,164 @@ button.f-onboard__btn:hover,
   --i: 4;
 }
 
+/* No backdrop blur: on this smooth wallpaper it changed almost nothing one can see, and the
+   trace of the packaged app (GPU on) showed it as one 68 ms GPU paint at the step change. The
+   glass is the milk, its lit edge and the light behind the column. */
+.f-onboard__tiles,
+.yl-ip[data-surface='bare'] .yl-ip__rows-box,
+.f-onboard__way,
+.f-onboard__ready {
+  backdrop-filter: none;
+}
+
+/* Cheaper to draw (the trace showed the new step's raster as the GPU cost): the glass keeps a
+   short soft shadow instead of a 70 px one, and the words a tight shade instead of an 18 px glow;
+   the dusk under the column carries their contrast. */
+.f-onboard--window {
+  --f-onboard-glass-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 26%), inset 0 0 0 1px rgb(255 255 255 / 6%),
+    0 12px 28px -18px rgb(4 2 20 / 70%);
+  --f-onboard-shade: 0 1px 2px rgb(14 8 40 / 55%);
+}
+
+/* The app's mark sits on the headline's axis: the left: 50% of the time it was placed absolutely
+   no longer applies now that it is in the flow (it stood 56 px right of the axis). */
+.f-onboard__step[data-hero] .f-onboard__mark {
+  inset: auto;
+  margin: 0;
+}
+
+/* A filled primary has no glass under its white (it showed as a lilac rim at the edge). */
+.f-onboard__go:not([data-quiet]),
+.f-onboard__go:not([data-quiet]):hover {
+  background: transparent;
+}
+
+/* Signed in: a small white disc with a plum tick (a grey disc read as disabled). */
+.f-onboard__done {
+  background: rgb(255 255 255 / 92%);
+  box-shadow: none;
+}
+
+.f-onboard__done svg {
+  color: #2a1548;
+}
+
+/* One place for the bar and the dots on every step (the tallest usual step, the chats with six
+   agents, is 484 px): they only travel when a step grows past it (the chats list opening). */
+.f-onboard__box:not([data-hero]) .f-onboard__content {
+  min-height: min(520px, calc(100vh - 260px));
+}
+
+/* The ways past stand on the wallpaper's light now (the band rises under the column): each small
+   action gets a quiet ground of the wallpaper's night colour, so its words keep 4.5:1 anywhere. */
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__hero-acts .f-onboard__skip,
+.f-onboard__go[data-quiet],
+.f-onboard__go[data-quiet]:hover {
+  border-radius: 999px;
+  background: rgb(14 8 38 / 48%);
+  color: #fff;
+  text-shadow: none;
+}
+
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__hero-acts .f-onboard__skip {
+  padding: 0 16px;
+}
+
+.f-onboard__back:hover,
+.f-onboard__skip:hover,
+.f-onboard__hero-acts .f-onboard__skip:hover,
+.f-onboard__go[data-quiet]:hover {
+  background: rgb(14 8 38 / 62%);
+}
+
+.f-onboard__dots {
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgb(14 8 38 / 36%);
+}
+
+.f-onboard__dots .f-onboard__here {
+  top: 6px;
+  left: 10px;
+}
+
+.f-onboard__box:not([data-hero]) .f-onboard__back {
+  height: 44px;
+}
+
+/* The ways past in the screen's own language: true pills like the primary (no squircle), a
+   translucent night ground with a hairline instead of an opaque slab, and clearly smaller than
+   the primary. */
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__hero-acts .f-onboard__skip,
+.f-onboard__go[data-quiet],
+.f-onboard__go[data-quiet]:hover,
+.f-onboard__go,
+.f-onboard__dots {
+  corner-shape: round;
+}
+
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__hero-acts .f-onboard__skip,
+.f-onboard__go[data-quiet] {
+  background: rgb(14 8 38 / 30%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 16%);
+}
+
+.f-onboard__back:hover,
+.f-onboard__skip:hover,
+.f-onboard__hero-acts .f-onboard__skip:hover,
+.f-onboard__go[data-quiet]:hover {
+  background: rgb(14 8 38 / 44%);
+}
+
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__box:not([data-hero]) .f-onboard__back {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.f-onboard__hero-acts .f-onboard__skip {
+  height: 34px;
+  padding: 0 16px;
+  font-size: 13.5px;
+}
+
+.f-onboard__dots {
+  background: rgb(14 8 38 / 24%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
+}
+
+/* The leaving copy of a step shows one face of each changing word only (the picker's swap
+   keeps the old face beside the new while it crosses; a still copy drew both). */
+.f-onboard__echo .yl-swap__out {
+  display: none;
+}
+
+/* The action row stands centred as one group on the axis, whatever its parts. */
+.f-onboard__foot {
+  grid-template-columns: auto auto;
+  justify-content: center;
+}
+
+.f-onboard__start:empty {
+  display: none;
+}
+
+/* The bar's actions arrive with the content, not after it (Back stood alone for a while). */
+.f-onboard__end {
+  animation-delay: calc(var(--f-onboard-out) + 200ms);
+}
+
 /* ---------- The light theme ----------
    The light wallpaper is bright: the words turn to the wallpaper's own deep plum, the dusk under
    them becomes a soft haze of light, the glass is a brighter milk, and the one primary is the
@@ -2682,6 +2840,15 @@ button.f-onboard__btn:hover,
 
 :root[data-theme='light'] .f-onboard__flock-ghost {
   background: #23103f;
+}
+
+:root[data-theme='light'] :is(.f-onboard__back, .f-onboard__skip, .f-onboard__go[data-quiet]) {
+  background: rgb(255 255 255 / 62%);
+  color: var(--f-onboard-ink);
+}
+
+:root[data-theme='light'] .f-onboard__dots {
+  background: rgb(255 255 255 / 50%);
 }
 
 :root[data-theme='light'] .f-onboard__dot {

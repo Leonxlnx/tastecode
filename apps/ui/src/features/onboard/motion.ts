@@ -74,6 +74,16 @@ export function spotsOf(within: HTMLElement, layer: HTMLElement): Map<string, Sp
 
 export type FlockMove = 'gather' | 'move' | 'instant'
 
+/** Each mark's own move, so placing the flock reads a drawn position only while one runs. */
+const flown = new WeakMap<HTMLElement, Animation>()
+const fly = (el: HTMLElement) => ({
+  animate: (frames: Keyframe[], options: KeyframeAnimationOptions) => {
+    const move = el.animate(frames, options)
+    flown.set(el, move)
+    return move
+  },
+})
+
 /**
  * Moves every mark of `marks` (keyed by agent) to its spot, or lets it go when it has none.
  * `kept` holds where each mark is meant to be, so a mark already there is left alone.
@@ -101,11 +111,15 @@ export function placeFlock(
     )
       continue
     kept.set(id, to)
-    // Where it is drawn now, mid-move included, before anything is cancelled.
-    const now = getComputedStyle(el)
-    const fromTransform = now.transform === 'none' ? '' : now.transform
-    const fromOpacity = now.opacity
-    for (const one of el.getAnimations?.() ?? []) one.cancel()
+    // Where it is drawn now, mid-move included, before anything is cancelled. Only a mark that
+    // is moving is asked (a computed style forces the page's style); one at rest is where its
+    // own inline style puts it.
+    const moving = flown.get(el)
+    const live = moving && moving.playState === 'running'
+    const now = live ? getComputedStyle(el) : null
+    const fromTransform = now ? (now.transform === 'none' ? '' : now.transform) : el.style.transform
+    const fromOpacity = now ? now.opacity : el.style.opacity || '1'
+    moving?.cancel()
     if (to) {
       el.style.transform = transformOf(to)
       el.style.opacity = '1'
@@ -113,7 +127,7 @@ export function placeFlock(
     if (still) continue
     if (how === 'gather' && to) {
       // The gathering: from one shared baseline just under the row, left to right, no scatter.
-      el.animate(
+      fly(el).animate(
         [
           { transform: transformOf({ ...to, y: to.y + 18, size: to.size * 0.86 }), opacity: 0 },
           { opacity: 1, offset: 0.5 },
@@ -122,7 +136,7 @@ export function placeFlock(
         { duration: 760, delay: GATHER_AT + index * 55, easing: easeOut(), fill: 'backwards' },
       )
     } else if (to && was) {
-      el.animate(
+      fly(el).animate(
         [{ transform: fromTransform || transformOf(was) }, { transform: transformOf(to) }],
         // Everything else holds still for a beat, then the mark travels slowly enough to follow.
         // Once the old words are nearly gone, on an even ease, slow enough to follow. Into the
@@ -144,7 +158,7 @@ export function placeFlock(
       )
     } else if (to) {
       // Back into the flow (a step that has a place for it again): it appears in place.
-      el.animate([{ opacity: 0 }, { opacity: 1 }], {
+      fly(el).animate([{ opacity: 0 }, { opacity: 1 }], {
         duration: 220,
         delay: WORDS_OUT_MS,
         easing: easeOut(),
@@ -152,7 +166,7 @@ export function placeFlock(
       })
     } else {
       // No place on this step: it goes with the words.
-      el.animate([{ opacity: fromOpacity }, { opacity: 0 }], {
+      fly(el).animate([{ opacity: fromOpacity }, { opacity: 0 }], {
         duration: WORDS_OUT_MS,
         easing: dock(),
       })
