@@ -19,10 +19,15 @@ export function UpdateRow() {
   const row = useRef<HTMLButtonElement>(null)
   if (!offer) return null
   const { busy, retry, waiting, asking, state } = offer
-  const version = state === 'ready' && offer.version
-  // The sentence the menu and Settings use ("Installs when 2 chats finish") does not fit the
-  // sidebar's width; the row says it the short way and the label says it whole.
-  const text = waiting ? `Waits for ${chatCount(offer.running)}` : offer.text
+  // At the right: the new version once it is ready, or how far the download is. The sentence
+  // the menu and Settings use while it waits ("Installs when 2 chats finish") does not fit the
+  // sidebar's width; the row says it the short way and its label says it whole.
+  const aside = offer.percent ?? (state === 'ready' ? offer.version : undefined)
+  const text = waiting
+    ? `Waits for ${chatCount(offer.running)}`
+    : offer.percent !== null
+      ? 'Downloading update'
+      : offer.text
 
   return (
     <>
@@ -51,9 +56,9 @@ export function UpdateRow() {
           </span>
           <span className="nd-nav__label yl-foot__text">{text}</span>
         </span>
-        {version && (
+        {aside && (
           <span className="yl-foot__version" aria-hidden>
-            {version}
+            {aside}
           </span>
         )}
       </button>

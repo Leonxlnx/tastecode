@@ -102,10 +102,11 @@ describe('the update row at the sidebar foot', () => {
 
   it('says how far a download is, and cannot be pressed meanwhile', async () => {
     await push({ ...READY, status: 'downloading', progress: 42 })
-    expect(row()!.textContent).toBe('Downloading update · 42%')
+    expect(row()!.querySelector('.yl-foot__text')!.textContent).toBe('Downloading update')
+    expect(row()!.querySelector('.yl-foot__version')!.textContent).toBe('42%')
+    expect(row()!.getAttribute('aria-label')).toBe('Downloading update · 42%')
     expect(row()!.dataset.state).toBe('busy')
     expect(row()!.disabled).toBe(true)
-    expect(row()!.querySelector('.yl-foot__version')).toBeNull()
   })
 
   it('says it is getting the update ready', async () => {
