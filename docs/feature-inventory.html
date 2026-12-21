@@ -256,7 +256,7 @@
       <div class="topbar-inner">
         <h1>Feature Inventory</h1>
         <span class="total" id="total">0 checked</span>
-        <span class="meta">2026-12-20 dev f031b02c4</span>
+        <span class="meta">2026-12-21 dev 1c8c9672d</span>
       </div>
     </div>
 
@@ -2517,7 +2517,9 @@
                   (the request still completes), and find says when that read failed and offers a
                   retry; a restore or a rewritten provider history reopens from the newest page, and
                   so does a background chat compacted to save memory, with its earlier turns
-                  restored</span
+                  restored; the chat's place is kept when earlier turns go in by reading the column
+                  height only then, just before they are inserted, and never after a streamed piece
+                  or a step of the turn window (#3324)</span
                 ></span
               ></label
             >
@@ -3123,7 +3125,10 @@
                   chat renamed, pinned, new or deleted, its title, status or unread mark, new chats
                   a history refresh found); a window applies them when it holds the revision before,
                   and reads the whole list as before on a gap, a project-level change, rows over 64
-                  KB, an older server or a reconnect (#3023 #3024 #3025)</span
+                  KB, an older server or a reconnect (#3023 #3024 #3025); when a whole list does
+                  arrive, the window keeps the object it already holds for every chat that is
+                  unchanged and is told nothing when none changed, so the sidebar does not render
+                  and measure its rows again (#3323)</span
                 ></span
               ></label
             >
