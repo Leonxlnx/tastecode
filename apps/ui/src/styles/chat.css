@@ -5275,3 +5275,10 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-work__head:not(:has(.yl-tl__chev)) .yl-tl__detail {
   margin-left: 24px;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-act__said,
+  .f-code-icon {
+    animation: none;
+  }
+}
