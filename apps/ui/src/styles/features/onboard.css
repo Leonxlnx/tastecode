@@ -2614,6 +2614,16 @@ button.f-onboard__btn:hover,
   --i: 4;
 }
 
+/* No backdrop blur: on this smooth wallpaper it changed almost nothing one can see, and the
+   trace of the packaged app (GPU on) showed it as one 68 ms GPU paint at the step change. The
+   glass is the milk, its lit edge and the light behind the column. */
+.f-onboard__tiles,
+.yl-ip[data-surface='bare'] .yl-ip__rows-box,
+.f-onboard__way,
+.f-onboard__ready {
+  backdrop-filter: none;
+}
+
 /* ---------- The light theme ----------
    The light wallpaper is bright: the words turn to the wallpaper's own deep plum, the dusk under
    them becomes a soft haze of light, the glass is a brighter milk, and the one primary is the
