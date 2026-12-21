@@ -12,7 +12,11 @@ vi.mock('../host', () => ({
   listAllFiles: async () => ({ files: [] }),
   listFolder: async () => ({ entries: [] }),
 }))
-vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
+vi.mock('../icons', () => ({
+  DuplicateIcon: () => null,
+  PlusIcon: () => null,
+  RunningIcon: () => null,
+}))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 /** What a hostile diagram could make a careless renderer hand back. */

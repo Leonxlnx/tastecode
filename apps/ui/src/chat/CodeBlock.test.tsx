@@ -7,7 +7,11 @@ import { counted, keptPaint, paint, STREAM_MS } from './highlight'
 import { Markdown } from './Markdown'
 
 vi.mock('./store', () => ({ openLink: () => {} }))
-vi.mock('../icons', () => ({ PlusIcon: () => null, RunningIcon: () => null }))
+vi.mock('../icons', () => ({
+  DuplicateIcon: () => null,
+  PlusIcon: () => null,
+  RunningIcon: () => null,
+}))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 let page: HTMLDivElement

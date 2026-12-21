@@ -28,6 +28,7 @@ vi.mock('../host', () => ({
   },
 }))
 vi.mock('../icons', () => ({
+  DuplicateIcon: () => null,
   PlusIcon: () => null,
   RunningIcon: () => null,
   BrowserIcon: () => null,
