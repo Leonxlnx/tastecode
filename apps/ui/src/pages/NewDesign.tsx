@@ -95,7 +95,6 @@ import { ZoomPill } from '../ZoomPill'
 import { ImagePeek } from '../ImagePeek'
 import { ProfileMenu } from '../ProfileMenu'
 import { watchChats } from '../signals'
-import { UpdateButton } from '../UpdateButton'
 import {
   loadPanel,
   paneForKey,
@@ -1105,7 +1104,6 @@ export function NewDesign() {
               </svg>
             </button>
             <div className="nd-top__actions">
-              <UpdateButton />
               <button
                 className="nd-top__icon"
                 aria-label="Search"
@@ -1148,7 +1146,8 @@ export function NewDesign() {
           {/* The agents: connect them, and news of a limit (AgentsCard.tsx). */}
           {/* Its Accounts button: the agents' accounts (Settings › Agents). */}
           <AgentsCard onOpen={() => openSettings('agents')} />
-          {/* TasteCode's: Settings at the sidebar's foot (features/sidebar/SettingsRow.tsx). */}
+          {/* TasteCode's: Settings at the sidebar's foot, with the update over it while there's
+              news (features/sidebar/SettingsRow.tsx, UpdateRow.tsx). */}
           <SettingsRow
             open={active === 'settings'}
             onToggle={() => (active === 'settings' ? closeSettings() : openSettings())}

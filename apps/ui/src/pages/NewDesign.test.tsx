@@ -17,7 +17,7 @@ vi.mock('../features/sidebar/ConnectionLine', () => ({ ConnectionLine: nothing }
 vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
 vi.mock('../ImagePeek', () => ({ ImagePeek: nothing }))
 vi.mock('../ProfileMenu', () => ({ ProfileMenu: nothing }))
-vi.mock('../UpdateButton', () => ({ UpdateButton: nothing }))
+vi.mock('../features/sidebar/UpdateRow', () => ({ UpdateRow: () => <span data-update-row /> }))
 vi.mock('../WindowControls', () => ({ WindowControls: nothing }))
 vi.mock('../Tip', () => ({ Tip: nothing }))
 const tabs = vi.hoisted(() => ({ closed: 0 }))
@@ -78,6 +78,29 @@ const press = (key: string, repeat = false) =>
       }),
     )
   })
+
+describe('the update', () => {
+  it('is offered at the foot over Settings, not in the top bar, in the sidebar that shows both', async () => {
+    await act(async () => root.render(<NewDesign />))
+    const top = host.querySelector('.nd-top__actions')!
+    expect(
+      [...top.querySelectorAll('button')].map((one) => one.getAttribute('aria-label')),
+    ).toEqual(['Search'])
+    const row = host.querySelector('[data-update-row]')!
+    expect(row.parentElement!.classList.contains('yl-foot')).toBe(true)
+    expect(row.nextElementSibling!.textContent).toContain('Settings')
+    // The top bar and the foot sit in one sidebar, closed and peeked together.
+    expect(row.closest('.nd-rail')).toBe(top.closest('.nd-rail'))
+  })
+
+  it('stays in the sidebar while it is closed, for the peek to show', async () => {
+    await act(async () => root.render(<NewDesign />))
+    const toggle = host.querySelector<HTMLButtonElement>('.nd-toggle')!
+    await act(async () => toggle.click())
+    expect(host.querySelector('.nd')!.getAttribute('data-rail')).toBe('closed')
+    expect(host.querySelector('.nd-rail [data-update-row]')).toBeTruthy()
+  })
+})
 
 describe('the line above the chat box', () => {
   const line = () =>
