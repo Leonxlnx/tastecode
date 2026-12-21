@@ -111,13 +111,13 @@ describe('Settings › Appearance', () => {
   it('shows the gradient framings as pictures, moves the choice with the arrows, and has Motion for the gradient', async () => {
     const config = await open()
     const tiles = [...page.querySelectorAll<HTMLElement>('.yl-bg__look')]
-    expect(tiles.map((t) => t.textContent)).toEqual(['Logo', 'Corner', 'Horizon'])
+    expect(tiles.map((t) => t.textContent)).toEqual(['Logo', 'Side', 'Horizon'])
     expect(tiles.every((t) => t.querySelector('img')?.getAttribute('src'))).toBe(true)
     await act(async () => {
       tiles[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     })
-    expect(config.backdrop().look).toBe('corner')
-    expect(checked('Gradient')).toBe('Corner')
+    expect(config.backdrop().look).toBe('side')
+    expect(checked('Gradient')).toBe('Side')
     // The gradient lives unless Motion is off; Drift is a picture's effect only.
     const motion = named('switch', 'Motion')
     expect(motion?.getAttribute('aria-checked')).toBe('true')

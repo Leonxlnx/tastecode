@@ -16,12 +16,12 @@ import type { DitherPalette } from './field'
  */
 export type BackdropSource = 'gradient' | 'pattern' | 'picture' | 'off'
 /** How the icon's ground is framed in the page (ground.ts FRAMINGS, GradientBackdrop). */
-export type GradientLook = 'logo' | 'corner' | 'horizon'
-export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'corner', 'horizon']
+export type GradientLook = 'logo' | 'side' | 'horizon'
+export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'side', 'horizon']
 /** The framings offered in Settings, first the default. */
 export const GRADIENT_CHOICES: readonly { id: GradientLook; label: string }[] = [
   { id: 'logo', label: 'Logo' },
-  { id: 'corner', label: 'Corner' },
+  { id: 'side', label: 'Side' },
   { id: 'horizon', label: 'Horizon' },
 ]
 /** A layer over the gradient or the picture (BackdropEffect). */
