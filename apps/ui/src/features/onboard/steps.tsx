@@ -345,13 +345,10 @@ function AgentTile({
       </span>
     ) : cancel ? (
       <>
-        {terminal?.url && !code && (
-          <button
-            className="f-onboard__mini"
-            data-later={!long || undefined}
-            tabIndex={long ? undefined : -1}
-            onClick={() => openPage(terminal.url!)}
-          >
+        {/* After a long wait the page can be opened again; until then the working sign. Only one
+            of the two takes the place, so the name keeps its width (the row is narrow). */}
+        {terminal?.url && !code && long && (
+          <button className="f-onboard__mini" onClick={() => openPage(terminal.url!)}>
             Open again
           </button>
         )}
@@ -361,7 +358,7 @@ function AgentTile({
           </button>
         )}
         {/* The main UI's working sign with its track, so it reads at a glance on the glass. */}
-        {!code && <RunningIcon kind="loop" />}
+        {!code && !long && <RunningIcon kind="loop" />}
         <button
           ref={stop}
           className="f-onboard__mini"
