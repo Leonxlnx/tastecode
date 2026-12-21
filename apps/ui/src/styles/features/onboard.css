@@ -2309,6 +2309,71 @@ button.f-onboard__btn:hover,
   color: #fff;
 }
 
+/* ---------- Round 5 ----------
+   A soft light of the logo's own hues sits behind the column (in the veil, the first start's own
+   layer, not the wallpaper), so the glass has colour to take up wherever the wallpaper is navy;
+   the dusk under the words stays. The action bar's first row keeps its height while chats come
+   in (no jump of the dots); the bring-in status stands centred; the welcome's button is at full
+   white from its first visible frame. */
+
+.f-onboard__veil {
+  background:
+    radial-gradient(
+      ellipse 34% 40% at 50% 50%,
+      rgb(150 70 220 / 26%) 0%,
+      rgb(120 50 190 / 14%) 45%,
+      rgb(90 30 160 / 0%) 100%
+    ),
+    radial-gradient(
+      ellipse 46% 52% at 50% 46%,
+      rgb(16 8 42 / 40%) 0%,
+      rgb(16 8 42 / 24%) 48%,
+      rgb(16 8 42 / 0%) 100%
+    ),
+    linear-gradient(rgb(16 8 42 / 10%), rgb(16 8 42 / 10%));
+}
+
+.f-onboard__tiles,
+.yl-ip[data-surface='bare'] .yl-ip__rows-box,
+.f-onboard__way,
+.f-onboard__ready {
+  backdrop-filter: blur(22px) saturate(170%);
+}
+
+.f-onboard__foot {
+  grid-template-rows: minmax(48px, auto) auto;
+}
+
+.f-onboard__start,
+.f-onboard__end {
+  align-items: center;
+  min-height: 48px;
+}
+
+@keyframes f-onboard-arrive-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+
+  30% {
+    opacity: 1;
+  }
+}
+
+.f-onboard--window[data-first] .f-onboard__step[data-hero] .f-onboard__hero-acts,
+.f-onboard__step[data-enter='first'][data-hero] .f-onboard__hero-acts {
+  animation: f-onboard-arrive-up 700ms var(--ease-out) 1800ms both;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__face[data-face='status'] {
+  justify-content: center;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__said {
+  font-size: 16px;
+}
+
 /* ---------- The light theme ----------
    The light wallpaper is bright: the words turn to the wallpaper's own deep plum, the dusk under
    them becomes a soft haze of light, the glass is a brighter milk, and the one primary is the

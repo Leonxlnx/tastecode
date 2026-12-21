@@ -340,6 +340,12 @@
   animation: yl-ip-breathe 1600ms ease-in-out infinite;
 }
 
+/* The ring of the row under way, bright enough to be seen on the glass. */
+.yl-ip[data-surface='bare'] .yl-ip__ring {
+  color: #fff;
+  opacity: 0.9;
+}
+
 /* Done: the tick draws itself. */
 @keyframes yl-ip-draw {
   from {
