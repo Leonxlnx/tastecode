@@ -109,6 +109,16 @@
   width: 100%;
 }
 
+/* Hovered, the nav rows show only the shared hover layer (desktop.css), not the base row's
+   ground under it as well; the foot's rows the same, so Settings hovers as New chat does. */
+:root .nd .yl-foot .nd-nav__item {
+  transition: background-color var(--dur-hover) ease;
+}
+
+.nd .yl-foot .yl-foot__settings:not([data-on]):hover {
+  background-color: transparent;
+}
+
 .yl-foot__settings[data-on] {
   color: var(--nd-active-text);
   background-color: var(--nd-active-bg);
