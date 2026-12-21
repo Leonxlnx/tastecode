@@ -41,7 +41,7 @@ const easeOut = () => token('--ease-out', 'cubic-bezier(0.23, 1, 0.32, 1)')
 const dock = () => token('--ease-dock', 'cubic-bezier(0.45, 0, 0.2, 1)')
 
 /** How long the leaving words take; the new words wait this long (onboard.css, --f-onboard-out). */
-export const WORDS_OUT_MS = 180
+export const WORDS_OUT_MS = 150
 
 /** When the six marks start to gather on the first paint: after the light, the app's mark and
     the promise (onboard.css times those to this). */
@@ -125,7 +125,8 @@ export function placeFlock(
       el.animate(
         [{ transform: fromTransform || transformOf(was) }, { transform: transformOf(to) }],
         // Everything else holds still for a beat, then the mark travels slowly enough to follow.
-        { duration: 600, delay: 40, easing: rail(), fill: 'backwards' },
+        // Once the old words are nearly gone, on an even ease, slow enough to follow.
+        { duration: 620, delay: 120, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'backwards' },
       )
     } else if (to) {
       // Back into the flow (a step that has a place for it again): it appears in place.
@@ -203,7 +204,8 @@ export function wordsOut(
       { opacity: 1, transform: 'none' },
       { opacity: 0, transform: `translateY(${-dir * 12}px)` },
     ],
-    { duration: WORDS_OUT_MS, easing: dock(), fill: 'forwards' },
+    // Out quickly (most of the fade at the start): never a double exposure with what arrives.
+    { duration: WORDS_OUT_MS, easing: easeOut(), fill: 'forwards' },
   )
   move.onfinish = () => copy.remove()
   return copy

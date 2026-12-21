@@ -244,6 +244,14 @@ export function Onboarding({
       )
       .map((choice) => choice.id),
   )
+  // Waiting for the person to finish signing in: the mark breathes (a waiting state may live).
+  const waiting = new Set(
+    roster
+      .filter((choice) =>
+        agents.find((one) => one.id === choice.id)?.accounts.some((one) => one.signingIn),
+      )
+      .map((choice) => choice.id),
+  )
 
   const liveStep = () =>
     box.current?.querySelector<HTMLElement>('.f-onboard__step:not(.f-onboard__echo)') ?? null
@@ -463,6 +471,7 @@ export function Onboarding({
             data-mark={choice.id}
             data-agent={choice.id}
             data-signed={signed.has(choice.id) || undefined}
+            data-waiting={waiting.has(choice.id) || undefined}
             data-recessed={(step === 'agents' && !signed.has(choice.id)) || undefined}
             style={{ opacity: 0 }}
           >

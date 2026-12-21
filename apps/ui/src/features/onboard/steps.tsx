@@ -127,7 +127,12 @@ function welcomeView(moves: StepMoves): StepView {
 
 /** The app's mark above the welcome's name. */
 export function WelcomeMark() {
-  return <img className="f-onboard__mark" src={logo} alt={PRODUCT_NAME} draggable={false} />
+  // The wrap carries the one bloom of light the mark arrives with on the first paint.
+  return (
+    <span className="f-onboard__mark-wrap">
+      <img className="f-onboard__mark" src={logo} alt={PRODUCT_NAME} draggable={false} />
+    </span>
+  )
 }
 
 /** How a row reads: `ready` (a check), `busy` (it works on it), `idle` (quiet words), `problem`. */
@@ -263,6 +268,13 @@ function AgentTile({
   const account = agent?.accounts.find((one) => one.id === agent.active)
   const [pressed, press] = usePressed(account)
   const found = rowState(choice, agent, run)
+  // Signed in while this tile is up (not already signed in when it came): its moment plays once.
+  const [landed, setLanded] = useState(false)
+  const toneWas = useRef(found.tone)
+  useEffect(() => {
+    if (found.tone === 'ready' && toneWas.current !== 'ready') setLanded(true)
+    toneWas.current = found.tone
+  }, [found.tone])
   const state: RowState =
     pressed && agent && account
       ? {
@@ -365,7 +377,13 @@ function AgentTile({
       <RunningIcon kind="chase" />
     ) : null
   return (
-    <li className="f-onboard__tile" data-tone={state.tone} data-agent={choice.id}>
+    <li
+      className="f-onboard__tile"
+      data-tone={state.tone}
+      data-agent={choice.id}
+      data-landed={(landed && state.tone === 'ready') || undefined}
+    >
+      <span className="f-onboard__tile-light" aria-hidden />
       {onMain && (
         <button
           ref={hit}
