@@ -15,9 +15,15 @@ import type { DitherPalette } from './field'
  * (picture.ts), or nothing.
  */
 export type BackdropSource = 'gradient' | 'pattern' | 'picture' | 'off'
-/** The gradient's picture (GradientBackdrop): the logo's ground, deeper, or from the corner. */
-export type GradientLook = 'logo' | 'bright' | 'deeper' | 'corner'
-export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'bright', 'deeper', 'corner']
+/** How the icon's ground is framed in the page (ground.ts FRAMINGS, GradientBackdrop). */
+export type GradientLook = 'logo' | 'side' | 'horizon'
+export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'side', 'horizon']
+/** The framings offered in Settings, first the default. */
+export const GRADIENT_CHOICES: readonly { id: GradientLook; label: string }[] = [
+  { id: 'logo', label: 'Logo' },
+  { id: 'side', label: 'Side' },
+  { id: 'horizon', label: 'Horizon' },
+]
 /** A layer over the gradient or the picture (BackdropEffect). */
 export type BackdropEffect = 'none' | 'grain' | 'dither' | 'drift'
 export const BACKDROP_EFFECTS: readonly BackdropEffect[] = ['none', 'grain', 'dither', 'drift']
@@ -35,6 +41,8 @@ export interface BackdropConfig {
   /** The layer over the gradient or the picture, and its strength 0-100. */
   effect: BackdropEffect
   effectAmount: number
+  /** The gradient holds still instead of living (it is still anyway with reduced motion). */
+  still: boolean
   pattern: BackdropPattern
   style: BackdropStyle
   /** Strength on the New chat page, 0–100 (0 draws nothing). */
@@ -63,6 +71,7 @@ const BASE: BackdropConfig = {
   look: 'logo',
   effect: 'none',
   effectAmount: 60,
+  still: false,
   pattern: 'streaks',
   style: 'dither',
   amount: 8,
@@ -178,6 +187,7 @@ export function normalizeBackdrop(input: unknown): BackdropConfig {
     look: pick(o['look'], GRADIENT_LOOKS, d.look),
     effect: pick(o['effect'], BACKDROP_EFFECTS, d.effect),
     effectAmount: round(o['effectAmount'], 0, 100, d.effectAmount),
+    still: typeof o['still'] === 'boolean' ? o['still'] : d.still,
     pattern: pick(o['pattern'], BACKDROP_PATTERNS, d.pattern),
     style: pick(o['style'], BACKDROP_STYLES, d.style),
     amount: round(o['amount'], 0, 100, d.amount),
@@ -211,6 +221,7 @@ export const presetOf = (cfg: BackdropConfig) =>
       look: one.config.look,
       effect: one.config.effect,
       effectAmount: one.config.effectAmount,
+      still: one.config.still,
     }),
   )
 

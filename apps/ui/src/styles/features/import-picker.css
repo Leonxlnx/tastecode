@@ -70,6 +70,46 @@
   margin-inline: -12px;
 }
 
+/* Bare on the first start's wallpaper: the rows are one sheet of milky glass (a translucent white
+   fill and a lit top edge, no blur), the head stands on the wallpaper above it, the words white. */
+.yl-ip[data-surface='bare'] {
+  --nd-text: #fff;
+  --nd-text-2: rgb(255 255 255 / 78%);
+  --nd-text-3: rgb(255 255 255 / 64%);
+  --nd-row-hover: rgb(255 255 255 / 9%);
+  --yl-ip-row: 52px;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__card {
+  margin-inline: 0;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__head {
+  margin-inline: -12px;
+  text-shadow:
+    0 1px 2px rgb(14 8 40 / 35%),
+    0 0 24px rgb(14 8 40 / 30%);
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__rows-box {
+  padding: 6px;
+  border-radius: 18px;
+  background: rgb(255 255 255 / 9%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 22%),
+    inset 0 0 0 1px rgb(255 255 255 / 8%);
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__agent {
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: 15px;
+}
+
+.yl-ip[data-surface='bare'] .yl-ip__count {
+  font-size: 14px;
+}
+
 /* ---------- The head ---------- */
 
 .yl-ip__head {
@@ -256,6 +296,60 @@
 .yl-ip__agent:is([data-run='none'], [data-run='left']) .yl-ip__name,
 .yl-ip__agent:is([data-run='none'], [data-run='left']) .yl-ip__logo {
   opacity: 0.55;
+}
+
+/* Bringing in: the row under way fills with light by its real share (transform only); once its
+   chats are in the light settles to a quiet tint; its mark breathes while it works. */
+.yl-ip__agent {
+  position: relative;
+  isolation: isolate;
+}
+
+.yl-ip__fill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    rgb(var(--yl-fg) / 3%),
+    rgb(var(--yl-fg) / 11%) 82%,
+    rgb(var(--yl-fg) / 0%)
+  );
+  transform-origin: 0 50%;
+  transition:
+    transform 700ms var(--ease-out),
+    opacity 600ms var(--ease-out);
+}
+
+.yl-ip__agent[data-run='queued'] .yl-ip__fill {
+  opacity: 0;
+}
+
+.yl-ip__agent[data-run='in'] .yl-ip__fill {
+  opacity: 0;
+}
+
+@keyframes yl-ip-breathe {
+  50% {
+    transform: scale(1.14);
+  }
+}
+
+.yl-ip__agent[data-run='active'] .yl-ip__logo {
+  animation: yl-ip-breathe 1600ms ease-in-out infinite;
+}
+
+/* Done: the tick draws itself. */
+@keyframes yl-ip-draw {
+  from {
+    stroke-dashoffset: 13;
+  }
+}
+
+.yl-ip__tick-done path {
+  stroke-dasharray: 13;
+  animation: yl-ip-draw 480ms var(--ease-out) 120ms both;
 }
 
 /* One trailing slot of one size. */
