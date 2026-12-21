@@ -166,54 +166,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .yl-backdrop[data-drift] .yl-backdrop__pic,
-  .yl-backdrop__sweep i {
+  .yl-backdrop[data-drift] .yl-backdrop__pic {
     animation: none;
-  }
-}
-/* Drift over the gradient: the icon's inner glow near the top of the ring breathes, a little brighter
-   and larger and back (about 10 %), anchored where the icon has it, away from the content. Opacity
-   and transform only; screen, so the colours under it keep their saturation. */
-.yl-backdrop__sweep {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  mix-blend-mode: screen;
-}
-
-.yl-backdrop__sweep i {
-  position: absolute;
-  left: 21%;
-  top: -12%;
-  width: 30%;
-  height: 30%;
-  border-radius: 50%;
-  background: radial-gradient(
-    closest-side,
-    rgb(255 196 236 / 55%),
-    rgb(255 160 222 / 22%) 55%,
-    transparent
-  );
-  opacity: calc(0.55 + 0.3 * var(--yl-drift, 0.5));
-  transform: scale(0.95);
-  animation: yl-breathe 12.5s var(--ease-in-out) infinite alternate;
-  animation-play-state: paused;
-}
-
-.yl-backdrop[data-drift='on'] .yl-backdrop__sweep i {
-  animation-play-state: running;
-  will-change: transform, opacity;
-}
-
-@keyframes yl-breathe {
-  from {
-    transform: scale(0.88);
-    opacity: calc(0.4 + 0.3 * var(--yl-drift, 0.5));
-  }
-
-  to {
-    transform: scale(1.12);
-    opacity: calc(0.7 + 0.3 * var(--yl-drift, 0.5));
   }
 }
 /* Grain (BackdropEffect): one tile of still noise over the picture, soft-light so it adds texture
