@@ -3,6 +3,7 @@ import type { AppUpdater, ResolvedUpdateFileInfo, UpdateInfo } from 'electron-up
 import { Provider, type ProviderRuntimeOptions } from 'electron-updater/out/providers/Provider.js'
 import { eq, gt, lte, rcompare, valid } from 'semver'
 import { z } from 'zod'
+import type { PreviewFeed } from './preview-channel.js'
 
 export const releaseRepository = 'Leonxlnx/tastecode'
 const releasePage = `https://github.com/${releaseRepository}/releases`
@@ -31,7 +32,18 @@ type Release = z.infer<typeof releaseSchema>
 export type ReleaseAsset = z.infer<typeof assetSchema>
 export type AssetUpdateInfo = UpdateInfo & { asset: ReleaseAsset }
 export type ReleaseFetch = (url: string, init?: RequestInit) => Promise<Response>
-export type ReleaseProviderOptions = { provider: 'custom'; fetch?: ReleaseFetch }
+export type ReleaseProviderOptions = {
+  provider: 'custom'
+  fetch?: ReleaseFetch
+  /** A developer build's private feed, asked before the public one. */
+  preview?: PreviewFeed
+  /**
+   * Carries the token to api.github.com. Node's fetch, not the browser session:
+   * `redirect: 'manual'` must hand back the real redirect so the signed asset
+   * URL is fetched without the token.
+   */
+  previewFetch?: ReleaseFetch
+}
 type InstalledVersion = Pick<AppUpdater, 'currentVersion'>
 
 /** GitHub asked for the next release lookup to wait until `retryAt`. */
@@ -107,6 +119,7 @@ export function releaseUpdateInfo(
   release: Release,
   platform: string,
   arch: string,
+  repository = releaseRepository,
 ): AssetUpdateInfo {
   const version = versionFromTag(release.tag_name)
   if (!version || !release.published_at) throw new Error('Invalid release version or date.')
@@ -120,7 +133,7 @@ export function releaseUpdateInfo(
   )
   if (matches.length !== 1) throw new Error(`The newest release is missing ${name}.`)
   const asset = assetSchema.parse(matches[0])
-  const expected = `https://github.com/${releaseRepository}/releases/download/${encodeURIComponent(release.tag_name)}/${encodeURIComponent(name)}`
+  const expected = `https://github.com/${repository}/releases/download/${encodeURIComponent(release.tag_name)}/${encodeURIComponent(name)}`
   if (asset.browser_download_url !== expected)
     throw new Error(`The update asset URL does not match the ${PRODUCT_NAME} release.`)
   // GitHub supplies SHA-256, not electron-updater's required SHA-512. The download
@@ -133,10 +146,46 @@ export function assetFromUpdateInfo(info: UpdateInfo): ReleaseAsset {
   return assetSchema.parse(info.asset)
 }
 
+/** Where an update's bytes come from, and the fetch that may get them. */
+export type AssetSource = { url: string; fetch: ReleaseFetch }
+
+/** A private preview release: its asset is fetched through the API, with the token. */
+export type PreviewUpdateInfo = AssetUpdateInfo & { previewAsset: string }
+
+const apiVersion = { 'X-GitHub-Api-Version': '2022-11-28' }
+
+/**
+ * The API address of a preview asset in `repository`. Only this address ever
+ * receives the token; GitHub answers it with a redirect to signed storage.
+ */
+export function previewAssetUrl(release: Release, name: string, repository: string): string {
+  const prefix = `https://api.github.com/repos/${repository}/releases/assets/`
+  const match = release.assets.find(
+    (asset) =>
+      typeof asset === 'object' && asset !== null && 'name' in asset && asset.name === name,
+  )
+  const url = typeof match === 'object' && match !== null && 'url' in match ? match.url : undefined
+  if (typeof url !== 'string' || !url.startsWith(prefix) || !/^\d+$/.test(url.slice(prefix.length)))
+    throw new Error(`The update asset URL does not match the ${PRODUCT_NAME} release.`)
+  return url
+}
+
+function previewAssetOf(info: UpdateInfo): string | undefined {
+  return 'previewAsset' in info && typeof info.previewAsset === 'string'
+    ? info.previewAsset
+    : undefined
+}
+
 export class GitHubReleaseProvider extends Provider<UpdateInfo> {
   private readonly platform: string
   private readonly fetch: ReleaseFetch
   private releaseList: { checkedAt: number; latest: UpdateInfo } | undefined
+  readonly #preview: PreviewFeed | undefined
+  readonly #previewFetch: ReleaseFetch
+  // The token of the check whose private answer may be downloaded next. A
+  // private field, so no log, JSON or state object can reach it, and it is
+  // replaced at every check.
+  #previewToken: string | undefined
 
   constructor(
     options: ReleaseProviderOptions,
@@ -146,6 +195,129 @@ export class GitHubReleaseProvider extends Provider<UpdateInfo> {
     super({ ...runtime, isUseMultipleRangeRequest: false })
     this.platform = runtime.platform
     this.fetch = options.fetch ?? fetch
+    this.#preview = options.preview
+    this.#previewFetch = options.previewFetch ?? fetch
+  }
+
+  /**
+   * Where the bytes of `info` come from and the fetch that may get them. A
+   * public release downloads exactly as before. A preview asset asks the API
+   * with the token, without following the redirect, then fetches the signed
+   * storage address through the normal session without the token.
+   */
+  assetSource(info: UpdateInfo, publicFetch: ReleaseFetch): AssetSource {
+    const asset = assetFromUpdateInfo(info)
+    const apiUrl = previewAssetOf(info)
+    if (!apiUrl) return { url: asset.browser_download_url, fetch: publicFetch }
+    const token = this.#previewToken
+    const previewFetch = this.#previewFetch
+    return {
+      url: apiUrl,
+      fetch: async (url, init) => {
+        const refused = (status: number) =>
+          new Error(`GitHub answered the update download with HTTP ${status}.`)
+        if (!token || url !== apiUrl) throw refused(401)
+        let response: Response
+        try {
+          response = await previewFetch(apiUrl, {
+            headers: {
+              Accept: 'application/octet-stream',
+              Authorization: `Bearer ${token}`,
+              ...apiVersion,
+            },
+            redirect: 'manual',
+            ...(init?.signal ? { signal: init.signal } : {}),
+          })
+        } catch {
+          // The cause is dropped on purpose: nothing from a request that
+          // carried the token travels on.
+          throw new Error('GitHub could not be reached to download the update.')
+        }
+        const location = response.headers.get('location')
+        await response.body?.cancel().catch(() => {})
+        if (response.status < 300 || response.status > 399 || !location)
+          throw refused(response.status)
+        const target = new URL(location, apiUrl)
+        if (target.protocol !== 'https:') throw refused(response.status)
+        return publicFetch(target.href, init)
+      },
+    }
+  }
+
+  async getLatestVersion(): Promise<UpdateInfo> {
+    return (await this.previewLatest()) ?? this.publicLatest()
+  }
+
+  /**
+   * The private feed's answer, or undefined when this build has no preview
+   * feed, no token came back, or the feed did not answer with a release. Once
+   * it has answered, its newest release decides alone: a preview build never
+   * "updates" to an older public release.
+   */
+  private async previewLatest(): Promise<UpdateInfo | undefined> {
+    this.#previewToken = undefined
+    const feed = this.#preview
+    if (!feed) return undefined
+    const token = await feed.token().catch(() => undefined)
+    if (!token) return undefined
+    const rows = await this.previewReleases(feed.repository, token)
+    if (!rows) return undefined
+    let latest: Release
+    try {
+      latest = selectLatestRelease(rows)
+    } catch {
+      return undefined
+    }
+    const current = this.installed.currentVersion.version
+    const version = versionFromTag(latest.tag_name)!
+    if (!gt(version, current))
+      return {
+        version: current,
+        files: [],
+        path: '',
+        sha512: '',
+        releaseDate: new Date().toISOString(),
+      }
+    const info = releaseUpdateInfo(latest, this.platform, process.arch, feed.repository)
+    const preview: PreviewUpdateInfo = {
+      ...info,
+      previewAsset: previewAssetUrl(latest, info.asset.name, feed.repository),
+    }
+    this.#previewToken = token
+    return preview
+  }
+
+  /** Every release row of the private repository, or undefined for any failure. */
+  private async previewReleases(repository: string, token: string): Promise<unknown[] | undefined> {
+    const rows: unknown[] = []
+    for (let page = 1; page <= 10; page++) {
+      let response: Response
+      try {
+        response = await this.#previewFetch(
+          `https://api.github.com/repos/${repository}/releases?per_page=100&page=${page}`,
+          {
+            headers: {
+              Accept: 'application/vnd.github+json',
+              Authorization: `Bearer ${token}`,
+              ...apiVersion,
+            },
+            redirect: 'error',
+            signal: AbortSignal.timeout(20_000),
+          },
+        )
+      } catch {
+        return undefined
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {})
+        return undefined
+      }
+      const pageRows: unknown = await response.json().catch(() => undefined)
+      if (!Array.isArray(pageRows)) return undefined
+      rows.push(...pageRows)
+      if (pageRows.length < 100) return rows
+    }
+    return undefined
   }
 
   /** The response, or undefined for a 404. */
@@ -170,7 +342,7 @@ export class GitHubReleaseProvider extends Provider<UpdateInfo> {
     return response
   }
 
-  async getLatestVersion(): Promise<UpdateInfo> {
+  private async publicLatest(): Promise<UpdateInfo> {
     const current = this.installed.currentVersion.version
     // Installs behind one office or VPN address share GitHub's unauthenticated
     // API limit of 60 requests an hour, and a 304 still counts. The release
