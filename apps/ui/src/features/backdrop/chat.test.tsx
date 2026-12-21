@@ -4,10 +4,14 @@ import { createRoot } from 'react-dom/client'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 vi.mock('./cues', () => ({ useGroundCues: () => {} }))
+vi.mock('./Backdrop', () => ({ Backdrop: () => null }))
 vi.mock('./GradientBackdrop', () => ({
   GradientBackdrop: ({ look }: { look: string }) => <div data-ground={look} />,
   GRADIENT_PICTURES: {},
 }))
+
+// Transformed while the file is collected, so the first case's timeout does not pay for it.
+import './home'
 
 beforeAll(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
