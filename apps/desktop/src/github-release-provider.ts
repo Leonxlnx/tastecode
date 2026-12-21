@@ -107,6 +107,7 @@ export function releaseUpdateInfo(
   release: Release,
   platform: string,
   arch: string,
+  repository = releaseRepository,
 ): AssetUpdateInfo {
   const version = versionFromTag(release.tag_name)
   if (!version || !release.published_at) throw new Error('Invalid release version or date.')
@@ -120,7 +121,7 @@ export function releaseUpdateInfo(
   )
   if (matches.length !== 1) throw new Error(`The newest release is missing ${name}.`)
   const asset = assetSchema.parse(matches[0])
-  const expected = `https://github.com/${releaseRepository}/releases/download/${encodeURIComponent(release.tag_name)}/${encodeURIComponent(name)}`
+  const expected = `https://github.com/${repository}/releases/download/${encodeURIComponent(release.tag_name)}/${encodeURIComponent(name)}`
   if (asset.browser_download_url !== expected)
     throw new Error(`The update asset URL does not match the ${PRODUCT_NAME} release.`)
   // GitHub supplies SHA-256, not electron-updater's required SHA-512. The download
