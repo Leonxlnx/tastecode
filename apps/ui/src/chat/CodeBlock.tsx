@@ -184,10 +184,10 @@ export function CodeBlock({
             )
           }}
         >
-          <span className="f-code-icon" key={String(copied)} aria-hidden>
+          <span className="f-code-icon" key={`icon-${copied}`} aria-hidden>
             {copied ? <CheckIcon size={12} /> : <DuplicateIcon size={12} />}
           </span>
-          <span className="f-code-word" key={String(copied)}>
+          <span className="f-code-word" key={`word-${copied}`}>
             {copied ? 'Copied' : 'Copy'}
           </span>
         </button>
