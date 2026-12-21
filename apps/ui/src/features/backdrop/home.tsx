@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { useBackdropAwake } from './awake'
 import { BackdropEffect } from './BackdropEffect'
-import { useGroundCues } from './cues'
+import { GroundCues } from './GroundCues'
 import { useBackdrop } from './config'
 import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
@@ -22,13 +22,15 @@ export function HomeBackdrop() {
   // motion, hidden, unfocused or left alone).
   const alive = gradient && !cfg.still && cfg.effect !== 'dither'
   const moving = useBackdropAwake(drift || alive)
-  useGroundCues(alive)
   const pictureUrl = usePictureUrl()
   if (cfg.source === 'gradient' || cfg.source === 'picture') {
     return (
       <>
         {gradient ? (
-          <GradientBackdrop look={cfg.look} alive={alive && moving} />
+          <>
+            <GradientBackdrop look={cfg.look} alive={alive && moving} />
+            <GroundCues on={alive} />
+          </>
         ) : (
           <PictureBackdrop
             url={pictureUrl}
@@ -62,11 +64,11 @@ export function HomeBackdrop() {
 export function ChatBackdrop() {
   const cfg = useBackdrop()
   const on = cfg.source === 'gradient' && cfg.behindChats
-  useGroundCues(on)
   if (!on) return null
   return (
     <div className="yl-backdrop-chat" aria-hidden>
       <GradientBackdrop look={cfg.look} />
+      <GroundCues on />
     </div>
   )
 }

@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
-vi.mock('./cues', () => ({ useGroundCues: () => {} }))
+vi.mock('./GroundCues', () => ({ GroundCues: () => null }))
 vi.mock('./Backdrop', () => ({ Backdrop: () => null }))
 vi.mock('./GradientBackdrop', () => ({
   GradientBackdrop: ({ look }: { look: string }) => <div data-ground={look} />,
