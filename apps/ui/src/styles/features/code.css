@@ -390,3 +390,14 @@
   flex: none;
   display: block;
 }
+
+/* Copy turning into Copied: the word arrives with its tick, a short rise from under the line. */
+.f-code-word {
+  animation: yl-th-in 200ms var(--nd-glide) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-code-word {
+    animation: none;
+  }
+}

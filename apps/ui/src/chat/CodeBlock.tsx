@@ -187,7 +187,9 @@ export function CodeBlock({
           <span className="f-code-icon" key={String(copied)} aria-hidden>
             {copied ? <CheckIcon size={12} /> : <DuplicateIcon size={12} />}
           </span>
-          {copied ? 'Copied' : 'Copy'}
+          <span className="f-code-word" key={String(copied)}>
+            {copied ? 'Copied' : 'Copy'}
+          </span>
         </button>
       </span>
       <pre style={wrap ? { whiteSpace: 'pre-wrap' } : undefined}>
