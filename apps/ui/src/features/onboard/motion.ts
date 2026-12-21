@@ -41,7 +41,7 @@ const easeOut = () => token('--ease-out', 'cubic-bezier(0.23, 1, 0.32, 1)')
 const dock = () => token('--ease-dock', 'cubic-bezier(0.45, 0, 0.2, 1)')
 
 /** How long the leaving words take; the new words wait this long (onboard.css, --f-onboard-out). */
-export const WORDS_OUT_MS = 180
+export const WORDS_OUT_MS = 150
 
 /** When the six marks start to gather on the first paint: after the light, the app's mark and
     the promise (onboard.css times those to this). */
@@ -125,7 +125,22 @@ export function placeFlock(
       el.animate(
         [{ transform: fromTransform || transformOf(was) }, { transform: transformOf(to) }],
         // Everything else holds still for a beat, then the mark travels slowly enough to follow.
-        { duration: 600, delay: 40, easing: rail(), fill: 'backwards' },
+        // Once the old words are nearly gone, on an even ease, slow enough to follow. Into the
+        // small group above a later step's title the trip is shorter, and that title waits for it
+        // (onboard.css), so a mark never crosses the words.
+        to.size < 24
+          ? {
+              duration: 520,
+              delay: 60,
+              easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
+              fill: 'backwards',
+            }
+          : {
+              duration: 620,
+              delay: 120,
+              easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
+              fill: 'backwards',
+            },
       )
     } else if (to) {
       // Back into the flow (a step that has a place for it again): it appears in place.
@@ -160,9 +175,12 @@ export function resizeSurface(surface: HTMLElement, from: number, to: number) {
 export function moveFoot(foot: HTMLElement, from: number, to: number) {
   if (stillMotion() || Math.abs(from - to) < 1) return
   for (const one of foot.getAnimations?.() ?? []) if (one.id === 'f-onboard-foot') one.cancel()
+  // It holds for a beat first, so it never travels across the words that are still leaving.
   const move = foot.animate([{ transform: `translateY(${from - to}px)` }, { transform: 'none' }], {
     duration: 600,
+    delay: 220,
     easing: rail(),
+    fill: 'backwards',
   })
   move.id = 'f-onboard-foot'
 }
@@ -200,7 +218,8 @@ export function wordsOut(
       { opacity: 1, transform: 'none' },
       { opacity: 0, transform: `translateY(${-dir * 12}px)` },
     ],
-    { duration: WORDS_OUT_MS, easing: dock(), fill: 'forwards' },
+    // Out quickly (most of the fade at the start): never a double exposure with what arrives.
+    { duration: WORDS_OUT_MS, easing: easeOut(), fill: 'forwards' },
   )
   move.onfinish = () => copy.remove()
   return copy
@@ -271,9 +290,10 @@ export function leaveInto(
         : `translate(0px, ${boxAt.height * 0.04}px) scale(1, 0.92)`
     parts.surface.style.transformOrigin = '0 0'
     parts.surface.animate(
+      // In the picked row's own glass from its first frame (the row itself leaves with the
+      // words), so the eye follows the folder into the place it becomes.
       [
-        { transform: start, opacity: 0 },
-        { opacity: 1, offset: 0.35 },
+        { transform: start, opacity: 1 },
         { transform: last, opacity: 1 },
       ],
       { duration: 700, easing: move, fill: 'forwards' },
@@ -307,8 +327,8 @@ export function leaveInto(
   const end = parts.dialog.animate([{ opacity: 1 }, { opacity: 0 }], {
     // The layer lets go while the surface lands, so the real chat box (same material) shows
     // through as it arrives: never an empty slab.
-    duration: 320,
-    delay: 380,
+    duration: 340,
+    delay: 340,
     easing: out,
     fill: 'forwards',
   })

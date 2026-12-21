@@ -48,6 +48,8 @@ export type StepAction = {
   aria?: string
   /** Drawn as the quiet way on, not the white primary. */
   quiet?: boolean
+  /** Not a button: what is under way, in the primary's place (chats being brought in). */
+  working?: boolean
 }
 
 export type StepView = {
@@ -127,7 +129,12 @@ function welcomeView(moves: StepMoves): StepView {
 
 /** The app's mark above the welcome's name. */
 export function WelcomeMark() {
-  return <img className="f-onboard__mark" src={logo} alt={PRODUCT_NAME} draggable={false} />
+  // The wrap carries the one bloom of light the mark arrives with on the first paint.
+  return (
+    <span className="f-onboard__mark-wrap">
+      <img className="f-onboard__mark" src={logo} alt={PRODUCT_NAME} draggable={false} />
+    </span>
+  )
 }
 
 /** How a row reads: `ready` (a check), `busy` (it works on it), `idle` (quiet words), `problem`. */
@@ -263,6 +270,13 @@ function AgentTile({
   const account = agent?.accounts.find((one) => one.id === agent.active)
   const [pressed, press] = usePressed(account)
   const found = rowState(choice, agent, run)
+  // Signed in while this tile is up (not already signed in when it came): its moment plays once.
+  const [landed, setLanded] = useState(false)
+  const toneWas = useRef(found.tone)
+  useEffect(() => {
+    if (found.tone === 'ready' && toneWas.current !== 'ready') setLanded(true)
+    toneWas.current = found.tone
+  }, [found.tone])
   const state: RowState =
     pressed && agent && account
       ? {
@@ -365,7 +379,13 @@ function AgentTile({
       <RunningIcon kind="chase" />
     ) : null
   return (
-    <li className="f-onboard__tile" data-tone={state.tone} data-agent={choice.id}>
+    <li
+      className="f-onboard__tile"
+      data-tone={state.tone}
+      data-agent={choice.id}
+      data-landed={(landed && state.tone === 'ready') || undefined}
+    >
+      <span className="f-onboard__tile-light" aria-hidden />
       {onMain && (
         <button
           ref={hit}
@@ -420,7 +440,7 @@ function AgentList() {
   if (!setup.known)
     return (
       <p className="f-onboard__looking" role="status">
-        <RunningIcon kind="chase" /> Looking…
+        <RunningIcon kind="loop" /> Looking…
       </p>
     )
   const shown = firstStartRoster(setup.roster)
@@ -485,6 +505,14 @@ function ReadyGroup() {
 
 function useChatsView(moves: StepMoves): StepView {
   const imports = useImports()
+  const setup = useSetup()
+  const { agents } = useAgents()
+  // The agents signed in a step ago: their chats start chosen (nothing starts by itself).
+  const signedIds = firstStartRoster(setup.roster)
+    .filter((choice) =>
+      agents.find((one) => one.id === choice.id)?.accounts.some((a) => a.signedIn),
+    )
+    .map((choice) => choice.id)
   const [actions, setActions] = useState<PickerActions | null>(null)
   const offer = offerOf(imports)
   const looking = !imports.known || imports.scanning
@@ -502,7 +530,7 @@ function useChatsView(moves: StepMoves): StepView {
       lead: 'Looking for chats other agents saved on this computer.',
       body: (
         <p className="f-onboard__looking" role="status">
-          <RunningIcon kind="chase" /> Looking…
+          <RunningIcon kind="loop" /> Looking…
         </p>
       ),
       skip,
@@ -523,6 +551,7 @@ function useChatsView(moves: StepMoves): StepView {
     aside,
     body: (
       <ImportPicker
+        prefer={signedIds}
         surface="bare"
         listHeight={300}
         onActions={setActions}
@@ -533,7 +562,7 @@ function useChatsView(moves: StepMoves): StepView {
     primary: done
       ? { label: 'Continue', run: leave }
       : running
-        ? undefined
+        ? { label: 'Bringing in', run: () => {}, working: true }
         : actions
           ? { label: actions.label, run: actions.bring, disabled: actions.disabled }
           : undefined,

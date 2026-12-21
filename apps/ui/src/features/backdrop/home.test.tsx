@@ -46,9 +46,9 @@ describe('the New chat backdrop', () => {
   })
 
   it('shows the kept framing, and the default for a look that no longer exists', async () => {
-    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'gradient', look: 'side' }))
+    localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'gradient', look: 'right' }))
     await show()
-    expect(page.querySelector('.yl-backdrop--gradient')?.getAttribute('data-look')).toBe('side')
+    expect(page.querySelector('.yl-backdrop--gradient')?.getAttribute('data-look')).toBe('right')
 
     act(() => root.unmount())
     root = createRoot(page)
