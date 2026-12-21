@@ -60,10 +60,12 @@ void main() {
   // A wave of light out through the bands, and the steady light of work on the band itself.
   float band = exp(-pow((r - 212.0) / 46.0, 2.0));
   float w = wave.z * exp(-pow((r - wave.x) / wave.y, 2.0));
-  lab.x += 0.1 * w + 0.08 * glow * band;
+  lab.x += 0.1 * w + 0.06 * glow * band;
   lab.yz *= 1.0 + 0.12 * w + 0.12 * glow * band;
-  lab.x *= light;
-  lab.yz *= mix(0.6, 1.0, light);
+  // Bloom: the navy is there from the start; only the arc's light grows out of it.
+  float arc = 1.0 - smoothstep(250.0, 330.0, r);
+  lab.x *= mix(1.0, light, arc);
+  lab.yz *= mix(1.0, mix(0.6, 1.0, light), arc);
   // Light theme: the bands keep their order and hue, lifted to a pale sky dark text reads on.
   lab.x = mix(lab.x, 0.86 + 0.12 * lab.x, pale);
   float chroma = length(lab.yz);
@@ -383,7 +385,7 @@ export class Ground {
     let swell = 1
     if (this.bloomAt >= 0) {
       const b = now < this.bloomAt ? 1 : ease((now - this.bloomAt) / 1800)
-      light = 0.55 + 0.45 * b
+      light = 0.35 + 0.65 * b
       swell = 0.9 + 0.1 * b
     }
     gl.uniform2f(this.u['size']!, width, height)

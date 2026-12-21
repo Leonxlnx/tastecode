@@ -417,7 +417,7 @@ const INDIGO = (-88 * Math.PI) / 180
       if (rr > 215) {
         const dusk = Math.min(1, Math.max(0, (0.6 - L) / 0.25))
         h += Math.atan2(Math.sin(INDIGO - h), Math.cos(INDIGO - h)) * dusk
-        C = Math.max(C, 0.11 * dusk * Math.min(1, Math.max(0, (L - 0.2) / 0.12)))
+        C = Math.max(C, 0.14 * dusk * Math.min(1, Math.max(0, (L - 0.2) / 0.12)))
       }
       table[i + 1] = C * Math.cos(h)
       table[i + 2] = C * Math.sin(h)
