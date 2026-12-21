@@ -2663,6 +2663,47 @@ button.f-onboard__btn:hover,
   min-height: min(520px, calc(100vh - 260px));
 }
 
+/* The ways past stand on the wallpaper's light now (the band rises under the column): each small
+   action gets a quiet ground of the wallpaper's night colour, so its words keep 4.5:1 anywhere. */
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__hero-acts .f-onboard__skip,
+.f-onboard__go[data-quiet],
+.f-onboard__go[data-quiet]:hover {
+  border-radius: 999px;
+  background: rgb(14 8 38 / 48%);
+  color: #fff;
+  text-shadow: none;
+}
+
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__hero-acts .f-onboard__skip {
+  padding: 0 16px;
+}
+
+.f-onboard__back:hover,
+.f-onboard__skip:hover,
+.f-onboard__hero-acts .f-onboard__skip:hover,
+.f-onboard__go[data-quiet]:hover {
+  background: rgb(14 8 38 / 62%);
+}
+
+.f-onboard__dots {
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgb(14 8 38 / 36%);
+}
+
+.f-onboard__dots .f-onboard__here {
+  top: 6px;
+  left: 10px;
+}
+
+.f-onboard__box:not([data-hero]) .f-onboard__back {
+  height: 44px;
+}
+
 /* ---------- The light theme ----------
    The light wallpaper is bright: the words turn to the wallpaper's own deep plum, the dusk under
    them becomes a soft haze of light, the glass is a brighter milk, and the one primary is the
@@ -2731,6 +2772,15 @@ button.f-onboard__btn:hover,
 
 :root[data-theme='light'] .f-onboard__flock-ghost {
   background: #23103f;
+}
+
+:root[data-theme='light'] :is(.f-onboard__back, .f-onboard__skip, .f-onboard__go[data-quiet]) {
+  background: rgb(255 255 255 / 62%);
+  color: var(--f-onboard-ink);
+}
+
+:root[data-theme='light'] .f-onboard__dots {
+  background: rgb(255 255 255 / 50%);
 }
 
 :root[data-theme='light'] .f-onboard__dot {
