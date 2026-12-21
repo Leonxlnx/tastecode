@@ -280,6 +280,7 @@ export class DemoServer {
         role: 'user',
         status: 'completed',
         text: turn.prompt,
+        ...(turn.attachments ? { attachments: turn.attachments } : {}),
         createdAt: startedAt,
       },
     })

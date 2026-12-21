@@ -791,12 +791,6 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   overflow-wrap: anywhere;
 }
 
-/* TasteCode's: prose keeps a reading measure of about 75 characters; code blocks, tables,
-   pictures and diagrams still use the column's whole width. */
-.yl-md > :is(p, ul, ol, blockquote, h2, h3, h4, h5, h6) {
-  max-width: 660px;
-}
-
 .yl-md > :first-child {
   margin-top: 0;
 }
@@ -5270,15 +5264,26 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin-top: 0;
 }
 
-/* A short turn's "Worked for" line (no steps to open, so no chevron) starts where a longer
-   turn's does, after the chevron's place, so the two forms line up. */
-.yl-work__head:not(:has(.yl-tl__chev)) .yl-tl__detail {
-  margin-left: 24px;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .yl-act__said,
   .f-code-icon {
     animation: none;
   }
+}
+
+/* A prompt's pictures and files on a row of their own over its words (after Sable), not woven
+   into the first line of the sentence. */
+.yl-msg__bubble .yl-msg__chip + span:not(.yl-msg__chip) {
+  display: block;
+  margin-top: 6px;
+}
+
+.yl-msg__bubble .yl-msg__chip {
+  margin: 0 4px 0 -3px;
+}
+
+/* A turn's "Worked for" line starts on the column's edge in both its forms: where it can open,
+   its chevron hangs into the margin (as a list marker does) instead of pushing the words in. */
+.yl-work__head:has(.yl-tl__chev) {
+  margin-left: -22px;
 }

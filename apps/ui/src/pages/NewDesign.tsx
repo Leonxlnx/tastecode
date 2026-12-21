@@ -127,7 +127,8 @@ import { onSettingsAsk } from '../settingsAsk'
 import { SettingsRow } from '../features/sidebar/SettingsRow'
 import { onPullRequestAsk } from '../features/commit/ask'
 import { paletteActions } from '../features/entries'
-import { HomeBackdrop } from '../features/backdrop/home'
+import { ChatBackdrop, HomeBackdrop } from '../features/backdrop/home'
+import { useBackdrop } from '../features/backdrop/config'
 import { HomeLine } from '../features/home/HomeLine'
 import { FeedbackSheet } from '../Feedback'
 import type { SettingsSection } from '../Settings'
@@ -1174,6 +1175,9 @@ export function NewDesign() {
               {tab.page === 'new-chat' && <HomeBackdrop />}
               {tab.page === 'new-chat' && <HomeLine />}
               {tab.page === 'new-chat' && <Composer onSent={(sent) => turn(`chat:${sent}`)} />}
+              {/* TasteCode's: the quiet wallpaper behind a chat (Settings › Appearance › Behind chats,
+                  off by default), mounted only when on: off, nothing of it runs. */}
+              {id && <BehindChat />}
               {id && (
                 <ChatView
                   key={id}
@@ -1396,4 +1400,10 @@ export function NewDesign() {
       <FeedbackSheet />
     </div>
   )
+}
+
+/** The chat page's wallpaper, only while its setting is on (features/backdrop/home.tsx). */
+function BehindChat() {
+  const backdrop = useBackdrop()
+  return backdrop.source === 'gradient' && backdrop.behindChats ? <ChatBackdrop /> : null
 }
