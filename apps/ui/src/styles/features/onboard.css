@@ -2356,7 +2356,7 @@ button.f-onboard__btn:hover,
     transform: translateY(14px);
   }
 
-  30% {
+  14% {
     opacity: 1;
   }
 }
@@ -2566,11 +2566,11 @@ button.f-onboard__btn:hover,
   animation: f-onboard-bloom-light 1700ms var(--ease-out) 200ms both;
 }
 
-/* A later step's title waits for the signed-in marks to pass on their way into the group above
-   it (they leave at 60 ms and land at 580 ms). */
-.f-onboard__step:is([data-step='chats'], [data-step='project'])[data-enter='forward']
-  .f-onboard__title {
-  animation-delay: 460ms;
+/* The signed-in group sits under a later step's title: the marks rise from their rows into it
+   without crossing the words, and the title comes first. */
+.f-onboard__step:not([data-hero]) .f-onboard__head {
+  flex-direction: column;
+  gap: 16px;
 }
 
 /* What is under way, in the primary's place: the bar keeps its shape while chats come in. */
