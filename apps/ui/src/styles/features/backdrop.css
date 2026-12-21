@@ -487,8 +487,9 @@
   :is(.f-home-line__text, .yl-chat__note) {
   text-shadow:
     0 0 3px rgb(14 16 44 / 90%),
-    0 0 10px rgb(14 16 44 / 80%),
-    0 0 28px rgb(20 24 60 / 65%);
+    0 0 8px rgb(14 16 44 / 85%),
+    0 0 16px rgb(14 16 44 / 80%),
+    0 0 34px rgb(20 24 60 / 70%);
 }
 /* One short line under the chosen background or effect. */
 .yl-bg__hint {

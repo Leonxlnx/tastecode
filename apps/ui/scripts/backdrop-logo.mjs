@@ -556,7 +556,7 @@ for (const [name, f] of Object.entries(FRAMINGS)) {
   )
 }
 
-// ── how white text reads on each framing (printed, not written) ──
+// ── how the page's text reads on each framing (printed, not written) ──
 {
   const lum = (p) => {
     const c = srgb(...p).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
@@ -565,7 +565,7 @@ for (const [name, f] of Object.entries(FRAMINGS)) {
   // Boxes in page heights from the page's middle (x) and top (y), at the start page's 1.52 aspect.
   const boxes = {
     heading: [-0.25, 0.25, 0.27, 0.33],
-    note: [-0.45, 0.45, 0.34, 0.37],
+    note: [-0.42, 0.42, 0.34, 0.37],
     firstStart: [-0.4, 0.35, 0.25, 0.75],
   }
   for (const [name, f] of Object.entries(FRAMINGS)) {
@@ -578,10 +578,15 @@ for (const [name, f] of Object.entries(FRAMINGS)) {
           const dy = y - f.y
           let th = (Math.atan2(dy, dx) * 180) / Math.PI - f.turn
           th = ((th + 540) % 360) - 180
-          worst = Math.min(worst, 1.05 / (lum(at(Math.hypot(dx, dy) * f.scale, th)) + 0.05))
+          // White text, except the note: the page's secondary grey (#a1a1a6, luminance 0.355).
+          const text = box === 'note' ? 0.355 : 1
+          worst = Math.min(
+            worst,
+            (text + 0.05) / (lum(at(Math.hypot(dx, dy) * f.scale, th)) + 0.05),
+          )
         }
       out.push(`${box} ${worst.toFixed(2)}`)
     }
-    console.log(`white text on ${name}: ${out.join(', ')}`)
+    console.log(`text on ${name}: ${out.join(', ')}`)
   }
 }
