@@ -25,6 +25,7 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { useAgents } from '../../agents'
+import { RunningIcon } from '../../icons'
 import { useNewProject } from '../../projectDialog'
 import { ProviderLogo } from '../../ProviderLogo'
 import { HomeBackdrop } from '../backdrop/home'
@@ -72,8 +73,22 @@ function Pager({ at, count }: { at: number; count: number }) {
 
 /** The promise, word by word, so the first paint can set it in one reading pass. */
 function Words({ text }: { text: string }) {
+  // Each line rises as one, the second a beat after the first: the words of a line share its
+  // index (read once from the laid-out text, before the first paint).
+  const spans = useRef<HTMLSpanElement[]>([])
+  useLayoutEffect(() => {
+    const tops = [...new Set(spans.current.map((one) => one.offsetTop))].sort((a, b) => a - b)
+    for (const one of spans.current)
+      one.style.setProperty('--w', String(tops.indexOf(one.offsetTop) * 3))
+  }, [text])
   return text.split(' ').map((word, index, all) => (
-    <span key={index} className="f-onboard__word" style={{ '--w': index } as CSSProperties}>
+    <span
+      key={index}
+      ref={(el) => {
+        if (el) spans.current[index] = el
+      }}
+      className="f-onboard__word"
+    >
       {word}
       {index < all.length - 1 ? ' ' : ''}
     </span>
@@ -166,7 +181,13 @@ function Foot({
             {view.skip.label}
           </button>
         )}
-        {view.primary && !view.primary.disabled && (
+        {view.primary?.working && (
+          <span className="f-onboard__go" data-quiet="" data-working="" role="status">
+            <RunningIcon kind="loop" />
+            {view.primary.label}
+          </span>
+        )}
+        {view.primary && !view.primary.disabled && !view.primary.working && (
           <button
             className="f-onboard__go"
             data-primary=""
@@ -227,7 +248,11 @@ export function Onboarding({
     const foot = box.current?.querySelector<HTMLElement>('.f-onboard__foot')
     if (!foot) return void (footAt.current = null)
     const now = foot.offsetTop
-    if (footAt.current !== null) moveFoot(foot, footAt.current, now)
+    // From where it is drawn this moment (a move under way included), so a second change of the
+    // content mid-move continues the move instead of starting over.
+    const drawn = getComputedStyle(foot).transform
+    const moving = drawn && drawn !== 'none' ? new DOMMatrixReadOnly(drawn).m42 : 0
+    if (footAt.current !== null) moveFoot(foot, footAt.current + moving, now)
     footAt.current = now
   }
   // The welcome's gathering waits until its places are laid out (the steps' styles load with them).
@@ -241,6 +266,14 @@ export function Onboarding({
     roster
       .filter((choice) =>
         agents.find((one) => one.id === choice.id)?.accounts.some((one) => one.signedIn),
+      )
+      .map((choice) => choice.id),
+  )
+  // Waiting for the person to finish signing in: the mark breathes (a waiting state may live).
+  const waiting = new Set(
+    roster
+      .filter((choice) =>
+        agents.find((one) => one.id === choice.id)?.accounts.some((one) => one.signingIn),
       )
       .map((choice) => choice.id),
   )
@@ -339,6 +372,10 @@ export function Onboarding({
     const again = seen.current.has(step)
     seen.current.add(step)
     el.dataset.enter = first ? 'first' : move?.dir === -1 ? 'back' : again ? 'again' : 'forward'
+    // The first paint's light (onboard.css), keyed on the dialog itself: a :has() on the whole
+    // window made every step change re-check the tree.
+    if (first && step === 'welcome') root.current?.setAttribute('data-first', '')
+    else root.current?.removeAttribute('data-first')
     const frame = box.current
     if (frame) {
       frame.dataset.dir = move?.dir === -1 ? 'back' : 'forward'
@@ -356,10 +393,13 @@ export function Onboarding({
     followFoot()
   }, [step])
 
-  // A sign-in, a state that lights a mark, or the content growing: the marks follow.
+  // A sign-in (the ready group changes) or the roster arriving: the marks follow. Only then:
+  // finding the slots reads layout, and the stores render this many times a second while chats
+  // come in. Growth and window resizes are the ResizeObservers' (below).
+  const signedKey = [...signed].join(' ')
   useLayoutEffect(() => {
     if (shown.current === step) placeMarks('move')
-  })
+  }, [signedKey, roster.length, setup.known])
 
   // The surface follows the step's height in one move; a window resize moves nothing.
   useLayoutEffect(() => {
@@ -413,7 +453,7 @@ export function Onboarding({
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || e.defaultPrevented || typesOrActs(e.target)) return
-    if (!view.primary || view.primary.disabled) return
+    if (!view.primary || view.primary.disabled || view.primary.working) return
     e.preventDefault()
     view.primary.run()
   }
@@ -456,6 +496,7 @@ export function Onboarding({
             data-mark={choice.id}
             data-agent={choice.id}
             data-signed={signed.has(choice.id) || undefined}
+            data-waiting={waiting.has(choice.id) || undefined}
             data-recessed={(step === 'agents' && !signed.has(choice.id)) || undefined}
             style={{ opacity: 0 }}
           >
