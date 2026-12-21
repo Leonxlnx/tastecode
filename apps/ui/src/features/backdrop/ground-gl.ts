@@ -61,12 +61,22 @@ void main() {
   float band = exp(-pow((r - 212.0) / 46.0, 2.0));
   float w = wave.z * exp(-pow((r - wave.x) / wave.y, 2.0));
   lab.x += 0.1 * w + 0.06 * glow * band;
-  lab.yz *= 1.0 + 0.15 * w + 0.12 * glow * band;
-  lab.x *= light;
-  lab.yz *= mix(0.6, 1.0, light);
-  // Light theme: the bands keep their order and hue, lifted to a pale sky dark text reads on.
-  lab.x = mix(lab.x, 0.8 + 0.17 * lab.x, pale);
-  lab.yz *= mix(1.0, 0.75, pale);
+  lab.yz *= 1.0 + 0.12 * w + 0.12 * glow * band;
+  // Bloom: the navy is there from the start; only the arc's light grows out of it.
+  float arc = 1.0 - smoothstep(250.0, 330.0, r);
+  lab.x *= mix(1.0, light, arc);
+  lab.yz *= mix(1.0, mix(0.6, 1.0, light), arc);
+  // Light theme: the navy becomes a pale sky dark text reads on (never grey: it keeps a little of
+  // its blue), while the arc keeps its colour, only lifted, so the icon stays in it.
+  float chroma = length(lab.yz);
+  float skyL = 0.93 + 0.05 * lab.x;
+  float arcL = 0.62 + 0.4 * lab.x;
+  float skyC = max(chroma * 0.4, 0.03);
+  float arcC = chroma * 0.85;
+  float lifted = mix(skyL, arcL, arc);
+  float tinted = mix(skyC, arcC, arc);
+  lab.x = mix(lab.x, lifted, pale);
+  lab.yz *= mix(1.0, chroma > 0.0001 ? tinted / chroma : 1.0, pale);
   vec3 c = toSrgb(toLinear(lab)) * 255.0;
   ivec2 q = ivec2(gl_FragCoord.xy);
   vec3 n = vec3(
@@ -280,7 +290,9 @@ export class Ground {
     if (cue === 'work' || cue === 'rest') {
       this.glowTo = cue === 'work' ? 1 : 0
       this.glowFrom = calm ? this.glowTo : glowNow
-      this.glowAt = calm ? now - 10_000 : now
+      // Work begins as the wave passes: its glow arrives after the crest, so the two read apart.
+      const afterWave = cue === 'work' && this.waveAt >= 0 && now - this.waveAt < 900
+      this.glowAt = calm ? now - 10_000 : afterWave ? this.waveAt + 900 : now
     }
     this.request()
   }
@@ -292,10 +304,12 @@ export class Ground {
   }
 
   private glowValue(now: number) {
-    // Work arrives over 1.2 s and settles over 1.8 s.
-    const span = this.glowTo > this.glowFrom ? 1200 : 1800
-    if (now < this.glowAt) return this.glowTo
-    return this.glowFrom + (this.glowTo - this.glowFrom) * ease((now - this.glowAt) / span)
+    // Work arrives over 1.2 s; finishing is one slow dimming back to rest (2.4 s).
+    const span = this.glowTo > this.glowFrom ? 1200 : 2400
+    if (now < this.glowAt) return this.glowFrom
+    const t = Math.min(1, (now - this.glowAt) / span)
+    const value = this.glowFrom + (this.glowTo - this.glowFrom) * ease(t)
+    return value
   }
 
   /** Whether something time-bound runs (a wave, the bloom, a glow coming or going). */
@@ -303,7 +317,7 @@ export class Ground {
     return (
       (this.waveAt >= 0 && now - this.waveAt < 1800) ||
       (this.bloomAt >= 0 && now - this.bloomAt < 2000) ||
-      now - this.glowAt < 1800
+      now - this.glowAt < 2400
     )
   }
 
@@ -376,7 +390,7 @@ export class Ground {
     let swell = 1
     if (this.bloomAt >= 0) {
       const b = now < this.bloomAt ? 1 : ease((now - this.bloomAt) / 1800)
-      light = 0.55 + 0.45 * b
+      light = 0.35 + 0.65 * b
       swell = 0.9 + 0.1 * b
     }
     gl.uniform2f(this.u['size']!, width, height)
@@ -390,13 +404,14 @@ export class Ground {
     const w = this.waveAt >= 0 && now >= this.waveAt ? (now - this.waveAt) / 1800 : 1
     gl.uniform3f(
       this.u['wave']!,
-      120 + 300 * ease(w),
-      24,
+      120 + 300 * w,
+      30,
       w < 1 ? Math.min(1, w / 0.15) * (1 - w) ** 1.5 : 0,
     )
     const g = this.glowValue(now)
-    // While working, the glow breathes a little (4 s): alive, never a blink.
-    gl.uniform1f(this.u['glow']!, g * (0.85 + 0.15 * Math.sin((tau * now) / 4000)))
+    // While working (and only then), the glow breathes a little (4 s): alive, never a blink.
+    const breathing = this.glowTo === 1 ? 0.85 + 0.15 * Math.sin((tau * now) / 4000) : 1
+    gl.uniform1f(this.u['glow']!, g * breathing)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     if (!this.drawn) {
       this.drawn = true

@@ -487,8 +487,9 @@
   :is(.f-home-line__text, .yl-chat__note) {
   text-shadow:
     0 0 3px rgb(14 16 44 / 90%),
-    0 0 10px rgb(14 16 44 / 80%),
-    0 0 28px rgb(20 24 60 / 65%);
+    0 0 8px rgb(14 16 44 / 85%),
+    0 0 16px rgb(14 16 44 / 80%),
+    0 0 34px rgb(20 24 60 / 70%);
 }
 /* One short line under the chosen background or effect. */
 .yl-bg__hint {
@@ -560,4 +561,14 @@
 
 .yl-set__btn[data-soft]:hover {
   background: rgb(var(--yl-fg) / 8%);
+}
+
+/* Behind a chat (ChatBackdrop): the gradient at a fifth of its strength over the chat's own ground,
+   still; the chat's text keeps the plain page's contrast within a few percent. */
+.yl-backdrop-chat {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.2;
+  pointer-events: none;
 }

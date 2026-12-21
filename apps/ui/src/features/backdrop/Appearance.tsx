@@ -119,6 +119,14 @@ export function Appearance() {
               onChange={(moving) => setBackdrop({ still: !moving })}
             />
           )}
+          {cfg.source === 'gradient' && (
+            <Toggle
+              label="Behind chats"
+              detail="A quiet version of it behind every chat."
+              on={cfg.behindChats}
+              onChange={(behindChats) => setBackdrop({ behindChats })}
+            />
+          )}
         </div>
       </div>
       {cfg.source === 'picture' && (

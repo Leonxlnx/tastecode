@@ -415,13 +415,24 @@ const INDIGO = (-88 * Math.PI) / 180
       // Outside the band, where the pink darkens into navy, it turns to indigo instead of passing
       // through plum and brown: hue toward indigo, chroma kept up while it falls.
       if (rr > 215) {
-        const dusk = Math.min(1, Math.max(0, (0.56 - L) / 0.22))
+        const dusk = Math.min(1, Math.max(0, (0.6 - L) / 0.25))
         h += Math.atan2(Math.sin(INDIGO - h), Math.cos(INDIGO - h)) * dusk
-        C = Math.max(C, 0.09 * dusk * Math.min(1, Math.max(0, (L - 0.2) / 0.12)))
+        C = Math.max(C, 0.14 * dusk * Math.min(1, Math.max(0, (L - 0.2) / 0.12)))
       }
       table[i + 1] = C * Math.cos(h)
       table[i + 2] = C * Math.sin(h)
     }
+  }
+  // Across angles the icon's ground varies only a little, but where its pixels run out (its corners)
+  // that variation breaks into blotches at window size: it is smoothed over about 16 degrees.
+  {
+    const wide = smooth(table, 3, 0.5, 4)
+    for (let i = 0; i < table.length; i++) table[i] += (wide[i] - table[i]) * 0.75
+  }
+  // ... and the bands blend into each other a little more, so they read as one glow, not stripes.
+  {
+    const soft = smooth(table, 3, 3, 0.5)
+    for (let i = 0; i < table.length; i++) table[i] += (soft[i] - table[i]) * 0.6
   }
   // The fall from the pink into the navy is short in the icon (40 px of 256); at window size it reads
   // as an edge. Beyond the band it is drawn FALL times as wide, so the light fades behind the page.
@@ -457,8 +468,8 @@ const INDIGO = (-88 * Math.PI) / 180
 // picture is turned (positive: clockwise). Content is centred, so the band keeps its place next to it at any
 // width.
 const FRAMINGS = {
-  logo: { x: -1.3, y: 0.2, scale: 270, turn: 0 },
-  side: { x: -1.4, y: 0.8, scale: 240, turn: -15 },
+  logo: { x: -0.5, y: 1.6, scale: 240, turn: -20 },
+  right: { x: 0.5, y: 1.6, scale: 240, turn: -65 },
   horizon: { x: 0, y: 2.1, scale: 180, turn: -45 },
 }
 
@@ -545,7 +556,7 @@ for (const [name, f] of Object.entries(FRAMINGS)) {
   )
 }
 
-// ── how white text reads on each framing (printed, not written) ──
+// ── how the page's text reads on each framing (printed, not written) ──
 {
   const lum = (p) => {
     const c = srgb(...p).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
@@ -554,7 +565,7 @@ for (const [name, f] of Object.entries(FRAMINGS)) {
   // Boxes in page heights from the page's middle (x) and top (y), at the start page's 1.52 aspect.
   const boxes = {
     heading: [-0.25, 0.25, 0.27, 0.33],
-    note: [-0.45, 0.45, 0.34, 0.37],
+    note: [-0.42, 0.42, 0.34, 0.37],
     firstStart: [-0.4, 0.35, 0.25, 0.75],
   }
   for (const [name, f] of Object.entries(FRAMINGS)) {
@@ -567,10 +578,15 @@ for (const [name, f] of Object.entries(FRAMINGS)) {
           const dy = y - f.y
           let th = (Math.atan2(dy, dx) * 180) / Math.PI - f.turn
           th = ((th + 540) % 360) - 180
-          worst = Math.min(worst, 1.05 / (lum(at(Math.hypot(dx, dy) * f.scale, th)) + 0.05))
+          // White text, except the note: the page's secondary grey (#a1a1a6, luminance 0.355).
+          const text = box === 'note' ? 0.355 : 1
+          worst = Math.min(
+            worst,
+            (text + 0.05) / (lum(at(Math.hypot(dx, dy) * f.scale, th)) + 0.05),
+          )
         }
       out.push(`${box} ${worst.toFixed(2)}`)
     }
-    console.log(`white text on ${name}: ${out.join(', ')}`)
+    console.log(`text on ${name}: ${out.join(', ')}`)
   }
 }
