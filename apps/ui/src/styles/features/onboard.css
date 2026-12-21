@@ -2751,6 +2751,103 @@ button.f-onboard__btn:hover,
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
 }
 
+/* The ways past without objects: the night pills read as muddy blobs beside the white primary.
+   The words stand on the wallpaper like the lead line; a halo of the wallpaper's night colour
+   (a tight layer for the edge, a wide soft one) keeps them legible on its brightest part. */
+.f-onboard--window {
+  --f-onboard-halo: 0 0 3px rgb(14 8 38 / 95%), 0 0 22px rgb(14 8 38 / 90%);
+}
+
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__hero-acts .f-onboard__skip,
+.f-onboard__back:hover,
+.f-onboard__skip:hover,
+.f-onboard__hero-acts .f-onboard__skip:hover {
+  background: transparent;
+  box-shadow: none;
+  text-shadow: var(--f-onboard-halo);
+}
+
+.f-onboard__back,
+.f-onboard__skip,
+.f-onboard__hero-acts .f-onboard__skip {
+  color: var(--f-onboard-ink);
+}
+
+.f-onboard__back:hover,
+.f-onboard__skip:hover,
+.f-onboard__hero-acts .f-onboard__skip:hover {
+  color: var(--f-onboard-ink);
+}
+
+.f-onboard__back:focus-visible,
+.f-onboard__skip:focus-visible,
+.f-onboard__hero-acts .f-onboard__skip:focus-visible {
+  box-shadow: var(--f-onboard-glow);
+}
+
+.f-onboard__dots,
+.f-onboard__dots:hover {
+  background: transparent;
+  box-shadow: none;
+}
+
+.f-onboard__dot,
+.f-onboard__here {
+  box-shadow:
+    0 0 1px rgb(14 8 38 / 70%),
+    0 0 8px rgb(14 8 38 / 60%);
+}
+
+/* The quiet way on is the primary waiting: the same pill in the screen's milky glass with white
+   words; the white fill arrives on it when something is signed in or chosen. */
+.f-onboard__go[data-quiet],
+.f-onboard__go[data-quiet]:hover {
+  background: rgb(255 255 255 / 16%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 22%);
+  color: #fff;
+  text-shadow: 0 0 2px rgb(14 8 38 / 45%);
+}
+
+.f-onboard__go[data-quiet]:hover {
+  background: rgb(255 255 255 / 20%);
+}
+
+.f-onboard__go[data-quiet]:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 22%),
+    var(--f-onboard-glow);
+}
+
+/* While chats come in: a small ring with a quarter arc, turned by transform only (the app's
+   dotted loop drew as a tiny, broken glyph at this size). */
+.f-onboard__go[data-working] .yl-run {
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid rgb(255 255 255 / 22%);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: f-onboard-spin 800ms linear infinite;
+}
+
+.f-onboard__go[data-working] .yl-run > * {
+  display: none;
+}
+
+@keyframes f-onboard-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-onboard__go[data-working] .yl-run {
+    animation: none !important;
+  }
+}
+
 /* The leaving copy of a step shows one face of each changing word only (the picker's swap
    keeps the old face beside the new while it crosses; a still copy drew both). */
 .f-onboard__echo .yl-swap__out {
@@ -2858,13 +2955,39 @@ button.f-onboard__btn:hover,
   background: #23103f;
 }
 
-:root[data-theme='light'] :is(.f-onboard__back, .f-onboard__skip, .f-onboard__go[data-quiet]) {
-  background: rgb(255 255 255 / 62%);
+:root[data-theme='light'] .f-onboard--window {
+  --f-onboard-halo: 0 0 2px rgb(255 255 255 / 85%), 0 0 16px rgb(255 255 255 / 75%);
+}
+
+:root[data-theme='light'] :is(.f-onboard__back, .f-onboard__skip) {
+  background: transparent;
   color: var(--f-onboard-ink);
 }
 
+:root[data-theme='light'] .f-onboard__go[data-quiet] {
+  background: rgb(255 255 255 / 48%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 70%);
+  color: var(--f-onboard-ink);
+  text-shadow: none;
+}
+
+:root[data-theme='light'] .f-onboard__go[data-quiet]:hover {
+  background: rgb(255 255 255 / 62%);
+}
+
+:root[data-theme='light'] .f-onboard__go[data-working] .yl-run {
+  border-color: rgb(35 16 63 / 22%);
+  border-top-color: currentColor;
+}
+
 :root[data-theme='light'] .f-onboard__dots {
-  background: rgb(255 255 255 / 50%);
+  background: transparent;
+}
+
+:root[data-theme='light'] :is(.f-onboard__dot, .f-onboard__here) {
+  box-shadow:
+    0 0 1px rgb(255 255 255 / 80%),
+    0 0 8px rgb(255 255 255 / 70%);
 }
 
 :root[data-theme='light'] .f-onboard__dot {
