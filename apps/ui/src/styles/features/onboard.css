@@ -2928,8 +2928,10 @@ button.f-onboard__btn:hover,
   .f-onboard__flock-inner,
   .f-onboard__flock-ghost,
   .f-onboard__go,
-  .f-onboard__go::before {
-    transition: none;
+  .f-onboard__go::before,
+  .f-onboard__tile-words .f-onboard__name,
+  .f-onboard__tile-words .f-onboard__state {
+    transition: none !important;
   }
 
   .f-onboard__dawn,
