@@ -74,6 +74,13 @@ Each entry names the step of the base work that made the edit:
   already holds (and the whole list when nothing changed), so the sidebar neither redraws nor
   measures and copies its rows for a list the engine rebuilt without news.
 
+### `apps/ui/src`: the place kept when earlier turns come in (perf, 2026-12-21)
+
+- `chat/ChatView.tsx`: the column height for keeping your place when earlier turns go in above
+  is read by `chat/KeepPlace.tsx` just before they go in, and only then (his layout effect read
+  it after every render: each streamed piece and each step of the turn window laid out the
+  whole column).
+
 ### `apps/ui/src`: visuals that never break (2026-12-18)
 
 - `chat/Visual.tsx`: `parseVisual` moved to `chat/visualSpec.ts` (ours; re-exported here), which
