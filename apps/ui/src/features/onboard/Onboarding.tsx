@@ -227,7 +227,11 @@ export function Onboarding({
     const foot = box.current?.querySelector<HTMLElement>('.f-onboard__foot')
     if (!foot) return void (footAt.current = null)
     const now = foot.offsetTop
-    if (footAt.current !== null) moveFoot(foot, footAt.current, now)
+    // From where it is drawn this moment (a move under way included), so a second change of the
+    // content mid-move continues the move instead of starting over.
+    const drawn = getComputedStyle(foot).transform
+    const moving = drawn && drawn !== 'none' ? new DOMMatrixReadOnly(drawn).m42 : 0
+    if (footAt.current !== null) moveFoot(foot, footAt.current + moving, now)
     footAt.current = now
   }
   // The welcome's gathering waits until its places are laid out (the steps' styles load with them).

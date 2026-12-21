@@ -125,8 +125,22 @@ export function placeFlock(
       el.animate(
         [{ transform: fromTransform || transformOf(was) }, { transform: transformOf(to) }],
         // Everything else holds still for a beat, then the mark travels slowly enough to follow.
-        // Once the old words are nearly gone, on an even ease, slow enough to follow.
-        { duration: 620, delay: 120, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'backwards' },
+        // Once the old words are nearly gone, on an even ease, slow enough to follow. Into the
+        // small group above a later step's title the trip is shorter, and that title waits for it
+        // (onboard.css), so a mark never crosses the words.
+        to.size < 24
+          ? {
+              duration: 520,
+              delay: 60,
+              easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
+              fill: 'backwards',
+            }
+          : {
+              duration: 620,
+              delay: 120,
+              easing: 'cubic-bezier(0.65, 0, 0.35, 1)',
+              fill: 'backwards',
+            },
       )
     } else if (to) {
       // Back into the flow (a step that has a place for it again): it appears in place.
@@ -164,7 +178,7 @@ export function moveFoot(foot: HTMLElement, from: number, to: number) {
   // It holds for a beat first, so it never travels across the words that are still leaving.
   const move = foot.animate([{ transform: `translateY(${from - to}px)` }, { transform: 'none' }], {
     duration: 600,
-    delay: 100,
+    delay: 220,
     easing: rail(),
     fill: 'backwards',
   })
