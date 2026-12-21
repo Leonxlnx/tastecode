@@ -420,7 +420,7 @@ function AgentList() {
   if (!setup.known)
     return (
       <p className="f-onboard__looking" role="status">
-        <RunningIcon kind="chase" /> Looking…
+        <RunningIcon kind="loop" /> Looking…
       </p>
     )
   const shown = firstStartRoster(setup.roster)
@@ -510,7 +510,7 @@ function useChatsView(moves: StepMoves): StepView {
       lead: 'Looking for chats other agents saved on this computer.',
       body: (
         <p className="f-onboard__looking" role="status">
-          <RunningIcon kind="chase" /> Looking…
+          <RunningIcon kind="loop" /> Looking…
         </p>
       ),
       skip,
