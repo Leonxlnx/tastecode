@@ -5205,26 +5205,29 @@
 
       <section id="phone">
         <header>
-          <h2>Phone (dev builds only)</h2>
+          <h2>Phone</h2>
           <span class="count"></span>
         </header>
         <ul class="check">
           <li>
             <label
               ><input type="checkbox" /><span
-                >Phone access only in builds started with HARNESS_PHONE_ACCESS=1
+                >Phone access in every build, off until turned on in Settings › Phone
                 <span
                   class="ui ui-yes"
-                  title="Settings › Phone shows only when the server has phone access (#2717)."
+                  title="Settings › Phone shows whenever the server has phone access (#2717)."
                   >new UI</span
                 >
                 <span class="d"
-                  >pnpm dev sets it; every other build hides Settings › Phone and never opens the
-                  phone port, even when an earlier dev build left access on, and refuses turning it
-                  on or pairing with "Phone access is not part of this build."; turning it off and
-                  removing a paired phone still work; a tester of a dev installer sets
-                  HARNESS_PHONE_ACCESS=1 as a user environment variable (Windows: setx
-                  HARNESS_PHONE_ACCESS 1) and quits and restarts TasteCode</span
+                  >nothing listens beyond 127.0.0.1 until the user turns phone access on; the switch
+                  says which port it opens; turning it off closes the phone port and every live link
+                  at once; an "on" is remembered across restarts, but an "on" stored by an earlier
+                  build (a dev build, or one from before phone access was dev-only) reads as off and
+                  its phones stay paired; HARNESS_PHONE_ACCESS=0 takes phone access out of a build
+                  ("Phone access is not part of this build.", Settings › Phone hidden);
+                  HARNESS_PHONE_HOST binds the phone listener to one address (tests and check builds
+                  use 127.0.0.1); a paired phone no longer receives the desktop's terminal
+                  output</span
                 ></span
               ></label
             >

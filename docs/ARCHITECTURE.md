@@ -122,15 +122,18 @@ the key into desktop main (main never needs it).
 ### Phones connect over an end-to-end encrypted link
 
 **A paired phone is one more client of the same protocol, reached directly over the local
-network or a tailnet, with every frame encrypted end to end.** For now phone access is a dev
-feature: a build offers it only when the server runs with `HARNESS_PHONE_ACCESS=1`, which
-`pnpm dev` sets. Without it nothing can open the phone listener (resuming a state an earlier dev
-build stored as on, turning access on and pairing all refuse with "Phone access is not part of
-this build."), `phone.status` answers `available: false`, and the desktop hides Settings › Phone.
-The packaged desktop passes its own environment to the server it starts, so a tester of a dev
-installer turns it on with a user environment variable (on Windows `setx HARNESS_PHONE_ACCESS 1`
-or System Properties › Environment Variables) and then quits and restarts TasteCode. Where it is
-offered, phone access is off until the user turns it on in Settings › Phone. Then a second listener (`HARNESS_PHONE_PORT`, default 4317) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
+network or a tailnet, with every frame encrypted end to end.** Every build offers phone access
+in Settings › Phone, and it is off until the user turns it on there: until then nothing listens
+beyond 127.0.0.1. This listener is the one deliberate exception to "local binds on 127.0.0.1",
+and only while the switch is on; turning it off closes the port and every live link at once. An
+"on" is remembered across restarts (stored with a version), but an "on" stored by an earlier
+build (a dev build, or one from before phone access was dev-only) reads as off, so an update never
+opens the port for a user who did not turn it on in this build; its phones stay paired.
+`HARNESS_PHONE_ACCESS=0` takes phone access out of a build: nothing can open the listener,
+turning access on and pairing refuse with "Phone access is not part of this build.",
+`phone.status` answers `available: false`, and the desktop hides Settings › Phone.
+`HARNESS_PHONE_HOST` binds the listener to one address instead of every interface (tests and
+check builds use 127.0.0.1). When on, a second listener (`HARNESS_PHONE_PORT`, default 4317) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
 (100.64.0.0/10) addresses only, refuses any request carrying an `Origin` header (no page can
 reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_ChaChaPoly_SHA256`,
 prologue `tastecode-link/1`) until the phone has proved its key. The pairing code is a
@@ -147,7 +150,7 @@ The server's private key lives in the OS credential store, one per data folder; 
 are stored as public keys in `app_settings`. A phone may call only `PHONE_METHODS`: reading and
 driving chats, choosing models and access levels, browsing folders to add a project, attaching
 images. Terminals, installs, credentials, MCP and further pairing stay on the desktop, and
-phone links never receive `phone.*` or preview pushes. A paired phone sees every push the
+phone links never receive `phone.*`, preview or terminal pushes. A paired phone sees every push the
 desktop sees, so a turn started on either streams on both; `projects.changed` tells every client
 when another one started, renamed or moved a chat. A chat's setup (model, reasoning effort,
 service tier, access level) is kept by the server, not by each client: `thread.settings` reads
@@ -1291,3 +1294,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
+| 2026-12-18 | Phone access in every build again, off until turned on in Settings › Phone; an "on" stored by an earlier build reads as off; `HARNESS_PHONE_ACCESS=0` removes it; phones get no terminal pushes.                                                                                                          |
