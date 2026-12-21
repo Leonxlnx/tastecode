@@ -49,6 +49,8 @@ vi.mock('./items', async (original) => {
   const items = await original<typeof import('./items')>()
   return {
     ...items,
+    // A finished turn's work drawn open, so its steps are rows to find and click.
+    Work: ({ children }: { children?: unknown }) => <>{children as never}</>,
     Steps: ({ items: steps }: { items: ChatItem[] }) => {
       count(steps[0]!.id)
       return <div />
@@ -138,6 +140,13 @@ describe('the chat column while an answer streams', () => {
     expect(drawn.get('md:30')).toBe(3)
   })
 
+  it('shows the working line in the column, not over the chat box', () => {
+    expect(document.querySelector('.yl-thread__dock .yl-thread__now')).toBeNull()
+    const line = document.querySelector('.yl-thread__col .yl-thread__now')
+    expect(line).not.toBeNull()
+    // Under the message being answered: the rows after it are the turn's own.
+    expect(line!.closest('[data-turn]')).not.toBeNull()
+  })
   it('says Writing while words arrive and Thinking between, without a letter swap', async () => {
     const word = () =>
       document.querySelector('.yl-now__doing .nd-swap__word:not([data-out])')?.textContent
@@ -153,6 +162,56 @@ describe('the chat column while an answer streams', () => {
     const line = document.querySelector('.yl-now__doing')!
     expect(line.querySelectorAll('.nd-swap__word')).toHaveLength(1)
     expect(line.querySelector('[data-out]')).toBeNull()
+  })
+  it('names the step under way in words that drop whole, its text kept as said', async () => {
+    await tell({
+      type: 'chat.events',
+      chat: 'c1',
+      events: [{ info: { doing: 'Running Get-ChildItem -Force -Recurse -Depth 2…', since: 1 } }],
+    })
+    const words = document.querySelector('.yl-now__doing .yl-now__words')!
+    expect([...words.children].map((one) => one.textContent!.trim())).toEqual([
+      'Running',
+      'Get-ChildItem',
+      '-Force',
+      '-Recurse',
+      '-Depth',
+      '2…',
+    ])
+    expect(words.textContent).toBe('Running Get-ChildItem -Force -Recurse -Depth 2…')
+    // The seconds and the stop hint follow it in the same line.
+    const line = words.closest('.yl-now')!
+    expect(line.querySelector('.yl-now__time')).not.toBeNull()
+    expect(line.querySelector('.yl-now__stop')).not.toBeNull()
+  })
+  it('drops the words that do not fit whole, the last one shown ending in an ellipsis', async () => {
+    // happy-dom lays nothing out: the fourth word on and every later one wrap to the hidden line.
+    const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')
+    Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
+      configurable: true,
+      get(this: HTMLElement) {
+        const parent = this.parentElement
+        if (!parent?.classList.contains('yl-now__words')) return 0
+        return [...parent.children].indexOf(this) >= 3 ? 18 : 0
+      },
+    })
+    try {
+      await tell({
+        type: 'chat.events',
+        chat: 'c1',
+        events: [{ info: { doing: 'Searching the web for tide tables in Kiel', since: 1 } }],
+      })
+      const words = document.querySelector('.yl-now__words')!
+      expect([...words.children].map((one) => one.textContent!.trim())).toEqual([
+        'Searching',
+        'the',
+        'web',
+      ])
+      expect(words.lastElementChild!.hasAttribute('data-cut')).toBe(true)
+      expect(words.firstElementChild!.hasAttribute('data-cut')).toBe(false)
+    } finally {
+      if (was) Object.defineProperty(HTMLElement.prototype, 'offsetTop', was)
+    }
   })
   it('draws a row again when what it shows changed', async () => {
     drawn.clear()

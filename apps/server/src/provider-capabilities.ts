@@ -113,7 +113,7 @@ export const PROVIDER_NAMES = {
   codex: 'Codex',
   'claude-code': 'Claude Code',
   grok: 'Grok',
-  cursor: 'Cursor',
+  cursor: 'Grok Build',
   opencode: 'OpenCode',
   antigravity: 'Antigravity',
   pi: 'Pi',

@@ -11,6 +11,8 @@ import {
   type ReleaseFetch,
 } from './github-release-provider.js'
 import { prepareDmgUpdate } from './dmg-update.js'
+import type { BuildEdition } from './owned-server-env.js'
+import { previewFeedFor } from './preview-channel.js'
 import { servePreparedUpdate, withUpdateDirectory } from './prepared-update.js'
 import { downloadVerified } from './update-download.js'
 import { isInvalidUpdate } from './update-validation.js'
@@ -46,13 +48,18 @@ export async function downloadRelease(
   const finished = withUpdateDirectory(async (directory) => {
     const info = options.updateInfoAndProvider.info
     const asset = assetFromUpdateInfo(info)
+    const provider = options.updateInfoAndProvider.provider
+    const source =
+      provider instanceof GitHubReleaseProvider
+        ? provider.assetSource(info, downloads.fetch)
+        : { url: asset.browser_download_url, fetch: downloads.fetch }
     const downloaded = await downloadVerified({
-      url: asset.browser_download_url,
+      url: source.url,
       size: asset.size,
       sha256: asset.digest.slice('sha256:'.length),
       extension: path.extname(asset.name),
       directory: downloads.directory,
-      fetch: downloads.fetch,
+      fetch: source.fetch,
       signal: abort.signal,
       onProgress: (progress) => updater.emit('download-progress', progress),
     }).catch((error: unknown) => {
@@ -148,6 +155,8 @@ class ExeUpdater extends electronUpdater.NsisUpdater {
 
 export function createReleaseUpdater(release: {
   fetch: ReleaseFetch
+  /** The packaged edition; only the developer edition follows the preview feed. */
+  edition?: BuildEdition | undefined
 }): AppUpdater & { dispose: () => Promise<void> } {
   // Installers are about 500 MB. An interrupted download waits in the machine's
   // cache (Library/Caches, or local AppData on Windows, never roaming AppData).
@@ -155,10 +164,12 @@ export function createReleaseUpdater(release: {
     fetch: release.fetch,
     directory: path.join(getAppCacheDir(), 'TasteCode', 'update-downloads'),
   }
+  const preview = previewFeedFor(release.edition)
   const options = {
     provider: 'custom' as const,
     updateProvider: GitHubReleaseProvider,
     fetch: release.fetch,
+    ...(preview ? { preview } : {}),
   }
   const updater =
     process.platform === 'darwin'

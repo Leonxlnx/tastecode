@@ -27,6 +27,7 @@ import {
   isIndeterminate,
   type ApprovalMode,
   type ProviderId,
+  type ParamsOf,
   type ResultOf,
   type ThreadSettings,
 } from '../core/dev'
@@ -72,10 +73,13 @@ import {
   notStopped,
   SECRET_ANSWER,
   switchedTo,
+  switchingTo,
 } from './words'
 
 /** What happens in a chat goes to the window together, this often (the host's `FLUSH_MS`). */
 export const FLUSH_MS = 24
+/** How long the line of a move stays when the server's own line doesn't come to replace it. */
+const MOVE_SIGN_MS = 10_000
 /** How many of a chat's newest turns come when it's opened, and how many more per ask. */
 export const NEWEST_TURNS = 30
 export const OLDER_TURNS = 30
@@ -106,6 +110,12 @@ const LEFT_QUEUE_MS = 1500
 export const STARTED_MS = 10_000
 /** The most of a pasted file sent as text (the host's limit). */
 const PASTED_MAX = 200_000
+
+/** A new chat's agent, account, model, effort and approval mode, as `thread.start` takes them. */
+export type RunSetup = Pick<
+  ParamsOf<'thread.start'>,
+  'provider' | 'agent' | 'connectionId' | 'accountId' | 'model' | 'effort' | 'serviceTier'
+> & { approval: ApprovalMode }
 
 const MODES: Record<ChatMode, ApprovalMode> = {
   ask: 'ask',
@@ -223,6 +233,11 @@ export function createChatService(deps: {
   /** What the server starts a chat with for a window's setup, as `thread.start` gets it
       here; undefined when no agent is set up to run it. */
   serverSetup(setup: ChatSetup): ServerChatSetup | undefined
+  /**
+   * What `thread.start` would be told for a chat box setup: the agent, account, model, effort
+   * and approval mode, the way a new chat starts. Absent when no agent can run it.
+   */
+  runSetup(setup: ChatSetup): RunSetup | undefined
 } {
   const { connection, projects, roster, emit } = deps
   const places = deps.places ?? ARCHIVED_BY_YOU
@@ -437,6 +452,11 @@ export function createChatService(deps: {
       "Switched to Claude Code · fable"). Until the agents' list has come, the agent's proper
       name and the model's id; `renameNotices` words the line again when the list comes. */
   function noticeText(notice: ProviderNotice): string {
+    const where = whereOf(notice)
+    return notice.reason === 'session_missing' ? newSession(where) : switchedTo(where)
+  }
+
+  function whereOf(notice: Pick<ProviderNotice, 'provider' | 'agent' | 'model'>): string {
     const source =
       sourceOf(sourceId({ provider: notice.provider, agent: notice.agent })) ??
       (notice.agent ? undefined : sourceOf(notice.provider))
@@ -444,8 +464,7 @@ export function createChatService(deps: {
     const model = notice.model
       ? (source?.models.find((one) => one.id === notice.model)?.displayName ?? notice.model)
       : undefined
-    const where = [name, model].filter(Boolean).join(' · ')
-    return notice.reason === 'session_missing' ? newSession(where) : switchedTo(where)
+    return [name, model].filter(Boolean).join(' · ')
   }
 
   /** `folder`: the folder the chat's agent works in, when `cwd` (a chat with no project: '')
@@ -1078,7 +1097,7 @@ export function createChatService(deps: {
 
   /** Moves a chat to the source picked for it, or to another account of its agent, before
       its next message goes. A move to another source starts on that source's own account. */
-  async function moveIfAsked(chat: Open, threadId: string, setup: ChatSetup) {
+  async function moveIfAsked(chat: Open, threadId: string, setup: ChatSetup, row?: string) {
     // A message sent while an earlier one moves the chat goes after it, to where it moved.
     while (chat.moving) await chat.moving.catch(() => undefined)
     const moving = chat.move && chat.move !== chat.source ? chat.move : undefined
@@ -1092,20 +1111,48 @@ export function createChatService(deps: {
     // The server has no way to move a chat there: said, rather than the message going to the
     // agent the person had just left without a word.
     if (ref.connectionId) throw new Error(NO_MOVE_TO_CONNECTION)
+    // A move to another agent says so at once, above the message it is for: starting the next
+    // agent can take seconds, and a turn under way longer. The server's "Switched to" line
+    // takes its place.
+    const sign = moving ? `move:${row ?? crypto.randomUUID()}` : undefined
+    const where = whereOf({
+      provider: ref.provider,
+      agent: ref.agent,
+      model: choice(setup, to).model,
+    })
+    const show = (afterTurn: boolean) => {
+      if (!sign) return
+      chat.mirror.startMove(sign, switchingTo(where, afterTurn), row)
+      schedule(chat)
+    }
     const move = (async () => {
       // Sent while a turn runs: the message waits for it to end, then the chat moves and the
       // message goes there. (It went to the agent just left, with a note to pick again.)
+      if (chat.mirror.running) show(true)
       while (chat.mirror.running && chats.get(chat.ui) === chat)
         await new Promise<void>((resolve) => chat.atRest.push(resolve))
+      show(false)
       const chosen = choice(setup, to)
-      await request('thread.changeProvider', {
-        threadId,
-        provider: ref.provider,
-        ...(ref.agent ? { agent: ref.agent } : {}),
-        ...(account ? { accountId: account } : {}),
-        approval: MODES[setup.mode] ?? 'ask',
-        ...chosen,
-      })
+      try {
+        await request('thread.changeProvider', {
+          threadId,
+          provider: ref.provider,
+          ...(ref.agent ? { agent: ref.agent } : {}),
+          ...(account ? { accountId: account } : {}),
+          approval: MODES[setup.mode] ?? 'ask',
+          ...chosen,
+        })
+      } catch (error) {
+        // Not moved: the message's own note says why.
+        if (sign) chat.mirror.endMove(sign)
+        throw error
+      }
+      // Its line came with the move; should it not, this one doesn't stay.
+      if (sign)
+        setTimeout(() => {
+          chat.mirror.endMove(sign)
+          schedule(chat)
+        }, MOVE_SIGN_MS)
       chat.source = to
       chat.mirror.patchInfo({
         setup: {
@@ -1157,7 +1204,7 @@ export function createChatService(deps: {
       if (says) {
         chat.held.add(id)
         try {
-          await moveIfAsked(chat, threadId, setup)
+          await moveIfAsked(chat, threadId, setup, id)
         } finally {
           chat.held.delete(id)
         }
@@ -1778,6 +1825,20 @@ export function createChatService(deps: {
     }
   }
 
+  function runSetup(setup: ChatSetup): RunSetup | undefined {
+    const source = sourceFor(setup)
+    const ref = source ? parseSourceId(source) : undefined
+    if (!source || !ref) return undefined
+    return {
+      provider: ref.provider,
+      ...(ref.agent ? { agent: ref.agent } : {}),
+      ...(ref.connectionId ? { connectionId: ref.connectionId } : {}),
+      ...(setup.account ? { accountId: setup.account } : {}),
+      approval: MODES[setup.mode] ?? 'ask',
+      ...choice(setup, source),
+    }
+  }
+
   // New chats whose start failed before the window last closed: back in the list, marked
   // failed, with why above their box (their words are the box's kept draft).
   for (const { summary, setup, why } of failedStarts.all()) {
@@ -1794,6 +1855,7 @@ export function createChatService(deps: {
   return {
     handle,
     threadOf,
+    runSetup,
     onThread(listener) {
       started.add(listener)
       return () => void started.delete(listener)

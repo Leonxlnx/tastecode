@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from 'react'
@@ -36,6 +37,7 @@ import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
 import { refill } from './refill'
+import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
 import { HelperMeta } from '../features/subagents/parts'
 import { undoAppSetting } from '../features/appctl/answer'
 import { CutCard, LimitCard } from './Cards'
@@ -43,6 +45,7 @@ import { useAccountOut, useAccountSignedOut } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
+import { gliding } from './follow'
 import {
   answerAsk,
   arrivesQuietly,
@@ -247,6 +250,25 @@ function UndoSetting({ undo }: { undo: { key: string; value: string | boolean } 
   )
 }
 
+/** A file an agent read, calm: its line numbers in their own quiet column, a long line
+    wrapping under its own text, tabs as two spaces' width; as high as the output box. */
+function ReadOut({ lines, cut }: { lines: ReadLine[]; cut: boolean }) {
+  const digits = lines.reduce((most, line) => Math.max(most, line.n.length), 1)
+  return (
+    <div className="yl-tl__out yl-tl__lines" style={{ '--yl-n': `${digits}ch` } as CSSProperties}>
+      {lines.map((line, i) => (
+        <div key={i} className="yl-tl__line">
+          <span className="yl-tl__n" aria-hidden>
+            {line.n}
+          </span>
+          <span className="yl-tl__t">{line.text || '​'}</span>
+        </div>
+      ))}
+      {cut && <div className="yl-tl__cut">… and more</div>}
+    </div>
+  )
+}
+
 function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] }) {
   const [opened, setOpened] = useOpen(item.id)
   const asking = item.state === 'asking'
@@ -272,16 +294,37 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
     morphs.current.forEach((animation) => animation.cancel())
     morphs.current = []
   }, [card])
-  const body = Boolean(item.hunks?.length || item.output || kids.length)
-  const open = asking ? body : opened && body
   const Icon = ICONS[item.tool]
-  const note = item.state === 'failed' ? 'Failed' : item.state === 'denied' ? 'Not allowed' : null
+  // A step waiting for your answer is not done: its row says so, its counts wait for the answer.
+  const note = asking
+    ? 'Waiting'
+    : item.state === 'failed'
+      ? 'Failed'
+      : item.state === 'denied'
+        ? 'Not allowed'
+        : null
   // The file a read or an edit names, in the chat's folder: Ctrl, Shift and the right button
   // open it (features/links); a plain click still folds the row.
   const named = inFolder(
     useContext(FilesRoot),
     item.file?.path ?? (item.tool === 'read' ? item.detail : undefined),
   )
+  // A file of the chat's folder by its place in it, never its long full path; on the row only
+  // the verb and its object (a file's name, a command's first words), the whole of it inside.
+  // A title that carries its object ("Web search: tide tables") is split; one with nothing after its
+  // colon reads as the bare verb.
+  const { verb, object } = verbAndObject(rowTitle(item), item.detail)
+  const full = !object
+    ? ''
+    : object === item.detail && named && item.detail === (item.file?.path ?? item.detail)
+      ? named.path
+      : object
+  const pathy = item.tool === 'read' || (item.tool === 'edit' && Boolean(item.file))
+  const short = full && shortDetail(item.tool, full, pathy ? full : undefined)
+  const cut = short !== full
+  const lines = item.tool === 'read' && item.output ? readLines(item.output) : undefined
+  const body = Boolean(item.hunks?.length || item.output || kids.length || cut)
+  const open = asking ? body : opened && body
   const { menuOn, keyedClick, open: openAs, menu } = useFileMenu(undefined, !body)
   return (
     <div className="yl-tl" ref={root} data-state={item.state} data-card={card || undefined}>
@@ -302,29 +345,38 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
             {item.state === 'running' ? <RunningIcon kind="chase" /> : <Icon size={14} />}
           </span>
           <span className="yl-tl__words">
-            <span className="yl-tl__title">{rowTitle(item)}</span>
-            {item.detail && (
+            <span className="yl-tl__title">{verb}</span>
+            {short && (
               <span className="yl-tl__detail" data-mono={item.tool === 'run' || undefined}>
-                {/* A file of the chat's folder by its place in it, never its long full path. */}
-                {named && item.detail === (item.file?.path ?? item.detail)
-                  ? named.path
-                  : item.detail}
+                {short}
               </span>
             )}
           </span>
           {item.helper && <HelperMeta helper={item.helper} />}
-          {item.file && <Counts file={item.file} />}
+          {item.file && !asking && <Counts file={item.file} />}
           {note && <span className="yl-tl__note">{note}</span>}
           {body && !asking && <ChevronIcon className="yl-tl__chev" size={14} />}
         </button>
         {menu}
         <Fold open={Boolean(open)}>
+          {cut && (
+            <p className="yl-tl__full" data-mono={item.tool === 'run' || undefined}>
+              {full}
+            </p>
+          )}
+          {asking && item.hunks && item.hunks.length > 0 && (
+            <p className="yl-tl__will">Will be written once you allow it</p>
+          )}
           {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
-          {item.output && (
-            <pre className="yl-tl__out">
-              {item.output}
-              {item.cut && <span className="yl-tl__cut">{'\n'}… and more</span>}
-            </pre>
+          {lines ? (
+            <ReadOut lines={lines} cut={Boolean(item.cut)} />
+          ) : (
+            item.output && (
+              <pre className="yl-tl__out">
+                {item.output}
+                {item.cut && <span className="yl-tl__cut">{'\n'}… and more</span>}
+              </pre>
+            )
           )}
           {kids.length > 0 && (
             <div className="yl-tl__kids">
@@ -393,10 +445,14 @@ export function Steps({
   chat,
   items,
   live,
+  flat = false,
 }: {
   chat: string
   items: (Tool | Of<'thinking'>)[]
   live: boolean
+  /** Every step a row of its own, no summary over them (inside a finished turn's work, which
+      is the summary already). */
+  flat?: boolean
 }) {
   const [opened, setOpened] = useOpen(`steps:${items[0]?.id ?? ''}`)
   const tools = items.filter((item): item is Tool => item.kind === 'tool')
@@ -414,7 +470,7 @@ export function Steps({
       : unfinished < 0
         ? tops.length
         : unfinished
-  const folds = tops.length > LOOSE && count > 0
+  const folds = !flat && tops.length > LOOSE && count > 0
   const behind = folds ? tops.slice(0, count) : []
   if (tops.length === 0) return null
   return (
@@ -445,6 +501,77 @@ function StepFold({ open, children }: { open: boolean; children: ReactNode }) {
   return (
     <div className="yl-acc" data-open={open || undefined} inert={!open}>
       <div className="yl-acc__inner">{children}</div>
+    </div>
+  )
+}
+
+const gathered = new Set<string>()
+/** The most a finished turn's work waits for the view to rest at the end before it folds. */
+const GATHER_WAIT_MS = 400
+
+/** What a finished turn's line says: how long it worked, and its tokens when known. */
+export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
+  `Worked for ${took(turn.ms)}${turn.tokens ? ` · ${count(turn.tokens)} tokens` : ''}`
+
+/**
+ * A finished turn's work, folded into one line over its answer ("Worked for 44s"): opened,
+ * the short texts the agent wrote on the way and its steps, in order, each step opening again.
+ * `gather`: the turn has just ended in front of the reader, so its work is shown open for a
+ * moment and folds up, instead of vanishing from under the answer at once.
+ */
+export function Work({
+  id,
+  end,
+  gather,
+  children,
+}: {
+  id: string
+  end: Of<'turn'>
+  gather: boolean
+  children: ReactNode
+}) {
+  const [opened, setOpened] = useOpen(id)
+  // Once per turn: drawn again later (scrolled back into the page), it is simply folded.
+  const [gathering, setGathering] = useState(() => gather && !gathered.has(id))
+  useEffect(() => {
+    if (!gathering) return
+    gathered.add(id)
+    // Two frames: the open work is painted once, then folds with the accordion's own motion,
+    // once the view rests at the end (or after GATHER_WAIT_MS): folding while it still glides
+    // to the turn's files card moved the last words up by the fold and a glide step in one frame.
+    const since = performance.now()
+    let frame = requestAnimationFrame(() => {
+      const fold = () => {
+        if (gliding() && performance.now() - since < GATHER_WAIT_MS)
+          frame = requestAnimationFrame(fold)
+        else setGathering(false)
+      }
+      frame = requestAnimationFrame(fold)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [gathering, id])
+  const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
+  const open = has && (opened || gathering)
+  return (
+    <div className="yl-work" data-open={open || undefined}>
+      <button
+        className="yl-tl__row yl-hov yl-steps__sum yl-work__head"
+        aria-expanded={has ? opened : undefined}
+        disabled={!has}
+        onClick={() => setOpened(!opened)}
+      >
+        {has && (
+          <span className="yl-tl__icon">
+            <ChevronIcon className="yl-tl__chev" size={14} />
+          </span>
+        )}
+        <span className="yl-tl__detail">{workedFor(end)}</span>
+      </button>
+      {has && (
+        <Fold open={open}>
+          <div className="yl-work__body">{children}</div>
+        </Fold>
+      )}
     </div>
   )
 }
@@ -495,6 +622,7 @@ function CopyAct({ text, hints }: { text: () => string; hints: boolean }) {
       <span className="yl-act__icon" key={String(done)}>
         {done ? <CheckIcon size={14} /> : <DuplicateIcon size={14} />}
       </span>
+      {done && <span className="yl-act__said">Copied</span>}
     </Act>
   )
 }
@@ -794,6 +922,8 @@ export function UserMessage({
   const { near, on } = useNear()
   const plain = item.parts.every((part) => 'text' in part)
   const bullets = useBullets()
+  const [open, setOpen] = useState(false)
+  const long = isLongPrompt(wordsOf(item))
   if (shown)
     return (
       <EditMessage
@@ -854,18 +984,40 @@ export function UserMessage({
           </div>
         )}
         {item.queued && waits?.acts(near)}
-        <div className="yl-msg__bubble" ref={bubble}>
-          {item.parts.map((part, i) =>
-            'text' in part ? (
-              <span key={i}>{bullets ? part.text.replace(BULLET, '$1• ') : part.text}</span>
-            ) : 'image' in part ? (
-              <PictureChip key={i} chat={chat} picture={part} n={imageNumber(item.parts, i)} />
-            ) : (
-              <span key={i} className="yl-msg__chip" title={part.file}>
-                <FileIcon size={13} />
-                {part.file}
-              </span>
-            ),
+        <div
+          className="yl-msg__bubble"
+          ref={bubble}
+          data-long={long || undefined}
+          data-open={(long && open) || undefined}
+        >
+          <PromptFold long={long}>
+            {item.parts.map((part, i) =>
+              'text' in part ? (
+                <span key={i}>
+                  {promptLines(bullets ? part.text.replace(BULLET, '$1• ') : part.text)}
+                </span>
+              ) : 'image' in part ? (
+                <PictureChip key={i} chat={chat} picture={part} n={imageNumber(item.parts, i)} />
+              ) : (
+                <span key={i} className="yl-msg__chip" title={part.file}>
+                  <FileIcon size={13} />
+                  {part.file}
+                </span>
+              ),
+            )}
+          </PromptFold>
+          {long && (
+            <button
+              className="yl-msg__more yl-hov"
+              aria-expanded={open}
+              onClick={() => {
+                setOpen(!open)
+                if (open) bubble.current?.scrollIntoView({ block: 'nearest' })
+              }}
+            >
+              {open ? 'Show less' : 'Show more'}
+              <ChevronIcon size={14} />
+            </button>
           )}
         </div>
       </div>
@@ -874,6 +1026,50 @@ export function UserMessage({
       )}
     </div>
   )
+}
+
+const LIST_LINE = /^\s*(?:[•*-]|\d{1,3}[.)])\s/
+
+/** A prompt's words as typed; where some lines are list items, each line on its own so a list
+    item hangs its marker (its wrapped lines start under its words). */
+export function promptLines(text: string): ReactNode {
+  const lines = text.split('\n')
+  if (!lines.some((line) => LIST_LINE.test(line))) return text
+  return lines.map((line, i) =>
+    line ? (
+      <span key={i} className={lineKind(line, lines[i + 1])}>
+        {line}
+      </span>
+    ) : (
+      // A blank line between them: a small gap, not a whole empty line.
+      <span key={i} className="yl-msg__gap" />
+    ),
+  )
+}
+
+/** A list item; a short line without an end mark right over a list (a heading the person
+    typed, "Goal"); or a plain line. */
+function lineKind(line: string, next: string | undefined): string {
+  if (LIST_LINE.test(line)) return 'yl-msg__li'
+  if (line.length <= 40 && !/[.:!?,;]\s*$/.test(line) && next !== undefined && LIST_LINE.test(next))
+    return 'yl-msg__head'
+  return 'yl-msg__line'
+}
+
+/** A long prompt's words in a box of their own, which folds and fades (the bubble's fill and
+    its Show more stay whole under it); a short one as it was. */
+function PromptFold({ long, children }: { long: boolean; children: ReactNode }) {
+  return long ? <div className="yl-msg__fold">{children}</div> : children
+}
+
+/** A prompt this long folds to its first lines, with Show more under it (after Sable: more
+    than 18 lines or 1,400 characters). Read from the text, never from the layout. */
+export function isLongPrompt(text: string): boolean {
+  if (text.length > 1400) return true
+  let lines = 1
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1))
+    if (++lines > 18) return true
+  return false
 }
 
 export function Question({ chat, item }: { chat: string; item: Of<'question'> }) {
@@ -1071,8 +1267,11 @@ export function Turn({
   onSay,
   more,
   undo,
+  folded = false,
 }: {
   item: Of<'turn'>
+  /** Its work is folded over its answer, whose line already says how long it worked. */
+  folded?: boolean
   patches: Map<string, ChatHunk[]>
   last: boolean
   busy: boolean
@@ -1187,7 +1386,13 @@ export function Turn({
         />
       )}
       {(!cutCard || said || onFork || more) && (
-        <p className="yl-turn" data-state={item.state} hidden={card || undefined} {...on}>
+        <p
+          className="yl-turn"
+          data-state={item.state}
+          data-folded={folded || undefined}
+          hidden={card || undefined}
+          {...on}
+        >
           {cutCard ? null : item.cut ? (
             item.ms >= 1000 ? (
               `Cut off after ${took(item.ms)} when ${PRODUCT_NAME} closed`
@@ -1217,8 +1422,8 @@ export function Turn({
             </>
           ) : item.state === 'stopped' ? (
             `Stopped after ${took(item.ms)}`
-          ) : (
-            `Worked for ${took(item.ms)}${item.tokens ? ` · ${count(item.tokens)} tokens` : ''}`
+          ) : folded ? null : (
+            workedFor(item)
           )}
           {(said || onFork || more) && (
             <span className="yl-turn__acts">

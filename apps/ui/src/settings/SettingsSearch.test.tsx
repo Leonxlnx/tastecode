@@ -80,7 +80,7 @@ describe('Settings search index', () => {
     const where = (query: string) =>
       searchSettings(query, pages).map((hit) => `${hit.section}:${hit.label}`)
     expect(where('dark')).toContain('general:Appearance')
-    expect(where('wallpaper')).toContain('appearance:Picture background')
+    expect(where('wallpaper')).toContain('appearance:Background')
     expect(where('mcp')).toContain('connections:Every agent’s servers')
     expect(where('sign in')[0]).toMatch(/^(agents:Add account|github:GitHub)/)
     // The newer settings too (t-first, 19 Dec: "reply" found nothing).
@@ -149,7 +149,7 @@ describe('Settings search field', () => {
   it('brings the setting up with the found ring', async () => {
     vi.useFakeTimers()
     try {
-      type('picture background')
+      type('dither')
       press('Enter')
       await act(async () => {
         await vi.advanceTimersByTimeAsync(900)
@@ -157,7 +157,7 @@ describe('Settings search field', () => {
       const marked = page.querySelector<HTMLElement>('[data-found]')
       expect(marked).not.toBeNull()
       expect(marked?.classList.contains('yl-set')).toBe(false)
-      expect(marked?.textContent).toContain('Picture background')
+      expect(marked?.textContent).toContain('Effect')
     } finally {
       vi.useRealTimers()
     }

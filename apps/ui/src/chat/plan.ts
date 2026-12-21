@@ -10,6 +10,7 @@ export const PLAN_MODE = {
   id: 'plan',
   label: 'Plan',
   detail: 'Explores and writes a plan, changes no files',
+  short: 'Plans only, changes no files',
   icon: ListIcon,
 } as const
 

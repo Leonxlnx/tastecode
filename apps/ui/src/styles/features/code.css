@@ -12,20 +12,67 @@
 /* Beside his Copy pill, in his block's corner, under the pointer or the keys as it is: the
    language (quiet words on the code's grey), Wrap and Download, each his pill (white, his
    card edge, 22px), Copy in his place at the end. Wrap, while it's on, takes the ink. */
+/* A code block's own quiet header (after Sable's): the language on the left, Copy on the right
+   in the third text colour, always there; Wrap and Download join it under the pointer or the
+   keys. No band and no rule: the header is the block's own surface. A diagram's bar
+   (Mermaid.tsx) still floats over its drawing. */
 .f-code-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 0 6px 0 15px;
+  user-select: none;
+}
+
+/* A one-line block (a command) has no header row: its Copy sits at the line's end, and its
+   language is left out (the line says what it is). */
+.yl-md__code[data-one] > .f-code-bar {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  height: 30px;
+  translate: 0 -50%;
+}
+
+.yl-md__code[data-one] .f-code-lang {
+  display: none;
+}
+
+.yl-md__code[data-one] pre {
+  padding: 9px 120px 9px 15px;
+}
+
+.f-mermaid > .f-code-bar {
   position: absolute;
   top: 6px;
   right: 6px;
-  display: flex;
-  align-items: center;
+  height: auto;
+  padding: 0;
   gap: 4px;
   opacity: 0;
-  user-select: none;
   transition: opacity 120ms ease;
 }
 
-.yl-md__code:hover .f-code-bar,
-.f-code-bar:focus-within {
+.f-mermaid:hover > .f-code-bar,
+.f-mermaid > .f-code-bar:focus-within {
+  opacity: 1;
+}
+
+.f-code-gap {
+  flex: 1;
+}
+
+.f-code-bar > .f-code-pill:not([data-copy]) {
+  opacity: 0;
+  transition:
+    opacity 120ms ease,
+    color var(--dur-hover) ease;
+}
+
+.yl-md__code:hover .f-code-pill,
+.f-code-bar:focus-within .f-code-pill,
+.f-code-bar > .f-code-pill[aria-pressed='true'] {
   opacity: 1;
 }
 
@@ -52,30 +99,51 @@
 }
 
 .f-code-lang {
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 7px;
-  background: var(--yl-code-bg);
+  min-width: 0;
+  overflow: hidden;
   color: var(--nd-text-3);
-  font: 400 11.5px / 22px var(--font-ui);
+  font: 500 12px / 34px var(--font-ui);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .f-code-pill {
-  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
   padding: 0 8px;
-  border-radius: 7px;
-  background: var(--yl-paper);
-  color: var(--nd-text-2);
-  font: 500 11.5px / 1 var(--font-ui);
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-3);
+  font: 500 12px / 1 var(--font-ui);
   white-space: nowrap;
-  box-shadow: var(--yl-card-edge);
-  transition: color var(--dur-hover) ease;
+  transition:
+    color var(--dur-hover) ease,
+    background-color var(--dur-hover) ease;
 }
 
 .f-code-pill:hover,
 .f-code-pill[aria-pressed='true'] {
+  background: rgb(var(--yl-fg) / 6%);
   color: var(--nd-text);
+}
+
+.f-code-pill[data-copied],
+.f-code-pill[data-copied]:hover {
+  background: none;
+  color: var(--nd-text);
+}
+
+.f-mermaid .f-code-pill {
+  background: var(--yl-paper);
+  box-shadow: var(--yl-card-edge);
+}
+
+.f-code-icon {
+  display: grid;
+  place-items: center;
+  animation: f-code-swap 180ms var(--nd-glide) backwards;
 }
 
 .f-code-pill:focus-visible {
@@ -83,15 +151,31 @@
   outline-offset: 1px;
 }
 
-/* The kinds of word (highlight.ts). */
-.f-code-k,
+/* The kinds of word (highlight.ts): code in the regular weight, the words a little under the
+   answer's white, and three faint tints from the logo's own bands (violet for keywords, peach for
+   strings, rose for numbers) so a block has hierarchy without bold blotches. */
+.yl-md__code pre {
+  color: color-mix(in oklab, var(--nd-text) 92%, var(--nd-text-2));
+}
+
 .f-code-h,
 .f-code-b {
   font-weight: 500;
 }
 
+.f-code-k {
+  color: light-dark(#6d6396, #b9b0e0);
+}
+
 .f-code-s,
-.f-code-r,
+.f-code-r {
+  color: light-dark(#7d6252, #d9c0ae);
+}
+
+.f-code-n {
+  color: light-dark(#8a5a70, #dbb0c4);
+}
+
 .f-code-a,
 .f-code-p {
   color: var(--nd-text-2);
@@ -305,4 +389,23 @@
 .f-mermaid__view svg {
   flex: none;
   display: block;
+}
+
+/* Copy turning into Copied: the word arrives with its tick, a short rise from under the line. */
+.f-code-word {
+  animation: f-code-swap 180ms var(--nd-glide) backwards;
+}
+
+/* The swap never blanks: the new mark and word start part-way in, so no frame is empty. */
+@keyframes f-code-swap {
+  from {
+    opacity: 0.4;
+    scale: 0.85;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .f-code-word {
+    animation: none;
+  }
 }

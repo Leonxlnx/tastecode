@@ -43,7 +43,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type FormEvent,
   type MouseEvent,
   type RefObject,
@@ -136,7 +135,6 @@ import {
 } from './models'
 import { cantAsk, cantRun, NO_AGENT, notInBuildNote } from './engine/agents/words'
 import { EffortPicker } from './pages/EffortPicker'
-import { ModeSwitch } from './features/agentset/modes'
 import { openNewProject } from './projectDialog'
 import { ChevronIcon, CloneIcon, FolderOpenIcon, ProjectIcon } from './pages/NavIcons'
 import { colorClass } from './projectLook'
@@ -161,6 +159,7 @@ import {
 } from './workspace'
 import { openFeedback } from './features/feedback/feedback'
 import { PLAN_MODE } from './chat/plan'
+import { NEEDS_FOLDER, runParallel, useParallelEnabled } from './features/parallel/parallel'
 
 /** The tray's menus. */
 type TrayMenu = 'project' | 'branch' | 'workspace' | 'permission' | 'account'
@@ -195,6 +194,9 @@ export function Composer({
   const [parts, setParts] = useState<Part[]>([])
   const bullets = useBullets()
   const [statusOpen, setStatusOpen] = useState(false)
+  // Several runs of one prompt: /parallel, only while the server has them on.
+  const parallel = useParallelEnabled()
+  const [parallelNote, setParallelNote] = useState<string | null>(null)
   // How hard the model thinks before it answers: one of the model's own levels.
   const [effort, setEffort] = useState(() => loadChoices().effort)
   const [menu, setMenu] = useState<{ fromKeys: boolean } | null>(null)
@@ -377,6 +379,7 @@ export function Composer({
     ...(canPlan ? { plan: true } : {}),
     ...(runner ? { models: (runner.models ?? []).map((one) => one.name) } : {}),
     ...(runner ? { efforts: inUse.efforts } : {}),
+    ...(parallel ? { parallel: true } : {}),
   }
   const commands = slash
     ? matching(
@@ -596,6 +599,29 @@ export function Composer({
       setPlanning(!plan)
       setPermissionMoved(true)
       choose({ plan: !plan })
+    } else if (name === 'parallel') {
+      const cwd = chat ? chat.cwd : folder
+      if (!agent || !cwd) {
+        setParallelNote(NEEDS_FOLDER)
+        return true
+      }
+      setParallelNote('…')
+      void runParallel(rest, {
+        cwd,
+        setup: {
+          ...agent,
+          effort: level,
+          mode: mode.id,
+          ...tierFor(inUse.id),
+          ...(account ? { account } : {}),
+        },
+        ...(branch ? { where: { base: branch } } : {}),
+        ...(chat ? { source: chat.id } : {}),
+        ...(runner?.models ? { models: runner.models } : {}),
+      }).then(
+        (said) => setParallelNote(said || null),
+        (error: unknown) => setParallelNote(error instanceof Error ? error.message : String(error)),
+      )
     } else if (name === 'goal') {
       if (chat && rest.toLowerCase() === 'clear') keepGoal(chat.id, null)
     } else if (name === 'model' && !rest.trim()) {
@@ -858,7 +884,9 @@ export function Composer({
     input.value = ''
   }
 
-  // Boolean(): no narrowing of chat inside the tray, whose chips still read it.
+  // The account (two or more signed in) and where it runs: on the tray line under the card on the
+  // New chat page; in a chat, whose header names its folder, there is no tray and they join the
+  // first line (the account to choose, a worktree worth knowing).
   const docked = Boolean(chat)
   const accountButton = accounts.length > 1 && (
     <button
@@ -971,6 +999,11 @@ export function Composer({
       ) : note === 'switch-failed' && switchError ? (
         <p className="yl-chat__note f-git-error" role="alert">
           {switchError.text}
+        </p>
+      ) : null}
+      {parallel && parallelNote ? (
+        <p className="yl-chat__note" role="status" style={{ whiteSpace: 'pre-line' }}>
+          {parallelNote}
         </p>
       ) : null}
       <DraftBack chat={chat?.id ?? null} field={field} attach={attach} />
@@ -1177,69 +1210,10 @@ export function Composer({
             </button>
             {extras.creatify}
           </div>
-          {/* Where it runs, as quiet items of this line (no line of its own under the box). In a
-              chat the folder and branch are fixed and its header names them: only what can still
-              change or is worth knowing (the account, when there's more than one; a worktree). */}
-          {(docked ? accountButton || runsIn === 'worktree' : true) && (
-            <div
-              className="yl-chat__group yl-chat__where"
-              style={
-                {
-                  '--yl-where-n':
-                    (docked ? 0 : 1) +
-                    (!docked && branched ? 1 : 0) +
-                    (accountButton ? 1 : 0) +
-                    ((docked ? runsIn === 'worktree' : isolates && !none) ? 1 : 0),
-                } as CSSProperties
-              }
-            >
-              {!docked && (
-                <button
-                  ref={projectChip}
-                  type="button"
-                  className="yl-chat__chip"
-                  aria-label={`Project: ${place}`}
-                  aria-haspopup="dialog"
-                  aria-expanded={tray?.which === 'project' || undefined}
-                  title={place}
-                  onClick={openTray('project')}
-                >
-                  <span
-                    key={none ? 'none' : (glyph ?? 'folder')}
-                    className="yl-chat__chip-icon"
-                    data-fresh={iconMoved || undefined}
-                  >
-                    {none ? (
-                      <NoFolderIcon />
-                    ) : (
-                      <ProjectIcon id={glyph} className={colorClass(hue)} />
-                    )}
-                  </span>
-                  <SwapText text={place} />
-                </button>
-              )}
-              {!docked && branched && (
-                <button
-                  ref={branchChip}
-                  type="button"
-                  className="yl-chat__chip"
-                  aria-label={`Branch: ${held?.branch ?? branch}`}
-                  title={held?.branch ?? branch}
-                  aria-haspopup="dialog"
-                  aria-expanded={tray?.which === 'branch' || undefined}
-                  onClick={(e) => {
-                    if (tray?.which !== 'branch') void refreshProject(here.id, false)
-                    if (tray?.which !== 'branch') setReadAt((at) => at + 1)
-                    openTray('branch')(e)
-                  }}
-                >
-                  <BranchIcon />
-                  <SwapText key={opened} text={held?.branch ?? branch} />
-                </button>
-              )}
+          {docked && (accountButton || runsIn === 'worktree') && (
+            <div className="yl-chat__group">
               {accountButton}
-              {/* Local only when there is a choice: a folder that can run in a worktree. */}
-              {(docked ? runsIn === 'worktree' : isolates && !none) && workspaceButton}
+              {runsIn === 'worktree' && workspaceButton}
             </div>
           )}
           {extras.voice}
@@ -1276,11 +1250,10 @@ export function Composer({
                     choose({ effort: picked })
                   }}
                   version={versionOf(inUse.name)}
+                  mode={inUse.id}
                 />
               </>
             )}
-            {/* A mode the model offers beside its effort (Ultracode): a switch of its own. */}
-            <ModeSwitch value={inUse.id} />
           </div>
         </div>
         {chat && working && !written ? (
@@ -1299,6 +1272,56 @@ export function Composer({
           </button>
         )}
       </div>
+      {!docked && (
+        <div className="yl-chat__tray">
+          <div className="yl-chat__group">
+            <button
+              ref={projectChip}
+              type="button"
+              className="yl-chat__chip"
+              aria-label={`Project: ${place}`}
+              aria-haspopup="dialog"
+              aria-expanded={tray?.which === 'project' || undefined}
+              disabled={!!chat}
+              title={chat?.checkout || chat?.cwd || place}
+              onClick={openTray('project')}
+            >
+              <span
+                key={none ? 'none' : (glyph ?? 'folder')}
+                className="yl-chat__chip-icon"
+                data-fresh={iconMoved || undefined}
+              >
+                {none ? <NoFolderIcon /> : <ProjectIcon id={glyph} className={colorClass(hue)} />}
+              </span>
+              <SwapText text={place} />
+            </button>
+            <span className="yl-chat__fold" data-shown={branched || undefined} inert={!branched}>
+              <button
+                ref={branchChip}
+                type="button"
+                className="yl-chat__chip"
+                aria-label={`Branch: ${chat?.branch ?? branch}`}
+                title={chat?.branch ?? held?.branch ?? branch}
+                aria-haspopup="dialog"
+                aria-expanded={tray?.which === 'branch' || undefined}
+                disabled={!!chat}
+                onClick={(e) => {
+                  if (tray?.which !== 'branch') void refreshProject(here.id, false)
+                  if (tray?.which !== 'branch') setReadAt((at) => at + 1)
+                  openTray('branch')(e)
+                }}
+              >
+                <BranchIcon />
+                <SwapText key={opened} text={chat?.branch ?? held?.branch ?? branch} />
+              </button>
+            </span>
+          </div>
+          <div className="yl-chat__group">
+            {accountButton}
+            {workspaceButton}
+          </div>
+        </div>
+      )}
       <ChoiceMenu
         open={tray?.which === 'project'}
         fromKeys={tray?.fromKeys ?? false}
@@ -1441,12 +1464,12 @@ export function Composer({
         label="Mode"
         heading="Mode"
         numbered
-        width={300}
-        twoLine
+        hint
+        width={260}
         choices={[...modes, ...(canPlan ? [PLAN_MODE] : [])].map((one) => ({
           id: one.id,
           label: one.label,
-          detail: one.detail,
+          detail: one.short,
           icon: (
             <span className="yl-mode-icon" data-mode={one.id}>
               <one.icon />

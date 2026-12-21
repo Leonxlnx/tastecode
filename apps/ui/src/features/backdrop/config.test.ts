@@ -14,12 +14,12 @@ beforeEach(() => {
 })
 
 describe('the backdrop config', () => {
-  it('is on by default, as the Quiet preset exactly, for someone who never set it', async () => {
+  it('is the gradient by default, with Quiet’s animation parts, for someone who never set it', async () => {
     const { backdrop, presetOf, DEFAULT_BACKDROP } = await load()
-    expect(DEFAULT_BACKDROP.source).toBe('pattern')
-    expect(presetOf(DEFAULT_BACKDROP)?.id).toBe('quiet')
+    expect(DEFAULT_BACKDROP.source).toBe('gradient')
+    expect(DEFAULT_BACKDROP.look).toBe('logo')
+    expect(presetOf({ ...DEFAULT_BACKDROP, source: 'pattern' })?.id).toBe('quiet')
     expect(backdrop()).toEqual(DEFAULT_BACKDROP)
-    expect(presetOf(backdrop())?.id).toBe('quiet')
   })
 
   it('keeps a background that was switched off off, and any other kept look as it was', async () => {
@@ -48,6 +48,7 @@ describe('the backdrop config', () => {
     expect(normalizeBackdrop('streaks')).toEqual(DEFAULT_BACKDROP)
     const odd = normalizeBackdrop({
       source: 'image',
+      look: 'sunset',
       pattern: 'bloom',
       style: 'ascii',
       amount: 140.6,
@@ -65,7 +66,7 @@ describe('the backdrop config', () => {
     expect(odd).toEqual({
       ...DEFAULT_BACKDROP,
       // Sable's image source and Agent colour do not exist here: back to the default.
-      source: 'pattern',
+      source: 'gradient',
       colour: 'ember',
       pattern: 'streaks',
       style: 'ascii',

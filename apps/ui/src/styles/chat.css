@@ -155,7 +155,21 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   overflow-x: hidden;
   overflow-y: auto;
   overflow-anchor: none;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
+  /* TasteCode's: the transcript fades out under the chat's head and above the prompt bar, so a
+     line is never cut hard at either edge. */
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 18px,
+    #000 calc(100% - 56px),
+    transparent 100%
+  );
+}
+
+/* Drawn in software (engine/core/render.ts), the mask repaints the whole column on every
+   scroll step of a streaming answer: no fade there. */
+html[data-render='soft'] .yl-thread__scroll {
+  mask-image: none;
 }
 
 .yl-thread__col {
@@ -271,6 +285,21 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   text-overflow: ellipsis;
 }
 
+/* A step's words: one line whatever the width. A word that no longer fits goes whole onto a
+   second line that is never shown, so nothing is cut inside a word and the seconds stay right
+   after the last word shown (ChatView, DoingWords). */
+.yl-now__words {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.27em;
+  height: 18px;
+  overflow: hidden;
+}
+
+.yl-now__words > [data-cut]::after {
+  content: '…';
+}
+
 .yl-now__time {
   flex: none;
   color: var(--nd-text-3);
@@ -298,8 +327,18 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 /* In a narrow chat (a side panel open) the line keeps what is happening whole ("Waiting for you"
    was cut to "Wai…" beside the hint): the "esc to stop" hint goes first; the box's own Stop
    button stays, and Escape still stops. */
-.yl-thread__now > .yl-acc__inner {
+.yl-thread__now {
+  flex: none;
+  /* In the column under the message being answered: its mark on the steps' icon line, as high
+     as the turn's own line that takes its place when the turn ends. */
+  margin: -2px 0;
+  animation: yl-step-in 220ms ease-out backwards;
   container: yl-now / inline-size;
+}
+
+.yl-thread__now > .yl-now {
+  height: 28px;
+  padding: 0 0 0 0;
 }
 
 @container yl-now (width < 340px) {
@@ -434,7 +473,7 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   align-items: flex-end;
   gap: 4px;
   align-self: flex-end;
-  max-width: min(86%, 600px);
+  max-width: min(78%, 500px);
   transform-origin: 100% 100%;
   animation: yl-bubble-in 420ms var(--nd-glide) backwards;
 }
@@ -458,14 +497,16 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   max-width: 100%;
 }
 
+/* A prompt's own controls beside its bubble, where the designer put them, held to its first
+   line (centred on a tall bubble they floated in the middle of it). */
 .yl-msg__acts {
   position: absolute;
+  top: 4px;
   right: 100%;
-  bottom: 6px;
+  padding-right: 6px;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding-right: 6px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 140ms ease;
@@ -476,14 +517,89 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   pointer-events: auto;
 }
 
+/* Your message: the designer's soft fill alone (no edge, as in his own chat), on a 22px line. */
 .yl-msg__bubble {
   min-width: 0;
-  padding: 8px 14px;
+  padding: 9px 16px;
   border-radius: 18px;
   background: var(--yl-soft);
   color: var(--nd-text);
+  font: 400 14px / 22px var(--font-ui);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* TasteCode's: a new turn starts a little apart from the one before it, so turns read as units. */
+.yl-thread__col > * + * > .yl-msg:first-child {
+  margin-top: 2px;
+}
+
+/* A prompt's controls read as controls when they come up: the second text colour, the full one
+   under the pointer. */
+.yl-msg__acts .yl-act {
+  color: var(--nd-text-2);
+}
+
+.yl-msg__acts .yl-act:is(:hover, :focus-visible) {
+  color: var(--nd-text);
+}
+
+/* A line of the prompt that is a list item (BULLET in items.tsx) hangs its marker, so its
+   wrapped lines start under the words, not under the dot. */
+.yl-msg__line {
+  display: block;
+}
+
+.yl-msg__head {
+  display: block;
+  font-weight: 500;
+}
+
+.yl-msg__gap {
+  display: block;
+  height: 8px;
+}
+
+.yl-msg__li {
+  display: block;
+  padding-left: 1.05em;
+  text-indent: -1.05em;
+}
+
+/* A long prompt folds to its first seven lines, its words fading out within the last line and a
+   half while the fill stays whole; Show more sits inside the bubble's foot and opens the rest at
+   once (isLongPrompt in items.tsx). */
+.yl-msg__bubble[data-long]:not([data-open]) .yl-msg__fold {
+  max-height: calc(6 * 22px + 8px);
+  overflow: clip;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent calc(100% - 2px));
+}
+
+.yl-msg__more {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  margin: 4px -8px -2px auto;
+  padding: 0 6px 0 8px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 1 var(--font-ui);
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-msg__more:is(:hover, :focus-visible) {
+  color: var(--nd-text);
+}
+
+.yl-msg__more:focus-visible {
+  outline: 2px solid var(--nd-accent);
+  outline-offset: -2px;
+}
+
+.yl-msg__more[aria-expanded='true'] .nd-chevron {
+  rotate: 180deg;
 }
 
 @supports (corner-shape: squircle) {
@@ -542,6 +658,22 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-act:is(:hover, :focus-visible) {
   color: var(--nd-text);
+}
+
+/* Copied, in words beside the tick, for a moment (CopyAct in items.tsx): quiet, no fill. */
+.yl-act:has(> .yl-act__said) {
+  --yl-hover: transparent;
+  display: inline-flex;
+  gap: 5px;
+  width: auto;
+  padding: 0 8px 0 6px;
+  background: none;
+  color: var(--nd-text);
+}
+
+.yl-act__said {
+  font: 400 12px / 1 var(--font-ui);
+  animation: yl-th-in 200ms var(--nd-glide) backwards;
 }
 
 .yl-act:focus-visible {
@@ -657,9 +789,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   animation: yl-th-in 260ms var(--nd-glide) backwards;
 }
 
+/* The answer's reading rhythm: a 23px line on the 14px body (about 1.64, as Sable reads), blocks
+   0.85em apart, headings with more room above than below so they belong to what follows. */
 .yl-md {
-  color: var(--nd-text);
-  font: 400 14px / 22px var(--font-ui);
+  /* A step under the full white (Sable's 86 % mix), so bold terms and headings stand out. */
+  color: color-mix(in oklab, var(--nd-text) 84%, var(--nd-text-2));
+  font: 400 14px / 23px var(--font-ui);
   overflow-wrap: anywhere;
 }
 
@@ -671,8 +806,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   margin-bottom: 0;
 }
 
+.yl-md :is(p, li) {
+  text-wrap: pretty;
+}
+
 .yl-md p {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   white-space: pre-line;
 }
 
@@ -718,32 +857,56 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-md :is(h2, h3, h4, h5, h6) {
-  margin: 18px 0 8px;
+  margin: 22px 0 8px;
   color: var(--nd-text);
-  font: 600 14px / 20px var(--font-ui);
+  font: 600 14px / 21px var(--font-ui);
+  letter-spacing: -0.005em;
+  text-wrap: balance;
 }
 
 .yl-md [data-level='1'] {
-  font-size: 18px;
-  line-height: 24px;
+  margin: 28px 0 10px;
+  font-size: 21px;
+  line-height: 27px;
+  letter-spacing: -0.022em;
 }
 
 .yl-md [data-level='2'] {
-  font-size: 16px;
+  margin: 26px 0 8px;
+  font-size: 17.5px;
+  line-height: 24px;
+  letter-spacing: -0.016em;
+}
+
+.yl-md [data-level='3'] {
+  font-size: 15px;
   line-height: 22px;
+  letter-spacing: -0.01em;
+}
+
+.yl-md > :is(h2, h3, h4, h5, h6):first-child {
+  margin-top: 0;
 }
 
 .yl-md strong {
+  color: var(--nd-text);
   font-weight: 600;
 }
 
 .yl-md :is(ul, ol) {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   padding-left: 22px;
 }
 
 .yl-md li {
-  margin: 3px 0;
+  margin: 4px 0;
+  padding-left: 2px;
+}
+
+.yl-md ol > li::marker {
+  color: var(--nd-text-2);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
 }
 
 .yl-md li::marker {
@@ -785,10 +948,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-md :not(pre) > code {
-  padding: 1.5px 5px;
+  padding: 2px 5px;
   border-radius: 5px;
-  background: rgb(var(--yl-fg) / 5%);
-  font: 400 12.5px / 1 var(--font-mono);
+  background: rgb(var(--yl-fg) / 6.5%);
+  color: var(--nd-text);
+  font: 380 12.25px / 1 var(--font-mono);
 }
 
 /* Followed by a comma, a colon or a full stop (Markdown.tsx): the punctuation sits close, as
@@ -799,18 +963,19 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-md__code {
   position: relative;
-  margin: 0 0 12px;
+  margin: 4px 0 16px;
   border-radius: 12px;
   corner-shape: squircle;
-  background: var(--yl-code-bg);
+  /* TasteCode's: one step lighter than the page, so the block reads as a surface. */
+  background: light-dark(#f6f6f7, #1c1c1e);
   border: 1px solid var(--yl-menu-line);
 }
 
 .yl-md__code pre {
   margin: 0;
-  padding: 9px 13px;
+  padding: 2px 15px 13px;
   overflow-x: auto;
-  font: 400 12px / 19px var(--font-mono);
+  font: 400 12.5px / 20px var(--font-mono);
   white-space: pre;
 }
 
@@ -842,21 +1007,27 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-md blockquote {
-  margin: 0 0 10px;
-  padding: 0 0 0 12px;
-  border-left: 2px solid var(--yl-th-edge);
-  color: var(--nd-text-2);
+  margin: 0 0 12px;
+  padding: 1px 0 1px 15px;
+  border-left: 2px solid rgb(var(--yl-fg) / 16%);
+  color: color-mix(in oklab, var(--nd-text) 72%, var(--nd-text-2));
+}
+
+.yl-md blockquote > :last-child {
+  margin-bottom: 0;
 }
 
 .yl-md hr {
   height: 1px;
-  margin: 14px 0;
+  margin: 22px 0;
   border: 0;
   background: var(--yl-menu-line);
 }
 
+/* A table as the designer set it, open on the page: rows parted by a hairline, the head row
+   smaller and quieter, scrolling sideways inside itself when it's wider. */
 .yl-md__table {
-  margin: 0 0 12px;
+  margin: 2px 0 16px;
   overflow-x: auto;
 }
 
@@ -864,25 +1035,37 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   border-collapse: collapse;
   font-size: 13px;
   line-height: 20px;
+  font-variant-numeric: tabular-nums;
 }
 
 .yl-md :is(th, td) {
-  padding: 5px 16px 5px 0;
+  padding: 6px 24px 6px 0;
   border-bottom: 1px solid var(--yl-menu-line);
   text-align: left;
   vertical-align: top;
 }
 
+.yl-md :is(th, td):last-child {
+  padding-right: 8px;
+}
+
+.yl-md tr:last-child > td {
+  border-bottom: 0;
+}
+
 .yl-md th {
-  color: var(--nd-text-2);
+  padding-top: 0;
+  color: var(--nd-text-3);
+  font-size: 12.5px;
   font-weight: 500;
 }
 
 .yl-md__link {
   color: var(--nd-text);
   text-decoration: underline;
-  text-decoration-color: rgb(var(--yl-fg) / 25%);
-  text-underline-offset: 2.5px;
+  text-decoration-color: rgb(var(--yl-fg) / 32%);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
   transition: text-decoration-color var(--dur-hover) ease;
 }
 
@@ -1066,6 +1249,51 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 
 .yl-tl__cut {
   color: var(--nd-text-3);
+}
+
+/* An opened step's whole command, path or query (its row shows the first words). */
+.yl-tl__full {
+  margin: 2px 8px 6px 32px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 18px var(--font-ui);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* A change waiting for your answer: what it will write, said once over its patch. */
+.yl-tl__will {
+  margin: 2px 8px 4px 32px;
+  color: var(--nd-text-3);
+  font: 400 12px / 18px var(--font-ui);
+}
+
+.yl-tl__full[data-mono] {
+  font: 400 11.5px / 18px var(--font-mono);
+}
+
+/* An opened Read: the numbers in their own quiet column, a long line wraps under its text. */
+.yl-tl__lines {
+  white-space: normal;
+}
+
+.yl-tl__line {
+  display: grid;
+  grid-template-columns: var(--yl-n, 2ch) minmax(0, 1fr);
+  column-gap: 14px;
+}
+
+.yl-tl__n {
+  color: var(--nd-text-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+  user-select: none;
+}
+
+.yl-tl__t {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
 }
 
 .yl-tl__kids {
@@ -1480,7 +1708,11 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   transition: opacity 140ms ease;
 }
 
-.yl-turn:is(:hover, :focus-within) .yl-turn__acts {
+/* The answer's Copy and Fork come up while the pointer is anywhere on its turn (not only on
+   this small line), and stay up under the newest turn, where a copy is most often wanted. */
+.yl-turn:is(:hover, :focus-within) .yl-turn__acts,
+.yl-thread__col > :hover > .yl-turn .yl-turn__acts,
+.yl-thread__col > :last-child > .yl-turn .yl-turn__acts {
   opacity: 1;
   pointer-events: auto;
 }
@@ -1489,6 +1721,92 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   min-width: 0;
   color: var(--nd-text);
   user-select: text;
+}
+
+/* A failed turn: a quiet notice of its own (after Sable's), the warm mark carrying the colour,
+   its way on a real secondary button. */
+.yl-turn[data-state='failed'] {
+  align-self: stretch;
+  gap: 10px;
+  margin-top: 2px;
+  padding: 7px 8px 7px 12px;
+  border: 1px solid var(--yl-menu-line);
+  border-radius: 12px;
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 2.5%);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* A failed turn: its way on is a real secondary button, not a word. */
+.yl-turn[data-state='failed'] .yl-set__btn {
+  background: rgb(var(--yl-fg) / 7%);
+  margin-left: auto;
+  color: var(--nd-text);
+}
+
+.yl-turn[data-state='failed'] .yl-set__btn:hover {
+  background: rgb(var(--yl-fg) / 11%);
+}
+
+.yl-turn[data-state='failed'] > svg {
+  color: var(--yl-warn);
+}
+
+/* A finished turn's work, one line over its answer (Work in items.tsx): the steps summary's own
+   row, quieter at rest (it reads as the old "Worked for" line) and as the row on hover. */
+.yl-work {
+  display: flex;
+  flex-direction: column;
+  margin: -2px -8px;
+}
+
+.yl-work__head .yl-tl__detail {
+  color: var(--nd-text-3);
+  font-size: 12.5px;
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-work__head:is(:hover, :focus-visible, [aria-expanded='true']) .yl-tl__detail {
+  color: var(--nd-text-2);
+}
+
+.yl-work__head .yl-tl__chev {
+  color: var(--nd-text-3);
+}
+
+/* Opened: the texts and the steps one step in, under the line's words; the texts small. */
+.yl-work__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0 6px 24px;
+}
+
+.yl-work__body .yl-steps {
+  margin: 0;
+}
+
+.yl-work__said {
+  padding: 0 8px;
+}
+
+.yl-work__said .yl-md {
+  color: var(--nd-text-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* Already there when the work folds: no step comes in again. */
+.yl-work .yl-steps > .yl-acc > .yl-acc__inner > .yl-tl,
+.yl-work .yl-say {
+  animation: none;
+}
+
+/* The turn's own line under the answer keeps only its Copy and Fork: no empty row at rest. */
+.yl-turn[data-folded] {
+  min-height: 0;
+  margin-top: -4px;
 }
 
 .yl-wrap__card {
@@ -4818,9 +5136,9 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 }
 
 .yl-navrail__mark[data-on] {
-  width: 12px;
+  width: 11px;
   background: var(--nd-text);
-  opacity: 0.85;
+  opacity: 0.6;
 }
 
 /* A form: a few questions answered at once, sent as the user's reply. */
@@ -4927,4 +5245,70 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
 .yl-vis__send:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+/* TasteCode's: a selection in the transcript in the logo's violet, not the system's blue. */
+.yl-thread__col ::selection {
+  background: light-dark(rgb(118 86 230 / 20%), rgb(170 150 255 / 30%));
+}
+
+/* Under an answer, the first control's icon sits on the text's left edge (its button hangs 6px
+   into the margin, as Sable's do). */
+.yl-turn[data-folded] .yl-turn__acts {
+  margin-left: -6px;
+}
+
+/* An earlier answer's Copy and Fork take no room of their own (they come up under the pointer,
+   over the gap before the next turn), so every turn ends the same distance from the next prompt.
+   The newest turn keeps its row, where they always show. */
+.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] {
+  align-items: flex-start;
+  height: 0;
+  margin-bottom: 4px;
+  overflow: visible;
+}
+
+.yl-thread__col > :not(:last-child) > .yl-turn[data-folded] .yl-turn__acts {
+  margin-top: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-act__said,
+  .f-code-icon {
+    animation: none;
+  }
+}
+
+/* A prompt's pictures and files on a row of their own over its words (after Sable), not woven
+   into the first line of the sentence. */
+.yl-msg__bubble .yl-msg__chip + span:not(.yl-msg__chip) {
+  display: block;
+  margin-top: 6px;
+}
+
+.yl-msg__bubble .yl-msg__chip {
+  margin: 0 4px 0 -3px;
+}
+
+/* A turn's "Worked for" line starts on the column's edge in both its forms: where it can open,
+   its chevron hangs into the margin (as a list marker does) instead of pushing the words in. */
+.yl-work__head:has(.yl-tl__chev) {
+  margin-left: -22px;
+}
+
+/* TasteCode's: a step reads as the quiet working part of a turn (after Sable): its name in the
+   second text colour, lit only while it runs or under the pointer; a step that failed carries
+   its colour on its mark. */
+.yl-tl__row .yl-tl__title {
+  color: var(--nd-text-2);
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-tl[data-state='running'] .yl-tl__title,
+.yl-tl__row:is(:hover, :focus-visible) .yl-tl__title {
+  color: var(--nd-text);
+}
+
+.yl-tl[data-state='failed'] .yl-tl__icon {
+  color: var(--yl-del);
 }

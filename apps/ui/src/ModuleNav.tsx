@@ -22,12 +22,15 @@ const WaitingNavIcon = ({ size }: { size?: number }) => (
   </span>
 )
 
+// In the order of use: a chat is started and what waits for you is answered many times an
+// hour; pull requests are looked at a few times a day; a project is added once per folder.
+// An order the person dragged into place (ORDER_KEY) still wins.
 const MODULES: Module[] = [
   { id: 'new-chat', label: 'New chat', Icon: NewChatIcon },
-  { id: 'new-project', label: 'New project', Icon: NewProjectIcon },
-  { id: 'pull-requests', label: 'Pull requests', Icon: PullRequestIcon },
   // Everything that waits for you, with how much (features/waiting).
   { id: 'waiting', label: WAITING_WORDS.title, Icon: WaitingNavIcon },
+  { id: 'pull-requests', label: 'Pull requests', Icon: PullRequestIcon },
+  { id: 'new-project', label: 'New project', Icon: NewProjectIcon },
 ]
 
 const ORDER_KEY = 'yolren.modules.order'

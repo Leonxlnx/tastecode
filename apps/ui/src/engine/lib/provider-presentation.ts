@@ -43,7 +43,8 @@ const PROVIDERS = {
   codex: { label: 'Codex', mark: 'openai' },
   'claude-code': { label: 'Claude Code', mark: 'anthropic' },
   grok: { label: 'Grok', mark: 'grok' },
-  cursor: { label: 'Cursor', mark: 'cursor' },
+  // Cursor became Grok Build on 30 Nov 2026 and kept the Cursor mark (grok.com/news/cursor-is-now-grok-build).
+  cursor: { label: 'Grok Build', mark: 'cursor' },
   opencode: { label: 'OpenCode', mark: 'opencode' },
   antigravity: { label: 'Antigravity', mark: 'antigravity' },
   pi: { label: 'Pi', mark: 'pi' },

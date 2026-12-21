@@ -39,9 +39,20 @@ import { SwapText } from '../pages/SwapText'
 import { Tool as HeadTool, ToolFold } from '../panel/parts'
 import { runningLook } from '../chats'
 import { Tip } from '../Tip'
+import { WorkingChip } from '../WorkingMark'
 import { FindBar } from './FindBar'
 import { followEnd, type Follower } from './follow'
-import { Folds, imageNumber, Notice, Question, Steps, Turn, UserMessage, WrapBox } from './items'
+import {
+  Folds,
+  imageNumber,
+  Notice,
+  Question,
+  Steps,
+  Turn,
+  UserMessage,
+  Work,
+  WrapBox,
+} from './items'
 import { PlanCard } from './PlanCard'
 import { chatflow } from './chatflow'
 import { QueueRowActs, useQueue, waitsForYou, type Queue } from './Queued'
@@ -65,7 +76,7 @@ import {
 import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
 import { ComputerRow } from '../features/computer/ComputerRow'
-import { rowsOf, type Row } from './rows'
+import { chatRowsOf, type ChatRowOf, type Row } from './rows'
 import { KeepPlace } from './KeepPlace'
 import { useTurnWindow } from './window'
 import {
@@ -143,6 +154,65 @@ function Clock({ since }: { since: number }) {
   }, [])
   return <span className="yl-now__time">{took(Math.max(0, now - since))}</span>
 }
+
+/**
+ * What the agent is doing, as words that drop whole from the end when the column is too
+ * narrow for all of them, the last one shown then ending in an ellipsis: the line is never two
+ * lines and never cut inside a word, its seconds right after the last word. A word that does
+ * not fit wraps onto a line that is never shown (CSS); the words on the first line are counted
+ * and only those drawn. Measured when the words change (a step starts or ends; the caller keys
+ * it by its text) and when the line's width changes, never per streamed piece.
+ */
+/** The working line's stop: its own component, so the line ChatView keeps between renders holds
+    no closure over ChatView's render (one did, and through it every earlier render stayed alive
+    while the chat was open: about 1.7 MB per answer). */
+function StopTurn({ chat }: { chat: string }) {
+  return (
+    <button className="yl-now__stop yl-hov" onClick={() => stopChat(chat)}>
+      <kbd>esc</kbd> to stop
+    </button>
+  )
+}
+
+const DoingWords = memo(function DoingWords({ text }: { text: string }) {
+  const words = text.split(' ')
+  const box = useRef<HTMLSpanElement>(null)
+  const [fit, setFit] = useState(words.length)
+  const [pass, setPass] = useState(0)
+  useLayoutEffect(() => {
+    const kids = [...(box.current?.children ?? [])] as HTMLElement[]
+    const top = kids[0]?.offsetTop ?? 0
+    const shown = kids.filter((kid) => kid.offsetTop === top).length
+    // Fewer each time (the ellipsis can push one more word out), never under one word.
+    if (shown < fit) setFit(Math.max(1, shown))
+  }, [fit, pass])
+  useEffect(() => {
+    const line = box.current?.closest('.yl-now')
+    if (!line || typeof ResizeObserver === 'undefined') return
+    let width = -1
+    const sizes = new ResizeObserver(([entry]) => {
+      const now = Math.round(entry?.contentRect.width ?? 0)
+      if (now === width) return
+      width = now
+      // From all the words again: a wider line may hold more of them.
+      setFit(words.length)
+      setPass((n) => n + 1)
+    })
+    sizes.observe(line)
+    return () => sizes.disconnect()
+  }, [words.length])
+  return (
+    <span className="yl-now__words" ref={box}>
+      {/* The space inside each word keeps the text whole for a reader and a copy; at the start
+          of its own box it takes no room (the gap is the flex gap). */}
+      {words.slice(0, fit).map((word, i) => (
+        <span key={i} data-cut={i === fit - 1 && fit < words.length ? '' : undefined}>
+          {i > 0 ? ` ${word}` : word}
+        </span>
+      ))}
+    </span>
+  )
+})
 
 const STUCK_MS = 60_000
 
@@ -255,7 +325,20 @@ function Tasks({ tasks }: { tasks: ChatTask[] }) {
   )
 }
 
-const rowKey = (row: Row) => (row.kind === 'steps' ? row.id : row.item.id)
+const rowKey = (row: ChatRowOf) => (row.kind === 'item' ? row.item.id : row.id)
+
+/** One row inside a finished turn's work: its steps (each its own row) and its short texts. */
+function WorkRowView({ row, chat }: { row: Row; chat: string }) {
+  if (row.kind === 'steps') return <Steps chat={chat} items={row.items} live={false} flat />
+  const item = row.item
+  if (item.kind === 'question') return <Question chat={chat} item={item} />
+  if (item.kind !== 'text') return null
+  return (
+    <div className="yl-work__said">
+      <SayRow item={item} chat={chat} />
+    </div>
+  )
+}
 
 /**
  * One row of the column, drawn again only when what it shows changed: while an answer
@@ -283,8 +366,10 @@ const ChatRow = memo(function ChatRow({
   said,
   early,
   answer,
+  folded,
+  gather,
 }: {
-  row: Row
+  row: ChatRowOf
   id: string
   working: boolean
   info: ChatInfo | null
@@ -309,9 +394,22 @@ const ChatRow = memo(function ChatRow({
   early: boolean
   /** A reply with visuals: your next message after it (undefined: none yet). */
   answer: string | undefined
+  /** A turn: its work is folded over its answer. */
+  folded: boolean
+  /** A turn's work: it has just ended in front of the reader (Work folds it up). */
+  gather: boolean
 }) {
   const flow = chatflow({ chat: id, working, queue, points })
   if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
+  if (row.kind === 'work')
+    return (
+      <Work id={row.id} end={row.end} gather={gather}>
+        {row.rows.length > 0 &&
+          row.rows.map((one) => (
+            <WorkRowView key={one.kind === 'item' ? one.item.id : one.id} row={one} chat={id} />
+          ))}
+      </Work>
+    )
   const item = row.item
   switch (item.kind) {
     case 'user':
@@ -360,6 +458,7 @@ const ChatRow = memo(function ChatRow({
           onSay={say}
           more={flow.more(item.id, 'turn')}
           undo={flow.undo(item.id)}
+          folded={folded}
         />
       )
     case 'wrap':
@@ -389,7 +488,10 @@ export function ChatView({
   const data = useChat(id)
   const info = data.info
   const working = summary?.state === 'running' || summary?.state === 'waiting'
-  const { rows, patches, said, starts } = rowsOf(
+  // A turn seen working here: its work folds up in front of the reader when it ends (Work).
+  const [sawWorking, setSawWorking] = useState<string | null>(null)
+  if (working && sawWorking !== id) setSawWorking(id)
+  const { rows, patches, said, starts } = chatRowsOf(
     data.items.filter((item) => !(item.kind === 'user' && item.queued)),
   )
   const queued = data.items.filter((item) => item.kind === 'user' && item.queued)
@@ -406,6 +508,13 @@ export function ChatView({
   const busy = atWork(data.items, info?.doing)
   const pulse = `${data.items.length}:${last?.id ?? ''}:${sizeOf(last)}:${info?.doing ?? ''}:${summary?.state ?? ''}:${busy}`
   const [quietSince, setQuietSince] = useState(() => Date.now())
+  // The message the working line stands under (it stays a moment past the turn's end).
+  const [lineFor, setLineFor] = useState<string | null>(null)
+  useEffect(() => {
+    if (working || lineFor === null) return
+    const timer = setTimeout(() => setLineFor(null), 1500)
+    return () => clearTimeout(timer)
+  }, [working, lineFor])
   useEffect(() => setQuietSince(Date.now()), [pulse])
   const goal = useGoal(id)
   const tasks = info?.tasks ?? []
@@ -763,9 +872,48 @@ export function ChatView({
         .every((one) => one.kind === 'notice' || one.kind === 'wrap'))
   const waiting = summary.state === 'waiting'
   const lastWork = rows.findLast(
-    (row) => row.kind === 'steps' || row.item.kind === 'text' || row.item.kind === 'turn',
+    (row) =>
+      row.kind === 'steps' ||
+      (row.kind === 'item' && (row.item.kind === 'text' || row.item.kind === 'turn')),
   )
   const flow = chatflow({ chat: id, working, queue, points })
+  // What the agent is doing now, in the column right under the message it answers (where the
+  // answer comes), its steps appearing under it: the page is never empty while it works. A
+  // turn that began with no message of yours (carried on) has it at the column's end.
+  // Between the turn's state ending and its last item arriving the line stays (at most a moment):
+  // it gives its place to the turn's own line in the same frame, so the answer does not jump.
+  const liveFrom =
+    (working || lineFor !== null) && last?.kind !== 'turn' ? rows[starts.at(-1) ?? -1] : undefined
+  const nowAfter =
+    liveFrom?.kind === 'item' && liveFrom.item.kind === 'user' ? liveFrom.item.id : undefined
+  if (working && nowAfter && lineFor !== nowAfter) setLineFor(nowAfter)
+  if (!working && lineFor !== null && nowAfter !== lineFor) setLineFor(null)
+  const nowLine =
+    working || nowAfter === lineFor ? (
+      <div key="now" className="yl-thread__now">
+        <div className="yl-now" role="status">
+          <span className="yl-now__mark">
+            {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
+          </span>
+          <span className="yl-now__doing">
+            {/* `still`: a new word mid-turn (the agent's text arrived) swapped letter by
+            letter, the old word's letters flying out over the new one's: the line
+            read "Th" doubled and blurred for most of a second. */}
+            {waiting ? (
+              'Waiting for you'
+            ) : info?.doing ? (
+              <DoingWords key={info.doing} text={info.doing} />
+            ) : (
+              <SwapText text={word} still />
+            )}
+          </span>
+          {info?.since ? <Clock since={info.since} /> : null}
+          {!waiting && !busy && <Stuck key={quietSince} since={quietSince} />}
+          <span className="yl-thread__gap" />
+          <StopTurn chat={id} />
+        </div>
+      </div>
+    ) : null
   // TasteCode's: the plan that can be built or changed, the newest with nothing said since.
   // Looked for only at rest, among the rows after your last message: nothing while it streams.
   let readyPlan: string | undefined
@@ -787,7 +935,7 @@ export function ChatView({
       ? next.parts.map((part) => ('text' in part ? part.text : '')).join('')
       : undefined
   }
-  const drawRow = (row: Row) => {
+  const drawRow = (row: ChatRowOf, folded: boolean) => {
     const item = row.kind === 'item' ? row.item : undefined
     const drawn = (
       <ChatRow
@@ -815,18 +963,25 @@ export function ChatView({
             : item?.kind === 'text' && !!item.plan && item.id !== readyPlan
         }
         answer={item?.kind === 'text' ? answerTo(item) : undefined}
+        folded={item?.kind === 'turn' && folded}
+        gather={row.kind === 'work' && row.end.id === lastTurn && sawWorking === id}
       />
     )
-    // Restore's card goes under a message of yours or a turn's line.
-    return item?.kind === 'user' || item?.kind === 'turn' ? [drawn, flow.card(item.id)] : drawn
+    // Restore's card goes under a message of yours or a turn's line; the working line under
+    // the message the agent is answering now.
+    return item?.kind === 'user' || item?.kind === 'turn'
+      ? [drawn, flow.card(item.id), item.id === nowAfter ? nowLine : null]
+      : drawn
   }
   // The drawn turns (window.ts), each in a box of its own that lays out as if it weren't there.
   const drawTurn = (turn: number) => {
     const key = keyOf(turn)
     const at = starts[turn]!
+    const own = rows.slice(at, starts[turn + 1] ?? rows.length)
+    const folded = own.some((row) => row.kind === 'work')
     return (
       <div key={key} data-turn={key} style={{ display: 'contents' }}>
-        {rows.slice(at, starts[turn + 1] ?? rows.length).map(drawRow)}
+        {own.map((row) => drawRow(row, folded))}
       </div>
     )
   }
@@ -883,6 +1038,9 @@ export function ChatView({
               <Tip label="Changes" keys={CHANGES_KEYS} />
             </button>
           )}
+          {/* Which agent works right now, last so nothing moves; gone when the turn ends
+              (WorkingMark.tsx). */}
+          {summary.state === 'running' && summary.agent && <WorkingChip agent={summary.agent} />}
         </div>
         <span className="yl-thread__gap" />
         <ToolFold shown={opened.size > 1}>
@@ -927,6 +1085,7 @@ export function ChatView({
                 <>
                   {span.above !== null && <div data-space="above" style={{ height: span.above }} />}
                   {drawnTurns}
+                  {nowAfter === undefined && nowLine}
                   <Restored chat={id} working={working} lastUser={lastUser} />
                 </>
               )}
@@ -954,33 +1113,6 @@ export function ChatView({
           <ChevronIcon size={14} />
           Latest
         </button>
-        <div className="yl-acc yl-thread__now" data-open={working || undefined} inert={!working}>
-          <div className="yl-acc__inner">
-            <div className="yl-now" role="status">
-              <span className="yl-now__mark">
-                {waiting ? <WaitingIcon /> : <RunningIcon {...look} />}
-              </span>
-              <span className="yl-now__doing">
-                {/* `still`: a new word mid-turn (the agent's text arrived) swapped letter by
-                    letter, the old word's letters flying out over the new one's: the line
-                    read "Th" doubled and blurred for most of a second. */}
-                {waiting ? (
-                  'Waiting for you'
-                ) : info?.doing ? (
-                  info.doing
-                ) : (
-                  <SwapText text={word} still />
-                )}
-              </span>
-              {info?.since ? <Clock since={info.since} /> : null}
-              {!waiting && !busy && <Stuck key={quietSince} since={quietSince} />}
-              <span className="yl-thread__gap" />
-              <button className="yl-now__stop yl-hov" onClick={() => stopChat(id)}>
-                <kbd>esc</kbd> to stop
-              </button>
-            </div>
-          </div>
-        </div>
         <ComputerRow chat={id} />
         <div className="yl-acc yl-thread__goal" data-open={goal ? '' : undefined} inert={!goal}>
           <div className="yl-acc__inner">

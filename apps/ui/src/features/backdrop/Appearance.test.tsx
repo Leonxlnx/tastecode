@@ -46,7 +46,7 @@ vi.mock('../../pages/SwapText', () => ({ SwapText: ({ text }: { text: string }) 
 // No field here: the canvas and its worker are DitherField's (DitherField.test.tsx).
 vi.mock('./Backdrop', () => ({ Backdrop: () => null }))
 // No picture drawn here either: its copy is picture.ts's (picture.test.ts).
-vi.mock('./PictureBackdrop', () => ({ PictureBackdrop: () => null }))
+vi.mock('./PictureBackdrop', () => ({ PictureBackdrop: () => null, usePictureUrl: () => null }))
 // Each case imports a fresh copy of the section after vi.resetModules(), so it starts from its own
 // stored config. Cold, the first of those imports also pays the transform of the section and its
 // imports (2.3 s of the first case alone on a busy machine, 4-40 ms in the cases after it), and the
@@ -95,13 +95,62 @@ const named = (role: string, name: string) =>
   ) ?? null
 
 describe('Settings › Appearance', () => {
-  it('starts on with Quiet picked, and switching it off leaves only the switch and is kept', async () => {
+  const choose = (name: string) => press(named('radio', name))
+  const checked = (group: string) =>
+    named('radiogroup', group)?.querySelector('[aria-checked="true"]')?.textContent ?? null
+  const setSlider = (label: string, value: number) =>
+    act(async () => {
+      const input = q<HTMLInputElement>(`input[aria-label="${label}"]`)!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        input,
+        String(value),
+      )
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+  it('shows the gradient framings as pictures, moves the choice with the arrows, and has Motion for the gradient', async () => {
     const config = await open()
+    const tiles = [...page.querySelectorAll<HTMLElement>('.yl-bg__look')]
+    expect(tiles.map((t) => t.textContent)).toEqual(['Logo', 'Right', 'Horizon'])
+    expect(tiles.every((t) => t.querySelector('img')?.getAttribute('src'))).toBe(true)
+    await act(async () => {
+      tiles[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(config.backdrop().look).toBe('right')
+    expect(checked('Gradient')).toBe('Right')
+    // The gradient lives unless Motion is off; Drift is a picture's effect only.
+    const motion = named('switch', 'Motion')
+    expect(motion?.getAttribute('aria-checked')).toBe('true')
+    await press(motion!)
+    expect(config.backdrop().still).toBe(true)
+    expect(named('radio', 'Drift')).toBeNull()
+  })
+
+  it('offers one choice of background, the gradient first, with its look and one effect', async () => {
+    const config = await open()
+    expect(config.backdrop().source).toBe('gradient')
+    expect(checked('Background')).toBe('Gradient')
+    expect(checked('Gradient')).toBe('Logo')
+    expect(q('.yl-bg__presets')).toBeNull()
+    await choose('Horizon')
+    expect(config.backdrop().look).toBe('horizon')
+    expect(localStorage.getItem('yolren.backdrop')).toContain('"look":"horizon"')
+    // One effect, with one strength.
+    expect(checked('Effect')).toBe('None')
+    expect(q('input[aria-label="Effect amount"]')).toBeNull()
+    await choose('Dither')
+    expect(config.backdrop().effect).toBe('dither')
+    expect(q<HTMLInputElement>('input[aria-label="Effect amount"]')?.value).toBe('60')
+    await setSlider('Effect amount', 20)
+    expect(config.backdrop().effectAmount).toBe(20)
+    // The animation instead: its own choices, no gradient look and no effect.
+    await choose('Pattern')
     expect(config.backdrop().source).toBe('pattern')
+    expect(named('radiogroup', 'Gradient')).toBeNull()
+    expect(named('radiogroup', 'Effect')).toBeNull()
     expect(page.querySelectorAll('.yl-bg__preset')).toHaveLength(8)
     expect(checkedPreset()).toBe('Quiet')
-    expect(named('radiogroup', 'Pattern')).not.toBeNull()
-    await press(named('switch', 'Animated background'))
+    await choose('Off')
     expect(config.backdrop().source).toBe('off')
     expect(q('.yl-bg__presets')).toBeNull()
     expect(localStorage.getItem('yolren.backdrop')).toContain('"source":"off"')
@@ -109,13 +158,13 @@ describe('Settings › Appearance', () => {
 
   it('takes a preset whole and shows it as the chosen one', async () => {
     const config = await open()
+    await choose('Pattern')
     const vivid = [...page.querySelectorAll<HTMLElement>('.yl-bg__preset')].find((el) =>
       el.textContent?.includes('Vivid'),
     )!
     await press(vivid)
     expect(config.presetOf(config.backdrop())?.id).toBe('vivid')
     expect(vivid.getAttribute('aria-checked')).toBe('true')
-    // Changing one part makes it no preset at all.
     await press(named('radio', 'Tiles'))
     expect(config.backdrop().pattern).toBe('tiles')
     expect(config.presetOf(config.backdrop())).toBeUndefined()
@@ -124,7 +173,7 @@ describe('Settings › Appearance', () => {
 
   it('steps numbers within their range, landing on the step grid from an odd value', async () => {
     const config = await open()
-    // Streaks: amount 22.
+    await choose('Pattern')
     await press([...page.querySelectorAll<HTMLElement>('.yl-bg__preset')][1]!)
     expect(config.backdrop().amount).toBe(22)
     await press(q('[aria-label="More amount"]'))
@@ -132,32 +181,28 @@ describe('Settings › Appearance', () => {
     await press(q('[aria-label="Less amount"]'))
     await press(q('[aria-label="Less amount"]'))
     expect(config.backdrop().amount).toBe(15)
-    // Reach is at 100 here: no further.
     expect(q<HTMLButtonElement>('[aria-label="More reach"]')).toHaveProperty('disabled', true)
   })
 
-  // The switch read on while an amount of 0 drew nothing.
-  it('turns off when the amount reaches 0, and turning it on brings that strength back', async () => {
+  // An amount of 0 draws nothing, so the choice reads Off then.
+  it('turns off when the amount reaches 0, and choosing Animated brings that strength back', async () => {
     const config = await open()
-    const before = config.backdrop().amount
-    expect(before).toBeGreaterThan(0)
+    await choose('Pattern')
     for (let step = 0; step < 30 && config.backdrop().source !== 'off'; step += 1)
       await press(q('[aria-label="Less amount"]'))
     expect(config.backdrop().source).toBe('off')
-    expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('false')
-    // The last strength it drew with is kept.
+    expect(checked('Background')).toBe('Off')
     const kept = config.backdrop().amount
     expect(kept).toBeGreaterThan(0)
-    await press(named('switch', 'Animated background'))
+    await choose('Pattern')
     expect(config.backdrop()).toMatchObject({ source: 'pattern', amount: kept })
-    expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('true')
   })
 
-  it('reads off for an amount of 0 kept from before, and comes back at the default', async () => {
+  it('reads Off for an amount of 0 kept from before, and comes back at the default', async () => {
     localStorage.setItem('yolren.backdrop', JSON.stringify({ source: 'pattern', amount: 0 }))
     const config = await open()
-    expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('false')
-    await press(named('switch', 'Animated background'))
+    expect(checked('Background')).toBe('Off')
+    await choose('Pattern')
     expect(config.backdrop()).toMatchObject({
       source: 'pattern',
       amount: config.DEFAULT_BACKDROP.amount,
@@ -166,6 +211,7 @@ describe('Settings › Appearance', () => {
 
   it('offers hue and saturation only for a custom colour, and the angle only for directional patterns', async () => {
     await open()
+    await choose('Pattern')
     expect(q('[aria-label="Hue"]')).toBeNull()
     await press(named('radio', 'Custom'))
     expect(q('[aria-label="Hue"]')).not.toBeNull()
@@ -175,56 +221,53 @@ describe('Settings › Appearance', () => {
     expect(q('[aria-label="Angle"]')).toBeNull()
   })
 
-  it('resets to the default, which is on with Quiet picked', async () => {
+  it('resets to the default, which is the gradient', async () => {
     const config = await open()
-    await press(named('switch', 'Animated background'))
-    await press(named('switch', 'Animated background'))
+    await choose('Pattern')
     await press(named('radio', 'Mint'))
-    expect(checkedPreset()).toBeNull()
     await press(
       [...page.querySelectorAll<HTMLButtonElement>('button')].find(
         (b) => b.textContent === 'Reset',
       )!,
     )
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
-    expect(config.backdrop().source).toBe('pattern')
+    expect(checked('Background')).toBe('Gradient')
+    await choose('Pattern')
     expect(checkedPreset()).toBe('Quiet')
   })
 })
 
 describe('Settings › Appearance › Picture', () => {
-  const choose = (file: File) =>
+  const pick = (file: File) =>
     act(async () => {
       const input = q<HTMLInputElement>('input[type="file"]')!
       Object.defineProperty(input, 'files', { value: [file], configurable: true })
       input.dispatchEvent(new Event('change', { bubbles: true }))
     })
 
-  it('is off by default, and turning it on turns the animation off', async () => {
+  it('is one of the choices, with its own rows and the effect; the gradient brings its rows back', async () => {
     const config = await open()
-    expect(named('switch', 'Picture background')?.getAttribute('aria-checked')).toBe('false')
-    expect(q('[aria-label="More blur"]')).toBeNull()
-    await press(named('switch', 'Picture background'))
+    expect(q('input[aria-label="Picture blur"]')).toBeNull()
+    await press(named('radio', 'Picture'))
     expect(config.backdrop().source).toBe('picture')
-    expect(named('switch', 'Animated background')?.getAttribute('aria-checked')).toBe('false')
-    expect(q('.yl-bg__presets')).toBeNull()
     expect(page.textContent).toContain('No picture yet')
-    expect(q('[aria-label="More blur"]')).not.toBeNull()
-    // And the animation back turns the picture off.
-    await press(named('switch', 'Animated background'))
-    expect(config.backdrop().source).toBe('pattern')
-    expect(named('switch', 'Picture background')?.getAttribute('aria-checked')).toBe('false')
+    expect(q('input[aria-label="Picture blur"]')).not.toBeNull()
+    expect(named('radiogroup', 'Effect')).not.toBeNull()
+    expect(named('radiogroup', 'Gradient')).toBeNull()
+    await press(named('radio', 'Gradient'))
+    expect(config.backdrop().source).toBe('gradient')
+    expect(q('input[aria-label="Picture blur"]')).toBeNull()
   })
 
   it('offers only PNG, JPEG and WebP, and says why another file is refused', async () => {
     await open()
-    await press(named('switch', 'Picture background'))
+    await press(named('radio', 'Picture'))
     expect(q<HTMLInputElement>('input[type="file"]')?.accept).toBe(
       'image/png,image/jpeg,image/webp',
     )
-    await choose(new File(['<svg/>'], 'sky.svg', { type: 'image/svg+xml' }))
+    await pick(new File(['<svg/>'], 'sky.svg', { type: 'image/svg+xml' }))
     expect(q('[role="alert"]')?.textContent).toBe('Choose a PNG, JPEG or WebP picture.')
-    await choose(new File(['nope'], 'sky.png', { type: 'image/png' }))
+    await pick(new File(['nope'], 'sky.png', { type: 'image/png' }))
     expect(q('[role="alert"]')?.textContent).toBe('That picture could not be opened.')
   })
 
@@ -238,7 +281,11 @@ describe('Settings › Appearance › Picture', () => {
     const button = (name: string) =>
       [...page.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === name)
     expect(button('Change…')).toBeDefined()
-    await press(q('[aria-label="More amount"]'))
+    await act(async () => {
+      const input = q<HTMLInputElement>('input[aria-label="Picture brightness"]')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '45')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
     expect(picture.pictureLook().amount).toBe(45)
     await press(button('Remove')!)
     expect(picture.keptPicture()).toEqual({ known: true })

@@ -33,6 +33,8 @@ import {
 } from './highlight'
 import '../styles/features/code.css'
 import { copyText } from '../clipboard'
+import { DuplicateIcon } from '../icons'
+import { CheckIcon } from '../pages/NavIcons'
 
 /** The painted part of a block: drawn again only when it's painted again. */
 function Pieces({ pieces }: { pieces: readonly Piece[] }) {
@@ -152,16 +154,15 @@ export function CodeBlock({
   const fits = coloured !== null && coloured.lang === lang && text.startsWith(coloured.text)
   const groups = groupsOf(text, fits ? coloured : null)
   return (
-    <div className="yl-md__code" ref={root} data-wrap={wrap || undefined}>
-      <pre style={wrap ? { whiteSpace: 'pre-wrap' } : undefined}>
-        <code>
-          {groups.map((rows, i) => (
-            <Group key={i} rows={rows} last={i === groups.length - 1} />
-          ))}
-        </code>
-      </pre>
+    <div
+      className="yl-md__code"
+      ref={root}
+      data-wrap={wrap || undefined}
+      data-one={(closed && !text.trimEnd().includes('\n')) || undefined}
+    >
       <span className="f-code-bar">
         <span className="f-code-lang">{labelOf(lang)}</span>
+        <span className="f-code-gap" />
         {extra}
         <button className="f-code-pill" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
           Wrap
@@ -171,6 +172,8 @@ export function CodeBlock({
         </button>
         <button
           className="f-code-pill"
+          data-copy=""
+          data-copied={copied || undefined}
           aria-label={copied ? 'Copied' : lang ? `Copy ${lang} code` : 'Copy code'}
           onClick={() => {
             // "Copied" only once the clipboard has it: a write can be refused (the window
@@ -181,9 +184,21 @@ export function CodeBlock({
             )
           }}
         >
-          {copied ? 'Copied' : 'Copy'}
+          <span className="f-code-icon" key={`icon-${copied}`} aria-hidden>
+            {copied ? <CheckIcon size={12} /> : <DuplicateIcon size={12} />}
+          </span>
+          <span className="f-code-word" key={`word-${copied}`}>
+            {copied ? 'Copied' : 'Copy'}
+          </span>
         </button>
       </span>
+      <pre style={wrap ? { whiteSpace: 'pre-wrap' } : undefined}>
+        <code>
+          {groups.map((rows, i) => (
+            <Group key={i} rows={rows} last={i === groups.length - 1} />
+          ))}
+        </code>
+      </pre>
     </div>
   )
 }

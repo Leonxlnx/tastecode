@@ -31,6 +31,7 @@ vi.mock('../../agents', () => ({
   nameOf: (_agent: unknown, account: { email?: string }) => account.email ?? 'Default',
   logoFor: () => '',
   signIn: (agent: string) => fake.sent.push({ type: 'signIn', agent }),
+  cancelSignIn: (agent: string) => fake.sent.push({ type: 'cancelSignIn', agent }),
 }))
 vi.mock('../agentset/store', () => ({
   useSetup: () => fake.setup,
@@ -169,7 +170,7 @@ describe('the steps', () => {
       folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
     }
     draw()
-    expect(title()).toBe(PRODUCT_NAME)
+    expect(title()).toBe('Every coding agent you use, in one calm place.')
     expect(host.textContent).toContain('Step 1 of 4')
     press('Get started')
     expect(title()).toBe('Your agents')
@@ -193,7 +194,7 @@ describe('the steps', () => {
     expect(host.querySelectorAll('.f-onboard__dot')).toHaveLength(3)
   })
 
-  it('every step has one main action and a quiet way past it in the same place', () => {
+  it('every step has one main action in the same place, and a way past it where it is not the same', () => {
     fake.imports = {
       ...fake.imports,
       sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
@@ -201,18 +202,20 @@ describe('the steps', () => {
       folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
     }
     draw()
-    const check = () => {
-      const end = host.querySelector('.f-onboard__end')!
-      expect(end.querySelectorAll('.f-onboard__go')).toHaveLength(1)
-      expect(end.querySelectorAll('.f-onboard__skip')).toHaveLength(1)
+    const check = (skips = 1, goes = 1) => {
+      const end = host.querySelector('.f-onboard__end, .f-onboard__hero-acts')!
+      expect(end.querySelectorAll('.f-onboard__go')).toHaveLength(goes)
+      expect(end.querySelectorAll('.f-onboard__skip')).toHaveLength(skips)
     }
     check()
     press('Get started')
-    check()
+    // The agents step's Skip did what Continue does: it has only Continue.
+    check(0)
     press('Continue')
     check()
     press('Not now')
-    check()
+    // The project step: choosing is the action, so only the quiet way past.
+    check(1, 0)
   })
 
   it('Back on steps 2 to 4, not on the first', () => {
@@ -226,17 +229,19 @@ describe('the steps', () => {
     expect(button('Back')).toBeUndefined()
     press('Get started')
     press('Back')
-    expect(title()).toBe(PRODUCT_NAME)
+    expect(title()).toBe('Every coding agent you use, in one calm place.')
     press('Get started')
     press('Continue')
     press('Back')
     expect(title()).toBe('Your agents')
   })
 
-  it('the last step ends on Start once a project is picked', () => {
+  it('the last step has no Start: choosing a way in is the action, Skip stays', () => {
     state.goToStep('project')
     draw()
-    expect(button('Start')?.disabled).toBe(true)
+    expect(button('Start')).toBeUndefined()
+    expect(button('Skip')).toBeDefined()
+    expect(host.querySelectorAll('.f-onboard__choice')).toHaveLength(3)
   })
 
   it('Skip setup on the welcome skips the whole flow, for good', () => {
@@ -317,67 +322,179 @@ describe('the earlier chats step', () => {
     expect(title()).toBe('Pick a first project')
   })
 
-  it('with no agent on this computer, the agents step does not say they were found', () => {
-    const roster = [
-      { id: 'claude', name: 'Claude Code', installed: false, canInstall: true },
-      { id: 'codex', name: 'Codex', installed: false, canInstall: true },
-    ]
+  it("keeps the bar while chats come in: what is under way in the main action's place, no button", () => {
+    fake.imports = {
+      ...fake.imports,
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
+      job: { state: 'running', done: 0, total: 1, imported: 0, failed: 0, projects: [] },
+    }
+    state.goToStep('chats')
+    draw()
+    const working = host.querySelector('.f-onboard__foot [role="status"]')
+    expect(working?.textContent).toContain('Bringing in')
+    expect(working?.tagName).not.toBe('BUTTON')
+    expect(button('Not now')).toBeUndefined()
+  })
+
+  it('keeps the step and its picker mounted when the chats are in: nothing enters again', () => {
+    fake.imports = {
+      ...fake.imports,
+      sources: [{ id: 'claude', name: 'Claude Code', state: 'ready' }],
+      chats: [chat('a', 'claude', 'E:/w/a')],
+      folders: [{ path: 'E:/w/a', name: 'a', label: 'E:/w/a', missing: false }],
+    }
+    state.goToStep('chats')
+    draw()
+    const step = host.querySelector('.f-onboard__step')
+    const picker = host.querySelector('.picker')
+    const entered = (step as HTMLElement).dataset.enter
+    press('Bring in 1 chat')
+    // The chats are in: nothing is left to offer, and the picker shows its done state itself.
+    fake.imports = {
+      ...fake.imports,
+      chats: [{ ...chat('a', 'claude', 'E:/w/a'), imported: true }],
+    }
+    draw()
+    press('finish')
+    expect(host.querySelector('.f-onboard__step')).toBe(step)
+    expect(host.querySelector('.picker')).toBe(picker)
+    expect((step as HTMLElement).dataset.enter).toBe(entered)
+    expect(button('Continue')).toBeDefined()
+  })
+
+  it('offers only the v1 agents, in their order: no Pi, no agents through ACP', () => {
     const was = fake.setup
     try {
-      fake.setup = { ...was, roster }
+      fake.setup = {
+        ...was,
+        roster: [
+          { id: 'pi', name: 'Pi', installed: false },
+          { id: 'codex', name: 'Codex', installed: false, canInstall: true },
+          { id: 'acp:gemini', name: 'Gemini', installed: false, through: 'ACP' },
+          { id: 'claude-code', name: 'Claude Code', installed: false, canInstall: true },
+          { id: 'antigravity', name: 'Antigravity', installed: false, canInstall: true },
+        ],
+      }
       state.goToStep('agents')
       draw()
-      expect(host.textContent).not.toContain('Found on this computer.')
-      expect(host.textContent).toContain('None found on this computer yet. Install one below.')
-      expect(host.textContent).toContain('Not installed')
-      fake.setup = { ...was, roster: [{ ...roster[0]!, installed: true }, roster[1]!] }
+      const names = [...host.querySelectorAll('.f-onboard__name')].map((one) => one.textContent)
+      expect(names).toEqual(['Claude Code', 'Codex', 'Antigravity'])
+      expect(host.textContent).not.toContain('Pi')
+      expect(host.textContent).not.toContain('ACP')
+      expect(host.textContent).not.toContain('terminal')
+      // Install is one button per agent, and nothing installs until it is pressed.
+      expect(fake.sent).toEqual([])
+      act(() => host.querySelector<HTMLButtonElement>('[aria-label="Codex, Install"]')!.click())
+      expect(fake.sent).toEqual([{ type: 'install', agent: 'codex' }])
+    } finally {
+      fake.setup = was
+    }
+  })
+
+  it('shows an install under way, and a failed one can be tried again', () => {
+    const was = fake.setup
+    try {
+      const roster = [{ id: 'codex', name: 'Codex', installed: false, canInstall: true }]
+      fake.setup = { ...was, roster, runs: [{ agent: 'codex', kind: 'install', phase: 'running' }] }
+      state.goToStep('agents')
       draw()
-      expect(host.textContent).toContain('Found on this computer.')
+      expect(host.textContent).toContain('Installing')
+      expect(host.querySelector('[role="progressbar"]')).not.toBeNull()
+      fake.setup = { ...was, roster, runs: [{ agent: 'codex', kind: 'install', phase: 'failed' }] }
+      act(() => root.unmount())
+      root = createRoot(host)
+      draw()
+      expect(host.querySelector('[role="progressbar"]')).toBeNull()
+      expect(host.querySelector('[aria-label="Codex, Try again"]')).not.toBeNull()
     } finally {
       fake.setup = was
     }
   })
 })
 
-describe('an agent row says what Settings › Agents says', () => {
-  const choice = (extra: object) => ({ id: 'claude', name: 'Claude Code', ...extra }) as never
-  it('signed in, with the account name', () => {
-    const agent = {
-      id: 'claude',
+describe('an agent row: few words, one action', () => {
+  const choice = (extra: object) => ({ id: 'claude-code', name: 'Claude Code', ...extra }) as never
+  const agent = (account: object, extra: object = {}) =>
+    ({
+      id: 'claude-code',
       active: 'a',
-      login: true,
-      accounts: [{ id: 'a', signedIn: true, email: 'sam@example.com' }],
-    } as never
-    expect(rowState(choice({ installed: true, added: true }), agent, false).text).toBe(
-      'Signed in · sam@example.com',
-    )
+      login: 'browser',
+      accounts: [{ id: 'a', ...account }],
+      ...extra,
+    }) as never
+  const installed = choice({ installed: true, added: true })
+
+  it('signed in: a check and "Signed in", the account on hover', () => {
+    const row = rowState(installed, agent({ signedIn: true, email: 'sam@example.com' }), undefined)
+    expect(row).toMatchObject({ tone: 'ready', text: 'Signed in', hint: 'sam@example.com' })
+    expect(row.act).toBeUndefined()
   })
-  it('installed and signed out offers Sign in, and does not start it', () => {
-    const agent = {
-      id: 'claude',
-      active: 'a',
-      login: true,
-      accounts: [{ id: 'a', signedIn: false }],
-    } as never
-    const row = rowState(choice({ installed: true, added: true }), agent, false)
-    expect(row.text).toBe('Signed out')
+
+  it('signed out offers Sign in only, and does not start it', () => {
+    const row = rowState(installed, agent({ signedIn: false }), undefined)
+    expect(row.text).toBeUndefined()
     expect(row.act?.label).toBe('Sign in')
     expect(fake.sent).toEqual([])
+    row.act!.run()
+    expect(fake.sent).toEqual([{ type: 'signIn', agent: 'claude-code' }])
   })
-  it('a tool that could not start says so, as Settings does', () => {
-    const agent = {
-      id: 'grok',
-      active: 'a',
-      login: true,
-      accounts: [{ id: 'a', signedIn: null, problem: 'Grok CLI could not start' }],
-    } as never
-    expect(rowState(choice({ installed: true, added: true }), agent, false).text).not.toBe(
-      'Installed',
+
+  it('a sign-in under way can be stopped', () => {
+    const row = rowState(installed, agent({ signedIn: false, signingIn: 'browser' }), undefined)
+    expect(row).toMatchObject({ tone: 'busy', text: 'Finish in your browser' })
+    expect(row.act?.label).toBe('Cancel')
+  })
+
+  it('a sign-in that could not be checked still offers Sign in', () => {
+    const row = rowState(
+      installed,
+      agent({ signedIn: null, problem: 'Claude Code exited (code 1)' }),
+      undefined,
     )
+    expect(row).toMatchObject({ tone: 'problem', text: 'Not ready' })
+    expect(row.hint).toBeTruthy()
+    expect(row.act?.label).toBe('Sign in')
   })
-  it('not installed says what to do', () => {
-    const agent = { id: 'claude', accounts: [], install: { command: 'npm i -g x' } } as never
-    const row = rowState(choice({ installed: false, canInstall: false }), agent, false)
-    expect(row).toEqual({ text: 'Not installed', install: 'npm i -g x' })
+
+  it('not installed and not installable here: a link to its website, never a command', () => {
+    const row = rowState(
+      choice({ installed: false, canInstall: false }),
+      {
+        id: 'claude-code',
+        accounts: [],
+        install: { command: 'npm i -g x', url: 'https://example.com/get' },
+      } as never,
+      undefined,
+    )
+    expect(row.act?.label).toBe('Get it')
+    expect(JSON.stringify(row)).not.toContain('npm')
+  })
+})
+
+describe('the welcome', () => {
+  it('shows the v1 agents as marks instead of three paragraphs, and one main action', () => {
+    const was = fake.setup
+    try {
+      fake.setup = {
+        ...was,
+        roster: [
+          { id: 'pi', name: 'Pi', installed: true },
+          { id: 'codex', name: 'Codex', installed: true },
+          { id: 'acp:gemini', name: 'Gemini', installed: false, through: 'ACP' },
+          { id: 'claude-code', name: 'Claude Code', installed: true },
+        ],
+      }
+      draw()
+      const marks = [...host.querySelectorAll('.f-onboard__mark-agent')].map((one) =>
+        one.getAttribute('title'),
+      )
+      expect(marks).toEqual(['Claude Code', 'Codex'])
+      expect(host.querySelectorAll('.f-onboard__go')).toHaveLength(1)
+      expect(host.textContent).not.toContain('side by side')
+    } finally {
+      fake.setup = was
+    }
   })
 })

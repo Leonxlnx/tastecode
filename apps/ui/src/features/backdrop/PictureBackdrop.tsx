@@ -4,18 +4,11 @@ import { displayUrl, useKeptPicture, usePictureLook } from './picture'
 // lazy chunk, which never loads when the app starts with the picture.
 import '../../styles/features/backdrop.css'
 
-/**
- * The user's picture where the animated background sits (`.yl-backdrop`: behind the New chat
- * page's content, or inside Settings' miniature), faded in once it has loaded. Its strength is
- * its opacity over the page's own ground, so dark and light keep their ground under it. Nothing
- * is mounted while there is no picture or its amount is 0.
- */
-export function PictureBackdrop() {
+/** The kept picture as a URL to draw (its blur baked in), or null while there is none. */
+export function usePictureUrl(): string | null {
   const { picture } = useKeptPicture()
   const { amount, blur } = usePictureLook()
   const [url, setUrl] = useState<string | null>(null)
-  const [ready, setReady] = useState(false)
-
   useEffect(() => {
     if (!picture || amount <= 0) return
     let live = true
@@ -27,16 +20,47 @@ export function PictureBackdrop() {
       live = false
     }
   }, [picture, blur, amount])
+  return picture && amount > 0 ? url : null
+}
 
-  if (!picture || amount <= 0 || !url) return null
+/**
+ * The user's picture where the backdrop sits (`.yl-backdrop`: behind the New chat page's
+ * content, or inside Settings' miniature), faded in once it has loaded. The picture itself is
+ * drawn whole and sharp, covering the page; its strength is how far a calm shade of the page's
+ * own ground lies over it, deepest where the page's text sits, so the panels and the words stay
+ * calm without washing the picture grey. `drift`: it moves very slowly while `moving`.
+ */
+export function PictureBackdrop({
+  url,
+  drift = false,
+  moving = false,
+  strength = 50,
+}: {
+  url: string | null
+  drift?: boolean
+  moving?: boolean
+  /** Drift's distance, 0-100. */
+  strength?: number
+}) {
+  const { amount } = usePictureLook()
+  const [ready, setReady] = useState(false)
+  if (!url) return null
   return (
     <div
       className="yl-backdrop yl-backdrop--picture"
       data-ready={ready || undefined}
-      style={{ '--dither-opacity': amount / 100 } as CSSProperties}
+      data-drift={drift ? (moving ? 'on' : 'rest') : undefined}
+      style={{ '--yl-pic-show': amount / 100, '--yl-drift': strength / 100 } as CSSProperties}
       aria-hidden
     >
-      <img src={url} alt="" decoding="async" draggable={false} onLoad={() => setReady(true)} />
+      <img
+        className="yl-backdrop__pic"
+        src={url}
+        alt=""
+        decoding="async"
+        draggable={false}
+        onLoad={() => setReady(true)}
+      />
     </div>
   )
 }

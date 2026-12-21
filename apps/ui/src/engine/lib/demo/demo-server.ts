@@ -280,6 +280,7 @@ export class DemoServer {
         role: 'user',
         status: 'completed',
         text: turn.prompt,
+        ...(turn.attachments ? { attachments: turn.attachments } : {}),
         createdAt: startedAt,
       },
     })
@@ -303,7 +304,14 @@ export class DemoServer {
       thread.tokens = turn.usage.totalTokens
     }
     const completedAt = startedAt + turn.durationMs
-    this.#append(thread, { type: 'turn.completed', turnId, status: 'completed', completedAt })
+    if (turn.error)
+      this.#append(thread, { type: 'thread.error', threadId: thread.id, message: turn.error })
+    this.#append(thread, {
+      type: 'turn.completed',
+      turnId,
+      status: turn.error ? 'failed' : 'completed',
+      completedAt,
+    })
     thread.lastActiveAt = completedAt
   }
 

@@ -119,7 +119,7 @@ export interface PictureLook {
   blur: number
 }
 
-export const DEFAULT_PICTURE_LOOK: PictureLook = { amount: 40, blur: 20 }
+export const DEFAULT_PICTURE_LOOK: PictureLook = { amount: 60, blur: 0 }
 
 const step = (v: unknown, fallback: number) => {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback

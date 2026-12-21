@@ -12,11 +12,20 @@ const css = readFileSync(
 
 describe('the working line in a narrow chat', () => {
   it('drops the "esc to stop" hint before it cuts what is happening', () => {
-    expect(css).toMatch(
-      /\.yl-thread__now > \.yl-acc__inner \{\s*container:\s*yl-now \/ inline-size;/,
-    )
+    expect(css).toMatch(/\.yl-thread__now \{[^}]*container:\s*yl-now \/ inline-size;/)
     expect(css).toMatch(
       /@container yl-now \(width < 340px\) \{\s*\.yl-now__stop \{\s*display:\s*none;/,
     )
+  })
+
+  it("drops a step's words whole, one line high, the seconds kept beside them", () => {
+    const words = /\.yl-now__words \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(words).toMatch(/display:\s*flex;/)
+    expect(words).toMatch(/flex-wrap:\s*wrap;/)
+    expect(words).toMatch(/height:\s*18px;/)
+    expect(words).toMatch(/overflow:\s*hidden;/)
+    expect(css).toMatch(/\.yl-now__time \{\s*flex:\s*none;/)
+    // The last word shown says that more followed.
+    expect(css).toMatch(/\.yl-now__words > \[data-cut\]::after \{\s*content:\s*'…';/)
   })
 })

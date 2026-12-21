@@ -63,6 +63,8 @@ vi.mock('./items', async (original) => {
   const items = await original<typeof import('./items')>()
   return {
     ...items,
+    // A finished turn's work drawn open, so its steps are rows to find and click.
+    Work: ({ children }: { children?: unknown }) => <>{children as never}</>,
     // A run of steps with a fold of its own, opened and closed through the chat's Folds.
     Steps: ({ items: steps }: { items: ChatItem[] }) => {
       const folds = useContext(items.Folds)

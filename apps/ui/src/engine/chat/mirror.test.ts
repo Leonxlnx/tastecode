@@ -680,6 +680,18 @@ describe('asks', () => {
     ])
   })
 
+  it("shows an agent's own notice line in its words", () => {
+    const chat = run([started(), end({ id: 'n1', type: 'notice', text: 'Started without Figma.' })])
+    expect(chat.history().items.at(-1)).toEqual({
+      id: 'n1',
+      kind: 'notice',
+      text: 'Started without Figma.',
+    })
+    // A notice with neither a kind nor words draws nothing.
+    const bare = run([started(), end({ id: 'n2', type: 'notice' })])
+    expect(bare.history().items.some((one) => one.kind === 'notice')).toBe(false)
+  })
+
   it('says so quietly when the mode the person chose allowed a waiting ask', () => {
     const chat = run([started(), { type: 'approval.requested', request }])
     chat.apply({ type: 'approval.resolved', id: 'a1', by: 'mode', mode: 'full' }, 10)

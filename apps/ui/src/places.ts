@@ -134,25 +134,36 @@ export const PERMISSIONS: {
   id: PermissionId
   label: string
   detail: string
+  /** A few words for the chat box's Mode menu, shown for the row pointed at. */
+  short: string
   icon: ComponentType<{ size?: number }>
 }[] = [
   {
     id: 'ask',
     label: 'Ask first',
     detail: 'Asks before edits and most commands',
+    short: 'Asks before edits and commands',
     icon: ShieldAskIcon,
   },
   {
     id: 'auto',
     label: 'Auto-approve',
     detail: 'Edits project files without asking, asks before runs',
+    short: 'Edits freely, asks before commands',
     icon: ShieldCheckIcon,
   },
   {
     id: 'review',
     label: 'Auto-review',
     detail: 'Runs what it judges lower-risk, a reviewer checks the rest',
+    short: 'A reviewer checks risky steps',
     icon: ShieldReviewIcon,
   },
-  { id: 'full', label: 'Full access', detail: 'Runs anything, never asks', icon: KeyIcon },
+  {
+    id: 'full',
+    label: 'Full access',
+    detail: 'Runs anything, never asks',
+    short: 'Runs anything, never asks',
+    icon: KeyIcon,
+  },
 ]

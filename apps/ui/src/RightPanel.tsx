@@ -20,6 +20,7 @@ import {
   BrowserIcon,
   ChangesIcon,
   FilesIcon,
+  ForkIcon,
   InfoIcon,
   PlusIcon,
   SideChatIcon,
@@ -51,6 +52,7 @@ const SimulatorPane = lazy(() =>
 const DevicesPane = lazy(() => import('./panel/Devices').then((m) => ({ default: m.DevicesPane })))
 const TasksPane = lazy(() => import('./panel/Tasks').then((m) => ({ default: m.TasksPane })))
 const HelpersPane = lazy(() => import('./panel/Agents').then((m) => ({ default: m.HelpersPane })))
+const RunsPane = lazy(() => import('./panel/Runs').then((m) => ({ default: m.RunsPane })))
 
 const MAC = navigator.userAgent.includes('Mac')
 
@@ -71,30 +73,25 @@ type Tool = {
   many?: boolean
 }
 
+/** In the order a person reaches for them while an agent works: what it changed, its
+    terminal, its page, its files; then the chat's side tools; the Simulator last. This is the
+    order of the tool list, the + menu and the command menu; open tabs keep the person's own
+    order (each window tab's `panel.tabs`, dragged). */
 const PANES = [
-  {
-    id: 'info',
-    label: 'Chat info',
-    tab: 'Info',
-    icon: InfoIcon,
-    pane: InfoPane,
-    keys: { key: 'i' },
-  },
-  {
-    id: 'simulator',
-    label: serverDevices ? 'Simulator' : 'iOS Simulator',
-    tab: 'Simulator',
-    icon: SimulatorIcon,
-    pane: serverDevices ? DevicesPane : SimulatorPane,
-    keys: { key: 'm', shift: true },
-    many: true,
-  },
   {
     id: 'changes',
     label: 'Changes',
     icon: ChangesIcon,
     pane: ChangesPane,
     keys: { key: 'd', shift: true },
+  },
+  {
+    id: 'terminal',
+    label: 'Terminal',
+    icon: TerminalIcon,
+    pane: TerminalPane,
+    keys: { key: 'j' },
+    many: true,
   },
   {
     id: 'browser',
@@ -110,14 +107,6 @@ const PANES = [
     icon: FilesIcon,
     pane: FilesPane,
     keys: { key: 'f', shift: true },
-    many: true,
-  },
-  {
-    id: 'terminal',
-    label: 'Terminal',
-    icon: TerminalIcon,
-    pane: TerminalPane,
-    keys: { key: 'j' },
     many: true,
   },
   {
@@ -137,11 +126,36 @@ const PANES = [
     keys: { key: 't', shift: true },
   },
   {
+    id: 'runs',
+    label: 'Parallel runs',
+    tab: 'Runs',
+    icon: ForkIcon,
+    pane: RunsPane,
+    keys: { key: 'u', shift: true },
+  },
+  {
     id: 'helpers',
     label: 'Helpers',
     icon: HelpersIcon,
     pane: HelpersPane,
     keys: { key: 'h', shift: true },
+  },
+  {
+    id: 'info',
+    label: 'Chat info',
+    tab: 'Info',
+    icon: InfoIcon,
+    pane: InfoPane,
+    keys: { key: 'i' },
+  },
+  {
+    id: 'simulator',
+    label: serverDevices ? 'Simulator' : 'iOS Simulator',
+    tab: 'Simulator',
+    icon: SimulatorIcon,
+    pane: serverDevices ? DevicesPane : SimulatorPane,
+    keys: { key: 'm', shift: true },
+    many: true,
   },
 ] as const satisfies readonly Tool[]
 

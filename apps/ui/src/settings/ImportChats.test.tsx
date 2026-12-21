@@ -79,7 +79,8 @@ const SCANNED: ImportsState = {
     chat('b', 'claude-code', '/w/site', { updatedAt: NOW - 400 * DAY, title: 'Old login fix' }),
     chat('c', 'claude-code', '/w/api', { updatedAt: NOW - 3 * DAY }),
     chat('d', 'codex', '/w/api', { updatedAt: NOW - 5 * DAY }),
-    chat('t', 't3-code', '/w/api', { continuation: 'copy' }),
+    // Another app's copy of a Claude Code chat: listed under Claude Code.
+    chat('t', 't3-code', '/w/api', { continuation: 'copy', agent: 'claude-code' }),
     chat('x', 'codex', '/w/site', { imported: true }),
     chat('y', 'codex', '/w/site', { archived: true }),
   ],
@@ -94,6 +95,17 @@ const draw = async () => {
 const button = (label: string) =>
   [...el.querySelectorAll('button')].find((one) => one.textContent?.startsWith(label))!
 const text = () => el.textContent ?? ''
+/** The agents' switches: name, on, count. */
+const agents = () =>
+  [...el.querySelectorAll('.yl-ip__agent')].map((one) => [
+    one.querySelector('.yl-ip__name')!.textContent,
+    one.getAttribute('aria-checked'),
+    one.querySelector('.yl-ip__count')!.textContent,
+  ])
+const agent = (name: string) =>
+  [...el.querySelectorAll<HTMLElement>('.yl-ip__agent')].find(
+    (one) => one.querySelector('.yl-ip__name')!.textContent === name,
+  )!
 const rows = () =>
   [...el.querySelectorAll('.yl-ip__row')].map((row) => [
     row.className.replace(/.*yl-ip__row--/, ''),
@@ -104,10 +116,20 @@ const row = (name: string) =>
   [...el.querySelectorAll<HTMLElement>('.yl-ip__row')].find(
     (one) => one.querySelector('.yl-ip__name')!.textContent === name,
   )!
-const segment = (label: string) =>
-  [...el.querySelectorAll('.yl-seg__tab')].find((one) => one.textContent === label)!
-const pick = (label: string) =>
-  [...el.querySelectorAll('.yl-ip__pick')].find((one) => one.textContent === label)!
+/** The span the trigger shows, and choosing one from the designer's menu it opens. */
+const when = () => el.querySelector('.yl-ip__when .yl-swap__sr')?.textContent ?? ''
+const spanOptions = () =>
+  [...document.querySelectorAll('[role="option"]')].map((one) => one.textContent?.trim() ?? '')
+const openSpans = async () => {
+  await act(async () => el.querySelector<HTMLElement>('.yl-ip__when')!.click())
+}
+const chooseSpan = async (label: string) => {
+  await openSpans()
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (one) => one.textContent?.trim() === label,
+  )!
+  await act(async () => option.click())
+}
 const search = async (words: string) => {
   const field = el.querySelector<HTMLInputElement>('.yl-ip__query')!
   await act(async () => {
@@ -119,11 +141,16 @@ const search = async (words: string) => {
 const click = async (target: Element) => {
   await act(async () => (target as HTMLElement).click())
 }
+const openList = () => click(button('Pick single chats'))
+/** The main action's words, which carry the count the choice gives. */
+const bringWords = () => el.querySelector('.yl-ip__foot [data-ink]')?.textContent ?? ''
 
 beforeEach(() => {
   Object.assign(fake, { imports: SCANNED, started: [], scans: 0 })
   fake.listeners.clear()
   el = document.createElement('div')
+  // The designer's menus open inside the app's root.
+  el.className = 'nd'
   document.body.append(el)
   root = createRoot(el)
 })
@@ -134,46 +161,60 @@ afterEach(() => {
 })
 
 describe('Settings › Import chats', () => {
-  it('opens with nothing ticked, and a quick pick ticks the last 30 days with one click', async () => {
+  it('opens with nothing on: one switch per agent with its count, and no long list', async () => {
     await draw()
-    expect(rows()).toEqual([
-      ['agent', 'Claude Code', 'false'],
-      ['project', 'site', 'false'],
-      ['project', 'api', 'false'],
-      ['agent', 'Codex', 'false'],
-      ['project', 'api', 'false'],
-      ['agent', 'T3 Code', 'false'],
-      ['project', 'api', 'false'],
+    expect(agents()).toEqual([
+      ['Claude Code', 'false', '3 chats'],
+      ['Codex', 'false', '1 chat'],
     ])
-    expect(text()).toContain('Nothing chosen')
+    expect(el.querySelector('.yl-ip__list')).toBeNull()
+    expect(bringWords()).toBe('Bring in')
     expect(button('Bring in').hasAttribute('disabled')).toBe(true)
-    await click(pick('Last 30 days'))
-    expect(text()).toContain('4 chats from 2 projects')
+    await click(agent('Claude Code'))
+    expect(bringWords()).toBe('Bring in 3 chats')
+    await click(agent('Codex'))
+    expect(bringWords()).toBe('Bring in 4 chats')
     await click(button('Bring in 4 chats'))
-    expect(fake.started).toEqual([['claude-code:a', 'claude-code:c', 'codex:d', 't3-code:t']])
+    expect([...fake.started[0]!].sort()).toEqual([
+      'claude-code:a',
+      'claude-code:c',
+      'codex:d',
+      't3-code:t',
+    ])
   })
 
-  it('ticks an agent or the newest folder with one click, and clears', async () => {
+  it('offers agents, never other apps', async () => {
     await draw()
-    await click(pick('Codex'))
-    expect(text()).toContain('1 chat from 1 project')
-    await click(pick('api'))
-    expect(text()).toContain('3 chats from 1 project')
-    await click(pick('Clear'))
-    expect(text()).toContain('Nothing chosen')
+    expect(agents().map((one) => one[0])).not.toContain('T3 Code')
+  })
+
+  it('starts with the preferred agents on (the first start: the ones just signed in), and starts nothing', async () => {
+    const { ImportPicker } = await import('../features/imports/ImportPicker')
+    await act(async () => root.render(<ImportPicker prefer={['codex']} />))
+    expect(agents()[0]?.[1]).toBe('false')
+    expect(agents()[1]).toEqual(['Codex', 'true', '1 chat'])
+    expect(bringWords()).not.toBe('Bring in')
+  })
+
+  it('switches an agent off again', async () => {
+    await draw()
+    await click(agent('Codex'))
+    expect(agents()[1]).toEqual(['Codex', 'true', '1 chat'])
+    await click(agent('Codex'))
+    expect(agents()[1]).toEqual(['Codex', 'false', '1 chat'])
+    expect(bringWords()).toBe('Bring in')
   })
 
   it('takes the time window as part of the choice', async () => {
     await draw()
-    await click(row('Claude Code').querySelector('[role="checkbox"]')!)
-    expect(text()).toContain('2 chats from 2 projects')
-    // A tick stands for the chats its row shows: the older one is not ticked with it.
-    await click(segment('Everything'))
-    expect(text()).toContain('2 chats from 2 projects')
-    await click(row('Claude Code').querySelector('[role="checkbox"]')!)
-    expect(text()).toContain('3 chats from 2 projects')
-    await click(segment('Last 7 days'))
-    expect(text()).toContain('2 chats from 2 projects')
+    await click(agent('Claude Code'))
+    expect(bringWords()).toBe('Bring in 3 chats')
+    // An agent's switch stands for all its chats; the window says from when.
+    await chooseSpan('All time')
+    expect(agents()[0]).toEqual(['Claude Code', 'true', '4 chats'])
+    expect(bringWords()).toBe('Bring in 4 chats')
+    await chooseSpan('7 days')
+    expect(bringWords()).toBe('Bring in 3 chats')
   })
 
   it('opens on the narrowest window with chats, and never on an empty one', async () => {
@@ -183,64 +224,110 @@ describe('Settings › Import chats', () => {
       chats: SCANNED.chats.map((one) => ({ ...one, updatedAt: NOW - 400 * DAY })),
     }
     await draw()
-    expect(segment('Everything').getAttribute('aria-checked')).toBe('true')
-    for (const label of ['Last 7 days', 'Last 30 days', 'This year'])
-      expect(segment(label).hasAttribute('disabled')).toBe(true)
+    expect(when()).toBe('All time')
+    await openSpans()
+    expect(spanOptions()).toEqual(['All time'])
     expect(text()).not.toContain('No chats in this time.')
-    expect(rows().length).toBeGreaterThan(0)
-    // A quick pick that would tick nothing is not offered.
-    expect(pick('Last 7 days')).toBeUndefined()
-    expect(pick('Last 30 days')).toBeUndefined()
+    expect(agents().length).toBeGreaterThan(0)
   })
 
   it('opens on the last 7 days when that window has chats', async () => {
     await draw()
-    expect(segment('Last 7 days').getAttribute('aria-checked')).toBe('true')
+    expect(when()).toBe('7 days')
+    await openList()
     expect(rows().map((one) => one[1])).not.toContain('Old login fix')
   })
 
-  it('widens the window when a search matches only older chats', async () => {
+  it('says an agent has none in the time chosen, and keeps its switch off', async () => {
+    fake.imports = {
+      ...SCANNED,
+      chats: SCANNED.chats.map((one) =>
+        one.source === 'codex' ? { ...one, updatedAt: NOW - 400 * DAY } : one,
+      ),
+    }
     await draw()
-    await search('login')
-    expect(segment('Everything').getAttribute('aria-checked')).toBe('true')
+    // It opens on a window in which every agent has chats; a narrower one leaves Codex with none.
+    expect(when()).toBe('All time')
+    await chooseSpan('7 days')
+    expect(agents()[1]).toEqual(['Codex', 'false', 'None in this time'])
+    expect(agent('Codex').hasAttribute('disabled')).toBe(true)
+  })
+
+  it('keeps folders and chats in a list only for whoever opens it, with short human names', async () => {
+    fake.imports = {
+      ...SCANNED,
+      chats: [
+        ...SCANNED.chats,
+        chat(
+          's',
+          'claude-code',
+          '/u/AppData/Roaming/Claude/scratch-workspaces/12/scratch-2026-10-12-f927b5',
+          {
+            title: 'Fix the login page',
+            updatedAt: NOW - 1.5 * DAY,
+          },
+        ),
+      ],
+    }
+    await draw()
+    await openList()
     expect(rows()).toEqual([
-      ['agent', 'Claude Code', 'false'],
+      ['project', 'api', 'false'],
+      ['project', 'Fix the login page', 'false'],
+      ['project', 'site', 'false'],
+      ['project', 'api', 'false'],
+    ])
+    expect(row('Fix the login page').textContent).toContain('Scratch space')
+    expect(row('Fix the login page').textContent).not.toContain('scratch-2026')
+    await click(button('Pick single chats'))
+    expect(el.querySelector('.yl-ip__list')).toBeNull()
+  })
+
+  it('widens the window when a search matches only older chats, and forgets it when closed', async () => {
+    await draw()
+    await openList()
+    await search('login')
+    expect(when()).toBe('All time')
+    expect(rows()).toEqual([
       ['project', 'site', 'false'],
       ['chat', 'Old login fix', 'false'],
     ])
-    await search('')
-    expect(segment('Last 7 days').getAttribute('aria-checked')).toBe('true')
+    await click(button('Pick single chats'))
+    expect(when()).toBe('7 days')
   })
 
-  it('leaves out an agent, a folder or one chat', async () => {
+  it('leaves out a folder or one chat', async () => {
     await draw()
-    await click(pick('Last 30 days'))
-    await click(row('Codex').querySelector('[role="checkbox"]')!)
-    expect(text()).toContain('3 chats from 2 projects')
-    // Open api under Claude Code and untick its one chat: the folder's tick follows.
-    await click(el.querySelectorAll('.yl-ip__row')[2]!.querySelector('.yl-ip__fold')!)
+    await click(agent('Claude Code'))
+    await click(agent('Codex'))
+    await openList()
+    // Claude Code's api, Claude Code's site, Codex's api.
+    await click(el.querySelectorAll('.yl-ip__row')[2]!.querySelector('[role="checkbox"]')!)
+    expect(bringWords()).toBe('Bring in 3 chats')
+    expect(agents()[1]![1]).toBe('false')
+    await click(el.querySelectorAll('.yl-ip__row')[0]!.querySelector('.yl-ip__fold')!)
     await click(row('Chat c').querySelector('[role="checkbox"]')!)
-    expect(rows()[2]).toEqual(['project', 'api', 'false'])
-    expect(rows()[0]).toEqual(['agent', 'Claude Code', 'mixed'])
+    expect(rows()[0]).toEqual(['project', 'api', 'mixed'])
+    expect(agents()[0]).toEqual(['Claude Code', 'true', '2 of 3 chats'])
     await click(button('Bring in 2 chats'))
-    expect(fake.started).toEqual([['claude-code:a', 't3-code:t']])
+    expect([...fake.started[0]!].sort()).toEqual(['claude-code:a', 't3-code:t'])
   })
 
   it('brings in only what the search shows, and nothing when nothing matches', async () => {
     const { ImportPicker } = await import('../features/imports/ImportPicker')
     await act(async () => root.render(<ImportPicker preset="all" />))
     // Everything is ticked; the list opens on the last 7 days, which shows four of them.
-    expect(text()).toContain('4 chats from 2 projects')
+    expect(bringWords()).toBe('Bring in 4 chats')
+    await openList()
     await search('login')
     expect(rows()).toEqual([
-      ['agent', 'Claude Code', 'true'],
       ['project', 'site', 'true'],
       ['chat', 'Old login fix', 'true'],
     ])
-    expect(text()).toContain('1 chat from 1 project')
+    expect(bringWords()).toBe('Bring in 1 chat')
     await search('zzqq')
     expect(text()).toContain('Nothing matches the search.')
-    expect(text()).toContain('Nothing chosen')
+    expect(bringWords()).toBe('Bring in')
     expect(button('Bring in').hasAttribute('disabled')).toBe(true)
     await search('login')
     await click(button('Bring in 1 chat'))
@@ -259,18 +346,16 @@ describe('Settings › Import chats', () => {
     })
     await act(async () => root.render(<ImportPicker preset="recent" />))
     expect(text()).toContain('Couldn’t read Codex’s chats yet. Trying again.')
-    expect(text()).toContain('3 chats from 2 projects')
+    expect(bringWords()).toBe('Bring in 3 chats')
     await act(async () => setImports(SCANNED))
     expect(text()).not.toContain('Couldn’t read')
-    expect(text()).toContain('4 chats from 2 projects')
+    expect(bringWords()).toBe('Bring in 4 chats')
   })
-  it('says per source what carries over, and that the originals stay as they are', async () => {
+
+  it('says in one line what carries over', async () => {
     await draw()
-    expect(text()).toContain('only reads the originals; nothing changes where they are.')
-    expect(text()).toContain(
-      'Claude Code: the messages come in, and your next message goes on in the same Claude Code session.',
-    )
-    expect(text()).toContain('T3 Code: the messages come in as a copy.')
+    expect(text()).toContain('Claude Code and Codex chats go on in the same session.')
+    expect(text()).toContain('T3 Code chats come in as a copy for a new session.')
     expect(text()).toContain('1 archived chat is left out.')
   })
 
@@ -280,8 +365,10 @@ describe('Settings › Import chats', () => {
       job: { state: 'running', done: 1, total: 4, imported: 1, failed: 0, projects: [] },
     }
     await draw()
+    // The card steps at a calm pace: the first count comes on the next turn.
+    await act(() => new Promise((done) => setTimeout(done, 20)))
     expect(el.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe('1')
-    expect(el.querySelector('.yl-ip__list')!.hasAttribute('inert')).toBe(true)
+    expect(el.querySelector('.yl-ip__rows-box')!.hasAttribute('inert')).toBe(true)
     await act(async () =>
       setImports({
         ...SCANNED,
@@ -297,7 +384,7 @@ describe('Settings › Import chats', () => {
         },
       }),
     )
-    expect(text()).toContain('Brought in 3 chats, with 1 new project. They are in your chat list.')
+    expect(text()).toContain('3 chats are in your chat list')
     expect(text()).toContain('1 chat could not be read: Chat d.')
     const scans = fake.scans
     await click(button('Bring in more'))
@@ -307,7 +394,8 @@ describe('Settings › Import chats', () => {
 
   it('stops a running import and brings in the rest when asked', async () => {
     await draw()
-    await click(pick('Last 30 days'))
+    await click(agent('Claude Code'))
+    await click(agent('Codex'))
     await click(button('Bring in 4 chats'))
     await act(async () =>
       setImports({
@@ -335,11 +423,11 @@ describe('Settings › Import chats', () => {
         },
       }),
     )
-    expect(text()).toContain('Stopped. Brought in 1 chat.')
+    expect(text()).toContain('Stopped. 1 chat is in your chat list')
     // One way on after a stop.
     expect(button('Bring in more')).toBeUndefined()
     await click(button('Bring in the rest'))
-    expect(fake.started.at(-1)).toEqual(['claude-code:c', 'codex:d', 't3-code:t'])
+    expect([...fake.started.at(-1)!].sort()).toEqual(['claude-code:c', 'codex:d', 't3-code:t'])
   })
 
   it('says none were found, not none are left, when nothing was ever brought in', async () => {
@@ -365,9 +453,62 @@ describe('Settings › Import chats', () => {
       ],
     }
     await draw()
-    expect(text()).toContain('Looking for chats… 5 chats found so far')
+    expect(text()).toContain('Looking for more')
     expect(text()).not.toContain('chats from')
     expect(button('Bring in').hasAttribute('disabled')).toBe(true)
     expect(text()).toContain('Couldn’t read Codex’s chats yet. Trying again.')
+  })
+
+  it('brings chats in agent by agent and checks each row the moment its chats are in', async () => {
+    await draw()
+    await click(agent('Claude Code'))
+    await click(agent('Codex'))
+    await click(button('Bring in 4 chats'))
+    // Sent in the rows' order (T3 Code's chat sits under Claude Code), so the done count says which row runs.
+    expect(fake.started[0]!.at(-1)).toBe('codex:d')
+    expect([...fake.started[0]!.slice(0, 3)].sort()).toEqual([
+      'claude-code:a',
+      'claude-code:c',
+      't3-code:t',
+    ])
+    const runs = () =>
+      [...el.querySelectorAll<HTMLElement>('.yl-ip__agent')].map((one) => one.dataset['run'])
+    await act(async () =>
+      setImports({
+        ...SCANNED,
+        job: { state: 'running', done: 0, total: 4, imported: 0, failed: 0, projects: [] },
+      }),
+    )
+    expect(runs()).toEqual(['active', 'queued'])
+    await act(async () =>
+      setImports({
+        ...SCANNED,
+        job: { state: 'running', done: 3, total: 4, imported: 3, failed: 0, projects: [] },
+      }),
+    )
+    // Counts step at most every 600 ms.
+    await act(() => new Promise((done) => setTimeout(done, 650)))
+    expect(runs()).toEqual(['in', 'active'])
+    await act(async () =>
+      setImports({
+        ...SCANNED,
+        chats: SCANNED.chats.map((one) => ({ ...one, imported: true })),
+        job: { state: 'finished', done: 4, total: 4, imported: 4, failed: 0, projects: [] },
+      }),
+    )
+    expect(runs()).toEqual(['in', 'in'])
+    // Said once: the rows carry checks, the tray the total.
+    expect(text().split('in your chat list').length - 1).toBe(1)
+  })
+
+  it('writes counts with thousands separators', async () => {
+    const many = Array.from({ length: 1500 }, (_, i) =>
+      chat(`m${i}`, 'claude-code', `/w/p${i % 40}`, { updatedAt: NOW - DAY }),
+    )
+    fake.imports = { ...SCANNED, chats: many, folders: [] }
+    await draw()
+    expect(agents()[0]).toEqual(['Claude Code', 'false', '1,500 chats'])
+    await click(agent('Claude Code'))
+    expect(button('Bring in 1,500 chats')).toBeDefined()
   })
 })

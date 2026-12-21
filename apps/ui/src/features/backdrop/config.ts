@@ -10,8 +10,23 @@
 import { useSyncExternalStore } from 'react'
 import type { DitherPalette } from './field'
 
-/** The animation, the user's picture (picture.ts), or nothing. */
-export type BackdropSource = 'pattern' | 'picture' | 'off'
+/**
+ * The gradient in the logo's colours (GradientBackdrop), the animation, the user's picture
+ * (picture.ts), or nothing.
+ */
+export type BackdropSource = 'gradient' | 'pattern' | 'picture' | 'off'
+/** How the icon's ground is framed in the page (ground.ts FRAMINGS, GradientBackdrop). */
+export type GradientLook = 'logo' | 'right' | 'horizon'
+export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'right', 'horizon']
+/** The framings offered in Settings, first the default. */
+export const GRADIENT_CHOICES: readonly { id: GradientLook; label: string }[] = [
+  { id: 'logo', label: 'Logo' },
+  { id: 'right', label: 'Right' },
+  { id: 'horizon', label: 'Horizon' },
+]
+/** A layer over the gradient or the picture (BackdropEffect). */
+export type BackdropEffect = 'none' | 'grain' | 'dither' | 'drift'
+export const BACKDROP_EFFECTS: readonly BackdropEffect[] = ['none', 'grain', 'dither', 'drift']
 export type BackdropPattern = 'streaks' | 'tubes' | 'tiles' | 'aurora'
 export type BackdropStyle = 'dither' | 'ascii' | 'halftone' | 'soft'
 export type BackdropColour = Extract<
@@ -21,6 +36,15 @@ export type BackdropColour = Extract<
 
 export interface BackdropConfig {
   source: BackdropSource
+  /** Which picture the gradient shows. */
+  look: GradientLook
+  /** The layer over the gradient or the picture, and its strength 0-100. */
+  effect: BackdropEffect
+  effectAmount: number
+  /** The gradient holds still instead of living (it is still anyway with reduced motion). */
+  still: boolean
+  /** A quiet, still copy of the gradient behind every chat (ChatBackdrop). */
+  behindChats: boolean
   pattern: BackdropPattern
   style: BackdropStyle
   /** Strength on the New chat page, 0–100 (0 draws nothing). */
@@ -46,6 +70,11 @@ export interface BackdropConfig {
 /** Sable's default look, the ground every preset is made from. */
 const BASE: BackdropConfig = {
   source: 'pattern',
+  look: 'logo',
+  effect: 'none',
+  effectAmount: 60,
+  still: false,
+  behindChats: false,
   pattern: 'streaks',
   style: 'dither',
   amount: 8,
@@ -60,7 +89,7 @@ const BASE: BackdropConfig = {
   react: true,
 }
 
-const SOURCES: readonly BackdropSource[] = ['pattern', 'picture', 'off']
+const SOURCES: readonly BackdropSource[] = ['gradient', 'pattern', 'picture', 'off']
 export const BACKDROP_PATTERNS: readonly BackdropPattern[] = ['streaks', 'tubes', 'tiles', 'aurora']
 export const BACKDROP_STYLES: readonly BackdropStyle[] = ['dither', 'ascii', 'halftone', 'soft']
 export const BACKDROP_COLOURS: readonly BackdropColour[] = [
@@ -123,12 +152,14 @@ export const BACKDROP_PRESETS: readonly BackdropPreset[] = [
 ]
 
 /**
- * On, as Quiet exactly, until someone changes it: what was kept wins, so a background switched
- * off stays off. Being one preset exactly, Settings shows Quiet as the chosen one, also after Reset.
+ * The gradient wallpaper until someone changes it: what was kept wins, so a background switched
+ * off, the animation or a picture stays as it was set. The animation's parts are Quiet's, so
+ * turning the animation on starts from Quiet.
  */
 export const DEFAULT_BACKDROP: BackdropConfig = {
   ...BACKDROP_PRESETS[0]!.config,
   focus: { ...BACKDROP_PRESETS[0]!.config.focus },
+  source: 'gradient',
 }
 
 const clamp = (v: unknown, lo: number, hi: number, fallback: number) => {
@@ -156,6 +187,11 @@ export function normalizeBackdrop(input: unknown): BackdropConfig {
   const share = (v: unknown, f: number) => Math.round(clamp(v, 0, 1, f) * 1000) / 1000
   return {
     source: pick(o['source'], SOURCES, d.source),
+    look: pick(o['look'], GRADIENT_LOOKS, d.look),
+    effect: pick(o['effect'], BACKDROP_EFFECTS, d.effect),
+    effectAmount: round(o['effectAmount'], 0, 100, d.effectAmount),
+    still: typeof o['still'] === 'boolean' ? o['still'] : d.still,
+    behindChats: typeof o['behindChats'] === 'boolean' ? o['behindChats'] : d.behindChats,
     pattern: pick(o['pattern'], BACKDROP_PATTERNS, d.pattern),
     style: pick(o['style'], BACKDROP_STYLES, d.style),
     amount: round(o['amount'], 0, 100, d.amount),
@@ -181,9 +217,18 @@ export function sameBackdrop(a: BackdropConfig, b: BackdropConfig): boolean {
   return true
 }
 
-/** The preset a config is, if it is one exactly. */
+/** The preset a config is, if it is one exactly. The gradient's picture is not part of a preset. */
 export const presetOf = (cfg: BackdropConfig) =>
-  BACKDROP_PRESETS.find((one) => sameBackdrop(one.config, cfg))
+  BACKDROP_PRESETS.find((one) =>
+    sameBackdrop(one.config, {
+      ...cfg,
+      look: one.config.look,
+      effect: one.config.effect,
+      effectAmount: one.config.effectAmount,
+      still: one.config.still,
+      behindChats: one.config.behindChats,
+    }),
+  )
 
 /** Cell size in CSS px for the dither texture (detail 100 = 3px, 0 = 14px). */
 export const backdropCell = (detail: number) => Math.round(3 + ((100 - detail) / 100) * 11)

@@ -200,6 +200,8 @@ export class ChatMirror {
   private readonly devs = new Map<string, Dev>()
   /** The "moved to another agent" lines, by item (`renameNotices`). */
   private readonly notices = new Set<string>()
+  /** The lines of moves under way (`startMove`). */
+  private readonly moves = new Set<string>()
   /** Rows still being written or run, with the server's item behind each. */
   private readonly open = new Map<string, string | undefined>()
   /** Tools whose output grew since their row was last told. */
@@ -473,6 +475,11 @@ export class ChatMirror {
     }
     if (item.type === 'notice') {
       const notice = item.notice
+      // An agent's own line in its words (a session that started without some of its tools).
+      if (!notice && item.text) {
+        this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
+        return this.put({ id: item.id, kind: 'notice', text: item.text })
+      }
       if (!notice) return
       const fresh = !this.at.has(item.id)
       this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
@@ -484,6 +491,8 @@ export class ChatMirror {
         ...(notice.reason === 'session_missing' ? { tone: 'warn' as const } : {}),
       })
       if (fresh) this.aboveUnsent(item.id)
+      // The server's line takes the place of the one shown while the move ran.
+      for (const move of this.moves) this.endMove(move)
       return
     }
     this.did(item, was)
@@ -1173,6 +1182,23 @@ export class ChatMirror {
   /** A line of the engine's own in the chat (a message that couldn't be sent, say). */
   note(id: string, text: string, warn = true): void {
     this.put({ id, kind: 'notice', text, ...(warn ? { tone: 'warn' as const } : {}) })
+  }
+
+  /** The line a move shows while it runs, above the message it is for; the server's own line
+      takes its place when it comes (`apply`), or `endMove` takes it away. */
+  startMove(id: string, text: string, above: string | undefined): void {
+    this.moves.add(id)
+    this.put({ id, kind: 'notice', text })
+    const index = this.at.get(id)
+    const target = above === undefined ? undefined : this.at.get(above)
+    if (index === undefined || target === undefined || target > index) return
+    this.items.splice(target, 0, ...this.items.splice(index, 1))
+    this.reindex()
+    this.resetOwed = true
+  }
+
+  endMove(id: string): void {
+    if (this.moves.delete(id)) this.removeItem(id)
   }
 
   /** Whether the window turned plan mode on or off since the last turn it saw start. */

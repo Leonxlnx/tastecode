@@ -93,3 +93,88 @@
 .f-sidebar-away {
   visibility: hidden;
 }
+
+/* Settings at the sidebar's foot (SettingsRow.tsx): the designer's nav row, under everything,
+   never taking room from what is above it. */
+.yl-foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: auto;
+  padding: 10px 8px 10px;
+}
+
+.yl-foot__settings {
+  width: 100%;
+}
+
+/* Hovered, the nav rows show only the shared hover layer (desktop.css), not the base row's
+   ground under it as well; the foot's rows the same, so Settings hovers as New chat does. */
+:root .nd .yl-foot .nd-nav__item {
+  transition: background-color var(--dur-hover) ease;
+}
+
+.nd .yl-foot .yl-foot__settings:not([data-on]):hover {
+  background-color: transparent;
+}
+
+.yl-foot__settings[data-on] {
+  color: var(--nd-active-text);
+  background-color: var(--nd-active-bg);
+  border-color: var(--nd-active-edge);
+  box-shadow: var(--nd-active-shadow);
+}
+
+.yl-foot__keys {
+  margin-left: auto;
+  color: var(--nd-text-3);
+  font: 400 12px / 1 var(--font-ui);
+  opacity: 0;
+  transition: opacity var(--dur-hover) ease;
+}
+
+.yl-foot__settings:is(:hover, :focus-visible) .yl-foot__keys {
+  opacity: 1;
+}
+
+/* The update over Settings (UpdateRow.tsx): the same nav row, two pixels apart as the nav rows
+   are. Ready, waiting or failed it is something to do: a quiet ground and the label in the
+   primary text colour. Downloading or getting ready it only says how far, in the row's own
+   colour. */
+.yl-foot__update {
+  width: 100%;
+}
+
+.yl-foot__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-right: 9px;
+}
+
+.yl-foot__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yl-foot__update:not([data-state='busy']) {
+  background-color: var(--nd-row-hover);
+  color: var(--nd-text);
+}
+
+.yl-foot__version {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--nd-text-3);
+  font: 400 12px / 1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.yl-foot__update:disabled {
+  cursor: default;
+}

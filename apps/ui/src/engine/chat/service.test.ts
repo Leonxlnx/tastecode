@@ -1,4 +1,4 @@
-import type { ChatInfo, HostMessage } from '@yolren/contracts'
+import type { ChatInfo, ChatItem, HostMessage } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // The classic client's fake transport: it checks every answer and push against the real
 // protocol, so what these tests feed the engine is what the server could send.
@@ -1138,6 +1138,60 @@ describe('chat.send', () => {
     ])
     const said = of('chat.events').flatMap((one) => one.events)
     expect(JSON.stringify(said)).not.toContain('Pick the other one again')
+  })
+
+  it('says a move at once above its message, until the server’s own line takes its place', async () => {
+    let moved: (() => void) | undefined
+    const { service, of, transport } = engine({
+      'thread.changeProvider': () =>
+        new Promise((resolve) => {
+          moved = () => resolve({})
+        }),
+      'thread.sendTurn': () => ({ queued: false, turnId: 't2' }),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    const claude = { agent: 'claude-code', model: '', effort: '', mode: 'ask' as const }
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'Summarise it' }],
+      setup: claude,
+    })
+    await wait(FLUSH_MS)
+    const rows = () => {
+      const all = new Map<string, ChatItem>()
+      for (const one of of('chat.history')) for (const item of one.items) all.set(item.id, item)
+      for (const one of of('chat.events'))
+        for (const event of one.events) if ('item' in event) all.set(event.item.id, event.item)
+      return all
+    }
+    expect([...rows().values()].map((one) => ('text' in one ? one.text : one.kind))).toContain(
+      'Switching to Claude Code…',
+    )
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      event: {
+        type: 'item.completed',
+        item: {
+          id: 'n1',
+          turnId: '',
+          type: 'notice',
+          status: 'completed',
+          createdAt: 5,
+          notice: { kind: 'provider', provider: 'claude-code' },
+        },
+      },
+      seq: 1,
+    })
+    moved?.()
+    await wait(FLUSH_MS)
+    const last = of('chat.history')
+      .at(-1)
+      ?.items.map((one) => ('text' in one ? one.text : one.kind))
+    expect(last).toContain('Switched to Claude Code')
+    expect(last).not.toContain('Switching to Claude Code…')
   })
 
   it('keeps a model picked for another agent for the move, and calls the move off when picked back', async () => {

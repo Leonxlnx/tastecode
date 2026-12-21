@@ -8,11 +8,29 @@ import { PRODUCT_NAME } from '@harness/contracts'
  * `dev` for the developer scripts. Every provider's code ships in both; a
  * release build only leaves the others out of the listings and refuses to
  * start them, so promotion between branches never has to delete adapters.
+ * The developer edition offers the v1 roster (DEV_V1_PROVIDERS).
  * Unset (pnpm dev, `pnpm harness`, tests) offers every provider.
  */
 // Antigravity is left out of public builds: Google's Antigravity FAQ says wrapping agy
 // inside third-party apps is not supported under consumer plans (Leon, 2026-11-03).
 const RELEASE_PROVIDERS: readonly ProviderId[] = ['claude-code', 'codex', 'grok', 'cursor']
+
+/**
+ * The v1 roster of the developer edition (Leon, 2026-12-20): Claude Code, Codex, Grok,
+ * Cursor, OpenCode and Antigravity, plus API connections. Pi and the agents through ACP
+ * wait until after v1; their code stays, and their old chats stay readable. This is the
+ * one switch: set it to `undefined` and the developer edition offers every provider again.
+ * The release edition is not affected (RELEASE_PROVIDERS above).
+ */
+export const DEV_V1_PROVIDERS: readonly ProviderId[] | undefined = [
+  'claude-code',
+  'codex',
+  'grok',
+  'cursor',
+  'opencode',
+  'antigravity',
+  'api',
+]
 
 let offered: ReadonlySet<ProviderId> | undefined
 
@@ -23,8 +41,12 @@ let offered: ReadonlySet<ProviderId> | undefined
 export function takeEdition(env: NodeJS.ProcessEnv): void {
   const edition = env['HARNESS_EDITION']
   delete env['HARNESS_EDITION']
-  if (!edition || edition === 'dev') {
+  if (!edition) {
     offered = undefined
+    return
+  }
+  if (edition === 'dev') {
+    offered = DEV_V1_PROVIDERS ? new Set(DEV_V1_PROVIDERS) : undefined
     return
   }
   if (edition !== 'release') throw new Error(`Unknown HARNESS_EDITION "${edition}".`)

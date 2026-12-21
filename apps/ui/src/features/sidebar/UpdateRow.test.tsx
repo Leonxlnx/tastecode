@@ -1,0 +1,156 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import type { UpdateState } from '../../shell'
+
+vi.mock('../../running', () => ({ drawRunning: () => () => {} }))
+
+// The real update logic (updates.ts) behind a stand-in shell bridge and server gate.
+const fake = vi.hoisted(() => ({
+  state: { status: 'current', currentVersion: '0.4.2' } as UpdateState,
+  listeners: new Set<(state: UpdateState) => void>(),
+  running: 0,
+  installUpdate: undefined as unknown as Mock,
+  checkForUpdates: undefined as unknown as Mock,
+}))
+vi.mock('../../signals', async () => {
+  const { createUpdates } = await import('../../updates')
+  const { useSyncExternalStore } = await import('react')
+  fake.installUpdate = vi.fn(async () => false)
+  fake.checkForUpdates = vi.fn(async () => fake.state)
+  const updates = createUpdates({
+    bridge: {
+      getUpdateState: async () => fake.state,
+      checkForUpdates: fake.checkForUpdates as () => Promise<UpdateState>,
+      installUpdate: fake.installUpdate as () => Promise<boolean>,
+      onUpdateState: (listener) => {
+        fake.listeners.add(listener)
+        return () => fake.listeners.delete(listener)
+      },
+    },
+    gate: { runningChats: async () => fake.running, stopRunningChats: async () => {} },
+  })
+  return {
+    updates,
+    useUpdate: () => useSyncExternalStore(updates.subscribe, updates.update),
+    useInstall: () => useSyncExternalStore(updates.subscribe, updates.install),
+  }
+})
+
+import { updates } from '../../signals'
+import { SettingsRow } from './SettingsRow'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const READY: UpdateState = { status: 'ready', currentVersion: '0.4.2', version: '0.5.0' }
+const push = (state: UpdateState) =>
+  act(() => {
+    fake.state = state
+    for (const listener of fake.listeners) listener(state)
+  })
+const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)))
+
+let root: Root
+let host: HTMLElement
+const row = () => host.querySelector<HTMLButtonElement>('.yl-foot__update')
+const settings = () => host.querySelector<HTMLButtonElement>('.yl-foot__settings')!
+const menuText = () => document.body.textContent ?? ''
+const toggle = vi.fn()
+
+beforeEach(async () => {
+  host = document.createElement('div')
+  // The window's shell, where the question's menu is laid (ChoiceMenu.tsx).
+  host.className = 'nd'
+  document.body.append(host)
+  root = createRoot(host)
+  fake.running = 0
+  fake.installUpdate.mockClear()
+  fake.checkForUpdates.mockClear()
+  toggle.mockClear()
+  act(() => root.render(<SettingsRow open={false} onToggle={toggle} />))
+  await settle()
+})
+afterEach(async () => {
+  act(() => updates.cancelInstall())
+  act(() => updates.reportRunningChats(0))
+  await push({ status: 'current', currentVersion: '0.4.2' })
+  act(() => root.unmount())
+  host.remove()
+})
+
+describe('the update row at the sidebar foot', () => {
+  it('is not there without news, and Settings is the foot alone', async () => {
+    await push({ status: 'current', currentVersion: '0.4.2' })
+    expect(row()).toBeNull()
+    expect(host.querySelectorAll('.yl-foot button')).toHaveLength(1)
+  })
+
+  it('offers a ready update over Settings, with its version, and installs at once on a press', async () => {
+    await push(READY)
+    const buttons = [...host.querySelectorAll('.yl-foot button')]
+    expect(buttons[0]).toBe(row())
+    expect(buttons[1]).toBe(settings())
+    expect(row()!.dataset.state).toBe('ready')
+    expect(row()!.querySelector('.yl-foot__text')!.textContent).toBe('Restart to update')
+    expect(row()!.querySelector('.yl-foot__version')!.textContent).toBe('0.5.0')
+    expect(row()!.getAttribute('aria-label')).toBe('Restart to update Syntax to 0.5.0')
+    await act(async () => row()!.click())
+    await settle()
+    expect(fake.installUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('says how far a download is, and cannot be pressed meanwhile', async () => {
+    await push({ ...READY, status: 'downloading', progress: 42 })
+    expect(row()!.querySelector('.yl-foot__text')!.textContent).toBe('Downloading update')
+    expect(row()!.querySelector('.yl-foot__version')!.textContent).toBe('42%')
+    expect(row()!.getAttribute('aria-label')).toBe('Downloading update · 42%')
+    expect(row()!.dataset.state).toBe('busy')
+    expect(row()!.disabled).toBe(true)
+  })
+
+  it('says it is getting the update ready', async () => {
+    await push({ ...READY, status: 'preparing' })
+    expect(row()!.textContent).toBe('Getting the update ready')
+    expect(row()!.disabled).toBe(true)
+  })
+
+  it('asks while chats run, then waits for them and says for how many', async () => {
+    await push(READY)
+    act(() => updates.reportRunningChats(2))
+    await act(async () => row()!.click())
+    await settle()
+    expect(fake.installUpdate).not.toHaveBeenCalled()
+    expect(row()!.getAttribute('aria-expanded')).toBe('true')
+    expect(menuText()).toContain('Update when they finish')
+    expect(menuText()).toContain('Stop 2 chats and update…')
+    act(() => updates.installWhenChatsFinish())
+    expect(row()!.dataset.state).toBe('waiting')
+    expect(row()!.querySelector('.yl-foot__text')!.textContent).toBe('Waits for 2 chats')
+    expect(row()!.getAttribute('aria-label')).toBe('Installs when 2 chats finish. Update options')
+    expect(row()!.disabled).toBe(false)
+  })
+
+  it('retries after a failure', async () => {
+    await push({ status: 'error', currentVersion: '0.4.2', error: 'offline' })
+    expect(row()!.dataset.state).toBe('error')
+    expect(row()!.textContent).toBe('Try the update again')
+    await act(async () => row()!.click())
+    await settle()
+    expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+    expect(fake.installUpdate).not.toHaveBeenCalled()
+  })
+
+  it('leaves Settings opening Settings, by pointer and by keyboard', async () => {
+    await push(READY)
+    await act(async () => settings().click())
+    expect(toggle).toHaveBeenCalledTimes(1)
+    settings().focus()
+    expect(document.activeElement).toBe(settings())
+    // A button's keyboard press arrives as a click with no pointer detail.
+    await act(async () =>
+      settings().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })),
+    )
+    expect(toggle).toHaveBeenCalledTimes(2)
+  })
+})

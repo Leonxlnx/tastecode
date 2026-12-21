@@ -24,11 +24,31 @@ const everything = (): SystemProbe => ({
 afterEach(() => takeEdition({}))
 
 describe('build edition', () => {
-  it('offers every provider when no edition is set or it is dev', () => {
+  it('offers every provider when no edition is set', () => {
     takeEdition({})
     expect(providerOffered('opencode')).toBe(true)
-    takeEdition({ HARNESS_EDITION: 'dev' })
     expect(providerOffered('acp')).toBe(true)
+    expect(providerOffered('pi')).toBe(true)
+  })
+
+  it('offers the v1 roster in a dev build: no Pi, no agents through ACP', async () => {
+    takeEdition({ HARNESS_EDITION: 'dev' })
+    const listed = await detectProviders(everything())
+    expect(listed.map((status) => status.id)).toEqual([
+      'claude-code',
+      'codex',
+      'grok',
+      'cursor',
+      'opencode',
+      'antigravity',
+    ])
+    expect(providerOffered('pi')).toBe(false)
+    expect(providerOffered('acp')).toBe(false)
+    expect(providerOffered('api')).toBe(true)
+    expect(() => providerRuntime('pi', () => {})).toThrow(`not part of this ${PRODUCT_NAME} build`)
+    await expect(launchCommandFor('acp', 'gemini')).rejects.toThrow(
+      `not part of this ${PRODUCT_NAME} build`,
+    )
   })
 
   it('reads the edition once and removes it from the environment', () => {

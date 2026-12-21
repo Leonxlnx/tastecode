@@ -26,6 +26,13 @@ const FAR_STEP = 36
 /** What a walking block moves in a frame (glide.tsx). */
 const WALK = 16
 
+/** Each follower's answer to: is it still gliding to the end? (A finished turn's work folds up only
+    once the view rests at the end, items.tsx Work: at rest the browser keeps the last words in
+    place when the column gets shorter above them.) */
+const followers = new Set<() => boolean>()
+/** Some view is still gliding to its end. */
+export const gliding = () => [...followers].some((glides) => glides())
+
 export type Follower = {
   toEnd: (anyway?: boolean) => void
   /** Stops following the end now (the view was put somewhere else, navigator.ts), as a
@@ -49,6 +56,8 @@ export function followEnd(
   let tall = box.clientHeight
   // Sent to the end (Latest, a message sent): it glides there however far away it is.
   let sent = false
+  // The column got shorter under the view: the scroll event the browser sends for it is ours.
+  let clamped = false
   const end = () => box.scrollHeight - box.clientHeight
   const place = (top: number) => {
     at = top
@@ -101,6 +110,13 @@ export function followEnd(
     frame = requestAnimationFrame(tick)
   }
   const onScroll = () => {
+    // The browser pulled the view up because the column got shorter (a line above the end went
+    // away): that scroll event can arrive after the next growth was laid out, and then read as
+    // the reader having scrolled away. It is the follower's own, still at the end.
+    if (clamped) {
+      clamped = false
+      if (stuck) return onFar?.(end() - box.scrollTop)
+    }
     // Its own scroll is never the reader's, with a frame asked for or not: the scroll event
     // comes in the next frame, and text laid out by then (a long frame on a slow machine) put
     // the end more than NEAR away, so the follower stopped following for the rest of the answer.
@@ -123,6 +139,10 @@ export function followEnd(
   // followed in this same frame, so the newest line is never drawn under the chat box; new text
   // at the end is glided to.
   const watch = new ResizeObserver(() => {
+    if (stuck && put > end() + 0.5) {
+      clamped = true
+      at = put = Math.round(box.scrollTop)
+    }
     const now = box.clientHeight
     const shift = grew + Math.max(0, tall - now)
     grew = 0
@@ -142,6 +162,8 @@ export function followEnd(
       place(Math.min(end(), (frame ? at : box.scrollTop) + shift))
     toEnd()
   })
+  const glides = () => stuck && frame !== 0
+  followers.add(glides)
   watch.observe(inner)
   watch.observe(box)
   inner.addEventListener(GREW, onGrew)
@@ -157,6 +179,7 @@ export function followEnd(
       frame = 0
     },
     stop: () => {
+      followers.delete(glides)
       walks.held = false
       watch.disconnect()
       inner.removeEventListener(GREW, onGrew)

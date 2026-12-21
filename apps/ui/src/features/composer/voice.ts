@@ -16,6 +16,13 @@ import { canRecord } from '../../voice-recorder'
 // Holds the window's state: a hot update would start it over empty and never ask again.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
 
+/**
+ * Whether this build offers dictation at all. Not in v1 (the owner, 20 Dec: audio prompting is
+ * taken out until it works as well as the rest): no microphone in the chat box. The code stays;
+ * a build made with VITE_DICTATION=1 offers it again.
+ */
+export const DICTATION_IN_BUILD = import.meta.env.VITE_DICTATION === '1'
+
 const KEY = 'yolren.voice'
 const AGAIN_MS = 60_000
 
