@@ -434,6 +434,26 @@ const INDIGO = (-88 * Math.PI) / 180
     const soft = smooth(table, 3, 3, 0.5)
     for (let i = 0; i < table.length; i++) table[i] += (soft[i] - table[i]) * 0.6
   }
+  // Beyond the ring the icon's navy is a deep indigo (L 0.25, chroma 0.06), and only a corner of it. At
+  // window size that field is most of the page: it is held a little lighter and bluer (L 0.30, chroma
+  // 0.11), a lit night sky rather than a dead dark, still far below what white text needs.
+  for (let r = 0; r < NR; r++) {
+    const rr = (r + 0.5) * DR
+    if (rr < 240) continue
+    const far = Math.min(1, (rr - 240) / 70)
+    for (let t = 0; t < NT; t++) {
+      const i = (r * NT + t) * 3
+      const L = table[i]
+      const C = Math.hypot(table[i + 1], table[i + 2])
+      const h = Math.atan2(table[i + 2], table[i + 1])
+      const L2 = L + (Math.max(L, 0.3) - L) * far
+      const C2 = C + (Math.max(C, 0.11) - C) * far
+      const h2 = h + Math.atan2(Math.sin(INDIGO - h), Math.cos(INDIGO - h)) * 0.5 * far
+      table[i] = L2
+      table[i + 1] = C2 * Math.cos(h2)
+      table[i + 2] = C2 * Math.sin(h2)
+    }
+  }
   // The fall from the pink into the navy is short in the icon (40 px of 256); at window size it reads
   // as an edge. Beyond the band it is drawn FALL times as wide, so the light fades behind the page.
   const FROM = 235
@@ -468,8 +488,8 @@ const INDIGO = (-88 * Math.PI) / 180
 // picture is turned (positive: clockwise). Content is centred, so the band keeps its place next to it at any
 // width.
 const FRAMINGS = {
-  logo: { x: -0.5, y: 1.6, scale: 240, turn: -20 },
-  right: { x: 0.5, y: 1.6, scale: 240, turn: -65 },
+  logo: { x: -0.45, y: 1.27, scale: 340, turn: -30 },
+  right: { x: 0.45, y: 1.27, scale: 340, turn: -75 },
   horizon: { x: 0, y: 2.1, scale: 180, turn: -45 },
 }
 

@@ -149,7 +149,7 @@ export class Ground {
   private waveAt = -1
   private glowFrom = 0
   private glowTo = 0
-  private glowAt = 0
+  private glowAt = -Infinity
   private bloomAt = -1
   private stop: () => void
   readonly software: boolean
@@ -263,8 +263,18 @@ export class Ground {
     const redraw = () => this.request()
     redraws.add(redraw)
     const unlook = onLook(() => this.request())
+    // Moved to a screen of another scale: draw again at its pixels (a still picture would not).
+    let scaleQuery: MediaQueryList | undefined
+    const rescale = () => {
+      scaleQuery?.removeEventListener('change', rescale)
+      scaleQuery = matchMedia(`(resolution: ${devicePixelRatio || 1}dppx)`)
+      scaleQuery.addEventListener('change', rescale)
+      this.request()
+    }
+    rescale()
     this.stop = () => {
       size.disconnect()
+      scaleQuery?.removeEventListener('change', rescale)
       unlook()
       redraws.delete(redraw)
       listeners.delete(listener)
