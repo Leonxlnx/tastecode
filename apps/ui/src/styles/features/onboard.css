@@ -2374,6 +2374,25 @@ button.f-onboard__btn:hover,
   font-size: 16px;
 }
 
+/* Round 5b: a row's words arrive with its mark, not after it (no row shows only its mark); the
+   primary's white fill arrives in one short move (its middle frames read as grey). */
+.f-onboard__step[data-step='agents'][data-enter]
+  .f-onboard__tile
+  :is(.f-onboard__tile-words, .f-onboard__control) {
+  animation-delay: calc(var(--f-onboard-out) + 80ms + var(--i, 0) * 35ms);
+}
+
+.f-onboard__go::before {
+  transition: opacity 260ms var(--ease-out) 180ms;
+}
+
+.f-onboard__go {
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 260ms var(--ease-out) 180ms,
+    color 260ms var(--ease-out) 180ms;
+}
+
 /* ---------- The light theme ----------
    The light wallpaper is bright: the words turn to the wallpaper's own deep plum, the dusk under
    them becomes a soft haze of light, the glass is a brighter milk, and the one primary is the

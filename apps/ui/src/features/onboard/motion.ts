@@ -160,9 +160,12 @@ export function resizeSurface(surface: HTMLElement, from: number, to: number) {
 export function moveFoot(foot: HTMLElement, from: number, to: number) {
   if (stillMotion() || Math.abs(from - to) < 1) return
   for (const one of foot.getAnimations?.() ?? []) if (one.id === 'f-onboard-foot') one.cancel()
+  // It holds for a beat first, so it never travels across the words that are still leaving.
   const move = foot.animate([{ transform: `translateY(${from - to}px)` }, { transform: 'none' }], {
     duration: 600,
+    delay: 100,
     easing: rail(),
+    fill: 'backwards',
   })
   move.id = 'f-onboard-foot'
 }
