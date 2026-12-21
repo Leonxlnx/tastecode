@@ -166,6 +166,12 @@ button.yl-thread__chip:is(:hover, :focus-visible) > .nd-icon {
   );
 }
 
+/* Drawn in software (engine/core/render.ts), the mask repaints the whole column on every
+   scroll step of a streaming answer: no fade there. */
+html[data-render='soft'] .yl-thread__scroll {
+  mask-image: none;
+}
+
 .yl-thread__col {
   display: flex;
   flex-direction: column;

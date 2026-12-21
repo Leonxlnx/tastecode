@@ -81,6 +81,13 @@ Each entry names the step of the base work that made the edit:
   it after every render: each streamed piece and each step of the turn window laid out the
   whole column).
 
+### `apps/ui/src`: drawing in software (perf, 2026-12-21)
+
+- `main.tsx`: `startRenderMark()` (engine/core/render.ts) marks the root `data-render="soft"` when
+  the window draws without a GPU.
+- `styles/chat.css`: there, the chat scroller has no bottom fade (its mask repainted the whole
+  column on every scroll step of a streaming answer).
+
 ### `apps/ui/src`: visuals that never break (2026-12-18)
 
 - `chat/Visual.tsx`: `parseVisual` moved to `chat/visualSpec.ts` (ours; re-exported here), which
