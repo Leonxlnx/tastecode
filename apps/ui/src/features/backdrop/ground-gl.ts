@@ -60,8 +60,8 @@ void main() {
   // A wave of light out through the bands, and the steady light of work on the band itself.
   float band = exp(-pow((r - 212.0) / 46.0, 2.0));
   float w = wave.z * exp(-pow((r - wave.x) / wave.y, 2.0));
-  lab.x += 0.13 * w + 0.09 * glow * band;
-  lab.yz *= 1.0 + 0.25 * w + 0.18 * glow * band;
+  lab.x += 0.12 * w + 0.09 * glow * band;
+  lab.yz *= 1.0 + 0.15 * w + 0.15 * glow * band;
   lab.x *= light;
   lab.yz *= mix(0.6, 1.0, light);
   // Light theme: the bands keep their order and hue, lifted to a pale sky dark text reads on.
@@ -403,8 +403,9 @@ export class Ground {
       w < 1 ? Math.min(1, w / 0.15) * (1 - w) ** 1.5 : 0,
     )
     const g = this.glowValue(now)
-    // While working, the glow breathes a little (4 s): alive, never a blink.
-    gl.uniform1f(this.u['glow']!, g * (0.85 + 0.15 * Math.sin((tau * now) / 4000)))
+    // While working (and only then), the glow breathes a little (4 s): alive, never a blink.
+    const breathing = this.glowTo === 1 ? 0.85 + 0.15 * Math.sin((tau * now) / 4000) : 1
+    gl.uniform1f(this.u['glow']!, g * breathing)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     if (!this.drawn) {
       this.drawn = true
