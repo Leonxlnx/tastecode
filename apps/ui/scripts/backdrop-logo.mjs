@@ -434,6 +434,25 @@ const INDIGO = (-88 * Math.PI) / 180
     const soft = smooth(table, 3, 3, 0.5)
     for (let i = 0; i < table.length; i++) table[i] += (soft[i] - table[i]) * 0.6
   }
+  // Far out the icon's navy is a deep indigo (L 0.25, chroma 0.06), not black: the wide field keeps at
+  // least that, a touch bluer, so the dark half of the page has colour and depth.
+  for (let r = 0; r < NR; r++) {
+    const rr = (r + 0.5) * DR
+    if (rr < 280) continue
+    const far = Math.min(1, (rr - 280) / 80)
+    for (let t = 0; t < NT; t++) {
+      const i = (r * NT + t) * 3
+      const L = table[i]
+      const C = Math.hypot(table[i + 1], table[i + 2])
+      const h = Math.atan2(table[i + 2], table[i + 1])
+      const L2 = L + (Math.max(L, 0.245) - L) * far
+      const C2 = C + (Math.max(C, 0.075) - C) * far
+      const h2 = h + Math.atan2(Math.sin(INDIGO - h), Math.cos(INDIGO - h)) * 0.5 * far
+      table[i] = L2
+      table[i + 1] = C2 * Math.cos(h2)
+      table[i + 2] = C2 * Math.sin(h2)
+    }
+  }
   // The fall from the pink into the navy is short in the icon (40 px of 256); at window size it reads
   // as an edge. Beyond the band it is drawn FALL times as wide, so the light fades behind the page.
   const FROM = 235
