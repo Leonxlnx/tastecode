@@ -792,7 +792,8 @@ html[data-render='soft'] .yl-thread__scroll {
 /* The answer's reading rhythm: a 23px line on the 14px body (about 1.64, as Sable reads), blocks
    0.85em apart, headings with more room above than below so they belong to what follows. */
 .yl-md {
-  color: var(--nd-text);
+  /* A step under the full white (Sable's 86 % mix), so bold terms and headings stand out. */
+  color: color-mix(in oklab, var(--nd-text) 84%, var(--nd-text-2));
   font: 400 14px / 23px var(--font-ui);
   overflow-wrap: anywhere;
 }
@@ -888,6 +889,7 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-md strong {
+  color: var(--nd-text);
   font-weight: 600;
 }
 
@@ -5292,4 +5294,21 @@ html[data-render='soft'] .yl-thread__scroll {
    its chevron hangs into the margin (as a list marker does) instead of pushing the words in. */
 .yl-work__head:has(.yl-tl__chev) {
   margin-left: -22px;
+}
+
+/* TasteCode's: a step reads as the quiet working part of a turn (after Sable): its name in the
+   second text colour, lit only while it runs or under the pointer; a step that failed carries
+   its colour on its mark. */
+.yl-tl__row .yl-tl__title {
+  color: var(--nd-text-2);
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-tl[data-state='running'] .yl-tl__title,
+.yl-tl__row:is(:hover, :focus-visible) .yl-tl__title {
+  color: var(--nd-text);
+}
+
+.yl-tl[data-state='failed'] .yl-tl__icon {
+  color: var(--yl-del);
 }

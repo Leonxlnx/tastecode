@@ -134,6 +134,21 @@ describe('CodeBlock', () => {
     expect(copy().getAttribute('aria-label')).toBe('Copy py code')
   })
 
+  it('shows one mark and one word on Copy, before and after it copied', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async () => {} },
+    })
+    await draw(<CodeBlock lang="py" text={'print("hi")'} closed />)
+    const copy = () => page.querySelector<HTMLButtonElement>('[data-copy]')!
+    expect(copy().querySelectorAll('.f-code-icon')).toHaveLength(1)
+    expect(copy().querySelectorAll('.f-code-word')).toHaveLength(1)
+    await act(async () => copy().click())
+    expect(copy().querySelectorAll('.f-code-icon')).toHaveLength(1)
+    expect(copy().querySelectorAll('.f-code-word')).toHaveLength(1)
+    expect(copy().textContent).toBe('Copied')
+  })
+
   it('wraps every block at once, and keeps the choice', async () => {
     await draw(
       <>
