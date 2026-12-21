@@ -66,12 +66,17 @@ void main() {
   float arc = 1.0 - smoothstep(250.0, 330.0, r);
   lab.x *= mix(1.0, light, arc);
   lab.yz *= mix(1.0, mix(0.6, 1.0, light), arc);
-  // Light theme: the bands keep their order and hue, lifted to a pale sky dark text reads on.
-  lab.x = mix(lab.x, 0.86 + 0.12 * lab.x, pale);
+  // Light theme: the navy becomes a pale sky dark text reads on (never grey: it keeps a little of
+  // its blue), while the arc keeps its colour, only lifted, so the icon stays in it.
   float chroma = length(lab.yz);
-  // ... and never grey: a pale sky keeps a little of its blue.
-  float pastel = max(chroma * 0.55, 0.035);
-  lab.yz *= mix(1.0, chroma > 0.0001 ? pastel / chroma : 1.0, pale);
+  float skyL = 0.93 + 0.05 * lab.x;
+  float arcL = 0.62 + 0.4 * lab.x;
+  float skyC = max(chroma * 0.4, 0.03);
+  float arcC = chroma * 0.85;
+  float lifted = mix(skyL, arcL, arc);
+  float tinted = mix(skyC, arcC, arc);
+  lab.x = mix(lab.x, lifted, pale);
+  lab.yz *= mix(1.0, chroma > 0.0001 ? tinted / chroma : 1.0, pale);
   vec3 c = toSrgb(toLinear(lab)) * 255.0;
   ivec2 q = ivec2(gl_FragCoord.xy);
   vec3 n = vec3(
