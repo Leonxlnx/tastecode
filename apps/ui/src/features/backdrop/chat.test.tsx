@@ -1,0 +1,39 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+
+vi.mock('./cues', () => ({ useGroundCues: () => {} }))
+vi.mock('./GradientBackdrop', () => ({
+  GradientBackdrop: ({ look }: { look: string }) => <div data-ground={look} />,
+  GRADIENT_PICTURES: {},
+}))
+
+beforeAll(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+})
+
+async function show(stored: object) {
+  localStorage.setItem('yolren.backdrop', JSON.stringify(stored))
+  vi.resetModules()
+  const { ChatBackdrop } = await import('./home')
+  const page = document.createElement('div')
+  const root = createRoot(page)
+  await act(async () => root.render(<ChatBackdrop />))
+  const html = page.innerHTML
+  act(() => root.unmount())
+  return { html, page }
+}
+
+describe('the wallpaper behind a chat', () => {
+  it('is nothing until Behind chats is on', async () => {
+    expect((await show({ source: 'gradient' })).html).toBe('')
+    expect((await show({ source: 'picture', behindChats: true })).html).toBe('')
+  })
+
+  it('draws the chosen framing quietly once it is on', async () => {
+    const { html } = await show({ source: 'gradient', look: 'side', behindChats: true })
+    expect(html).toContain('yl-backdrop-chat')
+    expect(html).toContain('data-ground="side"')
+  })
+})

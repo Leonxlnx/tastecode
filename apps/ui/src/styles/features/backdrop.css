@@ -562,3 +562,13 @@
 .yl-set__btn[data-soft]:hover {
   background: rgb(var(--yl-fg) / 8%);
 }
+
+/* Behind a chat (ChatBackdrop): the gradient at a fifth of its strength over the chat's own ground,
+   still; the chat's text keeps the plain page's contrast within a few percent. */
+.yl-backdrop-chat {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.2;
+  pointer-events: none;
+}

@@ -43,6 +43,8 @@ export interface BackdropConfig {
   effectAmount: number
   /** The gradient holds still instead of living (it is still anyway with reduced motion). */
   still: boolean
+  /** A quiet, still copy of the gradient behind every chat (ChatBackdrop). */
+  behindChats: boolean
   pattern: BackdropPattern
   style: BackdropStyle
   /** Strength on the New chat page, 0–100 (0 draws nothing). */
@@ -72,6 +74,7 @@ const BASE: BackdropConfig = {
   effect: 'none',
   effectAmount: 60,
   still: false,
+  behindChats: false,
   pattern: 'streaks',
   style: 'dither',
   amount: 8,
@@ -188,6 +191,7 @@ export function normalizeBackdrop(input: unknown): BackdropConfig {
     effect: pick(o['effect'], BACKDROP_EFFECTS, d.effect),
     effectAmount: round(o['effectAmount'], 0, 100, d.effectAmount),
     still: typeof o['still'] === 'boolean' ? o['still'] : d.still,
+    behindChats: typeof o['behindChats'] === 'boolean' ? o['behindChats'] : d.behindChats,
     pattern: pick(o['pattern'], BACKDROP_PATTERNS, d.pattern),
     style: pick(o['style'], BACKDROP_STYLES, d.style),
     amount: round(o['amount'], 0, 100, d.amount),
@@ -222,6 +226,7 @@ export const presetOf = (cfg: BackdropConfig) =>
       effect: one.config.effect,
       effectAmount: one.config.effectAmount,
       still: one.config.still,
+      behindChats: one.config.behindChats,
     }),
   )
 
