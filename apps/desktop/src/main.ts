@@ -2180,6 +2180,7 @@ if (ownsSingleInstance) {
       currentVersion: app.getVersion(),
       enabled: app.isPackaged && !devServer && ['darwin', 'win32'].includes(process.platform),
       installOnQuit: (info) => installsUpdateOnQuit(packagedEdition, info),
+      systemHoldsReadyUpdate: process.platform === 'darwin',
       failedInstall: installAttempt.failedVersion,
       onInstall: (version) => installAttempt?.started(version),
       onError: (cause) => void diagnostics?.record('updater', cause),

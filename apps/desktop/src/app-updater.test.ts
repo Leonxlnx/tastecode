@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { UpdateInfo } from 'electron-updater'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { endApp } from './app-end.js'
 import {
   createAppUpdateController,
   installsUpdateOnQuit,
@@ -526,7 +527,7 @@ describe('app update controller', () => {
   })
 
   describe('installing by itself on quit', () => {
-    const ready = (options: { installOnQuit?: boolean } = {}) => {
+    const ready = (options: { installOnQuit?: boolean; systemHoldsReadyUpdate?: boolean } = {}) => {
       const updater = fakeUpdater()
       const controller = createAppUpdateController({
         updater,
@@ -551,6 +552,57 @@ describe('app update controller', () => {
       controller.prepareForQuit(true)
       expect(updater.autoInstallOnAppQuit).toBe(false)
       expect(updater.quitAndInstall).not.toHaveBeenCalled()
+    })
+
+    describe('on macOS, where the system already has a ready update', () => {
+      const again = (controller: ReturnType<typeof ready>['controller']) => {
+        const relaunch = vi.fn()
+        const quit = vi.fn()
+        controller.prepareForQuit(true)
+        endApp({
+          updater: controller,
+          installRequested: false,
+          startAgain: true,
+          onInstall: () => {},
+          relaunch,
+          quit,
+        })
+        return { relaunch, quit }
+      }
+
+      it('lets the installer open the app again, also after a quit with agents running', () => {
+        const { updater, controller } = ready({ systemHoldsReadyUpdate: true })
+        const { relaunch } = again(controller)
+        expect(updater.quitAndInstall).toHaveBeenCalledOnce()
+        // The old version would start while its files are replaced.
+        expect(relaunch).not.toHaveBeenCalled()
+        // Read by quitAndInstall: false would hand the same update over a second time.
+        expect(updater.autoInstallOnAppQuit).toBe(true)
+      })
+
+      it('starts the same version again when the system never got the update', () => {
+        const { updater, controller } = ready({
+          systemHoldsReadyUpdate: true,
+          installOnQuit: false,
+        })
+        const { relaunch, quit } = again(controller)
+        expect(updater.quitAndInstall).not.toHaveBeenCalled()
+        expect(relaunch).toHaveBeenCalledOnce()
+        expect(quit).toHaveBeenCalledOnce()
+      })
+
+      it('still holds back an update that is not ready when the quit begins', () => {
+        const updater = fakeUpdater()
+        const controller = createAppUpdateController({
+          updater,
+          currentVersion: '0.4.0',
+          enabled: true,
+          systemHoldsReadyUpdate: true,
+        })
+        controller.prepareForQuit(true)
+        updater.emit('update-available', { version: '0.5.0' })
+        expect(updater.autoInstallOnAppQuit).toBe(false)
+      })
     })
 
     it('keeps the answer from the start of the quit while the agents shut down', () => {

@@ -64,6 +64,11 @@ export function createAppUpdateController(
      * Defaults to true.
      */
     installOnQuit?: boolean | ((info: UpdateInfo) => boolean)
+    /**
+     * macOS: Squirrel.Mac is given an update that may install on quit as soon as it is ready, and
+     * replaces the app once it has exited, whatever is decided later.
+     */
+    systemHoldsReadyUpdate?: boolean
     /** The version whose install did not take the last time (install-attempt.ts). */
     failedInstall?: string | undefined
     /** The native installer is about to be started for this version. */
@@ -276,7 +281,7 @@ export function createAppUpdateController(
       }
       return state.status === 'ready'
     },
-    /** The version a quit from here would install by itself, or undefined. */
+    /** The version a quit from here installs by itself, or undefined. */
     installsOnQuit: (): string | undefined =>
       state.status === 'ready' && updater?.autoInstallOnAppQuit === true
         ? state.version
@@ -292,14 +297,18 @@ export function createAppUpdateController(
      * TasteCode again right away, and on Windows the update runs as a separate
      * installer after the app has exited, which closes a TasteCode that is
      * running and replaces its files. A quick relaunch would race it, and so
-     * would the agents started in it. On macOS this flag no longer matters
-     * once the update is ready: Squirrel.Mac already holds it and applies it
-     * after the app has exited.
+     * would the agents started in it.
+     *
+     * An update that macOS already has is installed by this quit all the same
+     * (systemHoldsReadyUpdate). The flag then goes on saying so: someone who
+     * opens the app again meanwhile waits for the installer (app-end.ts)
+     * instead of starting the version it is replacing.
      */
     prepareForQuit: (agentsRunning: boolean) => {
       if (quitPrepared) return
       quitPrepared = true
       if (!agentsRunning) return
+      if (options.systemHoldsReadyUpdate && state.status === 'ready') return
       quitWithAgents = true
       if (updater) updater.autoInstallOnAppQuit = false
     },

@@ -9,7 +9,8 @@ import type { AppUpdateController } from './app-updater.js'
  *
  * Someone who started the app again while it was still quitting gets it back: this process held
  * the single-instance lock, so that launch did nothing. When the quit is about to install an
- * update, the installer brings the app back instead of a relaunch that it would run into.
+ * update, the installer brings the app back instead of a relaunch that it would run into. On
+ * macOS that is so for every update the system already has, also when agents were running.
  */
 export function endApp(options: {
   updater: Pick<AppUpdateController, 'install' | 'installsOnQuit'> | undefined
