@@ -29,6 +29,24 @@ export function onLook(listener: (look: Look) => void) {
   return () => void lookListeners.delete(listener)
 }
 
+/** Calls `listener` when the choice of look changes, here or in another window. */
+export function onLookChoice(listener: () => void) {
+  choiceListeners.add(listener)
+  return () => void choiceListeners.delete(listener)
+}
+
+/**
+ * What the looks are drawn with changed (features/themes: a theme chosen, or its file edited).
+ * Swapped in one step like a look, without anything fading, and told to whoever draws by hand.
+ */
+export function repaintLook(swap: () => void) {
+  const root = document.documentElement
+  root.dataset['themeSwap'] = ''
+  swap()
+  for (const listener of lookListeners) listener(shownLook())
+  requestAnimationFrame(() => requestAnimationFrame(() => delete root.dataset['themeSwap']))
+}
+
 function paint(smooth: boolean) {
   const root = document.documentElement
   const next = wanted()
@@ -79,14 +97,7 @@ export function startTheme() {
   })
 }
 
-export const useThemeChoice = () =>
-  useSyncExternalStore(
-    (listener) => {
-      choiceListeners.add(listener)
-      return () => void choiceListeners.delete(listener)
-    },
-    () => choice,
-  )
+export const useThemeChoice = () => useSyncExternalStore(onLookChoice, () => choice)
 
 export const themeChoice = (): ThemeChoice => choice
 

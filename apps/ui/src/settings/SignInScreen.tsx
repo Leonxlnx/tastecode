@@ -12,8 +12,7 @@ import '@xterm/xterm/css/xterm.css'
 import type { AgentId, SignInTerminal } from '@yolren/contracts'
 import { useEffect, useRef } from 'react'
 import { sizeSignIn, typeSignIn } from '../agents'
-import { TERMINAL_FONT, THEMES } from '../Terminal'
-import { onLook, shownLook } from '../theme'
+import { followLook, terminalLook } from '../Terminal'
 import '../styles/features/agentset.css'
 
 /** Opens a page in your browser (the desktop shell sends a window.open there). */
@@ -46,7 +45,7 @@ export default function SignInScreen({
     const container = box.current
     if (!container) return
     const made = new XTerm({
-      fontFamily: TERMINAL_FONT,
+      ...terminalLook(),
       fontSize: 12,
       lineHeight: 1.35,
       rows: ROWS,
@@ -55,7 +54,6 @@ export default function SignInScreen({
       cursorWidth: 2,
       scrollback: 1000,
       allowProposedApi: false,
-      theme: THEMES[shownLook()],
     })
     const fit = new FitAddon()
     made.loadAddon(fit)
@@ -78,9 +76,7 @@ export default function SignInScreen({
       frame = requestAnimationFrame(size)
     })
     observer.observe(container)
-    const stopLook = onLook((look) => {
-      made.options.theme = THEMES[look]
-    })
+    const stopLook = followLook(made, size)
     return () => {
       stopLook()
       cancelAnimationFrame(frame)
