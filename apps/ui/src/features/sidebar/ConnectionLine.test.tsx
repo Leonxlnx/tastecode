@@ -11,6 +11,7 @@ const desktop = {
   retries: 0,
 }
 const engine = { state: 'connecting' as string }
+const notices = { now: null as { text: string; n: number } | null }
 
 vi.mock('../../engine/lib/server-bridge', () => ({
   watchOwnServerFailure: (listener: (failure: ServerStartFailure | null) => void) => {
@@ -25,8 +26,10 @@ vi.mock('../../engine/lib/server-bridge', () => ({
 }))
 vi.mock('./store', () => ({
   useEngineState: () => engine.state,
-  useNotice: () => null,
-  doneNotice: () => {},
+  useNotice: () => notices.now,
+  doneNotice: (n: number) => {
+    if (notices.now?.n === n) notices.now = null
+  },
 }))
 vi.mock('../../icons', () => ({ RunningIcon: () => null }))
 
@@ -45,6 +48,7 @@ beforeEach(() => {
   engine.state = 'connecting'
   desktop.failure = null
   desktop.retries = 0
+  notices.now = null
   place = document.createElement('div')
   document.body.append(place)
   root = createRoot(place)
@@ -53,6 +57,40 @@ afterEach(async () => {
   await act(async () => root.unmount())
   place.remove()
   vi.useRealTimers()
+})
+
+describe('a notice', () => {
+  const open = () => place.querySelector('.f-sidebar-foot')!.hasAttribute('data-open')
+  const pass = async (ms: number) => {
+    await act(async () => vi.advanceTimersByTime(ms))
+    await draw()
+  }
+
+  it('from the start waits for the line to the server, and then has its whole time', async () => {
+    notices.now = { text: 'Your last chat was not opened again.', n: 1 }
+    await draw()
+    expect(open()).toBe(false)
+    await pass(6000)
+    expect(text()).toBe(CONNECTING)
+    engine.state = 'open'
+    await draw()
+    expect(open()).toBe(true)
+    expect(text()).toBe('Your last chat was not opened again.')
+    await pass(4000)
+    expect(open()).toBe(true)
+    await pass(300)
+    expect(open()).toBe(false)
+    expect(notices.now).toBeNull()
+  })
+
+  it('shows at once while the line is there', async () => {
+    engine.state = 'open'
+    notices.now = { text: 'The chat could not be deleted.', n: 2 }
+    await draw()
+    expect(text()).toBe('The chat could not be deleted.')
+    await pass(4300)
+    expect(open()).toBe(false)
+  })
 })
 
 describe('the sidebar line when the window’s server could not start', () => {

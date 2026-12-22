@@ -4,10 +4,12 @@
  * words, held back a moment so a clean reconnect shows nothing, as the classic client does),
  * held by another app, or gone. It also says, for a few seconds, what the server just turned
  * down that no open chat shows (a chat it didn't delete or archive, a project it didn't
- * remove). It folds in and out like the agents card. When this window's own server couldn't start
+ * remove), or why the window came up without the chat that was open: once the line is there, as
+ * a start would soon say "Connecting…" over it. It folds in and out like the agents card. When this window's own server couldn't start
  * (another program holds its port, or it stopped for a reason it wrote) it says why, with Retry.
  */
 import { useEffect, useState } from 'react'
+import { host } from '../../host'
 import { RunningIcon } from '../../icons'
 import { PRODUCT_NAME as PRODUCT } from '../../product'
 import { retryServer, startFailureText, useServerStartFailure } from './server-start'
@@ -40,18 +42,14 @@ export function ConnectionLine() {
   const failed = useServerStartFailure()
   // Dialling: said only once it has gone on a moment.
   const dialling = state === 'connecting' || state === 'reconnecting'
+  // Not told yet how the line is doing.
+  const unknown = state === null && host.engine
   const [late, setLate] = useState(false)
   useEffect(() => {
     if (!dialling) return setLate(false)
     const timer = setTimeout(() => setLate(true), QUIET_MS)
     return () => clearTimeout(timer)
   }, [dialling])
-
-  useEffect(() => {
-    if (!notice) return
-    const timer = setTimeout(() => doneNotice(notice.n), NOTICE_MS)
-    return () => clearTimeout(timer)
-  }, [notice])
 
   const line: Line | null =
     state === 'other-app'
@@ -72,9 +70,17 @@ export function ConnectionLine() {
                 tone: 'quiet',
                 running: true,
               }
-            : notice
+            : notice && !dialling && !unknown
               ? { key: `notice:${notice.n}`, text: notice.text, tone: 'error' }
               : null
+
+  // A notice's time runs only while it is the one shown.
+  const noticed = notice && line?.key === `notice:${notice.n}` ? notice.n : null
+  useEffect(() => {
+    if (noticed === null) return
+    const timer = setTimeout(() => doneNotice(noticed), NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [noticed])
 
   // What it said last stays while it folds away.
   const [last, setLast] = useState<Line | null>(null)
