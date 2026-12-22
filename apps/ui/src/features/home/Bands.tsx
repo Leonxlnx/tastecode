@@ -204,6 +204,7 @@ export function Bands({
           // What has left the page's top is out of reach too.
           const off = rise > 0 && band.top + (band.height - words) / 2 - rise < 6
           const naming = entry.id === renaming
+          const spare = Math.round(fit.size * 0.1)
           const place: CSSProperties = {
             left: layout.gap,
             top: band.top,
@@ -301,8 +302,10 @@ export function Bands({
                   title={entry.title}
                   style={{
                     ...type,
+                    // A field cuts what hangs below its line: it is a little higher both ways.
+                    lineHeight: `${Math.round(fit.size * TITLE_LINE) + 2 * spare}px`,
                     left: layout.gap,
-                    top: band.top + (band.height - words) / 2,
+                    top: band.top + (band.height - words) / 2 - spare,
                     width: layout.column,
                   }}
                   onDone={(title) => onRename(entry.id, title)}
