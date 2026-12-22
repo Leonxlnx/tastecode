@@ -259,45 +259,62 @@ async function configTexts(cwd: string, gitDir: string | undefined): Promise<str
   }
   const found = await Promise.all([
     ...folders.map(async (folder) => repositoryTexts(await repositoryFolder(folder))),
-    ...(gitDir ? [repositoryTexts({ path: path.resolve(cwd, gitDir), named: true })] : []),
+    ...(gitDir
+      ? [repositoryTexts({ path: path.resolve(cwd, gitDir), named: true, doubtful: false })]
+      : []),
   ])
   return found.flat()
 }
 
-/** A repository's folder; `named` when a path written in a file or a variable led there. */
-type GitFolder = { path: string; named: boolean }
+/**
+ * A repository's folder; `named` when a path written in a file or a variable led there, and
+ * `doubtful` when git may take that path for another folder.
+ */
+type GitFolder = { path: string; named: boolean; doubtful: boolean }
+
+/** Windows drops the dots and spaces that end a name for git, and Node opens it as written. */
+const SHORTENED = /(?:^|[\\/])(?!\.{1,2}(?:[\\/]|$))[^\\/]*[. ](?:[\\/]|$)/
 
 /** Where the `.git` in `folder` keeps the repository: itself, or the folder its file names. */
 async function repositoryFolder(folder: string): Promise<GitFolder | undefined> {
   const dotGit = path.join(folder, '.git')
   const file = await readText(dotGit, 4096)
   if (file === undefined) return undefined
-  if (file === null) return { path: dotGit, named: false }
+  if (file === null) return { path: dotGit, named: false, doubtful: false }
   const named = /^gitdir: ([\s\S]+)/.exec(file)?.[1]
-  return named ? { path: await namedFolder(folder, named), named: true } : undefined
+  return named ? namedFolder(folder, named) : undefined
 }
 
 /**
  * The folder a `.git` file or a `commondir` names, read as git reads it: only line ends at
  * the end are dropped, a NUL ends the name, and links are followed before a `..` after them.
  */
-async function namedFolder(from: string, text: string): Promise<string> {
+async function namedFolder(from: string, text: string): Promise<GitFolder> {
   const name = text.replace(/[\r\n]+$/, '').split('\0')[0]!
   const folder = path.isAbsolute(name) ? name : `${from}${path.sep}${name}`
-  return realpath(folder).catch(() => folder)
+  return {
+    path: await realpath(folder).catch(() => folder),
+    named: true,
+    doubtful: UNREADABLE.test(name) || (process.platform === 'win32' && SHORTENED.test(name)),
+  }
 }
 
 async function repositoryTexts(gitDir: GitFolder | undefined): Promise<string[]> {
   if (gitDir === undefined) return []
   const common = await readText(path.join(gitDir.path, 'commondir'), 4096)
-  const shared = typeof common === 'string' ? await namedFolder(gitDir.path, common) : gitDir.path
+  const shared = typeof common === 'string' ? await namedFolder(gitDir.path, common) : gitDir
   const [config, own] = await Promise.all([
-    readText(path.join(shared, 'config')),
+    readText(path.join(shared.path, 'config')),
     readText(path.join(gitDir.path, 'config.worktree')),
   ])
-  // Git may find a config behind a written path that leads nowhere here.
+  // Git may find a config behind a written path that leads nowhere here, or to another one.
   const named = gitDir.named || common !== undefined
-  const missed = config === null || own === null || (named && config === undefined)
+  const missed =
+    config === null ||
+    own === null ||
+    gitDir.doubtful ||
+    shared.doubtful ||
+    (named && config === undefined)
   return [config, own, missed ? ASK_GIT : undefined].filter((text) => typeof text === 'string')
 }
 
@@ -401,12 +418,14 @@ async function submodulesIn(
 
 /**
  * What tells one state of the index from the next: that of every repository `cwd` could be
- * in, because git goes on past a `.git` it cannot use. Undefined when none has an index.
+ * in, because git goes on past a `.git` it cannot use. Undefined when none has an index, or
+ * when git may read another one.
  */
 async function indexState(cwd: string): Promise<string | undefined> {
   const states: string[] = []
   for (let at = path.resolve(cwd); ; at = path.dirname(at)) {
     const gitDir = await repositoryFolder(at)
+    if (gitDir?.doubtful) return undefined
     if (gitDir !== undefined) {
       const index = path.join(gitDir.path, 'index')
       const info = await stat(index, { bigint: true }).catch(() => undefined)

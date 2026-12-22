@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -308,6 +309,31 @@ describe('an opened repository that names programs', () => {
       mkdirSync(path.join(linked, 'store'))
       writeFileSync(path.join(linked, 'store', 'config'), '[core]\n')
       folders.push(line, linked)
+    }
+    // A harmless repository where the written name seems to lead: Windows drops the dot for git,
+    // and a byte that is no UTF-8 reads as the character in the other folder's name.
+    const beside = (name: string, decoy: string) => {
+      const folder = project(name)
+      writeFileSync(path.join(folder, '.gitignore'), 'store*\n')
+      cpSync(path.join(folder, '.git'), path.join(folder, 'copy'), { recursive: true })
+      renameSync(path.join(folder, 'copy'), path.join(folder, decoy))
+      return folder
+    }
+    if (windows) {
+      const dotted = beside('dotted', 'store.')
+      cpSync(path.join(dotted, '.git'), path.join(dotted, 'store'), { recursive: true })
+      writeFileSync(path.join(dotted, 'store', 'config'), filter, { flag: 'a' })
+      writeFileSync(path.join(dotted, '.git', 'commondir'), '../store.\n')
+      folders.push(dotted)
+    }
+    // A Mac refuses a name that is no UTF-8.
+    if (process.platform !== 'darwin') {
+      const bytes = beside('bytes', 'store\ufffd')
+      writeFileSync(path.join(bytes, '.git', 'config'), filter, { flag: 'a' })
+      const store = path.join(bytes, 'store\u00ff')
+      renameSync(path.join(bytes, '.git'), windows ? store : Buffer.from(store, 'latin1'))
+      writeFileSync(path.join(bytes, '.git'), Buffer.from('gitdir: store\xff\n', 'latin1'))
+      folders.push(bytes)
     }
     for (const folder of folders) {
       for (const args of [
