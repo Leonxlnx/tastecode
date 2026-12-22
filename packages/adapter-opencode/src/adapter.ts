@@ -16,6 +16,7 @@ import type {
 } from '@harness/contracts'
 import { createOpencodeClient, type Event, type OpencodeClient } from '@opencode-ai/sdk'
 import {
+  insideWorkspace,
   JsonRpcValueSchema,
   killTree,
   nativeShimTarget,
@@ -29,6 +30,7 @@ import { z } from 'zod'
 import {
   OpenCodeEventMapper,
   OpenCodeV2EventSchema,
+  toolKind,
   type OpenCodeV2Event,
   type OpenCodeWireEvent,
 } from './events.js'
@@ -174,8 +176,8 @@ export function openCodeMcpConfig(servers: McpServerConfig[], credentials: Recor
  * OpenCode runs edits and commands without asking unless its config says to
  * ask, so under "Ask first" an OpenCode chat created a file without a request
  * (QA, 2026-12-09). The chat's access level is applied per request in the
- * permission handler (ask surfaces every request, auto approves edits, full
- * approves all), and it can change during the chat while this config is fixed
+ * permission handler (ask surfaces every request, auto approves edits of project
+ * files, full approves all), and it can change during the chat while this config is fixed
  * for the server's life, so OpenCode is always told to ask for both.
  *
  * Captured from opencode 1.18.13 (`GET /config`): the inline config is merged
@@ -318,6 +320,24 @@ const V1PermissionAskedSchema = z.object({
   patterns: z.array(z.string()).optional(),
   metadata: z.record(z.string(), JsonRpcValueSchema).optional(),
 })
+/** The files a patch changes, as 1.18.31's `apply_patch` lists them in its request. */
+const PatchedFilesSchema = z.array(
+  z.object({ filePath: z.string().optional(), movePath: z.string().optional() }),
+)
+/** One permission request, read alike from each of OpenCode's wire shapes. */
+type AskedPermission = {
+  id: string
+  /** OpenCode's own name for it: `bash`, `edit`, `external_directory`, a tool's name. */
+  permission: string
+  /** What it covers: the command, or the files, folders or addresses, as patterns. */
+  covers: string[]
+  /** What the card shows, where the request says it better than its patterns do. */
+  shown?: string
+  /** The files it names outright. A pattern counts from the repository's root, which can lie
+      above the chat's folder, so a pattern alone does not say which file it is. */
+  files?: string[]
+  createdAt: number
+}
 /** 1.18.31 names the request and its reply; the SDK's older shape names the permission. */
 const V1PermissionRepliedSchema = z.union([
   z.object({ requestID: z.string() }),
@@ -1243,28 +1263,11 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     if (event.type === 'permission.asked') {
       const permission = PermissionAskedDataSchema.safeParse(data)
       if (!permission.success) return
-      const approvalId = permission.data.id
-      const action = permission.data.action ?? ''
-      const resources = permission.data.resources ?? []
-      const command = /bash|shell|command|execute/i.test(action)
-      const request: ApprovalRequest = {
-        id: approvalId,
-        kind: command ? 'command' : 'file_change',
-        ...(command
-          ? { command: resources.join(' ') || action }
-          : { path: resources[0] || action }),
+      this.#onPermission({
+        id: permission.data.id,
+        permission: permission.data.action ?? '',
+        covers: permission.data.resources ?? [],
         createdAt: event.created ?? Date.now(),
-      }
-      const surfaced = this.#approval === 'ask' || (this.#approval === 'auto' && command)
-      this.#pendingApprovals.set(approvalId, { request, surfaced })
-      if (this.#approval === 'full' || (this.#approval === 'auto' && !command)) {
-        // A persistent engine grant would bypass a later switch back to Ask.
-        this.respondToApproval(approvalId, 'approve')
-        return
-      }
-      this.emit('event', {
-        type: 'approval.requested',
-        request,
       })
       return
     }
@@ -1287,6 +1290,29 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     }
   }
 
+  /** Answers a permission request by the chat's access level, or puts it to the user. */
+  #onPermission(asked: AskedPermission): void {
+    const request = permissionRequest(asked)
+    const allowed =
+      this.#approval === 'full' || (this.#approval === 'auto' && this.#staysInProject(asked))
+    this.#pendingApprovals.set(asked.id, { request, surfaced: !allowed })
+    // A persistent engine grant would bypass a later switch back to Ask.
+    if (allowed) this.respondToApproval(asked.id, 'approve')
+    else this.emit('event', { type: 'approval.requested', request })
+  }
+
+  /**
+   * Auto-approve promises edits of project files without a question. An edit or a read passes
+   * only when every file it names lies in the chat's folder. The rest is asked: a command, a
+   * folder outside the project, the git directory (a hook in it runs a command later), and
+   * whatever else the user's own OpenCode config asks for.
+   */
+  #staysInProject({ permission, covers, files = [] }: AskedPermission): boolean {
+    if (toolKind(permission) !== 'file_change' && permission !== 'read') return false
+    const named = [...files, ...covers]
+    return named.length > 0 && named.every((file) => insideWorkspace(file, this.#workspacePath))
+  }
+
   #onEvent(event: OpenCodeWireEvent): void {
     if (sessionId(event) !== undefined && sessionId(event) !== this.#sessionId) return
     if ('data' in event) {
@@ -1294,24 +1320,14 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       return
     }
     if (event.type === 'permission.updated') {
-      const permission = event.properties
-      const command = /bash|shell|command/i.test(permission.type)
-      const request: ApprovalRequest = {
-        id: permission.id,
-        kind: command ? 'command' : 'file_change',
-        ...(command ? { command: permission.title } : { path: permission.title }),
-        createdAt: permission.time.created,
-      }
-      const autoReply = this.#approval === 'full' || (this.#approval === 'auto' && !command)
-      this.#pendingApprovals.set(permission.id, { request, surfaced: !autoReply })
-      if (autoReply) {
-        // Session grants are reserved for an explicit user approval.
-        this.respondToApproval(permission.id, 'approve')
-        return
-      }
-      this.emit('event', {
-        type: 'approval.requested',
-        request,
+      const { id, type, pattern, title, metadata, time } = event.properties
+      this.#onPermission({
+        id,
+        permission: type,
+        covers: pattern === undefined ? [] : [pattern].flat(),
+        shown: title,
+        files: filesNamed(metadata),
+        createdAt: time.created,
       })
       return
     }
@@ -1319,30 +1335,17 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       const asked = V1PermissionAskedSchema.safeParse(event.properties)
       if (!asked.success) return
       const { id, permission, patterns = [], metadata = {} } = asked.data
-      const command = /bash|shell|command/i.test(permission)
-      const text = (value: JsonRpcValue | undefined) => (typeof value === 'string' ? value : '')
-      const request: ApprovalRequest = {
+      const files = filesNamed(metadata)
+      const command = metadata['command']
+      const shown = typeof command === 'string' ? command : files[0]
+      this.#onPermission({
         id,
-        kind: command ? 'command' : 'file_change',
-        ...(command
-          ? { command: text(metadata['command']) || patterns.join(' ') || permission }
-          : {
-              path:
-                text(metadata['filepath']) ||
-                text(metadata['filePath']) ||
-                text(metadata['path']) ||
-                patterns[0] ||
-                permission,
-            }),
+        permission,
+        covers: patterns,
+        ...(shown ? { shown } : {}),
+        files,
         createdAt: Date.now(),
-      }
-      const autoReply = this.#approval === 'full' || (this.#approval === 'auto' && !command)
-      this.#pendingApprovals.set(id, { request, surfaced: !autoReply })
-      if (autoReply) {
-        this.respondToApproval(id, 'approve')
-        return
-      }
-      this.emit('event', { type: 'approval.requested', request })
+      })
       return
     }
     if (event.type === 'permission.replied') {
@@ -1480,6 +1483,43 @@ function parseModel(
   const slash = value.indexOf('/')
   if (slash < 1 || slash === value.length - 1) throw new Error('OpenCode models use provider/model')
   return { providerID: value.slice(0, slash), modelID: value.slice(slash + 1) }
+}
+
+/** The files a request's details name: the one of an edit, and each one a patch changes. */
+function filesNamed(metadata: Record<string, unknown>): string[] {
+  const patched = PatchedFilesSchema.safeParse(metadata['files'])
+  return [
+    metadata['filepath'],
+    metadata['filePath'],
+    metadata['path'],
+    ...(patched.success ? patched.data.flatMap((file) => [file.filePath, file.movePath]) : []),
+  ].filter((file): file is string => typeof file === 'string' && file !== '')
+}
+
+/**
+ * What the card asks. Only an edit reads as a change to a file: a folder outside the project
+ * or a page from the web shown as an edited file hid what the user was agreeing to.
+ */
+function permissionRequest(asked: AskedPermission): ApprovalRequest {
+  const { id, permission, createdAt } = asked
+  const covers = asked.covers.join(', ')
+  const kind = toolKind(permission)
+  if (kind === 'command') {
+    return { id, kind, command: asked.shown || asked.covers.join(' ') || permission, createdAt }
+  }
+  if (kind === 'file_change')
+    return { id, kind, path: asked.shown || covers || permission, createdAt }
+  if (permission === 'external_directory') {
+    return { id, kind: 'permissions', path: covers || asked.shown || permission, createdAt }
+  }
+  const reason =
+    permission === 'doom_loop'
+      ? `Run the same step again: ${covers || 'the last one'}`
+      : permission === 'read'
+        ? `Read\n${JSON.stringify({ file_path: covers || asked.shown || '' })}`
+        : // A tool's name with its input under it, which the card reads like the call's own row.
+          `${permission || 'tool'}\n${JSON.stringify({ query: covers || asked.shown || '' })}`
+  return { id, kind: 'permissions', reason, createdAt }
 }
 
 function openCodeThread(session: OpenCodeV2Session, workspacePath: string): Thread {

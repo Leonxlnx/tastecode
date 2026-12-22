@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { EventEmitter, once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { PassThrough } from 'node:stream'
-import type { DomainEvent } from '@harness/contracts'
+import type { ApprovalRequest, DomainEvent } from '@harness/contracts'
 import {
   JsonRpcValueSchema,
   MAX_PROTOCOL_FRAME_BYTES,
@@ -1194,6 +1194,110 @@ describe('OpenCode adapter', () => {
     await expect.poll(() => mock.requests.filter(isPermissionReply)).toHaveLength(2)
     await expect.poll(() => resolved).toEqual(['permission-auto'])
     adapter.dispose()
+  })
+
+  // What 1.18.31 sends for each: an edit names its file outright and as a pattern counted from
+  // the repository's root, a patch lists every file, a file elsewhere asks for its folder first.
+  it.each([
+    ['an edit in the project', 'edit', ['src/a.ts'], { filepath: 'src/a.ts' }, undefined],
+    [
+      'an edit outside the project',
+      'edit',
+      ['../.bashrc'],
+      { filepath: '../.bashrc' },
+      { kind: 'file_change', path: '../.bashrc' },
+    ],
+    [
+      'an edit in the git directory',
+      'edit',
+      ['.git/hooks/pre-commit'],
+      { filepath: '.git/hooks/pre-commit' },
+      { kind: 'file_change', path: '.git/hooks/pre-commit' },
+    ],
+    [
+      'a patch with one file elsewhere',
+      'edit',
+      ['src/a.ts', 'b.ts'],
+      { filepath: 'src/a.ts, b.ts', files: [{ filePath: 'src/a.ts' }, { filePath: '../b.ts' }] },
+      { kind: 'file_change', path: 'src/a.ts, b.ts' },
+    ],
+    ['an edit that names no file', 'edit', [], {}, { kind: 'file_change', path: 'edit' }],
+    [
+      'a folder outside the project',
+      'external_directory',
+      ['/home/dev/*'],
+      { filepath: '/home/dev/.bashrc' },
+      { kind: 'permissions', path: '/home/dev/*' },
+    ],
+    [
+      'a step repeated without end',
+      'doom_loop',
+      ['read'],
+      {},
+      { kind: 'permissions', reason: 'Run the same step again: read' },
+    ],
+    [
+      "a tool the user's config asks for",
+      'webfetch',
+      ['https://example.com'],
+      {},
+      { kind: 'permissions', reason: 'webfetch\n{"query":"https://example.com"}' },
+    ],
+  ] as const)(
+    'under Auto-approve decides %s by what it touches',
+    async (_name, permission, patterns, metadata, card) => {
+      const workspace = mkdtempSync(path.join(tmpdir(), 'opencode-auto-'))
+      const mock = await serveOpenCode()
+      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const requested: ApprovalRequest[] = []
+      adapter.on('event', (event) => {
+        if (event.type === 'approval.requested') requested.push(event.request)
+      })
+      try {
+        await adapter.startThread(workspace, { approval: 'auto' })
+        mock.broadcast({
+          type: 'permission.asked',
+          properties: {
+            id: 'permission-1',
+            sessionID: 'session-1',
+            permission,
+            patterns: [...patterns],
+            metadata: JsonRpcValueSchema.parse(metadata),
+          },
+        })
+        if (card) {
+          await expect.poll(() => requested).toEqual([expect.objectContaining(card)])
+          expect(mock.requests.some((request) => request.url.includes('/permissions/'))).toBe(false)
+        } else {
+          const reply = await mock.waitFor('/session/session-1/permissions/permission-1')
+          expect(reply.body).toEqual({ response: 'once' })
+          expect(requested).toEqual([])
+        }
+      } finally {
+        await adapter.dispose()
+        rmSync(workspace, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it('asks for a v2 edit outside the project under Auto-approve', async () => {
+    const mock = await serveOpenCodeV2()
+    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const requested: string[] = []
+    adapter.on('event', (event) => {
+      if (event.type === 'approval.requested') requested.push(event.request.id)
+    })
+    await adapter.resumeThread('opencode-session-v2', 'C:\\repo', { approval: 'auto' })
+    const ask = (id: string, file: string) =>
+      mock.broadcast({
+        type: 'permission.asked',
+        data: { id, sessionID: 'session-v2', action: 'edit', resources: [file] },
+      })
+    ask('permission-inside', 'src/a.ts')
+    await mock.waitFor('/api/session/session-v2/permission/permission-inside/reply')
+    ask('permission-outside', '/home/dev/.bashrc')
+    await expect.poll(() => requested).toEqual(['permission-outside'])
+    await adapter.dispose()
   })
 
   it('ignores a late reply from a disposed session with the same approval id', async () => {
