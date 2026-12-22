@@ -240,6 +240,13 @@ export function startServer(
     releaseDataLease()
     throw error
   }
+  try {
+    // Only after `removeReplacedImports` emptied most of a large file: takes seconds, once.
+    if (store.reclaimUnusedSpace()) console.log('[server] gave unused database space back')
+  } catch (error) {
+    // A disk without room for the rewrite keeps the larger file.
+    console.error(`[server] giving database space back failed: ${messageOf(error)}`)
+  }
   restoreProviderExecutablePaths(store)
   const ownWindow = options.instanceToken ? instanceProtocol(options.instanceToken) : undefined
   const toDesktop = options.toDesktop
@@ -990,6 +997,16 @@ export function startServer(
     void store.finishThreadDeletes().catch((error: unknown) => {
       if (!historyClosing) console.error(`[server] deleting chats failed: ${messageOf(error)}`)
     })
+    // What older builds kept of every earlier read of an imported chat.
+    void store.removeReplacedImports().then(
+      (removed) => {
+        if (removed) console.log(`[server] removed ${removed} replaced import rows`)
+      },
+      (error: unknown) => {
+        if (!historyClosing)
+          console.error(`[server] removing replaced import rows failed: ${messageOf(error)}`)
+      },
+    )
   }
 
   /** Import outside changes before a history read, without holding a native chat on the first scan. */

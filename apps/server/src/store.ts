@@ -384,6 +384,8 @@ function searchRowIdPage(rowIds: SearchRowIds, start: number, end: number): numb
 /** Built after the column migrations. Missing lookup indexes only affect query speed. */
 const OPTIONAL_INDEXES = [
   'provider_history_event_seq ON provider_history_events (event_seq)',
+  // Empty once `removeReplacedImports` is done; finds what an older build left.
+  'provider_history_events_replaced ON provider_history_events (event_seq) WHERE active = 0',
   'usage_events_thread_seq ON usage_events (thread_id, event_seq)',
   'usage_events_at ON usage_events (at)',
   'inbox_events_thread_seq ON inbox_events (thread_id, event_seq)',
@@ -2449,42 +2451,33 @@ export class Store {
     revision: string,
     entries: Array<{ key: string; event: DomainEvent }>,
   ): boolean {
-    type Link = { event_key: string; event_seq: number; payload: string; active: number }
-    // A changed entry is retired by primary key from these rows: retired by key,
-    // SQLite read every link of the chat once per changed entry. A key's newest
-    // link is the one kept in `previous`; an older one still active is never
-    // written, but is noted so a change retires it too.
-    const previous = new Map<string, Link>()
-    const olderActive = new Map<string, number[]>()
-    for (const row of sqliteRows<Link>(
-      this.#db
-        .prepare(`SELECT p.event_key, p.event_seq, p.active, e.payload FROM provider_history_events p
-        JOIN events e ON e.seq = p.event_seq WHERE p.thread_id = ? ORDER BY p.event_seq`),
-      threadId,
-    )) {
-      const before = previous.get(row.event_key)
-      if (before?.active) {
-        const older = olderActive.get(row.event_key)
-        if (older) older.push(Number(before.event_seq))
-        else olderActive.set(row.event_key, [Number(before.event_seq)])
-      }
-      previous.set(row.event_key, row)
+    // The chat's current entries by key, oldest first. Their payloads stay on disk
+    // and are compared one at a time: reading every row of the chat at once took
+    // 3.9 GB for a chat whose saved session had been read twenty times.
+    const current = new Map<string, number[]>()
+    for (const row of this.#db
+      .prepare(
+        `SELECT event_key, event_seq FROM provider_history_events
+         WHERE thread_id = ? AND active = 1 ORDER BY event_seq`,
+      )
+      .iterate(threadId) as Iterable<{ event_key: string; event_seq: SqliteInteger }>) {
+      const seqs = current.get(row.event_key)
+      if (seqs) seqs.push(Number(row.event_seq))
+      else current.set(row.event_key, [Number(row.event_seq)])
     }
     const link = this.#db.prepare(
       'INSERT INTO provider_history_events (thread_id, event_key, event_seq) VALUES (?, ?, ?)',
     )
-    const retireLink = this.#db.prepare(
-      'UPDATE provider_history_events SET active = 0 WHERE thread_id = ? AND event_seq = ?',
-    )
-    let changed = false
-    const keys = JSON.stringify(entries.map(({ key }) => key))
-    const retired = this.#db
-      .prepare(
-        `UPDATE provider_history_events SET active = 0
-      WHERE thread_id = ? AND active = 1 AND event_key NOT IN (SELECT value FROM json_each(?))`,
-      )
-      .run(threadId, keys).changes
-    if (retired) changed = true
+    const samePayload = this.#db.prepare('SELECT 1 FROM events WHERE seq = ? AND payload = ?')
+    const kept = new Set(entries.map(({ key }) => key))
+    const replaced: number[] = []
+    for (const [key, seqs] of current) {
+      if (kept.has(key)) continue
+      replaced.push(...seqs)
+      current.delete(key)
+    }
+    const removed = replaced.length > 0
+    let changed = removed
     // After a restore the local log holds, or deliberately dropped, everything
     // the provider saved until then; only what the provider saves later is new.
     const restoredAt = sqliteRow<{ restored_at: SqliteInteger | null }>(
@@ -2494,17 +2487,16 @@ export class Store {
     let turnAt = this.thread(threadId)?.createdAt ?? 0
     for (const { key, event } of entries) {
       const payload = JSON.stringify(event)
-      const existing = previous.get(key)
+      const seqs = current.get(key)
       if (event.type === 'turn.started') turnAt = event.turn.createdAt
       if (
-        !(retired && event.type === 'thread.started') &&
-        ((existing?.active && existing.payload === payload) ||
+        !(removed && event.type === 'thread.started') &&
+        ((seqs !== undefined && samePayload.get(seqs.at(-1)!, payload) !== undefined) ||
           (restoredAt != null && turnAt <= Number(restoredAt)))
       )
         continue
-      if (existing?.active) retireLink.run(threadId, existing.event_seq)
-      for (const seq of olderActive.get(key) ?? []) retireLink.run(threadId, seq)
-      olderActive.delete(key)
+      // A database can hold two current rows for one key; a change replaces both.
+      if (seqs) replaced.push(...seqs)
       const at =
         event.type === 'item.completed' || event.type === 'item.started'
           ? event.item.createdAt
@@ -2513,25 +2505,14 @@ export class Store {
             : turnAt
       const seq = this.#appendEventPayload(threadId, event, at, payload)
       link.run(threadId, key, seq)
-      previous.set(key, { event_key: key, event_seq: seq, payload, active: 1 })
+      current.set(key, [seq])
       changed = true
     }
     this.#db
       .prepare('UPDATE provider_history SET loaded_revision = ? WHERE thread_id = ?')
       .run(revision, threadId)
     if (changed) {
-      this.#db
-        .prepare(
-          `DELETE FROM session_search WHERE rowid IN
-        (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
-        )
-        .run(threadId)
-      this.#db
-        .prepare(
-          `DELETE FROM usage_events WHERE event_seq IN
-        (SELECT event_seq FROM provider_history_events WHERE thread_id = ? AND active = 0)`,
-        )
-        .run(threadId)
+      this.#deleteImportedEvents(replaced)
       this.#searchRevision += 1
       this.#deleteReplaySnapshot.run(threadId)
       this.#forgetReplaySnapshot(threadId)
@@ -2541,6 +2522,60 @@ export class Store {
     return changed
   }
 
+  /**
+   * Removes imported entries that a later read replaced, with everything built from
+   * them. Sequence numbers are never reused, and every read that replaces entries
+   * appends a row, so a client's cursor still tells that the chat changed after it.
+   */
+  #deleteImportedEvents(seqs: readonly number[]): void {
+    if (seqs.length === 0) return
+    const list = JSON.stringify(seqs)
+    for (const statement of [
+      'DELETE FROM session_search WHERE rowid IN (SELECT value FROM json_each(?))',
+      `DELETE FROM history_state_events WHERE (thread_id, seq) IN
+         (SELECT thread_id, seq FROM events WHERE seq IN (SELECT value FROM json_each(?)))`,
+      'DELETE FROM events WHERE seq IN (SELECT value FROM json_each(?))',
+    ])
+      this.#db.prepare(statement).run(list)
+  }
+
+  /**
+   * Builds before 0.6.4 kept every replaced imported entry, marked inactive. One Codex
+   * chat that was read twenty times held 2.4 GB of them. Removes them in small batches
+   * with a pause after each, so a streaming answer is not held up; a start resumes what
+   * a quit left. Returns how many went.
+   */
+  async removeReplacedImports(batch = 100, pauseMs = 10): Promise<number> {
+    let removed = 0
+    while (!this.#closed) {
+      const seqs = sqliteRows<{ event_seq: SqliteInteger }>(
+        this.#db.prepare('SELECT event_seq FROM provider_history_events WHERE active = 0 LIMIT ?'),
+        batch,
+      ).map((row) => Number(row.event_seq))
+      if (seqs.length === 0) break
+      this.#transaction(() => this.#deleteImportedEvents(seqs))
+      removed += seqs.length
+      await new Promise<void>((resolve) => setTimeout(resolve, pauseMs))
+    }
+    return removed
+  }
+
+  /**
+   * Gives the disk space of removed rows back once it is most of a large file. The
+   * rewrite blocks, so it only runs before the server accepts a window, and only while
+   * little data is left to rewrite: 1.4 GB took 146 s. A larger history keeps the file
+   * size, and new rows use the free space; `harness history` can still reclaim it.
+   */
+  reclaimUnusedSpace(minimumFree = 512 * 1024 * 1024, maximumKept = 128 * 1024 * 1024): boolean {
+    const value = (name: string) =>
+      Number(Object.values(this.#db.prepare(`PRAGMA ${name}`).get() ?? {})[0] ?? 0)
+    const pageSize = value('page_size')
+    const free = value('freelist_count') * pageSize
+    const kept = value('page_count') * pageSize - free
+    if (free < minimumFree || free < kept || kept > maximumKept) return false
+    this.reclaimHistorySpace()
+    return true
+  }
   settleThread(
     id: string,
     reason: 'manual' | 'inactivity' | 'change_request',

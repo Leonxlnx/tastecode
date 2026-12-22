@@ -26,14 +26,15 @@ type SavedTurn = {
 export function parseCodexHistory(
   records: ReadonlyArray<{ index: number; record: RecordValue }>,
   session: ProviderHistorySession,
+  turnPrefix = session.id,
 ): DomainEvent[] {
-  const parser = codexHistoryParser(session)
+  const parser = codexHistoryParser(session, turnPrefix)
   for (const { index, record } of records) parser.add(index, record)
   return parser.events()
 }
 
 /** State shared by whole-rollout reads and repeated projections of a growing child. */
-export function codexHistoryParser(session: ProviderHistorySession) {
+export function codexHistoryParser(session: ProviderHistorySession, turnPrefix = session.id) {
   let projected: WeakMap<SavedTurn, Item[]> | undefined
   const turns: SavedTurn[] = []
   const nativeTurns = new Map<string, SavedTurn>()
@@ -54,14 +55,14 @@ export function codexHistoryParser(session: ProviderHistorySession) {
     }
     if (current && !nativeId) return current
     if (current && !current.status) {
-      if (nativeId && current.id.startsWith(`${session.id}:turn:`)) {
+      if (nativeId && current.id.startsWith(`${turnPrefix}:turn:`)) {
         projected?.delete(current)
         current.id = nativeId
         nativeTurns.set(nativeId, current)
       }
       if (!nativeId || current.id === nativeId) return current
     }
-    current = { id: nativeId ?? `${session.id}:turn:${turns.length}`, createdAt, entries: [] }
+    current = { id: nativeId ?? `${turnPrefix}:turn:${turns.length}`, createdAt, entries: [] }
     if (nativeId) nativeTurns.set(nativeId, current)
     turns.push(current)
     return current
