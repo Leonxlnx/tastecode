@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatStatus } from '../../chats'
-import { FAILED_FOR, heldOrder, homeOrder, reasonOf, wantsYou, type HomeChat } from './order'
+import {
+  FAILED_FOR,
+  heldOrder,
+  homeOrder,
+  isAway,
+  reasonOf,
+  wantsYou,
+  type HomeChat,
+} from './order'
 
 const NOW = 1_800_000_000_000
 const HOUR = 3_600_000
@@ -44,22 +52,30 @@ describe('the order of New chat’s chats', () => {
     expect(order([...chats].reverse())).toEqual(['c', 'a', 'b'])
   })
 
-  it('brings the chosen folder’s chats before all others', () => {
+  it('has the chosen folder’s chats first, but only among those that want nothing', () => {
     const chats = [
-      chat('there', 'ready', 1),
+      chat('there', 'idle', 1),
+      chat('there news', 'ready', 3),
       chat('here', 'idle', 40, { project: '/work/b' }),
       chat('here news', 'ready', 60, { project: '/work/b' }),
     ]
-    expect(order(chats, '/work/b')).toEqual(['here news', 'here', 'there'])
-    expect(order(chats)).toEqual(['there', 'here news', 'here'])
+    expect(order(chats, '/work/b')).toEqual(['there news', 'here news', 'here', 'there'])
+    expect(order(chats)).toEqual(['there news', 'here news', 'there', 'here'])
   })
 
-  it('never leaves out a chat elsewhere that waits for an answer', () => {
+  it('shows a chat elsewhere that waits for an answer first, however few there is room for', () => {
     const here = Array.from({ length: 7 }, (_, i) =>
       chat(`here ${i}`, 'idle', i, { project: '/work/b' }),
     )
-    const shown = order([...here, chat('asks', 'waiting', 90)], '/work/b')
-    expect(shown).toEqual(['here 0', 'here 1', 'here 2', 'here 3', 'asks'])
+    for (const most of [1, 3, 5])
+      expect(order([...here, chat('asks', 'waiting', 90)], '/work/b', most)[0]).toBe('asks')
+  })
+
+  it('has a chat stand back only for another folder, and never one that wants you', () => {
+    expect(isAway(chat('a', 'idle', 1), '/work/b', NOW)).toBe(true)
+    expect(isAway(chat('a', 'idle', 1), '/work/a', NOW)).toBe(false)
+    expect(isAway(chat('a', 'idle', 1), null, NOW)).toBe(false)
+    expect(isAway(chat('a', 'waiting', 1), '/work/b', NOW)).toBe(false)
   })
 
   it('leaves out archived chats and takes a stopped one as any other', () => {

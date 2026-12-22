@@ -11,10 +11,10 @@ import { useSyncExternalStore } from 'react'
 import type { DitherPalette } from './field'
 
 /**
- * The gradient in the logo's colours (GradientBackdrop), the animation, the user's picture
- * (picture.ts), or nothing.
+ * The quiet New chat page's own two arcs (features/home/QuietList.tsx), the gradient in the logo's
+ * colours (GradientBackdrop), the animation, the user's picture (picture.ts), or nothing.
  */
-export type BackdropSource = 'gradient' | 'pattern' | 'picture' | 'off'
+export type BackdropSource = 'bands' | 'gradient' | 'pattern' | 'picture' | 'off'
 /** How the icon's ground is framed in the page (ground.ts FRAMINGS, GradientBackdrop). */
 export type GradientLook = 'logo' | 'right' | 'horizon'
 export const GRADIENT_LOOKS: readonly GradientLook[] = ['logo', 'right', 'horizon']
@@ -89,7 +89,7 @@ const BASE: BackdropConfig = {
   react: true,
 }
 
-const SOURCES: readonly BackdropSource[] = ['gradient', 'pattern', 'picture', 'off']
+const SOURCES: readonly BackdropSource[] = ['bands', 'gradient', 'pattern', 'picture', 'off']
 export const BACKDROP_PATTERNS: readonly BackdropPattern[] = ['streaks', 'tubes', 'tiles', 'aurora']
 export const BACKDROP_STYLES: readonly BackdropStyle[] = ['dither', 'ascii', 'halftone', 'soft']
 export const BACKDROP_COLOURS: readonly BackdropColour[] = [
@@ -152,15 +152,18 @@ export const BACKDROP_PRESETS: readonly BackdropPreset[] = [
 ]
 
 /**
- * The gradient wallpaper until someone changes it: what was kept wins, so a background switched
- * off, the animation or a picture stays as it was set. The animation's parts are Quiet's, so
- * turning the animation on starts from Quiet.
+ * The page's own arcs until someone changes it: what was kept wins, so the gradient, a background
+ * switched off, the animation or a picture stays as it was set. The animation's parts are Quiet's,
+ * so turning the animation on starts from Quiet.
  */
 export const DEFAULT_BACKDROP: BackdropConfig = {
   ...BACKDROP_PRESETS[0]!.config,
   focus: { ...BACKDROP_PRESETS[0]!.config.focus },
-  source: 'gradient',
+  source: 'bands',
 }
+
+/** Whether the gradient is what stands behind a page that has no arcs: a chat, the first run. */
+export const onGradient = (source: BackdropSource) => source === 'gradient' || source === 'bands'
 
 const clamp = (v: unknown, lo: number, hi: number, fallback: number) => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN

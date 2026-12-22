@@ -8,9 +8,10 @@ import { ago, listed } from '../../chats'
 import { useChats, useChatsKnown } from '../../chat/store'
 import { folderName, NO_FOLDER } from '../../places'
 import { useWorkspace } from '../../workspace'
+import { host } from '../../host'
 import { placed, shelved, usePlaces, useWishes } from '../sidebar/store'
-import { heldOrder, homeOrder, reasonOf, type HomeChat, type Reason } from './order'
-import { HOME_WORDS, STARTS, type StartId } from './words'
+import { heldOrder, homeOrder, isAway, reasonOf, type HomeChat, type Reason } from './order'
+import { HOME_WORDS, STARTS, type Start } from './words'
 
 export type HomeEntry =
   | {
@@ -19,9 +20,11 @@ export type HomeEntry =
       title: string
       reason: Reason
       age: string
+      /** Of another folder than the one chosen in the chat box, and nothing in it wants you. */
+      away: boolean
       chat: HomeChat
     }
-  | { kind: 'start'; id: StartId; title: string; line: string }
+  | ({ kind: 'start' } & Start)
 
 /** The page never shows fewer than this many bands: ways to begin fill it up. */
 const LEAST = 3
@@ -32,8 +35,10 @@ export function homeChat(summary: ChatSummary, names: ReadonlyMap<string, string
   if (chat.project !== NO_FOLDER.id)
     chat.folder = names.get(chat.project) ?? folderName(chat.project)
   // What it asks, while it asks; else what the agent said last.
-  const line = summary.waiting?.[0]?.text ?? summary.said
+  const first = summary.waiting?.[0]
+  const line = first?.text || summary.said
   if (line) chat.line = line
+  if (first?.text) chat.ask = first.kind
   return chat
 }
 
@@ -41,16 +46,25 @@ export const folderNames = (places: readonly Place[] | null) =>
   new Map((places ?? []).map((place) => [place.path, place.name]))
 
 /** The chats, then as many ways to begin as the page has room left for. */
-export function entriesOf(chats: readonly HomeChat[], now: number): HomeEntry[] {
+export function entriesOf(
+  chats: readonly HomeChat[],
+  now: number,
+  folder: string | null = null,
+): HomeEntry[] {
   const shown: HomeEntry[] = chats.map((chat) => ({
     kind: 'chat',
     id: chat.id,
     title: chat.title.trim() || HOME_WORDS.untitled,
     reason: reasonOf(chat, now),
     age: ago(chat.updated, now),
+    away: isAway(chat, folder, now),
     chat,
   }))
-  const starts = STARTS.slice(0, Math.max(0, LEAST - shown.length))
+  // Chats are brought in through the server; without one, an empty project takes its place.
+  const starts = STARTS.filter((one) => one.id !== 'import' || host.engine).slice(
+    0,
+    Math.max(0, LEAST - shown.length),
+  )
   return [...shown, ...starts.map((start): HomeEntry => ({ kind: 'start', ...start }))]
 }
 
@@ -95,15 +109,12 @@ export function useHomeEntries(
 
   const names = folderNames(places)
   const all = summaries.map((one) => homeChat(shelved(one, wishes), names))
-  const next = homeOrder(all, {
-    folder: project === NO_FOLDER.id ? null : project,
-    now: minute,
-    most,
-  })
+  const folder = project === NO_FOLDER.id ? null : project
+  const next = homeOrder(all, { folder, now: minute, most })
   // Another folder chosen is your own doing: the page follows it at once.
   const kept = held && shown.folder === project ? heldOrder(shown.ids, next, all) : null
   const chats = kept ?? next
   if (shown.folder !== project || shown.ids.join() !== chats.map((chat) => chat.id).join())
     setShown({ ids: chats.map((chat) => chat.id), folder: project })
-  return { known, entries: entriesOf(chats, minute) }
+  return { known, entries: entriesOf(chats, minute, folder) }
 }

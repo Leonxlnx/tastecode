@@ -30,7 +30,10 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Welcome steps', words: 'first start onboarding welcome show again intro' },
   ],
   appearance: [
-    { label: 'New chat page', words: 'home start chats quiet list wallpaper' },
+    {
+      label: 'New chat page',
+      words: 'home start chats quiet list wallpaper colours colors palette',
+    },
     {
       label: 'Background',
       words: 'wallpaper backdrop gradient animated pattern picture image photo',

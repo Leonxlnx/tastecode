@@ -13,13 +13,14 @@
 import { STEPS, type Rgb } from './palette'
 
 export interface PaintBand {
-  /** Its edges, from the centre of the bend, in CSS pixels. */
+  /** Its edges, from the centre of the bend, in CSS pixels: over it, and beside it. */
   inner: number
   outer: number
-  /** The step its flat part has, and the most its light reaches (palette.ts). */
-  base: number
+  innerX: number
+  outerX: number
+  /** The most steps its light reaches (palette.ts, of STEPS). */
   peak: number
-  /** Its colours by step (palette.ts, bandSteps). */
+  /** Its colours by step (palette.ts, bandSteps); the first is its flat colour. */
   steps: readonly Rgb[]
   /** How far below the bend's centre it is drawn. */
   below: number
@@ -66,39 +67,118 @@ const DOWN = 460
 export const wayOf = (dx: number, dy: number) =>
   dy + PIVOT > 0 ? Math.atan2(dx, dy + PIVOT) / (Math.PI / 2) : 1 - (dy + PIVOT) / DOWN
 
-/** How much of its light a band has along the way: 0 at the bend's start, 1 at its end, then on. */
+/** How much of its light a band has along the way: 0 at the bend's start, 1 past its middle, and
+    most of it still on the way down, so the light has the band's shape and is no spot in it. */
 export function along(p: number): number {
   if (p <= 0) return 0
-  return smooth(p / 0.62) * (1 - 0.7 * smooth((p - 0.62) / 0.95))
+  return smooth(p / 0.58) * (1 - 0.55 * smooth((p - 0.7) / 1.1))
 }
 
 /** How much of the light is left across a band, 0 at its inner edge to 1 at its outer one. */
 export const across = (v: number) => (v <= 0 ? 1 : v >= 1 ? 0 : (1 - v) ** 1.1)
 
-export function paintBand(band: PaintBand): BandPicture {
-  const { inner, outer, base, peak, steps, below, cell } = band
-  const columns = Math.ceil(outer / cell)
+/** Where the light that runs along a working band is, from before the bend to past the floor. */
+export const RUN_FROM = -0.12
+export const RUN_TO = 1.75
+/** Where it stands while nothing may move: in the bend, where it is seen best. */
+export const RUN_STILL = 0.56
+
+/** The light that runs along a band while its agent works, at `head`: a sharp front, a long tail. */
+export function running(p: number, head: number): number {
+  const behind = head - p
+  return behind < 0 ? smooth(1 + behind / 0.05) : smooth(1 - behind / 0.42)
+}
+
+/** What a picture is made of, cell by cell: what stays the same while light runs along a band. */
+interface Cells {
+  columns: number
+  rows: number
+  over: number
+  /** The cells of the band, and for each its place along it, across it, and its turn to step up. */
+  at: Uint32Array
+  way: Float32Array
+  side: Float32Array
+  order: Float32Array
+}
+
+function cellsOf(band: PaintBand): Cells {
+  const { inner, outer, innerX, outerX, below, cell } = band
+  const columns = Math.ceil(outerX / cell)
   const over = Math.ceil(outer / cell)
   const rows = over + Math.ceil(below / cell)
-  const pixels = new Uint8ClampedArray(columns * rows * 4)
-  const view = new Uint32Array(pixels.buffer)
-  const colour = Uint32Array.from(steps, ([r, g, b]) => (255 << 24) | (b << 16) | (g << 8) | r)
+  const most = columns * rows
+  const at = new Uint32Array(most)
+  const way = new Float32Array(most)
+  const side = new Float32Array(most)
+  const order = new Float32Array(most)
+  let count = 0
   // A cell the edge runs through belongs to both of its bands: each is cut by its own path.
-  const least = Math.max(0, inner - cell)
-  const most = outer + cell
+  const slack = cell / Math.max(1, outerX - innerX)
+  const slackDown = cell / Math.max(1, outer - inner)
+  const room = Math.max(slack, slackDown)
   for (let row = 0; row < rows; row++) {
     const dy = (over - row - 0.5) * cell
     for (let column = 0; column < columns; column++) {
       const dx = (column + 0.5) * cell
-      const d = dy > 0 ? Math.sqrt(dx * dx + dy * dy) : dx
-      if (d < least) continue
-      if (d > most) break
-      const light = along(wayOf(dx, dy)) * across((d - inner) / (outer - inner))
+      let v: number
+      if (dy <= 0) v = (dx - innerX) / (outerX - innerX)
+      else {
+        // Along the ray from the centre: where it meets the two edges.
+        const near = 1 / Math.sqrt((dx / innerX) ** 2 + (dy / inner) ** 2)
+        const far = 1 / Math.sqrt((dx / outerX) ** 2 + (dy / outer) ** 2)
+        v = (1 - near) / (far - near)
+      }
+      if (v < -room) continue
+      if (v > 1 + room) break
+      at[count] = row * columns + column
+      way[count] = wayOf(dx, dy)
+      side[count] = v
       // The grid is the same for every band: it is counted from the bend's centre.
-      const order = ORDER[(((row - over) & 7) << 3) | (column & 7)]!
-      const step = Math.floor(base + (peak - base) * light + order)
-      view[row * columns + column] = colour[step > STEPS ? STEPS : step]!
+      order[count] = ORDER[(((row - over) & 7) << 3) | (column & 7)]!
+      count++
     }
   }
+  return {
+    columns,
+    rows,
+    over,
+    at: at.subarray(0, count),
+    way,
+    side,
+    order,
+  }
+}
+
+const packed = (steps: readonly Rgb[]) =>
+  Uint32Array.from(steps, ([r, g, b]) => (255 << 24) | (b << 16) | (g << 8) | r)
+
+function light(cells: Cells, band: PaintBand, colour: Uint32Array, head: number | null) {
+  const { columns, rows, over, at, way, side, order } = cells
+  const pixels = new Uint8ClampedArray(columns * rows * 4)
+  const view = new Uint32Array(pixels.buffer)
+  const { peak } = band
+  for (let i = 0; i < at.length; i++) {
+    const p = way[i]!
+    const v = side[i]!
+    let reach = along(p) * across(v) * peak
+    if (head !== null) {
+      // At rest it is a little darker than the others, so the light that runs stands out from it.
+      const run = running(p, head) * (v <= 0 ? 1 : v >= 1 ? 0 : (1 - v) ** 0.55)
+      reach = reach * 0.72 + (STEPS - 1 - reach * 0.72) * run
+    }
+    const step = Math.floor(reach + order[i]!)
+    view[at[i]!] = colour[step > STEPS ? STEPS : step < 0 ? 0 : step]!
+  }
   return { columns, rows, over, pixels }
+}
+
+/** A band's picture; with `head`, light stands there on its way along the band. */
+export const paintBand = (band: PaintBand, head: number | null = null): BandPicture =>
+  light(cellsOf(band), band, packed(band.steps), head)
+
+/** The pictures of a band light runs along: what stays the same is worked out once. */
+export function runner(band: PaintBand): (head: number) => BandPicture {
+  const cells = cellsOf(band)
+  const colour = packed(band.steps)
+  return (head) => light(cells, band, colour, head)
 }

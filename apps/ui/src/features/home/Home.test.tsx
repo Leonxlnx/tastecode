@@ -45,9 +45,14 @@ vi.mock('../../workspace', async () => {
 vi.mock('../../projectDialog', () => ({
   openNewProject: (kind: string) => void state.started.push(kind),
 }))
+vi.mock('../../settingsAsk', () => ({
+  askSettings: (section: string) => void state.started.push(section),
+}))
+vi.mock('../../host', () => ({ host: { engine: true } }))
 vi.mock('../backdrop/home', () => ({ HomeBackdrop: () => <div data-wallpaper /> }))
 
-import { enterHome } from './bar'
+import { setBackdrop } from '../backdrop/config'
+import { boxCameFrom, enterHome } from './bar'
 import { setHomeLook } from './config'
 import { Home } from './Home'
 import { onChatMenuAsk, type ChatMenuAsk } from '../sidebar/menuAsk'
@@ -71,6 +76,7 @@ const chat = (id: string, more: Partial<ChatSummary> = {}): ChatSummary =>
 let page: HTMLDivElement
 let root: Root
 let opened: [string, boolean][]
+let tabs: string[]
 let size: { width: number; height: number; field: number }
 
 beforeAll(() => {
@@ -93,14 +99,18 @@ beforeAll(() => {
 })
 
 /** The page as NewDesign.tsx draws it: the chat box, then the chats. */
-function Page() {
+function Page({ on = true }: { on?: boolean }) {
   return (
     <div className="nd">
       <div className="nd-body" data-on="">
         <form className="yl-chat">
           <div className="yl-chat__field" tabIndex={0} />
         </form>
-        <Home on onOpen={(id, another) => opened.push([id, another])} />
+        <Home
+          on={on}
+          hasTab={(id) => tabs.includes(id)}
+          onOpen={(id, another) => void opened.push([id, another])}
+        />
       </div>
     </div>
   )
@@ -111,7 +121,9 @@ beforeEach(() => {
   Object.assign(state, { chats: [], known: true, project: '', renamed: [], started: [] })
   size = { width: 1672, height: 1082, field: 66 }
   opened = []
+  tabs = []
   setHomeLook('bands')
+  setBackdrop({ source: 'bands' })
   page = document.createElement('div')
   document.body.append(page)
   root = createRoot(page)
@@ -122,10 +134,12 @@ afterEach(() => {
   page.remove()
 })
 
-const show = async () => {
+const show = async (words = true) => {
   await act(async () => root.render(<Page />))
-  // The first page of a window lets the window paint before it draws.
-  const waits = () => page.querySelector('.f-home')!.childElementCount < 2
+  // The first page of a window lets the window paint before it draws, and waits for its letters.
+  const waits = () =>
+    page.querySelector('.f-home')!.childElementCount < 2 ||
+    (words && !page.querySelector('[data-home-item]'))
   for (let i = 0; i < 100 && waits(); i += 1)
     await act(async () => new Promise((done) => setTimeout(done, 10)))
 }
@@ -136,6 +150,7 @@ const change = (next: Partial<typeof state>) =>
   })
 const items = () => [...page.querySelectorAll<HTMLButtonElement>('[data-home-item]')]
 const names = () => items().map((one) => one.getAttribute('aria-label'))
+const order = () => items().map((one) => one.dataset['chat'])
 const box = () => page.querySelector<HTMLElement>('.yl-chat__field')!
 const press = (key: string, more: KeyboardEventInit = {}) =>
   act(async () => {
@@ -162,12 +177,16 @@ describe('New chat with chats', () => {
       'Chat news, New, website, 2h',
       'Chat latest, website, 5m',
     ])
-    // What it asks goes before what it said.
+    // What it asks goes before what it said, in a sentence with the command as code.
     expect(items().map((one) => one.getAttribute('aria-description'))).toEqual([
-      'pnpm test',
+      'Asks you to allow pnpm test',
       'All tests pass.',
       null,
     ])
+    expect(items()[0]!.querySelector('code')?.textContent).toBe('pnpm test')
+    expect(items()[0]!.querySelector('.f-home__say')?.textContent).toBe(
+      'Needs youAsks you to allow pnpm test',
+    )
     expect(page.querySelector('h1')?.textContent).toBe('New chat')
   })
 
@@ -182,16 +201,32 @@ describe('New chat with chats', () => {
     ])
   })
 
-  it('has the chosen folder’s chats first', async () => {
+  it('has the chosen folder’s chats first among the latest, and the others stand back', async () => {
     state.chats = [
       chat('web', { updated: NOW }),
       chat('app', { cwd: '/work/app', updated: NOW - 70 * MINUTE }),
-      chat('more', { updated: NOW - 80 * MINUTE }),
+      chat('news', { unread: true, updated: NOW - 80 * MINUTE }),
     ]
     await show()
-    expect(items()[0]!.dataset['chat']).toBe('web')
+    expect(order()).toEqual(['news', 'web', 'app'])
     await change({ project: '/work/app' })
-    expect(items().map((one) => one.dataset['chat'])).toEqual(['app', 'web', 'more'])
+    expect(order()).toEqual(['news', 'app', 'web'])
+    expect(items().map((one) => one.hasAttribute('data-away'))).toEqual([false, false, true])
+  })
+
+  it('says with its colour what a chat is up to', async () => {
+    state.chats = [
+      chat('asks', { state: 'waiting' }),
+      chat('failed', { state: 'failed', updated: NOW }),
+      chat('runs', { state: 'running' }),
+      chat('rests'),
+    ]
+    await show()
+    const tones = [...page.querySelectorAll<HTMLElement>('.f-home__shape')].map(
+      (one) => one.dataset['tone'],
+    )
+    expect(tones).toEqual(['waiting', 'news', 'running', 'rest'])
+    expect(page.querySelector('.f-home__busy')?.closest('[data-chat]')).toBe(items()[2])
   })
 
   it('does not move a chat from under the pointer', async () => {
@@ -204,14 +239,57 @@ describe('New chat with chats', () => {
     expect(names()[1]).toContain('New')
     act(() => box().focus())
     await act(async () => {})
-    expect(items().map((one) => one.dataset['chat'])).toEqual(['b', 'a', 'c'])
+    expect(order()).toEqual(['b', 'a', 'c'])
+  })
+
+  it('holds them for the focus too, when the pointer has long come to rest', async () => {
+    state.chats = [chat('a', { updated: NOW }), chat('b'), chat('c')]
+    await show()
+    act(() => items()[0]!.focus())
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    act(() =>
+      page
+        .querySelector('.f-home')!
+        .dispatchEvent(new PointerEvent('pointermove', { bubbles: true })),
+    )
+    act(() => void vi.advanceTimersByTime(10_000))
+    vi.useRealTimers()
+    await change({ chats: [state.chats[0], chat('b', { unread: true }), state.chats[2]] })
+    expect(order()).toEqual(['a', 'b', 'c'])
+  })
+
+  it('takes nothing along when the chat is open in a tab: the page stays as it is', async () => {
+    state.chats = [chat('a'), chat('b'), chat('c')]
+    tabs = ['a']
+    await show()
+    boxCameFrom()
+    act(() => items()[0]!.click())
+    expect(opened).toEqual([['a', false]])
+    expect(page.querySelector('.f-home-flight')).toBeNull()
+    expect(boxCameFrom()).toBeNull()
+    act(() => items()[1]!.click())
+    expect(page.querySelector('.f-home-flight')?.textContent).toBe('Chat b')
+    expect(boxCameFrom()).not.toBeNull()
+  })
+
+  it('draws nothing again while another page is up', async () => {
+    state.chats = [chat('a'), chat('b'), chat('c')]
+    await show()
+    const shape = () => page.querySelector<HTMLElement>('.f-home__shape')!.style.clipPath
+    const before = shape()
+    await act(async () => root.render(<Page on={false} />))
+    size = { ...size, width: 1200 }
+    await act(async () => void window.dispatchEvent(new Event('resize')))
+    expect(shape()).toBe(before)
+    await act(async () => root.render(<Page />))
+    expect(shape()).not.toBe(before)
   })
 
   it('asks for the sidebar’s menu on a right click, and renames in place', async () => {
     state.chats = [chat('a'), chat('b'), chat('c')]
     await show()
     const asked: ChatMenuAsk[] = []
-    const stop = onChatMenuAsk((ask) => asked.push(ask))
+    const stop = onChatMenuAsk((ask) => asked.push(ask) > 0)
     act(() =>
       items()[0]!.dispatchEvent(
         new MouseEvent('contextmenu', { bubbles: true, button: 2, clientX: 40, clientY: 50 }),
@@ -219,7 +297,14 @@ describe('New chat with chats', () => {
     )
     stop()
     expect(asked[0]).toMatchObject({ chat: 'a', fromKeys: false, point: { x: 40, y: 50 } })
-    await act(async () => asked[0]!.onRename())
+    // The page stands back for the menu, all but the chat it is about.
+    expect(page.querySelector('.f-home')!.hasAttribute('data-busy')).toBe(true)
+    expect(items()[0]!.hasAttribute('data-menu')).toBe(true)
+    await act(async () => {
+      asked[0]!.onRename()
+      asked[0]!.onClose()
+    })
+    expect(items()[0]!.hasAttribute('data-menu')).toBe(false)
     const field = page.querySelector<HTMLInputElement>('input')!
     expect(field.value).toBe('Chat a')
     field.value = '  Better name '
@@ -227,6 +312,29 @@ describe('New chat with chats', () => {
     expect(state.renamed).toEqual([['a', 'Better name']])
     expect(page.querySelector('input')).toBeNull()
     expect(document.activeElement).toBe(items()[0])
+    expect(page.querySelector('.f-home')!.hasAttribute('data-busy')).toBe(false)
+  })
+
+  it('leaves the focus where a click put it when that ends a rename, and keeps the name', async () => {
+    state.chats = [chat('a'), chat('b'), chat('c')]
+    await show()
+    let ask: ChatMenuAsk | undefined
+    const stop = onChatMenuAsk((one) => ((ask = one), true))
+    act(() =>
+      items()[1]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })),
+    )
+    stop()
+    await act(async () => {
+      ask!.onRename()
+      ask!.onClose()
+    })
+    page.querySelector('input')!.value = 'Typed'
+    // News on another chat does not take the field away from under the hand.
+    await change({ chats: [state.chats[0], state.chats[1], chat('c', { unread: true })] })
+    expect(page.querySelector('input')?.value).toBe('Typed')
+    await act(async () => box().focus())
+    expect(state.renamed).toEqual([['b', 'Typed']])
+    expect(document.activeElement).toBe(box())
   })
 })
 
@@ -270,10 +378,10 @@ describe('New chat’s keys', () => {
     expect(at()).toBe('box')
   })
 
-  it('walk Quiet’s list the way it looks', async () => {
+  it('walk Quiet’s list the same way: the first chat is the one at the box', async () => {
     await act(async () => setHomeLook('quiet'))
     enterHome(box())
-    expect(at()).toBe('c')
+    expect(at()).toBe('a')
     await press('ArrowUp')
     expect(at()).toBe('b')
     await press('ArrowDown')
@@ -285,10 +393,10 @@ describe('New chat’s keys', () => {
 describe('New chat’s states', () => {
   it('begins with three ways to start, each doing what it says', async () => {
     await show()
-    expect(names()).toEqual(['Open a folder', 'Clone a repository', 'New project'])
+    expect(names()).toEqual(['Open a folder', 'Clone a repository', 'Import your chats'])
     expect(page.querySelectorAll('.f-home__shape')).toHaveLength(3)
     for (const one of items()) await act(async () => one.click())
-    expect(state.started).toEqual(['folder', 'clone', 'empty'])
+    expect(state.started).toEqual(['folder', 'clone', 'import'])
     expect(opened).toEqual([])
   })
 
@@ -296,6 +404,8 @@ describe('New chat’s states', () => {
     state.chats = [chat('a')]
     await show()
     expect(names()).toEqual(['Chat a, website, 2h', 'Open a folder', 'Clone a repository'])
+    // A way to begin has a sign before its name, a chat never has.
+    expect(items().map((one) => !!one.querySelector('.f-home__sign'))).toEqual([false, true, true])
     await change({ chats: [chat('a'), chat('b'), chat('c')] })
     expect(items()).toHaveLength(3)
     expect(names()).not.toContain('Open a folder')
@@ -304,7 +414,7 @@ describe('New chat’s states', () => {
   it('draws as many bands as last time until the server has answered, without words', async () => {
     localStorage.setItem('yolren.home.count', '5')
     state.known = false
-    await show()
+    await show(false)
     expect(page.querySelectorAll('.f-home__shape')).toHaveLength(5)
     expect(items()).toHaveLength(0)
     const before = page.querySelector<HTMLElement>('.f-home__shape')!.style.clipPath
@@ -316,30 +426,40 @@ describe('New chat’s states', () => {
   it('leaves the box alone where there is no room', async () => {
     size.height = 250
     state.chats = [chat('a'), chat('b'), chat('c')]
-    await show()
+    await show(false)
     expect(items()).toHaveLength(0)
     expect(enterHome(box())).toBe(false)
   })
 
-  it('says where the box stands, and rises when it grows', async () => {
-    size.field = 166
+  it('says where the box stands, and has fewer, whole bands when it grows a lot', async () => {
     state.chats = ['a', 'b', 'c', 'd', 'e'].map((id) => chat(id))
+    size = { width: 1032, height: 748, field: 86 }
     await show()
     const body = page.querySelector<HTMLElement>('.nd-body')!
-    expect(body.style.getPropertyValue('--home-gap')).toBe('56px')
-    expect(parseFloat(body.style.getPropertyValue('--home-box'))).toBeGreaterThan(600)
-    // The furthest one has left the page: it cannot be reached any more.
-    expect(items().at(-1)!.hasAttribute('data-cut')).toBe(true)
-    expect(items()[0]!.hasAttribute('data-cut')).toBe(false)
+    expect(body.style.getPropertyValue('--home-gap')).toBe('36px')
+    expect(parseFloat(body.style.getPropertyValue('--home-box'))).toBeGreaterThan(400)
+    expect(items()).toHaveLength(5)
+    size = { ...size, field: 330 }
+    await act(async () => void window.dispatchEvent(new Event('resize')))
+    expect(items().length).toBeLessThan(5)
+    expect(page.querySelectorAll('.f-home__shape')).toHaveLength(items().length)
+    expect(order()[0]).toBe('a')
   })
 
-  it('has the wallpaper only when it is Quiet', async () => {
+  it('is Quiet with two arcs of its own, or with a wallpaper and a card on it', async () => {
     state.chats = [chat('a'), chat('b'), chat('c')]
     await show()
-    expect(page.querySelector('[data-wallpaper]')).toBeNull()
+    const wallpaper = () => page.querySelector('.nd-body > div[data-wallpaper]')
+    expect(wallpaper()).toBeNull()
     await act(async () => setHomeLook('quiet'))
-    expect(page.querySelector('.nd-body > [data-wallpaper]')).toBeTruthy()
+    expect(wallpaper()).toBeNull()
+    expect(page.querySelectorAll('.f-home__shape')).toHaveLength(2)
+    expect(page.querySelector('.f-home__quiet')!.hasAttribute('data-card')).toBe(false)
+    expect(names()[0]).toBe('Chat a, website, 2h')
+    await act(async () => setBackdrop({ source: 'gradient' }))
+    expect(wallpaper()).toBeTruthy()
     expect(page.querySelector('.f-home__shape')).toBeNull()
+    expect(page.querySelector('.f-home__quiet')!.hasAttribute('data-card')).toBe(true)
     expect(items()).toHaveLength(3)
     expect(localStorage.getItem('yolren.home')).toBe('quiet')
   })

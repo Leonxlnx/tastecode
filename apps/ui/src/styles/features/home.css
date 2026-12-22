@@ -1,10 +1,12 @@
 /* New chat (features/home/Home.tsx): the chats on bands around the chat box, or Quiet's list. */
 
-/* The drawing's colours: one for each band, from the one at the chat box outwards, and the light
-   on them. The bands' flat colours and the steps of their light are mixed from these
-   (features/home/palette.ts), so a theme only sets these six. Light has its own five: deeper, and
-   further apart, since they are drawn with ink on white. */
-:root {
+/* The palettes (features/home/config.ts): one colour for each band, from the one at the chat box
+   outwards, and the light on them. The bands' flat colours and the steps of their light are mixed
+   from these (features/home/palette.ts), so a palette is only these six. Light has its own: deeper,
+   and further apart, since they are drawn with ink on white. The root wears the chosen one; a tile
+   in Settings wears its own. */
+:root,
+[data-home='logo'] {
   --home-1: #e557b0;
   --home-2: #a854dc;
   --home-3: #7660e6;
@@ -13,16 +15,7 @@
   --home-light: #fff0fa;
 }
 
-:root[data-theme='light'] {
-  --home-1: #dd3f9c;
-  --home-2: #a044dc;
-  --home-3: #6a4be0;
-  --home-4: #3f66e2;
-  --home-5: #2f78d8;
-  --home-light: #5a1450;
-}
-
-:root[data-accent='ocean'] {
+[data-home='ocean'] {
   --home-1: #3fb6dc;
   --home-2: #3f94e4;
   --home-3: #4a78e2;
@@ -31,16 +24,16 @@
   --home-light: #eafaff;
 }
 
-:root[data-accent='forest'] {
-  --home-1: #8ed05e;
-  --home-2: #4fb56a;
-  --home-3: #2c9c86;
-  --home-4: #2f8496;
-  --home-5: #3f7396;
-  --home-light: #f8ffe4;
+[data-home='forest'] {
+  --home-1: #c4d63c;
+  --home-2: #62a860;
+  --home-3: #3f8f7c;
+  --home-4: #3f7a8c;
+  --home-5: #466c94;
+  --home-light: #fbffd8;
 }
 
-:root[data-accent='sunset'] {
+[data-home='sunset'] {
   --home-1: #f98a3e;
   --home-2: #e85a48;
   --home-3: #c84a6c;
@@ -49,7 +42,7 @@
   --home-light: #fff4dc;
 }
 
-:root[data-accent='amber'] {
+[data-home='amber'] {
   --home-1: #ecae3c;
   --home-2: #e0863a;
   --home-3: #c4643e;
@@ -58,7 +51,7 @@
   --home-light: #fff8de;
 }
 
-:root[data-accent='rose'] {
+[data-home='rose'] {
   --home-1: #f0668c;
   --home-2: #d65490;
   --home-3: #ae5098;
@@ -67,7 +60,7 @@
   --home-light: #fff0f2;
 }
 
-:root[data-accent='lavender'] {
+[data-home='lavender'] {
   --home-1: #b38cf0;
   --home-2: #927ee8;
   --home-3: #7676dc;
@@ -76,7 +69,19 @@
   --home-light: #f8f2ff;
 }
 
-:root[data-theme='light'][data-accent='ocean'] {
+:root[data-theme='light'],
+:root[data-theme='light'][data-home='logo'],
+:root[data-theme='light'] [data-home='logo'] {
+  --home-1: #dd3f9c;
+  --home-2: #a044dc;
+  --home-3: #6a4be0;
+  --home-4: #3f66e2;
+  --home-5: #2f78d8;
+  --home-light: #5a1450;
+}
+
+:root[data-theme='light'][data-home='ocean'],
+:root[data-theme='light'] [data-home='ocean'] {
   --home-1: #1597c8;
   --home-2: #2478da;
   --home-3: #355cda;
@@ -85,16 +90,18 @@
   --home-light: #06364c;
 }
 
-:root[data-theme='light'][data-accent='forest'] {
-  --home-1: #5da12c;
-  --home-2: #259a4c;
-  --home-3: #11887a;
-  --home-4: #1c7296;
-  --home-5: #345fa0;
-  --home-light: #1c3a08;
+:root[data-theme='light'][data-home='forest'],
+:root[data-theme='light'] [data-home='forest'] {
+  --home-1: #8fa80a;
+  --home-2: #3c9448;
+  --home-3: #2c8276;
+  --home-4: #2f708e;
+  --home-5: #3f6298;
+  --home-light: #323c02;
 }
 
-:root[data-theme='light'][data-accent='sunset'] {
+:root[data-theme='light'][data-home='sunset'],
+:root[data-theme='light'] [data-home='sunset'] {
   --home-1: #ee7620;
   --home-2: #e04a3a;
   --home-3: #c43a6c;
@@ -103,7 +110,8 @@
   --home-light: #571d02;
 }
 
-:root[data-theme='light'][data-accent='amber'] {
+:root[data-theme='light'][data-home='amber'],
+:root[data-theme='light'] [data-home='amber'] {
   --home-1: #d8930e;
   --home-2: #d87222;
   --home-3: #c2532e;
@@ -112,7 +120,8 @@
   --home-light: #4c2e02;
 }
 
-:root[data-theme='light'][data-accent='rose'] {
+:root[data-theme='light'][data-home='rose'],
+:root[data-theme='light'] [data-home='rose'] {
   --home-1: #e44270;
   --home-2: #cc3a84;
   --home-3: #a23c98;
@@ -121,22 +130,14 @@
   --home-light: #560a24;
 }
 
-:root[data-theme='light'][data-accent='lavender'] {
+:root[data-theme='light'][data-home='lavender'],
+:root[data-theme='light'] [data-home='lavender'] {
   --home-1: #925ee0;
   --home-2: #7354dc;
   --home-3: #5658d4;
   --home-4: #4266c8;
   --home-5: #3f78b4;
   --home-light: #2e1458;
-}
-
-:root[data-accent='custom'] {
-  --home-1: var(--custom-accent);
-  --home-2: oklch(from var(--custom-accent) l c calc(h - 24));
-  --home-3: oklch(from var(--custom-accent) calc(l - 0.04) c calc(h - 48));
-  --home-4: oklch(from var(--custom-accent) calc(l - 0.08) calc(c * 0.9) calc(h - 66));
-  --home-5: oklch(from var(--custom-accent) calc(l - 0.12) calc(c * 0.75) calc(h - 80));
-  --home-light: #ffffff;
 }
 
 /* The page. The chat box keeps its look and stands where Home.tsx's layout says: one distance from
@@ -162,6 +163,8 @@
 
 .f-home {
   --f-ink: 255 255 255;
+  /* The titles have a face of their own; everything small is the interface's. */
+  --home-title: var(--font-geist);
   position: absolute;
   z-index: 1;
   inset: 0;
@@ -178,7 +181,6 @@
 .f-home__stage {
   position: absolute;
   inset: 0 0 auto;
-  transition: translate 280ms var(--nd-glide);
 }
 
 .f-home__sky,
@@ -194,6 +196,7 @@
   z-index: 0;
   isolation: isolate;
   pointer-events: none;
+  transition: filter 420ms ease;
 }
 
 .f-home__list {
@@ -216,14 +219,34 @@
   opacity: 0;
 }
 
-/* While there is something in the box, the drawing steps back: the box leads. */
-.f-home__sky,
-.f-home__words {
-  transition: opacity 420ms ease;
+/* While there is something in the box, the page steps back and the box leads: the words fade with
+   the drawing, which keeps its hues and only gives up light. A menu over the page, and a title being
+   changed, quieten the other words too. A chat you come near is itself again. */
+.nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed]) > .f-home .f-home__sky {
+  filter: brightness(0.56) saturate(1.12);
 }
 
-.nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed]) > .f-home .f-home__sky {
-  opacity: 0.62;
+:root[data-theme='light']
+  .nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed])
+  > .f-home
+  .f-home__sky {
+  filter: opacity(0.5);
+}
+
+.f-home__words {
+  transition: opacity 280ms ease;
+}
+
+.nd-body:has(> .yl-chat .yl-chat__placeholder[data-typed])
+  > .f-home
+  .f-home__chat:not(:hover, :focus-visible, [data-menu], [data-naming])
+  .f-home__words,
+.nd-body:has(> .yl-chat [aria-expanded='true'])
+  > .f-home
+  .f-home__chat:not(:focus-visible)
+  .f-home__words,
+.f-home[data-busy] .f-home__chat:not([data-menu], [data-naming]) .f-home__words {
+  opacity: 0.4;
 }
 
 /* One chat: its whole band is the button, so the pointer finds it anywhere on it. */
@@ -245,11 +268,16 @@
 }
 
 .f-home__chat:is([data-reason='waiting'], [data-reason='failed'], [data-reason='news']),
-.f-home__chat:is(:hover, :focus-visible) {
+.f-home__chat:is(:hover, :focus-visible, [data-menu]) {
   --f-strength: 1;
 }
 
-.f-home__list[data-moving] .f-home__chat {
+/* Its colour is the strongest: small letters need all of theirs on it. */
+.f-home__chat[data-reason='waiting'] {
+  --f-small: var(--f-loud, 0.95);
+}
+
+.f-home__stage[data-moving] .f-home__chat {
   clip-path: none !important;
   pointer-events: none;
 }
@@ -261,104 +289,141 @@
   transition: opacity 260ms ease;
 }
 
-.f-home__chat:is(:hover, :focus-visible) > .f-home__lit {
+.f-home__chat:is(:hover, :focus-visible, [data-menu]) > .f-home__lit {
   opacity: 1;
   transition-duration: 120ms;
 }
 
-.f-home__list[data-moving] .f-home__lit {
+.f-home__stage[data-moving] .f-home__lit {
   display: none;
+}
+
+/* The focus is the lit band and a bar on its left edge, as high as the band: no box in a shape that
+   is none. */
+.f-home__bar {
+  position: absolute;
+  left: 0;
+  width: 4px;
+  background: rgb(var(--f-ink));
+  opacity: 0;
+}
+
+.f-home__chat:focus-visible > .f-home__bar {
+  opacity: 1;
 }
 
 .f-home__words {
   position: absolute;
   display: flex;
+  box-sizing: border-box;
   flex-direction: column;
   justify-content: center;
   transform-origin: 0 50%;
 }
 
-.f-home__chat[data-cut] {
-  pointer-events: none;
-}
-
-.f-home__chat[data-cut] > .f-home__words {
-  opacity: 0;
-  transition-duration: 140ms;
-}
-
-.f-home__chat:focus-visible > .f-home__words::before {
-  content: '';
-  position: absolute;
-  inset: 8px -16px;
-  border: 2px solid rgb(var(--f-ink) / 85%);
-  border-radius: 14px;
-}
-
 .f-home__title {
   display: block;
-  /* A line ends above the foot of its longest letters, and this box cuts at its edge. */
-  padding-bottom: 0.12em;
-  margin-bottom: -0.12em;
   overflow: hidden;
-  font-weight: 500;
-  letter-spacing: -0.032em;
-  text-overflow: ellipsis;
+  font-family: var(--home-title);
+  font-weight: 560;
   white-space: nowrap;
 }
 
 .f-home__title[data-lines='2'] {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
   text-wrap: balance;
   white-space: normal;
 }
 
-.f-home :is(.f-home__title, .f-home__name)[data-naming] {
+/* A title too long even for two smaller lines goes out into its band instead of ending in dots, the
+   way the sidebar's names do. Its second line is as full as it gets then. */
+:is(.f-home__title, .f-home-flight)[data-cut] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 3.2em), transparent calc(100% - 0.3em));
+}
+
+:is(.f-home__title, .f-home-flight)[data-lines='2'][data-cut] {
+  max-height: 2lh;
+  text-wrap: wrap;
+  mask:
+    linear-gradient(#000 0 0) 0 0 / 100% 1lh no-repeat,
+    linear-gradient(to right, #000 calc(100% - 3.2em), transparent calc(100% - 0.3em)) 0 100% / 100%
+      calc(100% - 1lh) no-repeat;
+}
+
+/* Another folder is chosen in the box, and nothing here waits: large letters can be quieter still. */
+.f-home__chat[data-away]:not(:hover, :focus-visible, [data-menu]) .f-home__title {
+  opacity: 0.66;
+}
+
+.f-home__sign {
+  display: inline-block;
+  width: 0.8em;
+  margin-right: 0;
+  vertical-align: -0.03em;
+}
+
+.f-home__sign svg {
+  display: block;
+  width: 0.62em;
+  height: 0.62em;
+}
+
+.f-home [data-naming] :is(.f-home__title, .f-home__name, .f-home__say, .f-home__meta) {
   visibility: hidden;
 }
 
+.f-home__say,
 .f-home__meta {
   display: flex;
   align-items: center;
   gap: 12px;
   height: 1.4em;
-  color: rgb(var(--f-ink) / calc(var(--f-strength) * var(--f-small, 0.76)));
   line-height: 1.4;
   letter-spacing: -0.006em;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-.f-home__meta > * {
+.f-home__say {
+  margin-bottom: 3px;
+  color: rgb(var(--f-ink) / calc(var(--f-strength) * 0.92));
+}
+
+.f-home__meta {
+  color: rgb(var(--f-ink) / calc(var(--f-strength) * var(--f-small, 0.8)));
+}
+
+:is(.f-home__say, .f-home__meta) > * {
   flex: none;
 }
 
 .f-home__folder {
   overflow: hidden;
-  max-width: 12em;
+  max-width: 14em;
   text-overflow: ellipsis;
 }
 
 .f-home__mark {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   color: rgb(var(--f-ink));
-  font-weight: 500;
+  font-weight: 560;
 }
 
 .f-home__mark svg {
   color: inherit;
 }
 
+.f-home__mark .yl-dot {
+  margin: 0;
+}
+
 /* Waiting for you is the one mark that is filled: it is read before any word on the page. */
 .f-home__mark[data-reason='waiting'] {
-  height: 1.55em;
+  height: 1.6em;
   margin: -0.1em 0;
-  padding: 0 0.62em;
+  padding: 0 0.66em;
   border-radius: 999px;
   background: rgb(var(--f-ink));
   color: var(--f-on-ink, #1b0f1c);
@@ -369,50 +434,108 @@
   --f-on-ink: #ffffff;
 }
 
-.f-home__mark[data-reason='running'] {
-  color: inherit;
+/* An agent at work: three cells of the light that runs along its band, one after the other. */
+.f-home__busy {
+  display: inline-flex;
+  gap: 2px;
 }
 
-.f-home__agent .yl-logo {
-  display: block;
-  width: 1em;
-  height: 1em;
+.f-home__busy i {
+  width: 4px;
+  height: 4px;
+  background: currentcolor;
+  opacity: 0.45;
 }
 
-/* What the agent said last: always on a chat that wants you, on the others when you come near. */
+.f-home__busy i:nth-child(2) {
+  opacity: 0.7;
+}
+
+.f-home__busy i:nth-child(3) {
+  opacity: 1;
+}
+
+.f-home[data-live] .f-home__busy i {
+  animation: f-home-busy 1200ms steps(1) infinite;
+}
+
+.f-home[data-live] .f-home__busy i:nth-child(2) {
+  animation-delay: 200ms;
+}
+
+.f-home[data-live] .f-home__busy i:nth-child(3) {
+  animation-delay: 400ms;
+}
+
+@keyframes f-home-busy {
+  0% {
+    opacity: 1;
+  }
+
+  34% {
+    opacity: 0.55;
+  }
+
+  67% {
+    opacity: 0.25;
+  }
+}
+
+/* What was said last: always where it has a line of its own, and on a chat that wants you or works;
+   beside the small facts of the others when you come near. Too long, it goes out as the titles do. */
 .f-home__line {
   overflow: hidden;
   flex: 1 1 0;
   min-width: 0;
-  text-overflow: ellipsis;
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.4em), transparent);
 }
 
-.f-home__chat:not([data-reason='waiting'], [data-reason='failed'], [data-reason='news'])[data-chat]
-  .f-home__line {
+.f-home__line code {
+  padding: 0.1em 0.4em 0.14em;
+  border-radius: 5px;
+  background: rgb(0 0 0 / 24%);
+  font: 500 0.9em / 1.3 var(--font-mono);
+  letter-spacing: -0.02em;
+}
+
+:root[data-theme='light'] .f-home__line code {
+  background: rgb(255 255 255 / 46%);
+}
+
+.f-home__chat[data-reason='latest'] .f-home__meta .f-home__line {
   opacity: 0;
   transition: opacity 180ms ease;
 }
 
-.f-home__chat[data-chat]:is(:hover, :focus-visible) .f-home__line {
+.f-home__chat[data-reason='latest']:is(:hover, :focus-visible) .f-home__meta .f-home__line {
   opacity: 1;
 }
 
+/* A name being changed: a field around the title, whose letters stay where they were. */
 .f-home__rename {
   position: absolute;
+  box-sizing: border-box;
   margin: 0;
-  padding: 0;
+  padding: 4px 12px;
   border: 0;
-  outline: none;
-  background: none;
+  border-radius: 12px;
+  corner-shape: squircle;
+  outline: 1.5px solid rgb(var(--f-ink) / 70%);
+  outline-offset: 0;
+  background: rgb(0 0 0 / 34%);
   color: rgb(var(--f-ink));
   font: inherit;
-  font-weight: 500;
-  letter-spacing: -0.032em;
+  font-family: var(--home-title);
+  font-weight: 560;
   user-select: text;
 }
 
+:root[data-theme='light'] .f-home__rename {
+  background: rgb(255 255 255 / 62%);
+}
+
 .f-home__rename::selection {
-  background: rgb(var(--f-ink) / 24%);
+  background: color-mix(in srgb, var(--home-1) 62%, transparent);
 }
 
 /* A title's hint also comes with the keyboard. */
@@ -429,7 +552,7 @@
   animation: f-home-open 720ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
-.f-home[data-arrive] .f-home__words {
+.f-home[data-arrive] :is(.f-home__words, .f-home__row) {
   animation: f-home-words 520ms var(--nd-glide) backwards;
   animation-delay: 160ms;
 }
@@ -454,10 +577,17 @@
   animation: f-home-box 520ms var(--nd-glide) backwards;
 }
 
+/* The drawing's own origin is its top edge, for the way it makes room (Bands.tsx). */
 @keyframes f-home-open {
   from {
     opacity: 0;
     scale: 0.94;
+    transform-origin: var(--f-bend);
+  }
+
+  to {
+    scale: 1;
+    transform-origin: var(--f-bend);
   }
 }
 
@@ -484,6 +614,7 @@
   overflow: clip;
   pointer-events: none;
   --f-ink: 255 255 255;
+  --home-title: var(--font-geist);
 }
 
 :root[data-theme='light'] .f-home-leave {
@@ -492,23 +623,29 @@
 
 .f-home-leave .f-home__words {
   opacity: 0;
-  transition-duration: 160ms;
+  transition-duration: 120ms;
 }
 
 .f-home-flight {
   position: fixed;
   z-index: 20;
-  padding-bottom: 0.12em;
   overflow: hidden;
   pointer-events: none;
   text-overflow: ellipsis;
+  text-wrap: balance;
+  white-space: nowrap;
   transform-origin: 0 0;
   will-change: transform, opacity;
 }
 
-/* Quiet: a short plain list over the box, as wide as it, on one calm panel. */
+.f-home-flight[data-lines='2'] {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* Quiet: the same figure turned down. The list is right over the box, the chat that matters most
+   nearest to it; on the plain page nothing is behind the words, on a wallpaper they have a card. */
 .f-home[data-look='quiet'] {
-  --f-ink: 255 255 255;
   pointer-events: none;
 }
 
@@ -516,19 +653,35 @@
   --f-ink: 20 20 24;
 }
 
+/* The tab over the page is the page's plain colour: a wallpaper begins softly under it. */
+.f-home[data-wallpaper]::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 96px;
+  background: linear-gradient(var(--nd-main-bg), transparent);
+}
+
 .f-home__quiet {
   position: absolute;
-  bottom: calc(var(--home-gap) + var(--home-over) + 12px);
+  z-index: 1;
+  bottom: calc(var(--home-gap) + var(--home-over) + 10px);
   left: var(--home-gap);
+  display: flex;
+  flex-direction: column-reverse;
   width: var(--home-box);
-  max-height: calc(100% - 2 * var(--home-gap) - var(--home-over) - 12px);
   margin: 0;
-  padding: 6px;
-  overflow: hidden;
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--nd-main-bg) 88%, transparent);
+  padding: 0;
   list-style: none;
   pointer-events: auto;
+}
+
+.f-home__quiet[data-card] {
+  box-sizing: border-box;
+  padding: 6px;
+  border-radius: 18px;
+  corner-shape: squircle;
+  background: color-mix(in srgb, var(--nd-main-bg) 90%, transparent);
 }
 
 .f-home__quiet > li {
@@ -538,22 +691,25 @@
 .f-home__row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
+  box-sizing: border-box;
   width: 100%;
   height: 36px;
   margin: 0;
-  padding: 0 12px;
+  /* In line with what is typed in the box under it. */
+  padding: 0 16px;
   border: 0;
   border-radius: 12px;
+  corner-shape: squircle;
   background: none;
   color: var(--nd-text);
-  font: 400 14px / 20px var(--font-ui);
+  font: 400 15px / 20px var(--font-ui);
   text-align: left;
   cursor: default;
   outline: none;
 }
 
-.f-home__row:hover {
+.f-home__row:is(:hover, [data-menu]) {
   background: rgb(var(--f-ink) / 6%);
 }
 
@@ -561,45 +717,97 @@
   box-shadow: inset 0 0 0 2px var(--nd-text);
 }
 
+.f-home__row[data-first] {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 3px;
+  height: 72px;
+}
+
 .f-home__name {
   overflow: hidden;
-  flex: 1 1 auto;
   min-width: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.f-home__row .f-home__mark {
+.f-home__row[data-first] .f-home__name {
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+  font: 560 28px / 34px var(--home-title);
+  letter-spacing: -0.028em;
+}
+
+.f-home__facts {
+  display: flex;
+  overflow: hidden;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 10px;
+  min-width: 34%;
+  color: var(--nd-text-2);
+  font-size: 14px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.f-home__row[data-first] .f-home__facts {
   flex: none;
+  min-width: 0;
+  height: 22px;
+}
+
+.f-home__facts > * {
+  flex: none;
+}
+
+.f-home__facts .f-home__line {
+  flex: 1 1 0;
+}
+
+.f-home__facts .f-home__mark {
   color: var(--nd-text);
 }
 
-.f-home__row .f-home__mark[data-reason='waiting'] {
+.f-home__facts .f-home__mark[data-reason='waiting'] {
   background: var(--nd-text);
   color: var(--nd-main-bg);
   font-size: 13px;
 }
 
-.f-home__when {
-  flex: none;
-  color: var(--nd-text-2);
-  font-variant-numeric: tabular-nums;
+.f-home__facts .f-home__line code {
+  background: rgb(var(--f-ink) / 9%);
 }
 
-.f-home__quiet .f-home__rename::selection {
-  background: rgb(var(--yl-fg) / 18%);
+.f-home__quiet[data-card] .f-home__row {
+  padding-inline: 10px;
+}
+
+.f-home[data-look='quiet'][data-busy] .f-home__row:not([data-menu], [data-naming]) {
+  opacity: 0.5;
 }
 
 .f-home__quiet .f-home__rename {
-  inset: 7px 12px auto;
-  width: calc(100% - 24px);
-  height: 22px;
+  inset: 2px 2px auto;
+  width: calc(100% - 4px);
+  height: 32px;
+  padding: 0 12px;
+  outline-color: var(--nd-text);
+  background: var(--nd-main-bg);
   color: var(--nd-text);
-  font: 400 14px / 20px var(--font-ui);
+  font: 400 15px / 20px var(--font-ui);
   letter-spacing: normal;
 }
 
-/* Settings › Appearance: the two pages as small pictures. */
+.f-home__quiet [data-first] + .f-home__rename {
+  top: 6px;
+  height: 44px;
+  font: 560 28px / 34px var(--home-title);
+  letter-spacing: -0.028em;
+}
+
+/* Settings › Appearance: the two pages, and the palettes, as small pictures. */
 .f-home-mini {
   position: relative;
   display: block;
@@ -621,46 +829,47 @@
   box-shadow: none;
 }
 
+/* The real page's own figure, in a window of 1600 by 1000, scaled down to the picture's width. */
 .f-home-mini__page {
   position: absolute;
   top: 0;
   left: 0;
-  width: 320px;
-  height: 200px;
-  /* The width over 320 px, as a number. */
-  transform: scale(tan(atan2(100cqw, 320px)));
+  width: 1600px;
+  height: 1000px;
+  transform: scale(tan(atan2(100cqw, 1600px)));
   transform-origin: 0 0;
 }
 
 .f-home-mini__title,
-.f-home-mini__box,
-.f-home-mini__list {
+.f-home-mini__box {
   position: absolute;
 }
 
-.f-home-mini__title,
-.f-home-mini__list i {
-  border-radius: 3px;
+.f-home-mini__title {
+  border-radius: 8px;
   background: var(--nd-text);
 }
 
-.f-home-mini__box,
-.f-home-mini__list {
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--nd-text) 12%, var(--nd-main-bg));
+.f-home-mini__box {
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--nd-text) 13%, var(--nd-main-bg));
 }
 
-.f-home-mini__list {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 8px;
-  padding: 0 10px;
+/* A palette shows the bend alone: that is where its colours are. */
+.f-home-mini__swatch {
+  display: block;
 }
 
-.f-home-mini__list i {
-  height: 4px;
-  opacity: 0.6;
+.f-home-mini__swatch .f-home-mini {
+  aspect-ratio: 1;
+}
+
+.f-home-mini__page--bend {
+  transform: scale(tan(atan2(100cqw, 940px))) translate(-620px, -40px);
+}
+
+.f-home-mini__looks--palettes {
+  padding-block: 12px;
 }
 
 .yl-bg__look:is([aria-checked='true'], :focus-visible) .f-home-mini {
@@ -670,16 +879,16 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .f-home__stage,
   .f-home__sky,
   .f-home__words,
   .f-home__shape,
   .f-home__lit,
+  .f-home__light,
   .f-home__line {
     transition: none !important;
   }
 
-  .f-home[data-arrive] :is(.f-home__sky, .f-home__words),
+  .f-home[data-arrive] :is(.f-home__sky, .f-home__words, .f-home__row),
   .nd-body > .yl-chat {
     animation: none;
   }

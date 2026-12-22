@@ -65,6 +65,8 @@ beforeAll(() => {
 
 beforeEach(async () => {
   localStorage.clear()
+  // The quiet New chat page: the chats' own page has no background to choose.
+  localStorage.setItem('yolren.home', 'quiet')
   vi.resetModules()
   page = document.createElement('div')
   document.body.append(page)
@@ -110,6 +112,7 @@ describe('Settings › Appearance', () => {
 
   it('shows the gradient framings as pictures, moves the choice with the arrows, and has Motion for the gradient', async () => {
     const config = await open()
+    await choose('Gradient')
     const tiles = [...page.querySelectorAll<HTMLElement>('[aria-label="Gradient"] .yl-bg__look')]
     expect(tiles.map((t) => t.textContent)).toEqual(['Logo', 'Right', 'Horizon'])
     expect(tiles.every((t) => t.querySelector('img')?.getAttribute('src'))).toBe(true)
@@ -126,10 +129,21 @@ describe('Settings › Appearance', () => {
     expect(named('radio', 'Drift')).toBeNull()
   })
 
-  it('offers one choice of background, the gradient first, with its look and one effect', async () => {
+  it('has no background to choose for the chats’ own page, only what stands behind a chat', async () => {
+    localStorage.removeItem('yolren.home')
     const config = await open()
-    expect(config.backdrop().source).toBe('gradient')
-    expect(checked('Background')).toBe('Gradient')
+    expect(named('radiogroup', 'Background')).toBeNull()
+    expect(named('radiogroup', 'Colours')).not.toBeNull()
+    await press(named('switch', 'Behind chats'))
+    expect(config.backdrop().behindChats).toBe(true)
+  })
+
+  it('offers one choice of background, the page’s own first, then the gradient with its look and one effect', async () => {
+    const config = await open()
+    expect(config.backdrop().source).toBe('bands')
+    expect(checked('Background')).toBe('Bands')
+    expect(named('radiogroup', 'Effect')).toBeNull()
+    await choose('Gradient')
     expect(checked('Gradient')).toBe('Logo')
     expect(q('.yl-bg__presets')).toBeNull()
     await choose('Horizon')
@@ -221,7 +235,7 @@ describe('Settings › Appearance', () => {
     expect(q('[aria-label="Angle"]')).toBeNull()
   })
 
-  it('resets to the default, which is the gradient', async () => {
+  it('resets to the default, which is the page’s own arcs', async () => {
     const config = await open()
     await choose('Pattern')
     await press(named('radio', 'Mint'))
@@ -231,7 +245,7 @@ describe('Settings › Appearance', () => {
       )!,
     )
     expect(config.backdrop()).toEqual(config.DEFAULT_BACKDROP)
-    expect(checked('Background')).toBe('Gradient')
+    expect(checked('Background')).toBe('Bands')
     await choose('Pattern')
     expect(checkedPreset()).toBe('Quiet')
   })

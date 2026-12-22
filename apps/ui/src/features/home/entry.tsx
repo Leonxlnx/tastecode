@@ -1,33 +1,65 @@
-/** What New chat's two looks share of a chat: its mark, its name for a screen reader, its line. */
-import { logoFor, useAgents } from '../../agents'
-import { FailedIcon } from '../../icons'
-import { ProviderLogo } from '../../ProviderLogo'
+/** What New chat's two looks share of a chat: its state, what it said, its name for a screen reader. */
+import type { ReactNode } from 'react'
+import { FailedIcon, HistoryIcon } from '../../icons'
+import { CloneIcon, FolderIcon, FolderOpenIcon } from '../../pages/NavIcons'
 import type { HomeEntry } from './data'
 import type { Reason } from './order'
-import { REASON_WORDS } from './words'
+import { ASK_WORDS, REASON_WORDS, type StartId } from './words'
 
-/** Which agent works on it: the sidebar's mark (WorkingMark.tsx), at rest. */
-function AgentMark({ id }: { id: string }) {
-  const { agents } = useAgents()
-  return (
-    <span className="f-home__agent" aria-hidden>
-      <ProviderLogo src={logoFor(agents.find((one) => one.id === id) ?? { id })} />
-    </span>
-  )
-}
+/** An agent at work: three cells of the bands' own light, one after the other. */
+const Busy = () => (
+  <span className="f-home__busy" aria-hidden>
+    <i />
+    <i />
+    <i />
+  </span>
+)
 
-/** Its state: the sidebar's own dot and marks, with the word. Nothing here moves. */
-export function Mark({ reason, agent }: { reason: Reason; agent?: string }) {
+/** Its state, with the word. A chat at rest has none. */
+export function Mark({ reason }: { reason: Reason }) {
   if (reason === 'latest') return null
   return (
     <span className="f-home__mark" data-reason={reason}>
       {reason === 'news' && <span className="yl-dot" aria-hidden />}
-      {reason === 'failed' && <FailedIcon size={13} />}
-      {reason === 'running' && agent && <AgentMark id={agent} />}
+      {reason === 'failed' && <FailedIcon size={14} />}
+      {reason === 'running' && <Busy />}
       {REASON_WORDS[reason]}
     </span>
   )
 }
+
+/** What it waits for, in words, with the command or file itself as code; else what was said last. */
+export function Said({ entry }: { entry: HomeEntry }) {
+  if (entry.kind === 'start') return <>{entry.line}</>
+  const { ask, line } = entry.chat
+  if (ask === 'approval' && line)
+    return (
+      <>
+        {ASK_WORDS.approval} <code>{line}</code>
+      </>
+    )
+  if (ask === 'plan' && line)
+    return (
+      <>
+        {ASK_WORDS.plan} {line}
+      </>
+    )
+  return <>{line}</>
+}
+
+const SIGNS: Record<StartId, ReactNode> = {
+  folder: <FolderOpenIcon />,
+  clone: <CloneIcon />,
+  import: <HistoryIcon />,
+  project: <FolderIcon />,
+}
+
+/** A way to begin has its sign before its name; a chat never has one, so the two are told apart. */
+export const StartMark = ({ id }: { id: StartId }) => (
+  <span className="f-home__sign" aria-hidden>
+    {SIGNS[id]}
+  </span>
+)
 
 /** Everything on it but its line, in the order it matters. */
 export const nameOf = (entry: HomeEntry) =>
@@ -37,4 +69,8 @@ export const nameOf = (entry: HomeEntry) =>
         .filter(Boolean)
         .join(', ')
 
-export const lineOf = (entry: HomeEntry) => (entry.kind === 'start' ? entry.line : entry.chat.line)
+export function lineOf(entry: HomeEntry): string | undefined {
+  if (entry.kind === 'start') return entry.line
+  const { ask, line } = entry.chat
+  return ask && ask !== 'question' && line ? `${ASK_WORDS[ask]} ${line}` : line
+}

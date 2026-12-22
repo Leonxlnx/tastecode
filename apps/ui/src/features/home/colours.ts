@@ -62,10 +62,10 @@ export function parseColour(text: string): Rgb | null {
   return [r!, g!, b!]
 }
 
-function read(): HomeColours {
+/** The colours as they are on an element: a tile in Settings wears another palette than the page. */
+export function coloursAt(el: Element): HomeColours {
   const none = FALLBACK[shownLook()]
-  // The page's ground is set on `.nd`, the others on the root; both are read where they end up.
-  const style = getComputedStyle(document.querySelector('.nd') ?? document.documentElement)
+  const style = getComputedStyle(el)
   const colour = (name: string) => parseColour(style.getPropertyValue(name))
   return {
     ground: colour('--nd-main-bg') ?? none.ground,
@@ -73,6 +73,9 @@ function read(): HomeColours {
     light: colour('--home-light') ?? none.light,
   }
 }
+
+// The page's ground is set on `.nd`, the others on the root; both are read where they end up.
+const read = () => coloursAt(document.querySelector('.nd') ?? document.documentElement)
 
 let current: HomeColours | null = null
 let key = ''
@@ -93,11 +96,11 @@ let stop: (() => void) | null = null
 function subscribe(listener: () => void) {
   listeners.add(listener)
   if (!stop) {
-    // The theme, an accent or a custom theme's own values: all of them are set on the root.
+    // The theme and the palette (config.ts): both are set on the root.
     const watch = new MutationObserver(refresh)
     watch.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme', 'data-accent', 'data-backdrop', 'style', 'class'],
+      attributeFilter: ['data-theme', 'data-home', 'data-backdrop', 'style', 'class'],
     })
     const offLook = onLook(refresh)
     stop = () => {

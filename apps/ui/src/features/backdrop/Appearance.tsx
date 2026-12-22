@@ -14,6 +14,7 @@ import {
   BACKDROP_PRESETS,
   DEFAULT_BACKDROP,
   DIRECTIONAL,
+  onGradient,
   presetOf,
   sameBackdrop,
   setBackdrop,
@@ -46,14 +47,16 @@ import { HomeSetting } from '../home/HomeSetting'
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
 
 /**
- * Settings › Appearance: the background behind the New chat page. The gradient (the default) is
- * a switch alone; the animated one comes with Sable's choices
+ * Settings › Appearance: the New chat page (features/home/HomeSetting.tsx) and, for the quiet one,
+ * the background behind it. Its own arcs (the default) and the gradient are a choice alone; the
+ * animated one comes with Sable's choices
  * (Settings › Appearance › Background there): a live miniature whose focus point can be dragged,
  * the presets, and every part of the look. Changes show at once and are kept at once. The fields
  * here exist only while this page is open, and stop with it like any other.
  */
 /** One short line under the chosen background and effect: what a person gets. */
 const SOURCE_HINT: Record<BackdropSource, string> = {
+  bands: 'The page’s own colours, turned down.',
   gradient: 'The colours of the app’s icon.',
   pattern: 'A slowly moving pattern.',
   picture: 'A picture of yours.',
@@ -74,6 +77,26 @@ export function Appearance() {
   // brings back; a 0 kept from before comes back at the default strength.
   const on = cfg.source === 'pattern' && cfg.amount > 0
   const custom = cfg.colour === 'custom'
+  const behind = onGradient(cfg.source) && (
+    <Toggle
+      label="Behind chats"
+      detail="The gradient, very quiet, behind every chat."
+      on={cfg.behindChats}
+      onChange={(behindChats) => setBackdrop({ behindChats })}
+    />
+  )
+  // The chats' own page has no background to choose: what is set here would show nowhere on it.
+  if (home === 'bands')
+    return (
+      <>
+        <HomeSetting />
+        {behind && (
+          <div className="yl-set__sheet">
+            <div className="yl-set__card yl-bg__card">{behind}</div>
+          </div>
+        )}
+      </>
+    )
   return (
     <>
       <HomeSetting />
@@ -104,6 +127,7 @@ export function Appearance() {
                 )
               }
               options={[
+                { id: 'bands', label: 'Bands' },
                 { id: 'gradient', label: 'Gradient' },
                 { id: 'pattern', label: 'Pattern' },
                 { id: 'picture', label: 'Picture' },
@@ -111,10 +135,8 @@ export function Appearance() {
               ]}
             />
           </div>
-          <p className="yl-bg__hint">
+          <p className="yl-bg__hint yl-bg__hint--choice">
             {SOURCE_HINT[on || cfg.source !== 'pattern' ? cfg.source : 'off']}
-            {/* The chats' own page has no wallpaper: say where this one shows then. */}
-            {home === 'bands' && ' Shown behind the quiet New chat page.'}
           </p>
           {cfg.source === 'gradient' && <LookTiles value={cfg.look} />}
           {cfg.source === 'gradient' && (
@@ -125,14 +147,7 @@ export function Appearance() {
               onChange={(moving) => setBackdrop({ still: !moving })}
             />
           )}
-          {cfg.source === 'gradient' && (
-            <Toggle
-              label="Behind chats"
-              detail="A quiet version of it behind every chat."
-              on={cfg.behindChats}
-              onChange={(behindChats) => setBackdrop({ behindChats })}
-            />
-          )}
+          {behind}
         </div>
       </div>
       {cfg.source === 'picture' && (

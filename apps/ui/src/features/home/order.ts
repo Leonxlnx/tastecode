@@ -1,7 +1,8 @@
 /**
- * Which chats New chat shows, and in what order: what waits for you first (a chat that needs an
- * answer, one that failed, one with news, one that runs), then the latest. With a folder chosen in
- * the chat box, that folder's chats come before the others, in the same order among themselves.
+ * Which chats New chat shows, and in what order. One rule, whatever is chosen in the chat box: what
+ * waits for you first (a chat that needs an answer, one that failed, one with news, one that runs),
+ * then the latest. The order is also the size, so an old chat never stands larger than one that
+ * wants you. With a folder chosen in the chat box, its chats are the first among the latest ones.
  */
 import type { Chat } from '../../chats'
 
@@ -15,6 +16,8 @@ export interface HomeChat extends Chat {
   folder?: string
   /** The one line under its title: what it asks, or what the agent said last. */
   line?: string
+  /** What kind of thing it waits for, when it waits. */
+  ask?: 'approval' | 'question' | 'plan'
 }
 
 const DAY = 86_400_000
@@ -31,37 +34,34 @@ export function reasonOf(chat: HomeChat, now: number): Reason {
   return chat.status === 'running' ? 'running' : 'latest'
 }
 
-/** Whether a chat wants you: these are lit, and say what the agent said last. */
+/** Whether a chat wants you: these say what they have to say at once, also on a small band. */
 export const wantsYou = (reason: Reason) =>
   reason === 'waiting' || reason === 'failed' || reason === 'news'
+
+/** Whether a chat stands back: another folder is chosen in the chat box, and it wants nothing. */
+export const isAway = (chat: HomeChat, folder: string | null, now: number) =>
+  folder !== null && chat.project !== folder && reasonOf(chat, now) === 'latest'
 
 export function homeOrder(
   chats: readonly HomeChat[],
   { folder, now, most }: { folder: string | null; now: number; most: number },
 ): HomeChat[] {
-  if (most <= 0) return []
-  const placed = chats
+  return chats
     .filter((chat) => !chat.archived)
     .map((chat) => ({
       chat,
-      here: folder !== null && chat.project === folder ? 0 : 1,
       rank: RANK[reasonOf(chat, now)],
+      away: Number(isAway(chat, folder, now)),
     }))
     .sort(
       (a, b) =>
-        a.here - b.here ||
         a.rank - b.rank ||
+        a.away - b.away ||
         b.chat.updated - a.chat.updated ||
         a.chat.id.localeCompare(b.chat.id),
     )
-  const shown = placed.slice(0, most)
-  // A chat of another folder that waits for an answer is never left out for a merely recent one.
-  const cut = placed.slice(most).find((one) => one.rank === RANK.waiting)
-  if (cut && !shown.some((one) => one.here === 1 && one.rank === RANK.waiting)) {
-    const last = shown[shown.length - 1]!
-    if (last.rank !== RANK.waiting) shown[shown.length - 1] = cut
-  }
-  return shown.map((one) => one.chat)
+    .slice(0, Math.max(0, most))
+    .map((one) => one.chat)
 }
 
 /**
