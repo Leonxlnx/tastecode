@@ -89,6 +89,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const chooser = useRef<HTMLButtonElement>(null)
   const glyph = useRef<HTMLButtonElement>(null)
   const kindChip = useRef<HTMLButtonElement>(null)
+  // One per sheet: closing it while a project is being made calls that off.
+  const [calledOff] = useState(() => new AbortController())
 
   useEffect(() => {
     let live = true
@@ -100,6 +102,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
 
   const close = () => {
     if (closing) return
+    if (busy) calledOff.abort()
     setClosing(true)
     setKindMenu(null)
     setIconMenu(null)
@@ -114,7 +117,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || kindMenu || iconMenu) return
+      if (e.key !== 'Escape' || e.isComposing || kindMenu || iconMenu) return
       e.preventDefault()
       e.stopPropagation()
       close()
@@ -161,14 +164,18 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
       kind === 'folder'
         ? { path: folder }
         : kind === 'clone'
-          ? await cloneProject(parent, url.trim(), name.trim() || undefined)
-          : await createProject(parent, finalName, git)
+          ? await cloneProject(parent, url.trim(), name.trim() || undefined, calledOff.signal)
+          : await createProject(parent, finalName, git, calledOff.signal)
     if (!made.path) {
+      // Cancelled meanwhile: the folder is gone again and the sheet is closed.
+      if (calledOff.signal.aborted) return
       setBusy(false)
       setError(made.error ?? 'That didn’t work.')
       return
     }
+    // Also when the cancel came too late to stop it: a folder that is there is listed.
     await addFolder(made.path, icon, color)
+    if (calledOff.signal.aborted) return
     setBusy(false)
     onDone()
     if ('note' in made && made.note) {
@@ -199,6 +206,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
         onKeyDown={(e) => {
           const target = e.target as HTMLElement
           if (e.key !== 'Enter' || e.shiftKey || target.tagName !== 'INPUT') return
+          // Enter that takes a word from an input method (Japanese, Chinese) is only typing.
+          if (e.nativeEvent.isComposing) return
           if (!sheet.current?.contains(target)) return
           e.preventDefault()
           void submit()

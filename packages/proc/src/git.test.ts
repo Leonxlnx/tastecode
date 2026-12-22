@@ -158,6 +158,38 @@ describe('git started by the app', () => {
     await new Promise((done) => setTimeout(done, 1_500))
     expect(size()).toBe(then)
   })
+
+  it('stops everything git started when it is called off, and starts nothing after that', async () => {
+    committed(repo)
+    const beat = path.join(root, 'beat').replaceAll('\\', '/')
+    const slow = ['-c', `alias.slow=!while true; do echo x >> '${beat}'; sleep 0.2; done`, 'slow']
+    const size = () => (existsSync(beat) ? readFileSync(beat).length : 0)
+    const stop = new AbortController()
+    const options = { cwd: repo, signal: stop.signal }
+    // One that ended by itself, well or badly, is not touched by a later abort.
+    const done = await runGit(['rev-parse', '--is-inside-work-tree'], options)
+    expect(done.stdout.trim()).toBe('true')
+    await expect(runGit(['rev-parse', '--verify', 'nope'], options)).rejects.toMatchObject({
+      code: 128,
+    })
+
+    const running = runGit(slow, options)
+    const ended = expect(running).rejects.toMatchObject({
+      message: 'git slow was called off',
+      code: null,
+      timedOut: false,
+    })
+    await vi.waitFor(() => expect(size()).toBeGreaterThan(0), { timeout: 30_000, interval: 50 })
+    stop.abort()
+    await ended
+    const then = size()
+    await new Promise((done) => setTimeout(done, 1_500))
+    expect(size()).toBe(then)
+
+    rmSync(beat)
+    await expect(runGit(slow, options)).rejects.toThrow('git was called off')
+    expect(size()).toBe(0)
+  })
 })
 
 describe('an opened repository that names programs', () => {
