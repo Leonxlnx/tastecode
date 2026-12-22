@@ -43,6 +43,15 @@ import {
 } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { AskedStep } from './AskedStep'
+import {
+  ENDING_WORD,
+  endings,
+  endingsOf,
+  fileText,
+  plainBreaks,
+  setEndings,
+  type LineEnding,
+} from './endings'
 import { findPanel } from './findPanel'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
@@ -570,7 +579,7 @@ export default function CodeEditor({
   const autoFocus = autoFocusIn ?? false
   const box = useRef<HTMLDivElement>(null)
   const [indent] = useState(() => detectIndent(text))
-  const [crlf] = useState(() => text.includes('\r\n'))
+  const [ending, setEnding] = useState<LineEnding>(() => endingsOf(text).usual)
   const [caret, setCaret] = useState<Caret>({ line: 1, col: 1, chars: 0, ranges: 1 })
   const [lineCount, setLineCount] = useState(() => text.split(/\r\n?|\n/).length)
   const [goto, setGoto] = useState<'open' | 'closing' | null>(null)
@@ -723,7 +732,7 @@ export default function CodeEditor({
           wrapping.current.of(wrap ? EditorView.lineWrapping : []),
           indentUnit.of(indent.tabs ? '\t' : ' '.repeat(indent.size)),
           EditorState.tabSize.of(indent.size),
-          crlf ? EditorState.lineSeparator.of('\r\n') : [],
+          endings.init(() => endingsOf(text)),
           flash,
           EditorState.readOnly.of(readOnly),
           EditorView.editable.of(!readOnly),
@@ -780,6 +789,8 @@ export default function CodeEditor({
             if (update.docChanged && saved.current)
               latest.current.onDirty(!update.state.doc.eq(saved.current))
             if (update.docChanged) setLineCount(update.state.doc.lines)
+            const usual = update.state.field(endings).usual
+            if (usual !== update.startState.field(endings).usual) setEnding(usual)
             if (searchPanelOpen(update.state) !== searchPanelOpen(update.startState))
               setFinding(searchPanelOpen(update.state))
             if (update.docChanged || update.selectionSet) {
@@ -864,31 +875,33 @@ export default function CodeEditor({
   }
 
   useImperativeHandle(ref, () => ({
-    text: () => view.current?.state.doc.toString() ?? '',
+    text: () => (view.current ? fileText(view.current.state) : ''),
     saved(now) {
       const editor = view.current
       if (!editor) return
       const doc = editor.state.doc
-      saved.current = editor.state.sliceDoc() === now ? doc : Text.of(now.split(/\r\n?|\n/))
+      saved.current = fileText(editor.state) === now ? doc : Text.of(now.split(/\r\n?|\n/))
       latest.current.onDirty(!doc.eq(saved.current))
     },
     load(now) {
       const editor = view.current
       if (!editor) return
-      const was = editor.state.doc.toString()
-      if (was !== now) {
+      if (fileText(editor.state) !== now) {
+        const was = editor.state.doc.toString()
+        const next = plainBreaks(now)
         let head = 0
-        const most = Math.min(was.length, now.length)
-        while (head < most && was[head] === now[head]) head++
+        const most = Math.min(was.length, next.length)
+        while (head < most && was[head] === next[head]) head++
         let tail = 0
-        while (tail < most - head && was[was.length - 1 - tail] === now[now.length - 1 - tail])
+        while (tail < most - head && was[was.length - 1 - tail] === next[next.length - 1 - tail])
           tail++
         editor.dispatch({
           changes: {
             from: head,
             to: was.length - tail,
-            insert: now.slice(head, now.length - tail),
+            insert: next.slice(head, next.length - tail),
           },
+          effects: setEndings.of(endingsOf(now)),
         })
       }
       saved.current = editor.state.doc
@@ -915,7 +928,7 @@ export default function CodeEditor({
             lines={lines}
             path={path}
             agent={agent}
-            text={() => view.current?.state.doc.toString() ?? ''}
+            text={() => (view.current ? fileText(view.current.state) : '')}
             dirty={() => {
               const editor = view.current
               return Boolean(editor && saved.current && !editor.state.doc.eq(saved.current))
@@ -973,7 +986,7 @@ export default function CodeEditor({
           {indent.tabs ? `Tab size: ${indent.size}` : `Spaces: ${indent.size}`}
         </span>
         <span className="yl-status__text">{language}</span>
-        <span className="yl-status__text">{crlf ? 'CRLF' : 'LF'}</span>
+        <span className="yl-status__text">{ENDING_WORD[ending]}</span>
         {readOnly && <span className="yl-status__text">Read only</span>}
       </div>
     </>
@@ -983,8 +996,8 @@ export default function CodeEditor({
 const CHANGE_FLASH_MS = 1800
 
 function lightChange(editor: EditorView, before: string, after: string) {
-  const a = before.split('\n')
-  const b = after.split('\n')
+  const a = plainBreaks(before).split('\n')
+  const b = plainBreaks(after).split('\n')
   let top = 0
   while (top < a.length && top < b.length && a[top] === b[top]) top++
   let end = 0
@@ -1174,7 +1187,7 @@ function AskBox({
     setProblem('')
     const before = text()
     const file = relativeTo(path, agent.root)
-    const now = before
+    const now = plainBreaks(before)
       .split('\n')
       .slice(lines.first - 1, lines.last)
       .join('\n')
