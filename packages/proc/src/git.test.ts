@@ -8,7 +8,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -262,6 +264,61 @@ describe('an opened repository that names programs', () => {
     plain(repo, 'status', '--porcelain')
     expect(marks()).toEqual(['ran-clean'])
   }, 60_000)
+
+  it('finds the config where git finds it, however the path to it is written', async () => {
+    const filter = `\n[filter "x"]\n\tclean = ${value(`${mark('clean')}; cat`)}\n`
+    const project = (name: string) => {
+      const folder = committed(path.join(root, name))
+      writeFileSync(path.join(folder, '.gitattributes'), '*.txt filter=x\n')
+      return folder
+    }
+    const common = project('common')
+    const inside = path.join(common, '.git', ' store')
+    mkdirSync(inside)
+    for (const name of ['objects', 'refs', 'config'])
+      renameSync(path.join(common, '.git', name), path.join(inside, name))
+    writeFileSync(path.join(common, '.git', 'commondir'), ' store\n')
+    writeFileSync(path.join(inside, 'config'), filter, { flag: 'a' })
+
+    const named = project('named')
+    const store = path.join(named, 'store\u00a0')
+    renameSync(path.join(named, '.git'), store)
+    writeFileSync(path.join(named, '.git'), 'gitdir: store\u00a0\r\n')
+    writeFileSync(path.join(store, 'config'), filter, { flag: 'a' })
+    const folders = [common, named]
+
+    // Two things Windows cannot hold: a line end inside a name, and a link that git follows
+    // before the `..` behind it, past a harmless config where the text alone would lead.
+    if (!windows) {
+      const line = project('line')
+      renameSync(path.join(line, '.git'), path.join(line, 'store\nroom'))
+      writeFileSync(path.join(line, '.git'), 'gitdir: store\nroom\n')
+      writeFileSync(path.join(line, 'store\nroom', 'config'), filter, { flag: 'a' })
+      const linked = project('linked')
+      mkdirSync(path.join(linked, 'far', 'deep'), { recursive: true })
+      symlinkSync(path.join('far', 'deep'), path.join(linked, 'link'))
+      renameSync(path.join(linked, '.git'), path.join(linked, 'far', 'store'))
+      writeFileSync(path.join(linked, '.git'), 'gitdir: link/../store\n')
+      writeFileSync(path.join(linked, 'far', 'store', 'config'), filter, { flag: 'a' })
+      mkdirSync(path.join(linked, 'store'))
+      writeFileSync(path.join(linked, 'store', 'config'), '[core]\n')
+      folders.push(line, linked)
+    }
+    for (const folder of folders) {
+      for (const args of [
+        ['status', '--porcelain'],
+        ['add', '-A'],
+      ]) {
+        edit(folder)
+        await runGit(args, { cwd: folder })
+        expect(marks(), `${path.basename(folder)}: ${args.join(' ')}`).toEqual([])
+      }
+      edit(folder)
+      plain(folder, 'status', '--porcelain')
+      expect(marks(), folder).toEqual(['ran-clean'])
+      forget()
+    }
+  }, 120_000)
 
   it('does not obey a submodule’s own config either', async () => {
     committed(repo)

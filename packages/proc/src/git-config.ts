@@ -1,4 +1,4 @@
-import { open, stat } from 'node:fs/promises'
+import { open, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { locateCommand } from './cli.js'
 import { nativeOnly } from './locate.js'
@@ -28,6 +28,9 @@ type RunGit = (args: readonly string[], cwd: string) => Promise<{ stdout: Buffer
 /** Words a config holds when it can name such a program; without one git is not asked. */
 const SUSPICIOUS =
   /\b(?:clean|smudge|process|sshcommand|askpass|gitproxy|alternaterefscommand|helper|showsignature|allow|uploadpack|receivepack|vcs|recurse|extension|customtransfer|standalonetransferagent|recentobjectshook|hook|include|includeif)\b/i
+
+/** Stands for text that could not be read here: git is asked, each time anew. */
+const ASK_GIT = '[include]'
 
 /** The same settings as git's `--get-regexp` wants them. */
 const PATTERN =
@@ -236,29 +239,46 @@ async function configTexts(cwd: string, gitDir: string | undefined): Promise<str
   }
   const found = await Promise.all([
     ...folders.map(async (folder) => repositoryTexts(await repositoryFolder(folder))),
-    ...(gitDir ? [repositoryTexts(path.resolve(cwd, gitDir))] : []),
+    ...(gitDir ? [repositoryTexts({ path: path.resolve(cwd, gitDir), named: true })] : []),
   ])
   return found.flat()
 }
 
+/** A repository's folder; `named` when a path written in a file or a variable led there. */
+type GitFolder = { path: string; named: boolean }
+
 /** Where the `.git` in `folder` keeps the repository: itself, or the folder its file names. */
-async function repositoryFolder(folder: string): Promise<string | undefined> {
+async function repositoryFolder(folder: string): Promise<GitFolder | undefined> {
   const dotGit = path.join(folder, '.git')
   const file = await readText(dotGit, 4096)
   if (file === undefined) return undefined
-  if (file === null) return dotGit
-  const named = /^gitdir: (.+)/.exec(file)?.[1]?.trimEnd()
-  return named ? path.resolve(folder, named) : undefined
+  if (file === null) return { path: dotGit, named: false }
+  const named = /^gitdir: ([\s\S]+)/.exec(file)?.[1]
+  return named ? { path: await namedFolder(folder, named), named: true } : undefined
 }
 
-async function repositoryTexts(gitDir: string | undefined): Promise<string[]> {
+/**
+ * The folder a `.git` file or a `commondir` names, read as git reads it: only line ends at
+ * the end are dropped, a NUL ends the name, and links are followed before a `..` after them.
+ */
+async function namedFolder(from: string, text: string): Promise<string> {
+  const name = text.replace(/[\r\n]+$/, '').split('\0')[0]!
+  const folder = path.isAbsolute(name) ? name : `${from}${path.sep}${name}`
+  return realpath(folder).catch(() => folder)
+}
+
+async function repositoryTexts(gitDir: GitFolder | undefined): Promise<string[]> {
   if (gitDir === undefined) return []
-  const common = (await readText(path.join(gitDir, 'commondir'), 4096))?.trim()
-  const texts = await Promise.all([
-    readText(path.join(common ? path.resolve(gitDir, common) : gitDir, 'config')),
-    readText(path.join(gitDir, 'config.worktree')),
+  const common = await readText(path.join(gitDir.path, 'commondir'), 4096)
+  const shared = typeof common === 'string' ? await namedFolder(gitDir.path, common) : gitDir.path
+  const [config, own] = await Promise.all([
+    readText(path.join(shared, 'config')),
+    readText(path.join(gitDir.path, 'config.worktree')),
   ])
-  return texts.filter((text) => typeof text === 'string')
+  // Git may find a config behind a written path that leads nowhere here.
+  const named = gitDir.named || common !== undefined
+  const missed = config === null || own === null || (named && config === undefined)
+  return [config, own, missed ? ASK_GIT : undefined].filter((text) => typeof text === 'string')
 }
 
 /** A file's text; null for a folder, undefined when there is nothing to read. */
@@ -273,7 +293,7 @@ async function readText(file: string, limit = 4 * 1024 * 1024): Promise<string |
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
       const text = buffer.toString('utf8', 0, bytesRead)
       // The rest was not looked at, so git has to say what is in it.
-      return info.size > limit ? `${text}\n[include]` : text
+      return info.size > limit ? `${text}\n${ASK_GIT}` : text
     } finally {
       await handle.close()
     }
@@ -347,7 +367,7 @@ async function indexState(cwd: string): Promise<string | undefined> {
   for (let at = path.resolve(cwd); ; at = path.dirname(at)) {
     const gitDir = await repositoryFolder(at)
     if (gitDir !== undefined) {
-      const index = path.join(gitDir, 'index')
+      const index = path.join(gitDir.path, 'index')
       const info = await stat(index, { bigint: true }).catch(() => undefined)
       if (info) states.push([index, info.ino, info.mtimeNs, info.size].join('\0'))
     }
