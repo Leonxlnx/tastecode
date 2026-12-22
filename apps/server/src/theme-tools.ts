@@ -5,7 +5,7 @@
  */
 import type { ThemeLook, ThemeProblem, ThemeSelection, ThemeWallpaper } from '@harness/contracts'
 import { PRODUCT_NAME, THEME_LOOKS } from '@harness/contracts'
-import { SYNTAX_THEME } from '@harness/themes'
+import { builtInTheme, builtInThemes } from '@harness/themes'
 import { THEME_GUIDE } from '@harness/themes/guide'
 import type { AgentToolsCaller } from './agent-tools-mcp.js'
 import type { AppAnswer } from './app-commands.js'
@@ -56,7 +56,7 @@ export function createThemeTools(library: ThemeLibrary, windows: Windows): Theme
         ),
       ])
       return {
-        themes: [SYNTAX_THEME, ...themes].map((theme) => ({
+        themes: [...builtInThemes(), ...themes].map((theme) => ({
           id: theme.id,
           name: theme.name,
           looks: THEME_LOOKS.filter((look) => theme.sides[look]),
@@ -69,7 +69,7 @@ export function createThemeTools(library: ThemeLibrary, windows: Windows): Theme
     },
 
     async read(id) {
-      const theme = id === SYNTAX_THEME.id ? SYNTAX_THEME : await library.get(id)
+      const theme = builtInTheme(id) ?? (await library.get(id))
       if (!theme) throw new ThemeRefusedError(`There is no theme "${id}". theme_list has them all.`)
       return {
         id: theme.id,
@@ -98,7 +98,7 @@ export function createThemeTools(library: ThemeLibrary, windows: Windows): Theme
     },
 
     async use(caller, args, signal) {
-      const theme = args.id === SYNTAX_THEME.id ? SYNTAX_THEME : await library.get(args.id)
+      const theme = builtInTheme(args.id) ?? (await library.get(args.id))
       if (!theme)
         throw new ThemeRefusedError(`There is no theme "${args.id}". theme_list has them all.`)
       const looks = THEME_LOOKS.filter((look) => theme.sides[look])

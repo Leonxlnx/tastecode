@@ -441,7 +441,7 @@ const THEME_TOOLS = [
   {
     name: 'theme_use',
     description:
-      'Use a theme (syntax is the built-in one) for the looks it has, or one of them. Its step in the chat has Undo.',
+      'Use a theme (syntax is the app’s own look) for the looks it has, or one of them. Its step in the chat has Undo.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' }, look: { type: 'string', enum: ['dark', 'light'] } },

@@ -322,6 +322,19 @@ describe('copying and deleting', () => {
     expect(copy.sides.light?.base).toBe('#ffffff')
   })
 
+  it('starts one from any theme the app brings, with its wallpaper program', async () => {
+    const copy = await library.duplicate({ id: 'pines', name: 'My Pines' })
+    expect(copy).toMatchObject({ id: 'my-pines', path: 'my-pines/theme.json', problems: [] })
+    expect(Object.keys(copy.programs)).toHaveLength(1)
+    expect(readdirSync(path.join(folder, 'my-pines'))).toHaveLength(2)
+    await expect(library.delete('pines')).rejects.toThrow('comes with the app')
+  })
+
+  it('lets a theme be called what one of the app’s is, under an id of its own', async () => {
+    const own = await library.save({ theme: { ...TOKYO, name: 'Paper' } })
+    expect(own).toMatchObject({ id: 'paper-2', name: 'Paper', path: 'paper-2.json' })
+  })
+
   it('deletes a theme and nothing else', async () => {
     put('a.json', TOKYO)
     put('b/theme.json', TOKYO)

@@ -3,6 +3,7 @@ import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { AppCommand, AppResult } from '@harness/contracts'
+import { BUILT_IN_THEME_IDS } from '@harness/themes'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentToolsEndpoint, type AppToolsBroker } from './agent-tools-mcp.js'
 import { AppCommandCoordinator } from './app-commands.js'
@@ -135,7 +136,8 @@ describe('theme tools', () => {
     const window = openWindow()
     const list = JSON.parse((await call('theme_list', {})).text)
     expect(list.guide).toContain('vec3 paint(vec2 uv, vec2 px, float t)')
-    expect(list.themes).toEqual([{ id: 'syntax', name: 'Syntax', looks: ['dark', 'light'] }])
+    expect(list.themes[0]).toEqual({ id: 'syntax', name: 'Syntax', looks: ['dark', 'light'] })
+    expect(list.themes.map((one: { id: string }) => one.id)).toEqual([...BUILT_IN_THEME_IDS])
     expect(list.using).toEqual({ look: 'dark', dark: 'syntax', light: 'syntax', shown: 'dark' })
 
     const wrote = JSON.parse(

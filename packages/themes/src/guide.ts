@@ -7,6 +7,8 @@ export const THEME_GUIDE = [
   "file's name: small letters, digits and dashes. Save the file and the open app changes at once.",
   '',
   'Agents use `theme_write` and `theme_use`; the text you are reading is what `theme_list` returns.',
+  'The themes that come with the app cannot be changed, only copied; `theme_read` shows how each is',
+  'written.',
   '',
   '## The smallest theme',
   '',

@@ -23,7 +23,6 @@ import {
 } from 'node:fs/promises'
 import path from 'node:path'
 import {
-  BUILT_IN_THEME_ID,
   THEME_LIMITS,
   type ParamsOf,
   type ResultOf,
@@ -32,12 +31,13 @@ import {
   type ThemeProblem,
 } from '@harness/contracts'
 import {
+  builtInTheme,
+  isBuiltInTheme,
   isPictureFile,
   isProgramFile,
   isThemeId,
   namedFiles,
   readTheme,
-  syntaxSource,
   themeId,
 } from '@harness/themes'
 
@@ -149,16 +149,15 @@ export class ThemeLibrary {
     await this.#start()
     return this.#one(async () => {
       const name = typeof asked.theme['name'] === 'string' ? asked.theme['name'] : ''
-      let id = asked.id ?? themeId(name || 'theme')
-      this.#free(id)
+      // An id that is asked for is that theme or a refusal; one made from a name finds its own place,
+      // so a theme may be called what one of the app's is.
+      if (asked.id) this.#free(asked.id)
+      const id = asked.id ?? this.#unused(themeId(name || 'theme'))
       const before = this.#known.get(id)
-      if (before && !asked.replace) {
-        if (asked.id)
-          throw new ThemeRefusedError(
-            `There is a theme "${id}" already. Save it with replace, or under another id.`,
-          )
-        id = this.#unused(id)
-      }
+      if (before && !asked.replace)
+        throw new ThemeRefusedError(
+          `There is a theme "${id}" already. Save it with replace, or under another id.`,
+        )
       const place = asked.replace ? before : undefined
       if (!place && this.#known.size >= THEME_LIMITS.themes)
         throw new ThemeRefusedError(
@@ -221,7 +220,14 @@ export class ThemeLibrary {
 
   async duplicate({ id, name }: ParamsOf<'themes.duplicate'>): Promise<Theme> {
     await this.#start()
-    if (id === BUILT_IN_THEME_ID) return this.save({ theme: syntaxSource(name) })
+    const shipped = builtInTheme(id)
+    if (shipped) {
+      const [program] = Object.values(shipped.programs)
+      return this.save({
+        theme: { ...(JSON.parse(shipped.source) as Record<string, unknown>), name },
+        ...(program === undefined ? {} : { program }),
+      })
+    }
     return this.#one(async () => {
       const own = this.#need(id)
       let raw: unknown
@@ -413,13 +419,14 @@ export class ThemeLibrary {
   #idFor(entry: string): string | undefined {
     const bare = entry.replace(/\.json$/i, '')
     const id = isThemeId(bare) ? bare : themeId(bare)
-    if (id !== BUILT_IN_THEME_ID && !this.#known.has(id)) return id
-    return this.#unused(id === BUILT_IN_THEME_ID ? `my-${id}` : id)
+    if (!isBuiltInTheme(id) && !this.#known.has(id)) return id
+    return this.#unused(isBuiltInTheme(id) ? `my-${id}` : id)
   }
 
   async #read(id: string, place: Place): Promise<Theme | undefined> {
     const folder = place.folder ? path.join(this.folder, place.entry) : this.folder
     const file = place.folder ? THEME_FILE : place.entry
+    const at = place.folder ? `${place.entry}/${THEME_FILE}` : place.entry
     const problems: ThemeProblem[] = []
     const wrong = (name: string, reason: string) =>
       void problems.push({ file: name.slice(0, 200), reason, kind: 'error' })
@@ -428,10 +435,13 @@ export class ThemeLibrary {
     if (read === 'ENOENT') return undefined
     if (typeof read === 'string') {
       wrong(file, read)
-      return readTheme(
-        { id, file, source: undefined, problems },
-        hash.update(read).digest('hex').slice(0, 16),
-      )
+      return {
+        ...readTheme(
+          { id, file, source: undefined, problems },
+          hash.update(read).digest('hex').slice(0, 16),
+        ),
+        path: at,
+      }
     }
     const source = read.toString('utf8').replace(/^\uFEFF/, '')
     hash.update(source)
@@ -468,10 +478,13 @@ export class ThemeLibrary {
           })
       }
     }
-    return readTheme(
-      { id, file, source, programs, pictures, problems },
-      hash.digest('hex').slice(0, 16),
-    )
+    return {
+      ...readTheme(
+        { id, file, source, programs, pictures, problems },
+        hash.digest('hex').slice(0, 16),
+      ),
+      path: at,
+    }
   }
 
   #pictureFault(data: Buffer, bytes: number): string | undefined {
@@ -579,18 +592,19 @@ export class ThemeLibrary {
   }
 
   #free(id: string): void {
-    if (id === BUILT_IN_THEME_ID)
+    const shipped = builtInTheme(id)
+    if (shipped)
       throw new ThemeRefusedError(
-        'Syntax is the app’s own look and stays as it is. Make a copy of it instead.',
+        `${shipped.name} comes with the app and stays as it is. Make a copy of it instead.`,
       )
     if (!isThemeId(id)) throw new ThemeRefusedError(`"${id}" cannot be a theme's id.`)
   }
 
   #unused(id: string): string {
-    if (!this.#known.has(id) && id !== BUILT_IN_THEME_ID) return id
+    if (!this.#known.has(id) && !isBuiltInTheme(id)) return id
     for (let count = 2; ; count += 1) {
       const next = `${id.slice(0, 40 - `-${count}`.length).replace(/-$/, '')}-${count}`
-      if (!this.#known.has(next)) return next
+      if (!this.#known.has(next) && !isBuiltInTheme(next)) return next
     }
   }
 
