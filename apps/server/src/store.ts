@@ -99,6 +99,13 @@ const COMPUTER_USE_SETTING = 'computer-use'
 const REPLY_FIRST_SETTING = 'agent-note-reply-first'
 const LIMIT_SNAPSHOT_SETTING = 'limit-snapshot'
 const CLI_VERSIONS_SETTING = 'cli-versions'
+/**
+ * When the user put a thread away, or NULL. Archive settles a chat; `closed_at` is set only for
+ * chats imported as archived and by releases before that. A chat the app settled on its own,
+ * for inactivity or a merged change request, is not put away.
+ */
+const ARCHIVED_AT = `COALESCE(closed_at, CASE
+  WHEN lifecycle_state = 'settled' AND lifecycle_reason = 'manual' THEN lifecycle_at END)`
 const INSTALL_SIGN_INS_SETTING = 'install-sign-ins'
 const AUTOMATIC_BACKGROUND_MODEL_PREFERENCE: BackgroundModelPreference = Object.freeze({
   mode: 'automatic',
@@ -3536,7 +3543,9 @@ export class Store {
         count('SELECT freelist_count AS count FROM pragma_freelist_count') *
         count('SELECT page_size AS count FROM pragma_page_size'),
       threads: count('SELECT count(*) AS count FROM threads'),
-      closedThreads: count('SELECT count(*) AS count FROM threads WHERE closed_at IS NOT NULL'),
+      closedThreads: count(
+        `SELECT count(*) AS count FROM threads WHERE ${ARCHIVED_AT} IS NOT NULL`,
+      ),
       events: count(
         this.#threadDeletes.pending.size === 0
           ? 'SELECT count(*) AS count FROM events'
@@ -3550,12 +3559,13 @@ export class Store {
     this.#transaction(() => this.#writeHistoryArchive(destination))
   }
 
-  /** No automatic retention: preview the exact eligible closed tasks before applying. */
+  /** No automatic retention: preview the exact eligible archived tasks before applying. */
   historyCleanupCandidates(before: number): string[] {
     if (!Number.isFinite(before) || before <= 0) throw new Error('cleanup requires a valid date')
     return sqliteRows<{ id: string }>(
       this.#db.prepare(
-        'SELECT id FROM threads WHERE closed_at < ? AND worktree_path IS NULL ORDER BY closed_at, id',
+        `SELECT id FROM threads WHERE ${ARCHIVED_AT} < ? AND worktree_path IS NULL
+         ORDER BY ${ARCHIVED_AT}, id`,
       ),
       before,
     ).map((row) => row.id)

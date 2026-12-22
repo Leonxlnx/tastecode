@@ -89,6 +89,36 @@ async function checkpointed() {
   return { root, repo, store, commits, checkpoint, refs, prune, thread }
 }
 describe('history maintenance', () => {
+  it('previews and removes the chats the user archived, not those settled for them', async () => {
+    const { store, root } = setup()
+    for (const id of ['archived', 'quiet'])
+      store.addThread({ id, projectPath: root, provider: 'codex', title: id, createdAt: 1 })
+    // What Archive does in the app.
+    store.settleThread('archived', 'manual', 2_000)
+    store.settleThread('quiet', 'inactivity', 2_000)
+    expect(store.historyStorage().closedThreads).toBe(3)
+    store.close()
+
+    const lines: string[] = []
+    const run = (...args: string[]) =>
+      runHistoryCli(['prune', ...args], { HARNESS_DATA_DIR: root }, (line) => lines.push(line))
+    await run('--before', '2099-01-01')
+    expect(JSON.parse(lines.at(-1)!)).toEqual({
+      dryRun: true,
+      closedTasks: 2,
+      threadIds: ['archived', 'old'],
+    })
+    await run('--before', '2099-01-01', '--archive', path.join(root, 'pruned.ndjson'), '--apply')
+    const reopened = new Store(path.join(root, 'tastecode.db'))
+    try {
+      expect(reopened.thread('archived')).toBeUndefined()
+      expect(reopened.thread('quiet')).toBeDefined()
+      expect(reopened.thread('active')).toBeDefined()
+    } finally {
+      reopened.close()
+    }
+  })
+
   it('exports real rows, previews cleanup, then removes only closed tasks without a checkout', async () => {
     const { store, root } = setup()
     expect(store.historyStorage()).toMatchObject({ threads: 3, closedThreads: 2, events: 3 })
@@ -220,7 +250,7 @@ describe('history maintenance', () => {
     store.close()
     const output: string[] = []
     await prune((line) => output.push(line))
-    expect(output.join('\n')).toContain('Removed 1 closed tasks')
+    expect(output.join('\n')).toContain('Removed 1 archived tasks')
     expect(thread('old')).toBeUndefined()
     expect(refs()).toEqual([commits.active])
   })

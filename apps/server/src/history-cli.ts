@@ -14,8 +14,9 @@ export const HISTORY_HELP = `History commands:
   harness history prune --before <YYYY-MM-DD> --archive <new-file.ndjson> --apply
   harness history compact
 
-Prune previews eligible closed tasks by default. Applying it first saves their
-history to a new archive. Active tasks and tasks with private checkouts stay.
+Prune previews the tasks you archived before that date, by default. Applying it
+first saves their history to a new archive. All other tasks and tasks with
+private checkouts stay.
 Close ${PRODUCT_NAME} and its core server before using history commands.
 Archives contain conversation records, not a backup of workspace files.
 Compact removes streamed text fragments that completed messages already contain,
@@ -162,7 +163,7 @@ export async function runHistoryCli(
       }
     }
     store.reclaimHistorySpace()
-    output(`Removed ${count} closed tasks. History archive: ${path.resolve(archive)}`)
+    output(`Removed ${count} archived tasks. History archive: ${path.resolve(archive)}`)
     if (cleanupErrors.length)
       throw new AggregateError(
         cleanupErrors,
