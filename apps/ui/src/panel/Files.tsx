@@ -1190,15 +1190,27 @@ function Viewer({
   const [url, setUrl] = useState<string | null>(null)
   const editor = useRef<EditorHandle>(null)
   const [dirty, setDirty] = useState(false)
-  const [state, setState] = useState<'saving' | 'leaving' | 'changed' | 'failed' | null>(null)
+  const [state, setState] = useState<
+    'saving' | 'leaving' | 'changed' | 'letters' | 'failed' | null
+  >(null)
   const mtime = useRef<number | undefined>(undefined)
+  /** What the file is written in, where that isn't UTF-8: a save keeps to it. */
+  const [encoding, setEncoding] = useState<FileView['encoding']>()
+  const encodingNow = useRef(encoding)
   const dirtyNow = useRef(false)
   const then = useRef<() => void>(onBack)
   const text = view?.kind === 'text'
   const editable = text && !view.truncated
 
+  /** The file as it was just read or written: what the next save goes by. */
+  const onDisk = (now: Pick<FileView, 'mtime' | 'encoding'>) => {
+    mtime.current = now.mtime
+    encodingNow.current = now.encoding
+    setEncoding(now.encoding)
+  }
+
   useEffect(() => {
-    mtime.current = view?.mtime
+    if (view) onDisk(view)
   }, [view])
 
   useEffect(() => {
@@ -1220,25 +1232,26 @@ function Viewer({
       if (fresh.kind !== 'text' || fresh.truncated || fresh.mtime === mtime.current) return
       if (dirtyNow.current) return
       editor.current?.load(fresh.text ?? '')
-      mtime.current = fresh.mtime
+      onDisk(fresh)
     }
     window.addEventListener('focus', check)
     return () => window.removeEventListener('focus', check)
   }, [active, editable, path])
 
-  const save = async (force = false) => {
+  const save = async (force = false, utf8 = false) => {
     const handle = editor.current
     if (!handle || !editable) return false
     const now = handle.text()
+    const written = utf8 ? undefined : encodingNow.current
     setState('saving')
-    const done = await writeFile(path, now, force ? undefined : mtime.current)
+    const done = await writeFile(path, now, force ? undefined : mtime.current, written)
     if (done.ok) {
-      mtime.current = done.mtime
+      onDisk({ mtime: done.mtime, encoding: written })
       handle.saved(now)
       setState(null)
       return true
     }
-    setState(done.error === 'changed' ? 'changed' : 'failed')
+    setState(done.error === 'changed' || done.error === 'letters' ? done.error : 'failed')
     return false
   }
 
@@ -1246,7 +1259,7 @@ function Viewer({
     const fresh = await readFile(path)
     if (fresh.kind === 'text') {
       editor.current?.load(fresh.text ?? '')
-      mtime.current = fresh.mtime
+      onDisk(fresh)
     }
     setState(null)
   }
@@ -1258,13 +1271,13 @@ function Viewer({
       const fresh = await readFile(path)
       if (fresh.kind !== 'text' || fresh.truncated) return null
       editor.current?.load(fresh.text ?? '')
-      mtime.current = fresh.mtime
+      onDisk(fresh)
       return fresh.text ?? ''
     },
     restore: async (before) => {
-      const done = await writeFile(path, before)
+      const done = await writeFile(path, before, undefined, encodingNow.current)
       if (!done.ok) return false
-      mtime.current = done.mtime
+      onDisk({ mtime: done.mtime, encoding: encodingNow.current })
       editor.current?.load(before)
       return true
     },
@@ -1358,6 +1371,13 @@ function Viewer({
               Overwrite
             </button>
           </span>
+        ) : state === 'letters' ? (
+          <span className="yl-view__question" role="alert">
+            Some letters don't fit
+            <button className="yl-view__action" data-ink onClick={() => void save(false, true)}>
+              Save as UTF-8
+            </button>
+          </span>
         ) : (
           <>
             {state === 'failed' ? (
@@ -1416,6 +1436,7 @@ function Viewer({
                 path={path}
                 text={view.text ?? ''}
                 readOnly={!editable}
+                encoding={encoding}
                 place={place}
                 autoFocus={autoFocus}
                 onDirty={setDirty}

@@ -79,7 +79,15 @@ export type ClientMessage =
   | { type: 'fs.list'; id: string; path: string }
   | { type: 'fs.files'; id: string; path: string }
   | { type: 'fs.read'; id: string; path: string }
-  | { type: 'fs.write'; id: string; path: string; text: string; mtime?: number }
+  | {
+      type: 'fs.write'
+      id: string
+      path: string
+      text: string
+      mtime?: number
+      /** As `fs.file` gave it: the text is written back in the encoding it was read in. */
+      encoding?: 'windows-1252'
+    }
   | { type: 'fs.create'; id: string; path: string; dir: boolean }
   | { type: 'fs.rename'; id: string; from: string; to: string }
   | { type: 'fs.copy'; id: string; from: string; to: string }
@@ -269,6 +277,8 @@ export type HostMessage =
       data?: Uint8Array
       mime?: string
       mtime?: number
+      /** The text isn't UTF-8 and was read as this. */
+      encoding?: 'windows-1252'
     }
   | { type: 'fs.done'; id: string; ok: boolean; error?: string; mtime?: number }
   | ({

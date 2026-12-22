@@ -25,6 +25,7 @@ import type {
 } from '@yolren/contracts'
 import { GitError, gitFile, runGit } from '@harness/proc/git'
 import { systemProgram } from '@harness/proc/locate'
+import { decodeText, encodeText, type OldEncoding } from './text-encoding'
 
 const execFileAsync = promisify(execFile)
 /** Runs a program that comes with the system, by its full path. */
@@ -179,16 +180,11 @@ export async function readForView(path: string) {
   }
   const handle = await open(path, 'r')
   try {
-    const buffer = Buffer.alloc(Math.min(size, TEXT_CAP))
-    await handle.read(buffer, 0, buffer.length, 0)
+    const room = Buffer.alloc(Math.min(size, TEXT_CAP))
+    const buffer = room.subarray(0, (await handle.read(room, 0, room.length, 0)).bytesRead)
     if (looksBinary(buffer)) return { kind: 'binary' as const, size }
-    return {
-      kind: 'text' as const,
-      size,
-      text: buffer.toString('utf8'),
-      truncated: size > TEXT_CAP,
-      mtime,
-    }
+    const truncated = size > TEXT_CAP
+    return { kind: 'text' as const, size, ...decodeText(buffer, truncated), truncated, mtime }
   } finally {
     await handle.close()
   }
@@ -210,8 +206,16 @@ const taken = (path: string) =>
     () => false,
   )
 
-export async function writeText(path: string, text: string, mtime?: number): Promise<Done> {
+/** `encoding`: the one the file was read in, unless UTF-8; `'letters'` when it can't hold the text. */
+export async function writeText(
+  path: string,
+  text: string,
+  mtime?: number,
+  encoding?: OldEncoding,
+): Promise<Done> {
   try {
+    const bytes = encodeText(text, encoding)
+    if (!bytes) return { ok: false, error: 'letters' }
     if (mtime !== undefined) {
       const now = await stat(path).then(
         (info) => info.mtimeMs,
@@ -219,7 +223,7 @@ export async function writeText(path: string, text: string, mtime?: number): Pro
       )
       if (now !== null && Math.abs(now - mtime) > 1) return { ok: false, error: 'changed' }
     }
-    await writeFile(path, text, 'utf8')
+    await writeFile(path, bytes)
     return { ok: true, mtime: (await stat(path)).mtimeMs }
   } catch (error) {
     return failed(error)

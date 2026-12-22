@@ -58,6 +58,7 @@ import { createPortal } from 'react-dom'
 import type { ChatItem, ChatSetup } from '@yolren/contracts'
 import { editSetup } from '../chat/editSetup'
 import { answerAsk, openChat, sendMessage, stopChat, useChat, useSummary } from '../chat/store'
+import type { FileView } from '../host'
 import { RunningIcon, SendIcon, SideChatIcon } from '../icons'
 import { bezier, reducedMotion } from '../pages/motion'
 import { baseName, relativeTo } from '../paths'
@@ -75,6 +76,7 @@ const readWrap = () => {
     return false
   }
 }
+const ENCODING_WORD = { 'windows-1252': 'Windows-1252' } as const
 const GOTO_CLOSE_MS = 100
 const FLASH_MS = 1100
 
@@ -559,6 +561,7 @@ export default function CodeEditor({
   path,
   text,
   readOnly,
+  encoding,
   autoFocus: autoFocusIn,
   onDirty,
   onSave,
@@ -569,6 +572,8 @@ export default function CodeEditor({
   path: string
   text: string
   readOnly: boolean
+  /** What the file is written in, where that isn't UTF-8. */
+  encoding?: FileView['encoding']
   autoFocus?: boolean
   onDirty: (dirty: boolean) => void
   onSave: () => void
@@ -987,6 +992,7 @@ export default function CodeEditor({
         </span>
         <span className="yl-status__text">{language}</span>
         <span className="yl-status__text">{ENDING_WORD[ending]}</span>
+        {encoding && <span className="yl-status__text">{ENCODING_WORD[encoding]}</span>}
         {readOnly && <span className="yl-status__text">Read only</span>}
       </div>
     </>

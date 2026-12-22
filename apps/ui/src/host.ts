@@ -224,12 +224,20 @@ const done = async (make: (id: string) => ClientMessage): Promise<Done> => {
   return answer
 }
 
-export const writeFile = (path: string, text: string, mtime?: number) =>
-  done((id) =>
-    mtime === undefined
-      ? { type: 'fs.write', id, path, text }
-      : { type: 'fs.write', id, path, text, mtime },
-  )
+export const writeFile = (
+  path: string,
+  text: string,
+  mtime?: number,
+  encoding?: FileView['encoding'],
+) =>
+  done((id) => ({
+    type: 'fs.write',
+    id,
+    path,
+    text,
+    ...(mtime === undefined ? {} : { mtime }),
+    ...(encoding ? { encoding } : {}),
+  }))
 
 export const createEntry = (path: string, dir: boolean) =>
   done((id) => ({ type: 'fs.create', id, path, dir }))
