@@ -107,6 +107,7 @@ import {
 } from './simulator/mcp.js'
 import { addProjectFolder, ProviderHistory, withOpenTurn } from './provider-history.js'
 import { HistoryRefreshSchedule } from './history-refresh-schedule.js'
+import { retryableLazy } from './retryable-lazy.js'
 import { STREAM_QUIET_BACKGROUND_WAIT_MS, StreamQuiet } from './stream-quiet.js'
 
 const SERVER_VERSION = '0.0.0'
@@ -340,8 +341,10 @@ export function startServer(
     setupTerminals.add(terminalId)
     return terminalId
   }
-  // The launch scan answers from what the last launch read while it reads again.
-  const providerService = import('./providers.js').then((providers) => {
+  // Loaded when first asked for, so that the server listens without it. The launch scan
+  // answers from what the last launch read while it reads again.
+  const providerService = retryableLazy(async () => {
+    const providers = await import('./providers.js')
     providers.keepScanIn({
       versions: {
         read: () => store.cliVersionSnapshot(),
@@ -557,7 +560,7 @@ export function startServer(
     // Its next message names the model the chat shows, so the chat must show this one.
     onModelSwitched: (threadId, model) =>
       adoptTurnSettings(threadId, { ...store.threadSettings(threadId), model }),
-    providerBinary: async (provider) => (await providerService).providerBinary(provider),
+    providerBinary: async (provider) => (await providerService()).providerBinary(provider),
     defaultSkillsRoot: defaultSkillsRoot(),
     onModelsChanged: (provider, agent, accountId) =>
       push.broadcast('models.changed', {
@@ -764,7 +767,7 @@ export function startServer(
       provider: 'codex',
       name: 'Codex',
       load: async (accountHome?: string) =>
-        (await import('@harness/adapter-codex')).createCodexHistorySource(
+        (await import('@harness/adapter-codex/history')).createCodexHistorySource(
           fromHome(accountHome, 'codex', (codexHome) => ({ codexHome })),
         ),
     },
@@ -772,7 +775,7 @@ export function startServer(
       provider: 'claude-code',
       name: 'Claude Code',
       load: async (accountHome?: string) =>
-        (await import('@harness/adapter-claude-code')).createClaudeHistorySource(
+        (await import('@harness/adapter-claude-code/history')).createClaudeHistorySource(
           fromHome(accountHome, 'claude-code', (configDir) => ({ configDir })),
         ),
     },
@@ -780,7 +783,7 @@ export function startServer(
       provider: 'grok',
       name: 'Grok',
       load: async (accountHome?: string) =>
-        (await import('@harness/adapter-grok')).createGrokHistorySource(
+        (await import('@harness/adapter-grok/history')).createGrokHistorySource(
           fromHome(accountHome, 'grok', (root) => ({ root })),
         ),
     },
@@ -822,8 +825,17 @@ export function startServer(
   }>
   /** Why a source failed to load, keyed by the id prefix of the chats it imports. */
   const unavailableHistory = new Map<string, unknown>()
+  const loadSources = async () => {
+    const results: PromiseSettledResult<ProviderHistorySource>[] = []
+    for (const { load } of historySources) {
+      results.push(...(await Promise.allSettled([load()])))
+      // A source's modules load in one go: requests are answered before the next one's do.
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    return results
+  }
   const loadHistoryService = () =>
-    Promise.allSettled(historySources.map(({ load }) => load())).then(
+    loadSources().then(
       (results) =>
         new ProviderHistory(
           store,
@@ -991,7 +1003,9 @@ export function startServer(
     if (backgroundStarted || historyClosing) return
     backgroundStarted = true
     clearTimeout(backgroundTimer)
-    void providerService.then(({ prewarmProviders }) => prewarmProviders()).catch(() => undefined)
+    void providerService()
+      .then(({ prewarmProviders }) => prewarmProviders())
+      .catch(() => undefined)
     startProviderHistory()
     // A previous run killed mid-session leaves git believing in checkouts that
     // are gone. Clearing that up at startup means the next session on that path
@@ -1505,7 +1519,7 @@ export function startServer(
         return (await pullRequestService()).images.image(parseParams(method, params).url)
 
       case 'providers.list': {
-        const providers = await (await providerService).detectProviders()
+        const providers = await (await providerService()).detectProviders()
         providerStatuses = providers
         return { providers }
       }

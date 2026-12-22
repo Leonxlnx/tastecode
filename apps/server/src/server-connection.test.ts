@@ -521,15 +521,15 @@ vi.mock('./provider-history.js', () => ({
     }
   },
 }))
-vi.mock('@harness/adapter-codex', () => ({ createCodexHistorySource: () => ({}) }))
-vi.mock('@harness/adapter-claude-code', () => ({ createClaudeHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-codex/history', () => ({ createCodexHistorySource: () => ({}) }))
+vi.mock('@harness/adapter-claude-code/history', () => ({ createClaudeHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-opencode/history', () => ({ createOpenCodeHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-cursor/history', () => ({ createCursorHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-pi/history', () => ({ createPiHistorySource: () => ({}) }))
 vi.mock('@harness/adapter-antigravity/history', () => ({
   createAntigravityHistorySource: () => ({}),
 }))
-vi.mock('@harness/adapter-grok', () => ({
+vi.mock('@harness/adapter-grok/history', () => ({
   createGrokHistorySource: () => {
     if (state.failGrokHistory) throw new Error('grok history failed')
     return {}
