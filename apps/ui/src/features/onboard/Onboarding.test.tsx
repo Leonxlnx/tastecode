@@ -88,7 +88,11 @@ vi.mock('../imports/ImportPicker', async () => {
     },
   }
 })
-vi.mock('../../settings/SignInScreen', () => ({ default: () => null }))
+vi.mock('../../settings/SignInScreen', () => ({
+  default: ({ terminal }: { terminal: { url?: string } }) => (
+    <p className="terminal">{terminal.url}</p>
+  ),
+}))
 vi.mock('../../icons', async (real) => ({
   ...(await real<typeof import('../../icons')>()),
   RunningIcon: () => null,
@@ -410,6 +414,50 @@ describe('the earlier chats step', () => {
       expect(host.querySelector('[aria-label="Codex, Try again"]')).not.toBeNull()
     } finally {
       fake.setup = was
+    }
+  })
+})
+
+describe('a sign-in that goes on for long', () => {
+  // The page can end in a code to paste back: the tile offered the page again and nothing else.
+  it('leads to the tool’s terminal, with the page it printed over it', async () => {
+    const was = { setup: fake.setup, agents: fake.agents }
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      fake.setup = {
+        ...was.setup,
+        roster: [{ id: 'codex', name: 'Codex', installed: true, added: true }],
+      }
+      fake.agents = {
+        ...was.agents,
+        agents: [
+          {
+            id: 'codex',
+            active: 'a',
+            login: 'terminal',
+            accounts: [
+              {
+                id: 'a',
+                signedIn: false,
+                signingIn: 'browser',
+                signInTerminal: { output: 'Go to it', offset: 0, url: 'https://example.test/go' },
+              },
+            ],
+          },
+        ],
+      }
+      state.goToStep('agents')
+      draw()
+      expect(button('Details')).toBeUndefined()
+      act(() => vi.advanceTimersByTime(10_000))
+      press('Details')
+      await vi.waitFor(() =>
+        expect(host.querySelector('.terminal')?.textContent).toBe('https://example.test/go'),
+      )
+    } finally {
+      vi.useRealTimers()
+      fake.setup = was.setup
+      fake.agents = was.agents
     }
   })
 })

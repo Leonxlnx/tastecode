@@ -505,6 +505,28 @@ describe('agents service', () => {
     resetInstalls()
   })
 
+  it('leaves the page to a CLI that opens it itself, and keeps its address', async () => {
+    for (const itself of [false, true]) {
+      resetInstalls()
+      const opened: string[] = []
+      vi.stubGlobal('window', { open: (url: string) => opened.push(url) })
+      const { service, transport, agent } = start((state) => {
+        const setup = state.providers.find((one) => one.id === 'pi')!.setup!
+        setup.loginOpensBrowser = itself
+      })
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      service.handle({ type: 'agents.signIn', agent: 'pi', account: 'default' })
+      await settle()
+      const page = 'https://example.test/oauth/authorize?state=1'
+      transport.emit('terminal.output', { terminalId: 'login-term', data: `Go to ${page}\r\n` })
+      await settle()
+      expect(opened).toEqual(itself ? [] : [page])
+      expect(agent('pi')?.accounts[0]?.signInTerminal?.url).toBe(page)
+    }
+    resetInstalls()
+  })
+
   // agy goes on into its own session once signed in: its terminal never ended by itself, and
   // the row said "Signing in" until Cancel.
   it('ends a CLI sign-in whose tool stays open once the account reads signed in', async () => {

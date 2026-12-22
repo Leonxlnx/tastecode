@@ -3,7 +3,8 @@
  * of every source with its accounts, sign-ins, limits, models, efforts and permission modes,
  * sent as `agents.state` whenever any of it changes. Sign-in runs the provider's own flow:
  * an in-app OAuth page (`auth.startLogin`) or its CLI in a server-side terminal
- * (`providers.launch`, dev's provider-install.ts), whose first sign-in link is opened.
+ * (`providers.launch`, dev's provider-install.ts), whose first sign-in link is opened unless
+ * that CLI opens its page itself.
  */
 import { RESET_REREAD, resetRereadDue, type ResetReread, type ResetWatch } from './reset-reread'
 import type { Agent, SignInTerminal } from '@yolren/contracts'
@@ -346,11 +347,16 @@ export function createAgentsService(deps: {
       say()
       return
     }
-    // The provider's CLI signs in, in a terminal on the server; its first link is opened.
+    // The provider's CLI signs in, in a terminal on the server; its first link is opened. One
+    // that opens its page itself has the link only kept, or one press made two browser tabs.
     signing.set(key, { phase: 'starting', cli: true })
     say()
     try {
-      await beginLogin(connection.transport, target(source, account), openUrl)
+      await beginLogin(
+        connection.transport,
+        target(source, account),
+        setup.loginOpensBrowser === true ? () => undefined : openUrl,
+      )
     } catch (error) {
       signing.delete(key)
       fail(key, message(error))
