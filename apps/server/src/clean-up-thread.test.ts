@@ -7,6 +7,7 @@ import { CleanUpThread } from './clean-up-thread.js'
 import { CleanUps, type CleanUpName } from './clean-ups.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
+import { ThreadDeletes } from './thread-deletes.js'
 
 const roots: string[] = []
 const stores: Store[] = []
@@ -86,6 +87,7 @@ it('does every clean-up of a start in a thread of its own', async () => {
     db.exec("DELETE FROM app_settings WHERE key = 'superseded-events-cleanup'")
   })
   const own = ownSteps()
+  const reads = vi.spyOn(ThreadDeletes.prototype, 'followMarks')
   const written: number[] = []
   // The server writes while the thread does: neither fails for the other.
   const pause = async () => {
@@ -95,6 +97,7 @@ it('does every clean-up of a start in a thread of its own', async () => {
   await store.cleanUpSupersededEvents(pause)
   await store.removeQueuedTurnLog(pause)
   expect(own('replacedImports') + own('supersededEvents') + own('queuedTurnLog')).toBe(0)
+  expect(reads).not.toHaveBeenCalled()
   expect(written.length).toBeGreaterThan(1)
   expect(store.history('kept').map(({ event }) => event)).toEqual([
     message('kept-1', 'stays'),

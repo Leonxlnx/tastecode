@@ -2566,8 +2566,9 @@ export class Store {
         const began = performance.now()
         let step = quick ? undefined : await thread.step(name)
         if (this.#closed) break
-        if (step) this.#threadDeletes.followMarks()
-        else step = here.step(name)
+        step ??= here.step(name)
+        // Only then: any look into the database can wait for the disk the thread is busy with.
+        if (name === 'deletedChats') this.#threadDeletes.followMarks()
         removed += step.removed
         if (!step.more) break
         quick &&= steps < QUICK_DELETE_STEPS && performance.now() - began < 2 * STEP_MS
