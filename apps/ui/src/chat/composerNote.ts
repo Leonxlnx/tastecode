@@ -64,3 +64,16 @@ export const goneFolderNote = (folder: string) =>
 /** Said after a send that didn't go because attached files can't be read (outgoing.ts). */
 export const unreadNote = (names: readonly string[]) =>
   `This message wasn’t sent: ${names.map((name) => `“${name}”`).join(', ')} can’t be read any more. Add ${names.length > 1 ? 'them' : 'it'} again.`
+
+/** What was typed, short enough for a line. */
+const said = (text: string) => `“${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}”`
+
+/** Said when /model names none of the agent's models, or words that several have. */
+export const modelNote = (typed: string, several: boolean) =>
+  `${several ? `${said(typed)} fits more than one model.` : `No model called ${said(typed)}.`} Type /model to see them all.`
+
+/** Said when /effort names no level of the model in use, or none at all. */
+export const effortNote = (model: string, typed: string, levels: readonly string[]) =>
+  typed
+    ? `${model || 'This model'} has no ${said(typed)} level. Its levels: ${levels.join(', ')}.`
+    : `Type a level after /effort: ${levels.join(', ')}.`

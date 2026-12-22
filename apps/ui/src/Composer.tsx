@@ -83,7 +83,14 @@ import {
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
-import { askLost, composerNote, goneFolderNote, unreadNote } from './chat/composerNote'
+import {
+  askLost,
+  composerNote,
+  effortNote,
+  goneFolderNote,
+  modelNote,
+  unreadNote,
+} from './chat/composerNote'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
@@ -127,8 +134,8 @@ import {
   canRun,
   carryEffort,
   effortName,
-  findModel,
   modelById,
+  modelsNamed,
   rememberModel,
   startModel,
   usable,
@@ -420,6 +427,8 @@ export function Composer({
   const serverFailed = useServerStartFailure() !== null
   // The attachments that kept the last message from going, by name, until the next send.
   const [unread, setUnread] = useState<string[]>([])
+  // Why a command did nothing, until the words change.
+  const [commandNote, setCommandNote] = useState<string | null>(null)
   const { hold, unsent } = useHeldSend({
     parts,
     ready: ready && chatRead,
@@ -546,6 +555,7 @@ export function Composer({
   const sync = () => {
     const box = field.current
     if (!box) return
+    setCommandNote(null)
     if (box.textContent === '' && !box.querySelector('.yl-inline')) box.replaceChildren()
     const chips = [...box.querySelectorAll<HTMLElement>('.yl-inline')]
     for (const chip of chips) if (!shown.current.has(Number(chip.dataset['id']))) growIn(chip)
@@ -590,7 +600,9 @@ export function Composer({
     if (go) form.current?.requestSubmit()
   }
 
-  const runOwn = (text: string) => {
+  /** Runs one of Yolren's own commands. False: it isn't one. 'kept': it named nothing there is,
+      so nothing was changed; a note says so and the words stay to be corrected. */
+  const runOwn = (text: string): false | 'done' | 'kept' => {
     const own = ownCommand(text, !!chat, context)
     if (!own) return false
     const { name, rest } = own
@@ -606,7 +618,7 @@ export function Composer({
       const cwd = chat ? chat.cwd : folder
       if (!agent || !cwd) {
         setParallelNote(NEEDS_FOLDER)
-        return true
+        return 'done'
       }
       setParallelNote('…')
       void runParallel(rest, {
@@ -632,21 +644,29 @@ export function Composer({
       setPicker({ fromKeys: true })
     } else if (name === 'model') {
       // One of the agent in use's models, by its id, its name or a part of its name.
-      const named = runner ? findModel(runner, rest) : undefined
-      const id = runner && named ? pickerModel(runner.id, named.id) : null
-      if (id) {
-        setModel(id)
-        rememberModel(id)
-        choose({ model: id })
+      const named = runner ? modelsNamed(runner, rest) : []
+      const id = runner && named.length === 1 ? pickerModel(runner.id, named[0]!.id) : null
+      if (!id) {
+        setCommandNote(modelNote(rest.trim(), named.length > 1))
+        return 'kept'
       }
+      setModel(id)
+      rememberModel(id)
+      choose({ model: id })
     } else if (name === 'effort') {
-      const named = inUse.efforts.find((one) => one === rest.trim().toLowerCase())
-      if (named) {
-        setEffort(named)
-        choose({ effort: named })
+      // A level by its own word or by the name its picker shows.
+      const typed = rest.trim().toLowerCase()
+      const named = inUse.efforts.find(
+        (one) => one.toLowerCase() === typed || effortName(one).toLowerCase() === typed,
+      )
+      if (!named) {
+        setCommandNote(effortNote(inUse.name, rest.trim(), inUse.efforts.map(effortName)))
+        return 'kept'
       }
+      setEffort(named)
+      choose({ effort: named })
     }
-    return true
+    return 'done'
   }
 
   const placeFor = (at?: Range | null) => {
@@ -789,6 +809,7 @@ export function Composer({
   const send = (e: FormEvent) => {
     e.preventDefault()
     setUnread([])
+    setCommandNote(null)
     const steer = steering.current && working
     steering.current = false
     // One of Yolren's own commands: done here, and the box cleared.
@@ -797,7 +818,9 @@ export function Composer({
       : ''
     const goal = /^\/goal\s+([\s\S]+)$/.exec(words.trim())
     const goalText = goal && goal[1]!.trim().toLowerCase() !== 'clear' ? goal[1]!.trim() : ''
-    if (!goalText && words.startsWith('/') && runOwn(words)) {
+    const own = !goalText && words.startsWith('/') && runOwn(words)
+    if (own === 'kept') return
+    if (own) {
       field.current?.replaceChildren()
       setParts([])
       setSlash(null)
@@ -1028,6 +1051,10 @@ export function Composer({
         <p className="yl-chat__note" role="alert">
           {unreadNote(unread)}
         </p>
+      ) : commandNote ? (
+        <p className="yl-chat__note" role="status">
+          {commandNote}
+        </p>
       ) : note === 'folder-gone' ? (
         <p className="yl-chat__note" role="alert">
           {goneFolderNote(goneFolder)}
@@ -1179,9 +1206,13 @@ export function Composer({
                 const before = lineBefore(e.currentTarget) ?? ''
                 const inline = /(?:^|\s)(\/(model|effort|rename)\s+(\S[^/]*?))\s*$/.exec(before)
                 const whole = (e.currentTarget.textContent ?? '').trim()
-                if (inline && whole !== inline[1]!.trim() && runOwn(inline[1]!.trim())) {
-                  replaceBefore(before.length - before.lastIndexOf(inline[1]!), '')
-                  return
+                // Said once that it names nothing: Enter again sends the words as they are
+                // ("what does /effort do" is a message, not a command).
+                if (inline && whole !== inline[1]!.trim() && !commandNote) {
+                  const own = runOwn(inline[1]!.trim())
+                  if (own === 'done')
+                    replaceBefore(before.length - before.lastIndexOf(inline[1]!), '')
+                  if (own) return
                 }
                 e.currentTarget.closest('form')?.requestSubmit()
                 return
