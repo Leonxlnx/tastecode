@@ -14,6 +14,7 @@ import type {
 import { isBackgroundWorkspace } from './background-workspace.js'
 import { settleTimes, type SavedMoment } from './estimated-times.js'
 import { withoutCreatifyNote } from './creatify.js'
+import { withKeptPictures } from './imported-pictures.js'
 import {
   Store,
   type ProviderHistoryEntry,
@@ -110,6 +111,8 @@ export class ProviderHistory {
       grew?(threadIds: string[]): void
       log(message: string): void
       accountHome?(threadId: string): string | undefined
+      /** Where the pictures of saved prompts are kept. Absent: they stay in the chat's rows. */
+      attachmentsDir?: string
     },
   ) {
     for (const entry of store.providerHistories()) this.#remember(entry)
@@ -866,13 +869,20 @@ export class ProviderHistory {
                 updatedAt: current.session.updatedAt,
               }
             : undefined
-        const entries = await importedEventsInSlices(
-          thread.continuedFrom === undefined || duplicateId === threadId
-            ? events
-            : turnsSince(events, thread.createdAt),
-          threadId,
-          local,
-          await estimated(threadId),
+        // After the chat's own prompts were matched: that goes by how the provider saved them.
+        const keepPictures = (rows: ProviderHistoryEntry[]) =>
+          withKeptPictures(rows, this.hooks.attachmentsDir, (message) =>
+            this.hooks.log(`[history] ${message}`),
+          )
+        const entries = await keepPictures(
+          await importedEventsInSlices(
+            thread.continuedFrom === undefined || duplicateId === threadId
+              ? events
+              : turnsSince(events, thread.createdAt),
+            threadId,
+            local,
+            await estimated(threadId),
+          ),
         )
         // Work went on while this one was sliced: a turn began here, or the chat went.
         const proceed = () =>
@@ -905,11 +915,13 @@ export class ProviderHistory {
           await this.store.mergeProviderHistoryInSlices(
             duplicateId,
             current.session.revision,
-            await importedEventsInSlices(
-              events,
-              duplicateId,
-              [...local, ...duplicateLocal],
-              await estimated(duplicateId),
+            await keepPictures(
+              await importedEventsInSlices(
+                events,
+                duplicateId,
+                [...local, ...duplicateLocal],
+                await estimated(duplicateId),
+              ),
             ),
             { proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
           )
@@ -1549,21 +1561,28 @@ function sameNamedFiles(local: readonly string[], native: readonly string[]): bo
  * every saved path is one the prompt had, and each picture stands for one of the rest,
  * which has to be a picture too. Otherwise two prompts with the same words, one with a
  * text file and one with an image, would be taken for one and a turn would be dropped.
+ * OpenCode saves the bytes of a PDF as well.
  */
 function sameAttachments(local: readonly string[], native: readonly string[]): boolean {
   if (local.length !== native.length) return false
   const unmatched = [...local]
   let pictures = 0
+  let documents = 0
   for (const saved of native) {
     if (saved.startsWith('data:')) {
-      pictures += 1
+      if (saved.startsWith('data:application/pdf')) documents += 1
+      else pictures += 1
       continue
     }
     const at = unmatched.indexOf(saved)
     if (at === -1) return false
     unmatched.splice(at, 1)
   }
-  return unmatched.length === pictures && unmatched.every(isPicture)
+  return (
+    unmatched.length === pictures + documents &&
+    unmatched.filter(isPicture).length === pictures &&
+    unmatched.filter((file) => /\.pdf$/i.test(file)).length === documents
+  )
 }
 
 const PICTURE = /\.(?:png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?)$/i

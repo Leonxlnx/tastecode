@@ -824,6 +824,11 @@ export function startServer(
   }>
   /** Why a source failed to load, keyed by the id prefix of the chats it imports. */
   const unavailableHistory = new Map<string, unknown>()
+  /** Files of chats from other apps, kept here so that a chat has them if that app goes. */
+  const importedAttachments = path.join(
+    databasePath === ':memory:' ? os.tmpdir() : path.dirname(databasePath),
+    'imported-attachments',
+  )
   const loadHistoryService = () =>
     Promise.allSettled(historySources.map(({ load }) => load())).then(
       (results) =>
@@ -849,6 +854,7 @@ export function startServer(
             isBusy: (threadId) => orchestrator.isTurnRunning(threadId),
             worksInBackground: (threadId) => orchestrator.hasBackgroundWork(threadId),
             canImport: () => historySessionStarts === 0,
+            attachmentsDir: importedAttachments,
             changed: (threadIds) => {
               if (!historyClosing) {
                 lifecycleScheduler.changed()
@@ -1122,10 +1128,9 @@ export function startServer(
     offered: providerOffered,
     readers: [
       // OpenCode's saved chats come from its history source, like the other providers'.
-      createT3CodeReader({
-        attachmentsDir: path.join(path.dirname(databasePath), 'imported-attachments'),
-      }),
+      createT3CodeReader({ attachmentsDir: importedAttachments }),
     ],
+    attachmentsDir: importedAttachments,
     changed: (threadIds) => {
       lifecycleScheduler.changed()
       push.broadcast('providerHistory.changed', { threadIds })

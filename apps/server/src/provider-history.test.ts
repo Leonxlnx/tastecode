@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  symlinkSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { DomainEvent, ProviderHistorySession, ProviderHistorySource } from '@harness/contracts'
@@ -660,6 +668,60 @@ describe('provider history integration', () => {
         .filter((item) => item.role === 'user')
         .map((item) => item.attachments),
     ).toEqual([['/tmp/attachments/a-image.jpg']])
+  })
+
+  it('keeps a picture of a saved prompt as a file, the same one when the chat is read again', async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'pictures-'))
+    try {
+      const withPicture = (events: DomainEvent[]) =>
+        events.map((event) =>
+          event.type === 'item.completed' && event.item.role === 'user'
+            ? {
+                ...event,
+                item: {
+                  ...event.item,
+                  attachments: ['data:image/png;base64,iVBORw0KGgo=', '/work/notes.txt'],
+                },
+              }
+            : event,
+        )
+      const { history, source, hooks } = setup()
+      Object.assign(hooks, { attachmentsDir: folder })
+      vi.mocked(source.read).mockResolvedValue(withPicture(transcript('native', 'Answer')))
+      await history.refresh()
+      const id = 'external:codex:native'
+      await history.load(id)
+      const [prompt] = messages(id)
+      const [picture, notes] = prompt!.attachments!
+      expect(path.dirname(path.dirname(picture!))).toBe(folder)
+      expect(readFileSync(picture!).toString('base64')).toBe('iVBORw0KGgo=')
+      expect(notes).toBe('/work/notes.txt')
+
+      const seq = store.lastSeq(id)
+      vi.mocked(source.list).mockResolvedValue([{ ...metadata(), revision: 'later' }])
+      await history.refresh()
+      await history.load(id)
+      expect(source.read).toHaveBeenCalledTimes(2)
+      expect(store.lastSeq(id)).toBe(seq)
+    } finally {
+      rmSync(folder, { recursive: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('knows a prompt again whose PDF the provider saved the bytes of', () => {
+    const withFile = (events: DomainEvent[], attachment: string) =>
+      events.map((event) =>
+        event.type === 'item.completed' && event.item.role === 'user'
+          ? { ...event, item: { ...event.item, attachments: [attachment] } }
+          : event,
+      )
+    const saved = withFile(transcript('native', 'Answer'), 'data:application/pdf;base64,JVBE')
+    const shown = (attachment: string) =>
+      importedEvents(saved, 'local', withFile(transcript('local', 'Answer'), attachment)).filter(
+        ({ event }) => event.type === 'item.completed',
+      )
+    expect(shown('/work/plan.pdf')).toHaveLength(0)
+    expect(shown('/work/plan.png')).toHaveLength(2)
   })
 
   it('recognizes a steer that the provider saved as a turn of its own', async () => {
