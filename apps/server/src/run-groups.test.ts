@@ -12,6 +12,7 @@ import {
   RUN_STOPPED_BEFORE_START,
   RunGroups,
   runGroupsEnabled,
+  runName,
   type RunCheckout,
   type RunGroupStarts,
 } from './run-groups.js'
@@ -58,10 +59,12 @@ function chats(repo: string, trees: string) {
   const statuses = new Map<string, ThreadInboxStatus>()
   const prompts: Array<{ threadId: string; prompt: string }> = []
   const failing = new Set<number>()
+  const names: string[] = []
   let started = 0
   const starts: RunGroupStarts = {
-    async startChat({ baseRef }) {
+    async startChat({ baseRef, name }) {
       const position = started++
+      names.push(name)
       if (failing.has(position)) throw new Error('Grok is not installed.')
       const threadId = `thread-${position}`
       const tree = await createWorktree(repo, threadId, trees, baseRef)
@@ -101,6 +104,7 @@ function chats(repo: string, trees: string) {
     prompts,
     statuses,
     failing,
+    names,
     checkouts,
     interrupted,
     failures,
@@ -192,6 +196,17 @@ describe('groups of runs', { timeout: 60_000 }, () => {
     expect(fake.prompts).toEqual(
       group.runs.map((run) => ({ threadId: run.threadId, prompt: PROMPT })),
     )
+    // The chat list tells the runs apart and says what they are about.
+    expect(fake.names).toEqual([`Run 1: ${PROMPT}`, `Run 2: ${PROMPT}`, `Run 3: ${PROMPT}`])
+  })
+
+  it('names a run after its number and the start of the prompt, on one line', () => {
+    expect(runName(1, '  Fix the cart.\n\nIt loses items. ')).toBe(
+      'Run 2: Fix the cart. It loses items.',
+    )
+    const long = runName(0, 'word '.repeat(50))
+    expect([...long].length).toBeLessThanOrEqual(64)
+    expect(long).toMatch(/^Run 1: word .*word…$/)
   })
 
   it('answers with the group before its runs have started', async () => {

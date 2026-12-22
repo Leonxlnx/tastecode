@@ -391,6 +391,8 @@ export type RunGroupStarts = {
     baseRef?: string
     approval?: ApprovalMode
     setup: RunGroupRunSetup
+    /** What the chat list calls it. */
+    name: string
   }): Promise<string>
   sendPrompt(threadId: string, prompt: string): Promise<void>
 }
@@ -447,6 +449,19 @@ export const CHAT_NOT_ON_A_BRANCH =
 export const RUN_STOPPED_BEFORE_START = 'Stopped before this run started.'
 
 const BUSY: ReadonlySet<RunGroupRunState> = new Set(['starting', 'working', 'needs_you'])
+
+const RUN_NAME_MAX = 64
+
+/** A run's chat in the chat list: its number and how the prompt starts. */
+export function runName(position: number, prompt: string): string {
+  const name = `Run ${position + 1}: ${prompt.trim().replace(/\s+/g, ' ')}`
+  const letters = [...name]
+  if (letters.length <= RUN_NAME_MAX) return name
+  return `${letters
+    .slice(0, RUN_NAME_MAX - 1)
+    .join('')
+    .trimEnd()}…`
+}
 
 const firstLine = (text: string): string => text.trim().split(/\r?\n/)[0] ?? ''
 const errorText = (error: unknown): string =>
@@ -601,6 +616,7 @@ export class RunGroups {
           ...(request.baseRef ? { baseRef: request.baseRef } : {}),
           ...(request.approval ? { approval: request.approval } : {}),
           setup,
+          name: runName(position, request.prompt),
         })
         const checkout = this.#reads.checkout(threadId)
         const baseCommit = checkout ? await this.#head(checkout.path) : undefined

@@ -2540,7 +2540,7 @@ export function startServer(
         // Each run starts and takes the prompt the way thread.start and
         // thread.sendTurn do, so a run is an ordinary chat everywhere else.
         const group = await runGroups.start(p, {
-          startChat: async ({ projectPath, baseRef, approval, setup }) => {
+          startChat: async ({ projectPath, baseRef, approval, setup, name }) => {
             const started = (await route(
               socket,
               'thread.start',
@@ -2553,6 +2553,7 @@ export function startServer(
               },
               requestId,
             )) as { threadId: string }
+            store.renameThread(started.threadId, name)
             announceListChange()
             return started.threadId
           },
