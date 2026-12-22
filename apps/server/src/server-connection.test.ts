@@ -35,6 +35,9 @@ const state = vi.hoisted(() => ({
   failGrokHistory: false,
   failHistoryService: false,
   historyRewritten: false,
+  importedHistory: new Set<string>(),
+  /** What happened since; undefined for more than one answer holds. */
+  historyTail: [] as unknown[] | undefined,
   historyReads: [] as number[],
   historyRefresh: Promise.resolve() as Promise<void>,
   historyChanged: new Set<string>(),
@@ -184,8 +187,11 @@ vi.mock('./store.js', () => ({
         ),
       )
     }
-    providerHistoryChangedAfter() {
-      return false
+    hasImportedHistory(threadId: string) {
+      return state.importedHistory.has(threadId)
+    }
+    unindexedHistories() {
+      return []
     }
     historyRewrittenAfter() {
       return state.historyRewritten
@@ -276,11 +282,15 @@ vi.mock('./orchestrator.js', () => ({
     async history() {
       return state.historyEvents
     }
+    async historyAfter(_threadId: string, afterSeq: number) {
+      state.historyReads.push(afterSeq)
+      return state.historyTail
+    }
     queue() {
       return { items: state.queuedTurns, canSteer: false }
     }
-    async historyForResponse(_threadId: string, afterSeq: number) {
-      state.historyReads.push(afterSeq)
+    async historyForResponse() {
+      state.historyReads.push(0)
       return { events: [] }
     }
     async restoreCheckpoint() {
@@ -577,7 +587,9 @@ afterEach(async () => {
   state.invalidated.length = 0
   state.failGrokHistory = false
   state.failHistoryService = false
+  state.historyTail = []
   state.historyRewritten = false
+  state.importedHistory.clear()
   state.historyReads.length = 0
   state.historyRefresh = Promise.resolve()
   state.historyChanged.clear()
@@ -2210,6 +2222,8 @@ describe('checkpoint restores across clients', () => {
 
   it('resets an incremental history read whose cursor saw removed events', async () => {
     state.historyRewritten = true
+    const page = { olderCursor: 'older', snapshotSeq: 100 }
+    state.historyPage.mockResolvedValue({ events: [], page })
     const { port } = await listen()
     const reader = await connect(port)
     try {
@@ -2221,8 +2235,8 @@ describe('checkpoint restores across clients', () => {
         }),
       )
       await vi.waitFor(() => expect(reader.messages).toHaveLength(2))
-      expect(reader.messages[1]).toMatchObject({ id: 'history', result: { reset: true } })
-      expect(state.historyReads).toEqual([0])
+      expect(reader.messages[1]).toMatchObject({ id: 'history', result: { reset: true, page } })
+      expect(state.historyReads).toEqual([])
     } finally {
       reader.client.terminate()
     }

@@ -64,8 +64,8 @@ import {
 import { runtimeForLaunch, validateRuntime } from './provider-runtimes.js'
 import { currentBranch, switchWorkspaceBranch, workspaceChanges } from './workspace.js'
 import { compactHistoryReplay } from './history-replay.js'
-import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './history-page.js'
-import { readIndexedNewestHistoryPage } from './history-tail.js'
+import { decodeHistoryCursor, type HistoryPage } from './history-page.js'
+import { readHistoryAfter, readHistoryItem, readHistoryPage } from './history-tail.js'
 import {
   isProviderSessionMissing,
   lostTasksNotice,
@@ -4956,57 +4956,42 @@ export class Orchestrator {
     return this.#readHistory(threadId, afterSeq)
   }
 
-  /** Newest whole turns first; `before` walks back through the same compact replay. */
+  /** The newest turns, or the ones before a cursor, as much of them as one page holds. */
   async historyPage(
     threadId: string,
     request: { before?: string | undefined; turnLimit?: number | undefined },
   ): Promise<HistoryPage> {
     const before =
       request.before === undefined ? undefined : decodeHistoryCursor(threadId, request.before)
-    if (before) {
-      await this.#restoringThreads.get(threadId)
-      this.#touchThreadRuntime(threadId)
-      // Older pages come from the replay that issued the cursor while it is
-      // still saved. Appended events, a streaming turn's deltas included,
-      // reach older rows only as late updates the client already received
-      // live; reading the current replay instead would flush, re-compact and
-      // re-save the whole thread for every page.
-      const issued = this.#store.providerHistoryChangedAfter(threadId, before.seq)
-        ? undefined
-        : this.#store.replaySnapshotAt(threadId, before.seq)
-      if (issued) {
-        const page = readHistoryPage(threadId, issued, { before, turnLimit: request.turnLimit })
-        // A restart's newest page comes from the current replay, not the cursor's.
-        if (!page.reset) return page
-      }
-    } else {
-      const page = await this.#readNewestHistoryPage(threadId, request.turnLimit)
-      if (page) return page
-    }
-    const { events } = await this.#readHistory(threadId, 0)
-    return readHistoryPage(threadId, events, {
-      before,
-      turnLimit: request.turnLimit,
-      // Truncation or a provider rewrite since the cursor was issued may have
-      // moved turns across its boundary; the client restarts from the newest page.
-      isStale: (cursor, snapshotSeq) =>
-        cursor.seq > snapshotSeq || this.#store.providerHistoryChangedAfter(threadId, cursor.seq),
-    })
+    await this.#readyToRead(threadId)
+    return readHistoryPage(this.#store, threadId, { before, turnLimit: request.turnLimit })
   }
 
-  /**
-   * A cold open reads only the end of the event log when the history index
-   * can vouch for it. A replay still held in memory is cheaper to cut.
-   */
-  async #readNewestHistoryPage(
-    threadId: string,
-    turnLimit: number | undefined,
-  ): Promise<HistoryPage | undefined> {
+  /** What happened after `afterSeq`; undefined when it is more than one answer holds. */
+  async historyAfter(threadId: string, afterSeq: number): Promise<HistoryEntry[] | undefined> {
+    await this.#readyToRead(threadId)
+    return readHistoryAfter(this.#store, threadId, afterSeq)
+  }
+
+  /** One step whole, for a page that sent it shortened. */
+  async historyItem(threadId: string, itemId: string): Promise<Item> {
+    await this.#readyToRead(threadId)
+    const item = await readHistoryItem(this.#store, threadId, itemId)
+    if (!item) throw new Error('This step is no longer in the chat.')
+    return item
+  }
+
+  /** A turn's change whole, for a page that sent it shortened. */
+  turnDiff(threadId: string, turnId: string): string {
+    return this.#store.turnDiff(threadId, turnId) ?? ''
+  }
+
+  async #readyToRead(threadId: string): Promise<void> {
     await this.#restoringThreads.get(threadId)
+    // A chat deleted meanwhile, for example under an older page's cursor, has nothing to read.
+    if (!this.#store.thread(threadId)) throw new Error('Thread not found')
     this.#touchThreadRuntime(threadId)
     this.#recordedDeltas.flush(threadId)
-    if (this.#store.hasTailReplaySnapshotInMemory(threadId)) return undefined
-    return readIndexedNewestHistoryPage(this.#store, threadId, turnLimit)
   }
 
   async #readHistory(threadId: string, afterSeq: number): Promise<HistoryRead> {
@@ -5026,8 +5011,6 @@ export class Orchestrator {
       if (!this.#store.thread(threadId)) throw new Error('Thread not found')
       const base = this.#store.replaySnapshotBase(threadId)
       const tail = this.#store.history(threadId, base?.seq ?? 0)
-      // A thread that predates the history index gets it from this full read.
-      if (!base) this.#store.backfillHistoryIndex(threadId, tail)
       const compacted = compactHistoryReplay(base ? [...base.entries, ...tail] : tail)
       const seq = tail.at(-1)?.seq ?? base?.seq ?? 0
       // History skips unreadable and retired rows, so `seq` can name an older

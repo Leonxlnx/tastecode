@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
 import path from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { DEFAULT_ACCOUNT_ID } from '@harness/contracts'
 import type {
   DomainEvent,
@@ -12,7 +13,12 @@ import type {
 } from '@harness/contracts'
 import { isBackgroundWorkspace } from './background-workspace.js'
 import { withoutCreatifyNote } from './creatify.js'
-import { Store, type ProviderHistoryListing, type StoredThread } from './store.js'
+import {
+  Store,
+  type ProviderHistoryEntry,
+  type ProviderHistoryListing,
+  type StoredThread,
+} from './store.js'
 import { projectHistoryItems, withoutContinuationContext } from './side-chat.js'
 import { inEveryProductName, startingText } from './earlier-product-names.js'
 import {
@@ -575,7 +581,7 @@ export class ProviderHistory {
               !thread.worktreePath &&
               !this.hooks.isBusy(threadId) &&
               !this.store.queuedTurns(threadId).length &&
-              !this.store.localHistory(threadId).length
+              !this.store.hasLocalHistory(threadId)
             ) {
               this.store.deleteThread(threadId)
               this.#byThread.delete(threadId)
@@ -628,7 +634,7 @@ export class ProviderHistory {
                 (!previous ||
                   previous.threadId !== native?.id ||
                   previous.loadedRevision !== session.revision ||
-                  this.store.localHistory(duplicateId).length === 0),
+                  !this.store.hasLocalHistory(duplicateId)),
               )
               if (
                 !repairing &&
@@ -760,7 +766,7 @@ export class ProviderHistory {
           if (request && this.#liveReads.get(threadId) === request) this.#liveReads.delete(threadId)
         }
         const seq = this.store.lastSeq(threadId)
-        let local = this.store.localHistory(threadId).map(({ event }) => event)
+        let local = (await this.store.localHistory(threadId)).map(({ event }) => event)
         const events = await source.history
           .read(current.session, { localTurnIds: startedTurnIds(local) })
           .catch((error: unknown) => {
@@ -818,20 +824,30 @@ export class ProviderHistory {
         }
         // A turn that finished during the read is local too; its echo must still be dropped.
         if (this.store.lastSeq(threadId) !== seq)
-          local = this.store.localHistory(threadId).map(({ event }) => event)
+          local = (await this.store.localHistory(threadId)).map(({ event }) => event)
         // A chat that continues another starts as a copy of that chat's saved
         // session. The turns from before it existed are the earlier chat's.
-        const entries = importedEvents(
+        const entries = await importedEventsInSlices(
           thread.continuedFrom === undefined || duplicateId === threadId
             ? events
             : turnsSince(events, thread.createdAt),
           threadId,
           local,
         )
+        // Work went on while this one was sliced: a turn began here, or the chat went.
+        const proceed = () =>
+          !this.#closed &&
+          !this.hooks.isBusy(threadId) &&
+          this.store.thread(threadId) !== undefined &&
+          this.#byThread.get(threadId)?.session.id === current.session.id
+        if (!proceed()) return changed
+        const openTurn = this.#openTurns.get(threadId)
+        let reopened: string | undefined
         if (this.#elsewhere.has(threadId)) {
           const open = lastOpenTurn(entries.map(({ event }) => event))
           if (open) this.#openTurns.set(threadId, open)
           else this.#openTurns.delete(threadId)
+          if (open !== openTurn) reopened = open
         }
         const duplicate =
           duplicateId !== threadId &&
@@ -839,20 +855,28 @@ export class ProviderHistory {
           !this.hooks.isBusy(duplicateId) &&
           !this.store.queuedTurns(duplicateId).length
         const duplicateLocal = duplicate
-          ? this.store.localHistory(duplicateId).map(({ event }) => event)
+          ? (await this.store.localHistory(duplicateId)).map(({ event }) => event)
           : []
         const mirror =
           duplicate && duplicateLocal.length === 0 && !this.store.thread(duplicateId)?.worktreePath
         // The canonical merge records the loaded revision that stops later repairs,
         // so a duplicate holding real replies is repaired first.
         if (duplicate && !mirror)
-          this.store.mergeProviderHistory(
+          await this.store.mergeProviderHistoryInSlices(
             duplicateId,
             current.session.revision,
-            importedEvents(events, duplicateId, [...local, ...duplicateLocal]),
+            await importedEventsInSlices(events, duplicateId, [...local, ...duplicateLocal]),
+            { proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
           )
-        changed =
-          this.store.mergeProviderHistory(threadId, current.session.revision, entries) || changed
+        if (!proceed()) return changed
+        const merged = await this.store.mergeProviderHistoryInSlices(
+          threadId,
+          current.session.revision,
+          entries,
+          { openTurn, reopened, proceed },
+        )
+        changed = merged.changed || changed
+        if (!merged.finished) return changed
         markLoaded()
         if (duplicate) {
           // Only remove a read-only mirror after its real outside turns have been
@@ -1102,11 +1126,41 @@ function turnId(event: DomainEvent): string | undefined {
   return 'turnId' in event ? event.turnId : undefined
 }
 
+/** A saved session's events as rows of the chat, without the turns the chat ran itself. */
 export function importedEvents(
   events: DomainEvent[],
   threadId: string,
   local: DomainEvent[],
-): Array<{ key: string; event: DomainEvent }> {
+): ProviderHistoryEntry[] {
+  const steps = importSteps(events, threadId, local)
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+  }
+}
+
+/** The same with other work in between; one saved session can hold 90,000 events. */
+async function importedEventsInSlices(
+  events: DomainEvent[],
+  threadId: string,
+  local: DomainEvent[],
+): Promise<ProviderHistoryEntry[]> {
+  const steps = importSteps(events, threadId, local)
+  for (;;) {
+    const until = performance.now() + 8
+    do {
+      const step = steps.next()
+      if (step.done) return step.value
+    } while (performance.now() < until)
+    await nextTurn()
+  }
+}
+
+function* importSteps(
+  events: DomainEvent[],
+  threadId: string,
+  local: DomainEvent[],
+): Generator<void, ProviderHistoryEntry[]> {
   const finalItems = new Map(
     projectHistoryItems(events.map((event, seq) => ({ seq, event }))).map((item) => [
       item.id,
@@ -1127,6 +1181,7 @@ export function importedEvents(
     const item = finalItems.get(id)
     return item ? [{ type: 'item.completed', item }] : []
   })
+  yield
   // A queued prompt keeps its enqueue time for display, but the provider saw it
   // when its turn started; either moment can be the native row's time.
   const localTurnStarts = new Map(
@@ -1191,6 +1246,7 @@ export function importedEvents(
   const usageCounts = new Map<string, number>()
   let currentTurn = ''
   for (const event of events) {
+    yield
     const id = turnId(event)
     if (id) currentTurn = id
     if (echoed.has(id ?? currentTurn) && event.type !== 'thread.started') continue

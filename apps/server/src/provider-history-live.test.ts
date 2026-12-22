@@ -126,6 +126,41 @@ describe('a chat running outside TasteCode', () => {
     ).toBe(false)
   })
 
+  it('has a window that was told the end of the turn read the chat again, once', async () => {
+    const { history, setLive, save } = setup()
+    await history.refresh()
+    await history.load(id)
+    const told = store.lastSeq(id)
+
+    setLive([{ id: 'native', fingerprint: 'a' }])
+    await history.pollLive()
+    expect(store.historyRewrittenAfter(id, told)).toBe(true)
+    const again = store.lastSeq(id)
+    expect(again).toBeGreaterThan(told)
+
+    // From then on it only gets what is new.
+    save(
+      transcript('Working on it', 'interrupted').toSpliced(3, 0, {
+        type: 'item.completed',
+        item: {
+          id: 'more',
+          turnId: 'turn',
+          type: 'message',
+          role: 'assistant',
+          status: 'completed',
+          text: 'More of it',
+          createdAt: 1002,
+        },
+      }),
+    )
+    setLive([{ id: 'native', fingerprint: 'b' }])
+    await history.pollLive()
+    await history.load(id)
+    expect(store.historyRewrittenAfter(id, again)).toBe(false)
+    const tail = withOpenTurn(store.history(id, again), history.openTurn(id))
+    expect(tail.map(({ event }) => event.type)).toEqual(['item.completed'])
+  })
+
   it('reads the transcript again as it grows when opened, and its end once the turn is over', async () => {
     const { history, source, hooks, setLive, save } = setup()
     await history.refresh()

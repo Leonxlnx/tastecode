@@ -2,6 +2,13 @@ import type { DomainEvent } from '@harness/contracts'
 
 type Entry = { seq: number; event: DomainEvent }
 
+/** The turn a row is shown in. A row that names none belongs to the turn before it. */
+export function orderedTurnId(event: DomainEvent): string | undefined {
+  if (event.type === 'turn.started') return event.turn.id
+  if (event.type === 'item.started' || event.type === 'item.completed') return event.item.turnId
+  return 'turnId' in event ? event.turnId : undefined
+}
+
 /** Provider turns may predate local ones even though they were discovered later. */
 export function orderProviderHistory(entries: Entry[]): Entry[] {
   if (
@@ -15,14 +22,7 @@ export function orderProviderHistory(entries: Entry[]): Entry[] {
   let current: string | undefined
   for (const entry of entries) {
     const event = entry.event
-    const id =
-      event.type === 'turn.started'
-        ? event.turn.id
-        : event.type === 'item.started' || event.type === 'item.completed'
-          ? event.item.turnId
-          : 'turnId' in event
-            ? event.turnId
-            : undefined
+    const id = orderedTurnId(event)
     if (id) current = id
     if (event.type === 'thread.started' || !current) {
       leading.push(entry)

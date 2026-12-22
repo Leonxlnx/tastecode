@@ -3,10 +3,16 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
-import { readHistoryPage } from './history-page.js'
+import { decodeHistoryCursor, type HistoryPage } from './history-page.js'
 import { compactHistoryReplay } from './history-replay.js'
-import { readIndexedNewestHistoryPage } from './history-tail.js'
+import {
+  HISTORY_PAGE_LIMITS,
+  readHistoryItem,
+  readHistoryPage,
+  type HistoryPageLimits,
+} from './history-tail.js'
 import { removeTestFolder } from './git-fixture.test-support.js'
+import { projectHistoryItems } from './side-chat.js'
 import { DatabaseSync } from './sqlite.js'
 import { Store } from './store.js'
 
@@ -41,9 +47,64 @@ function fileLocation(): string {
   return path.join(directory, 'history.db')
 }
 
-/** The page the full read gives: every row parsed, compacted, then cut. */
-function expectedPage(store: Store, turnLimit: number) {
-  return readHistoryPage(THREAD, compactHistoryReplay(store.history(THREAD)), { turnLimit })
+const newestPage = (store: Store, turnLimit: number, limits?: Partial<HistoryPageLimits>) =>
+  readHistoryPage(store, THREAD, { turnLimit }, { ...HISTORY_PAGE_LIMITS, ...limits })
+
+/** Every page of the chat, the newest first. */
+async function allPages(
+  store: Store,
+  turnLimit: number,
+  limits?: Partial<HistoryPageLimits>,
+): Promise<HistoryPage[]> {
+  const pages = [await newestPage(store, turnLimit, limits)]
+  while (pages.at(-1)!.page.olderCursor !== null) {
+    const before = decodeHistoryCursor(THREAD, pages.at(-1)!.page.olderCursor!)
+    const page = await readHistoryPage(
+      store,
+      THREAD,
+      { before, turnLimit },
+      { ...HISTORY_PAGE_LIMITS, ...limits },
+    )
+    expect(page.reset).toBeUndefined()
+    pages.push(page)
+  }
+  return pages
+}
+
+const itemsOf = (events: ReadonlyArray<{ event: DomainEvent }>): Item[] =>
+  projectHistoryItems(events).filter(({ id }) => !id.startsWith('thread-error:'))
+const turnsOf = (events: ReadonlyArray<{ event: DomainEvent }>): string[] =>
+  events.flatMap(({ event }) => (event.type === 'turn.started' ? [event.turn.id] : []))
+
+/** The pages put together say what the whole log says, each item as it ended. */
+async function expectWholeChat(
+  store: Store,
+  turnLimit: number,
+  limits: Partial<HistoryPageLimits>,
+  context: string,
+  whole = itemsOf(compactHistoryReplay(store.history(THREAD))),
+): Promise<number> {
+  const pages = await allPages(store, turnLimit, limits)
+  const newest = new Map<string, Item>()
+  const seen = new Map<string, number>()
+  for (const page of pages)
+    for (const item of itemsOf(page.events)) {
+      if (!newest.has(item.id)) newest.set(item.id, item)
+      seen.set(item.id, (seen.get(item.id) ?? 0) + 1)
+    }
+  for (const item of whole) expect(newest.get(item.id), `${context}: ${item.id}`).toEqual(item)
+  expect(newest.size, context).toBe(whole.length)
+  // One that goes on over a cut stands at the front of the newer page; the rest keep their order.
+  const once = (items: Item[]) => items.map(({ id }) => id).filter((id) => seen.get(id) === 1)
+  expect(once(pages.toReversed().flatMap(({ events }) => itemsOf(events))), context).toEqual(
+    once(whole),
+  )
+  const diffs = new Map<string, string>()
+  for (const { event } of pages.toReversed().flatMap(({ events }) => events))
+    if (event.type === 'diff.updated') diffs.set(event.turnId, event.diff)
+  for (const [turnId, diff] of diffs)
+    expect(diff, `${context}: change of ${turnId}`).toBe(store.turnDiff(THREAD, turnId))
+  return pages.length
 }
 
 function mulberry32(seed: number): () => number {
@@ -74,6 +135,17 @@ const usage = (totalTokens: number): DomainEvent => ({
     outputTokens: 0,
     reasoningTokens: 0,
     totalTokens,
+  },
+})
+const contextReading = (totalTokens: number, contextWindow: number): DomainEvent => ({
+  type: 'usage.updated',
+  usage: {
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    totalTokens,
+    contextWindow,
   },
 })
 const approval = (id: string): DomainEvent => ({
@@ -252,49 +324,135 @@ function writeSession(store: Store, seed: number, oneTransaction = false): void 
   flush()
 }
 
-describe('the indexed newest history page', () => {
-  it('equals the page cut from the compacted whole log', () => {
-    let answered = 0
-    let asked = 0
-    for (let seed = 1; seed <= 40; seed += 1) {
+describe('a page read from the end of the log', () => {
+  it('leaves nothing out and repeats nothing but what goes on, whatever a page may hold', async () => {
+    let split = 0
+    for (let seed = 1; seed <= 4; seed += 1) {
       const store = newStore()
-      writeSession(store, seed)
-      for (const turnLimit of [1, 2, 4, 10]) {
-        const expected = expectedPage(store, turnLimit)
-        for (const firstReadRows of [1, 9, 64]) {
-          asked += 1
-          const page = readIndexedNewestHistoryPage(store, THREAD, turnLimit, firstReadRows)
-          if (!page) continue
-          answered += 1
-          expect(page, `seed ${seed}, ${turnLimit} turns, ${firstReadRows} rows`).toEqual(expected)
-        }
+      writeSession(store, seed, true)
+      const whole = itemsOf(compactHistoryReplay(store.history(THREAD)))
+      for (const [turnLimit, bytes, rows] of [
+        [10, 700, 64],
+        [1, 6_000, 1],
+        [10, 6_000, 64],
+        [1, 1_000_000, 64],
+        [10, 1_000_000, 1],
+      ] as const) {
+        const context = `seed ${seed}, ${turnLimit} turns, ${bytes} bytes, ${rows} rows`
+        const pages = await expectWholeChat(store, turnLimit, { bytes, rows }, context, whole)
+        if (bytes === 700) split += pages
       }
       store.close()
     }
-    // The equivalence must come from bounded reads, not from falling back.
-    expect(answered).toBeGreaterThan(asked / 2)
+    expect(split).toBeGreaterThan(100)
   })
 
-  it('reads only the end of a long thread', () => {
+  it('reads only the end of a long thread', async () => {
     const store = newStore()
     for (let index = 0; index < 200; index += 1) {
       store.appendBatchWithSerializedEvents(
         plainTurn(index, [usage(index)]).map((event) => ({ threadId: THREAD, event })),
       )
     }
-    const read = vi.spyOn(store, 'historyRowsBefore')
-    const page = readIndexedNewestHistoryPage(store, THREAD, 10)
+    const history = vi.spyOn(store, 'history')
+    const read = vi.spyOn(store, 'historyRowsFrom')
+    const page = await newestPage(store, 10)
 
-    expect(page).toEqual(expectedPage(store, 10))
+    expect(turnsOf(page.events)).toEqual(Array.from({ length: 10 }, (_, at) => `turn-${190 + at}`))
     const rows = read.mock.results.reduce(
-      (total, result) => total + (result.value as { entries: unknown[] }).entries.length,
+      (total, result) => total + (result.value as { rows: unknown[] }).rows.length,
       0,
     )
-    expect(rows).toBeLessThan(store.history(THREAD).length / 2)
+    expect(rows).toBeLessThan(200)
+    expect(history).not.toHaveBeenCalled()
     store.close()
   })
 
-  it('carries usage, approvals and questions that older rows left open', () => {
+  it('splits a turn that is too big for one page', async () => {
+    const store = newStore()
+    const append = (events: DomainEvent[]) =>
+      store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
+    const step = (index: number): DomainEvent => ({
+      type: 'item.completed',
+      item: {
+        id: `step-${index}`,
+        turnId: 'big',
+        type: 'command',
+        status: 'completed',
+        command: 'pnpm test',
+        text: `${index} ${'x'.repeat(50_000)}`,
+        createdAt: 0,
+      },
+    })
+    append(plainTurn(0))
+    append([prompt('ask', 'big'), started('big')])
+    for (let from = 0; from < 1_000; from += 100)
+      append(Array.from({ length: 100 }, (_, index) => step(from + index)))
+    append([{ type: 'diff.updated', turnId: 'big', diff: 'change' }, completed('big')])
+
+    const pages = await allPages(store, 30)
+    expect(pages).toHaveLength(6)
+    for (const [index, { events, page }] of pages.entries()) {
+      expect(JSON.stringify(events).length).toBeLessThan(820_000)
+      if (index === pages.length - 1) {
+        expect(turnsOf(events)).toEqual(['turn-0', 'big'])
+        expect(page.opening).toBeUndefined()
+        continue
+      }
+      // Each part says which turn it is of, and which prompt it answers.
+      expect(events[0]!.event).toMatchObject({ type: 'turn.started', turn: { id: 'big' } })
+      expect(page.opening?.map(({ event }) => event)).toEqual([prompt('ask', 'big')])
+    }
+    // The turn's end and its change are on its newest part only.
+    const types = pages.map(({ events }) => events.map(({ event }) => event.type))
+    expect(types.map((list) => list.includes('diff.updated'))).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ])
+    expect(await readHistoryItem(store, THREAD, 'step-500')).toMatchObject({
+      text: `500 ${'x'.repeat(50_000)}`,
+    })
+    store.close()
+  })
+
+  it('puts a step that goes on over a cut whole on the newer page', async () => {
+    const store = newStore()
+    const append = (events: DomainEvent[]) =>
+      store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
+    const server: Item = {
+      id: 'dev-server',
+      turnId: 'turn',
+      type: 'command',
+      status: 'started',
+      command: 'pnpm dev',
+      createdAt: 0,
+    }
+    const line = (textDelta: string): DomainEvent => ({
+      type: 'item.delta',
+      turnId: 'turn',
+      itemId: server.id,
+      textDelta,
+    })
+    append([prompt('ask', 'turn'), started('turn'), { type: 'item.started', item: server }])
+    append([line('ready\n')])
+    for (let index = 0; index < 60; index += 1)
+      append([reply(`reply-${index}`, 'turn', 'x'.repeat(200)), line(`request ${index}\n`)])
+
+    const newest = await newestPage(store, 10, { bytes: 4_000 })
+    expect(newest.page.olderCursor).not.toBeNull()
+    const [turnStart, running] = newest.events
+    expect(turnStart!.event.type).toBe('turn.started')
+    const text = `ready\n${Array.from({ length: 60 }, (_, at) => `request ${at}\n`).join('')}`
+    expect(running!.event).toEqual({ type: 'item.started', item: { ...server, text } })
+    await expectWholeChat(store, 10, { bytes: 4_000 }, 'a running step')
+    store.close()
+  })
+
+  it('carries usage, approvals and questions that older rows left open', async () => {
     const store = newStore()
     const append = (events: DomainEvent[]) =>
       store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
@@ -309,11 +467,11 @@ describe('the indexed newest history page', () => {
     const carry = vi.spyOn(store, 'historyCarryBefore')
 
     // The first read holds turns 37 to 39 exactly, so the carry comes from the index.
-    const page = readIndexedNewestHistoryPage(store, THREAD, 2, interrupted.length + 14)
+    const page = await newestPage(store, 2, { rows: interrupted.length + 14 })
 
     expect(carry).toHaveBeenCalledTimes(1)
-    expect(page).toEqual(expectedPage(store, 2))
-    expect(page!.events.slice(0, 4).map(({ event }) => event.type)).toEqual([
+    expect(turnsOf(page.events)).toEqual(['turn-38', 'turn-39'])
+    expect(page.events.slice(0, 4).map(({ event }) => event.type)).toEqual([
       'user_input.requested',
       'usage.updated',
       'approval.requested',
@@ -322,72 +480,42 @@ describe('the indexed newest history page', () => {
     store.close()
   })
 
-  it('carries the context reading the rows before the tail end with', () => {
+  it('carries the context reading the rows before the page end with', async () => {
     const store = newStore()
     const append = (events: DomainEvent[]) =>
       store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
-    const reading: DomainEvent = {
-      type: 'usage.updated',
-      usage: {
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-        reasoningTokens: 0,
-        totalTokens: 40_000,
-        contextWindow: 200_000,
-      },
-    }
+    const reading = contextReading(40_000, 200_000)
     append(plainTurn(0, [usage(1), reading]))
     for (let index = 1; index < 37; index += 1) append(plainTurn(index))
-    // The tail's usage reports carry no context window.
-    const tail = [37, 38, 39].map((index) => plainTurn(index, [usage(index)]))
-    for (const turn of tail) append(turn)
-    const carry = vi.spyOn(store, 'historyCarryBefore')
+    // The page's usage reports carry no context window.
+    for (const index of [37, 38, 39]) append(plainTurn(index, [usage(index)]))
 
-    // The first read holds turns 37 to 39 exactly, so the carry comes from the index.
-    const page = readIndexedNewestHistoryPage(store, THREAD, 2, tail.flat().length)
-
-    expect(carry).toHaveBeenCalledTimes(1)
-    expect(page).toEqual(expectedPage(store, 2))
-    expect(page!.events.map(({ event }) => event)).toContainEqual(reading)
+    const page = await newestPage(store, 2)
+    expect(page.events.map(({ event }) => event)).toContainEqual(reading)
     store.close()
   })
 
-  it("keeps each turn's token counts when every turn ends with a context reading", () => {
+  it("keeps each turn's token counts when every turn ends with a context reading", async () => {
     // As Claude Code reports a turn: its own counts, then a context reading with none.
     const store = newStore()
     const append = (events: DomainEvent[]) =>
       store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
-    const reading = (totalTokens: number): DomainEvent => ({
-      type: 'usage.updated',
-      usage: {
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-        reasoningTokens: 0,
-        totalTokens,
-        contextWindow: 1_000_000,
-      },
-    })
     for (let index = 0; index < 40; index += 1)
-      append(plainTurn(index, [usage(index + 1), reading(30_000 + index)]))
+      append(plainTurn(index, [usage(index + 1), contextReading(30_000 + index, 1_000_000)]))
 
-    for (const firstReadRows of [1, 9, 64]) {
-      const page = readIndexedNewestHistoryPage(store, THREAD, 2, firstReadRows)
-      const expected = expectedPage(store, 2)
-      if (page) expect(page, `${firstReadRows} rows`).toEqual(expected)
-      const counted = expected.events.filter(
-        ({ event }) => event.type === 'usage.updated' && event.usage.inputTokens > 0,
+    for (const rows of [1, 9, 64]) {
+      const page = await newestPage(store, 2, { rows })
+      const reports = page.events.flatMap(({ event }) =>
+        event.type === 'usage.updated' ? [event.usage] : [],
       )
-      // The page's two turns keep their own counts, after the carried one before them.
-      expect(
-        counted.map(({ event }) => event.type === 'usage.updated' && event.usage.inputTokens),
-      ).toEqual([38, 39, 40])
+      // The page's two turns keep their own counts, and only the last reading stays.
+      expect(reports.map((report) => report.inputTokens).slice(-3)).toEqual([39, 40, 0])
+      expect(reports.filter((report) => report.contextWindow).at(-1)?.totalTokens).toBe(30_039)
     }
     store.close()
   })
 
-  it('leaves imported provider turns and threads another build wrote to the full read', () => {
+  it('indexes a thread another build wrote to before it reads a page', async () => {
     const location = fileLocation()
     let store = newStore(location)
     // One transaction on the file database, not one per event: on a busy Windows runner the
@@ -397,7 +525,6 @@ describe('the indexed newest history page', () => {
         .flat()
         .map((event) => ({ threadId: THREAD, event })),
     )
-    expect(readIndexedNewestHistoryPage(store, THREAD, 2, 8)).toEqual(expectedPage(store, 2))
     store.close()
 
     // An older build appends without indexing; the next start notices. One transaction: this
@@ -411,16 +538,14 @@ describe('the indexed newest history page', () => {
     raw.close()
     store = new Store(location)
     expect(store.historyIndexed(THREAD)).toBe(false)
-    expect(readIndexedNewestHistoryPage(store, THREAD, 2, 8)).toBeUndefined()
-    store.backfillHistoryIndex(THREAD, store.history(THREAD))
-    expect(readIndexedNewestHistoryPage(store, THREAD, 2, 8)).toEqual(expectedPage(store, 2))
-
-    store.append(THREAD, started('import:provider-turn'))
-    expect(readIndexedNewestHistoryPage(store, THREAD, 2, 8)).toBeUndefined()
+    expect(store.unindexedHistories()).toEqual([THREAD])
+    expect(turnsOf((await newestPage(store, 2)).events)).toEqual(['turn-29', 'turn-30'])
+    expect(store.historyIndexed(THREAD)).toBe(true)
+    expect(store.unindexedHistories()).toEqual([])
     store.close()
   })
 
-  it('keeps a turn that ended turns later in one block with the turns between', () => {
+  it('keeps a turn that ended turns later on one page with the turns between', async () => {
     const store = newStore()
     const append = (events: DomainEvent[]) =>
       store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
@@ -445,49 +570,44 @@ describe('the indexed newest history page', () => {
     append(plainTurn(24))
     append(plainTurn(25))
 
-    for (const turnLimit of [3, 4]) {
-      const expected = expectedPage(store, turnLimit)
-      const turns = expected.events.flatMap(({ event }) =>
-        event.type === 'turn.started' ? [event.turn.id] : [],
-      )
-      expect(turns).toEqual(['turn-21', 'turn-22', 'turn-23', 'turn-24', 'turn-25'])
-      for (let firstReadRows = 1; firstReadRows <= 40; firstReadRows += 1) {
-        expect(readIndexedNewestHistoryPage(store, THREAD, turnLimit, firstReadRows)).toEqual(
-          expected,
-        )
-      }
-    }
+    for (const turnLimit of [3, 4])
+      for (let rows = 1; rows <= 40; rows += 1)
+        expect(turnsOf((await newestPage(store, turnLimit, { rows })).events)).toEqual([
+          'turn-21',
+          'turn-22',
+          'turn-23',
+          'turn-24',
+          'turn-25',
+        ])
     store.close()
   })
 
-  it('does not trust a tail compaction would leave unchanged', () => {
+  it("shows a turn's change with the turn, also when it was told turns later", async () => {
     const store = newStore()
     const append = (events: DomainEvent[]) =>
       store.appendBatchWithSerializedEvents(events.map((event) => ({ threadId: THREAD, event })))
-    // The first turn repeats an item, so the whole log compacts; it keeps each
-    // turn's own diff (an ended turn's card reads it); no later turn repeats anything.
-    append(plainTurn(0))
-    for (let index = 1; index < 30; index += 1) {
-      const turnId = `turn-${index}`
-      append([
-        prompt(`prompt-${index}`, turnId),
-        started(turnId),
-        reply(`reply-${index}`, turnId),
-        { type: 'diff.updated', turnId, diff: `diff ${index}` },
-        completed(turnId),
-      ])
-    }
+    const change = (turnId: string, diff: string): DomainEvent => ({
+      type: 'diff.updated',
+      turnId,
+      diff,
+    })
+    for (let index = 0; index < 12; index += 1)
+      append(plainTurn(index, [change(`turn-${index}`, `diff ${index}`)]))
+    // Undone after newer turns ran, too far back for one small page to reach.
+    append([change('turn-1', '')])
 
-    const expected = expectedPage(store, 3)
-    expect(expected.events.filter(({ event }) => event.type === 'diff.updated')).toHaveLength(3)
-    for (const firstReadRows of [1, 4, 16]) {
-      const page = readIndexedNewestHistoryPage(store, THREAD, 3, firstReadRows)
-      if (page) expect(page).toEqual(expected)
-    }
+    const pages = await allPages(store, 2, { bytes: 1_500 })
+    const changes = pages.map(({ events }) =>
+      events.flatMap(({ event }) =>
+        event.type === 'diff.updated' ? [[event.turnId, event.diff]] : [],
+      ),
+    )
+    expect(changes.flat().filter(([turn]) => turn === 'turn-1')).toEqual([['turn-1', '']])
+    expect(changes.flat()).toHaveLength(12)
     store.close()
   })
 
-  it('stays exact across unreadable rows, restores and retired provider rows', () => {
+  it('stays whole across unreadable rows, restores and retired provider rows', async () => {
     const location = fileLocation()
     const store = newStore(location)
     // One transaction per fixture step on the file database. Every commit here rewrites
@@ -501,22 +621,21 @@ describe('the indexed newest history page', () => {
     writeSession(store, 8, true)
     insert.run(THREAD, '{"type":"item.completed"}')
     raw.close()
-    const check = () => {
-      for (const turnLimit of [1, 3]) {
-        const page = readIndexedNewestHistoryPage(store, THREAD, turnLimit, 4)
-        if (page) expect(page).toEqual(expectedPage(store, turnLimit))
-      }
+    const check = async (step: string) => {
+      const whole = itemsOf(compactHistoryReplay(store.history(THREAD)))
+      for (const bytes of [8_000, 1_000_000])
+        await expectWholeChat(store, 3, { bytes }, step, whole)
     }
-    check()
+    await check('unreadable rows')
 
     const middle = store.history(THREAD).at(-120)!.seq
     const token = store.saveRestoreUndo(THREAD, middle, 'checkpoint')
-    check()
+    await check('a restore')
     store.applyRestoreUndo(THREAD, token)
-    check()
+    await check('its undo')
     store.saveRestoreUndo(THREAD, middle, 'checkpoint')
     writeSession(store, 9, true)
-    check()
+    await check('a restored chat that went on')
 
     const provider = (key: string, event: DomainEvent) => ({ key, event })
     // Saved by the provider after the restore, so the merge imports it.
@@ -536,8 +655,7 @@ describe('the indexed newest history page', () => {
         .flat()
         .map((event) => ({ threadId: THREAD, event })),
     )
-    check()
-    expect(readIndexedNewestHistoryPage(store, THREAD, 3, 4)).toBeDefined()
+    await check('retired provider rows')
     store.close()
   })
 })
@@ -612,8 +730,8 @@ describe('the history index', () => {
         const transactions = exec.mock.calls.filter(([sql]) => sql === 'BEGIN IMMEDIATE')
         expect(transactions).toHaveLength(mode === 'one at a time' ? 2 : 200)
         expect(prepare).not.toHaveBeenCalled()
-        // 200 rows, and each item's turn and item keys once.
-        expect(run).toHaveBeenCalledTimes(204)
+        // 200 rows, each item's turn and item keys once, and the turn's place in the order.
+        expect(run).toHaveBeenCalledTimes(205)
       } finally {
         exec.mockRestore()
         prepare.mockRestore()

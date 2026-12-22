@@ -275,7 +275,7 @@ it('deletes chats in bounded batches to the end state of one transaction', async
   expect(after.left_provider_sessions).toHaveLength(2)
 })
 
-it('hides a deleted chat from every reader from the first transaction on', () => {
+it('hides a deleted chat from every reader from the first transaction on', async () => {
   const { root, seeded, location } = prepare()
   const reference = path.join(root, 'reference.db')
   copyFileSync(seeded, reference)
@@ -287,16 +287,22 @@ it('hides a deleted chat from every reader from the first transaction on', () =>
     count(location, `SELECT count(*) AS n FROM events WHERE thread_id = 'gone'`),
   ).toBeGreaterThan(0)
 
-  const read = (store: Store, archive: string) => {
+  const read = async (store: Store, archive: string) => {
     store.exportHistory(path.join(root, archive))
-    const gone = ['gone', 'gone-agent-1', 'imported'].map((id) => ({
+    const readChat = async (id: string) => ({
       thread: store.thread(id),
       history: store.history(id),
-      rows: store.historyRowsBefore(id, Number.MAX_SAFE_INTEGER, { limit: 50 }),
+      rows: store.historyRowsFrom(
+        'newest',
+        id,
+        { from: 0, before: Number.MAX_SAFE_INTEGER },
+        { rows: 50, characters: 1_000_000 },
+      ),
+      ranges: store.historyRanges(id),
       carry: store.historyCarryBefore(id, Number.MAX_SAFE_INTEGER),
       indexed: store.historyIndexed(id),
       keys: store.historyKeyFirstSeqs(id, [`i:${id}-turn-0-user`, `t:${id}-turn-0`]),
-      local: store.localHistory(id),
+      local: await store.localHistory(id),
       lastSeq: store.lastSeq(id),
       replay: store.replaySnapshotBase(id),
       tail: store.tailReplaySnapshotForResponse(id),
@@ -305,7 +311,7 @@ it('hides a deleted chat from every reader from the first transaction on', () =>
       diff: store.turnDiff(id, `${id}-turn-99`),
       decision: store.diffDecision(id, `${id}-target`),
       completed: store.threadHasCompletedTurn(id),
-      changed: store.providerHistoryChangedAfter(id, 0),
+      rewritten: store.historyRewrittenAfter(id, 1),
       queued: store.queuedTurns(id),
       settings: store.threadSettings(id),
       approval: store.threadApproval(id),
@@ -313,7 +319,8 @@ it('hides a deleted chat from every reader from the first transaction on', () =>
       design: store.designRun(id),
       runs: store.subagents.ofParent(id),
       run: store.subagents.forThread(id),
-    }))
+    })
+    const gone = await Promise.all(['gone', 'gone-agent-1', 'imported'].map(readChat))
     return {
       gone,
       threads: store.threads().map(({ id }) => id),
@@ -330,14 +337,14 @@ it('hides a deleted chat from every reader from the first transaction on', () =>
       archive: readFileSync(path.join(root, archive), 'utf8').split('\n').slice(1).sort(),
     }
   }
-  const expected = read(atOnce, 'at-once.jsonl')
+  const expected = await read(atOnce, 'at-once.jsonl')
   expect(expected.search.results.map(({ threadId }) => threadId)).toContain('keep')
-  expect(read(staged, 'staged.jsonl')).toEqual(expected)
+  expect(await read(staged, 'staged.jsonl')).toEqual(expected)
   staged.close()
 
   // The mark is durable: a restart before the rows are gone still hides them.
   staged = new Store(location)
-  expect(read(staged, 'restarted.jsonl')).toEqual(expected)
+  expect(await read(staged, 'restarted.jsonl')).toEqual(expected)
   // Restart recovery sees no open turn of a deleted chat either.
   expect(staged.recoverInterruptedThreads()).toEqual(atOnce.recoverInterruptedThreads())
   staged.close()
@@ -354,7 +361,13 @@ it('resumes a delete that a quit interrupted', async () => {
   const rows = () =>
     count(
       location,
-      `SELECT ${['events', 'recovery_lifecycles', 'user_submission_items', 'history_keys']
+      `SELECT ${[
+        'events',
+        'recovery_lifecycles',
+        'user_submission_items',
+        'history_keys',
+        'history_runs',
+      ]
         .map((table) => `(SELECT count(*) FROM ${table} WHERE thread_id = 'gone')`)
         .join(' + ')} AS n`,
     )

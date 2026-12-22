@@ -247,7 +247,7 @@ describe('durable history ownership', () => {
     },
   )
 
-  it('restores imported membership without reviving retired branches or localizing imports', () => {
+  it('restores imported membership without reviving retired branches or localizing imports', async () => {
     const { store, root, location } = setup()
     store.saveProviderHistory('codex', 'thread', {
       id: 'native',
@@ -265,7 +265,9 @@ describe('durable history ownership', () => {
     const token = store.saveRestoreUndo('thread', seq, 'a'.repeat(40))
     store.applyRestoreUndo('thread', token)
     expect(store.history('thread')).toEqual(before)
-    expect(store.localHistory('thread').map(({ event }) => event)).toEqual([message('local')])
+    expect((await store.localHistory('thread')).map(({ event }) => event)).toEqual([
+      message('local'),
+    ])
     expect(store.searchSessions({ query: 'retired' }).results).toEqual([])
     expect(store.searchSessions({ query: 'visible' }).results).toHaveLength(1)
     const raw = new DatabaseSync(location)
@@ -397,7 +399,8 @@ describe('durable history ownership', () => {
     it('gives space back only once most of a large file is unused', async () => {
       const { store, root, location } = setup()
       const merge = imported(store, root)
-      const filler = 'x'.repeat(4_000)
+      // Words, as in a real message: the search index keeps one word of 4,000 letters whole.
+      const filler = 'one step '.repeat(450)
       merge(
         'r1',
         Array.from({ length: 200 }, (_, index): [string, string] => [`k${index}`, filler + index]),

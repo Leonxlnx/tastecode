@@ -8,16 +8,27 @@ import type { ChangedFile, DomainEvent, Item } from '@harness/contracts'
  */
 const STEP_HEAD = 3_000
 const STEP_TAIL = 1_000
-const COMMAND_HEAD = 1_500
-const COMMAND_TAIL = 500
+const COMMAND = 2_000
+/** A thought is read as it is on a phone, and few are longer. */
+const THOUGHT_HEAD = 12_000
+const THOUGHT_TAIL = 4_000
 /** What was said is read, not opened: only a message no page could carry is cut. */
 const MESSAGE_HEAD = 150_000
 const MESSAGE_TAIL = 50_000
+/** A step read on its own is whole but for one no client could show. */
+const WHOLE_HEAD = 1_500_000
+const WHOLE_TAIL = 500_000
 
 /** The event as a history page sends it: the same object when nothing in it is long. */
 export function shortenEvent(event: DomainEvent): DomainEvent {
   if (event.type === 'item.started' || event.type === 'item.completed') {
-    const item = shortenItem(event.item)
+    const { type } = event.item
+    const item =
+      type === 'message' || type === 'plan'
+        ? shortenItem(event.item, MESSAGE_HEAD, MESSAGE_TAIL)
+        : type === 'reasoning'
+          ? shortenItem(event.item, THOUGHT_HEAD, THOUGHT_TAIL)
+          : shortenItem(event.item, STEP_HEAD, STEP_TAIL)
     return item === event.item ? event : { ...event, item }
   }
   if (event.type === 'diff.updated' && !event.shortened) {
@@ -28,13 +39,15 @@ export function shortenEvent(event: DomainEvent): DomainEvent {
   return event
 }
 
-function shortenItem(item: Item): Item {
+/** A step as it is sent when its row is opened. */
+export function shortenWholeItem(item: Item): Item {
+  return shortenItem(item, WHOLE_HEAD, WHOLE_TAIL, WHOLE_HEAD + WHOLE_TAIL)
+}
+
+function shortenItem(item: Item, head: number, tail: number, others = COMMAND): Item {
   if (item.shortened) return item
   const shortened: NonNullable<Item['shortened']> = {}
   let next = item
-  const said = item.type === 'message' || item.type === 'plan'
-  const head = said ? MESSAGE_HEAD : STEP_HEAD
-  const tail = said ? MESSAGE_TAIL : STEP_TAIL
   const { text, command, subagent } = item
   if (text !== undefined && text.length > head + tail) {
     shortened.text = text.length
@@ -57,17 +70,17 @@ function shortenItem(item: Item): Item {
       }
     }
   }
-  if (command !== undefined && command.length > COMMAND_HEAD + COMMAND_TAIL) {
+  if (command !== undefined && command.length > others) {
     shortened.command = command.length
-    next = { ...next, command: cutText(command, COMMAND_HEAD, COMMAND_TAIL) }
+    next = { ...next, command: cutText(command, (others / 4) * 3, others / 4) }
   }
   for (const field of ['description', 'summary'] as const) {
     const value = subagent?.[field]
-    if (value === undefined || value.length <= STEP_HEAD + STEP_TAIL) continue
+    if (value === undefined || value.length <= others * 2) continue
     shortened[field] = value.length
     next = {
       ...next,
-      subagent: { ...next.subagent!, [field]: cutText(value, STEP_HEAD, STEP_TAIL) },
+      subagent: { ...next.subagent!, [field]: cutText(value, (others / 2) * 3, others / 2) },
     }
   }
   return next === item ? item : { ...next, shortened }
@@ -142,9 +155,9 @@ function jsonEnd(text: string, from: number): number | undefined {
 /** The same JSON with its long strings cut and its long lists ended early, within `limit`. */
 function shortenJson(json: string, limit: number): string | undefined {
   if (json.length <= limit) return json
-  let value: unknown
+  let value: Json
   try {
-    value = JSON.parse(json)
+    value = JSON.parse(json) as Json
   } catch {
     return undefined
   }
@@ -159,7 +172,9 @@ function shortenJson(json: string, limit: number): string | undefined {
   return undefined
 }
 
-function cutJson(value: unknown, characters: number, entries: number, depth: number): unknown {
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json }
+
+function cutJson(value: Json, characters: number, entries: number, depth: number): Json {
   if (typeof value === 'string') {
     const tail = Math.floor(characters / 4)
     return cutText(value, characters - tail, tail)
@@ -177,17 +192,15 @@ function cutJson(value: unknown, characters: number, entries: number, depth: num
   )
 }
 
+export type ShortenedDiff = { text: string; files: ChangedFile[] }
+
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
 
 /**
  * A unified diff's first and last part, still a diff: the last part gets the header of the
  * file and the hunk it begins in, with the right line numbers. `files` counts the whole of it.
  */
-export function shortenDiff(
-  diff: string,
-  head: number,
-  tail: number,
-): { text: string; files: ChangedFile[] } {
+export function shortenDiff(diff: string, head: number, tail: number): ShortenedDiff {
   const files: ChangedFile[] = []
   let file: ChangedFile | undefined
   /** The next line of each side, while inside a hunk. */
@@ -198,7 +211,7 @@ export function shortenDiff(
   let tailStart: number | undefined
   let tailHeader = ''
   const wantedTail = diff.length - tail
-  for (let at = 0; at < diff.length; ) {
+  for (let at = 0; at < diff.length;) {
     let end = diff.indexOf('\n', at)
     if (end === -1) end = diff.length
     const next = Math.min(end + 1, diff.length)

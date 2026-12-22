@@ -1187,15 +1187,17 @@ describe('provider history integration', () => {
       title: 'My design',
     })
     for (const event of transcript('native', 'Clean design progress')) store.append('native', event)
-    const merge = store.mergeProviderHistory.bind(store)
+    const merge = store.mergeProviderHistoryInSlices.bind(store)
     let failed = false
-    vi.spyOn(store, 'mergeProviderHistory').mockImplementation((threadId, revision, entries) => {
-      if (threadId === duplicateId && !failed) {
-        failed = true
-        throw new Error('disk is full')
-      }
-      return merge(threadId, revision, entries)
-    })
+    vi.spyOn(store, 'mergeProviderHistoryInSlices').mockImplementation(
+      async (threadId, ...rest) => {
+        if (threadId === duplicateId && !failed) {
+          failed = true
+          throw new Error('disk is full')
+        }
+        return merge(threadId, ...rest)
+      },
+    )
     await history.refresh()
     expect(failed).toBe(true)
     expect(messages(duplicateId).map((item) => item.text)).toContain('Internal phase output')
@@ -1815,7 +1817,7 @@ describe('provider history integration', () => {
       title: 'Existing',
     })
     for (const event of transcript('local-turn', 'Newer', 90000)) store.append('local', event)
-    const localPositions = store.localHistory('local').map(({ seq }) => seq)
+    const localPositions = (await store.localHistory('local')).map(({ seq }) => seq)
     const { history } = setup()
     await history.refresh()
     await history.load('local')
@@ -1823,7 +1825,7 @@ describe('provider history integration', () => {
     expect(
       replay.flatMap(({ event }) => (event.type === 'item.completed' ? [event.item.text] : [])),
     ).toEqual(['Hello', '**Bold**\n\n```ts\nconst x = 1\n```', 'Hello', 'Newer'])
-    expect(store.localHistory('local').map(({ seq }) => seq)).toEqual(localPositions)
+    expect((await store.localHistory('local')).map(({ seq }) => seq)).toEqual(localPositions)
     expect(replay.at(-1)!.seq).toBe(store.lastSeq('local'))
   })
 
@@ -1838,7 +1840,7 @@ describe('provider history integration', () => {
     await history.refresh()
     await history.load(id)
     expect(messages(id).map((item) => item.text)).toEqual(['Hello', 'New branch'])
-    expect(store.providerHistoryChangedAfter(id, before)).toBe(true)
+    expect(store.historyRewrittenAfter(id, before)).toBe(true)
   })
 
   it('reads the latest revision when a scan changes metadata during a pending read', async () => {
@@ -1879,12 +1881,12 @@ describe('provider history integration', () => {
       'Hello',
       '**Bold**\n\n```ts\nconst x = 1\n```',
     ])
-    expect(store.localHistory(thread!.id)).toEqual([])
+    expect(await store.localHistory(thread!.id)).toEqual([])
     expect(await history.load(thread!.id)).toBe(false)
     expect(source.read).toHaveBeenCalledTimes(1)
   })
 
-  it('refreshes existing items at new sequence positions without duplicates', async () => {
+  it('refreshes existing items without duplicates', async () => {
     const sessions = [metadata()]
     const { history, source } = setup(sessions)
     await history.refresh()
@@ -1898,7 +1900,7 @@ describe('provider history integration', () => {
     expect(messages(id)).toHaveLength(2)
     expect(messages(id)[1]!.text).toBe('Updated\n\n- item')
     expect(store.history(id, after)).toHaveLength(1)
-    expect(store.localHistory(id)).toEqual([])
+    expect(await store.localHistory(id)).toEqual([])
   })
 
   it('keeps local titles, pins, closed state and deletion across scans and restarts', async () => {
@@ -2826,7 +2828,7 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     expect(imported(opening)[0]).toEqual(['user', opening])
   })
 
-  it('reads an imported chat again without changing what it saved', () => {
+  it('reads an imported chat again without changing what it saved', async () => {
     const thread = 'external:claude-code:native'
     store.addThread({
       id: thread,
@@ -2836,6 +2838,7 @@ describe('a chat that ran in TasteCode before it was imported', () => {
     })
     // Continued here: the local log holds a prompt of its own.
     for (const event of typed('continue', 500_000, 'l1')) store.append(thread, event)
+    const local = await store.localHistory(thread)
     /** One read as ProviderHistory makes it, from freshly built native events. */
     const read = () =>
       importedEvents(
@@ -2850,7 +2853,7 @@ describe('a chat that ran in TasteCode before it was imported', () => {
           ...turn('outside', `${DESIGN_FOLLOW_UP_NOTICE}${words}`, 'pineapple', 900_000),
         ],
         thread,
-        store.localHistory(thread).map(({ event }) => event),
+        local.map(({ event }) => event),
       )
     expect(store.mergeProviderHistory(thread, '1', read())).toBe(true)
     const after = store.lastSeq(thread)

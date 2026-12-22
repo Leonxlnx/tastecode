@@ -2411,12 +2411,10 @@ export const methods = {
           /** Stable upper bound used to reconcile live events during paging. */
           snapshotSeq: z.number().int().nonnegative(),
           /**
-           * The prompt of the turn the page begins inside of. Its own place is on an older
-           * page; until that one is loaded it stands above everything shown.
+           * Set when the page begins inside a turn: that turn's prompt, if it has one. Its own
+           * place is on an older page; until that one is loaded it stands above everything shown.
            */
-          opening: z
-            .array(z.object({ seq: z.number(), event: DomainEventSchema }))
-            .optional(),
+          opening: z.array(z.object({ seq: z.number(), event: DomainEventSchema })).optional(),
         })
         .optional(),
     }),

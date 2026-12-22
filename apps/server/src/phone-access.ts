@@ -78,6 +78,8 @@ export const PHONE_METHODS: ReadonlySet<MethodName> = new Set<MethodName>([
   'attachments.read',
   'backgroundModel.generateTitle',
   'thread.history',
+  'thread.item',
+  'thread.turnDiff',
   'thread.start',
   'thread.sendTurn',
   'thread.interrupt',

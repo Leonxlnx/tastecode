@@ -18,8 +18,12 @@ const replayStateEvents = new Set<DomainEvent['type']>([
 export function compactHistoryReplay(entries: readonly HistoryEntry[]): HistoryEntry[] {
   if (entries.length === 0) return []
   entries = orderProviderHistory(entries.slice())
-  if (!needsHistoryCompaction(entries)) return entries.slice()
+  return needsHistoryCompaction(entries) ? compactOrderedReplay(entries) : entries.slice()
+}
 
+/** The same for part of a replay, whose rows are in the order they are shown in. */
+export function compactOrderedReplay(entries: readonly HistoryEntry[]): HistoryEntry[] {
+  if (entries.length === 0) return []
   const finalItems = new Map(projectHistoryItems(entries).map((item) => [item.id, item]))
   const firstItemEvent = new Map<string, { index: number; type: DomainEvent['type'] }>()
   let lastUsage = -1
@@ -110,7 +114,7 @@ export function carriesContextWindow(event: DomainEvent): boolean {
 }
 
 /** Whether compaction would change the replay at all. */
-export function needsHistoryCompaction(entries: readonly HistoryEntry[]): boolean {
+function needsHistoryCompaction(entries: readonly HistoryEntry[]): boolean {
   const itemIds = new Set<string>()
   let hasUsage = false
   let hasDiff = false
