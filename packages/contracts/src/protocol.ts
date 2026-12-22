@@ -1268,6 +1268,12 @@ export const ProjectSessionSchema = z.object({
    * recency. Absent from servers that predate it.
    */
   lastActiveAt: z.number().optional(),
+  /**
+   * What the chat's agent said last, as one short line of plain text, so a
+   * list can say it without reading the chat. Absent until the agent has
+   * finished a message, and from servers that predate it.
+   */
+  lastSaid: z.string().max(200).optional(),
 })
 export type ProjectSession = z.infer<typeof ProjectSessionSchema>
 
