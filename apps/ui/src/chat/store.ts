@@ -424,6 +424,16 @@ function letGo() {
   set({ open })
 }
 
+/** The server kept stopping with this chat in front (NewDesign): it is let go of whatever is under
+    way in it, and read again only when it is opened again. */
+export function leaveCrashedChat(id: string) {
+  outOfSight.delete(id)
+  closed.add(id)
+  const { [id]: _left, ...open } = state.open
+  set({ open })
+  send({ type: 'chat.close', chat: id, crashed: true })
+}
+
 /** Counts a view of a chat until the answer is called. */
 function reads(id: string): () => void {
   readers.set(id, (readers.get(id) ?? 0) + 1)

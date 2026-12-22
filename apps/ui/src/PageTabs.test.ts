@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   closeTab,
   goTo,
+  leaveChat,
   leftChatOut,
   loadPages,
   moveTab,
@@ -136,6 +137,17 @@ describe('the top tabs after repeated crashes', () => {
     delete shell.harness
     expect(pageOn(loadPages())).toBe('chat:a')
     expect(leftChatOut()).toBe(false)
+  })
+
+  it('do the same with the window up, and only when a chat is in front', () => {
+    const pages = openTab(openTab(loadPages(), 'settings', true), 'chat:a', true)
+    const left = leaveChat(pages)
+    expect(pageOn(left)).toBe('new-chat')
+    expect(pagesOf(left)).toEqual(pagesOf(pages))
+    // Left once, it changes nothing more; nor with any other page up.
+    expect(leaveChat(left)).toBe(left)
+    const other = goTo(pages, 'settings')
+    expect(leaveChat(other)).toBe(other)
   })
 })
 

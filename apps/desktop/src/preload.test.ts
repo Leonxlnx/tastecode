@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { HarnessBridge } from './preload.js'
 
-const { exposeInMainWorld, getPathForFile, invoke, send, sendSync, serverListens } = vi.hoisted(
+const { exposeInMainWorld, getPathForFile, invoke, on, send, sendSync, serverListens } = vi.hoisted(
   () => {
     let serverListens!: () => void
     const listening = new Promise<void>((resolve) => {
@@ -13,6 +13,7 @@ const { exposeInMainWorld, getPathForFile, invoke, send, sendSync, serverListens
       invoke: vi.fn((channel: string) =>
         channel === 'harness:ownServerListening' ? listening : undefined,
       ),
+      on: vi.fn(),
       send: vi.fn(),
       sendSync: vi.fn((channel: string) =>
         channel === 'harness:ownServerToken' ? 'dGhpcy1pcy1hLXRva2VuLWZvci10ZXN0cw' : undefined,
@@ -23,7 +24,7 @@ const { exposeInMainWorld, getPathForFile, invoke, send, sendSync, serverListens
 )
 vi.mock('electron', () => ({
   contextBridge: { exposeInMainWorld },
-  ipcRenderer: { invoke, send, sendSync, on: vi.fn(), removeListener: vi.fn() },
+  ipcRenderer: { invoke, send, sendSync, on, removeListener: vi.fn() },
   webUtils: { getPathForFile },
 }))
 
@@ -41,6 +42,19 @@ describe('preload own-server token', () => {
   it('says nothing about crashes while main knows of none', () => {
     expect(sendSync).toHaveBeenCalledWith('harness:crashedRepeatedly')
     expect(api.crashedRepeatedly).toBeUndefined()
+  })
+
+  it('asks again when the server stopped again, and tells the page only of repeated crashes', () => {
+    const listener = vi.fn()
+    api.onCrashedRepeatedly(listener)
+    const heard = on.mock.calls.find(([channel]) => channel === 'harness:serverCrashedAgain')![1]
+    heard()
+    expect(listener).not.toHaveBeenCalled()
+    // Main counts from the start once it has said yes.
+    sendSync.mockImplementationOnce(() => true as never)
+    heard()
+    heard()
+    expect(listener).toHaveBeenCalledOnce()
   })
 })
 

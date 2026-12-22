@@ -34,7 +34,11 @@ vi.mock('../Palette', () => ({
     return null
   },
 }))
-vi.mock('../features/sidebar/ConnectionLine', () => ({ ConnectionLine: nothing }))
+// The line at the sidebar's foot stands in as the notice it would show.
+vi.mock('../features/sidebar/ConnectionLine', async () => {
+  const { useNotice } = await import('../features/sidebar/store')
+  return { ConnectionLine: () => <p className="stub-line">{useNotice()?.text}</p> }
+})
 vi.mock('../ZoomPill', () => ({ ZoomPill: nothing }))
 vi.mock('../ImagePeek', () => ({ ImagePeek: nothing }))
 vi.mock('../ProfileMenu', () => ({ ProfileMenu: nothing }))
@@ -359,6 +363,57 @@ describe('a Browser tab among the others', () => {
     expect(stubs()).toHaveLength(1)
     expect(stubs()[0]!.dataset['start']).toBe('http://127.0.0.1:4941/b')
     expect(stubs()[0]!.dataset['session']).toBe('agent')
+  })
+})
+
+describe('the server stopping twice with the window up', () => {
+  const shell = window as unknown as { harness?: object }
+  let stopped: () => void = () => {}
+  beforeEach(() => {
+    shell.harness = {
+      onCrashedRepeatedly: (listener: () => void) => {
+        stopped = listener
+        return () => {}
+      },
+    }
+  })
+  afterEach(() => {
+    delete shell.harness
+  })
+  const box = () => host.querySelector<HTMLTextAreaElement>('.yl-page[data-on] .yl-chat__field')!
+  const notice = () => host.querySelector('.stub-line')!.textContent
+
+  it('changes nothing while no chat is in front', async () => {
+    await start()
+    const field = box()
+    field.value = 'half a message'
+    await act(async () => stopped())
+    // The same box, with what was typed and attached in it, and nothing to explain.
+    expect(box()).toBe(field)
+    expect(box().value).toBe('half a message')
+    expect(labels()).toEqual(['New chat'])
+    expect(notice()).toBe('')
+  })
+
+  it('puts New chat in front of the chat that was up, whose tab stays, and says so', async () => {
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({ tabs: [{ page: 'chat:c1' }, { page: 'browser' }], on: 0 }),
+    )
+    await start()
+    await press('2')
+    await press('1')
+    expect(onLabel()).toBe('Fix the login loop')
+    await act(async () => stopped())
+    expect(onLabel()).toBe('New chat')
+    expect(labels()).toEqual(['Fix the login loop', 'New chat', 'Browser'])
+    expect(notice()).toContain('It’s still in the list.')
+    // The chat's view is gone, so nothing of it is read; the other tabs keep theirs.
+    expect(host.querySelectorAll('.yl-chat__field')).toHaveLength(1)
+    expect(stubs()).toHaveLength(1)
+    await press('1')
+    expect(onLabel()).toBe('Fix the login loop')
+    expect(box()).toBeTruthy()
   })
 })
 

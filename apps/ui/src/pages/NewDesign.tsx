@@ -26,6 +26,7 @@ import { ChatView } from '../chat/ChatView'
 import {
   folderOf,
   askFind,
+  leaveCrashedChat,
   onNotified,
   searchMessages,
   setCurrentChat,
@@ -59,6 +60,7 @@ import { WAITING_WORDS } from '../features/waiting/items'
 import { Palette, type PaletteItem } from '../Palette'
 import { MessageIndexHost } from '../chat/MessageIndex'
 import { INDEX_KEYS, openIndex } from '../chat/navigator'
+import { shellBridge } from '../shell'
 import { shownLook, toggleLook } from '../theme'
 import { NO_FOLDER } from '../places'
 import {
@@ -77,6 +79,7 @@ import {
   closeTab,
   moveTab,
   goTo,
+  leaveChat,
   leftChatOut,
   loadPages,
   NEW_CHAT_KEYS,
@@ -1053,6 +1056,22 @@ export function NewDesign() {
   useEffect(() => {
     if (leftChatOut()) sayNotice(CHAT_LEFT_OUT)
   }, [])
+  // The server did, with this window up: a chat in front is left as at a start, and unmounted (its
+  // box keeps what is in it). Any other page stays as it is.
+  useEffect(
+    () =>
+      shellBridge()?.onCrashedRepeatedly?.(() => {
+        const left = chatOf(pageOn(pages))
+        if (!left) return
+        flushSync(() => {
+          setPages(leaveChat(pages))
+          setVisited((was) => was.filter((id) => id !== pages.on))
+        })
+        leaveCrashedChat(left)
+        sayNotice(CHAT_LEFT_OUT)
+      }),
+    [pages],
+  )
   // The desktop shell hears which chats work or need you; its notifications open them too.
   useEffect(() => watchChats((id) => setPages((was) => goTo(was, `chat:${id}`))), [])
 

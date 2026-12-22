@@ -42,6 +42,8 @@ export type ShellBridge = {
   isDesktop?: true
   /** The app kept crashing with the last chat open: this page starts without it. */
   crashedRepeatedly?: boolean
+  /** The server kept crashing while this page was up. */
+  onCrashedRepeatedly?: (listener: () => void) => Off
   getUpdateState?: () => Promise<UpdateState>
   checkForUpdates?: () => Promise<UpdateState>
   installUpdate?: () => Promise<boolean>

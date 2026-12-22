@@ -56,8 +56,15 @@ const fresh = (): Pages => {
     of them instead (its tab stays: a press opens the chat again). */
 export function loadPages(): Pages {
   const pages = savedPages()
-  leftOut = shellBridge()?.crashedRepeatedly === true && !!chatOf(pageOn(pages))
-  if (!leftOut) return pages
+  const next = shellBridge()?.crashedRepeatedly === true ? leaveChat(pages) : pages
+  leftOut = next !== pages
+  return next
+}
+
+/** New chat in front instead of the chat that is up, whose tab stays. With any other page up,
+    the tabs as they are. */
+export function leaveChat(pages: Pages): Pages {
+  if (!chatOf(pageOn(pages))) return pages
   return pages.tabs.some((tab) => tab.page === 'new-chat')
     ? goTo(pages, 'new-chat')
     : openTab(pages, 'new-chat')

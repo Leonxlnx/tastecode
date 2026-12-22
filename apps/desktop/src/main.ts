@@ -81,7 +81,7 @@ import { createKeepAwake } from './keep-awake.js'
 import { isMacHapticPattern, MacOSHaptics } from './macos-haptics.js'
 import { endApp } from './app-end.js'
 import { crashLines, CrashLog, serverExitReport, type ServerMemory } from './crash-log.js'
-import { CrashGuard, REPEATED_CRASH_MS } from './crash-guard.js'
+import { CrashGuard } from './crash-guard.js'
 import { InstallAttempt } from './install-attempt.js'
 import { localDiagnosticsDirectory, LocalDiagnostics } from './local-diagnostics.js'
 import {
@@ -435,8 +435,6 @@ function showServerFailureNotice(): void {
 const crashLog = new CrashLog(localDiagnosticsDirectory(productDataPath))
 /** After repeated crashes the page starts without the chat it had open. */
 const crashGuard = new CrashGuard(path.join(productDataPath, 'recent-crashes.json'))
-/** When the page last started over because of that. */
-let leftChatAt: number | undefined
 let serverMemory: ServerMemory | undefined
 /** Enough to see memory fill up before a crash, and rare enough to cost nothing. */
 const SERVER_MEMORY_SAMPLE_MS = 30_000
@@ -465,15 +463,15 @@ function buildName(): string {
 }
 
 /**
- * The server went down twice while the page had a chat open: the page starts over without it,
- * so the server is not asked for that chat again the moment it is back.
+ * The server went down twice: the page is told, and leaves the chat it has in front, if any, so
+ * the server is not asked for that chat again the moment it is back. Nothing is loaded again:
+ * that would drop what the person typed or attached. A page that is not there to hear it asks as
+ * it loads (harness:crashedRepeatedly).
  */
 function leaveOpenChat(): void {
   const window = mainWindow
   if (!crashGuard.repeated() || appIsQuitting || !window || window.isDestroyed()) return
-  if (leftChatAt !== undefined && Date.now() - leftChatAt < REPEATED_CRASH_MS) return
-  leftChatAt = Date.now()
-  window.webContents.reload()
+  window.webContents.send('harness:serverCrashedAgain')
 }
 
 /** Shows the crash log in the app that opens text files, or else in its folder. */
@@ -1627,7 +1625,8 @@ ipcMain.on('harness:reportRendererError', (event, value: unknown) => {
   if (event.sender === mainWindow?.webContents) crashGuard.crashed()
 })
 
-// Asked once by the main window's page as it loads: true makes it start without its last chat.
+// Asked by the main window's page as it loads, and once more when the server crashed again: true
+// makes it leave the chat that was in front.
 ipcMain.on('harness:crashedRepeatedly', (event) => {
   event.returnValue =
     isOwnRenderer(event.sender) && event.sender === mainWindow?.webContents && crashGuard.take()
