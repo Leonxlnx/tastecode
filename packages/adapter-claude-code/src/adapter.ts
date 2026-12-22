@@ -860,7 +860,15 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   readonly #turnSteers = new Map<string, boolean>()
   /** The CLI reports each prompt's lifecycle (`msg_lifecycle_v1`). */
   #messageLifecycle = false
-  /** A run ended while a steer of the turn waited to start; the status that run ended with. */
+  /**
+   * The turn's prompt while no message shows that the CLI took it up. A run Claude starts by
+   * itself, such as its report on a finished background task, can still come before it.
+   * `queued`: the CLI said that it holds the prompt back.
+   */
+  #waitingPrompt: { uuid: string; queued: boolean } | undefined
+  /** This CLI names the prompt a message answers, so one it leaves out is not answered yet. */
+  #namesPrompts = false
+  /** A run ended while the turn's prompt or a steer waited to start; that run's status. */
   #heldTurnStatus: 'completed' | 'failed' | 'interrupted' | undefined
   /** A stop left steers queued: the SDK runs them next, still inside the turn they steered. */
   #steersOutliveRun = false
@@ -1071,7 +1079,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (queue !== this.#promptQueue || interruptCount !== this.#interruptCount)
       throw new Error('Claude prompt preparation was interrupted')
     queue.push(message)
-    return this.#startTurn()
+    const turnId = this.#startTurn()
+    if (message.uuid) this.#waitingPrompt = { uuid: message.uuid, queued: false }
+    return turnId
   }
 
   async #applyTurnOptions(threadId: string, options: ClaudeTurnOptions): Promise<void> {
@@ -1109,6 +1119,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     this.#lastTurnId = turnId
     this.#interruptRequested = false
     this.#turnSteers.clear()
+    this.#waitingPrompt = undefined
     this.#steersOutliveRun = false
     this.#heldTurnStatus = undefined
     this.emit('event', {
@@ -2161,6 +2172,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #onMessage(message: SDKMessage): void {
     const sessionId = 'session_id' in message ? message.session_id : undefined
     if (sessionId) this.#sessionId = sessionId
+    if (this.#waitingPrompt && this.#answersPrompt(message, this.#waitingPrompt.uuid))
+      this.#promptStarted()
 
     if ((message as { type: string }).type === 'command_lifecycle') {
       this.#onCommandLifecycle(message)
@@ -2287,6 +2300,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       // without an answer (claude 2.1.333): Stop, a run cut short, or a reply that never
       // came. It is its own telemetry, which its own clients never show.
       const errors = ('errors' in message ? message.errors : undefined) ?? []
+      // A run Claude started by itself came before the prompt's: the turn waits for its own.
+      const promptWaits = this.#waitingPrompt !== undefined && this.#isOwnRun(message)
       const shown = errors.filter(
         (error) => typeof error !== 'string' || !error.startsWith('[ede_diagnostic]'),
       )
@@ -2301,18 +2316,21 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         if (this.#interruptRequested) this.#log(`Claude stopped turn: ${text}`)
         else if (shown.length === 0) {
           this.#log(`Claude ended the turn (${message.terminal_reason ?? 'no reason'}): ${text}`)
-          if (!cutShort)
+          if (!cutShort && !promptWaits)
             this.emit('event', {
               type: 'thread.error',
               threadId: this.#threadId,
               message: 'Claude Code ended the turn without an answer.',
             })
         } else {
-          this.emit('event', {
-            type: 'thread.error',
-            threadId: this.#threadId,
-            message: this.#redactor.redact(shown.join('\n')),
-          })
+          // The error ended a run of Claude's own; as the chat's error it would end the turn.
+          if (promptWaits) this.#log(`Claude's own run failed: ${text}`)
+          else
+            this.emit('event', {
+              type: 'thread.error',
+              threadId: this.#threadId,
+              message: this.#redactor.redact(shown.join('\n')),
+            })
           if (shown.some((error) => typeof error === 'string' && signedOutError(error)))
             this.emit('signedOut')
         }
@@ -2330,13 +2348,13 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         this.#messageLifecycle && [...this.#turnSteers.values()].some((started) => !started)
       // A held API error is the turn's error once a run failed on it and nothing carries the
       // turn on; a steer's run may still, and a run that did not fail went on from it.
-      const steered = steerWaits || this.#steersOutliveRun
-      if (!steered || status !== 'failed') this.#settleHeldApiError(status === 'failed')
+      const goesOn = promptWaits || steerWaits || this.#steersOutliveRun
+      if (!goesOn || status !== 'failed') this.#settleHeldApiError(status === 'failed')
       // Only the stopped run ended. The steers it left queued run next, and their answer
       // and result belong to the turn they steered, not to whichever prompt comes after.
-      if (steerWaits || this.#steersOutliveRun) {
+      if (goesOn) {
         // Without lifecycle reports the next result is the steers' own.
-        if (steerWaits) this.#heldTurnStatus = status
+        if (promptWaits || steerWaits) this.#heldTurnStatus = status
         else this.#turnSteers.clear()
         this.#steersOutliveRun = false
       } else {
@@ -2347,7 +2365,11 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
         })
         this.#activeTurnId = undefined
       }
-      this.#interruptRequested = false
+      // A Stop holds for the prompt that comes next (see #promptStarted), and so does its limit.
+      if (promptWaits && this.#interruptRequested && this.#query)
+        void this.#awaitStoppedRun(this.#query, turnId)
+      else this.#interruptRequested = false
+      if (!promptWaits) this.#waitingPrompt = undefined
       // A background agent runs on after the turn that started it, and so do its requests.
       this.#settlePending('Claude turn ended before the request was answered.', 'main')
       this.#reannounceAgentRequests(status)
@@ -2467,25 +2489,71 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #onCommandLifecycle(message: unknown): void {
     const parsed = CommandLifecycleSchema.safeParse(message)
     const turnId = this.#activeTurnId
-    if (!parsed.success || !turnId || !this.#turnSteers.has(parsed.data.command_uuid)) return
+    if (!parsed.success || !turnId) return
     const { command_uuid: uuid, state } = parsed.data
+    const prompt = this.#waitingPrompt?.uuid === uuid ? this.#waitingPrompt : undefined
+    if (!prompt && !this.#turnSteers.has(uuid)) return
+    if (state === 'queued' && prompt) prompt.queued = true
     if (state === 'started') {
-      this.#turnSteers.set(uuid, true)
+      if (prompt) this.#promptStarted()
+      else this.#turnSteers.set(uuid, true)
       this.#heldTurnStatus = undefined
       return
     }
     if (state !== 'completed' && state !== 'cancelled') return
-    this.#turnSteers.delete(uuid)
-    // A held turn is between runs. A steer that ends without a run of its own, cancelled or
-    // folded into a run that already reported, may leave it nothing more to wait for.
-    const status = this.#heldTurnStatus
-    if (!status || [...this.#turnSteers.values()].some((started) => !started)) return
+    if (prompt) this.#waitingPrompt = undefined
+    else this.#turnSteers.delete(uuid)
+    // A held turn is between runs. A prompt or steer that ends without a run of its own,
+    // cancelled or folded into a run that already reported, may leave it nothing more to wait for.
+    if (!this.#heldTurnStatus || this.#waitingPrompt) return
+    if ([...this.#turnSteers.values()].some((started) => !started)) return
+    const status = prompt && state === 'cancelled' ? 'interrupted' : this.#heldTurnStatus
     this.#heldTurnStatus = undefined
+    this.#interruptRequested = false
     this.#clearStopDeadline()
     this.#settleHeldApiError(status === 'failed')
     this.emit('event', { type: 'turn.completed', turnId, status })
     this.#activeTurnId = undefined
     this.#reannounceAgentRequests(status)
+  }
+
+  /**
+   * Whether a message says that the CLI took a prompt up: the first messages of a run and its
+   * result name every prompt the run answers, also one it took in midway.
+   */
+  #answersPrompt(message: SDKMessage, uuid: string): boolean {
+    // SAFETY: both fields are optional on the messages that carry them and checked here.
+    const named = message as { user_message_uuid?: unknown; user_message_uuids?: unknown }
+    if (named.user_message_uuid === undefined && named.user_message_uuids === undefined)
+      return false
+    this.#namesPrompts = true
+    return (
+      named.user_message_uuid === uuid ||
+      (Array.isArray(named.user_message_uuids) && named.user_message_uuids.includes(uuid))
+    )
+  }
+
+  /**
+   * Whether a result that came while the prompt waits belongs to a run Claude started by
+   * itself. Only where this CLI says which prompt a run answers: an older one may have
+   * answered the prompt within that run, and no other result would follow.
+   */
+  #isOwnRun(result: Extract<SDKMessage, { type: 'result' }>): boolean {
+    if (this.#waitingPrompt?.queued) return true
+    const origin = result.origin?.kind
+    return (
+      (this.#messageLifecycle || this.#namesPrompts) && origin !== undefined && origin !== 'human'
+    )
+  }
+
+  /** The CLI took up the turn's prompt: what follows is its answer. */
+  #promptStarted(): void {
+    // A Stop ended the run before this one, and it meant the turn: it holds for the prompt too.
+    const stopped = this.#interruptRequested && this.#heldTurnStatus !== undefined
+    this.#waitingPrompt = undefined
+    this.#heldTurnStatus = undefined
+    if (stopped)
+      this.interrupt().catch((error: unknown) => this.#log(`Claude Stop failed: ${String(error)}`))
   }
 
   #onStreamEvent(message: Extract<SDKMessage, { type: 'stream_event' }>): void {

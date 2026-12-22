@@ -4,6 +4,7 @@ import type {
   McpServerStatus,
   SDKControlInitializeResponse,
   SDKMessage,
+  SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { DomainEvent, Item, Subagent } from '@harness/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -103,8 +104,10 @@ afterEach(async () => {
 async function session() {
   let query: FakeQuery | undefined
   let canUseTool: CanUseTool | undefined
+  let prompts: AsyncIterator<SDKUserMessage> | undefined
   const createQuery: ClaudeQueryFactory = (input) => {
     canUseTool = input.options.canUseTool
+    prompts = input.prompt[Symbol.asyncIterator]()
     return (query = new FakeQuery())
   }
   const adapter = new ClaudeCodeAdapter({ createQuery })
@@ -134,6 +137,7 @@ async function session() {
     replaySlowly,
     query: () => query!,
     canUseTool: () => canUseTool!,
+    nextPrompt: async () => (await prompts!.next()).value as SDKUserMessage,
   }
 }
 
@@ -505,6 +509,147 @@ describe('Claude background work', () => {
       { type: 'turn.completed', turnId, status: 'completed' },
       { type: 'turn.completed', turnId: own, status: 'completed' },
     ])
+  })
+
+  describe('while a new prompt waits for a run Claude started by itself', () => {
+    /** The first turn is over, its background agent reported, and the user sent a new prompt. */
+    async function promptBehindOwnRun() {
+      const run = await session()
+      await run.replay(captured.slice(0, firstResult() + 1))
+      const ownInit = ownRun().findIndex((message) => message.type === 'system')
+      await run.replay(ownRun().slice(0, ownInit + 1))
+      const prompt = await run.adapter.sendTurn(run.threadId, 'What is two plus two?')
+      await run.nextPrompt()
+      const uuid = (await run.nextPrompt()).uuid!
+      const lifecycle = (state: string) =>
+        ({
+          type: 'command_lifecycle',
+          command_uuid: uuid,
+          state,
+          uuid: crypto.randomUUID(),
+          session_id: 'session',
+        }) as unknown as SDKMessage
+      const answer = (fields: object = { user_message_uuid: uuid }) => [
+        {
+          ...captured.find((message) => message.type === 'assistant')!,
+          parent_tool_use_id: null,
+          message: {
+            id: 'answer',
+            role: 'assistant',
+            model: 'claude-sonnet-5-5',
+            content: [{ type: 'text', text: 'Four.' }],
+          },
+          ...fields,
+        } as unknown as SDKMessage,
+        {
+          ...captured[firstResult()]!,
+          user_message_uuids: undefined,
+          user_message_uuid: undefined,
+          ...fields,
+        } as SDKMessage,
+      ]
+      const completed = () => run.events.filter((event) => event.type === 'turn.completed').slice(1)
+      return {
+        ...run,
+        prompt,
+        uuid,
+        lifecycle,
+        answer,
+        completed,
+        own: ownRun().slice(ownInit + 1),
+      }
+    }
+    const texts = (events: DomainEvent[], turnId: string) =>
+      events.flatMap((event) =>
+        event.type === 'item.completed' &&
+        event.item.type === 'message' &&
+        event.item.turnId === turnId
+          ? [event.item.text]
+          : [],
+      )
+
+    it("keeps the prompt's turn open until its own answer is there", async () => {
+      const { adapter, events, prompt, threadId, replay, own, lifecycle, answer, completed } =
+        await promptBehindOwnRun()
+      await replay([lifecycle('queued'), ...own])
+      expect(completed()).toEqual([])
+      // The chat still works on the prompt, so nothing else may start or restart Claude.
+      await expect(adapter.sendTurn(threadId, 'Next', [], { effort: 'high' })).rejects.toThrow(
+        'running turn',
+      )
+
+      await replay([lifecycle('started'), ...answer(), lifecycle('completed')])
+      expect(completed()).toEqual([{ type: 'turn.completed', turnId: prompt, status: 'completed' }])
+      expect(texts(events, prompt)).toEqual([
+        expect.stringMatching(/^The background agent finished too\./),
+        'Four.',
+      ])
+      expect(startedTurns(events)).toHaveLength(2)
+    })
+
+    it('waits also when the prompt was not reported as queued, and for more than one run', async () => {
+      const { prompt, replay, own, answer, completed } = await promptBehindOwnRun()
+      const empty = { ...own.find((message) => message.type === 'result')!, num_turns: 0 }
+      await replay([...own, empty as SDKMessage])
+      expect(completed()).toEqual([])
+      await replay(answer())
+      expect(completed()).toEqual([{ type: 'turn.completed', turnId: prompt, status: 'completed' }])
+    })
+
+    it('ends the turn with the run that took the prompt in midway', async () => {
+      const { prompt, uuid, replay, own, lifecycle, completed } = await promptBehindOwnRun()
+      await replay([
+        lifecycle('queued'),
+        ...own.map((message) =>
+          message.type === 'result' ? { ...message, user_message_uuids: [uuid] } : message,
+        ),
+        lifecycle('completed'),
+      ])
+      expect(completed()).toEqual([{ type: 'turn.completed', turnId: prompt, status: 'completed' }])
+    })
+
+    it("does not end the turn when Claude's own run fails", async () => {
+      const { events, prompt, replay, own, lifecycle, answer, completed } =
+        await promptBehindOwnRun()
+      const failed = {
+        ...own.find((message) => message.type === 'result')!,
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['The report failed.'],
+      } as SDKMessage
+      await replay([lifecycle('queued'), failed])
+      expect(completed()).toEqual([])
+      expect(events.filter((event) => event.type === 'thread.error')).toEqual([])
+      await replay([lifecycle('started'), ...answer()])
+      expect(completed()).toEqual([{ type: 'turn.completed', turnId: prompt, status: 'completed' }])
+    })
+
+    it('stops the prompt too when the user stops the run before it', async () => {
+      const { adapter, query, prompt, replay, own, lifecycle, answer, completed } =
+        await promptBehindOwnRun()
+      const interrupt = vi.spyOn(query(), 'interrupt')
+      await replay([lifecycle('queued')])
+      await adapter.interrupt()
+      const result = own.find((message) => message.type === 'result')!
+      await replay([{ ...result, is_error: true } as SDKMessage])
+      expect(completed()).toEqual([])
+      expect(interrupt).toHaveBeenCalledTimes(1)
+
+      await replay([lifecycle('started')])
+      expect(interrupt).toHaveBeenCalledTimes(2)
+      await replay([{ ...answer()[1]!, is_error: true } as SDKMessage])
+      expect(completed()).toEqual([
+        { type: 'turn.completed', turnId: prompt, status: 'interrupted' },
+      ])
+    })
+
+    it('ends the turn when Claude drops the prompt', async () => {
+      const { prompt, replay, own, lifecycle, completed } = await promptBehindOwnRun()
+      await replay([lifecycle('queued'), ...own, lifecycle('cancelled')])
+      expect(completed()).toEqual([
+        { type: 'turn.completed', turnId: prompt, status: 'interrupted' },
+      ])
+    })
   })
 
   it('does not count housekeeping tasks as background work', async () => {
