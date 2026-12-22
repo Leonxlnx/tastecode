@@ -8514,9 +8514,10 @@ button.yl-usage__use {
   margin-top: 6px;
 }
 
+/* The one number here that asks for something: it is as strong as a name. */
 .nd-nav__count {
   margin-left: auto;
-  color: var(--nd-text-3);
+  color: var(--nd-text);
   font-variant-numeric: tabular-nums;
 }
 
