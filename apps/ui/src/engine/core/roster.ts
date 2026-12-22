@@ -51,6 +51,8 @@ export interface Roster extends RosterStore {
   refresh(): Promise<void>
   /** Reads the account list again (after an account was added, removed or chosen). */
   refreshAccounts(): Promise<void>
+  /** Lists one source's models again: its account just signed in, or signed in as someone else. */
+  refreshModels(id: SourceId): Promise<void>
   /** The providers this build offers: every one `providers.list` names (the server leaves out
       those its edition doesn't offer), listed by the user or not. Undefined until read. */
   offered(): readonly ProviderId[] | undefined
@@ -94,7 +96,13 @@ function allowed(keys: readonly string[] | null, kind: SourceDetail['kind'], id:
   return true
 }
 
-type Entry = { source: Source; detail: SourceDetail; generation: number }
+type Entry = {
+  source: Source
+  detail: SourceDetail
+  generation: number
+  /** The reads of its models so far: only the newest one's answer is taken. */
+  reads: number
+}
 
 export function createRosterStore(connection: Connection): Roster {
   const listeners = new Set<() => void>()
@@ -133,6 +141,7 @@ export function createRosterStore(connection: Connection): Roster {
   async function readModels(entry: Entry) {
     const { source, detail } = entry
     const mine = entry.generation
+    const read = (entry.reads += 1)
     const ref = source.ref
     try {
       const { models } =
@@ -145,9 +154,10 @@ export function createRosterStore(connection: Connection): Roster {
                 ? { accountId: activeOf(ref.provider)! }
                 : {}),
             })
-      update(source.id, mine, { models, modelsState: 'ready' })
+      if (entry.reads === read) update(source.id, mine, { models, modelsState: 'ready' })
     } catch {
-      update(source.id, mine, { modelsState: 'failed' })
+      // A listing that began before a sign-in can fail long after the next one answered.
+      if (entry.reads === read) update(source.id, mine, { modelsState: 'failed' })
     }
   }
 
@@ -180,6 +190,7 @@ export function createRosterStore(connection: Connection): Roster {
       const listable = status.installed === true && detail.alone !== false
       made.push({
         generation,
+        reads: 0,
         detail,
         source: {
           id,
@@ -399,6 +410,10 @@ export function createRosterStore(connection: Connection): Roster {
     },
     refresh,
     refreshAccounts: () => readAccounts().then(notify),
+    refreshModels: async (id) => {
+      const entry = byId.get(id)
+      if (entry && lists(entry)) await readModels(entry)
+    },
   }
 }
 

@@ -112,6 +112,32 @@ describe('roster', () => {
     expect(roster.known).toBe(true)
   })
 
+  it('takes the newest listing of a source, not an earlier one that fails later', async () => {
+    const answers: Array<() => void> = []
+    const server = testServer(undefined, (method, answer) =>
+      method === 'models.list'
+        ? new Promise((resolve, reject) => {
+            const first = answers.length === 0
+            answers.push(() => (first ? reject(new Error('Not signed in')) : resolve(answer())))
+          })
+        : answer(),
+    )
+    server.state.roster = ['codex']
+    const roster = createRosterStore(createConnection(server.transport))
+    await settle()
+    void roster.refreshModels('codex')
+    await settle()
+    // The provider's own listing at start, its harness's, and the one asked for since.
+    expect(answers).toHaveLength(3)
+    answers[2]!()
+    await settle()
+    expect(roster.source('codex')).toMatchObject({ modelsState: 'ready' })
+    answers[0]!()
+    await settle()
+    expect(roster.source('codex')).toMatchObject({ modelsState: 'ready' })
+    expect(roster.source('codex')?.models).toHaveLength(2)
+  })
+
   it('takes a new provider roster from its push', async () => {
     const { roster, transport, state } = start()
     await settle()

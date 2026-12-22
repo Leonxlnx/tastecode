@@ -229,6 +229,72 @@ describe('agents service', () => {
     expect(agent('claude-code')?.accounts[0]?.signingIn).toBeUndefined()
   })
 
+  describe('models after a sign-in', () => {
+    /** Claude Code as an agent that lists no models while it is signed out. */
+    const signedOut = () => {
+      const server: { state?: ReturnType<typeof testServer>['state'] } = {}
+      const made = start(
+        (state) => {
+          server.state = state
+        },
+        {
+          around: (method, answer) => {
+            if (method !== 'models.list') return answer()
+            const listed = answer() as { models: { id: string }[] }
+            const claude = listed.models.some((one) => one.id === 'claude-opus')
+            if (claude && !server.state!.signedIn.has('claude-code@default'))
+              throw new Error('Not signed in')
+            return listed
+          },
+        },
+      )
+      const listings = () =>
+        asked(made.transport, 'models.list').filter(
+          (one) => (one as { provider: string }).provider === 'claude-code',
+        ).length
+      return { ...made, listings }
+    }
+
+    it('lists them once the sign-in in the app is done', async () => {
+      const { service, transport, agent, state, listings } = signedOut()
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      expect(agent('claude-code')).toMatchObject({ models: [], modelsState: 'failed' })
+
+      state.signedIn.add('claude-code@default')
+      transport.emit('auth.event', {
+        provider: 'claude-code',
+        loginId: 'login-1',
+        success: true,
+        error: null,
+      })
+      await settle()
+      expect(agent('claude-code')).toMatchObject({ modelsState: 'ready' })
+      expect(agent('claude-code')?.models?.map((one) => one.id)).toEqual([
+        'claude-opus',
+        'claude-haiku',
+      ])
+      expect(listings()).toBe(2)
+    })
+
+    it('lists them once a sign-in made elsewhere is noticed, and not again after', async () => {
+      const { service, agent, state, listings } = signedOut()
+      service.handle({ type: 'agents.watch' })
+      await settle()
+      service.check('claude-code', undefined)
+      await settle()
+      // Still signed out: nothing to list.
+      expect(listings()).toBe(1)
+      state.signedIn.add('claude-code@default')
+      service.check('claude-code', undefined)
+      await settle()
+      expect(agent('claude-code')).toMatchObject({ modelsState: 'ready' })
+      service.check('claude-code', undefined)
+      await settle()
+      expect(listings()).toBe(2)
+    })
+  })
+
   it('cancels a sign-in and keeps a failed one’s reason', async () => {
     const { service, transport, agent } = start()
     service.handle({ type: 'agents.watch' })

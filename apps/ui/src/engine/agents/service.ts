@@ -57,7 +57,7 @@ const openUrl = (url: string) => {
 /** A roster without the agents half's extras (A's stub) still serves the basics. */
 function extrasOf(
   roster: RosterStore,
-): Pick<Roster, 'detail' | 'accounts' | 'refresh' | 'refreshAccounts'> {
+): Pick<Roster, 'detail' | 'accounts' | 'refresh' | 'refreshAccounts' | 'refreshModels'> {
   const full = roster as Partial<Roster>
   return {
     detail:
@@ -67,6 +67,7 @@ function extrasOf(
     accounts: full.accounts?.bind(full) ?? (() => [] as ProviderAccount[]),
     refresh: full.refresh?.bind(full) ?? (() => Promise.resolve()),
     refreshAccounts: full.refreshAccounts?.bind(full) ?? (() => Promise.resolve()),
+    refreshModels: full.refreshModels?.bind(full) ?? (() => Promise.resolve()),
   }
 }
 
@@ -203,6 +204,7 @@ export function createAgentsService(deps: {
     asked.set(key, Date.now())
     try {
       const result = await connection.request('auth.status', target(source, account))
+      if (result.signedIn) followSignIn(source, account, auth.get(key), result)
       auth.set(key, {
         signedIn: result.signedIn,
         ...(result.email ? { email: result.email } : {}),
@@ -213,6 +215,28 @@ export function createAgentsService(deps: {
       auth.set(key, { problem: message(error) })
     }
     say()
+  }
+
+  /**
+   * A sign-in can bring models: an agent that lists none while signed out is asked again, and
+   * so is one signed in as someone else or on another plan. Read from the sign-in itself, so it
+   * holds for one finished in the app, in the agent's own CLI or in a terminal of the person's.
+   */
+  function followSignIn(
+    source: Source,
+    account: string,
+    before: AuthRead | undefined,
+    now: { email?: string | undefined; plan?: string | undefined },
+  ) {
+    if (account !== (roster.activeAccount(source.ref.provider) ?? DEFAULT_ACCOUNT)) return
+    const changed = (was: string | undefined, is: string | undefined) =>
+      was !== undefined && is !== undefined && was !== is
+    const other =
+      before !== undefined &&
+      'signedIn' in before &&
+      (!before.signedIn || changed(before.email, now.email) || changed(before.plan, now.plan))
+    if (other || roster.source(source.id)?.modelsState === 'failed')
+      void extra.refreshModels(source.id)
   }
 
   /** Limits belong to a provider's accounts, not to the agents reached through it. */
