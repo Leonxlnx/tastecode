@@ -113,6 +113,8 @@ All 19 findings and 9 prevention items from the codebase audit are implemented a
 
 ## Fixes
 
+Since then the direct API connections went (F06 to F08: `packages/adapter-api`, `api-workspace-paths.ts`), and so did the classic client `apps/web`; links into them lead nowhere.
+
 | Item | Result and source                                                                                                                                                                      | Behavior test                                                | Merged PR                                                                                                          |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | F01  | Claude commits model and access settings after SDK success and serializes changes. [Code](../packages/adapter-claude-code/src/adapter.ts)                                              | [Test](../packages/adapter-claude-code/src/adapter.test.ts)  | [#1061](https://github.com/Leonxlnx/tastecode/pull/1061)                                                           |

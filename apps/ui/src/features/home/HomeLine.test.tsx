@@ -76,24 +76,11 @@ const rule = (selector: RegExp) =>
   css.match(new RegExp(`${selector.source}\\s*\\{([^}]*)\\}`))?.[1] ?? ''
 
 describe('where the line stands', () => {
-  it('is not shown while the first-run sheet is up, and the page keeps its own layout then', () => {
-    expect(rule(/\.nd-body:has\(>\s*\.f-agentset-welcome\)\s*>\s*\.f-home-line/)).toMatch(
-      /display:\s*none/,
-    )
-    expect(css).toMatch(
-      /\.nd-body:has\(>\s*\.f-home-line\):not\(:has\(>\s*\.f-agentset-welcome\)\)\s*\{/,
-    )
-  })
-
   it('keeps the chat box in the middle row between two equal ones, so it never moves for the line', () => {
-    expect(
-      rule(/\.nd-body:has\(>\s*\.f-home-line\):not\(:has\(>\s*\.f-agentset-welcome\)\)/),
-    ).toMatch(/grid-template-rows:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/)
-    expect(
-      rule(
-        /\.nd-body:has\(>\s*\.f-home-line\):not\(:has\(>\s*\.f-agentset-welcome\)\)\s*>\s*\.yl-chat/,
-      ),
-    ).toMatch(/grid-row:\s*2/)
+    expect(rule(/\.nd-body:has\(>\s*\.f-home-line\)/)).toMatch(
+      /grid-template-rows:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/,
+    )
+    expect(rule(/\.nd-body:has\(>\s*\.f-home-line\)\s*>\s*\.yl-chat/)).toMatch(/grid-row:\s*2/)
   })
 
   it('steps aside where the page is too low for it: the chat box wins', () => {

@@ -1,3 +1,7 @@
+/**
+ * Not used by the app: the simple, whole-list version of what chat/ does in steps. Tests and
+ * benchmarks compare the real one against it.
+ */
 import type { DomainEvent, Item, Usage } from '@harness/contracts'
 import {
   EMPTY_LIVE_ITEMS,

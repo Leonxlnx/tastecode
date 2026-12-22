@@ -1,14 +1,13 @@
 /* The line above the chat box on New chat (features/home/HomeLine.tsx).
    The page's grid gets three rows: the line hangs from the bottom of the first, the chat box
    keeps the middle one, and the two outer rows share what is left, so the box stays exactly where
-   it stood without the line. While the first-run sheet is up the page keeps its own layout and
-   the line is not shown. */
+   it stood without the line. */
 
-.nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome)) {
+.nd-body:has(> .f-home-line) {
   grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
 }
 
-.nd-body:has(> .f-home-line):not(:has(> .f-agentset-welcome)) > .yl-chat {
+.nd-body:has(> .f-home-line) > .yl-chat {
   grid-row: 2;
 }
 
@@ -23,10 +22,6 @@
   justify-content: flex-end;
   align-items: center;
   min-width: 0;
-}
-
-.nd-body:has(> .f-agentset-welcome) > .f-home-line {
-  display: none;
 }
 
 /* The bottom margin keeps the room of the chat box's note (one line of `.yl-chat__note`, two

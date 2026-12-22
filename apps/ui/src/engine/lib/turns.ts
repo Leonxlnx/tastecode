@@ -1,3 +1,7 @@
+/**
+ * Not used by the app: the simple, whole-list version of what chat/ does in steps. Tests and
+ * benchmarks compare the real one against it.
+ */
 import type { Item } from '@harness/contracts'
 import type { TurnTiming } from './thread-state.js'
 

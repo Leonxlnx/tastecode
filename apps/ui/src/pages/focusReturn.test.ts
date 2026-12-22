@@ -13,29 +13,29 @@ function shell(welcome = false) {
       <aside class="nd-rail"><button id="opener">Settings</button><input id="search" /></aside>
       <main>
         <div class="yl-page" data-on>
-          ${welcome ? '<section class="f-agentset-welcome"><button id="done">Done</button></section>' : ''}
           <div class="yl-chat"><div class="yl-chat__field" contenteditable="true" id="home-box"></div></div>
         </div>
         <div class="yl-page" inert>
           <div class="yl-chat"><div class="yl-chat__field" contenteditable="true" id="chat-box"></div></div>
         </div>
       </main>
-    </div>`
+    </div>
+    ${welcome ? '<dialog class="f-onboard" open><button id="done">Done</button></dialog>' : ''}`
   return document.querySelector('.nd')!
 }
 
-describe('New chat and the first-run sheet', () => {
+describe('New chat and the first start', () => {
   it('finds the shown page’s chat box, not a hidden tab’s', () => {
     expect(shownChatBox(shell())?.id).toBe('home-box')
   })
 
-  it('finds none while the first-run sheet is up: the sheet keeps the focus', () => {
+  it('finds none while the first start is up: its dialog keeps the focus', () => {
     expect(shownChatBox(shell(true))).toBeNull()
   })
 
-  it('finds the box once the sheet is gone (Done)', () => {
+  it('finds the box once the dialog is gone (Done)', () => {
     const root = shell(true)
-    root.querySelector('.f-agentset-welcome')!.remove()
+    document.querySelector('.f-onboard')!.remove()
     expect(shownChatBox(root)?.id).toBe('home-box')
   })
 })

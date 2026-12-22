@@ -70,10 +70,11 @@ export function creatifyBoxOf(
 
 /** The project picker the menu's Switch Project opens: the project chip of the shown page's
     chat box (New chat's; an open chat's project is fixed, so its chip is off), unless the
-    first-run sheet is up on that page. */
+    first start is up. */
 export function shownProjectChip(root: ParentNode | null | undefined): HTMLButtonElement | null {
   const page = root?.querySelector('.yl-page[data-on]')
-  if (!page || page.querySelector('.f-agentset-welcome')) return null
+  // The first start's dialog lies over the page.
+  if (!page || document.querySelector('dialog.f-onboard[open]')) return null
   const chip = page.querySelector<HTMLButtonElement>('.yl-chat__chip[aria-label^="Project:"]')
   return chip && !chip.disabled ? chip : null
 }

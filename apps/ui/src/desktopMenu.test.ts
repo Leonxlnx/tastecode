@@ -80,11 +80,14 @@ describe('desktop menu commands', () => {
     root.querySelector<HTMLButtonElement>('[data-on] .yl-chat__chip')!.disabled = true
     expect(shownProjectChip(root)).toBeNull()
     root.querySelector<HTMLButtonElement>('[data-on] .yl-chat__chip')!.disabled = false
-    // The first-run sheet keeps the page.
-    root
-      .querySelector('[data-on]')!
-      .insertAdjacentHTML('beforeend', '<div class="f-agentset-welcome"></div>')
+    // The first start's dialog lies over the page.
+    const dialog = document.createElement('dialog')
+    dialog.className = 'f-onboard'
+    document.body.append(dialog)
+    expect(shownProjectChip(root)).not.toBeNull()
+    dialog.setAttribute('open', '')
     expect(shownProjectChip(root)).toBeNull()
+    dialog.remove()
     expect(shownProjectChip(null)).toBeNull()
   })
 

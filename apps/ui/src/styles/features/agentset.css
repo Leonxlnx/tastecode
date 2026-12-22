@@ -100,61 +100,6 @@
   background: transparent !important;
 }
 
-/* ---------- The first run (Welcome.tsx) ----------
-   On New chat, the page grid's first cell, hung from its top: a page title, a line, then
-   Settings' sheets. While it's up the chat box takes the next cell, under it. */
-.f-agentset-welcome {
-  grid-area: 1 / 1;
-  align-self: start;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: min(100%, 720px);
-  font: 400 14px / 18px var(--font-ui);
-}
-
-.f-agentset-welcome__title {
-  margin: 0;
-  padding: 0 14px;
-  color: var(--nd-text);
-  font: 600 20px / 24px var(--font-ui);
-  letter-spacing: -0.012em;
-}
-
-.f-agentset-welcome__lead {
-  margin: 0 0 4px;
-  padding: 0 14px;
-  color: var(--nd-text-2);
-  font: 400 13px / 18px var(--font-ui);
-  text-wrap: pretty;
-}
-
-.f-agentset-welcome__foot {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0 4px;
-}
-
-/* Done shares its line with the chat box's note above the field (yl-chat__note, which says
-   the model can't send yet on a first run), and the note's box came on top: a click on
-   Done hit the note. Done is lifted over it; nothing moves. */
-.f-agentset-welcome__foot > .yl-set__btn {
-  position: relative;
-  z-index: 1;
-}
-
-/* While the sheet is up, New chat's page scrolls when the sheet and the chat box are taller
-   than the window (the card around it clips): Done and the chat box can always be reached.
-   Where they fit, nothing changes. The scrollbar is Settings' page's. */
-.nd-body:has(> .f-agentset-welcome) {
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: rgb(var(--yl-fg) / 14%) transparent;
-  /* As Settings' page: a gutter on both sides, so the centred sheet doesn't move over
-     when the scrollbar comes. */
-  scrollbar-gutter: stable both-edges;
-}
-
 /* An agent to list: its logo, its name over its state, then what to do and its switch. */
 .f-agentset-pick {
   display: flex;

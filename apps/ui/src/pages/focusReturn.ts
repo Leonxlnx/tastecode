@@ -1,6 +1,6 @@
 /**
  * Where the keyboard's focus goes when something opens or closes over a page (NewDesign.tsx):
- * New chat opened, the first-run sheet put away, Settings closed. Without a target the focus
+ * New chat opened, the first start put away, Settings closed. Without a target the focus
  * fell to <body>, and the next Tab started again at the sidebar's first button.
  */
 
@@ -30,12 +30,11 @@ export function mayMoveFocus(doc: Document = document, leaving?: Element | null)
   return !(typesText(active) && reachable(active))
 }
 
-/** The chat box of the page that is shown, unless the first-run sheet is up on it (the sheet
-    keeps the focus then). */
+/** The chat box of the page that is shown, unless the first start is up (its dialog keeps the
+    focus then). */
 export function shownChatBox(root: ParentNode | null | undefined): HTMLElement | null {
   const page = root?.querySelector('.yl-page[data-on]')
-  if (!page || page.querySelector('.f-agentset-welcome')) return null
-  if (document.querySelector('dialog.f-onboard[open]')) return null
+  if (!page || document.querySelector('dialog.f-onboard[open]')) return null
   return page.querySelector<HTMLElement>('.yl-chat__field')
 }
 
