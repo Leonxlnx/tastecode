@@ -417,6 +417,12 @@ export function setCurrentChat(id: string | null) {
   seen()
 }
 
+/** Chats a message was sent to here, whose view hasn't gone to its end for it yet. */
+const sentHere = new Set<string>()
+/** Whether the chat's newest message was sent from this window just now: its view goes to the
+    end once for it, also from further up. Not for one that another window sent. */
+export const takeSent = (chat: string) => sentHere.delete(chat)
+
 export function sendMessage(
   chat: string | null,
   parts: ChatPart[],
@@ -434,6 +440,7 @@ export function sendMessage(
   account?: string,
 ): string {
   const id = chat ?? crypto.randomUUID()
+  sentHere.add(id)
   if (chat) disarmResume(chat)
   const quiet = kind ?? state.chats.find((one) => one.id === chat)?.kind
   if (!quiet && parts.every((part) => 'text' in part))

@@ -45,6 +45,8 @@ import { followEnd, type Follower } from './follow'
 import {
   Folds,
   imageNumber,
+  isFoldOf,
+  isPromptFold,
   Notice,
   Question,
   Steps,
@@ -67,6 +69,7 @@ import {
   sendMessage,
   sendQueuedNow,
   stopChat,
+  takeSent,
   took,
   useChat,
   useChatsKnown,
@@ -549,7 +552,12 @@ export function ChatView({
   const [length, setLength] = useState(data.items.length)
   if (length !== data.items.length) {
     setLength(data.items.length)
-    if (data.items.length < length && opened.size) setOpened(new Set())
+    // Rows went (the chat went back, a waiting message was taken out): what was opened in
+    // those that are still here stays open.
+    if (data.items.length < length && opened.size)
+      setOpened(
+        new Set([...opened].filter((fold) => data.items.some((item) => isFoldOf(fold, item.id)))),
+      )
   }
   const folds = {
     opened,
@@ -585,9 +593,12 @@ export function ChatView({
       follower.current = null
     }
   }, [id, data.loaded])
+  // A message sent here is gone to from wherever you are; the newest one changing otherwise (a
+  // waiting one taken out, one sent from another window) moves only a view at the end.
   useLayoutEffect(() => {
-    if (lastUser) follower.current?.toEnd(true)
-  }, [lastUser])
+    const sent = takeSent(id)
+    if (lastUser) follower.current?.toEnd(sent)
+  }, [id, lastUser])
   // The box's notes reach up over it: the dock makes that much room above the box while one
   // shows (the column, a smaller scroller then, stays at its end if it was there: follow.ts).
   const dock = useRef<HTMLDivElement>(null)

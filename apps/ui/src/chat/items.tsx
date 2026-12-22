@@ -158,7 +158,8 @@ function useOpen(id: string): [boolean, (open: boolean) => void] {
 
 const GLIDE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
-function Fold({ open, children }: { open: boolean; children: ReactNode }) {
+function Fold({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
+  const searching = useContext(Folds)?.searching
   const [seen, setSeen] = useState(open)
   if (open && !seen) setSeen(true)
   return (
