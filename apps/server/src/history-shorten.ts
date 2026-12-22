@@ -15,6 +15,11 @@ const THOUGHT_TAIL = 4_000
 /** What was said is read, not opened: only a message no page could carry is cut. */
 const MESSAGE_HEAD = 150_000
 const MESSAGE_TAIL = 50_000
+/**
+ * What a step that still runs was given travels whole up to this: it may be waiting to be
+ * allowed. The ask finds its step by it, and nobody can allow what they cannot see.
+ */
+const GIVEN = MESSAGE_HEAD
 /** A step read on its own is whole but for one no client could show. */
 const WHOLE_HEAD = 1_500_000
 const WHOLE_TAIL = 500_000
@@ -22,13 +27,14 @@ const WHOLE_TAIL = 500_000
 /** The event as a history page sends it: the same object when nothing in it is long. */
 export function shortenEvent(event: DomainEvent): DomainEvent {
   if (event.type === 'item.started' || event.type === 'item.completed') {
-    const { type } = event.item
+    const { type, status, subagent } = event.item
+    const given = status === 'started' && !subagent ? GIVEN : undefined
     const item =
       type === 'message' || type === 'plan'
         ? shortenItem(event.item, MESSAGE_HEAD, MESSAGE_TAIL)
         : type === 'reasoning'
           ? shortenItem(event.item, THOUGHT_HEAD, THOUGHT_TAIL)
-          : shortenItem(event.item, STEP_HEAD, STEP_TAIL)
+          : shortenItem(event.item, STEP_HEAD, STEP_TAIL, given, given)
     return item === event.item ? event : { ...event, item }
   }
   if (event.type === 'diff.updated' && !event.shortened) {
@@ -44,14 +50,20 @@ export function shortenWholeItem(item: Item): Item {
   return shortenItem(item, WHOLE_HEAD, WHOLE_TAIL, WHOLE_HEAD + WHOLE_TAIL)
 }
 
-function shortenItem(item: Item, head: number, tail: number, others = COMMAND): Item {
+function shortenItem(
+  item: Item,
+  head: number,
+  tail: number,
+  others = COMMAND,
+  args = head / 2,
+): Item {
   if (item.shortened) return item
   const shortened: NonNullable<Item['shortened']> = {}
   let next = item
   const { text, command, subagent } = item
   if (text !== undefined && text.length > head + tail) {
-    shortened.text = text.length
     if (item.type === 'file_change') {
+      shortened.text = text.length
       const change = shortenDiff(text, head, tail)
       const total = (side: 'added' | 'removed') =>
         change.files.reduce((sum, file) => sum + file[side], 0)
@@ -63,10 +75,13 @@ function shortenItem(item: Item, head: number, tail: number, others = COMMAND): 
         linesRemoved: item.linesRemoved ?? total('removed'),
       }
     } else {
-      next = {
-        ...next,
-        text:
-          item.type === 'tool_call' ? shortenToolText(text, head, tail) : cutText(text, head, tail),
+      const cut =
+        item.type === 'tool_call'
+          ? shortenToolText(text, head, tail, args)
+          : cutText(text, head, tail)
+      if (cut !== text) {
+        shortened.text = text.length
+        next = { ...next, text: cut }
       }
     }
   }
@@ -107,14 +122,14 @@ function isHighSurrogate(code: number): boolean {
  * (every adapter writes it so). A cut through the arguments would leave a row that cannot
  * say what the call was about, so long values are cut inside the JSON, which stays readable.
  */
-function shortenToolText(text: string, head: number, tail: number): string {
+function shortenToolText(text: string, head: number, tail: number, most: number): string {
   const newline = text.indexOf('\n')
   if (newline === -1) return cutText(text, head, tail)
   const start = text.slice(newline + 1).search(/\S/)
   if (start === -1) return cutText(text, head, tail)
   const from = newline + 1 + start
   const end = jsonEnd(text, from)
-  const args = end === undefined ? undefined : shortenJson(text.slice(from, end), head / 2)
+  const args = end === undefined ? undefined : shortenJson(text.slice(from, end), most)
   if (end === undefined || args === undefined) {
     return `${text.slice(0, from)}${shortenOutput(text.slice(from), head, tail)}`
   }

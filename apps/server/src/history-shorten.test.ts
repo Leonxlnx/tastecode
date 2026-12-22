@@ -62,6 +62,34 @@ describe('a step on a history page', () => {
     expect(kept.content.length).toBeLessThan(1_500)
   })
 
+  it('sends what a step that still runs was given whole: it may wait to be allowed', () => {
+    const running = (item: Partial<Item>) => {
+      const event = shortenEvent({
+        type: 'item.started',
+        item: {
+          id: 'step',
+          turnId: 'turn',
+          type: 'command',
+          createdAt: 0,
+          ...item,
+          status: 'started',
+        },
+      })
+      if (event.type !== 'item.started') throw new Error('not a step')
+      return event.item
+    }
+    const text = `Write\n${JSON.stringify({ file_path: '/repo/a.ts', content: 'line\n'.repeat(9_000) })}`
+    expect(running({ type: 'tool_call', text })).toMatchObject({ text })
+    expect(running({ type: 'tool_call', text })).not.toHaveProperty('shortened')
+    const command = `node -e "${'run();'.repeat(2_000)}"`
+    expect(running({ command })).toMatchObject({ command })
+    // What it wrote so far is still only the first and last part.
+    const wrote = running({ type: 'tool_call', text: `${text}\n${'out '.repeat(50_000)}` })
+    expect(wrote.text!.startsWith(text)).toBe(true)
+    expect(wrote.text!.length).toBeLessThan(text.length + 4_200)
+    expect(running({ command, text: 'out '.repeat(50_000) }).text!.length).toBeLessThan(4_200)
+  })
+
   it('keeps a JSON answer JSON', () => {
     const answer = { content: [{ type: 'text', text: 'row\n'.repeat(50_000) }] }
     const item = shortened({ type: 'tool_call', text: `query\n{"q":1}\n${JSON.stringify(answer)}` })
