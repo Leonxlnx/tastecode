@@ -6,10 +6,12 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "@harness/source": "./src/index.ts",
       "default": "./dist/index.js"
     },
     "./attachment": {
       "types": "./dist/attachment.d.ts",
+      "@harness/source": "./src/attachment.ts",
       "default": "./dist/attachment.js"
     }
   },
@@ -17,8 +19,8 @@
   "types": "./dist/index.d.ts",
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b",
-    "test": "vitest run --passWithNoTests --testTimeout=20000"
+    "typecheck": "tsc -b tsconfig.test.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@harness/contracts": "workspace:*"

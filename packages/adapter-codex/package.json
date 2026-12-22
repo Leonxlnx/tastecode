@@ -6,30 +6,37 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "@harness/source": "./src/index.ts",
       "default": "./dist/index.js"
     },
     "./capabilities": {
       "types": "./dist/capabilities.d.ts",
+      "@harness/source": "./src/capabilities.ts",
       "default": "./dist/capabilities.js"
     },
     "./account-home": {
       "types": "./dist/account-home.d.ts",
+      "@harness/source": "./src/account-home.ts",
       "default": "./dist/account-home.js"
     },
     "./auth": {
       "types": "./dist/auth.d.ts",
+      "@harness/source": "./src/auth.ts",
       "default": "./dist/auth.js"
     },
     "./voice": {
       "types": "./dist/voice.d.ts",
+      "@harness/source": "./src/voice.ts",
       "default": "./dist/voice.js"
     },
     "./updates": {
       "types": "./dist/updates.d.ts",
+      "@harness/source": "./src/updates.ts",
       "default": "./dist/updates.js"
     },
     "./usage-history": {
       "types": "./dist/usage-history.d.ts",
+      "@harness/source": "./src/usage-history.ts",
       "default": "./dist/usage-history.js"
     }
   },
@@ -37,8 +44,8 @@
   "types": "./dist/index.d.ts",
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b",
-    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc -b tsconfig.test.json",
+    "test": "vitest run",
     "generate": "codex app-server generate-ts --out src/generated"
   },
   "dependencies": {

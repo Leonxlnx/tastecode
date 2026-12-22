@@ -2,7 +2,8 @@
 import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
-import { PRODUCT_NAME } from './src/product'
+// From the source: the config loads before anything is built.
+import { PRODUCT_NAME } from '../../packages/contracts/src/product'
 
 /** The TasteCode server the interface reaches: its origin goes into the CSP. */
 const harnessServerUrl = process.env['VITE_HARNESS_SERVER_URL'] ?? 'ws://127.0.0.1:4311'

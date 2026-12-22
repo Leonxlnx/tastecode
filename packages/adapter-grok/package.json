@@ -6,26 +6,32 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "@harness/source": "./src/index.ts",
       "default": "./dist/index.js"
     },
     "./account-home": {
       "types": "./dist/account-home.d.ts",
+      "@harness/source": "./src/account-home.ts",
       "default": "./dist/account-home.js"
     },
     "./capabilities": {
       "types": "./dist/capabilities.d.ts",
+      "@harness/source": "./src/capabilities.ts",
       "default": "./dist/capabilities.js"
     },
     "./updates": {
       "types": "./dist/updates.d.ts",
+      "@harness/source": "./src/updates.ts",
       "default": "./dist/updates.js"
     },
     "./mcp": {
       "types": "./dist/mcp.d.ts",
+      "@harness/source": "./src/mcp.ts",
       "default": "./dist/mcp.js"
     },
     "./usage-history": {
       "types": "./dist/usage-history.d.ts",
+      "@harness/source": "./src/usage-history.ts",
       "default": "./dist/usage-history.js"
     }
   },
@@ -33,8 +39,8 @@
   "types": "./dist/index.d.ts",
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b",
-    "test": "vitest run --passWithNoTests"
+    "typecheck": "tsc -b tsconfig.test.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@harness/adapter-acp": "workspace:*",

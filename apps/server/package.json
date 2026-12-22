@@ -9,10 +9,10 @@
   },
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b tsconfig.test.json",
     "dev": "tsc -b && tsx watch src/main.ts",
     "start": "node dist/main.js",
-    "test": "vitest run --passWithNoTests --testTimeout=20000"
+    "test": "vitest run"
   },
   "dependencies": {
     "@harness/adapter-acp": "workspace:*",

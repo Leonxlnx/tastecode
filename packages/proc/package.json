@@ -6,42 +6,52 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "@harness/source": "./src/index.ts",
       "default": "./dist/index.js"
     },
     "./desktop-path": {
       "types": "./dist/desktop-path.d.ts",
+      "@harness/source": "./src/desktop-path.ts",
       "default": "./dist/desktop-path.js"
     },
     "./account-home": {
       "types": "./dist/account-home.d.ts",
+      "@harness/source": "./src/account-home.ts",
       "default": "./dist/account-home.js"
     },
     "./cli": {
       "types": "./dist/cli.d.ts",
+      "@harness/source": "./src/cli.ts",
       "default": "./dist/cli.js"
     },
     "./kill": {
       "types": "./dist/kill.d.ts",
+      "@harness/source": "./src/kill.ts",
       "default": "./dist/kill.js"
     },
     "./mcp-stdio-bridge": {
       "types": "./dist/mcp-stdio-bridge.d.ts",
+      "@harness/source": "./src/mcp-stdio-bridge.ts",
       "default": "./dist/mcp-stdio-bridge.js"
     },
     "./updates": {
       "types": "./dist/updates.d.ts",
+      "@harness/source": "./src/updates.ts",
       "default": "./dist/updates.js"
     },
     "./usage-archive": {
       "types": "./dist/usage-archive.d.ts",
+      "@harness/source": "./src/usage-archive.ts",
       "default": "./dist/usage-archive.js"
     },
     "./usage-log": {
       "types": "./dist/usage-log.d.ts",
+      "@harness/source": "./src/usage-log.ts",
       "default": "./dist/usage-log.js"
     },
     "./symlink.test-support": {
       "types": "./dist/symlink.test-support.d.ts",
+      "@harness/source": "./src/symlink.test-support.ts",
       "default": "./dist/symlink.test-support.js"
     }
   },
@@ -49,8 +59,8 @@
   "types": "./dist/index.d.ts",
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b",
-    "test": "vitest run --passWithNoTests"
+    "typecheck": "tsc -b tsconfig.test.json",
+    "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^26.1.1",

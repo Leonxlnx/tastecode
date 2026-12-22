@@ -6,22 +6,27 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "@harness/source": "./src/index.ts",
       "default": "./dist/index.js"
     },
     "./capabilities": {
       "types": "./dist/capabilities.d.ts",
+      "@harness/source": "./src/capabilities.ts",
       "default": "./dist/capabilities.js"
     },
     "./install": {
       "types": "./dist/install.d.ts",
+      "@harness/source": "./src/install.ts",
       "default": "./dist/install.js"
     },
     "./history": {
       "types": "./dist/history.d.ts",
+      "@harness/source": "./src/history.ts",
       "default": "./dist/history.js"
     },
     "./mcp": {
       "types": "./dist/mcp.d.ts",
+      "@harness/source": "./src/mcp.ts",
       "default": "./dist/mcp.js"
     }
   },
@@ -29,8 +34,8 @@
   "types": "./dist/index.d.ts",
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b",
-    "test": "vitest run --passWithNoTests"
+    "typecheck": "tsc -b tsconfig.test.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@harness/contracts": "workspace:*",

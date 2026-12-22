@@ -6,18 +6,22 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "@harness/source": "./src/index.ts",
       "default": "./dist/index.js"
     },
     "./ids": {
       "types": "./dist/ids.d.ts",
+      "@harness/source": "./src/ids.ts",
       "default": "./dist/ids.js"
     },
     "./computer-stop-key": {
       "types": "./dist/computer-stop-key.d.ts",
+      "@harness/source": "./src/computer-stop-key.ts",
       "default": "./dist/computer-stop-key.js"
     },
     "./product": {
       "types": "./dist/product.d.ts",
+      "@harness/source": "./src/product.ts",
       "default": "./dist/product.js"
     }
   },
@@ -25,8 +29,8 @@
   "types": "./dist/index.d.ts",
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b --noEmit false --emitDeclarationOnly",
-    "test": "vitest run --passWithNoTests"
+    "typecheck": "tsc -b tsconfig.test.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "zod": "^4.4.3"
