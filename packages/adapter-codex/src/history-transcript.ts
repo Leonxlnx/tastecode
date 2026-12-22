@@ -1,6 +1,13 @@
 import type { DomainEvent, Item, ProviderHistorySession, Turn } from '@harness/contracts'
 import { object, timestamp } from './history-values.js'
-import { historyItem, isContext, responseItem, type HistoryItem } from './history-items.js'
+import {
+  historyItem,
+  isContext,
+  responseItem,
+  shellCommand,
+  userWords,
+  type HistoryItem,
+} from './history-items.js'
 import { turnDiff } from './turn-diff.js'
 
 type RecordValue = Record<string, unknown>
@@ -283,6 +290,9 @@ function turnItems(turn: SavedTurn, root: string): HistoryItem[] {
     : entries.some((entry) => entry.kind === 'event' && entry.payload.type === 'user_message')
       ? 'event'
       : 'response'
+  const ranCommand = entries.some(
+    (entry) => entry.kind === 'rich' && entry.payload.type === 'CommandExecution',
+  )
 
   for (const entry of entries) {
     const base = {
@@ -300,19 +310,28 @@ function turnItems(turn: SavedTurn, root: string): HistoryItem[] {
         (typeof entry.payload.call_id === 'string' && richIds.has(entry.payload.call_id))
       )
         continue
-      items = responseItem(entry.payload, base, outputs.get(entry.payload.call_id))
+      const command = shellCommand(entry.payload, base)
+      // A newer Codex saves the user's own command as a command too.
+      if (command && ranCommand) continue
+      items = command
+        ? [{ item: command }]
+        : responseItem(entry.payload, base, outputs.get(entry.payload.call_id))
     } else {
       const user = entry.payload.type === 'user_message'
       const reasoning = entry.payload.type === 'agent_reasoning'
+      const words = String(entry.payload.message ?? entry.payload.text ?? '')
+      const said = user ? userWords(words) : { text: words, files: [] }
       const attachments = [
-        entry.payload.local_images,
-        entry.payload.images,
-        entry.payload.local_audio,
-      ].flatMap((value) =>
-        Array.isArray(value)
-          ? value.filter((item): item is string => typeof item === 'string')
-          : [],
-      )
+        ...new Set([
+          ...[entry.payload.local_images, entry.payload.images, entry.payload.local_audio].flatMap(
+            (value) =>
+              Array.isArray(value)
+                ? value.filter((item): item is string => typeof item === 'string')
+                : [],
+          ),
+          ...said.files,
+        ]),
+      ]
       items = [
         {
           item: {
@@ -322,7 +341,7 @@ function turnItems(turn: SavedTurn, root: string): HistoryItem[] {
             ...(entry.payload.phase === 'commentary' || entry.payload.phase === 'final_answer'
               ? { phase: entry.payload.phase }
               : {}),
-            text: String(entry.payload.message ?? entry.payload.text ?? ''),
+            text: said.text,
             ...(attachments.length ? { attachments } : {}),
           },
         },

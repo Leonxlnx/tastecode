@@ -904,6 +904,133 @@ describe('native Codex history', () => {
     })
   })
 
+  it('shows a prompt without the context the Codex app or an editor put above it', async () => {
+    const files = [
+      '# Files mentioned by the user:',
+      '',
+      '## plan.md: /project/docs/plan.md',
+      '## shot 1.png: C:\\shots\\shot 1.png',
+      '',
+      '## My request for Codex:',
+      'Read both',
+      '',
+    ].join('\n')
+    const editor = [
+      '# Context from my IDE setup:',
+      '',
+      '## Active file: src/app.ts',
+      '',
+      '## Open tabs:',
+      '- app.ts: /project/src/app.ts',
+      '',
+      '## My request for Codex:',
+      'Fix it. ## My request for Codex: is a line I typed',
+    ].join('\n')
+    const typed = 'Explain this:\n## My request for Codex:\nwhat is it?'
+    const { source } = await store([
+      event({ type: 'task_started', turn_id: 'turn-one' }),
+      event({ type: 'user_message', message: files, local_images: ['C:\\shots\\shot 1.png'] }),
+      event({ type: 'task_complete', turn_id: 'turn-one' }),
+      event({ type: 'task_started', turn_id: 'turn-two' }),
+      rich(
+        { type: 'UserMessage', id: 'u2', content: [{ type: 'text', text: editor }] },
+        'turn-two',
+      ),
+      event({ type: 'task_complete', turn_id: 'turn-two' }),
+      event({ type: 'task_started', turn_id: 'turn-three' }),
+      event({ type: 'user_message', message: typed }),
+      event({ type: 'task_complete', turn_id: 'turn-three' }),
+    ])
+    const said = items(await source.read((await source.list())[0]!))
+    expect(said.map(({ text, attachments }) => ({ text, attachments }))).toEqual([
+      { text: 'Read both', attachments: ['C:\\shots\\shot 1.png', '/project/docs/plan.md'] },
+      { text: 'Fix it. ## My request for Codex: is a line I typed', attachments: undefined },
+      { text: typed, attachments: undefined },
+    ])
+  })
+
+  it('shows a command the user ran in Codex as a command, once', async () => {
+    const shell = (command: string, code: number, output: string) =>
+      response({
+        type: 'message',
+        role: 'user',
+        content: [
+          {
+            type: 'input_text',
+            text: `<user_shell_command>\n<command>\n${command}\n</command>\n<result>\nExit code: ${code}\nDuration: 0.1 seconds\nOutput:\n${output}\n</result>\n</user_shell_command>`,
+          },
+        ],
+      })
+    const { source } = await store([
+      event({ type: 'task_started', turn_id: 'turn-one' }),
+      shell('git status', 0, 'clean'),
+      event({ type: 'task_complete', turn_id: 'turn-one' }),
+      event({ type: 'task_started', turn_id: 'turn-two' }),
+      rich(
+        {
+          type: 'CommandExecution',
+          id: 'own',
+          command: ['bash', '-lc', 'false'],
+          aggregated_output: 'no',
+          exit_code: 1,
+        },
+        'turn-two',
+      ),
+      shell('false', 1, 'no'),
+      event({ type: 'task_complete', turn_id: 'turn-two' }),
+    ])
+    const read = items(await source.read((await source.list())[0]!))
+    expect(read).toEqual([
+      expect.objectContaining({
+        type: 'command',
+        command: 'git status',
+        text: 'clean',
+        exitCode: 0,
+        status: 'completed',
+      }),
+      expect.objectContaining({ type: 'command', command: 'bash -lc false', exitCode: 1 }),
+    ])
+  })
+
+  it('names reviews, searches, pictures and calls to other agents instead of showing their data', async () => {
+    const { source } = await store([
+      event({ type: 'task_started', turn_id: 'turn-one' }),
+      rich({ type: 'EnteredReviewMode', id: '1', user_facing_hint: 'current changes' }),
+      rich({ type: 'ExitedReviewMode', id: '2', review_output: { findings: [{ title: 'P1' }] } }),
+      rich({ type: 'WebSearch', id: '3', query: 'horsetail fall', action: { type: 'search' } }),
+      rich({ type: 'ImageGeneration', id: '4', status: 'completed', result: 'aGVsbG8=' }),
+      rich({
+        type: 'CollabAgentToolCall',
+        id: '5',
+        tool: 'spawn_agent',
+        status: 'completed',
+        sender_thread_id: 'main',
+        receiver_thread_ids: ['helper'],
+        prompt: 'Read the docs',
+        agents_states: { helper: 'pending_init' },
+      }),
+      rich({
+        type: 'CollabAgentToolCall',
+        id: '6',
+        tool: 'wait',
+        status: 'completed',
+        receiver_thread_ids: ['helper'],
+        agents_states: { helper: { completed: 'All read' } },
+      }),
+      rich({ type: 'CollabAgentToolCall', id: '7', tool: 'future_tool', status: 'completed' }),
+    ])
+    const read = items(await source.read((await source.list())[0]!))
+    expect(read.map((item) => [item.type, item.text?.split('\n')[0]])).toEqual([
+      ['tool_call', 'enter review mode'],
+      ['tool_call', 'exit review mode'],
+      ['tool_call', 'Web search'],
+      ['tool_call', 'Image generated'],
+      ['tool_call', 'Spawned a subagent'],
+      ['tool_call', 'Subagent finished'],
+      ['unknown', expect.stringContaining('{')],
+    ])
+  })
+
   it('opens sessions listed from a linked sessions folder', async () => {
     const { root, source } = await store([event({ type: 'user_message', message: 'Linked chat' })])
     const elsewhere = await mkdtemp(path.join(os.tmpdir(), 'codex-history-linked-'))
@@ -1322,6 +1449,7 @@ describe('native Codex history', () => {
     expect(items(events).map((item) => item.command)).toContainEqual(
       expect.stringContaining('git status --short'),
     )
+    expect(items(events).filter((item) => item.type === 'unknown')).toEqual([])
 
     // The chat that ran the review has that turn; nothing else is left to import, and the
     // review's own records are skipped without being parsed.
