@@ -26,6 +26,12 @@ vi.mock('../Composer', () => ({ Composer: () => null }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('./ErrorActions', () => ({ ContinueRow: () => null }))
+/** Whether the reader has scrolled up from the end into what is asked about (follow.ts). */
+const view = vi.hoisted(() => ({ reading: false }))
+vi.mock('./follow', async (original) => ({
+  ...(await original<typeof import('./follow')>()),
+  readFrom: () => view.reading,
+}))
 
 const { ChatView } = await import('./ChatView')
 
@@ -97,6 +103,7 @@ afterEach(async () => {
   await act(() => root?.unmount())
   root = null
   page.remove()
+  view.reading = false
 })
 
 const draw = () =>
@@ -229,6 +236,87 @@ describe('where the working line stands', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  describe('while you read further up as the turn ends', () => {
+    const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+    const inSight = () =>
+      [...page.querySelectorAll('.yl-say')]
+        .filter((el) => !el.closest('.yl-acc:not([data-open])'))
+        .map((el) => el.getAttribute('data-item'))
+    const heads = () => [...page.querySelectorAll<HTMLElement>('.yl-work__head')]
+    /** A turn of `count` stretches so far, each a text and a step. */
+    const stretches = (from: number, count: number) =>
+      Array.from({ length: count }, (_, n) => [
+        said(`x${from + n}`, `Part ${from + n}.`),
+        step(`t${from + n}`),
+      ]).flat()
+    // A turn's work folds up once: each case ends a turn of its own.
+    let turns = 0
+    const ends = async (last: string) => {
+      await event({ item: said(last, 'Done.') }, { item: ended(`turn:read${++turns}`) })
+      await state('idle')
+    }
+    beforeEach(() => void vi.useFakeTimers())
+    afterEach(() => void vi.useRealTimers())
+
+    it('keeps every row you had, until the view is back at the end', async () => {
+      await history([asked('u1', 'Fix it'), ...stretches(0, 3)])
+      await draw()
+      view.reading = true
+      await event(...stretches(3, 2).map((item) => ({ item })))
+      await pass(2000)
+      const had = ['x0', 'x1', 'x2', 'x3', 'x4']
+      expect(inSight()).toEqual(had)
+      await ends('x5')
+      expect(inSight()).toEqual([...had, 'x5'])
+      await pass(2000)
+      expect(inSight()).toEqual([...had, 'x5'])
+      // The next turn begins (from the phone, say) and you still read here.
+      await state('running')
+      await event({ item: asked('u2', 'And the rest') }, { item: said('y0', 'On it.') })
+      await pass(2000)
+      expect(inSight()).toEqual([...had, 'x5', 'y0'])
+      view.reading = false
+      await pass(2000)
+      expect(inSight()).toEqual(['x0', 'x5', 'y0'])
+    })
+
+    it('leaves away what had folded by then', async () => {
+      await history([asked('u1', 'Fix it'), ...stretches(0, 4)])
+      await draw()
+      await pass(500)
+      expect(inSight()).toEqual(['x0', 'x2', 'x3'])
+      view.reading = true
+      await event(...stretches(4, 2).map((item) => ({ item })))
+      await pass(2000)
+      expect(inSight()).toEqual(['x0', 'x2', 'x3', 'x4', 'x5'])
+      await ends('x6')
+      await pass(2000)
+      expect(inSight()).toEqual(['x0', 'x2', 'x3', 'x4', 'x5', 'x6'])
+      view.reading = false
+      await pass(2000)
+      expect(inSight()).toEqual(['x0', 'x6'])
+    })
+
+    it('keeps the earlier work you had opened', async () => {
+      await history([asked('u1', 'Fix it'), ...stretches(0, 4)])
+      await draw()
+      await pass(500)
+      expect(heads()[0]!.textContent).toBe('Earlier work · 2 steps')
+      await act(() => heads()[0]!.click())
+      const had = ['x0', 'x1', 'x2', 'x3']
+      expect(inSight()).toEqual(had)
+      view.reading = true
+      await ends('x4')
+      expect(heads()[0]!.textContent).toBe('Worked for 5s · 4 steps')
+      expect(inSight()).toEqual([...had, 'x4'])
+      await pass(2000)
+      expect(inSight()).toEqual([...had, 'x4'])
+      view.reading = false
+      await pass(2000)
+      expect(inSight()).toEqual(['x0', 'x4'])
+    })
   })
 
   it('calls out a command past its time limit once it prints nothing either', async () => {

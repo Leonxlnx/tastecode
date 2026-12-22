@@ -59,6 +59,7 @@ import {
   Question,
   Steps,
   Turn,
+  useOpen,
   UserMessage,
   Work,
   WrapBox,
@@ -94,10 +95,13 @@ import {
   chatRowsOf,
   foldEarlier,
   lineAfter,
+  lineOver,
   sightOf,
   stepsIn,
   type ChatRowOf,
+  type EarlierRow,
   type Row,
+  type WorkRow,
 } from './rows'
 import { KeepPlace } from './KeepPlace'
 import { useTurnWindow } from './window'
@@ -404,6 +408,40 @@ function WorkRowView({ row, chat, stood }: { row: Row; chat: string; stood?: boo
   )
 }
 
+const rowViews = (rows: Row[], chat: string, stood = false) =>
+  rows.map((one) => <WorkRowView key={rowKey(one)} row={one} chat={chat} stood={stood} />)
+
+/** A finished turn's work. It folds up from what the reader had of the turn as it ended: what
+    had folded by then (`under`) stays away, and with that opened ("Earlier work"), all of it
+    stands. Taken once: the next turn may begin while they still read here. */
+function WorkView({
+  row,
+  chat,
+  gather,
+  under,
+}: {
+  row: WorkRow
+  chat: string
+  gather: boolean
+  under: EarlierRow | undefined
+}) {
+  const [opened] = useOpen(under?.id ?? '')
+  const [whole] = useState(opened)
+  const [away] = useState(() => new Set(under?.rows.map(rowKey)))
+  const stood = row.rows.filter((one) => !away.has(rowKey(one)))
+  return (
+    <Work
+      id={row.id}
+      end={row.end}
+      steps={row.steps}
+      gather={gather}
+      stood={whole ? undefined : rowViews(stood, chat, true)}
+    >
+      {rowViews(row.rows, chat)}
+    </Work>
+  )
+}
+
 /**
  * One row of the column, drawn again only when what it shows changed: while an answer
  * streams, a batch redraws the row it went into, not every row of a long chat (a 430-turn
@@ -433,6 +471,7 @@ const ChatRow = memo(function ChatRow({
   answer,
   folded,
   gather,
+  under,
 }: {
   row: ChatRowOf
   id: string
@@ -466,30 +505,18 @@ const ChatRow = memo(function ChatRow({
   /** A turn's work: it has just ended in front of the reader (Work folds it up). A turn's earlier
       work: the reader saw it done (Earlier). */
   gather: boolean
+  /** With `gather`, a turn's work: what of it had folded for the reader as it ended. */
+  under: EarlierRow | undefined
 }) {
   const flow = chatflow({ chat: id, working, queue, points })
   if (row.kind === 'steps') return <Steps chat={id} items={row.items} live={live} />
-  if (row.kind === 'work' || row.kind === 'earlier') {
-    const inside = row.rows.map((one) => <WorkRowView key={rowKey(one)} row={one} chat={id} />)
-    const stood = row.rows.map((one) => <WorkRowView key={rowKey(one)} row={one} chat={id} stood />)
-    if (row.kind === 'earlier')
-      return (
-        <Earlier id={row.id} steps={row.steps} gather={gather} stood={stood}>
-          {inside}
-        </Earlier>
-      )
+  if (row.kind === 'work') return <WorkView row={row} chat={id} gather={gather} under={under} />
+  if (row.kind === 'earlier')
     return (
-      <Work
-        id={row.id}
-        end={row.end}
-        steps={row.steps}
-        gather={gather}
-        stood={stood.slice(row.early)}
-      >
-        {inside}
-      </Work>
+      <Earlier id={row.id} steps={row.steps} gather={gather} stood={rowViews(row.rows, id, true)}>
+        {rowViews(row.rows, id)}
+      </Earlier>
     )
-  }
   const item = row.item
   switch (item.kind) {
     case 'user':
@@ -582,6 +609,11 @@ export function ChatView({
   const newest = starts.at(-1) ?? 0
   const sight = useSight(id, sightOf(every, newest), data.loaded, column)
   const rows = foldEarlier(every, newest, sight)
+  // What of the turn under way has folded for the reader, kept as it ends: its work folds up
+  // from there (WorkView).
+  const line = lineOver(rows, newest)
+  const [under, setUnder] = useState<EarlierRow>()
+  if (line?.kind !== 'work' && line !== under) setUnder(line)
   const queued = data.items.filter((item) => item.kind === 'user' && item.queued)
   // TasteCode's: where the chat can go back to (Restore.tsx). Its waiting-messages queue (Queued.tsx:
   // Edit, Move, Remove in the thread) stays wired but draws nothing while the designer's card over
@@ -1082,6 +1114,9 @@ export function ChatView({
           (row.kind === 'work'
             ? row.end.id === lastTurn
             : row.kind === 'earlier' && row.turn === starts.length - 1)
+        }
+        under={
+          row.kind === 'work' && sawWorking === id && row.end.id === lastTurn ? under : undefined
         }
       />
     )

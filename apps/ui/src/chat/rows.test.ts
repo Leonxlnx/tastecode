@@ -450,6 +450,5 @@ describe('the earlier work of a turn that goes on', () => {
 
     const done = chatRowsOf([...list, turn('e1')]).rows[2]!
     expect(name(done)).toBe('work[steps:1,x1,steps:2,x2,steps:1]')
-    expect(done.kind === 'work' && done.early).toBe(3)
   })
 })

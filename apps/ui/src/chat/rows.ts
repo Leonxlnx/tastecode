@@ -21,8 +21,6 @@ export type WorkRow = {
   end: TurnEnd
   /** How many steps it took. */
   steps: number
-  /** How many of `rows` had folded away before it ended (`EarlierRow`). */
-  early: number
   /** The rows it replaces. */
   from: Row[]
   /** Of `from`, what the agent said to your message before it set to work: in sight over the
@@ -251,6 +249,16 @@ export function foldEarlier(rows: ChatRowOf[], start: number, sight: string | un
   return [...rows.slice(0, at), row, ...row.kept, ...rows.slice(at + row.from.length)]
 }
 
+/** The line a turn's rows (from `start`) have folded into: its earlier work while it goes on, its
+    whole work once it has ended well; none: every row of it stands. */
+export function lineOver(rows: ChatRowOf[], start: number) {
+  for (let at = start; at < rows.length; at++) {
+    const row = rows[at]!
+    if (row.kind === 'work' || row.kind === 'earlier') return row
+  }
+  return undefined
+}
+
 /**
  * A turn that ended well, from `start` (its first row) to the rows' end: what came between
  * your message and the agent's last words becomes one work row (with nothing between, an
@@ -285,7 +293,6 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
   const shown = inner.filter(
     (one) => !reply.includes(one) && !kept.includes(one) && !onlyThought(one),
   )
-  const sight = earlierOf(rows, start) && sightOf(rows, start)
   const row: WorkRow = {
     kind: 'work',
     id: `work:${end.id}`,
@@ -293,10 +300,6 @@ function foldWork(rows: ChatRowOf[], start: number, end: TurnEnd, turn: number) 
     turn,
     end,
     steps: stepsIn(inner),
-    early: Math.max(
-      0,
-      shown.findIndex((one) => one.kind === 'item' && one.item.id === sight),
-    ),
     from: inner,
     reply,
     kept,
