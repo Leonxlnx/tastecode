@@ -10,6 +10,8 @@ export type UsageArchiveFile<Entry> = {
   path: string
   mtimeMs: number
   size: number
+  /** When the file was made here, which for a copy is later than for its original. */
+  createdMs?: number
   read: (filePath: string) => Promise<Entry[]>
   /** For logs that are only ever appended to: reads on from an earlier read's checkpoint. */
   readFrom?: UsageLogReader<Entry>
@@ -33,6 +35,12 @@ export type UsageArchive<Entry> = {
 export type UsageHistorySource<Provider extends string, Entry> = {
   provider: Provider
   label: string
+  /**
+   * Which version of the reader this is, 1 where absent. Raised when a fix to it
+   * means that files read before must be read again; the server then leaves its
+   * index of this archive aside.
+   */
+  revision?: number
   /** The archive location inside a CLI home, or inside the CLI's own default home. */
   root(home?: string): string
   /** Lists the archive at `root`. A missing archive rejects or reports unavailable. */
@@ -84,7 +92,7 @@ export async function usageArchiveFile<Entry>(
       // A database without a WAL is the common clean-shutdown state.
     }
   }
-  return { path: filePath, mtimeMs, size, read }
+  return { path: filePath, mtimeMs, size, createdMs: fileStat.birthtimeMs, read }
 }
 
 async function listJsonlFiles<Entry>(

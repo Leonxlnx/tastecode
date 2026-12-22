@@ -6,6 +6,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { finished } from 'node:stream/promises'
 import { findClaudeSessionFile } from './history.js'
+import { CARRIED_FROM } from './usage-history.js'
 
 /** Claude Code 2.1.306 shortens a longer folder name with a hash of its own. */
 const PROJECT_FOLDER_LENGTH = 200
@@ -33,7 +34,8 @@ export function claudeProjectFolder(cwd: string): string | undefined {
  * records, each naming the new session. Claude Code 2.1.306 writes its fork
  * only with the first prompt, so a session forked that way and stopped before
  * then resumes empty; this copy exists at once. `from` and `to.configDir` may
- * be the same folder, or two accounts' folders.
+ * be the same folder, or two accounts' folders. The answers it copies are
+ * marked, because their usage counts where they were given.
  *
  * Resolves the copy's path, or undefined when `from` holds no transcript of
  * the session.
@@ -65,7 +67,11 @@ export async function copyClaudeSession(
         'sessionId' in record &&
         record.sessionId === sessionId
       )
-        return JSON.stringify({ ...record, sessionId: to.sessionId })
+        return JSON.stringify({
+          ...record,
+          sessionId: to.sessionId,
+          ...('type' in record && record.type === 'assistant' ? { [CARRIED_FROM]: sessionId } : {}),
+        })
     } catch {
       // A record cut short by a concurrent write is copied as it is; Claude Code skips it.
     }

@@ -228,6 +228,41 @@ describe('Codex usage history', () => {
   })
 })
 
+/** A fork as Codex 0.163 saves it: it names its parent, and its totals go on from the parent's. */
+const forkedRollout = [
+  {
+    timestamp: '2026-06-02T10:00:00.000Z',
+    type: 'session_meta',
+    payload: { id: 'fork', forked_from_id: 'parent', forked_from_ordinal_exclusive: 40 },
+  },
+  { timestamp: '2026-06-02T10:00:01.000Z', type: 'turn_context', payload: { model: 'gpt-6.1' } },
+  tokenCount(
+    '2026-06-02T10:01:00.000Z',
+    { input_tokens: 91_000, output_tokens: 9_050, total_tokens: 100_050 },
+    { input_tokens: 1_000, output_tokens: 50, total_tokens: 1_050 },
+  ),
+  tokenCount(
+    '2026-06-02T10:02:00.000Z',
+    { input_tokens: 92_100, output_tokens: 9_080, total_tokens: 101_180 },
+    { input_tokens: 1_100, output_tokens: 30, total_tokens: 1_130 },
+  ),
+]
+
+describe('a forked Codex thread', () => {
+  it('counts only what the fork itself used', async () => {
+    expect(await readCodexUsageHistory(await usageFile(forkedRollout))).toEqual([
+      expect.objectContaining({
+        sessionId: 'fork',
+        tokens: expect.objectContaining({
+          observedInputTokens: 2_100,
+          outputTokens: 80,
+          processedTokens: 2_180,
+        }),
+      }),
+    ])
+  })
+})
+
 describe('continued Codex usage history', () => {
   const plainRollout = [
     { timestamp: '2026-06-02T10:00:00.000Z', type: 'session_meta', payload: { id: 'session' } },
@@ -331,6 +366,7 @@ describe('continued Codex usage history', () => {
       plainRollout,
       markedSubagent,
       legacySubagent,
+      forkedRollout,
     })) {
       const full = await readCodexUsageHistory(await usageFile(records))
       const startedOver: number[] = []
@@ -344,7 +380,7 @@ describe('continued Codex usage history', () => {
         if (!second.appended) startedOver.push(cut)
       }
       // Only a cut while copied parent usage is buffered makes the next read start over.
-      expect(startedOver, name).toEqual(name === 'plainRollout' ? [] : [5])
+      expect(startedOver, name).toEqual(name.endsWith('Subagent') ? [5] : [])
     }
   }, 20_000)
 
