@@ -1763,6 +1763,53 @@ describe('idle thread runtime retention', () => {
     }
   })
 
+  it('counts only a finished change in the folder itself as changing files there', async () => {
+    const { orchestrator, sessions } = harness()
+    const base = mkdtempSync(path.join(os.tmpdir(), 'tc-beside-'))
+    const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'tc-elsewhere-'))
+    try {
+      const first = await orchestrator.startThread('codex', base)
+      const second = await orchestrator.startThread('codex', base)
+      const firstTurn = await orchestrator.sendTurn(first.id, 'Fix the parser')
+      const secondTurn = await orchestrator.sendTurn(second.id, 'Review the parser')
+      const change = (id: string, file: string, status: 'started' | 'completed' | 'failed') =>
+        sessions[1]!.emit({
+          type: status === 'started' ? 'item.started' : 'item.completed',
+          item: { id, turnId: secondTurn, type: 'file_change', status, path: file, createdAt: 1 },
+        })
+      sessions[0]!.emit({
+        type: 'item.completed',
+        item: {
+          id: 'own',
+          turnId: firstTurn,
+          type: 'file_change',
+          status: 'completed',
+          path: 'a.ts',
+          createdAt: 1,
+        },
+      })
+
+      // A scratch file of a chat that only reviews.
+      change('scratch', path.join(elsewhere, 'notes.md'), 'started')
+      change('scratch', path.join(elsewhere, 'notes.md'), 'completed')
+      expect(orchestrator.writingBeside(first.id)).toBeUndefined()
+      // A change that waits for a yes, and gets a no.
+      change('denied', path.join(base, 'b.ts'), 'started')
+      expect(orchestrator.writingBeside(first.id)).toBeUndefined()
+      change('denied', path.join(base, 'b.ts'), 'failed')
+      expect(orchestrator.writingBeside(first.id)).toBeUndefined()
+      expect(orchestrator.writingBeside(second.id)).toBeUndefined()
+
+      change('done', path.join(base, 'b.ts'), 'completed')
+      expect(orchestrator.writingBeside(first.id)).toEqual([second.id])
+      expect(orchestrator.writingBeside(second.id)).toEqual([first.id])
+    } finally {
+      await orchestrator.disposeAll()
+      rmSync(base, { recursive: true, force: true })
+      rmSync(elsewhere, { recursive: true, force: true })
+    }
+  })
+
   it('keeps an idle runtime alive while its agent runs background work that will report', async () => {
     vi.useFakeTimers()
     const { orchestrator, sessions, received } = harness(undefined, new Store(':memory:'), 8, 1_000)

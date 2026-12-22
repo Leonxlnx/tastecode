@@ -482,6 +482,17 @@ export function goneFolderMessage(folder: string): string {
   return `This chat's folder ${folder} is gone (moved or deleted). Put it back, or start a new chat in another project.`
 }
 
+/** Whether a file is in a folder, at any depth. */
+function isInFolder(folder: string, file: string): boolean {
+  const relative = path.relative(folder, file)
+  return (
+    relative !== '' &&
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  )
+}
+
 /** One key per file whichever way an agent named it; Windows paths ignore case. */
 function checkoutPathKey(folder: string, file: string): string {
   const resolved = path.resolve(folder, file)
@@ -721,6 +732,8 @@ export class Orchestrator {
   #turnWrittenPaths = new Map<string, Set<string>>()
   /** The files each chat's last finished turn reported changing. */
   #lastTurnWrittenPaths = new Map<string, Set<string>>()
+  /** The chats whose running turn has changed a file in the checkout it works in. */
+  #changedCheckout = new Set<string>()
   /** Turn diffs being built from a checkpoint, per chat. */
   #turnDiffBuilds = new Map<string, Promise<void>>()
   /** Chats resuming their provider session for a prompt the user just sent. */
@@ -4941,8 +4954,9 @@ export class Orchestrator {
       const paths = this.#turnWrittenPaths.get(threadId) ?? new Set<string>()
       paths.add(event.item.path)
       this.#turnWrittenPaths.set(threadId, paths)
-      if (paths.size === 1)
-        this.#noteWritingBeside([threadId, ...this.#checkoutAccess.writersBeside(threadId)])
+      // A change that only began may still wait for a yes, or get a no.
+      if (event.type === 'item.completed' && event.item.status === 'completed')
+        this.#noteChangedCheckout(threadId, event.item.path)
     }
     if (event.type === 'turn.completed' || event.type === 'thread.error') {
       this.#markIdleRuntimeEligible(threadId)
@@ -4956,6 +4970,7 @@ export class Orchestrator {
       if (activeTurnId) this.#serverOwnedUserTurns.delete(userTurnKey(threadId, activeTurnId))
       this.#suppressedUserItems.delete(threadId)
       this.#recordedTurnDiffs.delete(threadId)
+      this.#endWritingBeside(threadId)
       this.#releaseCheckoutIfIdle(threadId)
     }
     const { seq, serializedEvent } = this.#store.appendWithSerializedEvent(threadId, event)
@@ -5492,6 +5507,7 @@ export class Orchestrator {
     this.#turnStartSnapshots.delete(threadId)
     this.#turnWrittenPaths.delete(threadId)
     this.#lastTurnWrittenPaths.delete(threadId)
+    this.#endWritingBeside(threadId)
   }
 
   #addSidebarStatus(set: Set<string>, threadId: string): void {
@@ -7458,6 +7474,7 @@ export class Orchestrator {
     this.#backgroundTaskLists.clear()
     this.#background.end()
     this.#writingBeside.clear()
+    this.#changedCheckout.clear()
     this.#openRequests.clear()
     this.#runtimeOperationCounts.clear()
     this.#mcpOAuthThreads.clear()
@@ -7509,10 +7526,31 @@ export class Orchestrator {
       !this.#stoppingSessions.has(threadId) &&
       !this.#settlingStops.has(threadId)
     ) {
-      const beside = this.#checkoutAccess.writersBeside(threadId)
+      this.#endWritingBeside(threadId)
       this.#checkoutAccess.endTurn(threadId)
-      if (this.#writingBeside.size) this.#noteWritingBeside([threadId, ...beside])
     }
+  }
+
+  /**
+   * A chat's turn changed a file. Its first one in the checkout it works in is news for the chats
+   * that change files there too; a scratch file elsewhere is nobody else's business.
+   */
+  #noteChangedCheckout(threadId: string, file: string): void {
+    if (this.#changedCheckout.has(threadId) || !this.#checkoutAccess.isWriting(threadId)) return
+    const stored = this.#store.thread(threadId)
+    if (!stored) return
+    const folder = path.resolve(stored.worktreePath ?? resolveWorkspacePath(stored.projectPath))
+    const changed = path.resolve(folder, file)
+    // The folder may be one of several in its repository, or a link to where the files are.
+    if (!isInFolder(folder, changed) && !isInFolder(canonicalCheckoutRoot(folder), changed)) return
+    this.#changedCheckout.add(threadId)
+    this.#noteWritingBeside([threadId, ...this.#checkoutAccess.writersBeside(threadId)])
+  }
+
+  /** A chat no longer changes files: its turn ended, its agent stopped, or the chat is gone. */
+  #endWritingBeside(threadId: string): void {
+    if (this.#changedCheckout.delete(threadId))
+      this.#noteWritingBeside([threadId, ...this.#checkoutAccess.writersBeside(threadId)])
   }
 
   /**
@@ -7522,11 +7560,7 @@ export class Orchestrator {
   #noteWritingBeside(threadIds: readonly string[]): void {
     const chatOf = (threadId: string) =>
       this.#subagentParents.get(threadId) ?? this.#sideParents.get(threadId) ?? threadId
-    const writing = new Set(
-      threadIds
-        .filter((one) => this.#turnWrittenPaths.has(one) && this.#checkoutAccess.isWriting(one))
-        .map(chatOf),
-    )
+    const writing = new Set(threadIds.filter((one) => this.#changedCheckout.has(one)).map(chatOf))
     for (const chat of new Set(threadIds.map(chatOf))) {
       const beside = writing.has(chat) ? [...writing].filter((other) => other !== chat) : []
       const was = this.#writingBeside.get(chat) ?? []
