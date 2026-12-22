@@ -111,6 +111,9 @@ export function ChangesPane({ active }: PaneProps) {
   const shownPatches = useRef(patches)
   shownPatches.current = patches
   const [scope, setScope] = useState<Scope>('new')
+  const scopeNow = useRef(scope)
+  scopeNow.current = scope
+  const scopeBox = useRef<HTMLDivElement>(null)
   const seen = useSeen(chat, data, round)
   const scopes = seen.on
   /** Files of the newest turn, among the folder's changed ones. */
@@ -119,6 +122,9 @@ export function ChangesPane({ active }: PaneProps) {
   const openedAt = useRef(new Map<string, number>())
   /** What "Mark all seen" took out of New, while it can be taken back. */
   const [cleared, setCleared] = useState<Marked | null>(null)
+  const takeBack = useRef<HTMLButtonElement>(null)
+  /** "Mark all seen" had the focus as it went. */
+  const clearedByKey = useRef(false)
 
   useEffect(() => {
     setData(null)
@@ -205,10 +211,27 @@ export function ChangesPane({ active }: PaneProps) {
     )
   }, [scopes, chat, data, round, running, folder.path])
 
+  // What has the keyboard's focus can leave with a file that was looked at; the focus then goes
+  // to what stands next to it, not to the top of the window.
+  const focus = (on: HTMLElement | null | undefined) => on?.focus({ preventScroll: true })
+  const focusScope = (id: Scope = scopeNow.current) =>
+    focus(scopeBox.current?.querySelector<HTMLElement>(`[data-id="${id}"]`))
+  const rowOf = (file: string) =>
+    [...(list.current?.children ?? [])].find((one) => one.getAttribute('data-flip') === file)
+  const buttonOf = (row: Element | null | undefined) =>
+    row?.querySelector<HTMLElement>('.yl-chg__row')
+
   useEffect(() => setCleared(null), [chat])
+  useLayoutEffect(() => {
+    if (cleared && clearedByKey.current) focus(takeBack.current)
+    clearedByKey.current = false
+  }, [cleared])
   useEffect(() => {
     if (!cleared) return
-    const timer = window.setTimeout(() => setCleared(null), TAKE_BACK_MS)
+    const timer = window.setTimeout(() => {
+      if (takeBack.current?.matches(':focus')) focusScope()
+      setCleared(null)
+    }, TAKE_BACK_MS)
     return () => clearTimeout(timer)
   }, [cleared])
 
@@ -221,10 +244,18 @@ export function ChangesPane({ active }: PaneProps) {
     const looked = seen.files?.get(file)
     openedAt.current.delete(file)
     setOpenFiles((all) => all.filter((one) => one !== file))
+    // A button in the diff folds with it.
+    const row = rowOf(file)
+    if (row?.contains(document.activeElement)) focus(buttonOf(row))
     if (!looked) return
     window.setTimeout(() => {
       if (!seen.mark([looked]).shown) return
       keepPlaces()
+      const leaving = scopeNow.current === 'new' ? rowOf(file) : undefined
+      if (!leaving?.contains(document.activeElement)) return
+      const next = buttonOf(leaving.nextElementSibling) ?? buttonOf(leaving.previousElementSibling)
+      if (next) focus(next)
+      else focusScope()
     }, FOLD_MS)
   }
 
@@ -271,11 +302,12 @@ export function ChangesPane({ active }: PaneProps) {
         <ToolFold shown={scoped && scope === 'new' && unseen.length > 0}>
           <Tool
             label="Mark all seen"
-            onClick={() => {
+            onClick={(e) => {
               const all = unseen.flatMap((one) => seen.files?.get(one.file) ?? [])
               if (all.length === 0) return
               keepPlaces()
               setOpenFiles([])
+              clearedByKey.current = e.currentTarget.matches(':focus')
               setCleared(seen.mark(all))
             }}
           >
@@ -294,7 +326,7 @@ export function ChangesPane({ active }: PaneProps) {
         </Tool>
       </PaneHead>
       {scoped && (
-        <div className="yl-chgs__scope">
+        <div className="yl-chgs__scope" ref={scopeBox}>
           <Segments
             label="Which changes"
             value={scope}
@@ -327,9 +359,11 @@ export function ChangesPane({ active }: PaneProps) {
               <button
                 type="button"
                 className="yl-set__btn"
+                ref={takeBack}
                 onClick={() => {
                   keepPlaces()
                   seen.takeBack(cleared)
+                  focusScope()
                   setCleared(null)
                 }}
               >
@@ -386,7 +420,13 @@ export function ChangesPane({ active }: PaneProps) {
                 ? 'You’ve looked at every changed file.'
                 : 'The chat’s last turn didn’t change any of these files.'
             }
-            action={{ label: 'Show all', onClick: () => setScope('all') }}
+            action={{
+              label: 'Show all',
+              onClick: () => {
+                focusScope('all')
+                setScope('all')
+              },
+            }}
           />
         ) : files.length === 0 ? (
           <LeftComments

@@ -193,6 +193,11 @@ const holdFolds = () => {
     await settle()
   }
 }
+/** What has the keyboard's focus, by its words. */
+const focused = () =>
+  document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent
+const rowButton = (name: string) =>
+  $$('.yl-chg__row').find((one) => one.querySelector('.yl-chg__name')?.textContent === name)!
 
 describe('New', () => {
   it('lists what was not looked at, and a diff read and closed leaves it', async () => {
@@ -343,6 +348,54 @@ describe('New', () => {
       'Keep',
       'Undo',
     ])
+  })
+
+  it('hands the keyboard on to the next file as one that was read leaves', async () => {
+    await draw()
+    const folded = holdFolds()
+    rowButton('b.ts').focus()
+    await row('b.ts')
+    await row('b.ts', 2500)
+    expect(document.activeElement).toBe(rowButton('b.ts'))
+    await folded()
+    expect(listed()).toEqual(['a.ts', 'c.ts'])
+    expect(document.activeElement).toBe(rowButton('c.ts'))
+
+    // The last of the list: the one before it. Its own button goes with it, too.
+    await row('c.ts')
+    $$('button')
+      .find((one) => one.textContent === 'Mark seen')!
+      .focus()
+    await press('Mark seen')
+    expect(document.activeElement).toBe(rowButton('c.ts'))
+    await folded()
+    expect(document.activeElement).toBe(rowButton('a.ts'))
+
+    // None left: the choice of list.
+    await row('a.ts')
+    await row('a.ts', 2500)
+    await folded()
+    expect(listed()).toEqual([])
+    expect(focused()).toBe('New0')
+  })
+
+  it('leaves the focus where it is when a file read by mouse leaves', async () => {
+    await draw()
+    const folded = holdFolds()
+    await row('a.ts')
+    await row('a.ts', 2500)
+    rowButton('c.ts').focus()
+    await folded()
+    expect(document.activeElement).toBe(rowButton('c.ts'))
+  })
+
+  it('keeps the keyboard’s place as everything is marked and taken back', async () => {
+    await draw()
+    $$('[aria-label="Mark all seen"]')[0]!.focus()
+    await press('Mark all seen')
+    expect(focused()).toBe('Take back')
+    await press('Take back')
+    expect(focused()).toBe('New3')
   })
 })
 
