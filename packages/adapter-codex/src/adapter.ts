@@ -1607,6 +1607,9 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     return thread
   }
 
+  /** A running turn keeps the policy it started with (see `setApproval`). */
+  readonly approvalNextTurn = true
+
   async setApproval(approval: ApprovalMode): Promise<void> {
     const thread = this.#sessionThread
     if (!thread) throw new Error('no active Codex thread')

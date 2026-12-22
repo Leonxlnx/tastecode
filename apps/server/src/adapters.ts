@@ -202,6 +202,8 @@ export interface AgentSession {
    * Sessions without this method must be replaced before their next turn.
    */
   setApproval?(approval: ApprovalMode): void | Promise<void>
+  /** `setApproval` applies from the next turn on: a running one keeps what it may do. */
+  readonly approvalNextTurn?: boolean
   dispose(): void | Promise<void>
   on(event: 'event', listener: (event: DomainEvent) => void): void
   on(event: 'log', listener: (line: string) => void): void
@@ -613,6 +615,7 @@ function grokRuntime(
     // mid-turn callback to answer.
     respondToApproval: () => {},
     setApproval: (approval) => adapter.setApproval(approval),
+    approvalNextTurn: true,
     onProviderSessionId: (listener) => {
       adapter.on('providerSessionId', listener)
       // The UUID is chosen at startThread, before this listener exists.

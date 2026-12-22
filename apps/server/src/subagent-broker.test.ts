@@ -35,6 +35,8 @@ type FixtureState = {
   /** What the account check answers after a failure. */
   accountFailure?: Promise<SubagentAccountFailure | undefined> | SubagentAccountFailure
   rooms?: AgentAccountRoom[]
+  /** The providers that declare a plan mode; absent, all. */
+  planners?: string[]
   /** The lists the host holds, when not the two below. */
   choices?: AgentModelChoice[]
 }
@@ -44,7 +46,7 @@ function fixture({ accounts = false }: { accounts?: boolean } = {}) {
   const store = new Store(':memory:')
   const recorded: Array<{ parentThreadId: string; event: DomainEvent }> = []
   const created: SubagentChildSpec[] = []
-  const sent: Array<{ threadId: string; task: string }> = []
+  const sent: Array<{ threadId: string; task: string; plan?: true }> = []
   const stopped: string[] = []
   const released: string[] = []
   const interrupted: string[] = []
@@ -75,6 +77,7 @@ function fixture({ accounts = false }: { accounts?: boolean } = {}) {
         },
       ],
     otherProvidersAllowed: () => state.otherProviders,
+    canPlan: async (provider) => state.planners?.includes(provider) ?? true,
     createChild: async (spec) => {
       created.push(spec)
       const id = `child-${created.length}`
@@ -82,8 +85,8 @@ function fixture({ accounts = false }: { accounts?: boolean } = {}) {
       if (state.createError) throw state.createError
       return id
     },
-    sendToChild: async (threadId, task) => {
-      sent.push({ threadId, task })
+    sendToChild: async (threadId, task, options) => {
+      sent.push({ threadId, task, ...(options.plan ? { plan: true as const } : {}) })
     },
     stopChild: async (threadId) => {
       stopped.push(threadId)
@@ -144,11 +147,11 @@ function fixture({ accounts = false }: { accounts?: boolean } = {}) {
 }
 
 const caller = { threadId: 'parent' }
+/** The answer of a wait reaches the agent at once. */
+const received = (then: () => void) => then()
 const start = (broker: SubagentBroker, task = 'Check the tests.') =>
   broker.start(caller, { provider: 'codex', model: 'gpt-5.5', task }) as Promise<{
     agent_id: string
-/** The answer of a wait reaches the agent at once. */
-const received = (then: () => void) => then()
     status: string
   }>
 const toolCompleted = (id: string): DomainEvent => ({
@@ -190,10 +193,10 @@ describe('SubagentBroker', () => {
       caller,
       { agent_ids: ['a1'], return_when: 'all', timeout_seconds: 1 },
       new AbortController().signal,
+      received,
     )
     expect(result.agents).toMatchObject([{ result: 'All done.', changed_paths: ['src/a.ts'] }])
   })
-      received,
 
   it('counts the tokens a sub-agent used, not what is in its context', async () => {
     const usage = (
@@ -268,10 +271,10 @@ describe('SubagentBroker', () => {
       caller,
       { agent_ids: [started.agent_id], return_when: 'all', timeout_seconds: 1 },
       new AbortController().signal,
+      received,
     )
     expect(read.agents).toMatchObject([
       {
-      received,
         status: 'failed',
         result: 'The first half.',
         error: 'The turn stopped early (max tokens).',
@@ -313,10 +316,10 @@ describe('SubagentBroker', () => {
       caller,
       { return_when: 'all', timeout_seconds: 30 },
       new AbortController().signal,
+      received,
     )
     f.tick(5_000)
     f.broker.childEvent('child-1', toolCompleted('c1'))
-      received,
     f.broker.childEvent('child-1', {
       type: 'turn.completed',
       turnId: 'child-turn',
@@ -353,11 +356,54 @@ describe('SubagentBroker', () => {
         caller,
         { return_when: 'all', timeout_seconds: 1 },
         new AbortController().signal,
+        received,
       ),
     ).resolves.toEqual({
       agents: [],
       note: expect.stringContaining('Pass agent_ids to read one again: a1.'),
     })
+  })
+
+  it('starts sub-agents that only plan while the chat plans', async () => {
+    const f = fixture()
+    f.state.parent = { ...f.state.parent, planning: true }
+    await start(f.broker)
+    await settle()
+    expect(f.created[0]).toMatchObject({ plan: true })
+    expect(f.sent).toEqual([{ threadId: 'child-1', task: 'Check the tests.', plan: true }])
+
+    // The question before a start says so, too.
+    f.state.parent = { ...f.state.parent, approval: 'ask' }
+    await start(f.broker, 'Check the docs.')
+    expect(f.approvals().at(-1)).toMatchObject({
+      request: { reason: 'Start a subagent on Codex (GPT-5.5), only to plan: Check the docs.' },
+    })
+  })
+
+  it('refuses a sub-agent that cannot only plan while the chat plans', async () => {
+    const f = fixture()
+    f.state.planners = ['claude-code']
+    f.state.parent = { ...f.state.parent, planning: true }
+    await expect(start(f.broker)).rejects.toThrow(
+      'This turn only plans, and Codex has no plan mode. Start it on claude-code, or do this part yourself.',
+    )
+    expect(f.rows()).toEqual([])
+    f.state.parent = { ...f.state.parent, planning: false }
+    await expect(start(f.broker)).resolves.toMatchObject({ status: 'running' })
+    expect(f.sent[0]).toEqual({ threadId: 'child-1', task: 'Check the tests.' })
+  })
+
+  it('stops a sub-agent for a reason its row and its parent read', async () => {
+    const f = fixture()
+    await start(f.broker)
+    await settle()
+    await f.broker.stopWith('child-1', 'Stopped: no access.')
+    expect(f.stopped).toEqual(['child-1'])
+    expect(f.lastRow().subagent).toMatchObject({
+      state: 'interrupted',
+      summary: 'Stopped: no access.',
+    })
+    expect(f.broker.unreadResults('parent')?.text).toContain('Stopped: no access.')
   })
 
   it('keeps a result unread until the answer that carried it reached the agent', async () => {
@@ -399,7 +445,6 @@ describe('SubagentBroker', () => {
     })
     expect(f.broker.unreadResults('parent')?.text).toContain('All done.')
   })
-        received,
 
   it('keeps the full failure available until the report is removed', async () => {
     const f = fixture()
@@ -411,10 +456,10 @@ describe('SubagentBroker', () => {
       caller,
       { agent_ids: ['a1'], return_when: 'all', timeout_seconds: 1 },
       new AbortController().signal,
+      received,
     )
     expect(agents[0]?.error).toBe(message)
     const itemId = f.lastRow().id
-      received,
     f.store.subagents.deleteFor('child-1')
     expect(f.store.subagents.reportDetails(itemId)).toBeUndefined()
     f.store.close()
@@ -452,10 +497,10 @@ describe('SubagentBroker', () => {
       caller,
       { return_when: 'any', timeout_seconds: 30 },
       new AbortController().signal,
+      received,
     )
     expect(f.broker.answer('other-chat', asked.request.id, 'approve')).toBe(false)
     expect(f.broker.answer('parent', 'provider-approval', 'approve')).toBe(false)
-      received,
     expect(f.broker.answer('parent', asked.request.id, 'approve')).toBe(true)
     expect(f.approvals()[1]).toEqual({ type: 'approval.resolved', id: asked.request.id })
     await settle()
@@ -641,10 +686,10 @@ describe('SubagentBroker', () => {
       caller,
       { agent_ids: ['a2'], return_when: 'all', timeout_seconds: 1 },
       new AbortController().signal,
+      received,
     )) as { agents: Array<Record<string, unknown>> }
     expect(report.agents[0]).toMatchObject({ status: 'failed', error: 'Codex is not signed in.' })
   })
-      received,
 
   it('ends the agent of a child stopped while its chat was starting', async () => {
     const f = fixture()
@@ -672,10 +717,10 @@ describe('SubagentBroker', () => {
       caller,
       { return_when: 'all', timeout_seconds: 50 },
       controller.signal,
+      received,
     )
     controller.abort()
     await expect(waiting).resolves.toMatchObject({
-      received,
       agents: [{ agent_id: 'a1', status: 'running' }],
       note: 'Some sub-agents are still running. Call wait_for_agents again.',
     })
@@ -684,10 +729,10 @@ describe('SubagentBroker', () => {
         caller,
         { agent_ids: ['a9'], return_when: 'all', timeout_seconds: 1 },
         controller.signal,
+        received,
       ),
     ).rejects.toThrow('Unknown agent_id: a9.')
   })
-        received,
 
   it('keeps the start and the end of a long result', () => {
     const text = `${'a'.repeat(30_000)}${'z'.repeat(30_000)}`
@@ -867,9 +912,6 @@ describe('a sub-agent the user prompts from its own chat', () => {
     expect(f.broker.unreadResults('parent')).toBeUndefined()
   })
 
-  it('counts the time it worked, not the wait for the user’s follow-up, also after a restart', async () => {
-    const f = fixture()
-    await start(f.broker)
   it('does not take its new result for read when the first one was still on its way', async () => {
     const f = fixture()
     await start(f.broker)
@@ -885,6 +927,9 @@ describe('a sub-agent the user prompts from its own chat', () => {
     expect(f.broker.unreadResults('parent')?.text).toContain('Fixed b.ts.')
   })
 
+  it('counts the time it worked, not the wait for the user’s follow-up, also after a restart', async () => {
+    const f = fixture()
+    await start(f.broker)
     await settle()
     f.tick(4_000)
     completeChild(f)
@@ -1030,10 +1075,10 @@ describe("sub-agents on a provider's agents", () => {
       caller,
       { return_when: 'all', timeout_seconds: 1 },
       new AbortController().signal,
+      received,
     )
     expect(agents[0]).toMatchObject({ provider: 'acp', agent: 'kimi', status: 'completed' })
   })
-      received,
 
   it("starts on the chat's own agent without a provider, or with only its provider", async () => {
     const f = withAgents()
@@ -1131,10 +1176,10 @@ describe('sub-agents on other accounts', () => {
         caller,
         { agent_ids: ['a1'], return_when: 'all', timeout_seconds: 1 },
         new AbortController().signal,
+        received,
       )) as { agents: Array<Record<string, unknown>> }
     ).agents[0]!
 
-        received,
   it('starts a sub-agent on the account the host places it on, and names it', async () => {
     const f = fixture({ accounts: true })
     f.state.place = () => work

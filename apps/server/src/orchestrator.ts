@@ -2,6 +2,7 @@ import { isDesignBriefAttachment } from '@harness/design-agent/attachment'
 import { isCreatifyAttachment } from './creatify.js'
 import { PLAN_ONLY_INSTRUCTION, planModeFor } from './plan-mode.js'
 import {
+  ApprovalModeSchema,
   BackgroundTaskSchema,
   DEFAULT_ACCOUNT_ID,
   ProviderIdSchema,
@@ -244,6 +245,13 @@ type SubagentEventHandler = (
 
 /** The header value's credential reference in the reserved `tastecode` server. */
 const AGENT_TOOLS_CREDENTIAL = 'tastecode-agent-tools'
+/** On the row of a sub-agent that could not take less access while it worked. */
+const SUBAGENT_ACCESS_LOWERED =
+  'Stopped because the access of this chat was lowered. This agent cannot change it while it works.'
+
+/** What a provider's sessions can do, before one runs. Loaded when first asked, as at start. */
+const declaredCapabilities = async (provider: ProviderId) =>
+  (await import('./providers.js')).declaredCapabilities(provider)
 
 export type SimulatorAgentBridge = {
   readonly serverId: string
@@ -1020,6 +1028,7 @@ export class Orchestrator {
       parent: (threadId) => this.#subagentParent(threadId),
       choices: () => this.#agentModelChoices(),
       otherProvidersAllowed: () => this.#store.subagentSettings().otherProviders === true,
+      canPlan: async (provider) => (await declaredCapabilities(provider))?.plan !== undefined,
       placeChild: (request) => this.#placeSubagent(request),
       accountFailure: (provider, accountId) => this.#subagentAccountFailure(provider, accountId),
       accountRooms: (provider) => this.#subagentAccountRooms(provider),
@@ -1035,6 +1044,7 @@ export class Orchestrator {
             {
               ...(options.model ? { model: options.model } : {}),
               ...(options.effort ? { effort: options.effort } : {}),
+              ...(options.plan ? { plan: true } : {}),
             },
             `subagent-task-${crypto.randomUUID()}`,
           ),
@@ -3154,6 +3164,7 @@ export class Orchestrator {
           createdAt: Date.now(),
         },
       })
+      if (approval) await this.#subagentsFollowApproval(threadId)
       return thread
     } finally {
       this.#changingProvider.delete(threadId)
@@ -3620,6 +3631,7 @@ export class Orchestrator {
       turnId,
       approval:
         this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId) ?? 'ask',
+      planning: this.isPlanning(threadId),
       prompt: this.#latestUserPrompts.get(threadId),
     }
   }
@@ -3929,11 +3941,10 @@ export class Orchestrator {
     }
     const workspacePath =
       storedParent.worktreePath ?? resolveWorkspacePath(storedParent.projectPath)
-    // Never a higher access level than the chat that starts it.
-    const approval =
-      this.#threadApprovals.get(spec.parentThreadId) ??
-      this.#store.threadApproval(spec.parentThreadId) ??
-      'ask'
+    // A plan turn's sub-agent asks before anything its plan mode lets through.
+    const approval = spec.plan
+      ? 'ask'
+      : await this.#subagentApproval(spec.parentThreadId, spec.provider)
     const accountId = accountForNewThread(this.#accounts, spec.provider, spec.agent, spec.accountId)
     const accountHome = existingAccountHome(this.#accounts, spec.provider, accountId)
     const runtime = this.#runtimeFor(spec.provider, this.#onLog, accountHome)
@@ -3979,6 +3990,9 @@ export class Orchestrator {
       )
       this.#threadApprovals.set(thread.id, approval)
       this.#store.setThreadApproval(thread.id, approval)
+      // The chat's access may have changed while the agent started, before it had a chat to
+      // change; from here on every change reaches it.
+      if (!spec.plan) await this.#followParentApproval(thread.id)
       return thread.id
     } catch (error) {
       if (error instanceof StartupCleanupError) {
@@ -4010,9 +4024,17 @@ export class Orchestrator {
     const items = projectHistoryItems(this.#store.history(threadId)).filter(
       (item) => item.turnId === turnId,
     )
-    const answer = items.findLast(
+    const message = items.findLastIndex(
       (item) => item.type === 'message' && item.role === 'assistant' && item.text?.trim(),
-    )?.text
+    )
+    // An engine with a plan mode hands its plan over as an item of its own.
+    const plan = items.findLastIndex((item) => item.type === 'plan' && item.text?.trim())
+    const answer =
+      [...new Set([message, plan])]
+        .filter((index) => index >= 0)
+        .sort((a, b) => a - b)
+        .map((index) => items[index]!.text)
+        .join('\n\n') || undefined
     const error = items.findLast((item) => item.type === 'error' && item.text?.trim())?.text
     const changedPaths = [
       ...new Set(
@@ -6630,6 +6652,76 @@ export class Orchestrator {
       else this.#threadApprovals.delete(threadId)
       throw error
     }
+    await this.#subagentsFollowApproval(threadId)
+  }
+
+  /** The chat's access mode changed: its sub-agents never keep a higher one. */
+  async #subagentsFollowApproval(threadId: string): Promise<void> {
+    await Promise.all(
+      this.#store.ownedThreadIds(threadId).map((childId) =>
+        this.#followParentApproval(childId).catch((error: unknown) => {
+          this.#onLog(
+            `[subagents] could not change the access of ${childId}: ${errorMessage(error)}`,
+          )
+        }),
+      ),
+    )
+  }
+
+  /** The access mode of a chat's sub-agents on `provider`: the chat's own, never a higher one. */
+  async #subagentApproval(parentThreadId: string, provider: ProviderId): Promise<ApprovalMode> {
+    const reviews = (await declaredCapabilities(provider))?.autoReview === true
+    const approval =
+      this.#threadApprovals.get(parentThreadId) ??
+      this.#store.threadApproval(parentThreadId) ??
+      'ask'
+    // Without a reviewer of its own the engine asks the person, as Auto does.
+    return approval === 'auto-review' && !reviews ? 'auto' : approval
+  }
+
+  /**
+   * Gives a sub-agent the access its chat has now, working or not: a prompt the user sends it
+   * later runs in it too. One that cannot take less access while it works is stopped, and its
+   * row says why; one that cannot take more keeps less.
+   */
+  async #followParentApproval(threadId: string): Promise<void> {
+    // A resume under way attaches with the old mode first.
+    await this.#resumingThreads.get(threadId)?.catch(() => undefined)
+    const stored = this.#store.thread(threadId)
+    if (stored?.ownerThreadId === undefined) return
+    const approval = await this.#subagentApproval(stored.ownerThreadId, stored.provider)
+    const before =
+      this.#threadApprovals.get(threadId) ?? this.#store.threadApproval(threadId) ?? 'ask'
+    if (approval === before) return
+    const levels = ApprovalModeSchema.options
+    const lowered = levels.indexOf(approval) < levels.indexOf(before)
+    // It only plans, so it goes on asking.
+    if (!lowered && this.isPlanning(threadId)) return
+    const attached = this.#threads.get(threadId)
+    const working = this.isTurnRunning(threadId)
+    if (!attached) {
+      this.#store.setThreadApproval(threadId, approval)
+      return
+    }
+    let taken = false
+    if (attached.session.setApproval) {
+      try {
+        await this.#withThreadRuntimeOperation(threadId, () =>
+          attached.session.setApproval!(approval),
+        )
+        taken = true
+      } catch (error) {
+        this.#onLog(`[subagents] ${threadId} kept its access mode: ${errorMessage(error)}`)
+      }
+    }
+    if (!taken && !lowered) return
+    this.#store.setThreadApproval(threadId, approval)
+    if (this.#threads.get(threadId) === attached) this.#threadApprovals.set(threadId, approval)
+    if (taken && !(lowered && working && attached.session.approvalNextTurn)) return
+    if (working) await this.#subagents.stopWith(threadId, SUBAGENT_ACCESS_LOWERED)
+    // Its next prompt resumes it in the stored mode.
+    if (!taken && this.#threads.get(threadId) === attached)
+      await this.#disposeThreadRuntime(threadId, 'disconnect')
   }
 
   /** A move starts its session in the mode it was given; a change meanwhile would be lost. */
