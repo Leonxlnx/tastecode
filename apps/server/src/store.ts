@@ -3703,7 +3703,7 @@ export class Store {
       this.#searchRevision += 1
       for (const threadId of ids) {
         this.#historyDeltaRuns.delete(threadId)
-        this.#historyRowsRemoved(threadId)
+        this.#historyEpochs.delete(threadId)
         this.#ephemeralThreads.delete(threadId)
         this.#forgetReplaySnapshot(threadId)
         this.#cacheThread(threadId, undefined)
@@ -3789,7 +3789,7 @@ export class Store {
     for (const threadId of ids) {
       this.#historyDeltaRuns.delete(threadId)
       this.#historyOrder.forget(threadId)
-      this.#historyRowsRemoved(threadId)
+      this.#historyEpochs.delete(threadId)
       this.#ephemeralThreads.delete(threadId)
       this.#forgetReplaySnapshot(threadId)
       this.#cacheThread(threadId, undefined)
@@ -3925,7 +3925,7 @@ export class Store {
       this.#ephemeralThreads.delete(id)
       this.#historyDeltaRuns.delete(id)
       this.#historyOrder.forget(id)
-      this.#historyRowsRemoved(id)
+      this.#historyEpochs.delete(id)
       this.#forgetReplaySnapshot(id)
       this.#cacheThread(id, undefined)
     }
@@ -4758,11 +4758,12 @@ export class Store {
 
   /** Changes whenever rows of the chat went, unlike `lastSeq`, which only new rows change. */
   historyEpoch(threadId: string): number {
-    return this.#historyEpochs.get(threadId) ?? 0
+    // A deleted chat keeps no count, and a read that began before has to notice that too.
+    return this.#historyEpochs.get(threadId) ?? (this.thread(threadId) ? 0 : -1)
   }
 
   #historyRowsRemoved(threadId: string): void {
-    this.#historyEpochs.set(threadId, this.historyEpoch(threadId) + 1)
+    this.#historyEpochs.set(threadId, (this.#historyEpochs.get(threadId) ?? 0) + 1)
   }
 
   /**
