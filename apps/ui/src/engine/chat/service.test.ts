@@ -1913,7 +1913,7 @@ describe('a chat the window let go of', () => {
 
   it('is kept until the server has answered a Stop pressed in it', async () => {
     let refuse: () => void = () => {}
-    const { service, asked, of } = engine({
+    const { service, asked, of, transport } = engine({
       'thread.history': paged(1),
       'thread.sendTurn': () => ({ queued: false, turnId: 't9' }),
       'thread.interrupt': () =>
@@ -1932,6 +1932,24 @@ describe('a chat the window let go of', () => {
     service.handle({ type: 'chat.stop', chat: 'th-1' })
     await wait()
     expect(asked('thread.interrupt')).toHaveLength(1)
+    // The server has the message; its turn has not started.
+    const [turn] = asked('thread.sendTurn') as { clientSubmissionId: string }[]
+    transport.emit('thread.event', {
+      threadId: 'th-1',
+      seq: 20,
+      event: {
+        type: 'item.completed',
+        item: {
+          id: turn!.clientSubmissionId,
+          turnId: 't9',
+          type: 'message',
+          role: 'user',
+          status: 'completed',
+          text: 'on its way',
+          createdAt: 1002,
+        },
+      },
+    })
     service.handle({ type: 'chat.close', chat: 'th-1' })
     refuse()
     await wait()
