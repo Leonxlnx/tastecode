@@ -3232,6 +3232,24 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   overflow-wrap: anywhere;
 }
 
+/* A folder's path (ChoiceMenu PathDetail): one line, its first part gives way, its end stays. */
+.yl-dd__item--two .yl-dd__path {
+  display: flex;
+  color: var(--nd-text-2);
+  white-space: pre;
+}
+
+.yl-dd__path > span {
+  overflow: hidden;
+  flex: 0 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.yl-dd__path > span:first-child:not(:last-child) {
+  flex-shrink: 1000;
+}
+
 .yl-cm__create .yl-dd__label {
   color: var(--nd-text-2);
 }

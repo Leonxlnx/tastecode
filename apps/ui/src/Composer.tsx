@@ -1330,7 +1330,7 @@ export function Composer({
         fromKeys={tray?.fromKeys ?? false}
         anchor={projectChip}
         label="Project"
-        width={264}
+        width={340}
         search="Search projects"
         twoLine
         choices={[
@@ -1338,12 +1338,14 @@ export function Composer({
             id: NO_FOLDER.id,
             label: NO_FOLDER.name,
             detail: NO_FOLDER.path,
+            path: true,
             icon: <NoFolderIcon />,
           },
           ...projects.map((one) => ({
             id: one.id,
             label: one.name,
             detail: one.path,
+            path: true,
             icon: <ProjectIcon id={one.icon} className={colorClass(one.color)} />,
           })),
         ]}
