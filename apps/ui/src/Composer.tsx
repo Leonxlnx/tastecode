@@ -410,8 +410,9 @@ export function Composer({
     runner: !!runner,
     example: folder === null,
     switchFailed: !chat && switchError?.cwd === here.id && !!switchError.text,
-    // The agent can't ask first: say so rather than only showing another chip.
-    cantAsk: !!runner && askLost(permission, mode.id, plan),
+    // The agent can't ask: say so rather than only showing another chip, or a mode that
+    // promises to ask before commands.
+    cantAsk: !!runner && askLost(permission, mode.id, plan, runner.can?.ask !== false),
     noAgent,
     notInBuild: !runner && !!withheld,
     gone,

@@ -379,7 +379,12 @@ type BackgroundSourceEntry = {
   /** Infinite while the read is in flight. */
   expiresAt: number
 }
-type OperationGeneration = { cancelled: boolean; revision: number }
+type OperationGeneration = {
+  cancelled: boolean
+  revision: number
+  /** Aborted when the generation is cancelled, for a start that would otherwise run on. */
+  stop: AbortController
+}
 
 /** A cancelled operation keeps its token, even if another starts for the same key. */
 class OperationGenerations {
@@ -391,7 +396,7 @@ class OperationGenerations {
   ): Promise<T> {
     let generation = this.#current.get(key)
     if (!generation) {
-      generation = { cancelled: false, readers: 0, revision: 0 }
+      generation = { cancelled: false, readers: 0, revision: 0, stop: new AbortController() }
       this.#current.set(key, generation)
     }
     generation.readers++
@@ -414,6 +419,7 @@ class OperationGenerations {
     if (generation) {
       generation.cancelled = true
       this.#current.delete(key)
+      generation.stop.abort()
     }
   }
 }
@@ -722,10 +728,13 @@ export class Orchestrator {
   #userStoppedTurns = new Map<string, string>()
   /** The checkpoint each chat's latest turn started from, for agents that report no turn diff. */
   #turnStartSnapshots = new Map<string, { repoPath: string; commit: string }>()
-  /** The files each chat's running turn reported changing, as the agent named them. */
-  #turnWrittenPaths = new Map<string, Set<string>>()
+  /**
+   * The files each chat's running turn reported changing, as the agent named them, by the item
+   * that reported each: an edit that then failed or was refused leaves the list again.
+   */
+  #turnWrittenPaths = new Map<string, Map<string, string>>()
   /** The files each chat's last finished turn reported changing. */
-  #lastTurnWrittenPaths = new Map<string, Set<string>>()
+  #lastTurnWrittenPaths = new Map<string, ReadonlyMap<string, string>>()
   /** Turn diffs being built from a checkpoint, per chat. */
   #turnDiffBuilds = new Map<string, Promise<void>>()
   /** Chats resuming their provider session for a prompt the user just sent. */
@@ -4922,8 +4931,9 @@ export class Orchestrator {
       event.item.type === 'file_change' &&
       event.item.path
     ) {
-      const paths = this.#turnWrittenPaths.get(threadId) ?? new Set<string>()
-      paths.add(event.item.path)
+      const paths = this.#turnWrittenPaths.get(threadId) ?? new Map<string, string>()
+      if (event.item.status === 'failed') paths.delete(event.item.id)
+      else paths.set(event.item.id, event.item.path)
       this.#turnWrittenPaths.set(threadId, paths)
     }
     if (event.type === 'turn.completed' || event.type === 'thread.error') {
@@ -6096,12 +6106,12 @@ export class Orchestrator {
   #noteTurnDiffFromCheckpoint(threadId: string, turnId: string): void {
     const start = this.#turnStartSnapshots.get(threadId)
     this.#turnStartSnapshots.delete(threadId)
-    const written = this.#turnWrittenPaths.get(threadId)
+    const reported = this.#turnWrittenPaths.get(threadId)
     this.#turnWrittenPaths.delete(threadId)
     // A chat that shared this checkout and ends later compares its files with these.
-    if (written) this.#lastTurnWrittenPaths.set(threadId, written)
+    if (reported?.size) this.#lastTurnWrittenPaths.set(threadId, reported)
     else this.#lastTurnWrittenPaths.delete(threadId)
-    if (!start || !written) return
+    if (!start || !reported?.size) return
     const provider = this.#store.thread(threadId)?.provider
     if (!provider || PROVIDER_CAPABILITIES[provider].turnDiffs) return
     if (this.#recordedTurnDiffs.get(threadId)?.turnId === turnId) return
@@ -6109,6 +6119,7 @@ export class Orchestrator {
     // others meanwhile, and Undo must never revert those. A file changed only
     // by a command (a formatter, a generator) is therefore not on the card.
     const folder = path.resolve(start.repoPath)
+    const written = new Set(reported.values())
     if (!this.#checkoutWasOwn(threadId, folder, written)) return
     const files = [...written].flatMap((file) => {
       const relative = path.relative(folder, path.resolve(folder, file))
@@ -6135,8 +6146,8 @@ export class Orchestrator {
     for (const other of others) {
       if (other !== parent && this.#store.thread(other)?.ownerThreadId !== threadId) return false
       const theirs = [
-        ...(this.#turnWrittenPaths.get(other) ?? []),
-        ...(this.#lastTurnWrittenPaths.get(other) ?? []),
+        ...(this.#turnWrittenPaths.get(other)?.values() ?? []),
+        ...(this.#lastTurnWrittenPaths.get(other)?.values() ?? []),
       ]
       const otherFolder = path.resolve(this.#repoPath(other))
       if (theirs.some((file) => own.has(checkoutPathKey(otherFolder, file)))) return false
@@ -7419,6 +7430,8 @@ export class Orchestrator {
   async disposeAll(): Promise<void> {
     this.#disposeGeneration += 1
     this.#cancelResumingPrompts('turn cancelled by panic stop or shutdown')
+    // An agent still starting belongs to no session yet, so nothing below would end it.
+    for (const generation of this.#resumeGenerations.values()) generation.stop.abort()
     // Their git runs work in the checkouts.
     await Promise.allSettled(this.#turnDiffBuilds.values())
     this.#subagents.dispose()
@@ -7661,6 +7674,7 @@ export class Orchestrator {
       ...(turnOptions.serviceTier ? { serviceTier: turnOptions.serviceTier } : {}),
       ...(stored.agent ? { agent: stored.agent } : {}),
       ...(approval ? { approval } : {}),
+      cancel: generation.stop.signal,
       // Side chats and sub-agents never get the agent tools: one level deep.
       ...(stored.ephemeral || !this.#offersAgentTools(stored.provider)
         ? this.#mcpRuntimeOptions(
