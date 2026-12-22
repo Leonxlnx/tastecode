@@ -79,7 +79,7 @@ import {
 import '../styles/chat.css'
 import { ContinueRow } from './ErrorActions'
 import { ComputerRow } from '../features/computer/ComputerRow'
-import { chatRowsOf, type ChatRowOf, type Row } from './rows'
+import { chatRowsOf, lineAfter, type ChatRowOf, type Row } from './rows'
 import { KeepPlace } from './KeepPlace'
 import { useTurnWindow } from './window'
 import {
@@ -908,10 +908,10 @@ export function ChatView({
   // turn that began with no message of yours (carried on) has it at the column's end.
   // Between the turn's state ending and its last item arriving the line stays (at most a moment):
   // it gives its place to the turn's own line in the same frame, so the answer does not jump.
-  const liveFrom =
-    (working || lineFor !== null) && last?.kind !== 'turn' ? rows[starts.at(-1) ?? -1] : undefined
   const nowAfter =
-    liveFrom?.kind === 'item' && liveFrom.item.kind === 'user' ? liveFrom.item.id : undefined
+    (working || lineFor !== null) && last && last.kind !== 'turn'
+      ? lineAfter(rows, starts.at(-1) ?? 0)
+      : undefined
   if (working && nowAfter && lineFor !== nowAfter) setLineFor(nowAfter)
   if (!working && lineFor !== null && nowAfter !== lineFor) setLineFor(null)
   const nowLine =

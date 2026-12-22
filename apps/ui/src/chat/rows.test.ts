@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from '@yolren/contracts'
-import { chatRowsOf, rowsOf, type ChatRowOf } from './rows'
+import { chatRowsOf, lineAfter, rowsOf, type ChatRowOf } from './rows'
 
 const tool = (id: string, more: Record<string, unknown> = {}) =>
   ({ id, kind: 'tool', name: 'Edit', state: 'done', ...more }) as unknown as ChatItem
@@ -69,6 +69,25 @@ describe('rowsOf', () => {
   })
 })
 
+describe('lineAfter', () => {
+  const place = (list: ChatItem[]) => {
+    const { rows, starts } = chatRowsOf(list)
+    return lineAfter(rows, starts.at(-1)!)
+  }
+  const notice = { id: 'n1', kind: 'notice', text: 'x' } as unknown as ChatItem
+
+  it('is your message, also with a notice over it', () => {
+    expect(place([user('u1')])).toBe('u1')
+    expect(place([user('u1'), tool('t1')])).toBe('u1')
+    expect(place([text('x0', 'a'), turn('turn0'), notice, user('u1'), tool('t1')])).toBe('u1')
+  })
+
+  it('is none for a turn that began with no message of yours', () => {
+    expect(place([user('u0'), text('x0', 'a'), turn('turn0'), tool('t1')])).toBeUndefined()
+    expect(place([user('u0'), turn('turn0'), notice])).toBeUndefined()
+  })
+})
+
 describe('chatRowsOf', () => {
   const name = (row: ChatRowOf): string =>
     row.kind === 'steps'
@@ -102,6 +121,21 @@ describe('chatRowsOf', () => {
     expect(starts).toEqual([0, 4])
     // A side chat keeps every row.
     expect(rowsOf([user('u1'), tool('t1'), text('x1', 'a'), turn('turn1')]).rows).toHaveLength(4)
+  })
+
+  it('puts the work under your message when a notice stands over it', () => {
+    const notice = { id: 'n1', kind: 'notice', text: 'Switched to Codex' } as unknown as ChatItem
+    const { rows, starts } = chatRowsOf([
+      user('u1'),
+      text('x1', 'a'),
+      turn('turn1'),
+      notice,
+      user('u2'),
+      tool('t1'),
+      text('x2', 'b'),
+      turn('turn2'),
+    ])
+    expect(rows.slice(starts[1]).map(name)).toEqual(['n1', 'u2', 'work[steps:1]', 'x2', 'turn2'])
   })
 
   it('hands back the same work row while text streams under it', () => {

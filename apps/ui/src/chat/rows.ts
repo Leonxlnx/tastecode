@@ -71,6 +71,30 @@ const folds = (row: Row) =>
   isAnswer(row) ||
   (row.kind === 'item' && row.item.kind === 'question' && row.item.state !== 'open')
 
+const isUserRow = (row: Row) => row.kind === 'item' && row.item.kind === 'user'
+const isAside = (row: Row) =>
+  row.kind === 'item' && (row.item.kind === 'notice' || row.item.kind === 'wrap')
+
+/** Where a turn's own rows begin: after the message it answers (all of them, if more were sent
+    before it began), which a notice may stand over. A turn with no message of yours: `start`. */
+function afterMessage(rows: ChatRowOf[], start: number) {
+  let from = start
+  for (let at = start; at < rows.length; at++) {
+    const row = rows[at] as Row
+    if (isUserRow(row)) from = at + 1
+    else if (!isAside(row)) break
+  }
+  return from
+}
+
+/** The row the line of the turn under way stands under, `start` being the turn's first: your
+    message. None for a turn that began with no message of yours. */
+export function lineAfter(rows: ChatRowOf[], start: number) {
+  const from = afterMessage(rows, start)
+  const row = from > start ? rows[from - 1] : undefined
+  return row?.kind === 'item' ? row.item.id : undefined
+}
+
 /**
  * A turn that ended well, from `start` (its first row) to the rows' end: what came between
  * your message and the agent's last words becomes one work row (with nothing between, an
@@ -82,8 +106,7 @@ const folds = (row: Row) =>
  * a comparison per row while an answer streams under it, no new arrays.
  */
 function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: number) {
-  let from = start
-  while (from < rows.length && isUserRow(rows[from] as Row)) from++
+  const from = afterMessage(rows, start)
   let to = rows.length
   while (to > from && isAnswer(rows[to - 1] as Row)) to--
   const was = works.get(end)
@@ -115,8 +138,6 @@ function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: nu
   works.set(end, row)
   rows.splice(from, to - from, row, ...kept)
 }
-
-const isUserRow = (row: Row) => row.kind === 'item' && row.item.kind === 'user'
 
 /** The items as rows, with each finished turn's changes by file (for its files card) and
     what the agent wrote in it (for its Copy), and where each turn's rows start (`starts`,
