@@ -206,7 +206,7 @@ export class OpenCodeEventMapper {
       status: 'started',
       ...(kind === 'command' ? { command } : {}),
       ...(kind === 'file_change' && path ? { path } : {}),
-      ...(kind === 'tool_call' ? { text: current.name } : {}),
+      ...(kind === 'tool_call' ? { text: callText(current.name, input) } : {}),
       createdAt: Date.now(),
     }
     const events: DomainEvent[] = []
@@ -226,7 +226,8 @@ export class OpenCodeEventMapper {
         item: {
           ...item,
           status,
-          ...(kind !== 'file_change' && output ? { text: output } : {}),
+          ...(kind === 'command' && output ? { text: output } : {}),
+          ...(kind === 'tool_call' ? { text: callText(current.name, input, output) } : {}),
           ...(kind === 'command' ? exitCode(data.metadata) : {}),
         },
       })
@@ -319,7 +320,7 @@ export class OpenCodeEventMapper {
       status: 'started',
       ...(kind === 'command' ? { command } : {}),
       ...(kind === 'file_change' && path ? { path } : {}),
-      ...(kind === 'tool_call' ? { text: stateTitle(state) || part.tool } : {}),
+      ...(kind === 'tool_call' ? { text: callText(part.tool, input) } : {}),
       createdAt: 'time' in state ? state.time.start : Date.now(),
     }
     const events: DomainEvent[] = []
@@ -329,7 +330,8 @@ export class OpenCodeEventMapper {
     const nowKnown =
       opened !== undefined &&
       ((kind === 'command' && named !== '' && opened.command === part.tool) ||
-        (kind === 'file_change' && path !== '' && !opened.path)) &&
+        (kind === 'file_change' && path !== '' && !opened.path) ||
+        (kind === 'tool_call' && opened.text === part.tool && item.text !== part.tool)) &&
       state.status === 'running'
     if (!opened || nowKnown) {
       const started = opened ? { ...item, createdAt: opened.createdAt } : item
@@ -345,7 +347,11 @@ export class OpenCodeEventMapper {
           status: state.status === 'error' ? 'failed' : 'completed',
           ...(kind === 'tool_call'
             ? {
-                text: state.status === 'error' ? state.error : `${state.title}\n${state.output}`,
+                text: callText(
+                  part.tool,
+                  input,
+                  state.status === 'error' ? state.error : state.output,
+                ),
               }
             : {}),
           ...(kind === 'command' ? commandResult(state) : {}),
@@ -412,6 +418,12 @@ export function toolKind(name: string): Item['type'] {
   if (/^(bash|shell|command)$/i.test(name)) return 'command'
   if (/^(edit|write|patch|multiedit)$/i.test(name)) return 'file_change'
   return 'tool_call'
+}
+
+/** A call's row, as every adapter writes one and history.ts reads it back: name, input, answer. */
+export function callText(name: string, input: Record<string, unknown>, answer = ''): string {
+  const asked = Object.keys(input).length > 0 ? JSON.stringify(input) : ''
+  return [name, asked, answer].filter(Boolean).join('\n')
 }
 
 /** What a finished command printed and how it ended. */

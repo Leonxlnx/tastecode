@@ -15,7 +15,7 @@ function replay(frames: OpenCodeWireEvent[]): DomainEvent[] {
   return frames.flatMap((frame) => mapper.translate(frame))
 }
 
-function rows(events: DomainEvent[], type: 'command' | 'file_change') {
+function rows(events: DomainEvent[], type: 'command' | 'file_change' | 'tool_call') {
   return events.flatMap((event) =>
     (event.type === 'item.started' || event.type === 'item.completed') && event.item.type === type
       ? [event.item]
@@ -36,7 +36,7 @@ function endingWith(state: Record<string, unknown>): OpenCodeWireEvent[] {
   })
 }
 
-describe('the row of a command OpenCode runs', () => {
+describe('the row of a call OpenCode runs', () => {
   it('names the command while it runs and shows what it printed when it ends', () => {
     const shown = rows(replay(CAPTURED.tool), 'command')
 
@@ -80,23 +80,61 @@ describe('the row of a command OpenCode runs', () => {
     })
   })
 
+  /** The states of one call, in the captured part's shape. */
+  function partFrames(tool: string, states: object[]): OpenCodeWireEvent[] {
+    const part = { id: 'part-1', sessionID: 's', messageID: 'm', type: 'tool', callID: 'call-1' }
+    // SAFETY: The captured part's shape for another tool.
+    return states.map((state) => ({
+      type: 'message.part.updated',
+      properties: { part: { ...part, tool, state } },
+    })) as unknown as OpenCodeWireEvent[]
+  }
+
   it('names the file of an edit as soon as OpenCode does', () => {
-    const part = { id: 'part-1', sessionID: 's', messageID: 'm', type: 'tool', tool: 'edit' }
     const states = [
       { status: 'pending', input: {}, raw: '' },
       { status: 'running', input: { filePath: '/repo/a.ts' }, time: { start: 1 } },
       { status: 'running', input: { filePath: '/repo/a.ts' }, time: { start: 1 } },
     ]
-    // SAFETY: The captured part's shape for another tool.
-    const frames = states.map((state) => ({
-      type: 'message.part.updated',
-      properties: { part: { ...part, callID: 'call-1', state } },
-    })) as unknown as OpenCodeWireEvent[]
 
-    expect(rows(replay(frames), 'file_change').map((item) => item.path)).toEqual([
-      undefined,
-      '/repo/a.ts',
+    expect(
+      rows(replay(partFrames('edit', states)), 'file_change').map((item) => item.path),
+    ).toEqual([undefined, '/repo/a.ts'])
+  })
+
+  it('keeps the name and input of another tool above its answer', () => {
+    const input = { filePath: '/repo/a.ts' }
+    const time = { start: 1, end: 2 }
+    const pending = { status: 'pending', input: {}, raw: '' }
+    const texts = (last: object) =>
+      rows(replay(partFrames('read', [pending, last])), 'tool_call').map((item) => item.text)
+
+    expect(texts({ status: 'running', input, time })).toEqual([
+      'read',
+      'read\n{"filePath":"/repo/a.ts"}',
     ])
+    // OpenCode's title for it is the file alone, which says nothing of what was done.
+    expect(
+      texts({ status: 'completed', input, title: 'a.ts', output: 'let a = 1', metadata: {}, time }),
+    ).toEqual(['read', 'read\n{"filePath":"/repo/a.ts"}\nlet a = 1'])
+    expect(texts({ status: 'error', input, error: 'File not found', time }).at(-1)).toBe(
+      'read\n{"filePath":"/repo/a.ts"}\nFile not found',
+    )
+
+    const call = { sessionID: 's', assistantMessageID: 'm', id: 'call-1' }
+    expect(
+      rows(
+        replay([
+          { type: 'session.tool.input.started', data: { ...call, name: 'read' } },
+          { type: 'session.tool.called', data: { ...call, input: { path: 'a.ts' } } },
+          {
+            type: 'session.tool.success',
+            data: { ...call, content: [{ type: 'text', text: 'let a = 1' }] },
+          },
+        ]),
+        'tool_call',
+      ).map((item) => item.text),
+    ).toEqual(['read\n{"path":"a.ts"}', 'read\n{"path":"a.ts"}\nlet a = 1'])
   })
 
   // OpenCode 2.x: `session.tool.success` and `session.tool.failed` carry the printed text as
