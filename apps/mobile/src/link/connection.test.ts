@@ -192,4 +192,23 @@ describe('a name chosen for the computer', () => {
     expect(saved.at(-1)).not.toHaveProperty('label')
     connection.stop()
   })
+
+  it('learns the addresses the computer has now and keeps the one that worked', () => {
+    const connection = new Connection()
+    const saved: Array<Record<string, unknown>> = []
+    connection.onPairingChange((next) => saved.push(next))
+    connection.start(pairing)
+    const answer = { state: 'open', host: '192.168.1.2', deviceId: 'd', serverName: 'Mac' }
+    const answers = (hosts?: string[]) =>
+      native.emit('onLinkState', { attempt: native.attempts.length, ...answer, hosts })
+    answers(['192.168.1.2', '100.64.0.7'])
+    expect(saved.at(-1)?.['hosts']).toEqual(['192.168.1.2', '100.64.0.7'])
+    answers(['100.64.0.7'])
+    expect(saved.at(-1)?.['hosts']).toEqual(['192.168.1.2', '100.64.0.7'])
+    // An older computer sends none, and an empty list says nothing.
+    answers()
+    answers([])
+    expect(connection.pairing?.hosts).toEqual(['192.168.1.2', '100.64.0.7'])
+    connection.stop()
+  })
 })

@@ -229,7 +229,7 @@ export class Connection {
   #onState(event: LinkStateEvent): void {
     if (event.attempt !== this.#attempt) return
     if (event.state === 'open') {
-      this.#opened(event.host, event.deviceId, event.serverName)
+      this.#opened(event.host, event.deviceId, event.serverName, event.hosts ?? [])
       return
     }
     clearInterval(this.#healthTimer)
@@ -262,10 +262,12 @@ export class Connection {
     )
   }
 
-  #opened(host: string, deviceId: string, serverName: string): void {
+  #opened(host: string, deviceId: string, serverName: string, hosts: string[]): void {
     const pairing = this.#pairing
     if (pairing) {
       const next: Pairing = { ...pairing, lastHost: host, name: serverName || pairing.name }
+      // The address that just worked stays, also when the computer does not know of it.
+      if (hosts.length > 0) next.hosts = hosts.includes(host) ? hosts : [host, ...hosts]
       if (pairing.secret) {
         delete next.secret
         next.deviceId = deviceId
@@ -274,7 +276,8 @@ export class Connection {
       if (
         next.lastHost !== pairing.lastHost ||
         next.name !== pairing.name ||
-        next.secret !== pairing.secret
+        next.secret !== pairing.secret ||
+        next.hosts.join() !== pairing.hosts.join()
       ) {
         this.#pairing = next
         savePairing(next)

@@ -207,12 +207,15 @@ describe('phone access', () => {
 
     const again = await link(status.port, payload.key, phone, { v: 1, name: 'iPhone' })
     expect(again.answer).toMatchObject({ ok: true, deviceId: first.answer['deviceId'] })
+    // Where the computer can be reached now, since the code was scanned long ago.
+    expect(again.answer['hosts']).toEqual(status.addresses.map((address) => address.host))
     again.socket.close()
 
     const stranger = await link(status.port, payload.key, generateNoiseKeyPair(), {
       v: 1,
       name: 'Other',
     })
+    // Nobody else learns the addresses.
     expect(stranger.answer).toEqual({ v: 1, ok: false, error: 'not_paired' })
     expect(await stranger.closed).toBe(1008)
 

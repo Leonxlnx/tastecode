@@ -129,7 +129,14 @@ const HelloSchema = z.object({
 })
 
 type Answer =
-  | { v: number; ok: true; deviceId: string; serverName: string }
+  | {
+      v: number
+      ok: true
+      deviceId: string
+      serverName: string
+      /** Where the computer can be reached now; a pairing code knows only where it was. */
+      hosts: string[]
+    }
   | { v: number; ok: false; error: 'not_paired' | 'pairing_expired' | 'disabled' | 'bad_hello' }
 
 export type PhoneStateStore = {
@@ -358,7 +365,7 @@ export class PhoneAccess {
       name: this.#serverName,
       key: this.#key().publicKey.toString('base64url'),
       port: this.#port,
-      hosts: addresses.map((address) => address.host).slice(0, 16),
+      hosts: hostsOf(addresses),
       secret,
       expiresAt,
     }
@@ -628,7 +635,7 @@ export class PhoneAccess {
     const known = this.#state.devices.find((device) => device.publicKey === publicKey)
     if (known) {
       this.#updateDevice(known.id, { name, lastSeenAt: now })
-      return { v, ok: true, deviceId: known.id, serverName: this.#serverName }
+      return this.#welcome(known.id)
     }
     if (hello.pair === undefined) return { v, ok: false, error: 'not_paired' }
     const pairing = this.#pairing
@@ -647,7 +654,17 @@ export class PhoneAccess {
     // One code pairs one phone.
     this.#pairing = undefined
     clearTimeout(this.#pairingTimer)
-    return { v, ok: true, deviceId: device.id, serverName: this.#serverName }
+    return this.#welcome(device.id)
+  }
+
+  #welcome(deviceId: string): Answer {
+    return {
+      v: PHONE_LINK_VERSION,
+      ok: true,
+      deviceId,
+      serverName: this.#serverName,
+      hosts: hostsOf(phoneAddresses(this.#interfaces())),
+    }
   }
 
   #updateDevice(id: string, patch: Partial<StoredDevice>): void {
@@ -675,6 +692,10 @@ export class PhoneAccess {
       this.#changed()
     })
   }
+}
+
+function hostsOf(addresses: PhoneAddress[]): string[] {
+  return addresses.map((address) => address.host).slice(0, 16)
 }
 
 function readState(value: string | undefined): StoredState {

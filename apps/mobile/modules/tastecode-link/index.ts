@@ -1,7 +1,15 @@
 import { requireNativeModule, type EventSubscription } from 'expo-modules-core'
 
 export type LinkStateEvent =
-  | { attempt: number; state: 'open'; host: string; deviceId: string; serverName: string }
+  | {
+      attempt: number
+      state: 'open'
+      host: string
+      deviceId: string
+      serverName: string
+      /** The computer's addresses now; none from an older one. */
+      hosts?: string[]
+    }
   | { attempt: number; state: 'failed' | 'closed'; host?: string; error: string; code: string }
 
 export type LinkFramesEvent = { attempt: number; frames: string[] }

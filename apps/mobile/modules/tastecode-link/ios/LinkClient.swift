@@ -206,6 +206,7 @@ final class LinkClient {
       "host": candidate.host,
       "deviceId": answer["deviceId"] as? String ?? "",
       "serverName": answer["serverName"] as? String ?? "",
+      "hosts": answer["hosts"] as? [String] ?? [],
     ])
     receive(candidate, attempt: current)
   }
