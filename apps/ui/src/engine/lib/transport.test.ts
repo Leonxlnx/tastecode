@@ -228,6 +228,28 @@ describe('Transport', () => {
     transport.close()
   })
 
+  it('waits for git to write a whole checkout before it gives a request up', async () => {
+    const transport = new Transport('ws://127.0.0.1:4311')
+    transport.connect()
+    const socket = FakeSocket.instances.at(-1)!
+    socket.open()
+    const givenUp = vi.fn()
+    const start = { provider: 'codex', workspacePath: '/repo' } as const
+    for (const request of [
+      transport.request('thread.start', { ...start, isolate: true }),
+      transport.request('thread.start', { ...start, baseRef: 'next' }),
+      transport.request('workspace.switchBranch', { path: '/repo', branch: 'next' }),
+      transport.request('thread.discardWorktree', { threadId: 'thread' }),
+    ])
+      void request.catch(givenUp)
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(givenUp).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(TRANSPORT_LIMITS.checkoutTimeoutMs - 10 * 60_000)
+    expect(givenUp).toHaveBeenCalledTimes(4)
+    transport.close()
+  })
+
   it('marks a sent mutation as uncertain after its deadline and never repeats it', async () => {
     const transport = new Transport('ws://127.0.0.1:4311')
     transport.connect()

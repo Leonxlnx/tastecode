@@ -153,7 +153,18 @@ export const TRANSPORT_LIMITS = {
   responseValidationBytes: 128 * 1024 * 1024,
   connectTimeoutMs: 10_000,
   requestTimeoutMs: 120_000,
+  /** A little over the ten minutes the server gives git to write or delete a checkout. */
+  checkoutTimeoutMs: 11 * 60_000,
 } as const
+
+/** Requests that wait for a whole checkout; a large repository takes minutes for that. */
+function waitsForCheckout(method: MethodName, params: unknown): boolean {
+  if (method === 'thread.start') {
+    const { isolate, baseRef } = params as ParamsOf<'thread.start'>
+    return isolate === true || baseRef !== undefined
+  }
+  return method === 'workspace.switchBranch' || method === 'thread.discardWorktree'
+}
 
 /**
  * A frame this recent proves the socket still delivers, so a focus does not
@@ -436,6 +447,9 @@ class WebSocketTransport implements Transport {
     }
     const sequence = String(this.#nextId++)
     const id = scope ? `${scope}/${sequence}` : sequence
+    const timeoutMs = waitsForCheckout(method, params)
+      ? TRANSPORT_LIMITS.checkoutTimeoutMs
+      : TRANSPORT_LIMITS.requestTimeoutMs
     const promise = new Promise<ResultOf<M>>((resolve, reject) => {
       const finish = (result: ResultOf<M>) => {
         if (!this.#pending.has(id)) return
@@ -459,7 +473,7 @@ class WebSocketTransport implements Transport {
           this.#announceAnswer()
           reject(sent ? new IndeterminateRequestError(message) : new Error(message))
           if (sent && !this.#closedByUs) this.#restartSocket()
-        }, TRANSPORT_LIMITS.requestTimeoutMs),
+        }, timeoutMs),
         resolve: (value) => {
           if (method === 'projects.list') reportStartupMilestone('projects-frame-parsed')
           const startupResult = parseStartupMethodResult(method, value)
