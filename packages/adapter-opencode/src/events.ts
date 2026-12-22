@@ -12,6 +12,8 @@ export const OpenCodeV2EventSchema = z.object({
   created: z.number().optional(),
   type: z.string(),
   data: OpenCodeDataSchema,
+  /** The folder it happened in; only a form without a session is found through it. */
+  location: z.object({ directory: z.string() }).optional().catch(undefined),
 })
 export type OpenCodeV2Event = z.infer<typeof OpenCodeV2EventSchema>
 
