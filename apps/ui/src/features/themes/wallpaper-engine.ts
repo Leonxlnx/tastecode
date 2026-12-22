@@ -33,6 +33,10 @@ export type WallpaperStart = {
   run: boolean
   /** Only find out whether it can be drawn. */
   trial?: boolean | undefined
+  /** Hand every frame over as a picture instead of showing it on the canvas (shots.ts). */
+  hand?: boolean | undefined
+  /** What its clock starts at, in seconds. */
+  at?: number | undefined
 }
 
 export type WallpaperStop = 'build' | 'slow' | 'lost' | 'none'
@@ -43,6 +47,8 @@ export type WallpaperReply =
   | { type: 'stopped'; why: WallpaperStop; faults?: ProgramFault[] | undefined }
   /** It is still at work: the page ends a worker that says nothing. */
   | { type: 'alive' }
+  /** A frame, where they are handed over, and the time it shows. */
+  | { type: 'frame'; picture: ImageBitmap; at: number }
 
 /** The most points a frame has, whatever the screen: about a laptop's own. */
 const MOST_POINTS = 1_600_000
@@ -120,6 +126,7 @@ export class WallpaperEngine {
   ) {
     this.#scene = start.scene
     this.#run = start.run
+    this.#clock = start.at ?? 0
   }
 
   set(scene: Partial<WallpaperScene>) {
@@ -373,9 +380,12 @@ export class WallpaperEngine {
         canvas.height = h
       }
       this.#draw(gl, w, h)
+      // Taken before anything else is drawn; waiting for the card below is waiting for this too.
+      const picture = this.start.hand ? canvas.transferToImageBitmap() : undefined
       const took = await this.#took(gl, WAIT_MS)
-      if (this.#ended) return
+      if (this.#ended) return picture?.close()
       if (took === Infinity) throw new Stop('slow')
+      if (picture) this.say({ type: 'frame', picture, at: this.#stepped ?? this.#clock })
       if (!drawn) {
         drawn = true
         this.say({ type: 'ready', still: !this.#moves })

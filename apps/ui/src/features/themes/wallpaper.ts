@@ -98,6 +98,8 @@ export function runWallpaper(options: {
   scene: WallpaperScene
   run: boolean
   trial?: boolean
+  /** Every frame as a picture, from this time on, instead of on the canvas. Whoever takes one closes it. */
+  hand?: { at: number; onFrame: (picture: ImageBitmap, at: number) => void }
   onReady: (still: boolean) => void
   onStopped: (problems: readonly ThemeProblem[]) => void
 }): WallpaperRun {
@@ -163,7 +165,8 @@ export function runWallpaper(options: {
     worker = new WallpaperWorker()
     worker.onerror = () => stop(problemsOf(file, 'none'))
     worker.onmessage = ({ data }: MessageEvent<WallpaperReply>) => {
-      if (ended) return
+      if (ended) return data.type === 'frame' ? data.picture.close() : undefined
+      if (data.type === 'frame') return options.hand?.onFrame(data.picture, data.at)
       if (data.type === 'stopped') return stop(problemsOf(file, data.why, data.faults))
       if (data.type === 'ready') {
         ready = true
@@ -181,12 +184,14 @@ export function runWallpaper(options: {
         picture,
         run: running,
         trial: options.trial,
+        ...(options.hand ? { hand: true, at: options.hand.at } : {}),
       },
       [options.canvas, ...(picture ? [picture] : [])],
     )
     listen()
   }
-  void begin()
+  // Without a thread to draw it in there is no picture, and whoever waits for one hears so.
+  begin().catch(() => stop(problemsOf(file, 'none')))
 
   return {
     scene(next) {

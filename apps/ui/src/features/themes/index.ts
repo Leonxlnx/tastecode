@@ -4,12 +4,13 @@
  * docs/THEMES.md says what a theme holds.
  */
 import type { Theme, ThemeProblem, ThemeSelection } from '@harness/contracts'
-import { SYNTAX_THEME } from '@harness/themes'
+import { builtInThemes, isBuiltInTheme, SYNTAX_THEME } from '@harness/themes'
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { onLook, shownLook, type Look } from '../../theme'
 import { onThemes, slidersOf, themesView, watchThemes } from './store'
 
 export {
+  bringThemeBack,
   chooseTheme,
   deleteTheme,
   duplicateTheme,
@@ -17,13 +18,14 @@ export {
   saveTheme,
   setOwnBackground,
   setSlider,
+  takeThemeAway,
   themeColours,
 } from './store'
-export { SYNTAX_THEME }
+export { isBuiltInTheme, SYNTAX_THEME }
 
 const useView = () => useSyncExternalStore(onThemes, themesView)
 
-/** Every theme, the app's own first. Asks for them the first time something reads it. */
+/** Every theme, those that come with the app first. Asks for the others the first time. */
 export function useThemes(): {
   /** False until they are here. */
   known: boolean
@@ -37,10 +39,13 @@ export function useThemes(): {
   return {
     known: state.known,
     available: state.available,
-    themes: [SYNTAX_THEME, ...state.list],
+    themes: [...builtInThemes(), ...state.list],
     folder: state.folder,
   }
 }
+
+/** The theme that was just deleted, for as long as it can come back (`bringThemeBack`). */
+export const useLeavingTheme = (): Theme | undefined => useView().leaving
 
 export const useShownLook = (): Look => useSyncExternalStore(onLook, shownLook)
 

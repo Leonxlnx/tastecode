@@ -18,8 +18,10 @@ const read = (): ThemeChoice => {
 
 let choice = read()
 let systemDark = media.matches
+/** A look asked for only while a theme is edited (features/themes/editor.ts); nothing keeps it. */
+let held: Look | undefined
 
-const wanted = (): Look => (choice === 'system' ? (systemDark ? 'dark' : 'light') : choice)
+const wanted = (): Look => held ?? (choice === 'system' ? (systemDark ? 'dark' : 'light') : choice)
 
 export const shownLook = (): Look =>
   document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light'
@@ -35,16 +37,48 @@ export function onLookChoice(listener: () => void) {
   return () => void choiceListeners.delete(listener)
 }
 
+/** Repaints that follow each other within this time are one, a colour being dragged for example. */
+const REPAINTS_MS = 400
+let repainted = -Infinity
+
 /**
  * What the looks are drawn with changed (features/themes: a theme chosen, or its file edited).
  * Swapped in one step like a look, without anything fading, and told to whoever draws by hand.
+ * Every turn of the mark on the page costs as much as the swap itself, so it stays for all of a drag.
  */
 export function repaintLook(swap: () => void) {
   const root = document.documentElement
+  const now = performance.now()
+  const goesOn = now - repainted < REPAINTS_MS
+  repainted = now
   root.dataset['themeSwap'] = ''
   swap()
   for (const listener of lookListeners) listener(shownLook())
-  requestAnimationFrame(() => requestAnimationFrame(() => delete root.dataset['themeSwap']))
+  const done = () => {
+    if (repainted === now) delete root.dataset['themeSwap']
+  }
+  requestAnimationFrame(() =>
+    requestAnimationFrame(goesOn ? () => setTimeout(done, REPAINTS_MS) : done),
+  )
+}
+
+/** A crossfade of the whole window is on its way: what changes inside it swaps at once. */
+let fading = false
+
+/**
+ * One change of the whole window, another theme for one, as a single short crossfade (its length
+ * is with `::view-transition` in desktop.css). At once without motion, or while one runs.
+ */
+export async function crossfade(change: () => void): Promise<void> {
+  if (fading || still.matches || document.hidden || !document.startViewTransition) return change()
+  fading = true
+  const transition = document.startViewTransition(change)
+  transition.ready.catch(() => {})
+  const done = () => {
+    fading = false
+  }
+  void transition.finished.then(done, done)
+  await transition.updateCallbackDone
 }
 
 function paint(smooth: boolean) {
@@ -57,7 +91,7 @@ function paint(smooth: boolean) {
   }
   root.dataset['themeSwap'] = ''
   const done = () => delete root.dataset['themeSwap']
-  if (smooth && !still.matches && document.startViewTransition) {
+  if (smooth && !fading && !still.matches && document.startViewTransition) {
     const transition = document.startViewTransition(swap)
     // A transition the browser skips (a second switch while one runs, a window that isn't
     // drawn) still swaps the look, but rejects `ready` with an AbortError: nothing to do then.
@@ -101,8 +135,16 @@ export const useThemeChoice = () => useSyncExternalStore(onLookChoice, () => cho
 
 export const themeChoice = (): ThemeChoice => choice
 
+/** Shows a look for as long as it is held, whatever is chosen; `undefined` lets go of it. */
+export function holdLook(look: Look | undefined) {
+  if (held === look) return
+  held = look
+  paint(true)
+}
+
 export function setThemeChoice(next: ThemeChoice) {
-  if (next === choice) return
+  if (next === choice) return holdLook(undefined)
+  held = undefined
   choice = next
   localStorage.setItem(KEY, next)
   for (const listener of choiceListeners) listener()

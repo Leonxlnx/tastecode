@@ -15,13 +15,17 @@ export type WallpaperCommand =
 
 const scope = self as unknown as {
   onmessage: ((e: MessageEvent<WallpaperCommand>) => void) | null
-  postMessage: (reply: WallpaperReply) => void
+  postMessage: (reply: WallpaperReply, transfer?: Transferable[]) => void
 }
 let engine: WallpaperEngine | undefined
 
 scope.onmessage = ({ data }) => {
   if (data.type === 'start') {
-    engine = new WallpaperEngine(data, (reply) => scope.postMessage(reply), compileFaults)
+    engine = new WallpaperEngine(
+      data,
+      (reply) => scope.postMessage(reply, reply.type === 'frame' ? [reply.picture] : []),
+      compileFaults,
+    )
     void engine.live()
   } else if (data.type === 'scene') engine?.set(data.scene)
   else if (data.type === 'run') engine?.run(data.run)

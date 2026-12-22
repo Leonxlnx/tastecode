@@ -14,7 +14,9 @@ import {
   type ThemeSelection,
 } from '@harness/contracts'
 import {
+  builtInTheme,
   hex,
+  isBuiltInTheme,
   paintOf,
   parseColour,
   SYNTAX_THEME,
@@ -25,6 +27,7 @@ import {
 import type { ThemeDraft, ThemesState } from '@yolren/contracts'
 import { host, request } from '../../host'
 import {
+  crossfade,
   onLookChoice,
   repaintLook,
   setThemeChoice,
@@ -61,6 +64,8 @@ export type ThemesView = {
   problems: Record<Look, readonly ThemeProblem[]>
   /** The person keeps a background of their own under it, not the theme's wallpaper. */
   ownBackground: Record<Look, boolean>
+  /** One that was just deleted and can still come back. */
+  leaving: Theme | undefined
 }
 
 let state: ThemesState = host.engine
@@ -68,9 +73,18 @@ let state: ThemesState = host.engine
   : { known: true, available: false, list: [] }
 let shown: Record<Look, Theme | undefined> = { dark: undefined, light: undefined }
 let paints: Record<Look, ThemePaint | undefined> = { dark: undefined, light: undefined }
+/** A theme while it is edited (editor.ts): on the page in place of what is chosen, kept nowhere. */
+let draft: Theme | undefined
+/** Pictures of it that no file holds yet, by name. */
+let draftPictures: ReadonlyMap<string, Blob> = new Map()
 /** What a wallpaper program's run found, by its theme and version. */
 const found = new Map<string, readonly ThemeProblem[]>()
 let watching = false
+/** The last one deleted, while it can come back; its files are still there. */
+let leaving:
+  { theme: Theme; before: ThemeSelection; timer: ReturnType<typeof setTimeout> } | undefined
+/** Deleted here, so in no list, whatever the server still says. */
+const gone = new Set<string>()
 let view: ThemesView | undefined
 const listeners = new Set<() => void>()
 
@@ -82,24 +96,37 @@ const selectionNow = (): ThemeSelection => ({
   light: chosenTheme('light'),
 })
 
+/** A theme that comes with the app is part of its code: nothing is asked or kept for it. */
+const chosenFiles = () => LOOKS.some((look) => !isBuiltInTheme(chosenTheme(look)))
+
+/** What is wrong with a theme: its file's faults, and what only this window can find. */
+export function faultsOf(theme: Theme): readonly ThemeProblem[] {
+  if (theme.id === BUILT_IN_THEME_ID) return []
+  return [...theme.problems, ...missingFonts(theme), ...(found.get(runKey(theme)) ?? [])]
+}
+
 function problemsOf(look: Look): readonly ThemeProblem[] {
   const id = chosenTheme(look)
-  if (id === BUILT_IN_THEME_ID) return []
   // The file as it is now: after a broken edit the look on the page is the one from before it.
-  const theme = state.list.find((one) => one.id === id) ?? shown[look]
-  if (!theme) return []
-  return [...theme.problems, ...missingFonts(theme), ...(found.get(runKey(theme)) ?? [])]
+  const theme = draft?.sides[look]
+    ? draft
+    : (builtInTheme(id) ?? state.list.find((one) => one.id === id) ?? shown[look])
+  return theme ? faultsOf(theme) : []
 }
 
 export function themesView(): ThemesView {
   view ??= {
-    state,
+    state: gone.size
+      ? { ...state, list: state.list.filter((theme) => !gone.has(theme.id)) }
+      : state,
+    leaving: leaving?.theme,
     selection: selectionNow(),
     current: { dark: shown.dark ?? SYNTAX_THEME, light: shown.light ?? SYNTAX_THEME },
     problems: { dark: problemsOf('dark'), light: problemsOf('light') },
+    // Whoever edits a wallpaper sees it, whatever lies over it otherwise.
     ownBackground: {
-      dark: ownBackground(chosenTheme('dark')),
-      light: ownBackground(chosenTheme('light')),
+      dark: !draft?.sides.dark && ownBackground(chosenTheme('dark')),
+      light: !draft?.sides.light && ownBackground(chosenTheme('light')),
     },
   }
   return view
@@ -128,8 +155,11 @@ export function watchThemes() {
  * longer has this look, leaves the app's own.
  */
 function resolve(look: Look): Theme | undefined {
+  if (draft?.sides[look]) return draft
   const id = chosenTheme(look)
   if (id === BUILT_IN_THEME_ID) return undefined
+  const shipped = builtInTheme(id)
+  if (shipped) return shipped.sides[look] ? shipped : undefined
   const before = shown[look]?.id === id ? shown[look] : keptTheme(look)
   if (!state.known || !state.available) return before
   const now = state.list.find((theme) => theme.id === id)
@@ -165,38 +195,60 @@ function apply() {
   }
   const css = themeCss([paints.dark, paints.light])
   if (changed || css !== (sheetNow()?.textContent ?? '')) repaintLook(() => putSheet(css))
-  for (const look of LOOKS)
+  if (!draft) keep(css)
+  tell()
+}
+
+/** What the next window opens with. */
+function keep(css: string) {
+  for (const look of LOOKS) {
+    const theme = shown[look]
+    if (isBuiltInTheme(chosenTheme(look))) keepTheme(look, undefined)
     // Known to be gone: this computer forgets it. Until the server has said so, it stays.
-    if (next[look] || (state.known && state.available) || chosenTheme(look) === BUILT_IN_THEME_ID)
-      keepTheme(look, next[look])
+    else if (theme || (state.known && state.available)) keepTheme(look, theme)
+  }
   keepSheet(css)
   window.yolren?.grounds?.({
     ...(paints.dark ? { dark: hexOf(paints.dark.colours.sidebar) } : {}),
     ...(paints.light ? { light: hexOf(paints.light.colours.sidebar) } : {}),
   })
-  tell()
+}
+
+/**
+ * Shows a theme as it is being edited, in place of what is chosen; `undefined` ends that. Nothing
+ * of it is kept, so whatever happens to the window, the next one opens with what was chosen.
+ */
+export function previewTheme(
+  next: Theme | undefined,
+  pictures: ReadonlyMap<string, Blob> = draftPictures,
+) {
+  draftPictures = next ? pictures : new Map()
+  if (next === draft) return
+  draft = next
+  apply()
 }
 
 const hexOf = (colour: string) => hex({ ...parseColour(colour)!, a: 1 })
 
 /** Before the page is drawn for the first time (main.tsx), after the look is set. */
 export function startThemes() {
-  const chosen = LOOKS.some((look) => chosenTheme(look) !== BUILT_IN_THEME_ID)
   // Nobody themed anything: nothing is read, asked or drawn.
-  if (chosen || sheetNow()) apply()
-  if (chosen) watchThemes()
+  if (sheetNow() || LOOKS.some((look) => chosenTheme(look) !== BUILT_IN_THEME_ID)) apply()
+  if (chosenFiles()) watchThemes()
   if (host.engine)
     host.on((message) => {
       if (message.type !== 'themes.state') return
       state = message.themes
-      if (LOOKS.some((look) => chosenTheme(look) !== BUILT_IN_THEME_ID)) apply()
+      if (chosenFiles()) apply()
       else tell()
     })
   onLookChoice(tell)
+  // A window that closes has nobody left to press Undo.
+  addEventListener('pagehide', finishDelete)
   addEventListener('storage', (e) => {
     if (!isThemeKey(e.key)) return
     // Another window chose: what it kept is right for this one too.
-    if (LOOKS.some((look) => chosenTheme(look) !== BUILT_IN_THEME_ID)) watchThemes()
+    if (chosenFiles()) watchThemes()
     apply()
   })
 }
@@ -239,17 +291,17 @@ async function listed(within = 8_000): Promise<Theme[]> {
 }
 
 export async function themeById(id: string): Promise<Theme | undefined> {
-  if (id === BUILT_IN_THEME_ID) return SYNTAX_THEME
-  return (await listed()).find((theme) => theme.id === id)
+  return builtInTheme(id) ?? (await listed()).find((theme) => theme.id === id)
 }
 
 /**
  * Use a theme for one look, or for every look it has.
  * `show`: when the look on the page is none of them, the app turns to one that is.
+ * `smooth`: the window fades over to it instead of changing in one step.
  */
 export async function chooseTheme(
   id: string,
-  options: { look?: Look | undefined; show?: boolean } = {},
+  options: { look?: Look | undefined; show?: boolean; smooth?: boolean } = {},
 ): Promise<ThemeSelection> {
   const theme = await themeById(id)
   if (!theme) throw new Error('There is no such theme.')
@@ -257,15 +309,19 @@ export async function chooseTheme(
     (look) => theme.sides[look] && (options.look === undefined || look === options.look),
   )
   if (looks.length === 0) throw new Error('The theme has no such look.')
-  for (const look of looks) keepChosen(look, id)
-  apply()
-  if (options.show && !looks.includes(shownLook())) setThemeChoice(looks[0]!)
+  const put = () => {
+    for (const look of looks) keepChosen(look, id)
+    apply()
+    if (options.show && !looks.includes(shownLook())) setThemeChoice(looks[0]!)
+  }
+  if (options.smooth) await crossfade(put)
+  else put()
   return selectionNow()
 }
 
 /** Everything chosen at once: what Undo puts back. */
 export async function restoreSelection(selection: ThemeSelection): Promise<void> {
-  if (selection.dark !== BUILT_IN_THEME_ID || selection.light !== BUILT_IN_THEME_ID) await listed()
+  if (LOOKS.some((look) => !isBuiltInTheme(selection[look]))) await listed()
   for (const look of LOOKS) keepChosen(look, selection[look])
   apply()
   setThemeChoice(selection.follow)
@@ -279,7 +335,10 @@ export function setOwnBackground(on: boolean) {
 
 // ── the wallpaper's sliders ──
 
-export const slidersOf = (theme: string) => sliderValues(theme)
+/** What the person moved. A theme that is edited shows its own values: moving one changes it. */
+export const slidersOf = (theme: string) => (draft?.id === theme ? {} : sliderValues(theme))
+/** Forgets what was moved, once the theme itself holds it. */
+export const forgetSliders = (theme: string) => keepSliders(theme, undefined)
 
 /** Moves a slider; `undefined` puts the theme's own value back. */
 export function setSlider(theme: string, name: string, value: number | undefined) {
@@ -309,12 +368,58 @@ export const duplicateTheme = async (theme: string, name: string): Promise<Theme
 /** Deletes the files. A look that used it goes back to the app's own. */
 export async function deleteTheme(theme: string): Promise<void> {
   await ask((id) => ({ type: 'themes.delete', id, theme }))
-  for (const look of LOOKS) if (chosenTheme(look) === theme) keepChosen(look, BUILT_IN_THEME_ID)
+  unchoose(theme)
   keepSliders(theme, undefined)
   keepOwnBackground(theme, false)
   apply()
 }
+function unchoose(theme: string) {
+  for (const look of LOOKS) if (chosenTheme(look) === theme) keepChosen(look, BUILT_IN_THEME_ID)
+}
+
+/** How long a deleted theme can come back. */
+const UNDO_MS = 10_000
+
+/**
+ * Takes a theme out of the app at once and deletes its files a little later, so Undo brings back
+ * all of it: its pictures, and whatever else somebody keeps in its folder.
+ */
+export async function takeThemeAway(theme: Theme): Promise<void> {
+  finishDelete()
+  gone.add(theme.id)
+  leaving = { theme, before: selectionNow(), timer: setTimeout(finishDelete, UNDO_MS) }
+  await crossfade(() => {
+    unchoose(theme.id)
+    apply()
+  })
+}
+function finishDelete() {
+  if (!leaving) return
+  const { theme, timer } = leaving
+  clearTimeout(timer)
+  leaving = undefined
+  tell()
+  const done = () => {
+    gone.delete(theme.id)
+    tell()
+  }
+  // One that could not be deleted is in the list again: that is where its files are.
+  deleteTheme(theme.id).then(done, done)
+}
+export async function bringThemeBack(): Promise<void> {
+  if (!leaving) return
+  const { theme, before, timer } = leaving
+  clearTimeout(timer)
+  leaving = undefined
+  gone.delete(theme.id)
+  await crossfade(() => {
+    for (const look of LOOKS) if (before[look] === theme.id) keepChosen(look, theme.id)
+    apply()
+  })
+}
 export async function themePicture(theme: string, name: string): Promise<Blob> {
+  const own = draft?.id === theme ? draftPictures.get(name) : undefined
+  if (own) return own
   const { picture } = await ask((id) => ({ type: 'themes.picture', id, theme, name }))
   if (!picture) throw new Error('The theme has no such picture.')
   const bytes = Uint8Array.from(atob(picture.data), (char) => char.charCodeAt(0))
