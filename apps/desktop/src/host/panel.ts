@@ -32,8 +32,8 @@ const run = (program: string, args: string[], options: { timeout: number; maxBuf
   execFileAsync(systemProgram(program), args, { ...options, windowsHide: true })
 
 const GIT_TIMEOUT_MS = 6000
-/** Changes is asked again only after its answer, so a large repository may take its time. */
-const CHANGES_TIMEOUT_MS = 60_000
+/** For what the window waits on: a large repository, or a busy computer, may take its time. */
+const SLOW_GIT_TIMEOUT_MS = 60_000
 const LIST_TIMEOUT_MS = 6000
 const HIDDEN = new Set(['.git', '.DS_Store', 'Thumbs.db', 'desktop.ini'])
 const TEXT_CAP = 400_000
@@ -62,9 +62,9 @@ async function output(program: string, args: string[]): Promise<string> {
 }
 
 /** git's output in a folder, even when it exits with an error; empty without git. */
-async function gitOutput(args: string[], cwd: string): Promise<string> {
+async function gitOutput(args: string[], cwd: string, timeoutMs = GIT_TIMEOUT_MS): Promise<string> {
   try {
-    return (await runGit(args, { cwd, timeoutMs: GIT_TIMEOUT_MS })).stdout
+    return (await runGit(args, { cwd, timeoutMs })).stdout
   } catch (error) {
     return (error as { stdout?: string }).stdout ?? ''
   }
@@ -277,7 +277,7 @@ async function baseOf(root: string) {
   try {
     await runGit(['rev-parse', '--verify', '-q', 'HEAD'], {
       cwd: root,
-      timeoutMs: CHANGES_TIMEOUT_MS,
+      timeoutMs: SLOW_GIT_TIMEOUT_MS,
     })
     return 'HEAD'
   } catch (error) {
@@ -292,7 +292,7 @@ async function repositoryOf(path: string): Promise<string | undefined> {
     const { stdout } = await runGit(['rev-parse', '--show-toplevel'], {
       cwd: path,
       env: { LC_ALL: 'C' },
-      timeoutMs: CHANGES_TIMEOUT_MS,
+      timeoutMs: SLOW_GIT_TIMEOUT_MS,
     })
     return stdout.trim() || undefined
   } catch (error) {
@@ -322,7 +322,7 @@ export async function readBranches(
   path: string,
 ): Promise<{ branch: string | null; branches: string[] }> {
   const read = async (...args: string[]) =>
-    (await runGit(args, { cwd: path, timeoutMs: GIT_TIMEOUT_MS })).stdout.trim()
+    (await runGit(args, { cwd: path, timeoutMs: SLOW_GIT_TIMEOUT_MS })).stdout.trim()
   // The short form writes `heads/<name>` for a branch a tag shares its name with, and
   // `git branch` lists "(no branch)" while a commit is checked out instead of a branch.
   const short = (ref: string) => ref.replace(/^refs\/heads\//, '')
@@ -358,7 +358,7 @@ export async function readChanges(path: string): Promise<Listed & ChangesExtras>
 
 async function listChanges(path: string, root: string): Promise<Listed> {
   const read = async (...args: string[]) =>
-    (await runGit(args, { cwd: path, timeoutMs: CHANGES_TIMEOUT_MS })).stdout
+    (await runGit(args, { cwd: path, timeoutMs: SLOW_GIT_TIMEOUT_MS })).stdout
   const [base, branch, status] = await Promise.all([
     baseOf(root),
     gitOutput(['symbolic-ref', '--short', '-q', 'HEAD'], root),
@@ -486,7 +486,7 @@ export async function readPatch(root: string, change: Change) {
   const base = await baseOf(root).catch(() => undefined)
   if (base === undefined) return { patch: '' }
   const paths = change.from ? [change.from, change.file] : [change.file]
-  const out = await gitOutput(['diff', '-M', base, '--', ...paths], root)
+  const out = await gitOutput(['diff', '-M', base, '--', ...paths], root, SLOW_GIT_TIMEOUT_MS)
   if (/^Binary files /m.test(out)) return { patch: null }
   const start = out.indexOf('\n@@')
   return capped(start < 0 ? '' : out.slice(start + 1))
