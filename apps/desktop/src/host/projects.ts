@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { runGit } from './git'
@@ -87,7 +87,13 @@ function nameOf(url: string) {
   )
 }
 
-export async function cloneProject(parent: string, url: string, name?: string) {
+/** Clones into a new folder. An aborted clone leaves nothing behind. */
+export async function cloneProject(
+  parent: string,
+  url: string,
+  name?: string,
+  signal?: AbortSignal,
+) {
   const address = url.trim()
   if (!/^(https:\/\/|git@|ssh:\/\/)[^\s]+$/.test(address))
     return { error: 'Use an https:// or git@ address.' }
@@ -103,9 +109,12 @@ export async function cloneProject(parent: string, url: string, name?: string) {
       timeout: 10 * 60_000,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
       maxBuffer: 8 << 20,
+      ...(signal ? { signal } : {}),
     })
+    if (signal?.aborted) return await undoClone(path)
     return { path }
   } catch (error) {
+    if (signal?.aborted) return await undoClone(path)
     const lines = String((error as { stderr?: string }).stderr ?? '')
       .split('\n')
       .map((line) => line.trim())
@@ -115,4 +124,10 @@ export async function cloneProject(parent: string, url: string, name?: string) {
     const said = lines.find((line) => line.startsWith('fatal:')) ?? lines.pop()
     return { error: said?.replace(/^fatal:\s*/, '').slice(0, 200) || 'The clone didn’t work.' }
   }
+}
+
+/** A clone called off: git has ended, and the folder was made by it (it wasn't there before). */
+async function undoClone(path: string) {
+  await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
+  return { error: 'The clone was cancelled.' }
 }

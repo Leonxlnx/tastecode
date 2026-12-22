@@ -452,17 +452,24 @@ export async function createProject(parent: string, name: string, git: boolean):
   return note ? { path, note } : { path }
 }
 
-export async function cloneProject(parent: string, url: string, name?: string): Promise<Made> {
+/** Clones a repository. Aborted, git stops and its half-made folder goes. */
+export async function cloneProject(
+  parent: string,
+  url: string,
+  name?: string,
+  signal?: AbortSignal,
+): Promise<Made> {
   if (!host.available) {
     await wait(900)
     return { error: 'Repositories are cloned in the desktop app.' }
   }
-  const { path, error } = await request(
-    (id) =>
-      name
-        ? { type: 'project.clone', id, parent, url, name }
-        : { type: 'project.clone', id, parent, url },
-    'project.made',
-  )
+  const { path, error } = await request((id) => {
+    signal?.addEventListener('abort', () => host.send({ type: 'project.cancel', id }), {
+      once: true,
+    })
+    return name
+      ? { type: 'project.clone', id, parent, url, name }
+      : { type: 'project.clone', id, parent, url }
+  }, 'project.made')
   return error ? { error } : path ? { path } : { error: 'The clone didn’t work.' }
 }

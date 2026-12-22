@@ -89,6 +89,8 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
   const chooser = useRef<HTMLButtonElement>(null)
   const glyph = useRef<HTMLButtonElement>(null)
   const kindChip = useRef<HTMLButtonElement>(null)
+  // One per sheet: closing it while a project is being made calls that off.
+  const [calledOff] = useState(() => new AbortController())
 
   useEffect(() => {
     let live = true
@@ -100,6 +102,7 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
 
   const close = () => {
     if (closing) return
+    if (busy) calledOff.abort()
     setClosing(true)
     setKindMenu(null)
     setIconMenu(null)
@@ -161,14 +164,17 @@ export function NewProject({ start, onDone }: { start: ProjectKind; onDone: () =
       kind === 'folder'
         ? { path: folder }
         : kind === 'clone'
-          ? await cloneProject(parent, url.trim(), name.trim() || undefined)
+          ? await cloneProject(parent, url.trim(), name.trim() || undefined, calledOff.signal)
           : await createProject(parent, finalName, git)
+    // Cancelled meanwhile: nothing is added and nothing is opened.
+    if (calledOff.signal.aborted) return
     if (!made.path) {
       setBusy(false)
       setError(made.error ?? 'That didn’t work.')
       return
     }
     await addFolder(made.path, icon, color)
+    if (calledOff.signal.aborted) return
     setBusy(false)
     onDone()
     if ('note' in made && made.note) {

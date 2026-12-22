@@ -9,6 +9,7 @@
 import { execFile } from 'node:child_process'
 import { isAbsolute } from 'node:path'
 import { locateCommand } from '@harness/proc/cli'
+import { killTree } from '@harness/proc/kill'
 
 const isWindows = process.platform === 'win32'
 const NULL_DEVICE = isWindows ? 'NUL' : '/dev/null'
@@ -60,6 +61,8 @@ export type GitOptions = {
   timeout: number
   maxBuffer?: number
   env?: NodeJS.ProcessEnv
+  /** Ends git, and what git started (a clone's index-pack and remote helper), when aborted. */
+  signal?: AbortSignal
 }
 
 export type GitResult = { stdout: string; stderr: string }
@@ -117,8 +120,11 @@ function missing(): Error {
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
   const git = await gitFile()
   if (!git) throw missing()
+  options.signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
-    execFile(
+    const end = () => void killTree(child).catch(() => {})
+    options.signal?.addEventListener('abort', end, { once: true })
+    const child = execFile(
       git,
       guardedArgs(args),
       {
@@ -130,6 +136,7 @@ export async function runGit(args: readonly string[], options: GitOptions): Prom
         windowsHide: true,
       },
       (error, stdout, stderr) => {
+        options.signal?.removeEventListener('abort', end)
         if (!error) return resolve({ stdout, stderr })
         // git went (uninstalled, moved): look for it again next time.
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') found = undefined

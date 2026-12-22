@@ -7,8 +7,9 @@ import type { Tool } from './tools'
 type Done = (error: Error | null, stdout: string, stderr: string) => void
 type Ran = { code: number | null; stdout: string; stderr: string }
 
-const { execFile, locateCommand, tools } = vi.hoisted(() => ({
-  execFile: vi.fn<(file: string, args: string[], options: object, done: Done) => void>(),
+const { execFile, killTree, locateCommand, tools } = vi.hoisted(() => ({
+  execFile: vi.fn<(file: string, args: string[], options: object, done: Done) => unknown>(),
+  killTree: vi.fn<(child: unknown) => Promise<void>>(async () => {}),
   locateCommand: vi.fn<(name: string, env?: NodeJS.ProcessEnv) => Promise<string | undefined>>(),
   tools: {
     locate: vi.fn<(name: string) => Promise<Tool | null>>(),
@@ -20,6 +21,7 @@ const { execFile, locateCommand, tools } = vi.hoisted(() => ({
 
 vi.mock('node:child_process', () => ({ execFile }))
 vi.mock('@harness/proc/cli', () => ({ locateCommand }))
+vi.mock('@harness/proc/kill', () => ({ killTree }))
 vi.mock('./tools', () => tools)
 
 const { forgetGitForTests, gitFile, gitGuardEnvironment, guardedArgs, runGit } =
@@ -89,6 +91,37 @@ describe('host git', () => {
       code: 'ENOENT',
     })
     expect(execFile).not.toHaveBeenCalled()
+  })
+
+  it('ends git with everything it started when it is called off, and only then', async () => {
+    locateCommand.mockResolvedValue(GIT)
+    killTree.mockClear()
+    const child = { pid: 1 }
+    let done: Done = () => {}
+    execFile.mockImplementation((_file, _args, _options, ended) => {
+      done = ended
+      return child
+    })
+    const stop = new AbortController()
+    const running = runGit(['clone'], { cwd: project, timeout: 1000, signal: stop.signal })
+    await vi.waitFor(() => expect(execFile).toHaveBeenCalledOnce())
+    expect(killTree).not.toHaveBeenCalled()
+    stop.abort()
+    expect(killTree).toHaveBeenCalledExactlyOnceWith(child)
+    done(new Error('ended'), '', '')
+    await expect(running).rejects.toThrow('ended')
+
+    // One that is over is left alone, and one called off before it starts never starts.
+    execFile.mockClear()
+    execFile.mockImplementation(answer)
+    const later = new AbortController()
+    await runGit(['status'], { cwd: project, timeout: 1000, signal: later.signal })
+    later.abort()
+    expect(killTree).toHaveBeenCalledOnce()
+    await expect(
+      runGit(['status'], { cwd: project, timeout: 1000, signal: later.signal }),
+    ).rejects.toThrow()
+    expect(execFile).toHaveBeenCalledOnce()
   })
 
   it('looks again after git was not found', async () => {

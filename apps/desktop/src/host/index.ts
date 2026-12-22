@@ -162,6 +162,8 @@ function serve(port: MessagePortMain): void {
   let unwatch: (() => void) | null = null
   const recording = new Set<string>()
   let stopSignIn: (() => void) | null = null
+  /** The clones under way, by the id each was asked for with. */
+  const clones = new Map<string, { stop: AbortController; made: Promise<void> }>()
   let unwatchProfile: (() => void) | null = null
   let unwatchBackground: (() => void) | null = null
 
@@ -451,13 +453,22 @@ function serve(port: MessagePortMain): void {
       }
       case 'project.clone': {
         const { id, parent, url, name } = message
-        void cloneProject(
+        const stop = new AbortController()
+        const made = cloneProject(
           String(parent),
           String(url),
           typeof name === 'string' ? name : undefined,
-        ).then((made) => send({ type: 'project.made', id, ...made }))
+          stop.signal,
+        ).then((made) => {
+          clones.delete(id)
+          send({ type: 'project.made', id, ...made })
+        })
+        clones.set(id, { stop, made })
         break
       }
+      case 'project.cancel':
+        clones.get(message.id)?.stop.abort()
+        break
       case 'profile.watch':
         unwatchProfile ??= hostProfile().watch((profile) =>
           send({ type: 'profile.state', profile }),
@@ -498,7 +509,12 @@ function serve(port: MessagePortMain): void {
     inputs.close()
     for (const udid of recording) stopRecording(udid)
     stopSignIn?.()
-    const ending = [...terminals.values()].map(endTerminal)
+    // The sheet that waits for a clone goes with the window, so nobody would get the project.
+    for (const { stop } of clones.values()) stop.abort()
+    const ending = [
+      ...[...terminals.values()].map(endTerminal),
+      ...[...clones.values()].map(({ made }) => made),
+    ]
     terminals.clear()
     pending.clear()
     return Promise.all(ending)

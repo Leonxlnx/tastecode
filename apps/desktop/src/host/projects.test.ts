@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -54,6 +54,63 @@ describe('a new project with git', () => {
   it('runs no git for a plain folder', async () => {
     expect(await createProject(parent, 'shop', false)).toEqual({ path: join(parent, 'shop') })
     expect(runGit).not.toHaveBeenCalled()
+  })
+})
+
+describe('a clone that is called off', () => {
+  let parent: string
+  beforeEach(() => {
+    parent = mkdtempSync(join(tmpdir(), 'edge-clone-'))
+    runGit.mockReset()
+  })
+  afterEach(() => rmSync(parent, { recursive: true, force: true }))
+
+  const half = (path: string) => {
+    mkdirSync(join(path, '.git'), { recursive: true })
+    writeFileSync(join(path, '.git', 'config'), '')
+  }
+
+  it('takes the half-made folder away once git has ended', async () => {
+    const stop = new AbortController()
+    const path = join(parent, 'repo')
+    runGit.mockImplementation(
+      (_args: string[], { signal }: { signal: AbortSignal }) =>
+        new Promise((_done, fail) => {
+          half(path)
+          signal.addEventListener('abort', () => fail(new Error('ended')))
+        }),
+    )
+    const cloning = cloneProject(parent, 'https://example.invalid/repo.git', undefined, stop.signal)
+    expect(existsSync(path)).toBe(true)
+    stop.abort()
+    await expect(cloning).resolves.toEqual({ error: 'The clone was cancelled.' })
+    expect(existsSync(path)).toBe(false)
+    expect(existsSync(parent)).toBe(true)
+  })
+
+  it('takes a clone that was just done away too', async () => {
+    const stop = new AbortController()
+    const path = join(parent, 'repo')
+    runGit.mockImplementation(async () => {
+      half(path)
+      stop.abort()
+      return { stdout: '', stderr: '' }
+    })
+    await expect(
+      cloneProject(parent, 'https://example.invalid/repo.git', undefined, stop.signal),
+    ).resolves.toEqual({ error: 'The clone was cancelled.' })
+    expect(existsSync(path)).toBe(false)
+  })
+
+  it('never touches a folder that was there before', async () => {
+    const path = join(parent, 'repo')
+    half(path)
+    const stop = new AbortController()
+    stop.abort()
+    await expect(
+      cloneProject(parent, 'https://example.invalid/repo.git', undefined, stop.signal),
+    ).resolves.toEqual({ error: 'repo is already there.' })
+    expect(existsSync(join(path, '.git', 'config'))).toBe(true)
   })
 })
 
