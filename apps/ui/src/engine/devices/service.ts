@@ -10,7 +10,7 @@
  * A server without devices (its `simulator.*` unknown) says so once: the tool then says
  * there's nothing here to run.
  */
-import type { ClientMessage, DeviceAction, DevicesState } from '@yolren/contracts'
+import type { ClientMessage, Device, DeviceAction, DevicesState } from '@yolren/contracts'
 import type { SimulatorState } from '../core/dev-devices'
 import type { Connection, Emit } from '../core/types'
 
@@ -33,17 +33,24 @@ export function createDevicesService(deps: {
   const request = connection.request
   let server: SimulatorState | undefined
   let missing = false
-  let busy: DevicesState['busy']
-  let failed: DevicesState['failed']
+  // Each request clears only its own: several run at once (a start takes minutes).
+  const busy = new Set<DeviceAction>()
+  const failed = new Map<DeviceAction, string>()
+  const doing = new Map<string, NonNullable<Device['doing']>>()
+  const notDone = new Map<string, string>()
   let watching = false
   let queued = false
 
   const stateOf = (): DevicesState => {
-    const extras = { ...(busy ? { busy } : {}), ...(failed ? { failed } : {}) }
+    const last = [...failed].at(-1)
+    const extras = {
+      ...(busy.size > 0 ? { busy: [...busy] } : {}),
+      ...(last ? { failed: { action: last[0], error: last[1] } } : {}),
+    }
     if (!server)
       return {
         // Known once the server has said, or couldn't be asked (said in `failed`).
-        known: missing || failed !== undefined,
+        known: missing || last !== undefined,
         available: false,
         on: false,
         agents: false,
@@ -88,6 +95,8 @@ export function createDevicesService(deps: {
         running: device.booted,
         physical: device.physical,
         ...(byAgent.has(device.id) ? { agent: true } : {}),
+        ...(doing.has(device.id) ? { doing: doing.get(device.id)! } : {}),
+        ...(notDone.has(device.id) ? { failed: notDone.get(device.id)! } : {}),
       })),
       ...extras,
     }
@@ -104,22 +113,39 @@ export function createDevicesService(deps: {
   }
 
   /** Asks the server; what it answers becomes the state, what fails is said. */
-  const ask = async (
-    action: DeviceAction,
-    run: () => Promise<SimulatorState | void>,
-    device?: string,
-  ) => {
-    busy = { action, ...(device ? { device } : {}) }
-    failed = undefined
+  const ask = async (action: DeviceAction, run: () => Promise<SimulatorState | void>) => {
+    busy.add(action)
+    failed.delete(action)
     say()
     try {
       const next = await run()
       if (next) server = next
     } catch (error) {
       if (action === 'read' && unknownMethod(error)) missing = true
-      else failed = { action, error: message(error), ...(device ? { device } : {}) }
+      else failed.set(action, message(error))
     } finally {
-      busy = undefined
+      busy.delete(action)
+      say()
+    }
+  }
+
+  /** Starts a device or shuts it down; one that is at it already is not asked again. */
+  const change = async (
+    device: string,
+    action: NonNullable<Device['doing']>,
+    run: () => Promise<unknown>,
+  ) => {
+    if (doing.has(device)) return
+    doing.set(device, action)
+    notDone.delete(device)
+    say()
+    try {
+      await run()
+      server = await request('simulator.state', {})
+    } catch (error) {
+      notDone.set(device, message(error))
+    } finally {
+      doing.delete(device)
       say()
     }
   }
@@ -179,28 +205,18 @@ export function createDevicesService(deps: {
           return
         case 'devices.start': {
           const device = server?.devices.find((one) => one.id === message.device)
-          void ask(
-            'start',
-            async () => {
-              await request('simulator.open', {
-                threadId: deps.shown().thread ?? NO_CHAT,
-                deviceId: message.device,
-                ...(device ? { platform: device.platform } : {}),
-              })
-              return request('simulator.state', {})
-            },
-            message.device,
+          void change(message.device, 'start', () =>
+            request('simulator.open', {
+              threadId: deps.shown().thread ?? NO_CHAT,
+              deviceId: message.device,
+              ...(device ? { platform: device.platform } : {}),
+            }),
           )
           return
         }
         case 'devices.stop':
-          void ask(
-            'stop',
-            async () => {
-              await request('simulator.shutdown', { deviceId: message.device })
-              return request('simulator.state', {})
-            },
-            message.device,
+          void change(message.device, 'stop', () =>
+            request('simulator.shutdown', { deviceId: message.device }),
           )
           return
       }

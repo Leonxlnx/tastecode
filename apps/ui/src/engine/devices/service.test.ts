@@ -153,13 +153,13 @@ describe('the devices half of the engine', () => {
     await settle()
     t.devices.handle({ type: 'devices.setup' })
     await Promise.resolve()
-    expect(t.last().busy).toEqual({ action: 'setup' })
+    expect(t.last().busy).toEqual(['setup'])
     await settle()
     expect(t.last()).toMatchObject({ on: true, devices: [{ id: PIXEL.id, running: false }] })
     expect(t.last().busy).toBeUndefined()
     t.devices.handle({ type: 'devices.start', device: PIXEL.id })
     await Promise.resolve()
-    expect(t.last().busy).toEqual({ action: 'start', device: PIXEL.id })
+    expect(t.last().devices[0]).toMatchObject({ id: PIXEL.id, doing: 'start' })
     await settle()
     expect(t.last()).toMatchObject({ devices: [{ id: PIXEL.id, running: true }] })
     t.devices.handle({ type: 'devices.stop', device: PIXEL.id })
@@ -236,11 +236,44 @@ describe('the devices half of the engine', () => {
     await settle()
     t.devices.handle({ type: 'devices.start', device: PIXEL.id })
     await settle()
-    expect(t.last().failed).toEqual({
-      action: 'start',
-      device: PIXEL.id,
-      error: 'The emulator did not boot within 120 s.',
+    const error = 'The emulator did not boot within 120 s.'
+    expect(t.last().devices[0]).toMatchObject({ failed: error })
+    // The tool comes up again and looks for new devices: what it said stays.
+    t.devices.handle({ type: 'devices.refresh' })
+    await settle()
+    expect(t.last().devices[0]).toMatchObject({ failed: error })
+    expect(t.last().failed).toBeUndefined()
+  })
+
+  it('goes on saying a device starts while the devices are read, and starts it once', async () => {
+    let up = () => {}
+    const booting = new Promise<void>((resolve) => (up = resolve))
+    const t = setup((method) => {
+      if (method !== 'simulator.open') return ON
+      return booting.then(() => ({
+        session: {
+          threadId: 'thread-1',
+          deviceId: PIXEL.id,
+          platform: 'android',
+          openedAt: 1,
+          openedBy: 'user',
+        },
+        device: PIXEL,
+      }))
     })
+    t.devices.handle({ type: 'devices.watch' })
+    await settle()
+    t.devices.handle({ type: 'devices.start', device: PIXEL.id })
+    t.devices.handle({ type: 'devices.refresh' })
+    await settle()
+    expect(t.last().busy).toBeUndefined()
+    expect(t.last().devices[0]).toMatchObject({ doing: 'start' })
+    t.devices.handle({ type: 'devices.start', device: PIXEL.id })
+    await settle()
+    expect(t.calls().filter(([method]) => method === 'simulator.open')).toHaveLength(1)
+    up()
+    await settle()
+    expect(t.last().devices[0]).not.toHaveProperty('doing')
   })
 
   it('follows the server’s pushes, and brings up a device the chat’s agent opened', async () => {

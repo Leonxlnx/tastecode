@@ -21,14 +21,19 @@ export type Device = {
   physical: boolean
   /** The agent of the chat on screen opened it. */
   agent?: boolean
+  /** It is being started or shut down now. */
+  doing?: 'start' | 'stop'
+  /** Why it did not start or shut down, in the server's words, until it is asked again. */
+  failed?: string
 }
 
 /** Whether a platform's devices can run on this computer, and why not. */
 export type DevicePlatformState = { platform: DevicePlatform; available: boolean; reason?: string }
 
-/** What's asked of the devices, for what's under way (`busy`) and what didn't happen
-    (`failed`). `read`: asking the server for them. */
-export type DeviceAction = 'read' | 'setup' | 'agents' | 'start' | 'stop'
+/** What's asked of the devices as a whole, for what's under way (`busy`) and what didn't
+    happen (`failed`). `read`: asking the server for them. A start or a shutdown is its
+    device's own (`Device.doing`). */
+export type DeviceAction = 'read' | 'setup' | 'agents'
 
 /** The devices as they stand, told whole on every change (`devices.state`). */
 export type DevicesState = {
@@ -44,10 +49,10 @@ export type DevicesState = {
   hub?: { state: 'installing' | 'starting' | 'failed'; detail?: string }
   platforms: DevicePlatformState[]
   devices: Device[]
-  /** What's being done now; `device` for one being started or stopped. */
-  busy?: { action: DeviceAction; device?: string }
-  /** The last thing asked that didn't happen, in the server's words. Cleared by the next. */
-  failed?: { action: DeviceAction; error: string; device?: string }
+  /** What's being done now. */
+  busy?: DeviceAction[]
+  /** What was asked last and didn't happen, in the server's words, until it is asked again. */
+  failed?: { action: DeviceAction; error: string }
 }
 
 /** Window → engine. */
