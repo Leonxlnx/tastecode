@@ -144,6 +144,12 @@ export function withPanel(pages: Pages, id: string, change: Partial<TabPanel>): 
   }
 }
 
+/** The tab up with its page in view: a right panel that covered it gives it its place back. */
+export function inView(pages: Pages): Pages {
+  const panel = pages.tabs.find((tab) => tab.id === pages.on)?.panel
+  return panel?.open && panel.wide ? withPanel(pages, pages.on, { wide: false }) : pages
+}
+
 /** A tab's kind's own state, replaced (none: dropped). */
 export function withState(pages: Pages, id: string, state: TabState | undefined): Pages {
   const tab = pages.tabs.find((one) => one.id === id)

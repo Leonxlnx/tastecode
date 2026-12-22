@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   closeTab,
   goTo,
+  inView,
   loadPages,
   moveTab,
   openTab,
   pageOn,
   savePages,
+  SHUT,
   turnTo,
   withoutChats,
   withPanel,
@@ -104,6 +106,19 @@ describe('the top tabs', () => {
       pane: 'browser',
       wide: false,
     })
+  })
+})
+
+describe('a page that is asked for', () => {
+  it('takes its place back from a right panel that covered it, and changes nothing else', () => {
+    const tabs = [
+      { id: 'a', page: 'new-chat', panel: { ...SHUT, open: true, wide: true } },
+      { id: 'b', page: 'chat:1', panel: { ...SHUT, open: true, wide: true } },
+    ]
+    const shown = inView({ tabs, on: 'b' })
+    expect(shown.tabs[1]!.panel).toEqual({ ...SHUT, open: true, wide: false })
+    expect(shown.tabs[0]).toBe(tabs[0])
+    expect(inView(shown)).toBe(shown)
   })
 })
 

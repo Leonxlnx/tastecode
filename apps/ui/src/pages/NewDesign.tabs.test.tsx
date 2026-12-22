@@ -258,6 +258,37 @@ describe('a chat picked in the palette', () => {
   })
 })
 
+describe('a page chosen while the chat is hidden behind the right panel', () => {
+  const hidden = () => host.querySelector('main')!.hasAttribute('inert')
+  const button = (name: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+
+  it('comes into view in the tab that is up', async () => {
+    await start()
+    await act(async () => button('Right panel').click())
+    await act(async () => button('Hide chat').click())
+    expect(hidden()).toBe(true)
+    await fromPalette('Fix the login loop')
+    expect(hidden()).toBe(false)
+    expect(button('Hide chat')).toBeTruthy()
+    // The panel itself stays open beside it.
+    expect(button('Right panel').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('comes into view in the tab that has it, however that tab was left', async () => {
+    const panel = { open: true, tabs: [], pane: null, wide: true }
+    localStorage.setItem(
+      'yolren.tabs',
+      JSON.stringify({ tabs: [{ page: 'chat:c1', panel }, { page: 'new-chat' }], on: 1 }),
+    )
+    await start()
+    expect(hidden()).toBe(false)
+    await fromPalette('Fix the login loop')
+    expect(onLabel()).toBe('Fix the login loop')
+    expect(hidden()).toBe(false)
+  })
+})
+
 describe('closing the tab in front with its key', () => {
   it('puts the caret in the chat box of the tab that comes to the front', async () => {
     await start()
