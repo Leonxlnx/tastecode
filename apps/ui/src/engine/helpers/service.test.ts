@@ -454,6 +454,29 @@ describe('chat.helper', () => {
     ])
   })
 
+  it('tells the end of a thought also when the helper then falls silent', async () => {
+    const { of, transport } = await live()
+    let seq = 2
+    const think = (event: DomainEvent) =>
+      transport.emit('subagent.event', {
+        threadId: 'child-1',
+        parentThreadId: 'th-1',
+        seq: ++seq,
+        event,
+      })
+    const item = { id: 'r1', turnId: 'k1', type: 'reasoning', status: 'started', createdAt: 5 }
+    think({ type: 'item.started', item: item as Item })
+    think({ type: 'item.delta', turnId: 'k1', itemId: 'r1', textDelta: 'First the ' })
+    await wait(30)
+    // Within the time a thought isn't told again, and the last that is heard.
+    think({ type: 'item.delta', turnId: 'k1', itemId: 'r1', textDelta: 'store.' })
+    await wait(400)
+    const told = of('chat.events')
+      .filter((message) => message.chat === 'h:c1')
+      .flatMap((message) => message.events)
+    expect(told.at(-1)).toMatchObject({ item: { id: 'r1', text: 'First the store.' } })
+  })
+
   it('answers its asks and stops it in its own chat', async () => {
     const { send, transport, asked } = await live()
     transport.emit('subagent.event', {
