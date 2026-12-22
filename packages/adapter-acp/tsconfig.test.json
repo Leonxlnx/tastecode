@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.test.json",
+  "references": [
+    {
+      "path": "."
+    },
+    {
+      "path": "../contracts"
+    },
+    {
+      "path": "../proc"
+    }
+  ]
+}

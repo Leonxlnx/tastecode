@@ -8,5 +8,7 @@
     // props. Kept off here so new versions of the lab copy over without edits.
     "exactOptionalPropertyTypes": false
   },
-  "include": ["src", "vite.config.ts"]
+  // host-contracts has no build of its own: its sources belong to every program that uses them.
+  "include": ["src", "vite.config.ts", "../../packages/host-contracts/src"],
+  "references": [{ "path": "../../packages/contracts" }]
 }

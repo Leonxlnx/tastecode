@@ -4,5 +4,5 @@
     "lib": ["ES2023", "DOM"],
     "types": ["node"]
   },
-  "include": ["src/host", "src/luneri-bridge-contract.ts"]
+  "include": ["src/host", "src/luneri-bridge-contract.ts", "../../packages/host-contracts/src"]
 }

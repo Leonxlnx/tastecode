@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  // The tests of one package, checked but never built. Each package's tsconfig.test.json
+  // extends this and names what the package depends on.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "noEmit": true,
+    "tsBuildInfoFile": "${configDir}/tsconfig.test.tsbuildinfo",
+    // A few tests drive the interface's own chat store, so their program reaches across packages.
+    "rootDir": "${configDir}/../..",
+    // Vitest resolves imports like a bundler does.
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext"]
+  },
+  "include": ["${configDir}/src/**/*.test.ts", "${configDir}/src/**/*.test-support.ts"]
+}

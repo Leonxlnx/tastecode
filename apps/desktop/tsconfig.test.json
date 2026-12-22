@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.test.json",
+  "exclude": ["src/host/**/*"],
+  "references": [
+    {
+      "path": "."
+    },
+    {
+      "path": "../../packages/contracts"
+    },
+    {
+      "path": "../../packages/proc"
+    }
+  ]
+}

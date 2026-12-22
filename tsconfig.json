@@ -1,0 +1,53 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/adapter-acp/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/adapter-antigravity/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/adapter-claude-code/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/adapter-codex/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/adapter-cursor/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/adapter-grok/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/adapter-opencode/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/adapter-pi/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/contracts/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/design-agent/tsconfig.test.json"
+    },
+    {
+      "path": "./packages/proc/tsconfig.test.json"
+    },
+    {
+      "path": "./apps/server/tsconfig.test.json"
+    },
+    {
+      "path": "./apps/desktop/tsconfig.test.json"
+    },
+    {
+      "path": "./apps/desktop/tsconfig.host.json"
+    },
+    {
+      "path": "./packages/host-contracts"
+    },
+    {
+      "path": "./apps/ui"
+    }
+  ]
+}

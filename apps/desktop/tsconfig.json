@@ -5,5 +5,13 @@
     "outDir": "./dist"
   },
   "include": ["src/**/*"],
-  "exclude": ["src/**/*.test.ts", "src/host/**/*", "src/luneri-bridge-contract.ts"]
+  "exclude": ["src/**/*.test.ts", "src/host/**/*", "src/luneri-bridge-contract.ts"],
+  "references": [
+    {
+      "path": "../../packages/contracts"
+    },
+    {
+      "path": "../../packages/proc"
+    }
+  ]
 }
