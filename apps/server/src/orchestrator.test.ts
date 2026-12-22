@@ -4451,17 +4451,18 @@ describe('turn diff recording', () => {
     expect(store.turnDiff(thread.id, 'turn-1')).toBe('patch-a')
   })
 
-  it('leaves the largest files out of a patch too large to keep', async () => {
+  it('keeps only the names of the largest files of a patch too large to keep', async () => {
     const { orchestrator, sessions, store } = harness()
     const thread = await orchestrator.startThread('codex', '/repo')
     sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
     const small = 'diff --git a/a.ts b/a.ts\n+one\n'
     const huge = `diff --git a/huge.json b/huge.json\n${'+line\n'.repeat(800_000)}`
     sessions[0]!.emit({ type: 'diff.updated', turnId: 'turn-1', diff: small + huge })
-    expect(store.turnDiff(thread.id, 'turn-1')).toBe(small)
-    // Alone it leaves nothing, which must not read as changes that were undone.
+    const named = 'diff --git a/huge.json b/huge.json\nLines left out: +800000 -0\n'
+    expect(store.turnDiff(thread.id, 'turn-1')).toBe(small + named)
+    // Alone it must not read as changes that were undone, as an empty patch does.
     sessions[0]!.emit({ type: 'diff.updated', turnId: 'turn-1', diff: huge })
-    expect(store.turnDiff(thread.id, 'turn-1')).toBe(small)
+    expect(store.turnDiff(thread.id, 'turn-1')).toBe(named)
     await orchestrator.disposeAll()
   })
 })
@@ -10676,6 +10677,44 @@ describe('rolling a session back', () => {
     expect(readFileSync(path.join(repo, 'unrelated.txt'), 'utf8')).toBe('user work\n')
     expect(text(store.history(thread.id))).toEqual(['Done with the requested edit.'])
     expect(store.turnDiff(thread.id, 'turn-1')).toBe('')
+  })
+
+  it('refuses to undo a turn whose patch was cut, and still restores the file left out', async () => {
+    const original = 'line\n'.repeat(900_000)
+    writeFileSync(path.join(repo, 'huge.txt'), original)
+    const git = (...args: string[]) =>
+      execFileSync('git', args, {
+        cwd: repo,
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+        windowsHide: true,
+      })
+    git('add', '.')
+    git('commit', '-m', 'a large file')
+    const { orchestrator, sessions, store } = harness()
+    const thread = await orchestrator.startThread('codex', repo)
+    sessions[0]!.turnIds.push('turn-1')
+    await orchestrator.sendTurn(thread.id, 'delete the large file')
+    sessions[0]!.emit(turnStarted(thread.id, 'turn-1'))
+    // By a command, so only the turn's patch names the files.
+    rmSync(path.join(repo, 'huge.txt'))
+    writeFileSync(path.join(repo, 'file.txt'), 'agent change\n')
+    sessions[0]!.emit({ type: 'diff.updated', turnId: 'turn-1', diff: git('diff', '--no-color') })
+    sessions[0]!.emit({ type: 'turn.completed', turnId: 'turn-1', status: 'completed' })
+
+    const diff = store.turnDiff(thread.id, 'turn-1')!
+    expect(diff).toContain('+agent change')
+    await expect(orchestrator.undoTurnChanges(thread.id, 'turn-1', diff)).rejects.toThrow(
+      'huge.txt changed too much to undo here.',
+    )
+    // Nothing half undone, and nothing that says it was undone.
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('agent change\n')
+    expect(store.turnDiff(thread.id, 'turn-1')).toBe(diff)
+
+    await orchestrator.restoreCheckpoint(thread.id, orchestrator.checkpoints(thread.id)[0]!.id)
+    expect(readFileSync(path.join(repo, 'huge.txt'), 'utf8') === original).toBe(true)
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('original\n')
+    await orchestrator.disposeAll()
   })
 
   it('puts the files back and drops the conversation that described them', async () => {

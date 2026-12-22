@@ -198,9 +198,12 @@ type Open = {
   account: string | undefined
   /** What it's sent goes in order, one at a time. */
   chain: Promise<void>
-  /** Stop was pressed before the server had the chat, or while a message to it was on its
-      way with no turn running: it goes right behind the message. */
-  stop: boolean
+  /** How many messages the window has sent to it: the newest one's number. */
+  written: number
+  /** The number of the newest message a Stop was pressed for before the server had the chat, or
+      while it was on its way with no turn running: the Stop goes right behind the message. One
+      written after it isn't stopped. */
+  stopTo: number
   /** The server was asked to take a message and hasn't answered yet. */
   asking: boolean
   /** That Stop, once the server was asked for it: done when it answered. */
@@ -505,7 +508,8 @@ export function createChatService(deps: {
       move: undefined,
       account: undefined,
       chain: Promise.resolve(),
-      stop: false,
+      written: 0,
+      stopTo: 0,
       asking: false,
       onTheWay: 0,
       later: undefined,
@@ -971,7 +975,9 @@ export function createChatService(deps: {
     chat.unsure.size === 0 &&
     chat.held.size === 0 &&
     chat.atRest.length === 0 &&
-    !(chat.stop || chat.moving || chat.move || chat.account || chat.later)
+    // A Stop the server has not answered: refused, the chat says why.
+    lives.get(chat.thread)?.stopping !== true &&
+    !(chat.moving || chat.move || chat.account || chat.later)
 
   function forget(chat: Open) {
     clearTimeout(chat.timer)
@@ -1239,18 +1245,19 @@ export function createChatService(deps: {
     id: string,
     parts: ChatPart[],
     setup: ChatSetup,
+    /** Its number among the chat's messages. */
+    number: number,
     steer = false,
   ) {
     let started: string | undefined = chat.thread
     let owed = true
     try {
       const threadId = chat.thread ?? (await start(chat, setup, parts))
-      // A new chat counted as working from its own row; from here its thread does.
-      if (!started) {
-        working(threadId, true)
-        // Stopped while it was being made: at rest, and its turn stopped as it starts.
-        if (chat.stop && stopping(lives, threadId, true)) tellList()
-      }
+      // A new chat counted as working from its own row; from here its thread does. A later
+      // message waited for the one before it, whose end put the chat at rest.
+      if (chat.written > chat.stopTo) working(threadId, true)
+      // Stopped while it was being made, or waited: at rest, and its turn stopped as it starts.
+      else if (stopping(lives, threadId, true)) tellList()
       started = threadId
       // The interface's own two agents (before its pickers knew the server's): its setup
       // says nothing about a chat that runs on something else.
@@ -1276,7 +1283,8 @@ export function createChatService(deps: {
         ...(setup.plan ? { plan: true } : {}),
       })
       chat.asking = true
-      if (chat.stop) askStop(chat, threadId)
+      chat.stopAsked = undefined
+      if (number <= chat.stopTo) void askStop(chat, threadId)
       const result = await sent
       chat.asking = false
       owed = false
@@ -1293,26 +1301,23 @@ export function createChatService(deps: {
       // waits its turn, as the classic client's).
       if (steer && result.queued && waitList.canSteer(chat))
         await waitList.steer(chat, result.queuedTurn.id)
-      if (chat.stop) {
+      if (number <= chat.stopTo) {
         // The server ends the stopped turn before it answers (Stopped by you); refused, the
         // chat shows its turn running again and says why.
         await askStop(chat, threadId)
-        chat.stop = false
-        chat.stopAsked = undefined
-        if (stopping(lives, threadId, false)) tellList()
+        // Stopped too, the next one keeps the chat at rest.
+        if (number === chat.stopTo && stopping(lives, threadId, false)) tellList()
       }
       schedule(chat)
     } catch (error) {
       if (owed) {
         chat.asking = false
-        chat.stopAsked = undefined
         chat.onTheWay--
         // Not sent (or not known to be): nothing starts for it, and a Stop pressed for it has
-        // nothing to stop.
-        if (chat.onTheWay === 0) chat.stop = false
+        // nothing to stop. One written behind it is on its way still.
         if (started) {
-          working(started, false)
-          if (chat.onTheWay === 0 && stopping(lives, started, false)) tellList()
+          if (chat.onTheWay === 0) working(started, false)
+          if (number >= chat.stopTo && stopping(lives, started, false)) tellList()
         }
       }
       // It may have got there: the reconnect says.
@@ -1450,10 +1455,15 @@ export function createChatService(deps: {
     target.mirror.addUser(id, shownParts(parts), Date.now(), waits)
     schedule(target)
     target.onTheWay++
+    const number = ++target.written
     // Working from now: the agent may take seconds to start (a new chat's own row says so).
-    if (target.thread) working(target.thread, true)
+    // Also behind a message that is being stopped, whose Stop isn't for this one.
+    if (target.thread) {
+      if (stopping(lives, target.thread, false)) tellList()
+      working(target.thread, true)
+    }
     const steer = message.steer === true
-    target.chain = target.chain.then(() => deliver(target, id, parts, setup, steer))
+    target.chain = target.chain.then(() => deliver(target, id, parts, setup, number, steer))
   }
 
   /* ---------- What else the window asks ---------- */
@@ -1478,7 +1488,7 @@ export function createChatService(deps: {
       ? lives.get(chat.thread)?.running === true || chat.mirror.running
       : false
     if (chat && (!chat.thread || (chat.onTheWay > 0 && !busy))) {
-      chat.stop = true
+      chat.stopTo = chat.written
       // At rest from the click, as a Stop of a running turn is (its line and Stop go now).
       if (chat.thread && stopping(lives, chat.thread, true)) tellList()
       if (chat.thread && chat.asking) void askStop(chat, chat.thread)
