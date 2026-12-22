@@ -1682,6 +1682,21 @@ describe('paged history requests', () => {
     expect(state.read).toEqual(['t'])
   })
 
+  it('leaves the read state alone for a reader that only peeks', async () => {
+    state.historyPage.mockResolvedValue({
+      events: [turn],
+      page: { olderCursor: null, snapshotSeq: 7 },
+    })
+    const { port } = await listen()
+    expect(
+      await history(port, { threadId: 't', peek: true, page: { turnLimit: 1 } }),
+    ).toMatchObject({ result: { events: [turn] } })
+    expect(await history(port, { threadId: 't', peek: true, afterSeq: 7 })).toMatchObject({
+      result: { running: true },
+    })
+    expect(state.read).toEqual([])
+  })
+
   it('keeps a turn running outside TasteCode open, and refuses to send to it or stop it', async () => {
     const id = 'external:claude-code:native'
     state.turnRunning = false

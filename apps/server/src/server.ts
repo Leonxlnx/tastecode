@@ -2130,7 +2130,7 @@ export function startServer(
           const history = await orchestrator.historyPage(p.threadId, p.page)
           const running = orchestrator.isTurnRunning(p.threadId)
           const approval = store.threadApproval(p.threadId) ?? 'ask'
-          if (p.page.before === undefined) orchestrator.markThreadRead(p.threadId)
+          if (p.page.before === undefined && !p.peek) orchestrator.markThreadRead(p.threadId)
           return {
             events: withOpenTurn(history.events, openTurn),
             running,
@@ -2151,7 +2151,7 @@ export function startServer(
         const running = orchestrator.isTurnRunning(p.threadId)
         const approval = store.threadApproval(p.threadId) ?? 'ask'
         const result = historyResponse(history.events, running, approval)
-        orchestrator.markThreadRead(p.threadId)
+        if (!p.peek) orchestrator.markThreadRead(p.threadId)
         if (elsewhere)
           return {
             ...result,
