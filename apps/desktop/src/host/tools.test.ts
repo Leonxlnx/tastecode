@@ -1,4 +1,12 @@
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { systemProgram } from '@harness/proc/locate'
@@ -21,7 +29,8 @@ function program(folder: string, name: string): string {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), 'host-tools-'))
+  // `where` answers with long names, and the temporary folder can have a short one.
+  root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'host-tools-')))
 })
 afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
