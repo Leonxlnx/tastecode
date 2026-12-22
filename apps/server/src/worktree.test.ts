@@ -217,6 +217,25 @@ describe('hasUncommittedChanges', () => {
     expect(await hasUncommittedChanges(worktree.path)).toBe(true)
   })
 
+  it('counts work inside a submodule', async () => {
+    const library = path.join(path.dirname(repo), 'library')
+    mkdirSync(library)
+    git(library, 'init', '-q')
+    git(library, 'config', 'user.email', 'test@example.com')
+    git(library, 'config', 'user.name', 'Test')
+    writeFileSync(path.join(library, 'part.txt'), 'one\n')
+    git(library, 'add', '.')
+    git(library, 'commit', '-q', '-m', 'library')
+    const local = ['-c', 'protocol.file.allow=always']
+    git(repo, ...local, 'submodule', 'add', '-q', library, 'lib')
+    git(repo, 'commit', '-q', '-m', 'add lib')
+    const worktree = await createWorktree(repo, 'thread-777777777777', root)
+    git(worktree.path, ...local, 'submodule', 'update', '-q', '--init')
+    expect(await hasUncommittedChanges(worktree.path)).toBe(false)
+    writeFileSync(path.join(worktree.path, 'lib', 'part.txt'), 'changed by the agent\n')
+    expect(await hasUncommittedChanges(worktree.path)).toBe(true)
+  }, 120_000)
+
   it('reports nothing to lose for a checkout that is not there', async () => {
     // Not "unknown, so assume dirty": a directory that does not exist holds
     // no work, and warning about losing it would be a lie.
