@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -696,8 +697,8 @@ function DiffLines({
   unfolded: ReadonlySet<string>
   onUnfold: (change: (open: ReadonlySet<string>) => ReadonlySet<string>) => void
 }) {
-  const lines = parse(patch)
-  const shown = all ? lines : lines.slice(0, FIRST_LINES)
+  const lines = useMemo(() => parse(patch), [patch])
+  const shown = useMemo(() => (all ? lines : lines.slice(0, FIRST_LINES)), [lines, all])
   const { box, at } = useDiffInk(file, shown)
   const marks = review?.marks(shown)
   // The server's hunk each header stands for; a kept one folds the lines under it.

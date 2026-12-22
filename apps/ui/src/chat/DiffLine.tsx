@@ -8,7 +8,7 @@
  * very long diff, the text is plain as before. A diff that is still being written is read
  * again only once it rests. Styles: `.yl-diff` in panel.css, `.f-code-*` in features/code.css.
  */
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import '../styles/features/code.css'
 import type { Line } from './code-lines'
 import {
@@ -39,13 +39,18 @@ function keptInk(key: string, language: string, sides: readonly Side[]): Ink | n
 /**
  * What each row of a diff is drawn with: `box` goes on the diff's own box (its colours are
  * read when it comes into view), `at(row)` gives a line's colours and its changed words.
+ * `rows` are compared by identity: keep them while the diff stays the same, or its changed
+ * words are worked out, and its lines drawn, again with every drawing.
  */
 export function useDiffInk(file: string, rows: readonly DiffRow[]) {
   const box = useRef<HTMLDivElement>(null)
   const language = languageOf(file)
-  const sides = sidesOf(rows)
-  const marks = marksOf(rows)
-  const key = [language, ...sides.map((side) => side.text)].join('\u0000')
+  const sides = useMemo(() => sidesOf(rows), [rows])
+  const marks = useMemo(() => marksOf(rows), [rows])
+  const key = useMemo(
+    () => [language, ...sides.map((side) => side.text)].join('\u0000'),
+    [language, sides],
+  )
   const [ink, setInk] = useState<Ink | null>(() => keptInk(key, language, sides))
   const done = ink?.key === key
   // What the diff said when it was first drawn: only what it says after that waits.

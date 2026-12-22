@@ -3,8 +3,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatHunk } from '@yolren/contracts'
+import { DiffLine, useDiffInk } from './DiffLine'
 import { Patch } from './items'
 import { counted, paint } from './highlight'
+import * as words from './word-diff'
+
+vi.mock('./word-diff', { spy: true })
 
 const hunk = (...lines: string[]): ChatHunk => ({ oldStart: 4, newStart: 4, lines })
 
@@ -68,6 +72,32 @@ describe('a diff in the chat', () => {
   it('marks the words that changed inside a line, before any colour is read', async () => {
     await draw([hunk('-the port is 4000 here', '+the port is 5000 here')], 'notes')
     expect(inked('yl-diff__word')).toEqual(['4000', '5000'])
+  })
+
+  it('works its changed words out once, however often the chat around it is drawn', async () => {
+    const asked = vi.mocked(words.changedWords)
+    const hunks = [hunk('-the port is 4000 here', '+the port is 5000 here')]
+    asked.mockClear()
+    await draw(hunks, 'notes')
+    expect(asked).toHaveBeenCalledTimes(1)
+    for (let i = 0; i < 5; i++) await draw(hunks, 'notes')
+    expect(asked).toHaveBeenCalledTimes(1)
+
+    // Also where the diff itself is drawn again (Changes, while a comment is typed).
+    const rows = [
+      { kind: 'del', text: 'a is 1' },
+      { kind: 'add', text: 'a is 2' },
+    ]
+    const Diff = () => {
+      const { at } = useDiffInk('notes', rows)
+      return rows.map((row, i) => (
+        <DiffLine key={i} kind={row.kind} number={null} text={row.text} {...at(i)} />
+      ))
+    }
+    asked.mockClear()
+    for (let i = 0; i < 5; i++) await act(async () => root.render(<Diff />))
+    expect(inked('yl-diff__word')).toEqual(['1', '2'])
+    expect(asked).toHaveBeenCalledTimes(1)
   })
 
   it('stays plain for a file whose language is not known', async () => {

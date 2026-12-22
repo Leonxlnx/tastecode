@@ -1,8 +1,10 @@
 import {
   createContext,
+  memo,
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentType,
@@ -112,11 +114,12 @@ function linesOf(hunks: ChatHunk[]): Line[] {
 
 const FIRST_LINES = 60
 
-/** A file's changes, as the agent's step made them. `file`: its name, for its colours. */
-export function Patch({ hunks, file }: { hunks: ChatHunk[]; file: string }) {
+/** A file's changes, as the agent's step made them. `file`: its name, for its colours. Drawn
+    again only when they change: a chat at work draws the steps around it many times a second. */
+export const Patch = memo(function Patch({ hunks, file }: { hunks: ChatHunk[]; file: string }) {
   const [all, setAll] = useState(false)
-  const lines = linesOf(hunks)
-  const shown = all ? lines : lines.slice(0, FIRST_LINES)
+  const lines = useMemo(() => linesOf(hunks), [hunks])
+  const shown = useMemo(() => (all ? lines : lines.slice(0, FIRST_LINES)), [lines, all])
   const { box, at } = useDiffInk(file, shown)
   return (
     <div className="yl-diff yl-th__diff" ref={box}>
@@ -136,7 +139,7 @@ export function Patch({ hunks, file }: { hunks: ChatHunk[]; file: string }) {
       )}
     </div>
   )
-}
+})
 
 function Counts({ file }: { file: Pick<ChatFile, 'added' | 'removed'> }) {
   return (
