@@ -1849,7 +1849,10 @@ html:not([data-material='none']) .nd[data-peek] .nd-rail__inner {
   text-overflow: ellipsis;
 }
 
-/* The line is only as high as the letters' size: room for what hangs below it ("High"). */
+/* The line is only as high as the letters' size: room for what hangs below it ("High", a folder
+   called "design-system"). */
+.yl-chat__tray .yl-chat__group .yl-chat__chip > .nd-swap:not([data-easing]),
+.yl-chat__model .yl-chat__part--model > .nd-swap:not([data-easing]),
 .yl-chat__model .nd-effort-trigger > .nd-swap:not([data-easing]) {
   padding-bottom: 3px;
   margin-bottom: -3px;
