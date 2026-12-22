@@ -653,7 +653,8 @@ export function Composer({
           ...tierFor(inUse.id),
           ...(account ? { account } : {}),
         },
-        ...(branch ? { where: { base: branch } } : {}),
+        // From the branch the box shows; from a chat, where that chat's folder is.
+        ...(!chat && (startsFrom ?? repo?.branch) ? { where: { base: onBranch } } : {}),
         ...(chat ? { source: chat.id } : {}),
         ...(runner?.models ? { models: runner.models } : {}),
       }).then(
