@@ -91,6 +91,28 @@ describe('a check of a turn', () => {
     ])
     expect(checksOf(mirror, 't2')).toBeUndefined()
   })
+
+  it('waits on across pages: a middle one has the check, an earlier one its turn', () => {
+    const page = (events: DomainEvent[], from: number) => {
+      const part = mirrorOf()
+      part.replay(at(events, from))
+      return part
+    }
+    const mirror = page([...turn('t3'), check('c2')], 40)
+    const put = (part: ChatMirror) =>
+      mirror.prepend(part.history().items, part.info, part.checksOfEarlier)
+    put(
+      page([...turn('t2'), check('c1', { state: 'completed', summary: 'One.' }), check('c2')], 20),
+    )
+    expect(mirror.items.map((item) => item.id)).toEqual(['turn:t2', 'turn:t3'])
+    // Ended while the earlier pages were not read yet.
+    mirror.apply(check('c2', { state: 'interrupted' }), 60)
+    put(page(turn('t1'), 1))
+    expect(checksOf(mirror)?.map((one) => [one.id, one.state, one.report])).toEqual([
+      ['c1', 'done', 'One.'],
+      ['c2', 'stopped', undefined],
+    ])
+  })
 })
 
 describe('asking for a check', () => {

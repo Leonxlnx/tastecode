@@ -922,7 +922,7 @@ export function createChatService(deps: {
         const part = new ChatMirror({ cwd: chat.folder, setup: chat.mirror.info.setup, noticeText })
         part.replay(page.events)
         chat.older = page.page?.olderCursor ?? null
-        chat.mirror.prepend(part.history().items, part.info)
+        chat.mirror.prepend(part.history().items, part.info, part.checksOfEarlier)
         if (!all) break
       }
       chat.mirror.patchInfo({ older: chat.older !== null })

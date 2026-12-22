@@ -1184,9 +1184,22 @@ export class ChatMirror {
     this.at = new Map(this.items.map((item, index) => [item.id, index]))
   }
 
+  /** The checks this part of the chat's log has of turns that are further back, by their row. */
+  get checksOfEarlier(): ReadonlyMap<string, ChatCheck[]> {
+    return this.checks
+  }
+
   /** Earlier rows of the chat (an older page of its log, already made into rows), put
-      before what's here, with what they add to the chat's totals. */
-  prepend(items: ChatItem[], totals: Pick<ChatInfo, 'turns' | 'worked' | 'files'>): void {
+      before what's here, with what they add to the chat's totals. The page's `checks` of
+      turns that are further back still wait here for the page that has them. */
+  prepend(
+    items: ChatItem[],
+    totals: Pick<ChatInfo, 'turns' | 'worked' | 'files'>,
+    checks: ReadonlyMap<string, ChatCheck[]> = new Map(),
+  ): void {
+    // What's here is newer than the page: of the same check, this is how it stands.
+    for (const [row, earlier] of checks)
+      this.checks.set(row, (this.checks.get(row) ?? []).reduce(withCheck, earlier))
     const fresh = items
       .filter((item) => !this.at.has(item.id))
       .map((item) => (item.kind === 'turn' ? this.withChecks(item) : item))
