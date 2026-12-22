@@ -347,7 +347,15 @@ export function mapThreadItem(
     case 'exitedReviewMode':
       return { ...base, type: 'tool_call', text: 'exit review mode' }
     case 'contextCompaction':
-      return { ...base, type: 'tool_call', text: 'context compaction' }
+      // Codex's own doing, not a tool it called: a line of the chat, as Claude's is.
+      return {
+        ...base,
+        type: 'notice',
+        text:
+          context.status === 'started'
+            ? 'Compacting the conversation'
+            : 'Compacted the conversation',
+      }
     case 'unknown':
       return { ...base, type: 'unknown', text: `[${item.wireType}]` }
   }

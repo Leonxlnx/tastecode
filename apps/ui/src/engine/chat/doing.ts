@@ -5,11 +5,12 @@
  *
  * Steps run side by side, so the end of one leaves the line on another that still runs. Once the
  * agent writes or thinks again, a step it left running (a server it started) is no longer what it
- * is on; a helper is: the agent waits for it.
+ * is on; a helper is: the agent waits for it. What the agent waits for by itself (a compaction,
+ * its service answering again) holds everything up, so it is said before any step.
  */
 import { runningHelpers } from './words'
 
-type Running = { words: string; helper: boolean; behind?: boolean }
+type Running = { words: string; helper?: boolean; wait?: boolean; behind?: boolean }
 
 export class Doing {
   /** By row, in the order they started. */
@@ -18,6 +19,11 @@ export class Doing {
   /** A step runs, or one that does has other words (its file has come). */
   runs(row: string, words: string, helper = false): void {
     this.running.set(row, { ...this.running.get(row), words, helper })
+  }
+
+  /** The agent waits for something of its own. */
+  waits(row: string, words: string): void {
+    this.running.set(row, { words, wait: true })
   }
 
   ended(row: string): void {
@@ -36,7 +42,7 @@ export class Doing {
   /** The line's words, or none: the agent thinks or writes. */
   get words(): string {
     const all = [...this.running.values()]
-    const last = all.findLast((one) => !one.behind)
+    const last = all.findLast((one) => one.wait) ?? all.findLast((one) => !one.behind)
     if (!last) return ''
     const helpers = all.filter((one) => one.helper).length
     return last.helper && helpers > 1 ? runningHelpers(helpers) : last.words

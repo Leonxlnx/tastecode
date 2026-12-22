@@ -88,6 +88,34 @@ describe('the line over the chat box while a step runs', () => {
     )
   })
 
+  it('says what the agent waits for by itself, and keeps a line of it once it is over', () => {
+    const rows = (events: DomainEvent[]) => {
+      const chat = new ChatMirror({ cwd: 'E:/work/app', setup: SETUP, now: () => 5000 })
+      for (const [index, event] of events.entries()) chat.apply(event, index + 1)
+      return chat.history().items.flatMap((item) => (item.kind === 'notice' ? [item.text] : []))
+    }
+    const wait = { id: 'w', type: 'notice' as const, text: 'Compacting the conversation' }
+    const over = { ...wait, text: 'Compacted the conversation: 168k tokens are now 21k' }
+    const run = { id: 'r', type: 'command' as const, command: 'npm run dev' }
+    const waiting = [started, step(run), step(wait)]
+    expect(doingAfter(waiting)).toBe('Compacting the conversation')
+    expect(rows(waiting)).toEqual([])
+    // Before a step that runs on beside it, and whatever its tries say.
+    expect(doingAfter([...waiting, step({ ...run, id: 'r2' })])).toBe('Compacting the conversation')
+    expect(doingAfter([...waiting, step({ ...wait, text: 'Trying again, 2 of 5' })])).toBe(
+      'Trying again, 2 of 5',
+    )
+    expect(doingAfter([...waiting, step(over, false)])).toBe('Running npm run dev')
+    expect(rows([...waiting, step(over, false)])).toEqual([over.text])
+    // The turn ended in it: its own line says how.
+    const failed: DomainEvent = {
+      type: 'item.completed',
+      item: { ...wait, turnId: 't1', status: 'failed', createdAt: 1000 },
+    }
+    expect(doingAfter([started, step(wait), failed])).toBe('')
+    expect(rows([started, step(wait), failed])).toEqual([])
+  })
+
   it('starts each turn with nothing left of the last', () => {
     const end: DomainEvent = { type: 'turn.completed', turnId: 't1', status: 'completed' }
     const next: DomainEvent = {

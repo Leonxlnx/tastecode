@@ -68,6 +68,7 @@ import {
 import { mapClaudeRateLimitEvent, type ProviderLimit } from './limits.js'
 import { asksIn, PERMISSION_MODE } from './permission-mode.js'
 import { ClaudeSubagents } from './subagents.js'
+import { ClaudeWaits } from './waits.js'
 import { nextCronFire, parseCron, type CronMatch } from './cron.js'
 
 export { CLAUDE_CAPABILITIES } from './capabilities.js'
@@ -906,6 +907,8 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   /** The latest status list still had a server starting. */
   #mcpPending = false
   readonly #subagents = new ClaudeSubagents((event) => this.emit('event', event))
+  /** A compaction or a try again under way, as lines of the chat. */
+  readonly #waits = new ClaudeWaits((event) => this.emit('event', event))
   /** The process still runs background work that reports by starting a turn of its own. */
   #backgroundTasks: Array<string | undefined> = []
   /** The live background tasks a user can see and stop: no helper, nothing ambient. */
@@ -2213,6 +2216,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       if (message.error && !this.#interruptRequested) {
         this.#heldApiError = [...(this.#heldApiError ?? []), ...events]
       } else {
+        this.#waits.answers()
         this.#settleHeldApiError(false)
         this.#emitDomainEvents(events)
       }
@@ -2376,6 +2380,16 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
 
     if (message.type === 'system' && this.#subagents.onTaskMessage(message)) return
 
+    if (message.type === 'system') {
+      if (message.subtype === 'compact_boundary') {
+        // What the context holds from here on: the turn's end tells it.
+        const left = message.compact_metadata?.post_tokens
+        if (left) this.#contextTokens = left
+      }
+      const turnId = this.#interruptRequested ? undefined : this.#activeTurnId
+      if (turnId && this.#waits.onSystem(message, turnId)) return
+    }
+
     if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
       // Every live background task after a start, end or kill, with replace semantics, and
       // nothing when a process starts (SDKBackgroundTasksChangedMessage, sent by claude
@@ -2493,6 +2507,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
     if (!turnId) return
     if (type === 'message_start') {
       this.#streamMessageId = event.message.id
+      this.#waits.answers()
       // The turn goes on after an API error: it shows before the answer that follows it.
       this.#settleHeldApiError(false)
       return
@@ -2911,6 +2926,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
   #completeStreamingItems(status: 'completed' | 'failed', ended: SubagentState = status): void {
     // The turn waited on its foreground agents; whatever still runs ends with it.
     this.#subagents.endTurn(ended)
+    this.#waits.end()
     for (const item of this.#streamItems.values()) {
       const { text: _streamedText, ...started } = item
       this.#emitItem('item.completed', { ...started, status })

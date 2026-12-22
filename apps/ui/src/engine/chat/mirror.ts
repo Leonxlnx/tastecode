@@ -485,7 +485,15 @@ export class ChatMirror {
       // An agent's own line in its words (a session that started without some of its tools).
       if (!notice && item.text) {
         this.devs.set(item.id, { row: item.id, item, seen: was?.seen ?? this.now() })
-        return this.put({ id: item.id, kind: 'notice', text: item.text })
+        // One still open is something the agent waits for by itself: the line of the turn under
+        // way says it, and the chat keeps a line of its own once it knows how it went. One the
+        // turn ended in leaves none: the turn says how it ended.
+        const waits = item.status === 'started' && this.turn?.id === item.turnId
+        if (waits) this.doing.waits(item.id, item.text)
+        else this.doing.ended(item.id)
+        this.tellDoing()
+        if (item.status === 'completed') this.put({ id: item.id, kind: 'notice', text: item.text })
+        return
       }
       if (!notice) return
       const fresh = !this.at.has(item.id)

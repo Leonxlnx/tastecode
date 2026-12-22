@@ -57,6 +57,7 @@ import {
 } from './mcp.js'
 import { copyCodexThread } from './session-copy.js'
 import { mapSkillList } from './skills.js'
+import { CodexRetries } from './retries.js'
 import { CodexSubagents } from './subagents.js'
 import {
   AccountLoginCompletedNotificationSchema,
@@ -789,6 +790,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
    */
   readonly #ownThreads = new Set<string>()
   readonly #subagents = new CodexSubagents((event) => this.emit('event', event))
+  readonly #retries = new CodexRetries((event) => this.emit('event', event))
   #activeTurns = new Map<string, string>()
   /**
    * Items a turn started and Codex has not completed, by turn id. Codex 0.163 keeps a
@@ -1006,6 +1008,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     }
     for (const [threadId, turnId] of turns) {
       this.emit('event', { type: 'thread.error', threadId, message: error.message })
+      this.#retries.endTurn(turnId)
       this.#settleOpenItems(turnId, 'failed')
       this.emit('event', { type: 'turn.completed', turnId, status: 'failed' })
     }
@@ -1891,6 +1894,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     this.#threadApprovals.clear()
     this.#activeTurns.clear()
     this.#openItems.clear()
+    this.#retries.clear()
     this.#reviewingTurns.clear()
     for (const finish of this.#turnStartWaiters.values()) finish(undefined)
     this.#sessionThread = undefined
@@ -2068,6 +2072,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
     }
 
     const emit = (event: DomainEvent) => this.emit('event', event)
+    this.#retries.onNotification(method)
 
     switch (method) {
       case 'serverRequest/resolved': {
@@ -2141,6 +2146,7 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         this.#declineOpenRequests(p.threadId, p.turn.id, activeTurn)
         // `inProgress` should not reach us here, but map it rather than crash.
         const status = p.turn.status === 'inProgress' ? 'completed' : p.turn.status
+        this.#retries.endTurn(p.turn.id)
         this.#settleOpenItems(p.turn.id, status)
         emit({ type: 'turn.completed', turnId: p.turn.id, status })
         return
@@ -2294,7 +2300,10 @@ export class CodexAdapter extends EventEmitter<CodexAdapterEvents> {
         const p = ErrorNotificationSchema.parse(params)
         const event = mapCodexError(p)
         if (event) emit(event)
-        else this.emit('log', `Codex retrying after error: ${p.error.message}`)
+        else {
+          this.emit('log', `Codex retrying after error: ${p.error.message}`)
+          this.#retries.onError(p)
+        }
         return
       }
 
