@@ -809,8 +809,9 @@ export function createChatService(deps: {
       // What happened while the log was read: only what's after it counts.
       mirror.replay(chat.buffer)
       chat.buffer = []
-      // Your messages still on their way stay where they were shown.
-      for (const said of chat.mirror.unsaid())
+      // Your messages still on their way stay where they were shown, and those that wait on
+      // the server too when it didn't say its queue just now.
+      for (const said of chat.mirror.unsaid(!queue))
         if (!mirror.has(said.id)) mirror.addUser(said.id, said.parts, said.at, said.queued === true)
       chat.mirror = mirror
       chat.settings = settings

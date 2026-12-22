@@ -219,6 +219,8 @@ export class ChatMirror {
   private readonly askRows = new Map<string, string>()
   private readonly questions = new Map<string, Question>()
   private readonly questionRows = new Map<string, string>()
+  /** Your messages shown as this window sent them, until the server says them (`unsaid`). */
+  private readonly sent = new Set<string>()
   /** Your messages waiting for the turn under way to end, by row. */
   private readonly waiting = new Set<string>()
   /** Those of them the server's own list had, the last time it said. */
@@ -507,6 +509,7 @@ export class ChatMirror {
     const shown = this.rowAt(item.id)
     this.devs.set(item.id, { row: item.id, item, seen: this.now() })
     this.waiting.delete(item.id)
+    this.sent.delete(item.id)
     this.put({
       id: item.id,
       kind: 'user',
@@ -1087,6 +1090,7 @@ export class ChatMirror {
 
   /** A message of yours, shown at once; the server's copy takes its place under the same id. */
   addUser(id: string, parts: ShownPart[], at: number, queued: boolean): void {
+    if (!this.devs.has(id)) this.sent.add(id)
     if (queued) this.waiting.add(id)
     this.put({ id, kind: 'user', at, parts, ...(queued ? { queued } : {}) })
   }
@@ -1149,6 +1153,7 @@ export class ChatMirror {
     this.items.splice(index, 1)
     this.given.delete(id)
     this.waiting.delete(id)
+    this.sent.delete(id)
     this.open.delete(id)
     this.reindex()
     return true
@@ -1166,7 +1171,7 @@ export class ChatMirror {
     let start = index
     while (start > 0) {
       const before = this.items[start - 1]!
-      if (before.kind !== 'user' || this.confirmed(before.id) || this.waiting.has(before.id)) break
+      if (!this.sent.has(before.id) || this.waiting.has(before.id)) break
       start -= 1
     }
     if (start === index) return
@@ -1344,10 +1349,13 @@ export class ChatMirror {
     return undefined
   }
 
-  /** Your messages shown here that the server hasn't said yet (sent, on their way). */
-  unsaid(): UserRow[] {
+  /** Your messages this window sent that the server hasn't said yet (on their way). Not one of
+      an earlier page (`prepend`), and one of the server's queue only when asked for: those are
+      the server's own to say. */
+  unsaid(queued = false): UserRow[] {
     return this.items.filter(
-      (item): item is UserRow => item.kind === 'user' && !this.devs.has(item.id),
+      (item): item is UserRow =>
+        item.kind === 'user' && (this.sent.has(item.id) || (queued && this.waiting.has(item.id))),
     )
   }
 

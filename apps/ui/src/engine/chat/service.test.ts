@@ -1667,6 +1667,106 @@ describe('what the server says about a chat', () => {
   })
 })
 
+/** A turn as the server's log has it: your message, the answer and its end. */
+const logged = (n: number) => [
+  {
+    seq: n * 10,
+    event: {
+      type: 'turn.started' as const,
+      turn: { id: `t${n}`, threadId: 'th-1', status: 'running' as const, createdAt: n * 1000 },
+    },
+  },
+  ...(['user', 'assistant'] as const).map((role, at) => ({
+    seq: n * 10 + 1 + at,
+    event: {
+      type: 'item.completed' as const,
+      item: {
+        id: `${role === 'user' ? 'u' : 'm'}${n}`,
+        turnId: `t${n}`,
+        type: 'message' as const,
+        role,
+        status: 'completed' as const,
+        text: `${role} ${n}`,
+        createdAt: n * 1000 + at,
+      },
+    },
+  })),
+  {
+    seq: n * 10 + 3,
+    event: {
+      type: 'turn.completed' as const,
+      turnId: `t${n}`,
+      status: 'completed' as const,
+      completedAt: n * 1000 + 500,
+    },
+  },
+]
+/** A chat of `turns` turns, read a page of one turn at a time; what came after a point it
+    answers with "read it again", as after a rewrite of the log. */
+const paged =
+  (turns: number) =>
+  ({ page, afterSeq }: { page?: { before?: string }; afterSeq?: number }) => {
+    if (afterSeq !== undefined) return { events: [], running: false, reset: true }
+    const n = page?.before ? Number(page.before) : turns
+    return {
+      events: logged(n),
+      running: false,
+      page: { olderCursor: n > 1 ? String(n - 1) : null, snapshotSeq: turns * 10 + 3 },
+    }
+  }
+const yours = (message?: { items: { id: string; kind: string }[] }) =>
+  message?.items.filter((item) => item.kind === 'user').map((item) => item.id)
+
+describe('a chat read again', () => {
+  it('leaves the messages of earlier pages where they belong, not after the newest turn', async () => {
+    const { service, of, transport } = engine({ 'thread.history': paged(3) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.older', chat: 'th-1' })
+    await wait()
+    expect(yours(of('chat.history').at(-1))).toEqual(['u2', 'u3'])
+    transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    await wait(FLUSH_MS)
+    expect(yours(of('chat.history').at(-1))).toEqual(['u3'])
+    service.handle({ type: 'chat.older', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.older', chat: 'th-1' })
+    await wait()
+    expect(
+      of('chat.history')
+        .at(-1)
+        ?.items.map((item) => item.id),
+    ).toEqual([1, 2, 3].flatMap((n) => [`u${n}`, `m${n}`, `turn:t${n}`]))
+  })
+
+  it('keeps a message that is still on its way at the end', async () => {
+    const { service, of, transport } = engine({
+      'thread.history': paged(2),
+      'thread.sendTurn': () => new Promise(() => {}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.older', chat: 'th-1' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'one more' }],
+      setup: { agent: 'codex', model: '', effort: '', tier: '', mode: 'ask' },
+      cwd: '',
+    })
+    await wait()
+    transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    await wait(FLUSH_MS)
+    const parts = of('chat.history')
+      .at(-1)
+      ?.items.flatMap((item) => (item.kind === 'user' ? item.parts : []))
+    expect(parts).toEqual([{ text: 'user 2' }, { text: 'one more' }])
+  })
+})
+
 describe('what else the window asks', () => {
   it('stops a turn', async () => {
     const { service, asked } = engine({ 'thread.interrupt': () => ({}) })
