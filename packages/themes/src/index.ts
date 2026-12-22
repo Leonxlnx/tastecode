@@ -1,3 +1,9 @@
+export {
+  BUILT_IN_THEME_IDS,
+  builtInTheme,
+  builtInThemes,
+  isBuiltInTheme,
+} from './built-in/index.js'
 export { contrast, hex, parseColour, toLch, fromLch, type Lch, type Rgb } from './color.js'
 export {
   fontStack,
