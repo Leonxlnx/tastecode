@@ -49,6 +49,9 @@ describe('what electron-updater says', () => {
     expect(log).toContain('[updater] Checking for update')
     expect(log.length).toBeLessThan(10_000)
     for (const one of consoles) expect(one).not.toHaveBeenCalled()
+    // A failure reported beside it is kept the same way.
+    const main = readFileSync(new URL('./main.ts', import.meta.url), 'utf8')
+    expect(main).toContain("diagnostics?.record('updater', updateLogText(cause))")
     // Set as the updater is made, before it says anything.
     const source = readFileSync(new URL('./release-updater.ts', import.meta.url), 'utf8')
     expect(source).toContain('updater.logger = updaterLogger(release.log)')

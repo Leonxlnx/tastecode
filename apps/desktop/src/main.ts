@@ -57,6 +57,7 @@ import {
   type AppUpdateController,
   type AppUpdateState,
 } from './app-updater.js'
+import { updateLogText } from './update-log.js'
 import type { UpdateProgressWindowController, UpdateWindowState } from './update-window.js'
 import { UtilityPipes } from './utility-pipes.js'
 import { createApplicationMenuTemplate } from './app-menu.js'
@@ -2201,7 +2202,7 @@ if (ownsSingleInstance) {
       systemHoldsReadyUpdate: process.platform === 'darwin',
       failedInstall: installAttempt.failedVersion,
       onInstall: (version) => installAttempt?.started(version),
-      onError: (cause) => void diagnostics?.record('updater', cause),
+      onError: (cause) => void diagnostics?.record('updater', updateLogText(cause)),
     })
     appUpdater.subscribe((state) => {
       const window = mainWindow
