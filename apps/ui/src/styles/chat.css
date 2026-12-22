@@ -1017,6 +1017,48 @@ html[data-render='soft'] .yl-thread__scroll {
   margin-bottom: 0;
 }
 
+/* A quote that says what it is (`> [!WARNING]`): its sign and name over its words, which keep
+   the answer's ink. Only a warning has a hue. */
+.yl-md__note {
+  margin: 0 0 12px;
+  padding: 1px 0 1px 15px;
+  border-left: 2px solid rgb(var(--yl-fg) / 16%);
+}
+
+.yl-md__note > :last-child {
+  margin-bottom: 0;
+}
+
+.yl-md p.yl-md__note-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  color: var(--nd-text-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.yl-md__note[data-kind='important'] > .yl-md__note-name {
+  color: var(--nd-text);
+}
+
+.yl-md__note[data-kind='warning'] {
+  border-color: rgb(var(--yl-warn-rgb) / 55%);
+}
+
+.yl-md__note[data-kind='warning'] > .yl-md__note-name {
+  color: var(--yl-warn-2);
+}
+
+.yl-md__note[data-kind='caution'] {
+  border-color: rgb(var(--yl-del-rgb) / 55%);
+}
+
+.yl-md__note[data-kind='caution'] > .yl-md__note-name {
+  color: var(--yl-del);
+}
+
 .yl-md hr {
   height: 1px;
   margin: 22px 0;
@@ -1027,8 +1069,35 @@ html[data-render='soft'] .yl-thread__scroll {
 /* A table as the designer set it, open on the page: rows parted by a hairline, the head row
    smaller and quieter, scrolling sideways inside itself when it's wider. */
 .yl-md__table {
-  margin: 2px 0 16px;
+  min-width: 0;
   overflow-x: auto;
+}
+
+/* The table and, under the pointer or the keys, its Copy (the code block's): right beside its
+   head row where there's room, else over its corner. */
+.yl-md__sheet {
+  display: flex;
+  margin: 2px 0 16px;
+}
+
+.yl-md__sheet-end {
+  position: relative;
+  flex: 0 9999 76px;
+  min-width: 0;
+}
+
+.yl-md__sheet-end > .f-code-pill {
+  position: absolute;
+  top: -2px;
+  right: 0;
+  background: var(--yl-paper);
+  opacity: 0;
+}
+
+.yl-md__sheet:hover .f-code-pill,
+.yl-md__sheet-end > .f-code-pill:focus-visible,
+.yl-md__sheet-end > .f-code-pill[data-copied] {
+  opacity: 1;
 }
 
 .yl-md table {
@@ -1043,6 +1112,14 @@ html[data-render='soft'] .yl-thread__scroll {
   border-bottom: 1px solid var(--yl-menu-line);
   text-align: left;
   vertical-align: top;
+}
+
+.yl-md :is(th, td)[data-align='end'] {
+  text-align: right;
+}
+
+.yl-md :is(th, td)[data-align='center'] {
+  text-align: center;
 }
 
 .yl-md :is(th, td):last-child {

@@ -32,9 +32,7 @@ import {
   type Piece,
 } from './highlight'
 import '../styles/features/code.css'
-import { copyText } from '../clipboard'
-import { DuplicateIcon } from '../icons'
-import { CheckIcon } from '../pages/NavIcons'
+import { CopyPill } from './CopyPill'
 
 /** The painted part of a block: drawn again only when it's painted again. */
 function Pieces({ pieces }: { pieces: readonly Piece[] }) {
@@ -125,7 +123,6 @@ export function CodeBlock({
     const pieces = keptPaint(lang, text)
     return pieces ? { lang, text, lines: splitLines(pieces) } : null
   })
-  const [copied, setCopied] = useState(false)
   const wrap = useSyncExternalStore(onWrap, readWrap)
 
   useEffect(() => {
@@ -143,12 +140,6 @@ export function CodeBlock({
   useEffect(() => {
     painter.current?.want(lang, text, closed)
   }, [lang, text, closed])
-
-  useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), 1400)
-    return () => clearTimeout(timer)
-  }, [copied])
 
   // The coloured lines, if they're still the start of the text (they are, as a block streams).
   const fits = coloured !== null && coloured.lang === lang && text.startsWith(coloured.text)
@@ -170,27 +161,7 @@ export function CodeBlock({
         <button className="f-code-pill" onClick={() => download(text, fileOf(lang))}>
           Download
         </button>
-        <button
-          className="f-code-pill"
-          data-copy=""
-          data-copied={copied || undefined}
-          aria-label={copied ? 'Copied' : lang ? `Copy ${lang} code` : 'Copy code'}
-          onClick={() => {
-            // "Copied" only once the clipboard has it: a write can be refused (the window
-            // not focused), and then the button stays as it was.
-            void copyText(text).then(
-              () => setCopied(true),
-              () => {},
-            )
-          }}
-        >
-          <span className="f-code-icon" key={`icon-${copied}`} aria-hidden>
-            {copied ? <CheckIcon size={12} /> : <DuplicateIcon size={12} />}
-          </span>
-          <span className="f-code-word" key={`word-${copied}`}>
-            {copied ? 'Copied' : 'Copy'}
-          </span>
-        </button>
+        <CopyPill label={lang ? `Copy ${lang} code` : 'Copy code'} text={() => text} />
       </span>
       <pre style={wrap ? { whiteSpace: 'pre-wrap' } : undefined}>
         <code>

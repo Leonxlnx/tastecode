@@ -6,8 +6,8 @@
  * again as more text comes in under it.
  *
  * It reads what agents actually write: paragraphs (a line break stays a line break),
- * headings, lists (nested, numbered, task boxes), fenced code with a Copy button, quotes,
- * tables, rules, formulas (`$$…$$`, `\[…\]`); and in a line: code, bold, italic,
+ * headings, lists (nested, numbered, task boxes), fenced code with a Copy button, quotes and
+ * GitHub's notes (`> [!WARNING]`), tables, rules, formulas (`$$…$$`, `\[…\]`); and in a line: code, bold, italic,
  * strikethrough, links and formulas (`\(…\)`, `$…$`; math.ts says what counts). A web link
  * opens in the app's browser (Ctrl/⌘+click: your own); a file the chat's folder has, named
  * in code, a link or the text, opens in the panel's Files once the reply has settled
@@ -24,6 +24,8 @@ import {
 import { parseFileRef, parseFolderRef, webLinkKind } from '../features/links/refs'
 import { CodeBlock } from './CodeBlock'
 import { Glide } from './glide'
+import { MarkdownNote } from './MarkdownNote'
+import { MarkdownTable } from './MarkdownTable'
 import { MermaidBlock } from './Mermaid'
 import {
   displayMathAt,
@@ -36,7 +38,9 @@ import {
   openDisplay,
 } from './math'
 import { loadMath, MathFormula } from './MathFormula'
+import { holdOpenNote, noteIn, type NoteKind } from './note'
 import { PictureChat, ReplyPictures } from './ReplyPicture'
+import { alignsOf, type Align } from './table'
 import { Visual } from './Visual'
 
 type Item = { blocks: Block[]; task: boolean | null }
@@ -45,9 +49,9 @@ type Block =
   | { kind: 'p'; text: string }
   | { kind: 'h'; level: number; text: string }
   | { kind: 'code'; lang: string; text: string; closed: boolean }
-  | { kind: 'quote'; blocks: Block[] }
+  | { kind: 'quote'; blocks: Block[]; note?: NoteKind }
   | { kind: 'list'; ordered: boolean; start: number; items: Item[] }
-  | { kind: 'table'; head: string[]; rows: string[][] }
+  | { kind: 'table'; head: string[]; rows: string[][]; align: Align[] }
   | { kind: 'hr' }
   | { kind: 'math'; tex: string; source: string }
 
@@ -111,16 +115,25 @@ function parse(source: string): Block[] {
       const body: string[] = []
       while (at < lines.length && /^\s{0,3}>/.test(lines[at]!))
         body.push(lines[at++]!.replace(/^\s{0,3}>\s?/, ''))
-      blocks.push({ kind: 'quote', blocks: parse(body.join('\n')) })
+      const note = noteIn(body)
+      blocks.push({
+        kind: 'quote',
+        blocks: parse((note?.body ?? body).join('\n')),
+        ...(note && { note: note.note }),
+      })
       continue
     }
     if (line.includes('|') && DIVIDER.test(lines[at + 1] ?? '')) {
       const head = cells(line)
       const rows: string[][] = []
+      const marks = cells(lines[at + 1]!)
       at += 2
       while (at < lines.length && lines[at]!.includes('|') && lines[at]!.trim())
         rows.push(cells(lines[at++]!))
-      blocks.push({ kind: 'table', head, rows })
+      // A row still being written says nothing yet about how its columns are set.
+      const open = at === lines.length && !lines[at - 1]!.trimEnd().endsWith('|')
+      const align = alignsOf(marks, open ? rows.slice(0, -1) : rows)
+      blocks.push({ kind: 'table', head, rows, align })
       continue
     }
     const bullet = BULLET.exec(line)
@@ -285,7 +298,11 @@ function BlockView({ block }: { block: Block }): ReactNode {
         )
       return <CodeBlock lang={block.lang} text={block.text} closed={block.closed} />
     case 'quote':
-      return (
+      return block.note ? (
+        <MarkdownNote kind={block.note}>
+          <Blocks blocks={block.blocks} />
+        </MarkdownNote>
+      ) : (
         <blockquote>
           <Blocks blocks={block.blocks} />
         </blockquote>
@@ -313,26 +330,12 @@ function BlockView({ block }: { block: Block }): ReactNode {
     }
     case 'table':
       return (
-        <div className="yl-md__table">
-          <table>
-            <thead>
-              <tr>
-                {block.head.map((cell, i) => (
-                  <th key={i}>{inline(cell, '', root)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {block.rows.map((row, r) => (
-                <tr key={r}>
-                  {block.head.map((_, c) => (
-                    <td key={c}>{inline(row[c] ?? '', '', root)}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <MarkdownTable
+          head={block.head}
+          rows={block.rows}
+          align={block.align}
+          draw={(text) => inline(text, '', root)}
+        />
       )
   }
 }
@@ -394,7 +397,7 @@ function chunks(text: string): string[] {
 export function Markdown({ text, chat, live }: { text: string; chat?: string; live?: boolean }) {
   const folder = useContext(FilesRoot)
   useSettledReply(!!live, folder)
-  const parts = chunks(text)
+  const parts = chunks(live ? holdOpenNote(text) : text)
   // While the reply arrives, a formula that has opened but not closed stays out of sight (math.ts).
   const held = live && parts.length ? holdOpenFormula(parts[parts.length - 1]!) : null
   if (held) {
