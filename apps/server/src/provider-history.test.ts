@@ -1592,8 +1592,9 @@ describe('provider history integration', () => {
     vi.mocked(source.list).mockResolvedValue([{ ...metadata(), revision: '2' }])
     vi.mocked(source.read).mockResolvedValueOnce([])
     await history.refresh()
-    await expect(history.load(id)).rejects.toThrow('unavailable')
+    expect(await history.load(id)).toBe(false)
     expect(messages(id)).toHaveLength(2)
+    expect(store.providerHistories()[0]!.loadedRevision).toBe('1')
     await history.load(id)
     expect(store.providerHistories()[0]!.loadedRevision).toBe('2')
   })
@@ -2162,6 +2163,28 @@ describe('provider history integration', () => {
     expect(messages('local').at(-1)?.text).toBe('From outside')
   })
 
+  it('still opens an imported chat whose saved file is gone, with what was read before', async () => {
+    const { history, source } = setup()
+    await history.refresh()
+    const id = 'external:codex:native'
+    await history.load(id)
+    const read = messages(id).map((item) => item.text)
+    expect(read).toHaveLength(2)
+
+    // The listing still names the session, but its file cannot be read any more.
+    vi.mocked(source.list).mockResolvedValue([{ ...metadata(), revision: '2' }])
+    vi.mocked(source.read).mockResolvedValue([])
+    await history.refresh()
+    expect(await history.load(id)).toBe(false)
+    expect(messages(id).map((item) => item.text)).toEqual(read)
+  })
+
+  it('says so when an imported chat was never read and its file is gone', async () => {
+    const { history, source } = setup()
+    vi.mocked(source.read).mockResolvedValue([])
+    await history.refresh()
+    await expect(history.load('external:codex:native')).rejects.toThrow('unavailable')
+  })
   it('matches local turns whose provider IDs differ using user content and native time', async () => {
     const { history, source } = setup()
     await history.refresh()
