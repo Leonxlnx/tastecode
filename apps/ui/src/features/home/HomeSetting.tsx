@@ -12,7 +12,7 @@ import '../../styles/features/home.css'
 
 /** A page the size of a stamp, 320 wide, with the real one's shape. */
 const HIGH = 200
-const EDGES = [16, 58, 90, 116, 142, 168]
+const EDGES = [16, 54, 82, 105, 127, 149]
 const MINI: HomeLayout = {
   gap: 13,
   box: 134,
