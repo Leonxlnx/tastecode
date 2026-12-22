@@ -491,26 +491,28 @@ export function NewDesign() {
   // person already typed elsewhere.
   const focusShown = (
     find: (root: ParentNode | null | undefined) => HTMLElement | null,
+    may = () => mayMoveFocus(document, document.querySelector('.yl-pal')),
     frames = 12,
   ): void => {
     requestAnimationFrame(() => {
       const field = find(shell.current)
       if (!field) {
-        if (frames > 0) focusShown(find, frames - 1)
+        if (frames > 0) focusShown(find, may, frames - 1)
         return
       }
-      if (mayMoveFocus(document, document.querySelector('.yl-pal')))
-        field.focus({ preventScroll: true })
+      if (may()) field.focus({ preventScroll: true })
     })
   }
   const focusAddress = () => focusShown(shownAddress)
   // New chat is a page to write on: when it comes up and the focus is nowhere (a start, a tab that
-  // closed), its box is ready to type in. A focus that is somewhere, on a tab for one, stays.
+  // closed), its box is ready to type in. A focus that is somewhere by then, on a tab for one, stays.
   const shownPage = pages.tabs.find((tab) => tab.id === pages.on)?.page
-  const readyToType = useEffectEvent(() => {
-    const { activeElement: active, body } = document
-    if (!active || active === body || active.closest('[inert]')) focusShown(shownChatBox)
-  })
+  const readyToType = useEffectEvent(() =>
+    focusShown(shownChatBox, () => {
+      const { activeElement: active, body } = document
+      return !active || active === body || active.closest('[inert]') !== null
+    }),
+  )
   useEffect(() => {
     if (shownPage === 'new-chat') readyToType()
   }, [shownPage, pages.on])

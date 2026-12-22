@@ -154,6 +154,18 @@ describe('opening New chat puts the focus in its chat box', () => {
     expect(focused()).toBe('home-box')
   })
 
+  it('when the window starts on it and the focus is nowhere, not when it is somewhere by then', async () => {
+    await act(async () => root.render(<NewDesign />))
+    await settle()
+    expect(focused()).toBe('home-box')
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await act(async () => root.render(<NewDesign />))
+    document.getElementById('nav-new')!.focus()
+    await settle()
+    expect(focused()).toBe('nav-new')
+  })
+
   it('not while the first-run sheet is up; into the box once Done puts it away', async () => {
     welcome.up = true
     onChat()
