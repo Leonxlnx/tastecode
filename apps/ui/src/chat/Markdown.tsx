@@ -52,7 +52,7 @@ type Block =
   | { kind: 'hr' }
   | { kind: 'math'; tex: string; source: string }
 
-const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/
+const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
 const BULLET = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/
 const TASK = /^\[([ xX])\]\s+/
@@ -185,11 +185,25 @@ const INLINE = new RegExp(
   [
     /(`+)([\s\S]+?)\1/.source,
     INLINE_MATH,
-    /\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>]+)|\*\*(\S[\s\S]*?)\*\*|__(\S[\s\S]*?)__|~~(\S[\s\S]*?)~~|\*([^\s*][\s\S]*?)\*|(?<!\w)_([^\s_][\s\S]*?)_(?!\w)|\\([\\`*_{}[\]()#+\-.!~|>$])/
+    /\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>]+)|\*\*(\S[\s\S]*?)\*\*|__(\S[\s\S]*?)__|~~(\S[\s\S]*?)~~|\*([^\s*][\s\S]*?)\*|(?<!\w)_([^\s_][\s\S]*?)_(?!\w)|\\([\\`*_{}[\]()#+\-.!~|>$])/
       .source,
   ].join('|'),
   'g',
 )
+
+/** An address in the text, without the punctuation that follows it: a closing bracket is part
+    of it only when it opens there too (`…/wiki/Foo_(bar)`). */
+function addressIn(text: string): string {
+  let end = text.length
+  for (; end > 0; end--) {
+    const last = text[end - 1]!
+    if (last === ')') {
+      const inside = text.slice(0, end)
+      if (inside.split(')').length <= inside.split('(').length) break
+    } else if (!'.,;:!?]}\'"'.includes(last)) break
+  }
+  return text.slice(0, end)
+}
 
 /** Punctuation that sits close against a code span before it. */
 const TIGHT_AFTER = /^[,.:;!?)\]]$/
@@ -247,8 +261,7 @@ function inline(text: string, key = '', root: string | null = null): ReactNode[]
         ),
       )
     } else if (bare !== undefined) {
-      // An address ends before the punctuation that follows it.
-      const address = bare.replace(/[.,;:!?)\]}'"]+$/, '')
+      const address = addressIn(bare)
       out.push(
         <WebLink key={k} url={address}>
           {address}

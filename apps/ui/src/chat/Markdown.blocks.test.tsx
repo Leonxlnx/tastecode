@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+import { cleanup, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../host', () => ({
   host: { available: false, engine: false, send: () => {}, on: () => () => {} },
@@ -10,10 +10,10 @@ const { Markdown } = await import('./Markdown')
 
 /** A reply as it is drawn, whole or while it still arrives. */
 function drawn(text: string, live = false): HTMLElement {
-  const page = document.createElement('div')
-  page.innerHTML = renderToStaticMarkup(<Markdown text={text} live={live} />)
-  return page.querySelector<HTMLElement>('.yl-md')!
+  const { container } = render(<Markdown text={text} live={live} />)
+  return container.querySelector<HTMLElement>('.yl-md')!
 }
+afterEach(cleanup)
 const texts = (page: HTMLElement, selector: string) =>
   [...page.querySelectorAll(selector)].map((el) => el.textContent)
 const codes = (page: HTMLElement) =>
@@ -72,5 +72,30 @@ describe('a table', () => {
     expect(texts(drawn('a | b\n---\n\nmore'), 'th')).toEqual([])
     expect(texts(drawn('Use a | b here\n- one\n- two'), 'li')).toEqual(['one', 'two'])
     expect(texts(drawn('| a | b |\n|---|---|---|'), 'th')).toEqual([])
+  })
+})
+
+describe('an address with parentheses', () => {
+  const links = (text: string) =>
+    [...drawn(text).querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])
+  const wiki = 'https://en.wikipedia.org/wiki/Foo_(bar)'
+
+  it('is whole in a link and in the text', () => {
+    expect(links(`See [Foo](${wiki}) now.`)).toEqual([['Foo', wiki]])
+    expect(links(`See ${wiki}.`)).toEqual([[wiki, wiki]])
+    expect(drawn('[page.tsx](app/(auth)/page.tsx)').textContent).toBe('page.tsx')
+  })
+
+  it('ends before the parenthesis of the sentence around it', () => {
+    expect(links('(see https://x.y/a_(b)).')).toEqual([['https://x.y/a_(b)', 'https://x.y/a_(b)']])
+    expect(links('(at https://x.y/a).')).toEqual([['https://x.y/a', 'https://x.y/a']])
+    expect(drawn('(at https://x.y/a).').textContent).toBe('(at https://x.y/a).')
+  })
+})
+
+describe('a heading', () => {
+  it('keeps a # that is part of its last word', () => {
+    expect(texts(drawn('## Why C#'), 'h3')).toEqual(['Why C#'])
+    expect(texts(drawn('## Closed ##'), 'h3')).toEqual(['Closed'])
   })
 })
