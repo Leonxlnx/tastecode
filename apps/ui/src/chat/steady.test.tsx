@@ -54,6 +54,11 @@ pnpm dev
 \`\`\`\`
 
 Done.`,
+  ranges: `The interval $[0, 1)$ is half open, so 0 is in it and 1 is not, which is why the loop stops.
+
+Use [the helper (new)](src/range.ts) for a range [0, 10) when you index it with items[3].
+
+Take $\\left[a, b\\right)$ for it, and $f(*args)$ then calls it once for each of them.`,
 }
 
 /** Lays a reply out as it arrives, \`size\` characters at a time, and counts how often text that
@@ -114,6 +119,8 @@ describe('the last line of what has arrived', () => {
     ['See [the hook]', 'See '],
     ['See [the hook](src/a', 'See the hook'],
     ['See [a](app/(auth', 'See a'],
+    ['Use [0, 10) with items[3]', 'Use [0, 10) with items'],
+    ['See [the `f)` ho', 'See '],
     ['Text\n-', 'Text'],
     ['Text\n- [ ', 'Text'],
     ['Text\n``', 'Text'],
@@ -132,6 +139,11 @@ describe('the last line of what has arrived', () => {
       'Runs 2*3 = 6 times, or 2 * 3',
       'Matches src/*.ts and **/*.tsx here',
       'As in [1] and [a note] before',
+      'The interval $[0, 1)$ is half open, so 0',
+      'Use range [0, 10) when you index',
+      'Take $\\left[a, b\\right)$ for',
+      'Here $f(*args)$ then',
+      'Here \\(f(*args)\\) then',
       '| a | b |\n|---|---|\n| 1',
       '```ts\nconst a = "**b',
       '```ts\nconst a = 1\n```',
