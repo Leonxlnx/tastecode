@@ -603,6 +603,7 @@ describe('PullRequestService', () => {
   })
 
   it('loads and caches repository metadata options while isolating unavailable sources', async () => {
+    let labels = false
     const run = vi.fn<GhRunner>(async (args) => {
       const endpoint = args[1] ?? ''
       if (endpoint.includes('/collaborators?')) {
@@ -614,7 +615,10 @@ describe('PullRequestService', () => {
       if (endpoint.includes('/assignees?')) {
         return JSON.stringify([{ login: 'Blueemi', type: 'User' }])
       }
-      if (endpoint.includes('/labels?')) throw new Error('labels unavailable')
+      if (endpoint.includes('/labels?')) {
+        if (labels) return JSON.stringify([{ name: 'bug', color: 'd73a4a' }])
+        throw new Error('labels unavailable')
+      }
       if (endpoint.includes('/milestones?')) {
         return JSON.stringify([{ number: 3, title: 'M5 — Visual pass' }])
       }
@@ -626,7 +630,10 @@ describe('PullRequestService', () => {
     const service = new PullRequestService({ run, installed: async () => true, now: () => 100 })
 
     const first = await service.metadataOptions('Blueemi/harness')
+    labels = true
+    // The answer with a list missing is not kept: the next one asks again and has it.
     const second = await service.metadataOptions('Blueemi/harness')
+    const third = await service.metadataOptions('Blueemi/harness')
 
     expect(first).toEqual({
       reviewers: [
@@ -640,8 +647,10 @@ describe('PullRequestService', () => {
       unavailable: ['labels'],
       truncated: false,
     })
-    expect(second).toEqual(first)
-    expect(run).toHaveBeenCalledTimes(5)
+    expect(second.unavailable).toEqual([])
+    expect(second.labels.map((label) => label.name)).toEqual(['bug'])
+    expect(third).toEqual(second)
+    expect(run).toHaveBeenCalledTimes(10)
     expect(run.mock.calls[0]?.[0]).toEqual([
       'api',
       'repos/Blueemi/harness/collaborators?per_page=100&page=1',

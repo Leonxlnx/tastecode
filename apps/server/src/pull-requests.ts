@@ -878,6 +878,8 @@ export class PullRequestService {
         (source) => source.truncated,
       ),
     }
+    // A list GitHub kept back once is asked for again, not missing for the next five minutes.
+    if (unavailable.length > 0) return value
     const now = this.#now()
     writeCache(
       this.#metadataOptionsCache,
