@@ -89,6 +89,8 @@ export const ThemePictureSchema = z.object({
   name: FileNameSchema,
   mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
   bytes: z.number().int().nonnegative(),
+  /** Changes when the picture does, whatever else in the theme stays. */
+  version: z.string().max(64),
 })
 export type ThemePicture = z.infer<typeof ThemePictureSchema>
 

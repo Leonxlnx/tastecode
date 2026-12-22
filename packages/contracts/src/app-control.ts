@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { ThemeIdSchema, ThemeLookSchema, ThemeSelectionSchema } from './themes.js'
+import {
+  ThemeIdSchema,
+  ThemeLookSchema,
+  ThemeProblemSchema,
+  ThemeSelectionSchema,
+} from './themes.js'
 
 /**
  * What a chat's agent may read about the app and the few look and comfort
@@ -90,8 +95,17 @@ export const AppResultSchema = z.discriminatedUnion('ok', [
         after: SettingValueSchema,
       })
       .optional(),
-    /** A theme was used: what was chosen before it (for Undo) and after it. */
-    used: z.object({ before: ThemeSelectionSchema, after: ThemeSelectionSchema }).optional(),
+    /**
+     * A theme was used: what was chosen before it (for Undo) and after it, and what only a window
+     * can find wrong with it (its program does not build, a font is not installed).
+     */
+    used: z
+      .object({
+        before: ThemeSelectionSchema,
+        after: ThemeSelectionSchema,
+        problems: z.array(ThemeProblemSchema).max(20).optional(),
+      })
+      .optional(),
   }),
   z.object({ commandId: z.string().uuid(), ok: z.literal(false), error: z.string().max(500) }),
 ])
