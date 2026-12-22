@@ -132,16 +132,19 @@ installer turns it on with a user environment variable (on Windows `setx HARNESS
 or System Properties › Environment Variables) and then quits and restarts TasteCode. Where it is
 offered, phone access is off until the user turns it on in Settings › Phone. Then a second listener (`HARNESS_PHONE_PORT`, default 4317) accepts WebSockets on `/link` from private, link-local, loopback and tailnet
 (100.64.0.0/10) addresses only, refuses any request carrying an `Origin` header (no page can
-reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_ChaChaPoly_SHA256`,
+reach it), and speaks nothing but a **Noise IK** handshake (`Noise_IK_25519_AESGCM_SHA256`,
 prologue `tastecode-link/1`) until the phone has proved its key. The pairing code is a
 `tastecode://pair` link holding the computer's static X25519 key, its port, its addresses (local
 name, Wi-Fi, Tailscale) and a one-time secret that expires after ten minutes; the first phone to
 present it is registered by its public key, and the code closes. The phone pins the computer's
 key, so no address in the code has to be trusted and nothing can stand in the middle. After the
-handshake each WebSocket message is one ChaCha20-Poly1305 frame, larger than Noise's own 64 KiB
+handshake each WebSocket message is one AES-256-GCM frame, larger than Noise's own 64 KiB
 limit when a history page needs it; a frame that fails authentication closes the link. Both
 implementations (Node's crypto in `apps/server/src/phone-noise.ts`, CryptoKit in
 `apps/mobile/modules/tastecode-link`) reproduce the published cacophony vector byte for byte.
+The cipher is AES-256-GCM because packaged builds run the server inside Electron, whose crypto
+(BoringSSL) has no ChaCha20-Poly1305; the release gate's native proof runs a whole handshake in
+the packaged app.
 
 The server's private key lives in the OS credential store, one per data folder; paired phones
 are stored as public keys in `app_settings`. A phone may call only `PHONE_METHODS`: reading and
@@ -1303,3 +1306,4 @@ registry entry, which is deliberately a good first outside contribution.
 | 2026-12-04 | Drew structural thread events once per frame instead of on arrival; the state is still reduced at once, and an answer or a status event draws early.                                                                                                                                                      |
 | 2026-12-08 | Replaced the classic client (`apps/web`, deleted) with the designer's interface (`apps/ui`) on `dev`: chats, agents and shell signals through a renderer-side engine on the server, terminals, files, git, GitHub and the simulator through his host utility process; light theme only for now.           |
 | 2026-12-11 | Added computer use for agents: TasteCode's own screenshot, click, type, key and scroll tools (Windows driver), off by default, asked per turn (or once with Always), one chat at a time, with Stop.                                                                                                       |
+| 2026-12-18 | Phone link cipher changed from ChaChaPoly to AESGCM (`Noise_IK_25519_AESGCM_SHA256`): Electron's BoringSSL has no ChaCha20-Poly1305, so no phone could link to a packaged build; AES-256-GCM is native on every side and needs no JavaScript cipher.                                                      |

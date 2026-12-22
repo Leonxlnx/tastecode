@@ -5216,10 +5216,10 @@
                   >server or adapter</span
                 >
                 <span class="d"
-                  >Noise IK (X25519, ChaCha20-Poly1305, SHA-256) pinned to the computer's key, which
-                  lives in the OS credential store per data folder; the listener answers only
-                  private, link-local, loopback and 100.64.0.0/10 peers, refuses anything carrying
-                  an Origin header, throttles failed handshakes, and drops a link whose frame fails
+                  >Noise IK (X25519, AES-256-GCM, SHA-256) pinned to the computer's key, which lives
+                  in the OS credential store per data folder; the listener answers only private,
+                  link-local, loopback and 100.64.0.0/10 peers, refuses anything carrying an Origin
+                  header, throttles failed handshakes, and drops a link whose frame fails
                   authentication; Node and CryptoKit both reproduce the published cacophony
                   vector</span
                 ></span
