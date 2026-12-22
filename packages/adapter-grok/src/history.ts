@@ -1,11 +1,15 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { ProviderHistorySession, ProviderHistorySource } from '@harness/contracts'
-import { grokHistoryEvents, record, text } from './history-transcript.js'
+import { grokHistorySteps, record, text } from './history-transcript.js'
 import { liveGrokSessions, type GrokLiveCache } from './live-sessions.js'
 
 export type GrokHistoryOptions = { root?: string }
+
+/** How long reading a session takes the server for itself: a long one takes seconds. */
+const SLICE_MS = 10
 
 /** How the ACP adapter names a Grok chat's thread (adapter-acp: `acp-<agent>-<session>`). */
 const ACP_THREAD = 'acp-grok-'
@@ -140,7 +144,13 @@ export function createGrokHistorySource(options: GrokHistoryOptions = {}): Provi
       )
         return []
       if (updates === undefined && chat === undefined) return []
-      const events = grokHistoryEvents(session, jsonLines(updates ?? ''), jsonLines(chat ?? ''))
+      const events = await inSlices(
+        grokHistorySteps(
+          session,
+          await inSlices(jsonLines(updates ?? '')),
+          await inSlices(jsonLines(chat ?? '')),
+        ),
+      )
       return events.some((event) => event.type === 'item.completed') ? events : []
     },
   }
@@ -174,11 +184,28 @@ function parseRecord(value: string) {
   }
 }
 
-function jsonLines(value: string) {
-  return value.split('\n').flatMap((line) => {
+type SavedRecord = ReturnType<typeof record>
+
+function* jsonLines(value: string): Generator<void, SavedRecord[]> {
+  const records: SavedRecord[] = []
+  for (const line of value.split('\n')) {
     const parsed = parseRecord(line)
-    return Object.keys(parsed).length ? [parsed] : []
-  })
+    if (Object.keys(parsed).length) records.push(parsed)
+    yield
+  }
+  return records
+}
+
+/** Runs a long read a step at a time, and lets other work run every few milliseconds. */
+async function inSlices<Result>(steps: Iterator<void, Result, void>): Promise<Result> {
+  let until = performance.now() + SLICE_MS
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+    if (performance.now() < until) continue
+    await nextTurn()
+    until = performance.now() + SLICE_MS
+  }
 }
 
 function date(value: unknown, fallback: number) {
