@@ -1239,6 +1239,30 @@ describe('a check of a finished turn', () => {
     // Its result is read on the row, so it is whole there.
     expect(f.lastRow().subagent.summary).toHaveLength(9_000 + '- `src/a.ts:1` Wrong. '.length)
     expect(f.store.subagents.get(itemId)).toMatchObject({ check: true, state: 'completed' })
+    expect(f.lastRow().subagent).not.toHaveProperty('changedFiles')
+  })
+
+  it('names the files it changed on its row, however it ends', async () => {
+    const f = fixture()
+    f.state.outcome = { answer: 'No problems found.', changedPaths: ['src/a.ts', 'src/b.ts'] }
+    f.broker.startCheck('parent', check)
+    await settle()
+    end(f)
+    expect(f.lastRow().subagent.changedFiles).toEqual(['src/a.ts', 'src/b.ts'])
+
+    f.state.outcome = { changedPaths: ['src/a.ts'] }
+    const itemId = f.broker.startCheck('parent', check)
+    await settle()
+    f.broker.childEvent('child-2', {
+      type: 'turn.started',
+      turn: { id: 'child-turn', threadId: 'child-2', status: 'running', createdAt: 1 },
+    })
+    expect(f.lastRow().subagent).not.toHaveProperty('changedFiles')
+    await f.broker.stopCheck('parent', itemId)
+    expect(f.lastRow().subagent).toMatchObject({
+      state: 'interrupted',
+      changedFiles: ['src/a.ts'],
+    })
   })
 
   it('answers every approval and question of the checking agent with no', async () => {

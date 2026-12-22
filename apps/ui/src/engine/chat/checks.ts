@@ -1,19 +1,25 @@
 /**
  * Another agent's check of what a turn changed (`chat.check`, `chat.stopCheck`), on the
- * server's `thread.checkTurn`: the agent picked reads the turn's changes and may change
- * nothing. The check itself comes as an item of the chat's log that names the checked turn;
- * the mirror puts it on that turn's end (mirror.ts), wherever the chat is by then.
+ * server's `thread.checkTurn`: the agent picked reads the turn's changes and is told no to
+ * all it asks for. The check itself comes as an item of the chat's log that names the checked
+ * turn; the mirror puts it on that turn's end (mirror.ts), wherever the chat is by then.
  */
 import type { ChatCheck, TurnCheckClientMessage } from '@yolren/contracts'
 import type { Item, Subagent } from '../core/dev'
 import { parseSourceId, sourceId } from '../core/sources'
 import type { Connection, Emit } from '../core/types'
 import { helperOf } from './helpers'
+import { shown } from './items'
 
-/** A check from the item that shows it. */
-export function checkOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent): ChatCheck {
+/** A check from the item that shows it, in a chat that works in `cwd`. */
+export function checkOf(
+  item: Pick<Item, 'id' | 'createdAt'>,
+  agent: Subagent,
+  cwd: string,
+): ChatCheck {
   const { state, at, ms } = helperOf(item, agent)
   const report = agent.summary?.trim()
+  const changed = agent.changedFiles?.map((file) => shown(file, cwd))
   return {
     id: item.id,
     agent: agent.provider ? sourceId({ provider: agent.provider, agent: agent.agent }) : '',
@@ -22,6 +28,7 @@ export function checkOf(item: Pick<Item, 'id' | 'createdAt'>, agent: Subagent): 
     at,
     ...(ms !== undefined ? { ms } : {}),
     ...(report ? { report } : {}),
+    ...(changed?.length ? { changed } : {}),
   }
 }
 

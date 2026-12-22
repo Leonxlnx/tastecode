@@ -84,7 +84,7 @@ export type SubagentChildSpec = {
   effort?: string | undefined
   name?: string | undefined
   task: string
-  /** It looks over a finished turn for the user: it may read, never write. */
+  /** It looks over a finished turn for the user, and is held to reading. */
   check?: true | undefined
 }
 
@@ -1125,6 +1125,9 @@ export class SubagentBroker implements AgentToolsBroker {
   async #stop(live: LiveRun): Promise<void> {
     live.stopRequested = true
     const threadId = live.run.threadId
+    // The row of a check says what it changed, however it ends.
+    if (live.run.check && threadId && live.childTurnId !== undefined)
+      live.changedPaths = this.#host.outcome(threadId, live.childTurnId).changedPaths
     this.#finish(live, 'stopped')
     if (threadId) await this.#host.stopChild(threadId).catch(() => undefined)
   }
@@ -1280,6 +1283,9 @@ export class SubagentBroker implements AgentToolsBroker {
         : {}),
       ...(!finished && attention ? { attention } : {}),
       ...(run.check ? { check: true as const } : {}),
+      ...(run.check && finished && live.changedPaths.length
+        ? { changedFiles: live.changedPaths }
+        : {}),
     }
   }
 

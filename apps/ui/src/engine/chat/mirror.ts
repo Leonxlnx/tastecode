@@ -459,7 +459,8 @@ export class ChatMirror {
   }
 
   private heard(item: Item, done: boolean): void {
-    if (item.subagent?.check) return this.checked(checkOf(item, item.subagent), item.turnId)
+    if (item.subagent?.check)
+      return this.checked(checkOf(item, item.subagent, this.cwd), item.turnId)
     const was = this.devs.get(item.id)
     // Finished is finished: a start that arrives late (again, after a reconnect) changes nothing.
     if (was && !done && was.item.status !== 'started') return

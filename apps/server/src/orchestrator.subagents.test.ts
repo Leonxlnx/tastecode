@@ -908,8 +908,9 @@ describe('having another agent check a turn', { timeout: 30_000 }, () => {
     expect(h.started[1]).toMatchObject({
       provider: 'claude-code',
       workspacePath: h.started[0]!.workspacePath,
-      options: { approval: 'ask', model: 'opus' },
+      options: { approval: 'ask', readOnly: true, model: 'opus' },
     })
+    expect(h.started[0]!.options.readOnly).toBeUndefined()
     expect(h.started[1]!.options.instructions).toContain('Do not change, create or delete files')
     expect(h.started[1]!.options.mcpServers).toBeUndefined()
 
@@ -923,6 +924,22 @@ describe('having another agent check a turn', { timeout: 30_000 }, () => {
     })
     await until(() => h.sessions[1]!.answers.length === 1)
     expect(h.sessions[1]!.answers).toEqual([['write', 'deny']])
+    // The user's own rules for this agent let one edit through; the other was refused.
+    for (const [file, status] of [
+      ['b.ts', 'completed'],
+      ['c.ts', 'failed'],
+    ] as const)
+      h.sessions[1]!.emit({
+        type: 'item.completed',
+        item: {
+          id: file,
+          turnId: 'turn-2',
+          type: 'file_change',
+          status,
+          path: file,
+          createdAt: Date.now(),
+        },
+      })
     h.sessions[1]!.emit({
       type: 'item.completed',
       item: {
@@ -939,7 +956,12 @@ describe('having another agent check a turn', { timeout: 30_000 }, () => {
     expect(subagentRows(h.parentEvents, parent.id).at(-1)).toMatchObject({
       id: itemId,
       turnId,
-      subagent: { check: true, state: 'completed', summary: '- `a.ts:1` It should be 3.' },
+      subagent: {
+        check: true,
+        state: 'completed',
+        summary: '- `a.ts:1` It should be 3.',
+        changedFiles: ['b.ts'],
+      },
     })
 
     // The chat's agent is told nothing of it: only the user's own words go to it.

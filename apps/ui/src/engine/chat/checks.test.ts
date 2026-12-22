@@ -57,7 +57,12 @@ describe('a check of a turn', () => {
     expect(mirror.drain().events).toEqual([{ item: expect.objectContaining({ id: 'turn:t1' }) }])
 
     mirror.apply(
-      check('c1', { state: 'completed', durationMs: 9_000, summary: '- `a.ts:1` Wrong.' }),
+      check('c1', {
+        state: 'completed',
+        durationMs: 9_000,
+        summary: '- `a.ts:1` Wrong.',
+        changedFiles: ['E:\\work\\src\\b.ts', 'E:/other/c.ts'],
+      }),
       11,
     )
     expect(checksOf(mirror)).toEqual([
@@ -69,6 +74,8 @@ describe('a check of a turn', () => {
         at: 3_000,
         ms: 9_000,
         report: '- `a.ts:1` Wrong.',
+        // As the chat's other files are shown: from its folder.
+        changed: ['src/b.ts', 'E:/other/c.ts'],
       },
     ])
   })

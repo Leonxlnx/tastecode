@@ -1,8 +1,8 @@
 /**
  * Having another agent check what a turn changed, on TasteCode's server: the agent you pick
- * reads the changes and may change nothing, and what it found stands under the turn, from
- * where you can send it on to the chat's agent. It starts only when you ask for it, and uses
- * that agent's plan.
+ * reads the changes and is told no to all it asks for, and what it found stands under the
+ * turn, from where you can send it on to the chat's agent. It starts only when you ask for it,
+ * and uses that agent's plan.
  */
 import type { AgentId } from './index'
 
@@ -19,6 +19,8 @@ export type ChatCheck = {
   ms?: number
   /** What it found (Markdown), or why it failed. */
   report?: string
+  /** Files it changed all the same, where your own rules for that agent let it. */
+  changed?: string[]
 }
 
 export type TurnCheckClientMessage =

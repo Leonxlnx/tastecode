@@ -67,6 +67,7 @@ import {
 } from './sdk-runtime.js'
 import { mapClaudeRateLimitEvent, type ProviderLimit } from './limits.js'
 import { asksIn, PERMISSION_MODE } from './permission-mode.js'
+import { readOnlyOptions } from './read-only.js'
 import { ClaudeSubagents } from './subagents.js'
 import { nextCronFire, parseCron, type CronMatch } from './cron.js'
 
@@ -621,6 +622,8 @@ export type ClaudeStartOptions = {
   context?: ProviderContextSettings | undefined
   /** Local plugin folders the session loads, as `--plugin-dir` does; never written to the config folder. */
   plugins?: readonly string[] | undefined
+  /** The session looks and never changes anything, whatever the user's settings allow (read-only.ts). */
+  readOnly?: boolean | undefined
 }
 
 /**
@@ -1865,6 +1868,9 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
             this.#bootstrapReady = bootstrapReady
             bootstrap = await bootstrapReady
           }
+          const readOnly = options.readOnly
+            ? await readOnlyOptions(this.#configDir, this.#workspacePath)
+            : {}
           abort.signal.throwIfAborted()
           const query = this.#createQuery({
             prompt: promptQueue,
@@ -1877,6 +1883,7 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
                 ...(options.model ? { model: options.model } : {}),
                 ...effortOptions,
                 ...codeModeOptions,
+                ...readOnly,
                 systemPrompt: {
                   type: 'preset',
                   preset: 'claude_code',

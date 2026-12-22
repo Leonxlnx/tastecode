@@ -136,6 +136,8 @@ export function claudeCliArgs(options: Options): string[] {
   }
   if (options.sessionId) args.push(`--session-id=${options.sessionId}`)
   if (options.persistSession === false) args.push('--no-session-persistence')
+  if (options.managedSettings)
+    args.push('--managed-settings', JSON.stringify(options.managedSettings))
   if (options.settings !== undefined)
     args.push(
       '--settings',

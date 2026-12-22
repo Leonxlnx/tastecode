@@ -4020,8 +4020,8 @@ export class Orchestrator {
     }
     const workspacePath =
       storedParent.worktreePath ?? resolveWorkspacePath(storedParent.projectPath)
-    // Never a higher access level than the chat that starts it; a check, whose every
-    // question is answered with no, stays at reading.
+    // Never a higher access level than the chat that starts it. A check asks for all it may
+    // not do by itself, and is told no.
     const approval = spec.check
       ? 'ask'
       : (this.#threadApprovals.get(spec.parentThreadId) ??
@@ -4033,6 +4033,7 @@ export class Orchestrator {
     if (!storedParent.worktreePath) this.#assertFolderExists(workspacePath)
     const runtimeOptions: StartOptions = {
       approval,
+      ...(spec.check ? { readOnly: true } : {}),
       ...(spec.agent !== undefined ? { agent: spec.agent } : {}),
       ...(spec.model ? { model: spec.model } : {}),
       ...(spec.effort ? { effort: spec.effort } : {}),
@@ -4118,7 +4119,10 @@ export class Orchestrator {
     const error = items.findLast((item) => item.type === 'error' && item.text?.trim())?.text
     const changedPaths = [
       ...new Set(
-        items.flatMap((item) => (item.type === 'file_change' && item.path ? [item.path] : [])),
+        items.flatMap((item) =>
+          // A failed one was refused, or did not go through.
+          item.type === 'file_change' && item.path && item.status !== 'failed' ? [item.path] : [],
+        ),
       ),
     ]
     return { answer, error, changedPaths }
@@ -7615,6 +7619,9 @@ export class Orchestrator {
       ...(turnOptions.serviceTier ? { serviceTier: turnOptions.serviceTier } : {}),
       ...(stored.agent ? { agent: stored.agent } : {}),
       ...(approval ? { approval } : {}),
+      ...(stored.ephemeral && this.#store.subagents.forThread(threadId)?.check
+        ? { readOnly: true }
+        : {}),
       // Side chats and sub-agents never get the agent tools: one level deep.
       ...(stored.ephemeral || !this.#offersAgentTools(stored.provider)
         ? this.#mcpRuntimeOptions(

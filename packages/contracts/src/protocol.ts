@@ -2482,10 +2482,11 @@ export const methods = {
     result: z.object({}),
   },
   /**
-   * Has another agent look over what one finished turn changed: a sub-agent that may read but
-   * not write, with the turn's request, answer and changes as its task. Its row carries
-   * `subagent.check` and the checked turn's id, and changes as any sub-agent's does. It uses
-   * the user's plan, so only the app's own window may ask for it.
+   * Has another agent look over what one finished turn changed: a sub-agent held to reading,
+   * with the turn's request, answer and changes as its task. Its row carries `subagent.check`
+   * and the checked turn's id, and changes as any sub-agent's does; `subagent.changedFiles`
+   * names what it changed all the same. It uses the user's plan, so only the app's own window
+   * may ask for it.
    */
   'thread.checkTurn': {
     params: z.object({

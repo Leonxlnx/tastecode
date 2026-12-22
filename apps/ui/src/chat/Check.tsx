@@ -1,8 +1,9 @@
 /**
  * Having another agent check what a turn changed (the engine's `chat.check`): beside a turn's
- * Copy and Fork, a menu of the agents that can look at the changes without making any, and
- * under the turn what each found, as the designer's files card. It runs beside the chat with a
- * Stop of its own, and the chat's agent hears of it only through Send to the agent.
+ * Copy and Fork, a menu of the agents that can be held to looking at the changes, and under
+ * the turn what each found, as the designer's files card, with the files it changed all the
+ * same. It runs beside the chat with a Stop of its own, and the chat's agent hears of it only
+ * through Send to the agent.
  *
  * Which agents are offered comes from what each declares: it asks before it writes (Ask
  * first), or it can plan. Styles: styles/features/check.css.
@@ -174,6 +175,10 @@ const CLEAN = /^\W*no problems found\W*$/i
 export const findings = (name: string, report: string) =>
   `${name} checked your changes and found this. Look into each point and fix the ones that hold.\n\n${report}`
 
+/** The files a check changed, where nothing kept its agent from it: the first few by name. */
+const changedLine = (files: string[]) =>
+  `It also changed ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${files.length - 5} more` : ''}.`
+
 /** Each agent's newest check of the turn: asked again, the earlier answer is out of date. */
 const newest = (checks: ChatCheck[]) =>
   checks.filter((one, i) => !checks.slice(i + 1).some((later) => later.agent === one.agent))
@@ -213,7 +218,7 @@ export function CheckCards({
 }
 
 function CheckCard({
-  check: { agent: id, model, state, at, ms, report = '' },
+  check: { agent: id, model, state, at, ms, report = '', changed },
   busy,
   onSay,
   onStop,
@@ -273,6 +278,7 @@ function CheckCard({
           </div>
         )}
         {failed && <p className="f-check__report f-check__why">{report || 'It gave no answer.'}</p>}
+        {changed && <p className="f-check__report f-check__why">{changedLine(changed)}</p>}
       </div>
       {(state === 'running' || found || failed) && (
         <div className="yl-files__tray">

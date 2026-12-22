@@ -208,6 +208,15 @@ describe('what a check shows', () => {
     expect(asked).toMatchObject([{ type: 'chat.check', turn: 'turn:t1', agent: 'two' }])
   })
 
+  it('names the files it changed all the same, whatever it found', () => {
+    cards([check({ report: 'No problems found.', changed: ['b.ts', 'src/c.ts'] })])
+    expect(box.textContent).toContain('It also changed b.ts, src/c.ts.')
+    cards([check({ changed: [1, 2, 3, 4, 5, 6, 7].map((i) => `${i}.ts`) })])
+    expect(box.textContent).toContain('It also changed 1.ts, 2.ts, 3.ts, 4.ts, 5.ts and 2 more.')
+    cards([check()])
+    expect(box.textContent).not.toContain('also changed')
+  })
+
   it('shows each agent’s newest check alone', () => {
     cards([
       check(),
