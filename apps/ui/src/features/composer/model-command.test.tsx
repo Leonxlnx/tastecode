@@ -157,6 +157,26 @@ describe('a command given before the agents have answered', () => {
   })
 })
 
+// The other agents are waited for only so long: a slow one is then there without its models.
+describe('a command for an agent whose models are not known', () => {
+  // It said that the agent has no such model.
+  it('keeps the words and says they are loading while they are read', async () => {
+    await draw([{ ...agent, models: [], modelsState: 'loading' }])
+    await typeIn('/model sonnet-5')
+    await press('Enter')
+    expect(field().textContent).toBe('/model sonnet-5')
+    expect(note()).toBe('The agents are still loading. Try again in a moment.')
+  })
+
+  it('opens the picker when it could not list them', async () => {
+    await draw([{ ...agent, models: [], modelsState: 'failed' }, other])
+    await typeIn('/model sonnet-5')
+    await press('Enter')
+    expect(note() ?? '').not.toContain('no model called')
+    expect(modelButton().getAttribute('aria-expanded')).toBe('true')
+  })
+})
+
 describe('/model in the chat box', () => {
   it('opens the model picker when no model is named', async () => {
     await draw()
