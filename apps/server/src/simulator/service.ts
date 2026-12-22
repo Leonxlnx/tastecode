@@ -68,6 +68,18 @@ export type AgentDeviceOpenResult = {
   readonly quickStart: string
 }
 
+/** What closing a chat's devices did, for the agent that asked. */
+export type SimulatorCloseResult = {
+  /** Devices this chat no longer has open. */
+  readonly closed: readonly string[]
+  readonly shutDown: readonly string[]
+  /** Asked to be shut down, and still on. */
+  readonly leftRunning: readonly { readonly deviceId: string; readonly reason: string }[]
+}
+
+/** The thread of a device the person started with no chat on screen: the window's own, no chat. */
+const NO_CHAT_THREAD = 'panel:window'
+
 export class SimulatorService {
   readonly #dataRoot: string
   readonly #settingsStore: SimulatorSettingsStore
@@ -85,6 +97,8 @@ export class SimulatorService {
   #devices: SimulatorDevice[] = []
   #incompletePlatforms: SimulatorPlatform[] | undefined
   #sessions: SimulatorSession[] = []
+  /** Devices that are starting (`platform:id`), with the threads that asked for one. */
+  #boots = new Map<string, { readonly done: Promise<string>; readonly threads: Set<string> }>()
   #agentLaunchers = new Map<string, string>()
   #tickets: ActiveTicket[] = []
   #revision = 0
@@ -228,7 +242,7 @@ export class SimulatorService {
 
     let effectiveId = device.id
     if (!device.booted) {
-      effectiveId = await this.#host.bootDevice(device)
+      effectiveId = await this.#boot(device, input.threadId)
       await this.#refreshDeviceList()
       const booted = sameDevice(this.#devices, device, effectiveId)
       if (booted) {
@@ -269,22 +283,31 @@ export class SimulatorService {
     return { session, device }
   }
 
+  /** Starts a device once: who asks for it while it starts waits for the same start. */
+  #boot(device: SimulatorDevice, threadId: string): Promise<string> {
+    const key = `${device.platform}:${device.id}`
+    const starting = this.#boots.get(key)
+    if (starting) {
+      starting.threads.add(threadId)
+      return starting.done
+    }
+    const done = this.#host.bootDevice(device).finally(() => this.#boots.delete(key))
+    this.#boots.set(key, { done, threads: new Set([threadId]) })
+    return done
+  }
+
+  /** `shutdown` leaves a device on that another thread has open, or that is the person's phone. */
   async close(input: {
     readonly threadId: string
     readonly deviceId?: string | undefined
     readonly shutdown?: boolean | undefined
-  }): Promise<void> {
+    readonly closedBy?: 'user' | 'agent' | undefined
+  }): Promise<SimulatorCloseResult> {
     const matching = this.#sessions.filter(
       (entry) =>
         entry.threadId === input.threadId &&
         (input.deviceId === undefined || entry.deviceId === input.deviceId),
     )
-    if (matching.length === 0) {
-      if (input.shutdown && input.deviceId) {
-        await this.shutdown(input.deviceId)
-      }
-      return
-    }
     const matchingKeys = new Set(matching.map((entry) => `${entry.threadId}\0${entry.deviceId}`))
     this.#sessions = this.#sessions.filter(
       (entry) => !matchingKeys.has(`${entry.threadId}\0${entry.deviceId}`),
@@ -292,17 +315,26 @@ export class SimulatorService {
     for (const session of matching) {
       await this.#releaseAgentSessionFor(session.threadId, session.deviceId)
     }
-    if (input.shutdown) {
-      for (const session of matching) {
-        const stillOpenElsewhere = this.#sessions.some(
-          (other) => other.deviceId === session.deviceId,
-        )
-        if (!stillOpenElsewhere) {
-          await this.shutdown(session.deviceId, session.platform)
-        }
+    const shutDown: string[] = []
+    const leftRunning: { deviceId: string; reason: string }[] = []
+    // A device this chat has not open (any more) is asked for by its id.
+    const asked: ReadonlyArray<{ deviceId: string; platform?: SimulatorPlatform }> =
+      matching.length === 0 && input.deviceId !== undefined
+        ? [{ deviceId: input.deviceId }]
+        : matching
+    for (const { deviceId, platform } of input.shutdown ? asked : []) {
+      const physical = this.#devices.some((device) => device.id === deviceId && device.physical)
+      if (this.#sessions.some((other) => other.deviceId === deviceId)) {
+        leftRunning.push({ deviceId, reason: 'Another chat or the user still has it open.' })
+      } else if (physical && input.closedBy === 'agent') {
+        leftRunning.push({ deviceId, reason: 'It is the user’s own phone; only they turn it off.' })
+      } else {
+        await this.shutdown(deviceId, platform)
+        shutDown.push(deviceId)
       }
     }
-    await this.#publishState()
+    if (matching.length > 0) await this.#publishState()
+    return { closed: matching.map((session) => session.deviceId), shutDown, leftRunning }
   }
 
   async closeThreadSessions(threadId: string): Promise<void> {
@@ -513,6 +545,14 @@ export class SimulatorService {
     return { device, png }
   }
 
+  /** The devices other chats have open, for an agent that looks for one. */
+  devicesInOtherChats(threadId: string): string[] {
+    const others = this.#sessions.filter(
+      (entry) => entry.threadId !== threadId && entry.threadId !== NO_CHAT_THREAD,
+    )
+    return [...new Set(others.map((entry) => entry.deviceId))]
+  }
+
   sessionsForThread(threadId: string): SimulatorSession[] {
     return this.#sessions.filter((entry) => entry.threadId === threadId)
   }
@@ -549,21 +589,7 @@ export class SimulatorService {
         )
       }
     } else {
-      const candidates = this.#devices.filter(
-        (candidate) => input.platform === undefined || candidate.platform === input.platform,
-      )
-      if (candidates.length === 0) {
-        throw new Error(
-          input.platform
-            ? `No ${input.platform} simulators were found. Call device_list to see why.`
-            : 'No simulators or emulators were found. Call device_list to see why.',
-        )
-      }
-      const platforms = new Set(candidates.map((candidate) => candidate.platform))
-      if (input.platform === undefined && platforms.size > 1) {
-        throw new Error('Both iOS and Android devices are available; pass platform or deviceId.')
-      }
-      target = candidates.find((candidate) => candidate.booted) ?? candidates[0]!
+      target = this.#deviceFor(input.threadId, input.platform)
     }
 
     const opened = await this.open({
@@ -595,6 +621,47 @@ export class SimulatorService {
       agentDevice: { command, targetArgs, session },
       quickStart: agentDeviceQuickStart(opened.device, command),
     }
+  }
+
+  /**
+   * The device of an agent that named none: one its chat has open, else a running one that is
+   * free, else one that is off. A phone on the cable and a device another chat works in are
+   * never taken without their id.
+   */
+  #deviceFor(threadId: string, platform: SimulatorPlatform | undefined): SimulatorDevice {
+    const candidates = this.#devices.filter(
+      (candidate) => platform === undefined || candidate.platform === platform,
+    )
+    if (candidates.length === 0) {
+      throw new Error(
+        platform
+          ? `No ${platform} simulators were found. Call device_list to see why.`
+          : 'No simulators or emulators were found. Call device_list to see why.',
+      )
+    }
+    const users = (device: SimulatorDevice) => [
+      ...this.#sessions
+        .filter((session) => session.deviceId === device.id)
+        .map((session) => session.threadId),
+      ...(this.#boots.get(`${device.platform}:${device.id}`)?.threads ?? []),
+    ]
+    const own = candidates.findLast((device) => users(device).includes(threadId))
+    if (own) return own
+    const inUse = (device: SimulatorDevice) => users(device).some((user) => user !== NO_CHAT_THREAD)
+    const free = candidates.filter((device) => !device.physical && !inUse(device))
+    if (free.length === 0) {
+      const choices = candidates.map(
+        (device) =>
+          `${device.name} (deviceId "${device.id}") ${device.physical ? 'is the user’s own phone on a cable' : 'is in use by another chat'}`,
+      )
+      throw new Error(
+        `No simulator or emulator is free: ${choices.join('; ')}. To use one of these anyway, ask the user first, then pass its deviceId.`,
+      )
+    }
+    if (new Set(free.map((device) => device.platform)).size > 1) {
+      throw new Error('Both iOS and Android devices are available; pass platform or deviceId.')
+    }
+    return free.find((device) => device.booted) ?? free[0]!
   }
 
   async agentScreenshot(input: {
