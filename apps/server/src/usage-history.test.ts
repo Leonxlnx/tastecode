@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -15,6 +16,7 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import path from 'node:path'
 import { readClaudeUsageHistory } from '@harness/adapter-claude-code'
+import { CODEX_USAGE_HISTORY } from '@harness/adapter-codex'
 import {
   DEFAULT_ACCOUNT_ID,
   type ProviderId,
@@ -1321,6 +1323,65 @@ describe('local usage history', () => {
     expect(history.sources.find((source) => source.provider === 'codex')?.sessionCount).toBe(0)
   })
 
+  it('reads an archive again whose reader was corrected, and only that one', async () => {
+    const root = temporaryDirectory()
+    const codexRoot = path.join(root, 'codex')
+    const claudeRoot = path.join(root, 'claude')
+    const cacheFile = path.join(root, 'cache', 'usage.json')
+    writeCodexRollout(path.join(codexRoot, 'session.jsonl'), 'codex-session', 1_000)
+    mkdirSync(claudeRoot, { recursive: true })
+    writeJsonLines(path.join(claudeRoot, 'session.jsonl'), [
+      claudeAssistantRecord({
+        id: 'message',
+        model: 'claude-sonnet-4-5',
+        sessionId: 'claude-session',
+        input: 100,
+        output: 10,
+      }),
+    ])
+    const scans: string[][] = []
+    const service = () =>
+      new UsageHistoryService({
+        cacheFile,
+        sourceRoots: {
+          'claude-code': claudeRoot,
+          codex: codexRoot,
+          grok: path.join(root, 'missing-grok.jsonl'),
+          opencode: path.join(root, 'missing-opencode'),
+        },
+        scanRunner: async (request, onProgress) => {
+          const result = await runUsageHistoryScan(request, onProgress)
+          scans.push(result.files.map((file) => file.provider).sort())
+          return result
+        },
+        now: () => new Date('2026-08-08T12:00:00.000Z'),
+      })
+    const scanned = await settledHistory(service(), 'all')
+    await settledHistory(service(), 'all')
+    expect(scans).toEqual([['claude-code', 'codex'], []])
+
+    // As an earlier version left it: the same files, read by the first Codex reader.
+    const saved = JSON.parse(readFileSync(cacheFile, 'utf8')) as { files: CachedUsageFile[] }
+    writeFileSync(
+      cacheFile,
+      JSON.stringify({
+        ...saved,
+        files: saved.files.map(({ revision: _revision, ...file }) => ({
+          ...file,
+          entries: file.entries.map((entry) => ({
+            ...entry,
+            tokens: {
+              ...entry.tokens,
+              ...(file.provider === 'codex' ? { processedTokens: 9_999_999 } : {}),
+            },
+          })),
+        })),
+      }),
+    )
+    expect((await settledHistory(service(), 'all')).totals).toEqual(scanned.totals)
+    expect(scans.at(-1)).toEqual(['codex'])
+  })
+
   it('migrates a per-message v7 cache in place without reparsing any file', async () => {
     const root = temporaryDirectory()
     const claudeRoot = path.join(root, 'claude')
@@ -1683,6 +1744,68 @@ describe('usage history of provider accounts', () => {
     ])
   })
 
+  describe('a chat carried to another account', () => {
+    /** Carries the rollout as the adapter does: the same file at the same place, made later. */
+    async function carried(from: 'default' | 'work', ranOn = 0) {
+      const root = temporaryDirectory()
+      const folders = {
+        default: path.join(root, 'codex', 'sessions'),
+        work: path.join(root, 'accounts', 'codex', 'work', 'sessions'),
+      }
+      const to = from === 'default' ? 'work' : 'default'
+      const original = path.join(folders[from], 'rollout-chat.jsonl')
+      const copy = path.join(folders[to], 'rollout-chat.jsonl')
+      writeCodexRollout(original, 'chat', 1_000)
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      mkdirSync(folders[to], { recursive: true })
+      copyFileSync(original, copy)
+      if (ranOn > 0) {
+        appendFileSync(
+          copy,
+          `${JSON.stringify(
+            codexTokenRecord('2026-08-08T10:30:00.000Z', {
+              input_tokens: 1_000 + ranOn,
+              output_tokens: 100,
+            }),
+          )}\n`,
+        )
+      }
+      const service = usageService({
+        cacheFile: path.join(root, 'cache', 'usage.json'),
+        sourceRoots: { codex: folders.default, 'claude-code': path.join(root, 'missing-claude') },
+        accountHomes: () => [
+          { provider: 'codex', accountId: 'work', home: path.join(root, 'accounts/codex/work') },
+        ],
+        now: () => new Date('2026-08-08T12:00:00.000Z'),
+      })
+      const all = await settledHistory(service, '7d')
+      const alone = async (accountId: string) =>
+        (await service.history('7d', false, { provider: 'codex', accountId })).totals
+          .processedTokens
+      return {
+        total: all.totals.processedTokens,
+        sessions: all.sessionCount,
+        default: await alone(DEFAULT_ACCOUNT_ID),
+        work: await alone('work'),
+      }
+    }
+
+    it('counts once, for the account it ran on', async () => {
+      const once = { total: 1_100, sessions: 1 }
+      expect(await carried('default')).toEqual({ ...once, default: 1_100, work: 0 })
+      expect(await carried('work')).toEqual({ ...once, default: 0, work: 1_100 })
+    })
+
+    it('counts what it used after the move for the new account', async () => {
+      expect(await carried('default', 500)).toEqual({
+        total: 1_600,
+        sessions: 1,
+        default: 1_100,
+        work: 500,
+      })
+    })
+  })
+
   it('counts a file that two folders share once, for the default account', async () => {
     const root = temporaryDirectory()
     const home = path.join(root, 'codex')
@@ -1830,6 +1953,7 @@ describe('usage history of provider accounts', () => {
     const file = (accountId: unknown) => ({
       path: path.join(root, 'work.jsonl'),
       provider: 'codex',
+      revision: CODEX_USAGE_HISTORY.revision,
       accountId,
       mtimeMs: 1,
       size: 1,
@@ -2100,6 +2224,7 @@ function uncompactedFixtureFiles(root: string) {
     {
       path: path.join(root, 'codex.jsonl'),
       provider: 'codex',
+      revision: CODEX_USAGE_HISTORY.revision,
       mtimeMs: 1,
       size: 1,
       entries: [

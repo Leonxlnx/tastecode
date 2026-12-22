@@ -554,6 +554,9 @@ export function startServer(
     onUsageChanged: (provider, accountId) =>
       push.broadcast('usage.changed', accountId ? { provider, accountId } : { provider }),
     onLimitsChanged: (source) => push.broadcast('usage.limits', { source }),
+    // Its next message names the model the chat shows, so the chat must show this one.
+    onModelSwitched: (threadId, model) =>
+      adoptTurnSettings(threadId, { ...store.threadSettings(threadId), model }),
     providerBinary: async (provider) => (await providerService).providerBinary(provider),
     defaultSkillsRoot: defaultSkillsRoot(),
     onModelsChanged: (provider, agent, accountId) =>

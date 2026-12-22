@@ -15,6 +15,7 @@ import {
   type ProviderRuntime,
   type SavedSession,
   type StartOptions,
+  type SwitchedModel,
   type TurnOptions,
 } from './runtime-loader.js'
 import { existsSync, statSync } from 'node:fs'
@@ -83,7 +84,7 @@ import { VISUAL_FORMAT_INSTRUCTIONS } from './visual-format.js'
 import { LimitResets, openInFreshFolder, sweepResetFolders } from './limit-reset.js'
 import { LOCAL_SKILL_CAPABILITIES, listLocalSkills, mergeSkills } from './skill-inventory.js'
 import { isDefaultSkillId, loadDefaultSkills, type DefaultSkills } from './default-skills.js'
-import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint } from './store.js'
+import type { ProviderAccountSnapshotKind, Store, StoredCheckpoint, StoredThread } from './store.js'
 import {
   carryUncommittedChanges,
   createWorktree,
@@ -823,6 +824,7 @@ export class Orchestrator {
   #onUsageChanged: (provider: ProviderId, accountId?: AccountId) => void
   #onLimitsChanged: (source: ProviderLimitSource) => void
   #onModelsChanged: (provider: ProviderId, agent: string | undefined, accountId?: AccountId) => void
+  #onModelSwitched: (threadId: string, model: string) => void
   #onLifecycle: (threadId: string, lifecycle: ThreadLifecycle) => void
   #onLifecycleScheduleChanged: (hint?: LifecycleScheduleHint) => void
   #inboxProjections = new Map<string, InboxProjection>()
@@ -937,6 +939,8 @@ export class Orchestrator {
         agent: string | undefined,
         accountId?: AccountId,
       ) => void
+      /** An agent moved a chat to another model of its list by itself. */
+      onModelSwitched?: (threadId: string, model: string) => void
       onLifecycle?: (threadId: string, lifecycle: ThreadLifecycle) => void
       onLifecycleScheduleChanged?: (hint?: LifecycleScheduleHint) => void
       mcpConfig?: McpConfigStore
@@ -1090,6 +1094,7 @@ export class Orchestrator {
     this.#onUsageChanged = handlers.onUsageChanged ?? (() => {})
     this.#onLimitsChanged = handlers.onLimitsChanged ?? (() => {})
     this.#onModelsChanged = handlers.onModelsChanged ?? (() => {})
+    this.#onModelSwitched = handlers.onModelSwitched ?? (() => {})
     this.#onLifecycle = handlers.onLifecycle ?? (() => {})
     this.#onLifecycleScheduleChanged = handlers.onLifecycleScheduleChanged ?? (() => {})
     this.#mcpConfig = handlers.mcpConfig ?? new McpConfigStore()
@@ -1168,6 +1173,7 @@ export class Orchestrator {
         write: (value) => this.#store.setModelListSnapshot(value),
       },
       binary: handlers.providerBinary,
+      onBinaryChanged: (provider) => this.#controls.cliChanged(provider),
     })
     this.#providerBinary = handlers.providerBinary
     this.#defaultScope = {
@@ -1234,6 +1240,7 @@ export class Orchestrator {
       snapshot: snapshot('models'),
       // Every account runs the same CLI, so its lists follow the same binary.
       binary: this.#providerBinary,
+      onBinaryChanged: () => controls.cliChanged(provider),
     })
     return { accountId, controls, modelLists, modelListAccounts: new Map() }
   }
@@ -1257,12 +1264,12 @@ export class Orchestrator {
     return accountId === DEFAULT_ACCOUNT_ID ? undefined : accountId
   }
 
-  /** The default account's controls for a provider, then those of its accounts in use. */
-  #everyScope(provider: ProviderId): ProviderControls[] {
-    const controls = [this.#controls]
+  /** The default account's scope for a provider, then those of its accounts in use. */
+  #everyScope(provider: ProviderId): AccountScope[] {
+    const scopes = [this.#defaultScope]
     for (const [key, scope] of this.#accountScopes)
-      if (key.startsWith(accountScopeKey(provider, ''))) controls.push(scope.controls)
-    return controls
+      if (key.startsWith(accountScopeKey(provider, ''))) scopes.push(scope)
+    return scopes
   }
 
   #voiceRequests = new Map<string, AbortController>()
@@ -2059,8 +2066,8 @@ export class Orchestrator {
 
   /** TasteCode's project servers reach every account's chats, so every account's list is stale. */
   #projectMcpConfigChanged(provider: ProviderId, projectPath: string): void {
-    for (const controls of this.#everyScope(provider))
-      controls.projectMcpConfigChanged(provider, projectPath)
+    for (const scope of this.#everyScope(provider))
+      scope.controls.projectMcpConfigChanged(provider, projectPath)
   }
 
   async reloadMcpServers(provider: ProviderId, projectPath: string): Promise<void> {
@@ -2603,6 +2610,32 @@ export class Orchestrator {
       .catch((error: unknown) =>
         this.#onLog(`Could not read the sign-in again: ${errorMessage(error)}`),
       )
+  }
+
+  /**
+   * The id the chat's model list has for a model its agent named by its own: a list may show an
+   * alias. Undefined when the list has no such model or is not read yet; a chat set to a model
+   * outside its list would run on the default one. Clients list models for the active account
+   * only: a chat on another one whose list was never read has the list the picker shows.
+   */
+  #listedModel(
+    { provider, agent, accountId }: StoredThread,
+    model: SwitchedModel,
+  ): string | undefined {
+    const scope = this.#threadScope({ provider, accountId: sourceAccount(agent, accountId) })
+    const models =
+      scope?.modelLists.peek(provider, agent) ??
+      (agent === undefined ? this.#heldModelList(provider) : undefined) ??
+      []
+    const same =
+      models.find((entry) => entry.id === model.id) ??
+      models.find(
+        (entry) =>
+          model.family !== undefined &&
+          entry.family === model.family &&
+          entry.generation === model.generation,
+      )
+    return same?.id
   }
 
   /** Spends a reset the account earned, in its own folder; absent, the default account's. */
@@ -5584,7 +5617,7 @@ export class Orchestrator {
     return this.#trackProviderTerminal(
       target,
       this.#terminals.run(key, command, os.homedir(), columns, rows, environment),
-      account?.id,
+      account?.id ?? DEFAULT_ACCOUNT_ID,
     )
   }
 
@@ -5630,12 +5663,14 @@ export class Orchestrator {
   /**
    * Installs, updates and sign-ins run as `provider`, `provider:agent` or
    * `update:provider` terminals. Whatever they changed, the source may list
-   * other models once they exit.
+   * other models once they exit, and may be signed in as someone else. A sign-in
+   * is one account's; an install or update is every account's, which all run the
+   * same CLI.
    */
-  #trackProviderTerminal(target: string, terminalId: string, accountId?: AccountId): string {
+  #trackProviderTerminal(target: string, terminalId: string, signIn?: AccountId): string {
     const source = providerTerminalSource(target)
     if (source)
-      this.#providerTerminals.set(terminalId, accountId ? { ...source, accountId } : source)
+      this.#providerTerminals.set(terminalId, signIn ? { ...source, accountId: signIn } : source)
     return terminalId
   }
 
@@ -5643,10 +5678,12 @@ export class Orchestrator {
     const source = this.#providerTerminals.get(terminalId)
     if (!source) return
     this.#providerTerminals.delete(terminalId)
-    const modelLists = source.accountId
-      ? this.#accountScopes.get(accountScopeKey(source.provider, source.accountId))?.modelLists
-      : this.#modelLists
-    modelLists?.invalidate(source.provider, source.agent)
+    for (const scope of this.#everyScope(source.provider)) {
+      if (source.accountId && (scope.accountId ?? DEFAULT_ACCOUNT_ID) !== source.accountId) continue
+      scope.modelLists.invalidate(source.provider, source.agent)
+      scope.controls.cliChanged(source.provider)
+    }
+    this.#invalidateBackgroundSources()
   }
 
   /**
@@ -8213,6 +8250,12 @@ export class Orchestrator {
     })
     session.onSignedOut?.(() => {
       if (this.#threads.get(thread.id)?.session === session) this.#signInRefused(thread.id)
+    })
+    session.onModelSwitched?.((model) => {
+      const stored = this.#store.thread(thread.id)
+      if (this.#threads.get(thread.id)?.session !== session || !stored) return
+      const listed = this.#listedModel(stored, model)
+      if (listed) this.#onModelSwitched(thread.id, listed)
     })
     session.on('event', (event) => {
       if (this.#threads.get(thread.id)?.session === session && this.#store.thread(thread.id)) {

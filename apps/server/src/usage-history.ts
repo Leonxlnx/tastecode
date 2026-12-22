@@ -88,6 +88,10 @@ export type CachedUsageFile = {
   accountId?: AccountId
   mtimeMs: number
   size: number
+  /** When the file was made in this folder; absent in an index saved before this was kept. */
+  createdMs?: number
+  /** The version of the adapter's reader the entries come from; absent for the first. */
+  revision?: number
   entries: LocalUsageRecord[]
   /** Where the last read of an append-only log stopped, so the next one reads only what follows. */
   checkpoint?: UsageCheckpoint
@@ -104,6 +108,7 @@ export type UsageCache = {
 type UsageFile = UsageArchiveFile<LocalUsageRecord> & {
   provider: ProviderId
   accountId?: AccountId
+  revision?: number
 }
 
 export type SourceState = {
@@ -549,7 +554,9 @@ export class UsageHistoryService {
     allHarness: readonly StoredUsageEvent[],
     account: UsageHistoryAccount | undefined,
   ): UsageHistoryFigures {
-    const files = (this.#cache?.files ?? []).filter((file) => providerOffered(file.provider))
+    const files = countCarriedSessionsOnce(
+      (this.#cache?.files ?? []).filter((file) => providerOffered(file.provider)),
+    )
     const harness = allHarness.filter((event) => providerOffered(event.provider))
     const harnessEntries = harnessUsageRecords(harness, this.#archived())
     const wanted = account && accountKey(account.provider, account.accountId)
@@ -863,6 +870,8 @@ async function parseUsageFile(
     ...(file.accountId === undefined ? {} : { accountId: file.accountId }),
     mtimeMs: file.mtimeMs,
     size: file.size,
+    ...(file.createdMs === undefined ? {} : { createdMs: file.createdMs }),
+    ...(file.revision === undefined ? {} : { revision: file.revision }),
   }
   if (!file.readFrom) {
     return {
@@ -1011,12 +1020,13 @@ export async function loadUsageCache(filePath: string): Promise<LoadedUsageCache
     const uncompacted = value.version === UNCOMPACTED_CACHE_VERSION
     if ((value.version === CACHE_VERSION || uncompacted) && isCachedUsageFiles(value.files)) {
       const cachedProviders = new Set(value.files.map((file) => file.provider))
+      const files = value.files.filter(readByCurrentReader)
       const cache: UsageCache = {
         version: CACHE_VERSION,
         generatedAt: typeof value.generatedAt === 'number' ? value.generatedAt : 0,
         files: uncompacted
-          ? value.files.map((file) => ({ ...file, entries: compactUsageRecords(file.entries) }))
-          : value.files.map(withValidCheckpoint),
+          ? files.map((file) => ({ ...file, entries: compactUsageRecords(file.entries) }))
+          : files.map(withValidCheckpoint),
         sources: Array.isArray(value.sources)
           ? mergeSources(value.sources)
           : emptySources().map((source) => ({
@@ -1027,12 +1037,129 @@ export async function loadUsageCache(filePath: string): Promise<LoadedUsageCache
           ? value.warnings.filter((warning): warning is string => typeof warning === 'string')
           : [],
       }
-      return { cache, current: !uncompacted }
+      return { cache, current: !uncompacted && files.length === value.files.length }
     }
   } catch {
     // A missing or interrupted cache write is equivalent to a cold start.
   }
   return { cache: emptyUsageCache(), current: false }
+}
+
+/** Whether a file's entries hold: an adapter that corrected its reader wants them read again. */
+function readByCurrentReader({ provider, revision }: CachedUsageFile): boolean {
+  const source = LOCAL_USAGE_SOURCES.find((candidate) => candidate.provider === provider)
+  return (revision ?? 1) === (source?.revision ?? 1)
+}
+
+type AccountRecords = Pick<CachedUsageFile, 'provider' | 'accountId' | 'entries'>
+
+/**
+ * Leaves out what a session's log in one account's folder repeats from another's.
+ * Carrying a chat to another account can copy its log there as it is, under the
+ * same session id. The folder that had the session first counts it in full, any
+ * other only what its own log holds beyond that.
+ */
+function countCarriedSessionsOnce(files: readonly CachedUsageFile[]): readonly AccountRecords[] {
+  // Most computers have one account per provider: nothing to compare then.
+  const accounts = new Map<ProviderId, Set<AccountId>>()
+  for (const file of files) {
+    let known = accounts.get(file.provider)
+    if (!known) accounts.set(file.provider, (known = new Set()))
+    known.add(file.accountId ?? DEFAULT_ACCOUNT_ID)
+  }
+  const split = new Set([...accounts].filter(([, ids]) => ids.size > 1).map(([id]) => id))
+  if (split.size === 0) return files
+
+  /** Every session of a split provider, with each account's files that hold some of it. */
+  const sessions = new Map<string, Map<AccountId, Set<CachedUsageFile>>>()
+  for (const file of files) {
+    if (!split.has(file.provider)) continue
+    const accountId = file.accountId ?? DEFAULT_ACCOUNT_ID
+    for (const { sessionId } of file.entries) {
+      const key = `${file.provider}\u0000${sessionId}`
+      let holders = sessions.get(key)
+      if (!holders) sessions.set(key, (holders = new Map()))
+      const held = holders.get(accountId)
+      if (held) held.add(file)
+      else holders.set(accountId, new Set([file]))
+    }
+  }
+  const carried = new Set<string>()
+  const counted: AccountRecords[] = []
+  for (const [key, holders] of sessions) {
+    if (holders.size < 2) continue
+    carried.add(key)
+    const [provider, sessionId] = key.split('\u0000') as [ProviderId, string]
+    const seen = new Map<string, TokenCounts>()
+    // Accounts whose files are equally old, or of unknown age, keep the scan's order.
+    const firstFirst = [...holders]
+      .map(([accountId, held]) => ({
+        accountId,
+        held,
+        since: Math.min(...[...held].map((file) => file.createdMs ?? 0)),
+      }))
+      .sort((a, b) => a.since - b.since)
+    for (const { accountId, held } of firstFirst) {
+      const own = compactUsageRecords(
+        [...held].flatMap((file) => file.entries.filter((entry) => entry.sessionId === sessionId)),
+      )
+      const entries: LocalUsageRecord[] = []
+      for (const entry of own) {
+        const usage = usageKey(entry)
+        const prior = seen.get(usage)
+        if (prior && processedTokens(entry.tokens) <= processedTokens(prior)) continue
+        seen.set(usage, entry.tokens)
+        entries.push(prior ? { ...entry, tokens: tokensBeyond(entry.tokens, prior) } : entry)
+      }
+      counted.push({
+        provider,
+        ...(accountId === DEFAULT_ACCOUNT_ID ? {} : { accountId }),
+        entries,
+      })
+    }
+  }
+  if (carried.size === 0) return files
+  return [
+    ...files.map((file): AccountRecords => {
+      if (!split.has(file.provider)) return file
+      const isCarried = (entry: LocalUsageRecord) =>
+        carried.has(`${file.provider}\u0000${entry.sessionId}`)
+      if (!file.entries.some(isCarried)) return file
+      return { ...file, entries: file.entries.filter((entry) => !isCarried(entry)) }
+    }),
+    ...counted,
+  ]
+}
+
+/** What a session's longer log counts beyond a shorter one with the same beginning. */
+function tokensBeyond(tokens: TokenCounts, prior: TokenCounts): TokenCounts {
+  const beyond = (count: number, counted: number) => Math.max(count - counted, 0)
+  return {
+    uncachedInputTokens: beyond(tokens.uncachedInputTokens, prior.uncachedInputTokens),
+    cachedInputTokens: beyond(tokens.cachedInputTokens, prior.cachedInputTokens),
+    cacheWrite5mInputTokens: beyond(tokens.cacheWrite5mInputTokens, prior.cacheWrite5mInputTokens),
+    cacheWrite1hInputTokens: beyond(tokens.cacheWrite1hInputTokens, prior.cacheWrite1hInputTokens),
+    outputTokens: beyond(tokens.outputTokens, prior.outputTokens),
+    reasoningTokens: beyond(tokens.reasoningTokens, prior.reasoningTokens),
+    providerReportedCostUsd: beyond(tokens.providerReportedCostUsd, prior.providerReportedCostUsd),
+    ...(tokens.observedInputTokens === undefined
+      ? {}
+      : { observedInputTokens: beyond(tokens.observedInputTokens, observedInputTokens(prior)) }),
+    ...(tokens.processedTokens === undefined
+      ? {}
+      : { processedTokens: beyond(tokens.processedTokens, processedTokens(prior)) }),
+  }
+}
+
+/** The records no usage figure can tell apart share this key. */
+function usageKey(entry: LocalUsageRecord): string {
+  return [
+    entry.date,
+    entry.model,
+    entry.sessionId,
+    entry.longContext,
+    entry.tokens.providerReportedCostUsd > 0,
+  ].join('\u0000')
 }
 
 /**
@@ -1046,13 +1173,7 @@ export async function loadUsageCache(filePath: string): Promise<LoadedUsageCache
 export function compactUsageRecords(entries: readonly LocalUsageRecord[]): LocalUsageRecord[] {
   const merged = new Map<string, LocalUsageRecord>()
   for (const entry of entries) {
-    const key = [
-      entry.date,
-      entry.model,
-      entry.sessionId,
-      entry.longContext,
-      entry.tokens.providerReportedCostUsd > 0,
-    ].join('\u0000')
+    const key = usageKey(entry)
     const prior = merged.get(key)
     merged.set(
       key,
@@ -1109,6 +1230,8 @@ function isCachedUsageFile(value: unknown): value is CachedUsageFile {
     (file['accountId'] === undefined || AccountIdSchema.safeParse(file['accountId']).success) &&
     nonNegativeNumber(file['mtimeMs']) &&
     nonNegativeNumber(file['size']) &&
+    (file['createdMs'] === undefined || nonNegativeNumber(file['createdMs'])) &&
+    (file['revision'] === undefined || nonNegativeNumber(file['revision'])) &&
     Array.isArray(file['entries']) &&
     file['entries'].every(isLocalUsageRecord),
   )
@@ -1295,8 +1418,9 @@ async function discoverSource(
   source: UsageHistorySource<ProviderId, LocalUsageRecord>,
   { root, accountId }: UsageSourceRoot,
 ): Promise<SourceState & { label: string; files: UsageFile[] }> {
-  const { provider, label } = source
+  const { provider, label, revision } = source
   const account = accountId === undefined ? {} : { accountId }
+  const reader = revision === undefined ? {} : { revision }
   try {
     const archive = await source.discover(root)
     return {
@@ -1304,7 +1428,7 @@ async function discoverSource(
       ...account,
       label,
       available: archive.available,
-      files: archive.files.map((file) => ({ ...file, provider, ...account })),
+      files: archive.files.map((file) => ({ ...file, provider, ...account, ...reader })),
     }
   } catch {
     return { provider, ...account, label, available: false, files: [] }
