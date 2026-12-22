@@ -113,6 +113,8 @@ export const ThemeSchema = z.object({
   problems: z.array(ThemeProblemSchema).max(100),
   /** The theme's file as it is on disk, for an editor. */
   source: z.string().max(THEME_LIMITS.fileBytes),
+  /** Where that file is in the themes folder, `tokyo-rain/theme.json`; the app's own have none. */
+  path: z.string().max(400).optional(),
 })
 export type Theme = z.infer<typeof ThemeSchema>
 
