@@ -1018,11 +1018,12 @@ export function startServer(
   })
   startWork.add('starting schedules', () => schedules.start())
   startWork.add('looking for agents', async () => (await providerService()).prewarmProviders())
-  startWork.add(READING_SAVED_CHATS, () => startProviderHistory())
   // A previous run killed mid-session leaves git believing in checkouts that
   // are gone. Clearing that up at startup means the next session on that path
-  // starts instead of failing with a message about our own leftovers.
+  // starts instead of failing with a message about our own leftovers. Before the saved
+  // chats: reading those takes minutes on some computers.
   startWork.add('tidying worktrees', () => orchestrator.recoverWorktrees())
+  startWork.add(READING_SAVED_CHATS, () => startProviderHistory())
   startWork.add(
     'protecting checkpoints',
     () => (checkpointProtection = orchestrator.protectStoredCheckpoints()),
