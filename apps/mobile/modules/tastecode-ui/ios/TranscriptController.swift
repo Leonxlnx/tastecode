@@ -695,6 +695,18 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, Tr
     schedule()
   }
 
+  /// Asks again for pictures that did not load: a dropped link is no reason to give up on them.
+  func retryImages() {
+    let missing = model.missingImages.union(RemoteImages.shared.failures())
+    guard !missing.isEmpty else { return }
+    model.forgetMissingImages()
+    RemoteImages.shared.forgetFailures()
+    for (row, layout) in layouts where !layout.images.isDisjoint(with: missing) {
+      dirty.insert(row)
+    }
+    schedule()
+  }
+
   private func imageSizes() -> ImageSizes {
     var sizes = ImageSizes()
     for (key, image) in model.images { sizes.loaded[key] = image.size }
@@ -911,6 +923,7 @@ final class RemoteImages {
   func failed(_ key: String) -> Bool { failed.contains(key) }
   func sizes() -> [String: CGSize] { images.mapValues(\.size) }
   func failures() -> Set<String> { failed }
+  func forgetFailures() { failed = [] }
 
   func load(_ url: URL, done: @escaping () -> Void) {
     let key = url.absoluteString

@@ -184,6 +184,11 @@ final class AppModel {
     }
   }
 
+  /// Lets pictures be asked for again that the computer could not give.
+  func forgetMissingImages() {
+    if !missingImages.isEmpty { missingImages = [] }
+  }
+
   /// Fire-and-report: runs a request and hands any failure to `onError`.
   func perform(_ action: [String: Any], onError: @escaping (String) -> Void) {
     Task {

@@ -87,6 +87,8 @@ final class ChatController: UIViewController {
 
   /// What the bars were last drawn from.
   private var applied: (meta: ThreadMetaView?, open: Bool)?
+  /// Whether the link was open then, so each time it opens is seen once.
+  private var linked = false
 
   /// UIKit runs this again whenever the chat's setup or the link changes, and
   /// on its own passes: the bars change only when those did.
@@ -94,6 +96,8 @@ final class ChatController: UIViewController {
     super.updateProperties()
     let meta = store.meta
     let open = model.link?.phase == .open
+    if open, !linked { transcript.retryImages() }
+    linked = open
     if let applied, applied.meta == meta, applied.open == open { return }
     applied = (meta, open)
     title = meta?.title ?? ""
