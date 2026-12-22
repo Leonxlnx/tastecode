@@ -1,0 +1,724 @@
+/* Themes (features/themes): their small pictures, the gallery in Settings › Appearance and the
+   editor beside the app. */
+
+/* ── a theme as a small picture of the app (ThemePicture.tsx) ──
+   Everything in it is in the picture's own colours (--tp-*), whatever theme the page is in. */
+.yl-tp {
+  position: relative;
+  display: grid;
+  grid-template-columns: 23% minmax(0, 1fr);
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--tp-side);
+  container-type: inline-size;
+}
+
+.yl-tp i {
+  display: block;
+  font-style: normal;
+}
+
+.yl-tp__side {
+  display: flex;
+  flex-direction: column;
+  gap: 3.4cqw;
+  padding: 6cqw 3cqw 0 4cqw;
+}
+
+.yl-tp__side i {
+  position: relative;
+  height: 1.8cqw;
+  border-radius: 1cqw;
+  background: var(--tp-row);
+  opacity: 0.55;
+}
+
+.yl-tp__side i[data-short] {
+  width: 62%;
+}
+
+.yl-tp__side i[data-on] {
+  background: var(--tp-text);
+  opacity: 0.9;
+}
+
+/* The page is the app's card: inset from the window's edge, its corners the theme's. */
+.yl-tp__page {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 5cqw;
+  margin: 1.8cqw 1.8cqw 1.8cqw 0;
+  padding: 0 0 4cqw;
+  overflow: hidden;
+  border-radius: calc(4cqw * var(--tp-round));
+  background: var(--tp-page);
+}
+
+/* The wallpaper, under the shade the theme lays behind its text (as `.yl-backdrop--theme`). */
+.yl-tp__wall {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+
+.yl-tp__wall :is(canvas, img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.yl-tp__wall > canvas {
+  opacity: 0;
+  transition: opacity 320ms var(--ease-out);
+}
+
+.yl-tp__wall > canvas[data-ready] {
+  opacity: 1;
+}
+
+.yl-tp__wall .yl-backdrop {
+  z-index: 0;
+}
+
+.yl-tp__page > .yl-tp__wall::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 44% 64% at 50% 52%,
+    color-mix(in srgb, var(--tp-page) var(--tp-shade), transparent) 0%,
+    color-mix(in srgb, var(--tp-page) calc(var(--tp-shade) * 0.88), transparent) 50%,
+    color-mix(in srgb, var(--tp-page) calc(var(--tp-shade) * 0.35), transparent) 100%
+  );
+}
+
+/* What was asked, in its bubble at the right, and two lines of the answer. */
+.yl-tp__chat {
+  display: flex;
+  flex-direction: column;
+  gap: 2.8cqw;
+  width: 64%;
+}
+
+.yl-tp__chat i {
+  height: 1.8cqw;
+  border-radius: 1cqw;
+  background: var(--tp-soft);
+}
+
+.yl-tp__chat i[data-short] {
+  width: 58%;
+}
+
+.yl-tp__chat i[data-from='you'] {
+  align-self: flex-end;
+  width: 42%;
+  height: 6.4cqw;
+  margin-bottom: 1.4cqw;
+  border-radius: 3.2cqw;
+  background: var(--tp-on);
+}
+
+.yl-tp__prompt {
+  position: relative;
+  width: 72%;
+  height: 11cqw;
+  border-radius: 3.4cqw;
+  background: var(--tp-prompt);
+  box-shadow: 0 0 0 0.5px var(--tp-edge);
+}
+
+.yl-tp__send {
+  position: absolute;
+  right: 2.2cqw;
+  bottom: 2.2cqw;
+  width: 6.6cqw;
+  height: 6.6cqw;
+  border-radius: 2cqw;
+  background: var(--tp-text);
+}
+
+/* ── the gallery ── */
+
+.yl-themes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px 14px;
+  margin-top: 12px;
+}
+
+.yl-theme {
+  position: relative;
+  min-width: 0;
+}
+
+.yl-theme__tile {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: 100%;
+  color: var(--nd-text-2);
+  font: 500 12.5px / 16px var(--font-ui);
+  text-align: left;
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-theme__frame {
+  display: block;
+  overflow: hidden;
+  border-radius: 12px;
+  corner-shape: squircle;
+  outline: 0.5px solid rgb(var(--yl-fg) / 12%);
+  outline-offset: -0.5px;
+  transition: box-shadow 180ms var(--ease-out);
+}
+
+.yl-theme__name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 16px;
+  padding-left: 2px;
+}
+
+.yl-theme__name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yl-theme__tile:hover:not(:disabled),
+.yl-theme[data-on] .yl-theme__tile {
+  color: var(--nd-text);
+}
+
+.yl-theme[data-on] .yl-theme__frame {
+  box-shadow:
+    0 0 0 2px var(--nd-main-bg),
+    0 0 0 3.5px var(--nd-text);
+}
+
+.yl-theme__tile:focus-visible {
+  outline: none;
+}
+
+.yl-theme__tile:focus-visible .yl-theme__frame {
+  box-shadow:
+    0 0 0 2px var(--nd-main-bg),
+    0 0 0 3.5px var(--th-outline, var(--nd-text-2));
+}
+
+.yl-theme__tile:disabled {
+  cursor: default;
+}
+
+.yl-theme__look {
+  flex: none;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The first tile: the shape of a picture with nothing in it yet. */
+.yl-tp[data-new] {
+  display: grid;
+  grid-template-columns: 1fr;
+  place-items: center;
+  background: rgb(var(--yl-fg) / 5%);
+  color: var(--nd-text-2);
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.yl-theme__tile:hover .yl-tp[data-new] {
+  background: rgb(var(--yl-fg) / 8%);
+  color: var(--nd-text);
+}
+
+/* A file that cannot be read has nothing to show. */
+.yl-tp[data-broken] {
+  background: rgb(var(--yl-fg) / 5%);
+}
+
+/* What else can be done with one of the person's own, on its picture while the pointer is there. */
+.yl-theme__more {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  corner-shape: squircle;
+  background: var(--yl-paper);
+  color: var(--nd-text);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.yl-theme:hover .yl-theme__more,
+.yl-theme[data-menu] .yl-theme__more,
+.yl-theme__more:focus-visible {
+  opacity: 1;
+}
+
+.yl-theme__more:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+/* One sentence under the pictures: a theme that was deleted, or a file with a mistake in it. */
+.yl-themes__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 14px 0 0 2px;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 18px var(--font-ui);
+  user-select: text;
+}
+
+.yl-themes__note > .yl-set__btn {
+  margin: -3px 0;
+  color: var(--nd-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-tp__wall > canvas,
+  .yl-theme__frame {
+    transition: none;
+  }
+}
+
+/* ── the editor, beside the app ──
+   The room it takes at the window's right edge is `--yl-side` (panel.css). */
+.yl-tune {
+  position: absolute;
+  z-index: 2;
+  top: var(--nd-head-h);
+  right: var(--nd-card-inset);
+  bottom: var(--nd-card-inset);
+  display: flex;
+  flex-direction: column;
+  width: 296px;
+  overflow: hidden;
+  border-radius: var(--yl-r-panel);
+  corner-shape: squircle;
+  outline: none;
+  background: var(--nd-main-bg);
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+  user-select: none;
+  animation: yl-tune-in 320ms var(--nd-glide, ease);
+  -webkit-app-region: no-drag;
+}
+
+@keyframes yl-tune-in {
+  from {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yl-tune {
+    animation: none;
+  }
+}
+
+.yl-tune__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 12px 10px 8px 16px;
+}
+
+.yl-tune__name {
+  flex: 1;
+  min-width: 0;
+  margin-left: -6px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 8px;
+  corner-shape: squircle;
+  outline: none;
+  background: transparent;
+  color: var(--nd-text);
+  font: 600 15px / 20px var(--font-ui);
+  letter-spacing: -0.005em;
+  text-overflow: ellipsis;
+  user-select: text;
+  transition: background-color var(--dur-hover) ease;
+}
+
+.yl-tune__name:hover,
+.yl-tune__name:focus {
+  background: rgb(var(--yl-fg) / 5%);
+}
+
+.yl-tune__head .nd-top__icon:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.yl-tune__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 0;
+  padding: 6px 16px 20px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.yl-tune__body > .yl-seg {
+  flex: none;
+}
+
+.yl-tune__body > .yl-seg > .yl-seg__tab {
+  flex: 1;
+  justify-content: center;
+}
+
+.yl-tune__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.yl-tune__title {
+  margin: 0 0 8px;
+  color: var(--nd-text);
+  font: 500 13px / 18px var(--font-ui);
+}
+
+.yl-tune__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 34px;
+  margin: 0;
+}
+
+.yl-tune__row > span:first-child {
+  flex: none;
+}
+
+.yl-tune__row input[type='range'] {
+  width: 148px;
+}
+
+.yl-tune__pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 148px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  background: rgb(var(--yl-fg) / 5%);
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+  text-align: left;
+  transition: background-color var(--dur-hover) ease;
+}
+
+.yl-tune__pick > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yl-tune__pick:hover,
+.yl-tune__pick[aria-expanded='true'] {
+  background: rgb(var(--yl-fg) / 8%);
+}
+
+.yl-tune__pick:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 1px;
+}
+
+.yl-tune__letters {
+  font-size: 13px;
+  line-height: 16px;
+}
+
+/* ── a colour ── */
+
+.yl-col__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+}
+
+.yl-col__head {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  color: var(--nd-text);
+  font: 400 13px / 18px var(--font-ui);
+  text-align: left;
+}
+
+.yl-col__swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  corner-shape: squircle;
+  box-shadow: inset 0 0 0 1px rgb(var(--yl-fg) / 16%);
+}
+
+.yl-col__head:focus-visible {
+  outline: none;
+}
+
+.yl-col__head:focus-visible .yl-col__swatch {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 2px;
+}
+
+.yl-col__value {
+  width: 84px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  corner-shape: squircle;
+  outline: none;
+  background: transparent;
+  color: var(--nd-text-2);
+  font: 400 12.5px / 18px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: text;
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease;
+}
+
+.yl-col__value:hover,
+.yl-col__value:focus {
+  background: rgb(var(--yl-fg) / 5%);
+  color: var(--nd-text);
+}
+
+.yl-col__note {
+  margin: 0 0 6px 34px;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+}
+
+.yl-col__picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 12px;
+}
+
+.yl-col__plane {
+  position: relative;
+  height: 132px;
+  border-radius: 10px;
+  corner-shape: squircle;
+  outline: none;
+  background:
+    linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent),
+    var(--col-hue);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.yl-col__plane i {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  translate: -50% -50%;
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 3px rgb(0 0 0 / 35%);
+  pointer-events: none;
+}
+
+.yl-col__plane:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--nd-main-bg),
+    0 0 0 3.5px var(--nd-text);
+}
+
+.yl-col__hue {
+  width: 100%;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+}
+
+.yl-col__hue::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+
+.yl-col__hue::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 35%);
+  appearance: none;
+}
+
+.yl-col__hue:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+/* ── the wallpapers to choose from ── */
+
+.yl-walls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 8px;
+  margin-bottom: 10px;
+}
+
+.yl-walls__one {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  color: var(--nd-text-2);
+  font: 400 12px / 16px var(--font-ui);
+  text-align: left;
+  transition: color var(--dur-hover) ease;
+}
+
+.yl-walls__one > span:last-child {
+  overflow: hidden;
+  padding-left: 1px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yl-walls__one:hover,
+.yl-walls__one[aria-pressed='true'] {
+  color: var(--nd-text);
+}
+
+.yl-walls__frame {
+  position: relative;
+  isolation: isolate;
+  display: block;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 9px;
+  corner-shape: squircle;
+  outline: 0.5px solid rgb(var(--yl-fg) / 12%);
+  outline-offset: -0.5px;
+}
+
+.yl-walls__one[aria-pressed='true'] .yl-walls__frame {
+  box-shadow:
+    0 0 0 1.5px var(--nd-main-bg),
+    0 0 0 3px var(--nd-text);
+}
+
+.yl-walls__one:focus-visible {
+  outline: none;
+}
+
+.yl-walls__one:focus-visible .yl-walls__frame {
+  box-shadow:
+    0 0 0 1.5px var(--nd-main-bg),
+    0 0 0 3px var(--nd-text-2);
+}
+
+.yl-walls__pick {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(var(--yl-fg) / 5%);
+}
+
+/* ── its foot ── */
+
+.yl-tune__foot {
+  flex: none;
+  padding: 10px 12px 12px;
+  border-top: 0.5px solid var(--nd-line);
+}
+
+.yl-tune__ask {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+}
+
+.yl-tune__ask > span:first-child {
+  flex: 1;
+  padding-left: 4px;
+}
+
+.yl-tune__gap {
+  flex: 1;
+}
+
+.yl-tune__ask .yl-set__btn {
+  height: 28px;
+}
+
+.yl-tune__ask .yl-set__btn[data-icon] {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  padding: 0;
+}
+
+.yl-tune__ask .yl-set__btn[data-ink] {
+  padding: 0 14px;
+}
+
+.yl-tune__ask .yl-set__btn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.yl-tune__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 4px 10px;
+  color: var(--nd-text-2);
+  font: 400 12px / 17px var(--font-ui);
+  user-select: text;
+}
+
+.yl-tune__note > .yl-set__btn {
+  margin: -3px 0;
+  color: var(--nd-text);
+}

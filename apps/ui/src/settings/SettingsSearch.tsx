@@ -20,7 +20,6 @@ export type SearchEntry = { label: string; words?: string }
  */
 export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
   general: [
-    { label: 'Appearance', words: 'theme dark light system mode colour' },
     { label: 'Notifications', words: 'alerts sound finished needs you' },
     { label: 'Send a test', words: 'notification try' },
     { label: 'Chat', words: 'composer message' },
@@ -30,6 +29,9 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Welcome steps', words: 'first start onboarding welcome show again intro' },
   ],
   appearance: [
+    { label: 'Theme', words: 'appearance dark light system mode colour look' },
+    { label: 'Make your own', words: 'theme custom editor colours font corners' },
+    { label: 'High contrast', words: 'theme accessibility readable' },
     {
       label: 'Background',
       words: 'wallpaper backdrop gradient animated pattern picture image photo',
@@ -38,9 +40,10 @@ export const SEARCH_INDEX: Record<SettingsSection, SearchEntry[]> = {
     { label: 'Motion', words: 'moving animated alive breathes still wallpaper' },
     { label: 'Behind chats', words: 'chat wallpaper gradient quiet background' },
     { label: 'Effect', words: 'grain dither drift texture' },
-    { label: 'Look', words: 'pattern style colour hue saturation' },
-    { label: 'Motion and strength', words: 'speed amount reach detail angle' },
-    { label: 'Follow the pointer', words: 'mouse cursor' },
+    {
+      label: 'Fine tuning',
+      words: 'pattern style colour hue saturation speed amount reach detail angle pointer mouse',
+    },
   ],
   agents: [
     { label: 'Agents', words: 'accounts providers claude codex grok plan' },

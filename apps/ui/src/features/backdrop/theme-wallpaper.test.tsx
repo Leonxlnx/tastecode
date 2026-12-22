@@ -143,7 +143,7 @@ describe('the background under a theme', () => {
   })
 
   it('says in a sentence when it is not drawn', async () => {
-    expect(page.textContent).toContain('The wallpaper of your theme.')
+    expect(page.querySelector('.yl-bg__hint')).toBeNull()
     await act(async () =>
       wallpaperFound(rain, [
         { file: 'rain.glsl', key: 'line 3', reason: '"nope": undeclared', kind: 'error' },

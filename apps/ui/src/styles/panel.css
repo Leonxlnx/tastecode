@@ -3,7 +3,7 @@
   --yl-panel-fit: clamp(
     320px,
     var(--yl-panel-w, 440px),
-    calc(100vw - var(--nd-rail-now, var(--nd-rail-w)) - 460px)
+    calc(100vw - var(--nd-rail-now, var(--nd-rail-w)) - var(--yl-side, 0px) - 460px)
   );
   --yl-add-bg: rgb(var(--yl-add-rgb) / 8%);
   --yl-del-bg: rgb(var(--yl-del-rgb) / 7%);
@@ -66,7 +66,7 @@
 .nd .nd-views {
   right: max(
     calc(var(--yl-controls-w) + var(--nd-card-inset) + 36px),
-    calc(var(--yl-panel-now, var(--yl-panel-col)) + var(--nd-card-inset))
+    calc(var(--yl-panel-now, var(--yl-panel-col)) + var(--yl-side, 0px) + var(--nd-card-inset))
   );
 }
 
@@ -652,7 +652,7 @@
   z-index: 4;
   top: var(--nd-head-h);
   bottom: var(--nd-card-inset);
-  right: var(--yl-panel-now, var(--yl-panel-col));
+  right: calc(var(--yl-panel-now, var(--yl-panel-col)) + var(--yl-side, 0px));
   width: var(--nd-card-inset);
   cursor: col-resize;
   -webkit-app-region: no-drag;
@@ -4725,5 +4725,23 @@ button.yl-ask__key:hover {
   .yl-find__more,
   .yl-find__count {
     display: none;
+  }
+}
+
+/* Room at the window's right edge for a theme being edited (features/themes/ThemeEditor.tsx): the page
+   and the right panel give it up; the window's own buttons stay in their corner, over it. */
+.nd {
+  --yl-side: 0px;
+  padding-right: var(--yl-side);
+  transition: padding-right 320ms var(--nd-glide);
+}
+
+.nd[data-editing] {
+  --yl-side: 304px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nd {
+    transition: none;
   }
 }

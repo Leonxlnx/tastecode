@@ -429,6 +429,38 @@
   justify-content: center;
 }
 
+/* A pattern's single parts, folded away under its presets. */
+.yl-bg__fine > summary {
+  justify-content: space-between;
+  border-radius: var(--yl-r-control);
+  corner-shape: squircle;
+  color: var(--nd-text-2);
+  list-style: none;
+  cursor: pointer;
+}
+
+.yl-bg__fine > summary::-webkit-details-marker {
+  display: none;
+}
+
+.yl-bg__fine > summary:hover {
+  color: var(--nd-text);
+}
+
+.yl-bg__fine > summary:focus-visible {
+  outline: 1.5px solid var(--nd-text);
+  outline-offset: -1px;
+}
+
+.yl-bg__fine > summary .nd-icon,
+.yl-bg__fine > summary svg {
+  transition: rotate 200ms var(--ease-out);
+}
+
+.yl-bg__fine[open] > summary svg {
+  rotate: 180deg;
+}
+
 /* A continuous value: a slider with its number (Strength, Amount, Blur). */
 .yl-bg__slide {
   display: flex;

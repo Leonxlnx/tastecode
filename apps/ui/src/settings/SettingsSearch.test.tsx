@@ -79,7 +79,7 @@ describe('Settings search index', () => {
   it('finds a setting by the words a person would type', () => {
     const where = (query: string) =>
       searchSettings(query, pages).map((hit) => `${hit.section}:${hit.label}`)
-    expect(where('dark')).toContain('general:Appearance')
+    expect(where('dark')).toContain('appearance:Theme')
     expect(where('wallpaper')).toContain('appearance:Background')
     expect(where('mcp')).toContain('connections:Every agent’s servers')
     expect(where('sign in')[0]).toMatch(/^(agents:Add account|github:GitHub)/)
@@ -104,8 +104,8 @@ describe('Settings search index', () => {
 describe('Settings search field', () => {
   it('lists matches grouped by page and never moves the page by typing', () => {
     type('theme')
-    expect(found()).toContain('Appearance')
-    expect(page.querySelector('.yl-set__group')?.textContent).toBe('General')
+    expect(found()).toContain('Theme')
+    expect(page.querySelector('.yl-set__group')?.textContent).toBe('Appearance')
     expect(shown()).toBe('About')
     expect(picked).toEqual([])
   })
@@ -116,7 +116,7 @@ describe('Settings search field', () => {
   })
 
   it('opens the page on Enter and again on a press, and clears the field', () => {
-    type('theme')
+    type('send a test')
     press('Enter')
     expect(shown()).toBe('General')
     expect(picked).toEqual(['general'])
