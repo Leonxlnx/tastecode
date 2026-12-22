@@ -799,11 +799,8 @@ describe('chat.open', () => {
     transport.emitState('reconnecting')
     transport.emitState('open')
     await wait()
-    expect(asked('thread.history').map((params) => 'peek' in params && params.peek)).toEqual([
-      false,
-      true,
-      false,
-    ])
+    const peeks = asked('thread.history').map((one) => (one as { peek?: boolean }).peek === true)
+    expect(peeks).toEqual([false, true, false])
   })
 
   it('reads a chat ahead without the server taking it for read, once', async () => {
