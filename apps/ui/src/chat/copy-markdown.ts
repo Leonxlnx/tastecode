@@ -82,7 +82,9 @@ function stepsBlock(tools: Tool[], turn: Turn | undefined, cwd: string): string 
   const edited: ChatFile[] = []
   for (const tool of tools) {
     if (tool.tool === 'run')
-      lines.push(`- Ran ${inlineCode(commandLine(tool.title))}${OUTCOME[tool.state]}`)
+      lines.push(
+        `- Ran ${inlineCode(commandLine(tool.full ?? tool.detail ?? tool.title))}${OUTCOME[tool.state]}`,
+      )
     else if (tool.tool === 'agent')
       lines.push(`- Started a helper: ${tool.helper?.task ?? tool.title}${OUTCOME[tool.state]}`)
     else if (tool.tool === 'edit') {

@@ -27,7 +27,9 @@ const items: ChatItem[] = [
     kind: 'tool',
     tool: 'run',
     name: 'Bash',
-    title: 'pnpm test\n--watch=false',
+    title: 'Run',
+    detail: 'pnpm test …',
+    full: 'pnpm test\n--watch=false',
     state: 'failed',
   },
   {
