@@ -814,6 +814,9 @@ export function createChatService(deps: {
     await load(chat)
   }
 
+  /** A chat nothing on screen shows stays unread on the server, however often it is read. */
+  const unseen = (chat: Open): { peek?: true } => (chat.shown ? {} : { peek: true })
+
   /** Reads a chat's newest turns and what waits in it, then shows it. */
   function load(chat: Open): Promise<void> {
     return tracked(chat, loadNow)
@@ -827,7 +830,11 @@ export function createChatService(deps: {
     chat.queueWhileRead = undefined
     try {
       const [history, settings, asked] = await Promise.all([
-        request('thread.history', { threadId, page: { turnLimit: NEWEST_TURNS } }),
+        request('thread.history', {
+          threadId,
+          ...unseen(chat),
+          page: { turnLimit: NEWEST_TURNS },
+        }),
         request('thread.settings', { threadId }).catch((): ThreadSettings => ({})),
         request('thread.queue', { threadId }).then(heardQueue, () => undefined),
       ])
@@ -922,7 +929,7 @@ export function createChatService(deps: {
     chat.queueWhileRead = undefined
     try {
       const [tail, asked] = await Promise.all([
-        request('thread.history', { threadId, afterSeq: cursor }),
+        request('thread.history', { threadId, ...unseen(chat), afterSeq: cursor }),
         request('thread.queue', { threadId }).then(heardQueue, () => undefined),
       ])
       const queue = newestQueue(chat, asked)

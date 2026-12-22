@@ -786,6 +786,26 @@ describe('chat.open', () => {
     expect(asked('thread.history')).toHaveLength(3)
   })
 
+  it('leaves a chat unread that is read again while nothing shows it', async () => {
+    const { service, transport, asked } = engine()
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: false })
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait()
+    service.handle({ type: 'chat.shown', chat: 'th-1', shown: true })
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait()
+    expect(asked('thread.history').map((params) => 'peek' in params && params.peek)).toEqual([
+      false,
+      true,
+      false,
+    ])
+  })
+
   it('reads a chat whole when events came on top of what it missed unseen', async () => {
     const { service, transport, asked } = engine({
       'thread.history': (params: { afterSeq?: number }) => ({
