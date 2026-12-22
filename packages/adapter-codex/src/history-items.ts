@@ -54,6 +54,20 @@ function toolAttachments(content: unknown): string[] {
   return attachments(content).filter((reference) => !reference.startsWith('data:'))
 }
 
+/** What Codex keeps for the model or itself between the steps: nothing the chat shows. */
+const CONTEXT = new Set([
+  // The tools offered to the model and a changed reasoning effort.
+  'additional_tools',
+  'configuration_update',
+  // A Git snapshot taken before each turn, and a shortened conversation, saved encrypted.
+  'ghost_snapshot',
+  'compaction',
+  'compaction_summary',
+])
+export function isContext(payload: Value): boolean {
+  return CONTEXT.has(String(payload.type))
+}
+
 function message(payload: Value, base: Base, role: 'user' | 'assistant'): HistoryItem[] {
   const images = attachments(payload.content)
   const phase = payload.phase ?? payload.channel
@@ -337,9 +351,6 @@ export function responseItem(payload: Value, base: Base, output?: unknown): Hist
     }
     case 'function_call_output':
     case 'custom_tool_call_output':
-    // The tools offered to the model and a changed reasoning effort: context, not activity.
-    case 'additional_tools':
-    case 'configuration_update':
       return []
     case 'web_search_call':
       return [

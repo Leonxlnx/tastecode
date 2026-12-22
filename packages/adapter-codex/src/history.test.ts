@@ -677,6 +677,117 @@ describe('native Codex history', () => {
     expect(events.at(-1)).toMatchObject({ turnId: 'second-turn', status: 'interrupted' })
   })
 
+  describe('a rollout of a Codex before 0.100, which marks no turns', () => {
+    const said = (role: 'user' | 'assistant', text: string) =>
+      response({
+        type: 'message',
+        role,
+        content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }],
+      })
+    /** One turn as Codex 0.80 to 0.98 saved it: the prompt twice, and no turn records. */
+    const turnOf = (prompt: string, answer: string) => [
+      said('user', '<environment_context>\n  <cwd>/project</cwd>\n</environment_context>'),
+      said('user', prompt),
+      event({ type: 'user_message', message: prompt }),
+      response({ type: 'ghost_snapshot', ghost_commit: { id: 'abc' } }),
+      record('turn_context', { cwd: '/project', model: 'gpt-5' }),
+      event({ type: 'agent_reasoning', text: `Thinking about ${prompt}` }),
+      said('assistant', answer),
+      event({ type: 'agent_message', message: answer }),
+    ]
+    const shape = (events: DomainEvent[]) => {
+      const turns: Array<{ said: string[]; status?: string }> = []
+      for (const entry of events) {
+        if (entry.type === 'turn.started') turns.push({ said: [] })
+        else if (entry.type === 'item.completed' && entry.item.type === 'message')
+          turns.at(-1)!.said.push(entry.item.text ?? '')
+        else if (entry.type === 'turn.completed') turns.at(-1)!.status = entry.status
+      }
+      return turns
+    }
+
+    it('gives each prompt a turn of its own', async () => {
+      const { source } = await store([
+        ...turnOf('First', 'One'),
+        ...turnOf('Second', 'Two'),
+        ...turnOf('Second', 'Again two'),
+      ])
+      const events = await source.read((await source.list())[0]!)
+      expect(shape(events)).toEqual([
+        { said: ['First', 'One'], status: 'completed' },
+        { said: ['Second', 'Two'], status: 'completed' },
+        { said: ['Second', 'Again two'], status: 'completed' },
+      ])
+      expect(items(events).filter((entry) => entry.type === 'unknown')).toEqual([])
+    })
+
+    it('says a turn was stopped where the rollout says so', async () => {
+      const { source } = await store([
+        ...turnOf('First', 'One'),
+        event({ type: 'turn_aborted', reason: 'interrupted' }),
+        ...turnOf('Second', 'Two'),
+      ])
+      expect(shape(await source.read((await source.list())[0]!))).toEqual([
+        { said: ['First', 'One'], status: 'interrupted' },
+        { said: ['Second', 'Two'], status: 'completed' },
+      ])
+    })
+
+    it('keeps the turns apart that a newer Codex added to it, and a steer inside its turn', async () => {
+      const { source } = await store([
+        ...turnOf('First', 'One'),
+        event({ type: 'task_started', turn_id: 'named' }),
+        said('user', 'Second'),
+        event({ type: 'user_message', message: 'Second' }),
+        said('assistant', 'Working'),
+        said('user', 'Also this'),
+        event({ type: 'user_message', message: 'Also this' }),
+        said('assistant', 'Two'),
+        event({ type: 'task_complete', turn_id: 'named' }),
+      ])
+      expect(shape(await source.read((await source.list())[0]!))).toEqual([
+        { said: ['First', 'One'], status: 'completed' },
+        { said: ['Second', 'Working', 'Also this', 'Two'], status: 'completed' },
+      ])
+    })
+
+    it('leaves out the turns the user took back', async () => {
+      const { source } = await store([
+        ...turnOf('First', 'One'),
+        ...turnOf('Wrong ask', 'Discarded'),
+        ...turnOf('Wrong again', 'Discarded too'),
+        event({ type: 'thread_rolled_back', num_turns: 2 }),
+        ...turnOf('Right ask', 'Kept'),
+      ])
+      expect(shape(await source.read((await source.list())[0]!)).map(({ said }) => said)).toEqual([
+        ['First', 'One'],
+        ['Right ask', 'Kept'],
+      ])
+    })
+  })
+
+  it('leaves out turns with ids that the user took back, also beside turns stored locally', async () => {
+    const turnOf = (id: string, prompt: string) => [
+      event({ type: 'task_started', turn_id: id }),
+      event({ type: 'user_message', message: prompt }),
+      event({ type: 'agent_message', message: `${prompt}: done` }),
+      event({ type: 'task_complete', turn_id: id }),
+    ]
+    const { source } = await store([
+      ...turnOf('a', 'Kept'),
+      ...turnOf('b', 'Withdrawn'),
+      event({ type: 'thread_rolled_back', num_turns: 1 }),
+      ...turnOf('c', 'After'),
+    ])
+    const session = (await source.list())[0]!
+    for (const localTurnIds of [undefined, new Set(['b'])])
+      expect(
+        items(await source.read(session, localTurnIds ? { localTurnIds } : undefined)).map(
+          ({ text }) => text,
+        ),
+      ).toEqual(['Kept', 'Kept: done', 'After', 'After: done'])
+  })
+
   describe('a rollout that goes on from another one', () => {
     const [PARENT, CHILD, EDITED] = [
       '01a1a489-6770-7312-b2bc-dd7f815b0180',

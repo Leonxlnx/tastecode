@@ -1,6 +1,6 @@
 import type { DomainEvent, Item, ProviderHistorySession, Turn } from '@harness/contracts'
 import { object, timestamp } from './history-values.js'
-import { historyItem, responseItem, type HistoryItem } from './history-items.js'
+import { historyItem, isContext, responseItem, type HistoryItem } from './history-items.js'
 import { turnDiff } from './turn-diff.js'
 
 type RecordValue = Record<string, unknown>
@@ -16,6 +16,8 @@ type SavedTurn = {
   completedAt?: number
   status?: 'completed' | 'failed' | 'interrupted'
   entries: Entry[]
+  /** It holds work or an answer, so what the user says next begins another turn. */
+  answered?: true
 }
 
 /**
@@ -44,6 +46,13 @@ export function codexHistoryParser(session: ProviderHistorySession, turnPrefix =
    */
   const innerTurns = new Map<string, string>()
   let current: SavedTurn | undefined
+  /** Turns opened so far, withdrawn ones too: one without an id is named after its place. */
+  let opened = 0
+  /** Codex 0.100 and later says when a turn starts and ends, and which one a record is in. */
+  let lifecycle = false
+  /** What the user typed is there as events; other user messages can be context Codex added. */
+  let typed = false
+  const unnamed = (saved: SavedTurn) => saved.id.startsWith(`${turnPrefix}:turn:`)
   function turn(id: unknown, createdAt: number, start = false): SavedTurn {
     const nativeId = typeof id === 'string' ? (innerTurns.get(id) ?? id) : undefined
     const existing = nativeId ? nativeTurns.get(nativeId) : undefined
@@ -54,23 +63,40 @@ export function codexHistoryParser(session: ProviderHistorySession, turnPrefix =
       return existing
     }
     if (current && !nativeId) return current
-    if (current && !current.status) {
-      if (nativeId && current.id.startsWith(`${turnPrefix}:turn:`)) {
-        projected?.delete(current)
-        current.id = nativeId
-        nativeTurns.set(nativeId, current)
-      }
-      if (!nativeId || current.id === nativeId) return current
+    // An older Codex left its last turn without an end, and a newer one went on from there.
+    if (current && !current.status && start && unnamed(current) && current.answered)
+      current.status = 'completed'
+    if (current && !current.status && nativeId && unnamed(current)) {
+      projected?.delete(current)
+      current.id = nativeId
+      nativeTurns.set(nativeId, current)
+      return current
     }
-    current = { id: nativeId ?? `${turnPrefix}:turn:${turns.length}`, createdAt, entries: [] }
+    current = { id: nativeId ?? `${turnPrefix}:turn:${opened}`, createdAt, entries: [] }
+    opened += 1
     if (nativeId) nativeTurns.set(nativeId, current)
     turns.push(current)
     return current
   }
 
+  /** The user took back the last `count` prompts and everything after them. */
+  function rollBack(count: number): void {
+    while (count > 0 && turns.length > 0) {
+      const gone = turns.pop()!
+      nativeTurns.delete(gone.id)
+      if (gone.entries.some(isPrompt)) count -= 1
+    }
+    current = undefined
+  }
+
   function add(index: number, record: RecordValue): void {
     const payload = object(record.payload)
     const createdAt = timestamp(record.timestamp, session.createdAt)
+    if (typeof payload.turn_id === 'string' || payload.type === 'task_started') lifecycle = true
+    if (record.type === 'event_msg' && payload.type === 'thread_rolled_back') {
+      rollBack(Number(payload.num_turns))
+      return
+    }
     if (
       record.type === 'turn_context' ||
       (record.type === 'event_msg' && payload.type === 'task_started')
@@ -114,26 +140,31 @@ export function codexHistoryParser(session: ProviderHistorySession, turnPrefix =
       payload.role !== 'assistant'
     )
       return
-    const entry = kind === 'rich' ? object(payload.item) : payload
-    if (
-      current?.status &&
-      kind !== 'rich' &&
-      (payload.type === 'user_message' || (payload.type === 'message' && payload.role === 'user'))
-    )
-      current = undefined
-    const saved = turn(kind === 'rich' ? payload.turn_id : undefined, createdAt)
-    projected?.delete(saved)
-    saved.entries.push({
-      payload: entry,
+    if (kind === 'response' && isContext(payload)) return
+    const entry: Entry = {
+      payload: kind === 'rich' ? object(payload.item) : payload,
       index,
       kind,
       createdAt: timestamp(payload.started_at_ms, createdAt),
-    })
+    }
+    const prompt = isPrompt(entry)
+    if (prompt && kind !== 'rich' && current) {
+      // Codex before 0.100 marked no turns. A prompt is saved twice there, as a message and
+      // as an event, and only the event begins the turn: the message can be context.
+      if (!current.status && unnamed(current) && current.answered && (kind === 'event' || !typed))
+        current.status = 'completed'
+      if (current.status) current = undefined
+    }
+    if (prompt && kind === 'event') typed = true
+    const saved = turn(kind === 'rich' ? payload.turn_id : undefined, createdAt)
+    projected?.delete(saved)
+    if (!prompt) saved.answered = true
+    saved.entries.push(entry)
   }
 
   return {
     add,
-    events: () => historyEvents(turns, session),
+    events: () => historyEvents(turns, session, lifecycle ? 'interrupted' : 'completed'),
     items: () => {
       const cache = (projected ??= new WeakMap<SavedTurn, Item[]>())
       return turns.flatMap((saved) => {
@@ -148,7 +179,12 @@ export function codexHistoryParser(session: ProviderHistorySession, turnPrefix =
   }
 }
 
-function historyEvents(turns: SavedTurn[], session: ProviderHistorySession): DomainEvent[] {
+/** `unended` is what a turn without a saved end counts as. */
+function historyEvents(
+  turns: SavedTurn[],
+  session: ProviderHistorySession,
+  unended: 'completed' | 'interrupted',
+): DomainEvent[] {
   const events: DomainEvent[] = [
     {
       type: 'thread.started',
@@ -164,7 +200,7 @@ function historyEvents(turns: SavedTurn[], session: ProviderHistorySession): Dom
   for (const saved of turns) {
     const items = turnItems(saved, session.workspacePath)
     if (items.length === 0) continue
-    const status = saved.status ?? 'interrupted'
+    const status = saved.status ?? unended
     const mapped: Turn = {
       id: saved.id,
       threadId: session.id,
@@ -187,6 +223,13 @@ function historyEvents(turns: SavedTurn[], session: ProviderHistorySession): Dom
     })
   }
   return events
+}
+
+/** Whether the user's side of the conversation is in it. */
+function isPrompt({ kind, payload }: Entry): boolean {
+  if (kind === 'rich') return payload.type === 'UserMessage'
+  if (kind === 'event') return payload.type === 'user_message'
+  return payload.type === 'message' && payload.role === 'user'
 }
 
 /** The root turn a started turn runs inside, when it is not its own. */

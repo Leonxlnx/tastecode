@@ -37,6 +37,14 @@ const RACY_SIGNATURE_MS = 1_000
 
 /** Forks of forks and edits of edits, as far as a read follows them. */
 const MAX_LINEAGE = 32
+/**
+ * Which reading of a rollout a revision stands for. A new value makes the server read every
+ * saved chat once more when it is opened, so what an older reader got wrong is replaced: 2
+ * parts older chats into their turns, leaves out prompts the user took back, and shows what a
+ * fork or an edited chat goes on from.
+ */
+const READER = 2
+
 export type CodexHistoryOptions = { codexHome?: string }
 
 /** Reads Codex's local store without starting app-server or changing its files. */
@@ -317,6 +325,7 @@ function describeSession(
     revision: createHash('sha256')
       .update(
         JSON.stringify([
+          READER,
           revision,
           session.updatedAt,
           named?.updatedAt ?? 0,

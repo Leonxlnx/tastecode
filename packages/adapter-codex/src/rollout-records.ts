@@ -22,6 +22,7 @@ const TRANSCRIPT_EVENTS = new Set([
   'task_complete',
   'turn_aborted',
   'task_failed',
+  'thread_rolled_back',
   'item_completed',
   'user_message',
   'agent_message',
@@ -124,6 +125,8 @@ function currentTurn(localTurnIds: ReadonlySet<string> | undefined) {
         if (turnId) seen.add(turnId)
         const ending = end ? (turnId ?? current) : undefined
         if (ending) ended.add(ending)
+      } else if (event === 'thread_rolled_back') {
+        current = undefined
       } else if (
         current !== undefined &&
         ended.has(current) &&
