@@ -2064,6 +2064,45 @@ describe('a chat the window let go of', () => {
     expect(asked('thread.history')).toHaveLength(1)
   })
 
+  it('is kept while a step of it is being read whole', async () => {
+    const { service, asked } = engine({
+      'thread.history': () => ({
+        events: [
+          { seq: 1, event: started() },
+          {
+            seq: 2,
+            event: {
+              type: 'item.completed',
+              item: {
+                id: 'step',
+                turnId: 't1',
+                type: 'command',
+                status: 'completed',
+                command: 'pnpm test',
+                text: 'first\n… 9 more characters …\nlast',
+                shortened: { text: 21 },
+                createdAt: 1001,
+              },
+            },
+          },
+          { seq: 3, event: { type: 'turn.completed', turnId: 't1', status: 'completed' } },
+        ],
+        running: false,
+        page: { olderCursor: null, snapshotSeq: 3 },
+      }),
+      'thread.item': () => new Promise(() => {}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.whole', chat: 'th-1', item: 'step' })
+    service.handle({ type: 'chat.close', chat: 'th-1' })
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.item')).toHaveLength(1)
+    expect(asked('thread.history')).toHaveLength(1)
+  })
+
   it('is kept until the server has answered a Stop pressed in it', async () => {
     let refuse: () => void = () => {}
     const { service, asked, of, transport } = engine({
