@@ -6,8 +6,11 @@
 
 /* oxlint-disable no-control-regex -- a terminal's codes are control characters. */
 const ANY = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/
+/** Only as they start with ESC: a lone U+009D or U+009B, which could start one too, is what a
+    closing quote turns into when a UTF-8 file is read as Windows text. One that never ends takes
+    no more than its own line with it. */
 const CODES =
-  /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|(?:\u001b\]|\u009d)[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)?|\u001b[PX^_][^\u001b]*(?:\u001b\\)?|\u001b[ -/]*[0-~]/g
+  /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b\u009c\r\n]*(?:\u0007|\u001b\\|\u009c)?|\u001b[PX^_](?:[^\u001b]*\u001b\\|[^\u001b\r\n]*)|\u001b[ -/]*[0-~]/g
 const REST = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 /** Back to the line's start, and the line cleared from there on. */
 const TO_START = /\u001b\[[01]?G/g

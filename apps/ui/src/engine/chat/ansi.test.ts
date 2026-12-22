@@ -18,6 +18,27 @@ describe('plainOutput', () => {
     expect(plainOutput(`${ESC}[?25l${ESC}[2J${ESC}[HOne${ESC}(B${ESC}[?25h`)).toBe('One')
   })
 
+  it('keeps all of a text whose quotes were read as Windows characters', () => {
+    // UTF-8 without a mark, read as windows-1252 (Windows PowerShell's Get-Content).
+    const read = (text: string) =>
+      new TextDecoder('windows-1252').decode(new TextEncoder().encode(text))
+    const text = read('He said “hello” to all.\nLine 3\nERROR: build failed')
+    expect(text).toContain('\u009d')
+    expect(plainOutput(text)).toBe(text.replaceAll('\u009d', ''))
+    expect(plainOutput('a \u009b1m b\nc')).toBe('a 1m b\nc')
+  })
+
+  it('takes no line with it when a code never ends', () => {
+    expect(plainOutput(`one\n${ESC}]0;npm te\nERROR: build failed`)).toBe(
+      'one\n\nERROR: build failed',
+    )
+    // A bell further down is not its end.
+    expect(plainOutput(`${ESC}]0;npm te\r\nERROR\u0007 failed`)).toBe('\nERROR failed')
+    expect(plainOutput(`${ESC}Pq#0\nERROR: build failed`)).toBe('\nERROR: build failed')
+    // A picture drawn over several lines is one code.
+    expect(plainOutput(`a${ESC}Pq#0\n#1~~\n${ESC}\\b`)).toBe('ab')
+  })
+
   it('shows a line written over as it last stood', () => {
     expect(plainOutput('10%\r55%\r100%\nDone')).toBe('100%\nDone')
     // A shorter text leaves the end of the longer one, as the terminal shows it.
