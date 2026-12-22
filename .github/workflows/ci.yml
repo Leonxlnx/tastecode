@@ -103,11 +103,14 @@ jobs:
         working-directory: apps/mobile
     steps:
       - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
+      # The app compiles against the sources of packages/contracts, which need their own install.
+      - run: pnpm install --frozen-lockfile --filter @harness/contracts
       - id: install
         run: npm ci --ignore-scripts
       - run: npm run typecheck
