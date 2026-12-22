@@ -109,8 +109,8 @@ describe('a theme’s file', () => {
   })
 
   it('has no looks when it cannot be read at all, and says where it broke', () => {
-    const theme = read('{\n  "name": "x"\n  "base": "#000"\n}')
-    expect(theme.sides).toEqual({})
+    const theme = read('{\n  "name": "Slow rain"\n  "base": "#000"\n}')
+    expect(theme).toMatchObject({ name: 'Slow rain', sides: {} })
     expect(theme.problems[0]?.reason).toMatch(/^It is not valid JSON: .*line 3/)
   })
 

@@ -120,6 +120,8 @@ describe('the gallery', () => {
     await open([{ ...night, name: 'Harbour', accent: 'bluish' }])
     const [note, ...more] = page.querySelectorAll('.yl-themes__note')
     expect(more).toEqual([])
-    expect(note?.textContent).toMatch(/^“Harbour”, accent in theme\.json: .+\.Open file$/)
+    expect(note?.textContent).toBe(
+      '“Harbour” has a mistake: “bluish” is not a colour (accent in theme.json).Open file',
+    )
   })
 })

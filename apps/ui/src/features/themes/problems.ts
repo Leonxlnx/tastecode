@@ -1,6 +1,12 @@
 import type { Theme, ThemeProblem } from '@harness/contracts'
 
-const small = (reason: string) => reason.replace(/^It (?=is|has|needs|leads)/, 'it ')
+/** A reason as part of a sentence: its first letter small, without the example and its full stop. */
+const inside = (reason: string) =>
+  reason
+    .replace(/^It (?=is|has|needs|leads)/, 'it ')
+    .replace(/, such as (?:"[^"]*"(?: or )?)+(?=\.)/, '')
+    .replace(/"([^"]*)"/g, '“$1”')
+    .replace(/\.$/, '')
 
 /**
  * What is wrong with a theme's files, as one sentence that says where; nothing for a colour that was
@@ -15,7 +21,7 @@ export function problemSentence(
   if (!first) return undefined
   const { file, key } = first
   let place = key ? `${key} in ${file}` : file
-  let reason = small(first.reason)
+  let reason = inside(first.reason)
   // The reader of JSON says the line in its own words, at the end.
   const json =
     /^it is not valid JSON: (.*?)(?: in JSON)?(?: at position \d+)?(?: \(line (\d+) column \d+\))?$/s.exec(
@@ -23,11 +29,13 @@ export function problemSentence(
     )
   if (json) {
     if (json[2]) place = `line ${json[2]} of ${file}`
-    reason = `${json[1]!.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase())}.`
+    reason = json[1]!.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase())
   } else if (key?.startsWith('line ')) place = `${key} of ${file}`
   const more = wrong.length - 1
   return {
-    text: `“${theme.name}”, ${place}: ${reason}${more > 0 ? ` And ${more} more.` : ''}`,
+    text: `“${theme.name}” ${json ? 'cannot be read' : 'has a mistake'}: ${reason} (${place}).${
+      more > 0 ? ` And ${more} more.` : ''
+    }`,
     file,
   }
 }

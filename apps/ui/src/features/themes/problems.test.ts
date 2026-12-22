@@ -17,12 +17,14 @@ describe('what a gallery says about a file with a mistake', () => {
   it('is one sentence with the theme, the place and the reason', () => {
     const line = said(JSON.stringify({ ...rain, accent: 'bluish' }))
     expect(line?.file).toBe('theme.json')
-    expect(line?.text).toMatch(/^“Rain”, accent in theme\.json: .+\.$/)
+    expect(line?.text).toBe(
+      '“Rain” has a mistake: “bluish” is not a colour (accent in theme.json).',
+    )
   })
 
   it('names the line of a file that cannot be read, without the words of its reader', () => {
     const line = said('{\n  "name": "Rain",\n  "look" "dark"\n}')
-    expect(line?.text).toContain('line 3 of theme.json')
+    expect(line?.text).toMatch(/^“Rain” cannot be read: .+ \(line 3 of theme\.json\)\.$/)
     expect(line?.text).not.toMatch(/JSON|position|column/)
   })
 

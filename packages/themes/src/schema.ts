@@ -167,6 +167,8 @@ export function readTheme(files: ThemeFiles, version: string): Theme {
   try {
     raw = JSON.parse(source)
   } catch (error) {
+    // Somebody may be in the middle of writing it: it keeps its name meanwhile.
+    theme.name = /"name"\s*:\s*"([^"\\\n]{1,60})"/.exec(source)?.[1]?.trim() || id
     wrong(undefined, `It is not valid JSON: ${(error as Error).message}`)
     return done()
   }
