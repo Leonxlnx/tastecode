@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Action, LinkView, ThreadPatch } from '../view/types'
 
 type Request = { id: string; method: string; params: Record<string, unknown> }
+/** Nothing leaves the request open; an error refuses it. */
+type Answer = object | undefined
 
 /** The native half of the app: the link to the computer and the screens. */
 const native = vi.hoisted(() => {
@@ -14,8 +16,7 @@ const native = vi.hoisted(() => {
     stored: null as string | null,
     keyForgotten: false,
     requests: [] as Request[],
-    /** The computer's answer; undefined leaves the request open, an error refuses it. */
-    answer: (_request: Request): unknown => ({}),
+    answer: (_request: Request): Answer => ({}),
     updates: [] as Array<{ key: string; value: unknown }>,
     results: new Map<string, { result: unknown; error: string | null }>(),
     emit(name: string, event: unknown): void {
@@ -109,6 +110,21 @@ async function act(action: Action): Promise<{ result: unknown; error: string | n
 const asked = (method: string) =>
   native.requests.filter((request) => request.method === method).map((request) => request.params)
 
+/** Whether each read of the chat since the last look counted it as read. */
+function reads(threadId: string): boolean[] {
+  const marks = asked('thread.history')
+    .filter((params) => params['threadId'] === threadId)
+    .map((params) => params['peek'] !== true)
+  native.requests = []
+  return marks
+}
+
+function turnEnds(threadId: string): void {
+  const event = { type: 'turn.completed', turnId: 't1', status: 'completed' }
+  const frame = { channel: 'thread.event', data: { threadId, event, seq: 2 } }
+  native.emit('onLinkFrames', { attempt: native.attempt, frames: [JSON.stringify(frame)] })
+}
+
 const patches = (threadId: string) =>
   native.updates
     .filter((update) => update.key === `thread:${threadId}`)
@@ -137,7 +153,7 @@ const history = {
 }
 
 /** A computer that has everything the phone asks for. */
-function computer(request: Request): unknown {
+function computer(request: Request): Answer {
   switch (request.method) {
     case 'projects.list':
       return { projects: [] }
@@ -196,5 +212,20 @@ describe('the screens and the computer', () => {
     await act({ type: 'thread.open', threadId: 'reopened' })
     expect(patches('reopened').at(-1)?.meta.status).toBe('ready')
     await act({ type: 'thread.close', threadId: 'reopened' })
+  })
+
+  it('marks a chat read only while it is on screen', async () => {
+    await act({ type: 'thread.open', threadId: 'seen' })
+    expect(reads('seen')).toEqual([true])
+
+    await act({ type: 'thread.close', threadId: 'seen' })
+    turnEnds('seen')
+    open()
+    await settle()
+    expect(reads('seen')).toEqual([false])
+
+    await act({ type: 'thread.open', threadId: 'seen' })
+    expect(reads('seen')).toEqual([true])
+    await act({ type: 'thread.close', threadId: 'seen' })
   })
 })

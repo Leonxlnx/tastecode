@@ -67,6 +67,8 @@ export class ThreadSession {
   #stale = true
   /** Pushes were missed during a read, so another follows it. */
   #again = false
+  /** Off for a chat only kept in memory: its reads do not count it as read. */
+  watched = true
 
   constructor(
     readonly threadId: string,
@@ -154,6 +156,7 @@ export class ThreadSession {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
         page: { turnLimit: NEWEST_TURNS },
+        ...(this.watched ? {} : { peek: true }),
       })
       this.#adopt(result)
       return true
@@ -206,6 +209,7 @@ export class ThreadSession {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
         afterSeq: this.#lastSeq,
+        ...(this.watched ? {} : { peek: true }),
       })
       if (result.reset) {
         this.#stale = true
@@ -487,7 +491,9 @@ export class ThreadSessions {
       entry = { session: new ThreadSession(threadId, this.connection), users: 0, lastUsed: 0 }
       this.#sessions.set(threadId, entry)
     } else if (entry.users === 0) {
-      // Kept since it was last open; a read that failed meanwhile is made up for now.
+      // Kept since it was last open: this read makes up for one that failed
+      // meanwhile, and tells the computer the chat is read.
+      entry.session.watched = true
       void entry.session.resync()
     }
     entry.users += 1
@@ -504,6 +510,7 @@ export class ThreadSessions {
     if (!entry) return
     entry.users = Math.max(0, entry.users - 1)
     entry.lastUsed = Date.now()
+    entry.session.watched = entry.users > 0
     const idle = [...this.#sessions.entries()]
       .filter(([, candidate]) => candidate.users === 0)
       .sort(([, left], [, right]) => right.lastUsed - left.lastUsed)
