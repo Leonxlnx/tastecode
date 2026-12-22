@@ -1114,7 +1114,7 @@ describe('Transport', () => {
     socket.open()
     const pending = transport.request('projects.list', {})
     socket.close(1008, 'Origin not allowed')
-    await expect(pending).rejects.toThrow('127.0.0.1:5183')
+    await expect(pending).rejects.toThrow('Open this page at 127.0.0.1')
     transport.close()
   })
 

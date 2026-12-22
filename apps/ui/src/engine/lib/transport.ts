@@ -95,7 +95,7 @@ function closeRejectionError(event?: { code?: number; reason?: string }): Error 
   if (event?.code !== 1008) return undefined
   if (event.reason === 'Origin not allowed') {
     return new Error(
-      'The server rejected this page origin. Open the app at http://127.0.0.1:5183 instead of localhost.',
+      'The server rejected this page origin. Open this page at 127.0.0.1 instead of localhost.',
     )
   }
   if (event.reason === 'Access denied') {
