@@ -41,6 +41,29 @@ describe('pictures in a reply', () => {
     expect(localPath('https://example.com/a.png')).toBeUndefined()
     expect(localPath('//example.com/a.png')).toBeUndefined()
     expect(localPath('a.png')).toBeUndefined()
+    // Parts of a path that go up again stay as written; only where they lead is looked at.
+    expect(localPath('/work/app/../net/a.png')).toBe('/work/app/../net/a.png')
+  })
+
+  it.each([
+    '/\\host.example/share/a.png',
+    '/%5Chost.example/share/a.png',
+    '%5C%5Chost.example%5Cshare%5Ca.png',
+    '\\\\host.example\\share\\a.png',
+    '\\/host.example/share/a.png',
+    '//host.example/share/a.png',
+    '%2F%2Fhost.example/share/a.png',
+    'file://host.example/share/a.png',
+    'file:////host.example/share/a.png',
+    'file:///%5Chost.example/share/a.png',
+    '/net/host.example/share/a.png',
+    '/usr/../net/host.example/a.png',
+    '/./net/host.example/a.png',
+    '/usr/share/..%2F../net//host.example/a.png',
+    'file:///usr/%2E%2E/net/host.example/a.png',
+  ])('never asks for a picture on another computer: %s', (source) => {
+    expect(localPath(source)).toBeUndefined()
+    expect(picturesOf(`![chart](${source})`)).toBeNull()
   })
 
   it('takes a paragraph as pictures only when it is nothing else', () => {

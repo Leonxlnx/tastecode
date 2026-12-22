@@ -18,6 +18,12 @@ export const CLAUDE_USAGE_HISTORY: UsageHistorySource<ProviderId, LocalUsageReco
   discover: (root) => discoverJsonlArchive(root, readClaudeUsageHistory, resumeClaudeUsageHistory),
 }
 
+/**
+ * On an answer copied from another session's transcript: that session, whose
+ * own transcript already counts the answer's usage.
+ */
+export const CARRIED_FROM = 'carriedFrom'
+
 /** Reads Claude Code JSONL and collapses its repeated message snapshots. */
 export async function readClaudeUsageHistory(filePath: string): Promise<LocalUsageRecord[]> {
   return (await readUsageLog(filePath, CLAUDE_LOG_PARSER)).entries
@@ -211,6 +217,7 @@ function isSavedMessage(value: unknown): value is SavedMessage {
 function parseClaudeLine(state: ClaudeLogState, line: string): void {
   if (!line.includes('"type":"assistant"') || !line.includes('"usage"')) return
   const record = parseRecord(line)
+  if (stringValue(record?.[CARRIED_FROM])) return
   const message = asRecord(record?.['message'])
   const usage = asRecord(message?.['usage'])
   const timestamp = dateValue(record?.['timestamp'])

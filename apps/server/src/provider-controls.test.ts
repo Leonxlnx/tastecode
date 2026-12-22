@@ -1306,6 +1306,80 @@ describe('cached account reads', () => {
       await expect(registry.forProvider('grok').account()).resolves.toEqual({ signedIn: false })
     })
 
+    it.each([
+      ['says signed out', async () => ({ signedIn: false }), false],
+      ['fails', () => Promise.reject(new Error('fixture-account-failed')), undefined],
+    ] as const)(
+      'still corrects the answer and holds a send when the CLI changed meanwhile and its read %s',
+      async (_end, end, expected) => {
+        const beforeChange = deferred<typeof signedIn>()
+        const afterChange = deferred<void>()
+        const account = vi
+          .fn<() => Promise<{ signedIn: boolean }>>()
+          .mockReturnValueOnce(beforeChange.promise)
+          .mockImplementationOnce(() => afterChange.promise.then(end))
+          .mockImplementation(end)
+        const { registry, hooks } = setup({
+          limitSnapshot: lastLaunch([['claude-code', signedIn]]),
+          services: { 'claude-code': { account } },
+        })
+        await expect(registry.forProvider('claude-code').account()).resolves.toEqual(signedIn)
+        await vi.advanceTimersByTimeAsync(0)
+        const heldBefore = registry.launchSignIn('claude-code')
+        registry.cliChanged('claude-code')
+        const heldAfter = registry.launchSignIn('claude-code')
+        expect(heldAfter).toBeDefined()
+        // What the CLI said before the change settles nothing any more.
+        beforeChange.resolve(signedIn)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(registry.launchSignIn('claude-code')).toBeDefined()
+        expect(hooks.onLogin).not.toHaveBeenCalled()
+
+        afterChange.resolve()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(await heldBefore).toBe(expected)
+        expect(await heldAfter).toBe(expected)
+        expect(account).toHaveBeenCalledTimes(2)
+        expect(hooks.onLogin).toHaveBeenCalledExactlyOnceWith('claude-code', {
+          loginId: null,
+          success: false,
+          error: null,
+        })
+        expect(registry.launchSignIn('claude-code')).toBeUndefined()
+      },
+    )
+
+    it('waits for the read itself once the CLI changed, on a control process started since', async () => {
+      const { registry, codex, adapters, createCodex, hooks } = setup({
+        limitSnapshot: lastLaunch([['codex', { signedIn: false }]]),
+      })
+      const stale = deferred<{ signedIn: boolean }>()
+      createCodex.mockImplementationOnce(() => {
+        const adapter = new FakeCodex()
+        adapter.account.mockReturnValue(stale.promise)
+        adapters.push(adapter)
+        return adapter
+      })
+      await expect(codex.account()).resolves.toEqual({ signedIn: false })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(adapters).toHaveLength(1)
+      registry.cliChanged('codex')
+      // Signed in outside meanwhile: the last launch's "signed out" is no answer now.
+      const asked = codex.account()
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(asked).resolves.toEqual({ signedIn: true })
+      expect(adapters).toHaveLength(2)
+      expect(adapters[1]!.account).toHaveBeenCalledOnce()
+      expect(hooks.onLogin).toHaveBeenCalledExactlyOnceWith('codex', {
+        loginId: null,
+        success: true,
+        error: null,
+      })
+      stale.resolve({ signedIn: false })
+      await flush()
+      await expect(codex.account()).resolves.toMatchObject({ signedIn: true })
+    })
+
     it('never answers an agent’s read from the provider’s saved sign-in', async () => {
       const answer = deferred<{ signedIn: boolean }>()
       const account = vi.fn(() => answer.promise)

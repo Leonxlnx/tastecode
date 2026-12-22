@@ -184,7 +184,9 @@ describe('a formula still arriving', () => {
       // A dollar that has just arrived, or one before a single letter or a number still arriving,
       // may still open a formula: the next character decides.
       if (/\$(?:[A-Za-z]|\d+(?:[.,]\d*)*)?$/.test(part)) continue
-      show(part)
+      // Code that has begun is drawn as code (steady.ts).
+      const open = part.split('`').length % 2 === 0
+      show(!open ? part : part.endsWith('`') ? part.slice(0, -1) : `${part}\``)
       const whole = seen()
       show(part, true)
       expect(seen()).toBe(whole)

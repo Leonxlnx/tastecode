@@ -189,7 +189,10 @@ export class AntigravityAdapter extends EventEmitter<AntigravityAdapterEvents> {
     if ('model' in options) this.#model = options.model
     if ('effort' in options) this.#effort = options.effort
     if (attachments.length === 0 && isAgyAnsweredCommand(text)) {
-      return this.#answerCommand(threadId, `${threadId}-cmd-${++this.#commandCounter}`, text)
+      // The suffix keeps the ids of a resumed chat's commands apart from those the adapter
+      // before it recorded: this counter starts over with every adapter.
+      const turnId = `${threadId}-cmd-${++this.#commandCounter}-${crypto.randomUUID().slice(0, 8)}`
+      return this.#answerCommand(threadId, turnId, text)
     }
     if (!this.#acp) throw new Error('Antigravity session has not started')
     const resolved = await this.#resolveSelection(this.#model, this.#effort)

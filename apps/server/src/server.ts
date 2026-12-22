@@ -113,6 +113,8 @@ const SERVER_VERSION = '0.0.0'
 const DEFAULT_RENDERER_ORIGIN = 'http://127.0.0.1:5184'
 /** When no client has asked for its projects by then, background work starts anyway. */
 const BACKGROUND_WORK_DELAY_MS = 1_500
+/** Between two steps of the clean-up of old history, which hold the server for a few ms each. */
+const HISTORY_CLEANUP_PAUSE_MS = 50
 /**
  * The newest items a native sub-agent transcript reply carries. Its detail asks again
  * every few seconds while the agent runs, and one agent can save thousands of steps.
@@ -238,6 +240,13 @@ export function startServer(
   } catch (error) {
     releaseDataLease()
     throw error
+  }
+  try {
+    // Only after the clean-ups of old rows emptied most of a large file: takes seconds, once.
+    if (store.reclaimUnusedSpace()) console.log('[server] gave unused database space back')
+  } catch (error) {
+    // A disk without room for the rewrite keeps the larger file.
+    console.error(`[server] giving database space back failed: ${messageOf(error)}`)
   }
   restoreProviderExecutablePaths(store)
   const ownWindow = options.instanceToken ? instanceProtocol(options.instanceToken) : undefined
@@ -432,7 +441,8 @@ export function startServer(
               : [{ provider, accountId: id, home }],
           )
         },
-        harnessUsage: () => store.usageEvents(),
+        harnessUsage: (archived) => store.usageEvents(archived),
+        harnessUsageRevision: () => store.usageRevision(),
       })
       if (usageHistoryClosing) service.dispose()
       else void service.startBackgroundRefresh()
@@ -544,6 +554,9 @@ export function startServer(
     onUsageChanged: (provider, accountId) =>
       push.broadcast('usage.changed', accountId ? { provider, accountId } : { provider }),
     onLimitsChanged: (source) => push.broadcast('usage.limits', { source }),
+    // Its next message names the model the chat shows, so the chat must show this one.
+    onModelSwitched: (threadId, model) =>
+      adoptTurnSettings(threadId, { ...store.threadSettings(threadId), model }),
     providerBinary: async (provider) => (await providerService).providerBinary(provider),
     defaultSkillsRoot: defaultSkillsRoot(),
     onModelsChanged: (provider, agent, accountId) =>
@@ -988,6 +1001,29 @@ export function startServer(
     void store.finishThreadDeletes().catch((error: unknown) => {
       if (!historyClosing) console.error(`[server] deleting chats failed: ${messageOf(error)}`)
     })
+    // What older builds kept of every earlier read of an imported chat.
+    void store.removeReplacedImports().then(
+      (removed) => {
+        if (removed) console.log(`[server] removed ${removed} replaced import rows`)
+      },
+      (error: unknown) => {
+        if (!historyClosing)
+          console.error(`[server] removing replaced import rows failed: ${messageOf(error)}`)
+      },
+    )
+    // And the turn patches earlier releases kept beside the newest one: gigabytes, on some
+    // computers, so in small steps with room between them for whatever else wants the server.
+    void streamQuiet
+      .whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS)
+      .then(() =>
+        store.cleanUpSupersededEvents(async () => {
+          await new Promise((resolve) => setTimeout(resolve, HISTORY_CLEANUP_PAUSE_MS).unref())
+          await streamQuiet.whenQuiet(STREAM_QUIET_BACKGROUND_WAIT_MS)
+        }),
+      )
+      .catch((error: unknown) => {
+        if (!historyClosing) console.error(`[server] history clean-up stopped: ${messageOf(error)}`)
+      })
   }
 
   /** Import outside changes before a history read, without holding a native chat on the first scan. */

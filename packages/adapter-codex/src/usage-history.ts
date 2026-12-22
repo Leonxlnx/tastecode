@@ -24,6 +24,8 @@ export const CODEX_USAGE_HISTORY: UsageHistorySource<ProviderId, LocalUsageRecor
   label: 'Codex',
   root: (home = process.env['CODEX_HOME'] ?? path.join(os.homedir(), '.codex')) =>
     path.join(home, 'sessions'),
+  // 2: a fork no longer counts the usage of the thread it was forked from.
+  revision: 2,
   discover: (root) => discoverJsonlArchive(root, readCodexUsageHistory, resumeCodexUsageHistory),
 }
 
@@ -48,6 +50,8 @@ type CodexLogState = {
   sawSessionMeta: boolean
   replayingParentHistory: boolean
   sawLegacySubagentBoundary: boolean
+  /** A fork before its first count: that running total holds its parent's usage as well. */
+  inheritsTotal: boolean
   currentModel: string
   previous: CodexUsage | undefined
 }
@@ -59,11 +63,12 @@ type SavedCodexState = {
   sawSessionMeta: boolean
   replayingParentHistory: boolean
   sawLegacySubagentBoundary: boolean
+  inheritsTotal: boolean
   currentModel: string
   previous: CodexUsage | null
 }
 
-const SAVED_STATE_VERSION = 1
+const SAVED_STATE_VERSION = 2
 
 const CONTEXT_LIMIT = 2 * 1024 * 1024
 const CONTEXT_MARKERS = [
@@ -82,6 +87,7 @@ const CODEX_LOG_PARSER: UsageLogParser<LocalUsageRecord, CodexLogState> = {
     sawSessionMeta: false,
     replayingParentHistory: false,
     sawLegacySubagentBoundary: false,
+    inheritsTotal: false,
     currentModel: 'Unknown model',
     previous: undefined,
   }),
@@ -94,6 +100,7 @@ const CODEX_LOG_PARSER: UsageLogParser<LocalUsageRecord, CodexLogState> = {
       sawSessionMeta: saved.sawSessionMeta,
       replayingParentHistory: saved.replayingParentHistory,
       sawLegacySubagentBoundary: saved.sawLegacySubagentBoundary,
+      inheritsTotal: saved.inheritsTotal,
       currentModel: saved.currentModel,
       previous: saved.previous ?? undefined,
     }
@@ -124,6 +131,7 @@ const CODEX_LOG_PARSER: UsageLogParser<LocalUsageRecord, CodexLogState> = {
       sawSessionMeta: state.sawSessionMeta,
       replayingParentHistory: state.replayingParentHistory,
       sawLegacySubagentBoundary: state.sawLegacySubagentBoundary,
+      inheritsTotal: state.inheritsTotal,
       currentModel: state.currentModel,
       previous: state.previous ?? null,
     }
@@ -141,6 +149,7 @@ function isSavedCodexState(value: unknown): value is SavedCodexState {
     typeof saved['sawSessionMeta'] === 'boolean' &&
     typeof saved['replayingParentHistory'] === 'boolean' &&
     typeof saved['sawLegacySubagentBoundary'] === 'boolean' &&
+    typeof saved['inheritsTotal'] === 'boolean' &&
     typeof saved['currentModel'] === 'string' &&
     (previous === null || isCodexUsage(previous)),
   )
@@ -183,6 +192,8 @@ function parseCodexLine(state: CodexLogState, line: string): void {
       const id = stringValue(payload?.['id']) ?? stringValue(record['session_id'])
       if (id) state.sessionId = id
       state.replayingParentHistory = isSubagentSession(payload)
+      state.inheritsTotal =
+        !state.replayingParentHistory && stringValue(payload?.['forked_from_id']) !== undefined
     }
   }
   const model = extractModel(payload)
@@ -202,9 +213,12 @@ function parseCodexLine(state: CodexLogState, line: string): void {
   const last = normalizeUsage(asRecord(info?.['last_token_usage']))
   let delta: CodexUsage | undefined
   if (total) {
-    delta = rolledBack(total, state.previous)
-      ? (last ?? total)
-      : subtractUsage(total, state.previous)
+    if (state.inheritsTotal) delta = last
+    else
+      delta = rolledBack(total, state.previous)
+        ? (last ?? total)
+        : subtractUsage(total, state.previous)
+    state.inheritsTotal = false
     state.previous = total
   } else if (last) {
     delta = last
