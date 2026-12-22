@@ -210,6 +210,25 @@ describe('reading a saved session again', () => {
     },
   )
 
+  it('counts the tokens a report says now, not those it said before', () => {
+    const store = newStore()
+    const turn = (tokens: number): Turn => ({
+      id: 'turn-1',
+      at: 1000,
+      steps: [step('prompt', 'turn-1', 'Do it', 'user'), usage(tokens, true)],
+      ended: true,
+    })
+    store.mergeProviderHistory(THREAD, '1', entriesOf([turn(100)]))
+    const revision = store.usageRevision()
+    expect(store.profileStats('UTC').tokens.input).toBe(100)
+
+    // The row keeps its place, so neither the number of reports nor the last of them says it.
+    store.mergeProviderHistory(THREAD, '2', entriesOf([turn(250)]))
+    expect(store.usageEvents().map(({ usage }) => usage.inputTokens)).toEqual([250])
+    expect(store.usageRevision()).not.toBe(revision)
+    expect(store.profileStats('UTC').tokens.input).toBe(250)
+  })
+
   it('gives a window only what is new while a turn goes on elsewhere', async () => {
     const store = newStore()
     const window = new Window(store)

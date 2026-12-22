@@ -1175,6 +1175,8 @@ export class Store {
   #superseded: SupersededEvents
   /** Each chat's tokens as last added up, with the usage rows it had then. */
   #threadTokens = new Map<string, { revision: string; tokens: ThreadTokens }>()
+  /** Usage reports a provider changed after they were imported: their rows keep their places. */
+  #usageRewrites = 0
   #dropPassedRestoreUndo: StatementSync
   #closed = false
   /**
@@ -2810,7 +2812,11 @@ export class Store {
     this.#db.prepare('UPDATE events SET at = ?, payload = ? WHERE seq = ?').run(at, payload, seq)
     this.#db.prepare('DELETE FROM session_search WHERE rowid = ?').run(seq)
     this.#indexEvent(seq, threadId, at, event)
-    if (event.type === 'usage.updated') this.#indexUsageEvent(seq, threadId, at, payload, true)
+    if (event.type === 'usage.updated') {
+      this.#indexUsageEvent(seq, threadId, at, payload, true)
+      this.#threadTokens.delete(threadId)
+      this.#usageRewrites += 1
+    }
     if (event.type === 'turn.started') this.#historyOrder.moveStart(threadId, seq, at)
   }
 
@@ -5845,7 +5851,7 @@ export class Store {
                 (SELECT COUNT(*) FROM threads) AS threads`,
       ),
     )
-    return [row.rows, row.last, row.threads].join('/')
+    return [row.rows, row.last, row.threads, this.#usageRewrites].join('/')
   }
 
   /**
