@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import type {
   ChatCommand,
   ChatEvent,
@@ -357,8 +357,24 @@ export const useFindAsk = (chat: string) =>
     },
     () => (findAsk?.chat === chat ? findAsk : null),
   )
-export const useChat = (id: string | null) =>
-  useSyncExternalStore(subscribe, () => (id ? (state.open[id] ?? BLANK) : BLANK))
+/** How many places on screen show each chat, and the chats the engine was told nothing shows. */
+const places = new Map<string, number>()
+const away = new Set<string>()
+function show(chat: string) {
+  places.set(chat, (places.get(chat) ?? 0) + 1)
+  if (away.delete(chat)) send({ type: 'chat.shown', chat, shown: true })
+  return () => {
+    const left = (places.get(chat) ?? 1) - 1
+    if (left > 0) return void places.set(chat, left)
+    places.delete(chat)
+    away.add(chat)
+    send({ type: 'chat.shown', chat, shown: false })
+  }
+}
+export function useChat(id: string | null) {
+  useEffect(() => (id ? show(id) : undefined), [id])
+  return useSyncExternalStore(subscribe, () => (id ? (state.open[id] ?? BLANK) : BLANK))
+}
 /*
  * Narrow reads of an open chat for components outside the chat view. `useChat` hands back a
  * new object on every streamed batch; these return a value that only changes when the part

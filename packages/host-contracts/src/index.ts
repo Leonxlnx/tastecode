@@ -124,6 +124,10 @@ export type ClientMessage =
       whole. With `file`, `item` is a turn's line and one of its files is opened: every step of
       the turn that changed the file. */
   | { type: 'chat.whole'; chat: string; item: string; file?: string }
+  /** Nothing on screen shows this open chat any more, or something does again. While its agent
+      runs outside the app, only a chat that's shown is read again as it goes on. A chat counts
+      as shown until this says otherwise. */
+  | { type: 'chat.shown'; chat: string; shown: boolean }
   /** A message for a chat's agent. A chat the host doesn't know yet is made (the window
       names it, so it can show it at once): `cwd` is the folder it works in, or empty for a
       chat with no folder, which the host gives one of its own. Sent while a turn is under

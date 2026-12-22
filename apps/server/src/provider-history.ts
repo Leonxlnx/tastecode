@@ -84,9 +84,13 @@ export class ProviderHistory {
   #unlistedLive = new Set<string>()
   /**
    * A fingerprint change or the end of a run can require a read at the same listed revision.
-   * `grown`: asked for by a run that goes on, whose clients were told to read it.
+   * `grown`: asked for by a run that goes on, whose clients are told to read it.
    */
   #liveReads = new Map<string, { retry: boolean; grown?: true }>()
+  /** Chats that grew elsewhere since their clients were last told; see `#toldToRead`. */
+  #untold = new Set<string>()
+  /** When each chat that runs elsewhere was last read, and how long that took. */
+  #lastReads = new Map<string, { ended: number; took: number }>()
   #polling: Promise<string[]> | undefined
 
   constructor(
@@ -250,7 +254,6 @@ export class ProviderHistory {
     }
     const changed = new Set<string>()
     const reread = new Set<string>()
-    const grown: string[] = []
     for (const [threadId, fingerprint] of next) {
       const before = this.#elsewhere.get(threadId)
       if (before === fingerprint) continue
@@ -264,7 +267,7 @@ export class ProviderHistory {
         retry: this.#liveReads.get(threadId)?.retry ?? false,
         grown: true,
       })
-      grown.push(threadId)
+      this.#untold.add(threadId)
     }
     for (const threadId of this.#elsewhere.keys()) {
       if (next.has(threadId)) continue
@@ -272,6 +275,7 @@ export class ProviderHistory {
       changed.add(threadId)
       reread.add(threadId)
       this.#openTurns.delete(threadId)
+      this.#lastReads.delete(threadId)
     }
     this.#elsewhere = next
     for (const threadId of reread) this.#liveReads.set(threadId, { retry: false })
@@ -288,9 +292,35 @@ export class ProviderHistory {
       }
     }
     if (unlisted) void this.refresh()
-    const unread = grown.filter((threadId) => !changed.has(threadId))
-    if (unread.length && !this.#closed) this.hooks.grew?.(unread)
+    const grown = this.#toldToRead(changed)
+    if (grown.length && !this.#closed) this.hooks.grew?.(grown)
     return [...changed]
+  }
+
+  /**
+   * The chats running elsewhere whose clients are told now that there is more to read.
+   * Every read goes through the whole saved session, which takes seconds for a long one. Told
+   * at every poll, the clients that show it would have the server read all the time.
+   */
+  #toldToRead(changed: ReadonlySet<string>): string[] {
+    const now = performance.now()
+    return [...this.#untold].filter((threadId) => {
+      // Announced as changed, over, or read since by a client that opened it.
+      if (
+        changed.has(threadId) ||
+        !this.#elsewhere.has(threadId) ||
+        !this.#liveReads.has(threadId)
+      ) {
+        this.#untold.delete(threadId)
+        return false
+      }
+      // A read under way can predate this write, and a client would only join it.
+      if (this.#reading.has(threadId)) return false
+      const last = this.#lastReads.get(threadId)
+      if (last && now < last.ended + Math.min(last.took * READ_REST, READ_REST_MAX_MS)) return false
+      this.#untold.delete(threadId)
+      return true
+    })
   }
 
   /** The providers that have a saved-session source. */
@@ -754,7 +784,7 @@ export class ProviderHistory {
     const provider = entry.provider
     const source = this.sources.find((source) => source.provider === provider)
     if (!source) return false
-    let behind = false
+    const started = performance.now()
     const reading = (async () => {
       let changed = false
       while (entry && this.#needsRead(entry)) {
@@ -885,22 +915,21 @@ export class ProviderHistory {
           this.hooks.changed([threadId, duplicateId])
         }
         entry = this.#byThread.get(threadId)
-        // A run elsewhere can save more during every read slower than the poll gap. The
-        // poll that saw it told the clients, but a read of theirs may have joined this
-        // pass, which can predate that write: they are told again once it is done.
+        // A run elsewhere can save more during every read slower than the poll gap. This
+        // read is over after one pass; a later poll tells the clients about the rest.
         if (
           entry === current &&
           current.loadedRevision === current.session.revision &&
           this.#liveReads.get(threadId)?.grown
-        ) {
-          behind = true
+        )
           break
-        }
       }
       return changed
     })().finally(() => {
       this.#reading.delete(threadId)
-      if (behind && !this.#closed) this.hooks.grew?.([threadId])
+      const ended = performance.now()
+      if (this.#elsewhere.has(threadId))
+        this.#lastReads.set(threadId, { ended, took: ended - started })
     })
     this.#reading.set(threadId, reading)
     return reading
@@ -1076,6 +1105,13 @@ const UNLINKED_CHAT_MS = 2 * 60_000
  * stopped provider process can write once more before its process tree kill lands.
  */
 const OWN_TURN_SETTLE_MS = 10_000
+/**
+ * How long a chat that keeps growing elsewhere rests after a read, in lengths of that read:
+ * reading it takes a fifth of the time at most, however long the chat is.
+ */
+const READ_REST = 4
+/** The longest such a rest lasts, so a very long chat still moves on. */
+const READ_REST_MAX_MS = 60_000
 /**
  * The longest a provider counts a session written to last as still running (Antigravity's
  * and OpenCode's busy status). A turn no session showed for longer left nothing behind.

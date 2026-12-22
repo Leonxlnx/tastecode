@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { DomainEvent, Item } from '@harness/contracts'
 import type { Connection } from '../link/connection'
 import { IndeterminateError } from '../link/errors'
-import { ThreadSession } from './thread-session'
+import { ThreadSession, ThreadSessions } from './thread-session'
 
 type Handler = (method: string, params: Record<string, unknown>) => Promise<unknown>
 
@@ -270,6 +270,60 @@ describe('thread session', () => {
     await expect(session.send('hello again', [], {})).rejects.toThrow('dropped')
     expect(session.state.get().view.items.map((item) => item.text)).toEqual(['hello again'])
     session.dispose()
+  })
+  it('asks only for what is new when the computer has more of the chat', async () => {
+    const fake = fakeConnection(async (method, params) => {
+      if (method !== 'thread.history') return { items: [], canSteer: false }
+      const after = (params as { afterSeq?: number }).afterSeq
+      return {
+        events:
+          after === undefined
+            ? [{ seq: 4, event: reply('a', 'one') }]
+            : [{ seq: 5, event: reply('b', 'two') }],
+        running: false,
+      }
+    })
+    const session = new ThreadSession('t', fake.connection)
+    // Said while the first read is under way: that read may have asked before the change.
+    fake.push('providerHistory.changed', { threadIds: ['t'] })
+    await settle()
+    const reads = fake.requests.filter(({ method }) => method === 'thread.history')
+    expect(reads.map(({ params }) => params)).toEqual([
+      expect.objectContaining({ page: expect.anything() }),
+      { threadId: 't', afterSeq: 4 },
+    ])
+    expect(session.state.get().view.items.map((item) => item.text)).toEqual(['one', 'two'])
+    session.dispose()
+  })
+  it('reads a chat nobody looks at when it is opened again, not at every change', async () => {
+    const fake = fakeConnection(async (method, params) => {
+      if (method !== 'thread.history') return { items: [], canSteer: false }
+      const after = params['afterSeq'] as number | undefined
+      return { events: [{ seq: (after ?? 3) + 1, event: reply('a', 'one') }], running: false }
+    })
+    const sessions = new ThreadSessions(fake.connection)
+    const reads = () => fake.requests.filter(({ method }) => method === 'thread.history')
+    sessions.acquire('t')
+    await settle()
+    sessions.release('t')
+    for (let change = 0; change < 3; change += 1) {
+      fake.push('providerHistory.changed', { threadIds: ['t'] })
+      await settle()
+    }
+    expect(reads()).toHaveLength(1)
+    sessions.acquire('t')
+    await settle()
+    expect(reads()).toHaveLength(2)
+    expect(reads()[1]?.params).toEqual({ threadId: 't', afterSeq: 4 })
+    // Live rows that came on top hide what was missed below them: the chat is read whole.
+    sessions.release('t')
+    fake.push('providerHistory.changed', { threadIds: ['t'] })
+    fake.push('thread.event', { threadId: 't', seq: 9, event: reply('b', 'two') })
+    sessions.acquire('t')
+    await settle()
+    expect(reads()).toHaveLength(3)
+    expect(reads()[2]?.params).toMatchObject({ page: {} })
+    sessions.clear()
   })
   it("shows a turn running in the provider's CLI as running there, until it ends", async () => {
     let elsewhere = true

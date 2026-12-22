@@ -178,6 +178,11 @@ type Open = {
   sent: boolean
   /** The window asked for it (`chat.open`). */
   wanted: boolean
+  /** Something on screen shows it (`chat.shown`). */
+  shown: boolean
+  /** The server has more of it than is here (`behind`): its new rows are to be read, or, once
+      later events were put on top of what's here, the whole of it. */
+  stale: false | 'tail' | 'whole'
   timer: ReturnType<typeof setTimeout> | undefined
   /** Where its earlier turns start, when not all of them are here. */
   older: string | null
@@ -486,6 +491,8 @@ export function createChatService(deps: {
       buffer: [],
       sent: false,
       wanted: false,
+      shown: true,
+      stale: false,
       timer: undefined,
       older: null,
       paging: false,
@@ -582,6 +589,7 @@ export function createChatService(deps: {
       // The hot path: streamed text, hundreds of pieces a second. A chat that isn't open
       // has nothing to do with it; the sidebar's state doesn't change with it.
       if (!chat) return
+      if (chat.stale) chat.stale = 'whole'
       if (chat.loading) chat.buffer.push({ seq, event })
       else {
         chat.mirror.delta(event.itemId, event.turnId, event.textDelta, seq)
@@ -613,6 +621,7 @@ export function createChatService(deps: {
     // Also while its history is still read: a new chat's first turn can fail that soon.
     if (event.type === 'turn.completed' && event.status === 'failed')
       deps.onTurnFailed?.(chat.source, projects.session(threadId)?.session.accountId)
+    if (chat.stale) chat.stale = 'whole'
     if (chat.loading) chat.buffer.push({ seq, event })
     else {
       chat.mirror.apply(event, seq)
@@ -660,7 +669,7 @@ export function createChatService(deps: {
   connection.on('providerHistory.changed', ({ threadIds }) => {
     for (const id of threadIds) {
       const chat = threads.get(id)
-      if (chat && !chat.loading) void recover(chat)
+      if (chat) behind(chat)
     }
   })
 
@@ -703,6 +712,7 @@ export function createChatService(deps: {
       known.wanted = true
       // Being read, or being started: it's sent when there's something to send.
       if (!known.loading) sendHistory(known)
+      looked(known, true)
       return
     }
     const thread = threadOf(ui)
@@ -789,6 +799,7 @@ export function createChatService(deps: {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     chat.loading = true
+    chat.stale = false
     chat.queueWhileRead = undefined
     try {
       const [history, settings, asked] = await Promise.all([
@@ -825,6 +836,7 @@ export function createChatService(deps: {
       sendHistory(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
       rested(chat)
+      if (chat.stale) behind(chat)
     } catch (error) {
       chat.loading = false
       chat.buffer = []
@@ -848,6 +860,25 @@ export function createChatService(deps: {
     }
   }
 
+  /**
+   * The server has more of a chat than is here. It's read now if the chat is looked at (or
+   * something waits for its turn to end), else once it is: a chat that ran on in its agent's own
+   * app was read again every few seconds for the rest of the day, looked at or not. A read under
+   * way may have asked before the change, so another one follows it.
+   */
+  function behind(chat: Open): void {
+    // Events that wait for that read go on top of what it brings, and past what's new.
+    chat.stale ||= chat.buffer.length > 0 ? 'whole' : 'tail'
+    if (chat.loading || (!chat.shown && chat.atRest.length === 0)) return
+    void recover(chat)
+  }
+
+  /** Something on screen shows the chat, or nothing does any more. */
+  function looked(chat: Open, shown: boolean): void {
+    chat.shown = shown
+    if (chat.stale) behind(chat)
+  }
+
   /** After a reconnect: what the chat missed, or the chat read again. */
   function recover(chat: Open): Promise<void> {
     return tracked(chat, recoverNow)
@@ -857,8 +888,9 @@ export function createChatService(deps: {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     const { cursor, lost } = chat.mirror
-    if (cursor === undefined || lost) return load(chat)
+    if (cursor === undefined || lost || chat.stale === 'whole') return load(chat)
     chat.loading = true
+    chat.stale = false
     chat.queueWhileRead = undefined
     try {
       const [tail, asked] = await Promise.all([
@@ -877,6 +909,7 @@ export function createChatService(deps: {
       flush(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
       rested(chat)
+      if (chat.stale) behind(chat)
     } catch {
       // Still no connection: the next one tries again.
       chat.loading = false
@@ -1794,6 +1827,11 @@ export function createChatService(deps: {
       case 'chat.whole': {
         const chat = chats.get(message.chat)
         if (chat) void whole(chat, message.item, message.file)
+        return
+      }
+      case 'chat.shown': {
+        const chat = chats.get(message.chat)
+        if (chat) looked(chat, message.shown)
         return
       }
       case 'chat.send':
