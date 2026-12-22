@@ -32,7 +32,7 @@ describe('a theme’s sheet', () => {
     for (const selector of selectors) expect(selector).toMatch(/^:root\[data-theme='dark'\]/)
     expect(css).toContain('--nd-main-bg: #1a1b26;')
     expect(css).toContain('--yl-ink-rgb: 192 202 245;')
-    expect(css).toMatch(/:not\(\[data-material\]\) \{\n {2}background: #/)
+    expect(css).toMatch(/:not\(\[data-material\]\) body \{\n {2}background: #/)
   })
 
   it('leaves the prompt bar its shape when corners change', () => {

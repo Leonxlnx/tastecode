@@ -245,11 +245,10 @@ function sideCss({ look, colours, fonts, corners }: ThemePaint): string {
   }
   const round = corners === undefined || corners === 1 ? undefined : corners
   if (round !== undefined) words.push(`--th-r-main: ${px(24 * round)}`)
+  const start = `:root[data-theme='${look}']:not([data-material])`
   const parts = [
     // Before the interface has started, the window is the theme's own ground.
-    block(`:root[data-theme='${look}']:not([data-material])`, [
-      `background: ${hex(parseColour(colours.sidebar)!)}`,
-    ]),
+    block(`${start}, ${start} body`, [`background: ${hex(parseColour(colours.sidebar)!)}`]),
     block(root, words),
     block(shell, [
       ...tokens(SHELL, colours),

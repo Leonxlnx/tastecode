@@ -257,7 +257,7 @@ function measure(tokens: readonly Token[]): Measured {
   const work = costs.get('paint') ?? 0
   if (work > PROGRAM_WORK)
     faults.push({
-      reason: `It works too long on every point (${Math.round(work / PROGRAM_WORK)} times what is allowed): use fewer rounds in its loops.`,
+      reason: `It works too long on every point (${Math.ceil((work / PROGRAM_WORK) * 10) / 10} times what is allowed): use fewer rounds in its loops.`,
     })
   return { faults, work }
 }
