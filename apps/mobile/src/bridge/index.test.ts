@@ -82,7 +82,8 @@ vi.mock('../../modules/tastecode-ui', () => ({
 }))
 
 const { startBridge } = await import('./index')
-const { catalog, connection, projects, startLink } = await import('../state/app')
+const { catalog, connection, pairingProblem, pairWith, projects, replacedBy, startLink } =
+  await import('../state/app')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
 
@@ -356,5 +357,66 @@ describe('the screens and the computer', () => {
     expect(asked('thread.history')).toHaveLength(1)
     expect(patches('left').at(-1)?.meta.status).toBe('ready')
     await act({ type: 'thread.close', threadId: 'left' })
+  })
+})
+
+describe('a pairing code for another computer', () => {
+  const other = code('Other', 'B'.repeat(43))
+  const link = () =>
+    native.updates.filter((update) => update.key === 'link').at(-1)?.value as LinkView
+
+  beforeEach(async () => {
+    native.stored = JSON.stringify(paired)
+    native.keyForgotten = false
+    pairWith(code('Mac', paired.key))
+    open()
+    await settle()
+  })
+
+  it('is asked about first, and the same computer is not', () => {
+    expect(replacedBy(other)).toEqual({ from: 'Mac', to: 'Other' })
+    expect(replacedBy(code('Mac', paired.key))).toBeUndefined()
+  })
+
+  it('leaves the old pairing alone until the new computer answers', async () => {
+    const before = native.stored
+    pairWith(other)
+    expect(link()).toMatchObject({ paired: false, pairing: true, computerName: 'Other' })
+    expect(native.stored).toBe(before)
+
+    // Cancel on the pairing screen goes back to the computer that was there.
+    await act({ type: 'forget' })
+    expect(native.keyForgotten).toBe(false)
+    expect(native.stored).toBe(before)
+    expect(native.connects.at(-1)?.key).toBe(paired.key)
+    expect(link()).toMatchObject({ paired: true, computerName: 'Mac' })
+
+    // With nothing left to go back to, forgetting forgets.
+    await act({ type: 'forget' })
+    expect(native.stored).toBeNull()
+    expect(native.keyForgotten).toBe(true)
+  })
+
+  it('goes back when the new computer refuses, and says why', () => {
+    pairWith(other)
+    native.emit('onLinkState', {
+      attempt: native.attempt,
+      state: 'failed',
+      error: 'The pairing code has expired or was already used. Show a new one.',
+      code: 'pairing_expired',
+    })
+    expect(native.connects.at(-1)?.key).toBe(paired.key)
+    expect(link()).toMatchObject({ paired: true, computerName: 'Mac' })
+    expect(pairingProblem.get()).toMatch(/expired/)
+  })
+
+  it('is kept once the new computer answers', async () => {
+    pairWith(other)
+    open('192.168.1.9')
+    await settle()
+    expect(JSON.parse(native.stored ?? '')).toMatchObject({ key: 'B'.repeat(43) })
+    expect(link()).toMatchObject({ paired: true, phase: 'open' })
+    // A refusal from here on is the new computer's own: the old one stays replaced.
+    expect(replacedBy(code('Mac', paired.key))).toEqual({ from: 'Mac', to: 'Mac' })
   })
 })
