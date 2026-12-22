@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import type { ProviderHistorySession, ProviderHistorySource } from '@harness/contracts'
+import type { DomainEvent, ProviderHistorySession, ProviderHistorySource } from '@harness/contracts'
 import { parseCodexHistory } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
 import { allowedFile, jsonLines, stateFiles } from './rollout-files.js'
@@ -37,6 +37,8 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     options.codexHome ?? process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex'),
   )
   const known = new Map<string, ProviderHistorySession>()
+  /** Every rollout of a session that Codex continued in a new file, oldest first. */
+  const parts = new Map<string, SessionPart[]>()
   const headers = new Map<string, { revision: string; session: ProviderHistorySession | null }>()
   // The server lists again on every background refresh. Unchanged stores and rollouts
   // reuse their previous results instead of re-reading the index and rehashing sessions.
@@ -82,7 +84,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     })
     if (!reusable) stats = { at: now, files: new Map() }
     for (const saved of files) stats!.files.set(saved.file, saved)
-    const sessions = new Map<string, ProviderHistorySession>()
+    const found = new Map<string, SessionPart[]>()
     // Bound open files; a profile can contain thousands of transcripts.
     for (let offset = 0; offset < files.length; offset += 32) {
       await Promise.all(
@@ -109,11 +111,29 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
             ? reused.session
             : describeSession(session, saved, revision, indexed, header, named)
           if (result !== reused?.session) results.set(saved.file, { inputs, session: result })
-          const previous = sessions.get(result.id)
-          if (!previous || previous.updatedAt < result.updatedAt) sessions.set(result.id, result)
+          const part = { saved, session: result }
+          const others = found.get(result.id)
+          if (others) others.push(part)
+          else found.set(result.id, [part])
         }),
       )
     }
+    const sessions = new Map<string, ProviderHistorySession>()
+    for (const [id, files] of found) {
+      if (files.length === 1) {
+        sessions.set(id, files[0]!.session)
+        parts.delete(id)
+        continue
+      }
+      const ordered = sessionParts(files)
+      const before = parts.get(id)
+      const same =
+        before?.length === ordered.length &&
+        ordered.every((part, at) => part.session === before[at]!.session)
+      sessions.set(id, same ? known.get(id)! : joinedSession(ordered))
+      parts.set(id, ordered)
+    }
+    for (const id of parts.keys()) if (!found.has(id)) parts.delete(id)
     known.clear()
     for (const [id, session] of sessions) known.set(id, session)
     const existingFiles = new Set(files.map((file) => file.file))
@@ -135,8 +155,17 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       if (!known.has(session.id)) await this.list()
       // Locators from callers never grant access to arbitrary local files.
       const saved = known.get(session.id)
-      if (saved?.internal || !saved?.locator || !(await allowedFile(home, saved.locator))) return []
-      return parseCodexHistory(await transcriptRecords(saved.locator, options?.localTurnIds), saved)
+      if (saved?.internal || !saved?.locator) return []
+      const files = parts.get(session.id)?.map((part) => part.saved.file) ?? [saved.locator]
+      const histories: DomainEvent[][] = []
+      for (const [at, file] of files.entries()) {
+        if (!(await allowedFile(home, file))) continue
+        const records = await transcriptRecords(file, options?.localTurnIds)
+        // Turns without an id are numbered per file; later files number their own.
+        const prefix = at === 0 ? saved.id : `${saved.id}:${path.basename(file, '.jsonl')}`
+        histories.push(parseCodexHistory(records, saved, prefix))
+      }
+      return joinHistories(histories)
     },
     // Each sub-agent runs in a Codex thread of its own, whose id its snapshot carries;
     // the parent's session is not needed to find its rollout.
@@ -149,6 +178,7 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
     },
     dispose() {
       known.clear()
+      parts.clear()
       liveCache.clear()
       headers.clear()
       results.clear()
@@ -157,6 +187,68 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
       stats = undefined
     },
   }
+}
+
+type SessionPart = { saved: SavedFile; session: ProviderHistorySession }
+
+const ROLLOUT_STAMP = /^rollout-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2})/
+
+/**
+ * A session's rollouts in the order Codex wrote them. Codex can continue a long session
+ * in a new rollout under the same id; each file then holds only its own turns. The same
+ * file name twice is one rollout and its archived or restored copy: the newer one counts.
+ */
+function sessionParts(files: SessionPart[]): SessionPart[] {
+  const byName = new Map<string, SessionPart>()
+  for (const part of files) {
+    const name = path.basename(part.saved.file)
+    const other = byName.get(name)
+    if (
+      !other ||
+      part.saved.mtimeMs > other.saved.mtimeMs ||
+      (part.saved.mtimeMs === other.saved.mtimeMs && part.saved.file < other.saved.file)
+    )
+      byName.set(name, part)
+  }
+  const stamp = (part: SessionPart) => ROLLOUT_STAMP.exec(path.basename(part.saved.file))?.[1]
+  return [...byName.values()].sort((a, b) => {
+    const [left, right] = [stamp(a), stamp(b)]
+    if (left !== undefined && right !== undefined && left !== right) return left < right ? -1 : 1
+    return a.saved.mtimeMs - b.saved.mtimeMs || (a.saved.file < b.saved.file ? -1 : 1)
+  })
+}
+
+/** One chat for all rollouts of a session; the newest file says where it is and what it is called. */
+function joinedSession(ordered: SessionPart[]): ProviderHistorySession {
+  const newest = ordered.at(-1)!.session
+  if (ordered.length === 1) return newest
+  return {
+    ...newest,
+    createdAt: Math.min(...ordered.map(({ session }) => session.createdAt)),
+    updatedAt: Math.max(...ordered.map(({ session }) => session.updatedAt)),
+    revision: createHash('sha256')
+      .update(JSON.stringify(ordered.map(({ session }) => session.revision)))
+      .digest('hex'),
+  }
+}
+
+/** The turns of every rollout in order. A turn two files hold is the later file's. */
+function joinHistories(histories: DomainEvent[][]): DomainEvent[] {
+  if (histories.length < 2) return histories[0] ?? []
+  const start: DomainEvent[] = []
+  const turns = new Map<string, DomainEvent[]>()
+  for (const events of histories) {
+    let turn: DomainEvent[] | undefined
+    for (const event of events) {
+      if (event.type === 'thread.started') {
+        if (start.length === 0) start.push(event)
+      } else if (event.type === 'turn.started') {
+        turn = [event]
+        turns.set(event.turn.id, turn)
+      } else turn?.push(event)
+    }
+  }
+  return [...start, ...[...turns.values()].flat()]
 }
 
 function describeSession(
