@@ -5,7 +5,25 @@ interface Props {
   chat: string
   /** The chat's first item: it changes when earlier turns go in above. */
   first: string | undefined
+  /** The newest turn that ended: its steps and short texts are drawn anew as its work. */
+  ended?: string | undefined
   box: RefObject<HTMLDivElement | null>
+}
+
+/** Nearer the end than this, the column follows the end (follow.ts) and nothing is kept. */
+const FOLLOWING = 48
+
+type Kept = { height: number } | { item: string; top: number }
+
+/** The first message or reply in sight, and where it stands. */
+function inSight(box: HTMLElement): Kept | null {
+  if (box.scrollHeight - box.clientHeight - box.scrollTop < FOLLOWING) return null
+  const line = box.getBoundingClientRect().top
+  for (const el of box.querySelectorAll<HTMLElement>('[data-item]')) {
+    const { top, bottom } = el.getBoundingClientRect()
+    if (bottom > line) return { item: el.dataset['item']!, top }
+  }
+  return null
 }
 
 /**
@@ -14,19 +32,28 @@ interface Props {
  * them in (getSnapshotBeforeUpdate), and only when the first item changed: a render for a
  * streamed piece, or the turn window drawing more turns, reads nothing (each read there laid
  * out the whole column again, 30 to 50 ms in a chat of 2,000 messages).
+ *
+ * The same when a turn ends while you read further up in it: what it said on the way is drawn
+ * anew inside its work, with every step a row, so the message you see is put back where it was.
  */
 export class KeepPlace extends PureComponent<Props> {
-  override getSnapshotBeforeUpdate(was: Props): number | null {
+  override getSnapshotBeforeUpdate(was: Props): Kept | null {
     const box = this.props.box.current
-    if (!box || was.chat !== this.props.chat || !was.first || was.first === this.props.first)
-      return null
-    return box.scrollHeight
+    if (!box || was.chat !== this.props.chat || !was.first) return null
+    if (was.first !== this.props.first) return { height: box.scrollHeight }
+    return was.ended !== this.props.ended ? inSight(box) : null
   }
 
-  override componentDidUpdate(_was: Props, _state: unknown, height: number | null) {
+  override componentDidUpdate(_was: Props, _state: unknown, kept: Kept | null) {
     const box = this.props.box.current
-    if (box && height !== null && box.scrollHeight > height)
-      box.scrollTop += box.scrollHeight - height
+    if (!box || !kept) return
+    if ('height' in kept) {
+      if (box.scrollHeight > kept.height) box.scrollTop += box.scrollHeight - kept.height
+      return
+    }
+    const el = box.querySelector(`[data-item="${CSS.escape(kept.item)}"]`)
+    const moved = el ? el.getBoundingClientRect().top - kept.top : 0
+    if (Math.abs(moved) >= 1) box.scrollTop += moved
   }
 
   override render() {

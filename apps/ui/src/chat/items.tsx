@@ -45,7 +45,7 @@ import { useAccountOut, useAccountSignedOut } from '../agents'
 import { askSettings } from '../settingsAsk'
 import { useArmedTurn } from './resume'
 import { rowsAfter } from './window'
-import { gliding } from './follow'
+import { gliding, readFrom } from './follow'
 import {
   answerAsk,
   arrivesQuietly,
@@ -517,6 +517,8 @@ function StepFold({ open, children }: { open: boolean; children: ReactNode }) {
 const gathered = new Set<string>()
 /** The most a finished turn's work waits for the view to rest at the end before it folds. */
 const GATHER_WAIT_MS = 400
+/** While you read in it (scrolled up from the end), how often it looks whether you still do. */
+const READING_MS = 250
 
 /** What a finished turn's line says: how long it worked, and its tokens when known. */
 export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
@@ -526,7 +528,8 @@ export const workedFor = (turn: Pick<Of<'turn'>, 'ms' | 'tokens'>) =>
  * A finished turn's work, folded into one line over its answer ("Worked for 44s"): opened,
  * the short texts the agent wrote on the way and its steps, in order, each step opening again.
  * `gather`: the turn has just ended in front of the reader, so its work is shown open for a
- * moment and folds up, instead of vanishing from under the answer at once.
+ * moment and folds up, instead of vanishing from under the answer at once. Scrolled up into it
+ * (or past it), you read on: it folds once the view is back at the end.
  */
 export function Work({
   id,
@@ -542,8 +545,10 @@ export function Work({
   const [opened, setOpened] = useOpen(id)
   // Once per turn: drawn again later (scrolled back into the page), it is simply folded.
   const [gathering, setGathering] = useState(() => gather && !gathered.has(id))
+  const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!gathering) return
+    let timer: ReturnType<typeof setTimeout> | undefined
     gathered.add(id)
     // Two frames: the open work is painted once, then folds with the accordion's own motion,
     // once the view rests at the end (or after GATHER_WAIT_MS): folding while it still glides
@@ -553,21 +558,25 @@ export function Work({
       const fold = () => {
         if (gliding() && performance.now() - since < GATHER_WAIT_MS)
           frame = requestAnimationFrame(fold)
+        else if (root.current && readFrom(root.current)) timer = setTimeout(fold, READING_MS)
         else setGathering(false)
       }
       frame = requestAnimationFrame(fold)
     })
-    return () => cancelAnimationFrame(frame)
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+    }
   }, [gathering, id])
   const has = Boolean(children) && (!Array.isArray(children) || children.length > 0)
   const open = has && (opened || gathering)
   return (
-    <div className="yl-work" data-open={open || undefined}>
+    <div className="yl-work" ref={root} data-open={open || undefined}>
       <button
         className="yl-tl__row yl-hov yl-steps__sum yl-work__head"
         aria-expanded={has ? opened : undefined}
         disabled={!has}
-        onClick={() => setOpened(!opened)}
+        onClick={() => (gathering ? setGathering(false) : setOpened(!opened))}
       >
         {has && (
           <span className="yl-tl__icon">

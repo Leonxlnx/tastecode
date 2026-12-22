@@ -29,9 +29,17 @@ const WALK = 16
 /** Each follower's answer to: is it still gliding to the end? (A finished turn's work folds up only
     once the view rests at the end, items.tsx Work: at rest the browser keeps the last words in
     place when the column gets shorter above them.) */
-const followers = new Set<() => boolean>()
+const followers = new Map<HTMLElement, { glides: () => boolean; follows: () => boolean }>()
 /** Some view is still gliding to its end. */
-export const gliding = () => [...followers].some((glides) => glides())
+export const gliding = () => [...followers.values()].some((view) => view.glides())
+/** Whether the reader has scrolled up from the end of the view `el` is in, to where it is in
+    sight (or above that): what gets shorter there moves what they read. */
+export function readFrom(el: Element): boolean {
+  for (const [box, view] of followers)
+    if (box.contains(el))
+      return !view.follows() && el.getBoundingClientRect().top < box.getBoundingClientRect().bottom
+  return false
+}
 
 export type Follower = {
   toEnd: (anyway?: boolean) => void
@@ -162,8 +170,7 @@ export function followEnd(
       place(Math.min(end(), (frame ? at : box.scrollTop) + shift))
     toEnd()
   })
-  const glides = () => stuck && frame !== 0
-  followers.add(glides)
+  followers.set(box, { glides: () => stuck && frame !== 0, follows: () => stuck })
   watch.observe(inner)
   watch.observe(box)
   inner.addEventListener(GREW, onGrew)
@@ -179,7 +186,7 @@ export function followEnd(
       frame = 0
     },
     stop: () => {
-      followers.delete(glides)
+      followers.delete(box)
       walks.held = false
       watch.disconnect()
       inner.removeEventListener(GREW, onGrew)

@@ -1073,7 +1073,7 @@ export function ChatView({
         </HeadTool>
       </header>
 
-      <KeepPlace chat={id} first={first} box={scroller} />
+      <KeepPlace chat={id} first={first} ended={lastTurn} box={scroller} />
       <div className="yl-thread__scroll" ref={scroller}>
         <div className="yl-edge" aria-hidden />
         <div className="yl-thread__col" ref={column}>

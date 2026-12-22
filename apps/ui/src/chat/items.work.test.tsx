@@ -6,10 +6,11 @@ import type { ChatItem } from '@yolren/contracts'
 import { Work } from './items'
 
 /** Whether the view is still gliding to the end, as the follower reports it (follow.ts). */
-const view = vi.hoisted(() => ({ gliding: false }))
+const view = vi.hoisted(() => ({ gliding: false, readFrom: false }))
 vi.mock('./follow', async (original) => ({
   ...(await original<typeof import('./follow')>()),
   gliding: () => view.gliding,
+  readFrom: () => view.readFrom,
 }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -37,6 +38,7 @@ afterEach(() => {
 
 afterEach(() => {
   view.gliding = false
+  view.readFrom = false
 })
 
 const head = () => host.querySelector<HTMLButtonElement>('.yl-work__head')!
@@ -115,5 +117,22 @@ describe("a finished turn's work", () => {
     )
     await act(() => new Promise((done) => setTimeout(done, 600)))
     expect(host.querySelector('.yl-work')!.hasAttribute('data-open')).toBe(false)
+  })
+
+  it('stays open while you read in it, further up than the end', async () => {
+    view.readFrom = true
+    act(() =>
+      root.render(
+        <Work id="work:turn6" end={end} gather>
+          <p>step</p>
+        </Work>,
+      ),
+    )
+    const work = host.querySelector('.yl-work')!
+    await act(() => new Promise((done) => setTimeout(done, 700)))
+    expect(work.hasAttribute('data-open')).toBe(true)
+    view.readFrom = false
+    await act(() => new Promise((done) => setTimeout(done, 400)))
+    expect(work.hasAttribute('data-open')).toBe(false)
   })
 })
