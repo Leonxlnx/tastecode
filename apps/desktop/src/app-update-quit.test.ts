@@ -513,6 +513,34 @@ describe('Update in the main process', () => {
   })
 })
 
+describe('an update that installs as the app exits', () => {
+  it.each([
+    ['is remembered, because nobody hears it fail', '0.6.4', false, ['0.6.4']],
+    ['is not there when the quit installs nothing', undefined, false, []],
+    ['was remembered at the press of Update already', '0.6.4', true, []],
+  ])('%s', (_case, version, installingUpdate, remembered) => {
+    let exit!: () => void
+    const stop = () => {}
+    const started = vi.fn()
+    const from = main.indexOf("  app.on('will-quit'")
+    vm.runInNewContext(main.slice(from, main.indexOf('\n  void app.whenReady()', from)), {
+      app: { on: (_name: string, listener: () => void) => (exit = listener) },
+      chatNotifier: { dispose: stop },
+      installingUpdate,
+      installAttempt: { started },
+      appUpdater: { installsOnQuit: () => version, dispose: stop },
+      updateProgressWindow: undefined,
+      macOSHaptics: { stop },
+      keepAwake: { dispose: stop },
+      serverSupervisor: undefined,
+      luneriHost: undefined,
+      tray: undefined,
+    })
+    exit()
+    expect(started.mock.calls.flat()).toEqual(remembered)
+  })
+})
+
 describe('quit with the interface host running', () => {
   it('waits for the host to end its terminals when no server is owned', async () => {
     let finish!: () => void
