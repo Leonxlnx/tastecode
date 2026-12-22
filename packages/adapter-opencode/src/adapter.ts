@@ -397,6 +397,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   #effort: string | undefined
   #instructions: string | undefined
   #instructionsPending = false
+  readonly #catalogPollMs: number
 
   constructor(
     options: {
@@ -404,9 +405,12 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       mcpServers?: McpServerConfig[]
       mcpCredentials?: Record<string, string>
       spawn?: Spawn
+      /** Tests read a stand-in's catalog without the real pause between two reads. */
+      catalogPollMs?: number
     } = {},
   ) {
     super()
+    this.#catalogPollMs = options.catalogPollMs ?? OPENCODE_CATALOG_POLL_MS
     this.#spawn = options.spawn ?? spawnCli
     this.#customSpawn = options.spawn !== undefined
     this.#configuredBaseUrl = options.baseUrl
@@ -1147,7 +1151,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     let rows = await this.#v2RequestParsed(`/api/model${location}`, {}, OpenCodeV2ModelsSchema)
     let stableFor = 0
     while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, OPENCODE_CATALOG_POLL_MS))
+      await new Promise((resolve) => setTimeout(resolve, this.#catalogPollMs))
       const next = await this.#v2RequestParsed(`/api/model${location}`, {}, OpenCodeV2ModelsSchema)
       if (next.data.length === rows.data.length) {
         stableFor += 1

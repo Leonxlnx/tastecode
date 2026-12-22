@@ -78,6 +78,9 @@ const API_MODELS = z
   .parse(OPENCODE_API_MODEL)
 const servers: ReturnType<typeof createServer>[] = []
 
+/** An adapter for a running stand-in, whose catalog needs no pause between two reads. */
+const connect = (baseUrl: string) => new OpenCodeAdapter({ baseUrl, catalogPollMs: 5 })
+
 afterEach(async () => {
   for (const server of servers.splice(0)) {
     server.closeAllConnections()
@@ -93,7 +96,7 @@ describe('OpenCode adapter', () => {
       [],
       () => new Promise((resolve) => setTimeout(resolve, 2_000)),
     )
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       await adapter.startThread('C:\\repo')
       expect(mock.requests.some((request) => request.url.startsWith('/api/session'))).toBe(false)
@@ -107,13 +110,13 @@ describe('OpenCode adapter', () => {
     } finally {
       adapter.dispose()
     }
-  }, 10_000)
+  })
 
   it('speaks v1 when the probe gets no answer, though the v2 health check does', async () => {
     const mock = await serveOpenCode(undefined, [], async (request) => {
       request.socket.destroy()
     })
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       await adapter.startThread('C:\\repo')
       expect(mock.requests.some((request) => request.url.startsWith('/api/session'))).toBe(false)
@@ -131,7 +134,7 @@ describe('OpenCode adapter', () => {
 
   it('speaks v2 to a server that refuses v1 only once it has loaded', async () => {
     const mock = await serveOpenCodeV2(0, false, false, 2_000)
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       await adapter.startThread('C:\\repo')
       expect(
@@ -142,12 +145,12 @@ describe('OpenCode adapter', () => {
     } finally {
       adapter.dispose()
     }
-  }, 10_000)
+  })
 
   it("names OpenCode's reason when it refuses a v2 prompt", async () => {
     // How 1.18.13 refused the prompt this adapter sends over v2 (fixtures/).
     const mock = await serveOpenCodeV2(0, false, true)
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     const events: DomainEvent[] = []
     adapter.on('event', (event) => events.push(event))
     try {
@@ -164,8 +167,8 @@ describe('OpenCode adapter', () => {
 
   it('does not reuse a turn identity when a fresh instance resumes', async () => {
     const mock = await serveOpenCodeV2()
-    const first = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
-    const resumed = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const first = connect(mock.baseUrl)
+    const resumed = connect(mock.baseUrl)
     try {
       const thread = await first.startThread('/repo')
       const previous = await first.sendTurn(thread.id, 'One')
@@ -183,7 +186,7 @@ describe('OpenCode adapter', () => {
     // so only `/api/model` proves the protocol. Reading the status code alone
     // picked v1, whose client then parsed that HTML as a providers payload.
     const mock = await serveOpenCodeV2(0, false, false, 0, true)
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       await expect(adapter.listModels()).resolves.toMatchObject([
         { id: 'provider-1/model-1', displayName: 'Model One' },
@@ -201,7 +204,7 @@ describe('OpenCode adapter', () => {
   it('lists models from /api/provider and /api/model when /config/providers is the UI', async () => {
     const mock = await serveOpenCodeV2(0, false, false, 0, true)
     mock.serveUiForConfigProviders = true
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       await expect(adapter.listModels()).resolves.toMatchObject([
         { id: 'provider-1/model-1', displayName: 'Model One' },
@@ -220,7 +223,7 @@ describe('OpenCode adapter', () => {
     mock.serveUiForConfigProviders = true
     mock.extraProviders = [{ id: 'provider-2', name: 'Provider Two' }]
     mock.catalogStages = [[1], [1, 1]]
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       const models = await adapter.listModels()
       expect(models.map((model) => model.id).sort()).toEqual([
@@ -240,7 +243,7 @@ describe('OpenCode adapter', () => {
     mock.serveUiForConfigProviders = true
     mock.catalogStages = [[1, 1]]
     mock.catalogVariants = { 'provider-1/staged-0-0': ['low', 'high', 'max'] }
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       const models = await adapter.listModels()
       const model = models.find((entry) => entry.id === 'provider-1/staged-0-0')
@@ -256,7 +259,7 @@ describe('OpenCode adapter', () => {
     // passing error offered models no credential reaches.
     const mock = await serveOpenCodeV2()
     mock.configProvidersStatus = 500
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       await expect(adapter.listModels()).rejects.toThrow(
         'OpenCode v2 request failed (500): providers unavailable',
@@ -270,7 +273,7 @@ describe('OpenCode adapter', () => {
   it('lists models from the v2 routes when /config/providers is gone', async () => {
     const mock = await serveOpenCodeV2(0, false, false, 0, true)
     mock.configProvidersStatus = 404
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       await expect(adapter.listModels()).resolves.toMatchObject([
         { id: 'provider-1/model-1', displayName: 'Model One' },
@@ -287,7 +290,7 @@ describe('OpenCode adapter', () => {
     const mock = await serveOpenCodeV2(0, false, false, 0, true)
     mock.serveUiForConfigProviders = true
     mock.catalogStages = [[2]]
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       // After the start, whose protocol probe reads `/api/model` too.
       await adapter.start()
@@ -309,7 +312,7 @@ describe('OpenCode adapter', () => {
     const mock = await serveOpenCodeV2(0, false, false, 0, true)
     mock.serveUiForConfigProviders = true
     mock.catalogStages = [[1]]
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       expect((await adapter.listModels()).map((model) => model.id)).toEqual([
         'provider-1/staged-0-0',
@@ -329,7 +332,7 @@ describe('OpenCode adapter', () => {
     const mock = await serveOpenCodeV2(0, false, false, 0, true)
     mock.serveUiForConfigProviders = true
     mock.catalogStages = [[1]]
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       // After the start, whose protocol probe reads `/api/model` too.
       await adapter.start()
@@ -352,7 +355,7 @@ describe('OpenCode adapter', () => {
     'fails the active turn when a %s SSE event exceeds the bound',
     async (protocol) => {
       const mock = protocol === 'v1' ? await serveOpenCode() : await serveOpenCodeV2()
-      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const adapter = connect(mock.baseUrl)
       try {
         const thread = await adapter.startThread('/repo')
         const events: DomainEvent[] = []
@@ -382,8 +385,8 @@ describe('OpenCode adapter', () => {
     'reports %s stream EOF after the terminal event so the owner can resume the next turn',
     async (protocol) => {
       const mock = protocol === 'v1' ? await serveOpenCode() : await serveOpenCodeV2()
-      const first = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
-      const resumed = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const first = connect(mock.baseUrl)
+      const resumed = connect(mock.baseUrl)
       const events: DomainEvent[] = []
       first.on('event', (event) => events.push(event))
       const disconnected = vi.fn(() => events.slice())
@@ -428,7 +431,7 @@ describe('OpenCode adapter', () => {
     'does not report deliberate %s stream replacement or disposal as disconnect',
     async (protocol) => {
       const mock = protocol === 'v1' ? await serveOpenCode() : await serveOpenCodeV2()
-      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const adapter = connect(mock.baseUrl)
       const disconnected = vi.fn()
       adapter.onDisconnected(disconnected)
       try {
@@ -451,7 +454,7 @@ describe('OpenCode adapter', () => {
         releaseSession = resolve
       })
       const mock = await serveOpenCode(() => sessionResponse)
-      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const adapter = connect(mock.baseUrl)
       const logs: string[] = []
       adapter.on('log', (line) => logs.push(line))
       try {
@@ -490,7 +493,7 @@ describe('OpenCode adapter', () => {
     'hands attached images to a %s server as files',
     async (protocol) => {
       const mock = protocol === 'v1' ? await serveOpenCode() : await serveOpenCodeV2()
-      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const adapter = connect(mock.baseUrl)
       const image = path.join(tmpdir(), 'TasteCode', 'attachments', 'shot.png')
       try {
         const thread = await adapter.startThread('C:\repo')
@@ -519,7 +522,7 @@ describe('OpenCode adapter', () => {
     'replays a %s disconnect that happens before the owner attaches its listener',
     async (protocol) => {
       const mock = protocol === 'v1' ? await serveOpenCode() : await serveOpenCodeV2()
-      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const adapter = connect(mock.baseUrl)
       const logs: string[] = []
       adapter.on('log', (line) => logs.push(line))
       try {
@@ -550,7 +553,7 @@ describe('OpenCode adapter', () => {
 
   it('starts and streams a captured native session through the generated SDK', async () => {
     const mock = await serveOpenCode()
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     const events: DomainEvent[] = []
     adapter.on('event', (event) => events.push(event))
     const thread = await adapter.startThread('C:\\repo', {
@@ -614,7 +617,7 @@ describe('OpenCode adapter', () => {
       { info: { role: 'assistant', providerID: 'provider-1', modelID: 'model-old' } },
       { info: { role: 'user', model: { providerID: 'provider-1', modelID: 'model-1' } } },
     ])
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       const thread = await adapter.resumeThread('opencode-session-1', 'C:\\repo')
       await adapter.sendTurn(thread.id, 'Carry on')
@@ -628,7 +631,7 @@ describe('OpenCode adapter', () => {
 
   it('runs a listed command through the command route with its arguments', async () => {
     const mock = await serveOpenCode()
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       const thread = await adapter.resumeThread('opencode-session-1', 'C:\\repo', {
         model: 'provider-1/model-1',
@@ -649,7 +652,7 @@ describe('OpenCode adapter', () => {
 
   it('sends an unlisted slash word as typed text', async () => {
     const mock = await serveOpenCode()
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       const thread = await adapter.resumeThread('opencode-session-1', 'C:\\repo')
       await adapter.sendTurn(thread.id, '/usr/bin is missing')
@@ -667,7 +670,7 @@ describe('OpenCode adapter', () => {
     const mock = await serveOpenCode(undefined, [
       { info: { role: 'user', model: { providerID: 'provider-1', modelID: 'model-old' } } },
     ])
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       const thread = await adapter.resumeThread('opencode-session-1', 'C:\\repo', {
         model: 'provider-1/model-1',
@@ -683,7 +686,7 @@ describe('OpenCode adapter', () => {
 
   it('rejects a model without a provider before the turn opens', async () => {
     const mock = await serveOpenCode()
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     const events: DomainEvent[] = []
     adapter.on('event', (event) => events.push(event))
     const thread = await adapter.startThread('C:\\repo', { model: 'provider-1/model-1' })
@@ -701,7 +704,7 @@ describe('OpenCode adapter', () => {
 
   it('hands the turn over through the duplicated completion idle (#373)', async () => {
     const mock = await serveOpenCode()
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     const thread = await adapter.startThread('C:\\repo', { model: 'provider-1/model-1' })
     const completions: string[] = []
     adapter.on('event', (event) => {
@@ -745,7 +748,7 @@ describe('OpenCode adapter', () => {
   describe('opencode 1.18.31', () => {
     async function capturedTurn(approval: 'ask' | 'full' = 'ask') {
       const mock = await serveOpenCode()
-      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const adapter = connect(mock.baseUrl)
       const events: DomainEvent[] = []
       adapter.on('event', (event) => events.push(event))
       const thread = await adapter.startThread('/repo', { approval })
@@ -1030,7 +1033,7 @@ describe('OpenCode adapter', () => {
 
   it('resumes, answers permissions, interrupts and lists connected models', async () => {
     const mock = await serveOpenCode()
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     const thread = await adapter.resumeThread('opencode-session-1', 'C:\\repo')
     const approval = new Promise<string>((resolve) => {
       adapter.on('event', (event) => {
@@ -1074,7 +1077,7 @@ describe('OpenCode adapter', () => {
     'keeps %s Full auto-approvals one-shot so narrowing to Ask takes effect',
     async (protocol) => {
       const mock = protocol === 'v1' ? await serveOpenCode() : await serveOpenCodeV2()
-      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+      const adapter = connect(mock.baseUrl)
       const session = protocol === 'v1' ? 'session-1' : 'session-v2'
       const replyBody = (response: string) =>
         protocol === 'v1' ? { response } : { reply: response }
@@ -1140,7 +1143,7 @@ describe('OpenCode adapter', () => {
 
   it('keeps a permission retryable when the reply request fails', async () => {
     const mock = await serveOpenCodeV2(1)
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     const requested: string[] = []
     const resolved: string[] = []
     const logs: string[] = []
@@ -1178,7 +1181,7 @@ describe('OpenCode adapter', () => {
     { approval: 'auto' as const, action: 'read' },
   ])('surfaces a retry when $approval auto-reply fails', async ({ approval, action }) => {
     const mock = await serveOpenCodeV2(1)
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     const requested: string[] = []
     const resolved: string[] = []
     adapter.on('event', (event) => {
@@ -1201,7 +1204,7 @@ describe('OpenCode adapter', () => {
 
   it('ignores a late reply from a disposed session with the same approval id', async () => {
     const mock = await serveOpenCodeV2(0, true)
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     const requested: string[] = []
     const resolved: string[] = []
     adapter.on('event', (event) => {
@@ -1242,7 +1245,7 @@ describe('OpenCode adapter', () => {
 
   it("uses each OpenCode v2 model's own variants on the wire", async () => {
     const mock = await serveOpenCodeV2()
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     const events: DomainEvent[] = []
     adapter.on('event', (event) => events.push(event))
 
@@ -1378,7 +1381,7 @@ describe('OpenCode adapter', () => {
       '/api/agent': OPENCODE_API_AGENT,
       '/api/provider': { data: [{ id: 'opencode' }, { id: 'deepseek' }] },
     })
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       const models = await adapter.listModels()
       const ids = models.map((model) => model.id)
@@ -1450,7 +1453,7 @@ describe('OpenCode adapter', () => {
       '/api/model': { data: [] },
       '/api/agent': { data: [] },
     })
-    const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+    const adapter = connect(mock.baseUrl)
     try {
       expect(
         (await adapter.listModels()).map((model) => [model.id, model.family, model.generation]),
