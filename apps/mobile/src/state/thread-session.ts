@@ -149,6 +149,7 @@ export class ThreadSession {
 
   async #readNewest(): Promise<boolean> {
     this.#stale = false
+    if (this.state.get().status === 'error') this.#patch({ status: 'loading', error: undefined })
     try {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
@@ -485,6 +486,9 @@ export class ThreadSessions {
     if (!entry) {
       entry = { session: new ThreadSession(threadId, this.connection), users: 0, lastUsed: 0 }
       this.#sessions.set(threadId, entry)
+    } else if (entry.users === 0) {
+      // Kept since it was last open; a read that failed meanwhile is made up for now.
+      void entry.session.resync()
     }
     entry.users += 1
     entry.lastUsed = Date.now()

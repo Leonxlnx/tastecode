@@ -44,7 +44,11 @@ const threads = new Map<string, OpenThread>()
 
 function openThread(threadId: string): OpenThread {
   const existing = threads.get(threadId)
-  if (existing) return existing
+  if (existing) {
+    // Try Again asks for the chat already on screen, whose first read failed.
+    if (existing.session.state.get().status === 'error') void existing.session.load()
+    return existing
+  }
   const thread = new OpenThread(threadId, (patch) =>
     TasteUI.update(`thread:${threadId}`, JSON.stringify(patch)),
   )

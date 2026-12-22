@@ -1,0 +1,200 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Action, LinkView, ThreadPatch } from '../view/types'
+
+type Request = { id: string; method: string; params: Record<string, unknown> }
+
+/** The native half of the app: the link to the computer and the screens. */
+const native = vi.hoisted(() => {
+  const listeners = new Map<string, (event: never) => void>()
+  return {
+    listeners,
+    attempt: 0,
+    connects: [] as Array<{ key: string; hosts: string[]; port: number; hello: string }>,
+    /** The pairing in the Keychain, and whether the phone's own key was thrown away. */
+    stored: null as string | null,
+    keyForgotten: false,
+    requests: [] as Request[],
+    /** The computer's answer; undefined leaves the request open, an error refuses it. */
+    answer: (_request: Request): unknown => ({}),
+    updates: [] as Array<{ key: string; value: unknown }>,
+    results: new Map<string, { result: unknown; error: string | null }>(),
+    emit(name: string, event: unknown): void {
+      listeners.get(name)?.(event as never)
+    },
+  }
+})
+
+vi.mock('react-native', () => ({
+  AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) },
+}))
+vi.mock('expo-device', () => ({ deviceName: 'Test Phone', modelName: 'iPhone' }))
+vi.mock('../../modules/tastecode-link', () => ({
+  TasteLink: {
+    addListener: (name: string, listener: (event: never) => void) => {
+      native.listeners.set(name, listener)
+      return { remove: () => native.listeners.delete(name) }
+    },
+    deviceKey: () => 'phone-key',
+    readPairing: () => native.stored,
+    writePairing: (json: string) => {
+      native.stored = json
+    },
+    forgetPairing: () => {
+      native.stored = null
+      native.keyForgotten = true
+    },
+    connect: (options: (typeof native.connects)[number]) => {
+      native.connects.push(options)
+      native.attempt += 1
+      return native.attempt
+    },
+    send: (frame: string) => {
+      const request = JSON.parse(frame) as Request
+      native.requests.push(request)
+      const answer = native.answer(request)
+      if (answer === undefined) return true
+      const attempt = native.attempt
+      const reply =
+        answer instanceof Error
+          ? { id: request.id, error: { message: answer.message } }
+          : { id: request.id, result: answer }
+      queueMicrotask(() =>
+        native.emit('onLinkFrames', { attempt, frames: [JSON.stringify(reply)] }),
+      )
+      return true
+    },
+    close: () => undefined,
+    readPreference: () => null,
+    writePreference: () => undefined,
+  },
+}))
+vi.mock('../../modules/tastecode-ui', () => ({
+  TasteUI: {
+    addListener: (name: string, listener: (event: never) => void) => {
+      native.listeners.set(name, listener)
+      return { remove: () => native.listeners.delete(name) }
+    },
+    update: (key: string, json: string) => native.updates.push({ key, value: JSON.parse(json) }),
+    resolve: (id: string, json: string | null, error: string | null) =>
+      native.results.set(id, { result: json === null ? null : JSON.parse(json), error }),
+  },
+}))
+
+const { startBridge } = await import('./index')
+const { startLink } = await import('../state/app')
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+function open(host = '192.168.1.2'): void {
+  native.emit('onLinkState', {
+    attempt: native.attempt,
+    state: 'open',
+    host,
+    deviceId: 'd',
+    serverName: 'Mac',
+  })
+}
+
+let nextAction = 0
+
+/** What a screen asks for, with the answer it gets. */
+async function act(action: Action): Promise<{ result: unknown; error: string | null } | undefined> {
+  nextAction += 1
+  const id = `a${nextAction}`
+  native.emit('onAction', { id, action: JSON.stringify(action) })
+  await settle()
+  return native.results.get(id)
+}
+
+const asked = (method: string) =>
+  native.requests.filter((request) => request.method === method).map((request) => request.params)
+
+const patches = (threadId: string) =>
+  native.updates
+    .filter((update) => update.key === `thread:${threadId}`)
+    .map((update) => update.value as ThreadPatch)
+
+const history = {
+  events: [
+    {
+      seq: 1,
+      event: {
+        type: 'item.completed',
+        item: {
+          id: 'u',
+          turnId: 't1',
+          type: 'message',
+          role: 'user',
+          status: 'completed',
+          text: 'Hi',
+          createdAt: 1,
+        },
+      },
+    },
+  ],
+  running: false,
+  page: { olderCursor: null, snapshotSeq: 1 },
+}
+
+/** A computer that has everything the phone asks for. */
+function computer(request: Request): unknown {
+  switch (request.method) {
+    case 'projects.list':
+      return { projects: [] }
+    case 'thread.history':
+      return request.params['afterSeq'] === undefined ? history : { events: [], running: false }
+    case 'thread.queue':
+      return { items: [], canSteer: false }
+    case 'thread.settings':
+      return {}
+    default:
+      return new Error(`not here: ${request.method}`)
+  }
+}
+
+const paired = { name: 'Mac', key: 'A'.repeat(43), port: 4317, hosts: ['192.168.1.2'] }
+
+beforeEach(() => {
+  native.requests = []
+  native.updates = []
+  native.answer = computer
+})
+
+describe('the screens and the computer', () => {
+  it('starts with the paired computer', async () => {
+    const { pairing } = await import('../state/app')
+    pairing.set(paired)
+    startBridge()
+    startLink()
+    open()
+    await settle()
+    const link = native.updates.filter((update) => update.key === 'link').at(-1)?.value as LinkView
+    expect(link).toMatchObject({ paired: true, phase: 'open', computerName: 'Mac' })
+  })
+
+  it('reads a chat again when Try Again is tapped after its first read failed', async () => {
+    native.answer = (request) =>
+      request.method === 'thread.history' ? new Error('history failed') : computer(request)
+    await act({ type: 'thread.open', threadId: 'refused' })
+    expect(patches('refused').at(-1)?.meta).toMatchObject({
+      status: 'error',
+      error: 'history failed',
+    })
+    native.answer = computer
+    await act({ type: 'thread.open', threadId: 'refused' })
+    expect(asked('thread.history')).toHaveLength(2)
+    expect(patches('refused').at(-1)?.meta.status).toBe('ready')
+    await act({ type: 'thread.close', threadId: 'refused' })
+  })
+
+  it('reads a chat again when it is reopened after its first read failed', async () => {
+    native.answer = (request) =>
+      request.method === 'thread.history' ? new Error('history failed') : computer(request)
+    await act({ type: 'thread.open', threadId: 'reopened' })
+    await act({ type: 'thread.close', threadId: 'reopened' })
+    native.answer = computer
+    await act({ type: 'thread.open', threadId: 'reopened' })
+    expect(patches('reopened').at(-1)?.meta.status).toBe('ready')
+    await act({ type: 'thread.close', threadId: 'reopened' })
+  })
+})
