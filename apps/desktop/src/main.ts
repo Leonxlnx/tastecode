@@ -112,7 +112,7 @@ import { openProjectFile } from './open-project-file.js'
 import { PAGE_SCHEME, projectPages } from './project-pages.js'
 import { externalLinkUrl } from './external-link.js'
 import { PreviewCaptureOwner } from './preview-capture.js'
-import { configureRendererLifecycle } from './renderer-lifecycle.js'
+import { configureRendererLifecycle, reviveCrashedPage } from './renderer-lifecycle.js'
 import {
   COMPUTER_USE_STOP_MESSAGE,
   ServerSupervisor,
@@ -1106,6 +1106,7 @@ function closeSideChat(): void {
 function openSideChatWindow(from: BrowserWindow | null): void {
   const existing = sideChatWindow
   if (existing && !existing.isDestroyed()) {
+    reviveCrashedPage(existing.webContents)
     if (existing.isMinimized()) existing.restore()
     existing.show()
     existing.focus()
@@ -1324,6 +1325,7 @@ function showMainWindow(): void {
     return
   }
   restoreMainWindowPresence(process.platform, app, window)
+  reviveCrashedPage(window.webContents)
   if (window.isMinimized()) window.restore()
   window.show()
   window.focus()

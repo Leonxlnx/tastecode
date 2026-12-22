@@ -472,6 +472,7 @@ describe('while the app quits', () => {
       mainWindow: window as typeof window | undefined,
       createWindow: vi.fn(),
       restoreMainWindowPresence: vi.fn(),
+      reviveCrashedPage: vi.fn(),
       process,
       app: {},
     }
