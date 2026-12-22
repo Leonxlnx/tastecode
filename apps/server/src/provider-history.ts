@@ -12,6 +12,7 @@ import type {
   ProviderId,
 } from '@harness/contracts'
 import { isBackgroundWorkspace } from './background-workspace.js'
+import { settleTimes, type SavedMoment } from './estimated-times.js'
 import { withoutCreatifyNote } from './creatify.js'
 import {
   Store,
@@ -857,12 +858,21 @@ export class ProviderHistory {
           local = (await this.store.localHistory(threadId)).map(({ event }) => event)
         // A chat that continues another starts as a copy of that chat's saved
         // session. The turns from before it existed are the earlier chat's.
+        const estimated = async (id: string): Promise<EstimatedTimes | undefined> =>
+          source.history.timesEstimated
+            ? {
+                stored: await this.store.importedTimes(id),
+                createdAt: current.session.createdAt,
+                updatedAt: current.session.updatedAt,
+              }
+            : undefined
         const entries = await importedEventsInSlices(
           thread.continuedFrom === undefined || duplicateId === threadId
             ? events
             : turnsSince(events, thread.createdAt),
           threadId,
           local,
+          await estimated(threadId),
         )
         // Work went on while this one was sliced: a turn began here, or the chat went.
         const proceed = () =>
@@ -895,7 +905,12 @@ export class ProviderHistory {
           await this.store.mergeProviderHistoryInSlices(
             duplicateId,
             current.session.revision,
-            await importedEventsInSlices(events, duplicateId, [...local, ...duplicateLocal]),
+            await importedEventsInSlices(
+              events,
+              duplicateId,
+              [...local, ...duplicateLocal],
+              await estimated(duplicateId),
+            ),
             { proceed: () => proceed() && !this.hooks.isBusy(duplicateId) },
           )
         if (!proceed()) return changed
@@ -1162,13 +1177,21 @@ function turnId(event: DomainEvent): string | undefined {
   return 'turnId' in event ? event.turnId : undefined
 }
 
+/** For a source that saves no times: the ones the chat's rows have, and the chat's own. */
+export type EstimatedTimes = {
+  stored: ReadonlyMap<string, number>
+  createdAt: number
+  updatedAt: number
+}
+
 /** A saved session's events as rows of the chat, without the turns the chat ran itself. */
 export function importedEvents(
   events: DomainEvent[],
   threadId: string,
   local: DomainEvent[],
+  estimated?: EstimatedTimes,
 ): ProviderHistoryEntry[] {
-  const steps = importSteps(events, threadId, local)
+  const steps = importSteps(events, threadId, local, estimated)
   for (;;) {
     const step = steps.next()
     if (step.done) return step.value
@@ -1180,8 +1203,9 @@ async function importedEventsInSlices(
   events: DomainEvent[],
   threadId: string,
   local: DomainEvent[],
+  estimated?: EstimatedTimes,
 ): Promise<ProviderHistoryEntry[]> {
-  const steps = importSteps(events, threadId, local)
+  const steps = importSteps(events, threadId, local, estimated)
   for (;;) {
     const until = performance.now() + 8
     do {
@@ -1196,6 +1220,7 @@ function* importSteps(
   events: DomainEvent[],
   threadId: string,
   local: DomainEvent[],
+  estimated?: EstimatedTimes,
 ): Generator<void, ProviderHistoryEntry[]> {
   const finalItems = new Map(
     projectHistoryItems(events.map((event, seq) => ({ seq, event }))).map((item) => [
@@ -1250,34 +1275,52 @@ function* importSteps(
     )
       echoed.add(id)
   }
-  const candidates = events
-    .flatMap((event) => {
-      if (
-        (event.type !== 'item.completed' && event.type !== 'item.started') ||
-        event.item.role !== 'user' ||
-        echoed.has(event.item.turnId)
+  const saved = events.flatMap((event) =>
+    (event.type === 'item.completed' || event.type === 'item.started') &&
+    event.item.role === 'user' &&
+    !echoed.has(event.item.turnId)
+      ? [event.item]
+      : [],
+  )
+  /** When each turn of ours that the session saved too ran, by the saved turn's id. */
+  const own = new Map<string, number>()
+  if (estimated) {
+    const mine = new Map(
+      users.flatMap((item) => (echoed.has(item.turnId) ? [] : [[item.id, item] as const])),
+    )
+    for (const [item, native] of yield* samePromptsInOrder([...mine.values()], saved)) {
+      echoed.add(native.turnId)
+      own.set(
+        native.turnId,
+        Math.max(item.createdAt, localTurnStarts.get(item.turnId) ?? item.createdAt),
       )
-        return []
-      const native = event.item
-      return users.flatMap((item) => {
-        if (echoed.has(item.turnId) || !sameUserMessage(item, native)) return []
-        const started = localTurnStarts.get(item.turnId)
-        const distance = Math.min(
-          Math.abs(item.createdAt - native.createdAt),
-          started === undefined ? Infinity : Math.abs(started - native.createdAt),
-        )
-        // Match prompts, not turns: a steer stays in the local turn it steered, while a
-        // provider such as Claude saves it as a turn of its own.
-        return distance < 60_000 ? [{ local: item.id, native: native.turnId, distance }] : []
-      })
-    })
-    .sort((a, b) => a.distance - b.distance)
-  const matched = new Set<string>()
-  for (const candidate of candidates) {
-    if (matched.has(candidate.local) || echoed.has(candidate.native)) continue
-    matched.add(candidate.local)
-    echoed.add(candidate.native)
+    }
+    for (const [id, startedAt] of localTurnStarts) if (echoed.has(id)) own.set(id, startedAt)
+  } else {
+    const candidates = saved
+      .flatMap((native) =>
+        users.flatMap((item) => {
+          if (echoed.has(item.turnId) || !sameUserMessage(item, native)) return []
+          const started = localTurnStarts.get(item.turnId)
+          const distance = Math.min(
+            Math.abs(item.createdAt - native.createdAt),
+            started === undefined ? Infinity : Math.abs(started - native.createdAt),
+          )
+          // Match prompts, not turns: a steer stays in the local turn it steered, while a
+          // provider such as Claude saves it as a turn of its own.
+          return distance < 60_000 ? [{ local: item.id, native: native.turnId, distance }] : []
+        }),
+      )
+      .sort((a, b) => a.distance - b.distance)
+    const matched = new Set<string>()
+    for (const candidate of candidates) {
+      if (matched.has(candidate.local) || echoed.has(candidate.native)) continue
+      matched.add(candidate.local)
+      echoed.add(candidate.native)
+    }
   }
+  const moments: SavedMoment[] = []
+  const undated: string[] = []
   const result = new Map<string, DomainEvent>()
   const usageCounts = new Map<string, number>()
   let currentTurn = ''
@@ -1285,6 +1328,8 @@ function* importSteps(
     yield
     const id = turnId(event)
     if (id) currentTurn = id
+    if (event.type === 'turn.started' && own.has(event.turn.id))
+      moments.push({ own: own.get(event.turn.id) })
     if (echoed.has(id ?? currentTurn) && event.type !== 'thread.started') continue
     // Historical permission requests must never become actionable approvals.
     if (
@@ -1330,11 +1375,70 @@ function* importSteps(
               : 'turnId' in mapped
                 ? `${mapped.type}:${mapped.turnId}`
                 : `${mapped.type}:${createHash('sha256').update(JSON.stringify(mapped)).digest('hex')}`
+    if (estimated && (mapped.type === 'turn.started' || mapped.type === 'item.completed')) {
+      moments.push({ stored: estimated.stored.get(key) })
+      undated[moments.length - 1] = key
+    }
     result.set(key, mapped)
     if (mapped.type === 'usage.updated')
       usageCounts.set(currentTurn, (usageCounts.get(currentTurn) ?? 0) + 1)
   }
+  if (estimated) {
+    const times = settleTimes(moments, estimated)
+    undated.forEach((key, index) => {
+      const event = result.get(key)
+      const createdAt = times[index]!
+      if (event?.type === 'turn.started')
+        result.set(key, { ...event, turn: { ...event.turn, createdAt } })
+      else if (event?.type === 'item.completed')
+        result.set(key, { ...event, item: { ...event.item, createdAt } })
+    })
+  }
   return [...result].map(([key, event]) => ({ key, event }))
+}
+
+/**
+ * Pairs our own prompts with the saved ones for a session that has no times to compare: both
+ * sides in their order, as many pairs as there can be. What is left of the saved ones was
+ * written elsewhere.
+ */
+function* samePromptsInOrder(
+  local: readonly Item[],
+  saved: readonly Item[],
+): Generator<void, Array<[local: Item, saved: Item]>> {
+  const words = local.map((item) => item.text?.trim())
+  const sent = saved.map((item) => promptTexts(item).map((text) => text?.trim()))
+  const same = (mine: number, theirs: number) =>
+    sent[theirs]!.includes(words[mine]) &&
+    sameNamedFiles(local[mine]!.attachments ?? [], saved[theirs]!.attachments ?? [])
+  const pairs: Array<[Item, Item]> = []
+  // Mostly the chat ran here from its first prompt on, and nothing is left to compare.
+  let first = 0
+  while (first < local.length && first < saved.length && same(first, first)) {
+    pairs.push([local[first]!, saved[first]!])
+    first += 1
+  }
+  const rows = local.length - first
+  const columns = saved.length - first
+  if (rows === 0 || columns === 0) return pairs
+  // The most pairs from each two prompts on.
+  const most = Array.from({ length: rows + 1 }, () => new Uint32Array(columns + 1))
+  for (let row = rows - 1; row >= 0; row -= 1) {
+    yield
+    for (let column = columns - 1; column >= 0; column -= 1)
+      most[row]![column] = same(first + row, first + column)
+        ? most[row + 1]![column + 1]! + 1
+        : Math.max(most[row + 1]![column]!, most[row]![column + 1]!)
+  }
+  for (let row = 0, column = 0; row < rows && column < columns;) {
+    if (same(first + row, first + column)) {
+      pairs.push([local[first + row]!, saved[first + column]!])
+      row += 1
+      column += 1
+    } else if (most[row + 1]![column]! >= most[row]![column + 1]!) row += 1
+    else column += 1
+  }
+  return pairs
 }
 
 function withoutRestoreNotice(text: string | undefined): string | undefined {
@@ -1401,6 +1505,14 @@ function designContinuationRequest(text: string): string | undefined {
 }
 
 function sameUserMessage(left: Item, right: Item): boolean {
+  return (
+    promptTexts(right).includes(left.text) &&
+    sameAttachments(left.attachments ?? [], right.attachments ?? [])
+  )
+}
+
+/** A saved prompt as it was saved, and as the user wrote it before TasteCode wrapped it. */
+function promptTexts(right: Item): Array<string | undefined> {
   let text = withoutRestoreNotice(right.text)
   // A continued chat's first prompt carries the earlier conversation before the
   // user's words; local history keeps only the words.
@@ -1416,10 +1528,19 @@ function sameUserMessage(left: Item, right: Item): boolean {
   }
   // The same for the creative skills note of a prompt sent with Creatify on.
   if (text !== undefined) text = withoutCreatifyNote(text)
-  return (
-    (left.text === right.text || left.text === text) &&
-    sameAttachments(left.attachments ?? [], right.attachments ?? [])
-  )
+  return [right.text, text]
+}
+
+/** Every file the saved prompt names was attached here; a picture may be missing from it. */
+function sameNamedFiles(local: readonly string[], native: readonly string[]): boolean {
+  const unnamed = [...local]
+  for (const saved of native) {
+    if (saved.startsWith('data:')) continue
+    const at = unnamed.indexOf(saved)
+    if (at === -1) return false
+    unnamed.splice(at, 1)
+  }
+  return unnamed.every(isPicture)
 }
 
 /**

@@ -1829,6 +1829,146 @@ describe('provider history integration', () => {
     expect(replay.at(-1)!.seq).toBe(store.lastSeq('local'))
   })
 
+  describe('of a provider that saves no times', () => {
+    const MINUTE = 60_000
+    /** A saved session as its reader gives it: turns in order, times spread over its life. */
+    const session = (prompts: Array<string | { text: string; files: string[] }>, end: number) => ({
+      metadata: { ...metadata(), updatedAt: end, revision: `r${prompts.length}:${end}` },
+      events: prompts.flatMap((prompt, index): DomainEvent[] => {
+        const { text, files } = typeof prompt === 'string' ? { text: prompt, files: [] } : prompt
+        const at = 1000 + Math.round(((end - 1000) * index) / prompts.length)
+        const turn = `native:${index}`
+        const base = { turnId: turn, type: 'message' as const, status: 'completed' as const }
+        return [
+          {
+            type: 'turn.started',
+            turn: { id: turn, threadId: 'native', status: 'running', createdAt: at },
+          },
+          {
+            type: 'item.completed',
+            item: {
+              ...base,
+              id: turn,
+              role: 'user',
+              text,
+              createdAt: at,
+              ...(files.length ? { attachments: files } : {}),
+            },
+          },
+          {
+            type: 'item.completed',
+            item: {
+              ...base,
+              id: `${turn}-0`,
+              role: 'assistant',
+              text: `${text}: done`,
+              createdAt: at,
+            },
+          },
+          { type: 'turn.completed', turnId: turn, status: 'completed' },
+        ]
+      }),
+    })
+    function chat(first: ReturnType<typeof session>) {
+      const { history, source } = setup([first.metadata])
+      source.timesEstimated = true
+      const saves = async (next: ReturnType<typeof session>, id: string) => {
+        vi.mocked(source.list).mockResolvedValue([next.metadata])
+        vi.mocked(source.read).mockResolvedValue([transcript()[0]!, ...next.events])
+        await history.refresh()
+        await history.load(id)
+      }
+      return { saves }
+    }
+    /** A turn this app ran, as its own log has it. */
+    const ran = (id: string, text: string, at: number, attachments?: string[]) => {
+      for (const event of transcript(id, `${text}: done`, at))
+        if (event.type === 'item.completed' && event.item.role === 'user')
+          store.append('local', {
+            ...event,
+            item: { ...event.item, text, ...(attachments ? { attachments } : {}) },
+          })
+        else if (event.type !== 'thread.started') store.append('local', event)
+    }
+    const addLocal = () => {
+      store.addProject(process.cwd())
+      store.addThread({
+        id: 'local',
+        provider: 'codex',
+        providerSessionId: 'native',
+        projectPath: process.cwd(),
+        title: 'Ours',
+      })
+    }
+    const asked = (id: string) =>
+      messages(id).flatMap((item) => (item.role === 'user' ? [item.text] : []))
+
+    it('shows a turn it ran itself once, however long after the one before it', async () => {
+      addLocal()
+      ran('first', 'The footer', 1000)
+      ran('second', 'And the header', 1000 + 30 * MINUTE, ['/work/shot.png', '/work/plan.md'])
+      ran('third', 'Again', 1000 + 31 * MINUTE)
+      const saved = session(
+        [
+          'The footer',
+          { text: 'And the header', files: ['/work/plan.md'] },
+          'Again',
+          'From the terminal',
+          'Again',
+        ],
+        1000 + 90 * MINUTE,
+      )
+      await chat(saved).saves(saved, 'local')
+      expect(asked('local')).toEqual([
+        'The footer',
+        'And the header',
+        'Again',
+        'From the terminal',
+        'Again',
+      ])
+    })
+
+    it('shows a turn taken elsewhere where it happened, between two of its own', async () => {
+      addLocal()
+      ran('first', 'One', 1000)
+      ran('third', 'Three', 1000 + 30 * MINUTE)
+      const saved = session(['One', 'Two', 'Three'], 1000 + 31 * MINUTE)
+      await chat(saved).saves(saved, 'local')
+      expect(asked('local')).toEqual(['One', 'Two', 'Three'])
+    })
+
+    it('writes only the rows of a turn that was added, and keeps the times of the others', async () => {
+      const id = 'external:codex:native'
+      const prompts = Array.from({ length: 20 }, (_, index) => `Prompt ${index}`)
+      const first = session(prompts, 1000 + 10 * MINUTE)
+      const { saves } = chat(first)
+      await saves(first, id)
+      const before = store.history(id)
+      const at = store.lastSeq(id)
+      await saves(session([...prompts, 'One more'], 1000 + 500 * MINUTE), id)
+      expect(store.lastSeq(id) - at).toBe(4)
+      expect(store.historyRewrittenAfter(id, at)).toBe(false)
+      expect(store.history(id).slice(0, before.length)).toEqual(before)
+      expect(messages(id).at(-1)?.createdAt).toBe(1000 + 500 * MINUTE)
+    })
+  })
+
+  it('replays a turn from its start to its end when its rows were written in another order', () => {
+    const [, start, user, answer, end] = transcript()
+    const replay = orderProviderHistory(
+      [end!, start!, user!, answer!].map((event, seq) => ({
+        seq: seq + 1,
+        event: JSON.parse(JSON.stringify(event).replaceAll('native-turn', 'import:native-turn')),
+      })),
+    )
+    expect(replay.map(({ event }) => event.type)).toEqual([
+      'turn.started',
+      'item.completed',
+      'item.completed',
+      'turn.completed',
+    ])
+  })
+
   it('hides a replaced native branch from history and triggers a partial replay reset', async () => {
     const { history, source } = setup()
     await history.refresh()

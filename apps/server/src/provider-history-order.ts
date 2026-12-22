@@ -17,7 +17,8 @@ export function orderProviderHistory(entries: Entry[]): Entry[] {
     )
   )
     return entries
-  const groups = new Map<string, { at: number; entries: Entry[] }>()
+  type Group = { at: number; start: Entry[]; entries: Entry[]; end: Entry[] }
+  const groups = new Map<string, Group>()
   const leading: Entry[] = []
   let current: string | undefined
   for (const entry of entries) {
@@ -30,7 +31,7 @@ export function orderProviderHistory(entries: Entry[]): Entry[] {
     }
     let group = groups.get(current)
     if (!group) {
-      group = { at: Number.MAX_SAFE_INTEGER, entries: [] }
+      group = { at: Number.MAX_SAFE_INTEGER, start: [], entries: [], end: [] }
       groups.set(current, group)
     }
     if (event.type === 'turn.started') group.at = event.turn.createdAt
@@ -39,11 +40,16 @@ export function orderProviderHistory(entries: Entry[]): Entry[] {
       (event.type === 'item.completed' || event.type === 'item.started')
     )
       group.at = event.item.createdAt
-    group.entries.push(entry)
+    // A turn that was read again can have its start or end written on the wrong side of it.
+    if (event.type === 'turn.started') group.start.push(entry)
+    else if (event.type === 'turn.completed') group.end.push(entry)
+    else group.entries.push(entry)
   }
   const result = [
     ...leading,
-    ...[...groups.values()].sort((a, b) => a.at - b.at).flatMap((group) => group.entries),
+    ...[...groups.values()]
+      .sort((a, b) => a.at - b.at)
+      .flatMap((group) => [...group.start, ...group.entries, ...group.end]),
   ]
   // The tail remains the durable watermark even when display order differs.
   const last = result.at(-1)

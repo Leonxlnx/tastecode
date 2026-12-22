@@ -2521,6 +2521,29 @@ export class Store {
     return local.get(threadId) !== undefined
   }
 
+  /** The time each of the chat's imported entries was given, by its key. */
+  async importedTimes(threadId: string): Promise<Map<string, number>> {
+    const times = new Map<string, number>()
+    const read = this.#db.prepare(
+      `SELECT p.event_key, p.event_seq, e.at FROM provider_history_events p
+       JOIN events e ON e.seq = p.event_seq
+       WHERE p.thread_id = ? AND p.active = 1 AND p.event_seq > ? ORDER BY p.event_seq LIMIT 1000`,
+    )
+    for (let after = 0; ;) {
+      const rows = sqliteRows<{ event_key: string; event_seq: SqliteInteger; at: SqliteInteger }>(
+        read,
+        threadId,
+        after,
+      )
+      for (const row of rows) {
+        after = Number(row.event_seq)
+        times.set(row.event_key, Number(row.at))
+      }
+      if (rows.length < 1000) return times
+      await nextTurn()
+    }
+  }
+
   /** Reads what a provider saved into the chat, in one transaction. */
   mergeProviderHistory(
     threadId: string,
