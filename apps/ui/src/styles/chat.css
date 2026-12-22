@@ -937,7 +937,7 @@ html[data-render='soft'] .yl-thread__scroll {
   width: 12px;
   height: 12px;
   border-radius: 4px;
-  box-shadow: inset 0 0 0 1.5px light-dark(#b9bac0, #4f4f51);
+  box-shadow: inset 0 0 0 1.5px var(--th-outline, light-dark(#b9bac0, #4f4f51));
 }
 
 .yl-md li[data-task='done'] > .yl-md__box {
@@ -967,7 +967,7 @@ html[data-render='soft'] .yl-thread__scroll {
   border-radius: 12px;
   corner-shape: squircle;
   /* TasteCode's: one step lighter than the page, so the block reads as a surface. */
-  background: light-dark(#f6f6f7, #1c1c1e);
+  background: var(--th-code, light-dark(#f6f6f7, #1c1c1e));
   border: 1px solid var(--yl-menu-line);
 }
 
@@ -2784,9 +2784,9 @@ html[data-render='soft'] .yl-thread__scroll {
   border-radius: 5px;
   background: linear-gradient(
       90deg,
-      light-dark(#f1f2f4, rgb(255 255 255 / 4%)) 25%,
-      light-dark(#e7e8eb, rgb(255 255 255 / 9%)) 50%,
-      light-dark(#f1f2f4, rgb(255 255 255 / 4%)) 75%
+      var(--th-hover, light-dark(#f1f2f4, rgb(255 255 255 / 4%))) 25%,
+      var(--th-fill, light-dark(#e7e8eb, rgb(255 255 255 / 9%))) 50%,
+      var(--th-hover, light-dark(#f1f2f4, rgb(255 255 255 / 4%))) 75%
     )
     0 0 / 200% 100%;
   animation: yl-sheen 1.6s linear infinite;
@@ -3980,7 +3980,7 @@ html[data-render='soft'] .yl-thread__scroll {
   padding: 0 4px 0 12px;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: light-dark(#f6f7f8, #161617);
+  background: var(--th-well, light-dark(#f6f7f8, #161617));
   animation: yl-vis-rise 320ms var(--nd-glide) backwards;
   animation-delay: calc(var(--yl-vis-i) * var(--yl-vis-step));
 }
@@ -4169,7 +4169,7 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-vis__tag[data-weight='2'] {
-  background: light-dark(#e7e8eb, rgb(255 255 255 / 11%));
+  background: var(--th-fill, light-dark(#e7e8eb, rgb(255 255 255 / 11%)));
   color: var(--nd-text);
 }
 
@@ -4358,7 +4358,7 @@ html[data-render='soft'] .yl-thread__scroll {
   margin: 4px 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: light-dark(#f6f7f8, rgb(255 255 255 / 4%));
+  background: var(--th-well, light-dark(#f6f7f8, rgb(255 255 255 / 4%)));
 }
 
 .yl-vis__qline {
@@ -4534,7 +4534,7 @@ html[data-render='soft'] .yl-thread__scroll {
   position: absolute;
   top: 0;
   height: 100%;
-  background: light-dark(#fff, #28282a);
+  background: var(--th-raised, light-dark(#fff, #28282a));
   transition:
     translate 340ms var(--nd-glide),
     scale 340ms var(--nd-glide);
@@ -4885,7 +4885,7 @@ html[data-render='soft'] .yl-thread__scroll {
   border: 1px solid rgb(var(--yl-fg) / 10%);
   border-radius: 9px;
   corner-shape: squircle;
-  background: light-dark(#e7e8eb, #262628);
+  background: var(--th-fill, light-dark(#e7e8eb, #262628));
   background-clip: border-box;
   box-sizing: border-box;
 }
@@ -5212,9 +5212,9 @@ html[data-render='soft'] .yl-thread__scroll {
 }
 
 .yl-vis__opt[aria-checked='true'] {
-  background: var(--nd-text);
+  background: var(--th-action, var(--nd-text));
   box-shadow: none;
-  color: var(--yl-on-ink);
+  color: var(--th-on-action, var(--yl-on-ink));
 }
 
 .yl-vis__opt:disabled:not([aria-checked='true']) {
@@ -5235,8 +5235,8 @@ html[data-render='soft'] .yl-thread__scroll {
   border: 0;
   border-radius: var(--yl-r-control);
   corner-shape: squircle;
-  background: var(--nd-text);
-  color: var(--yl-on-ink);
+  background: var(--th-action, var(--nd-text));
+  color: var(--th-on-action, var(--yl-on-ink));
   font: 550 12.5px / 1 var(--font-ui);
   cursor: pointer;
   transition: opacity 140ms ease;
@@ -5249,7 +5249,7 @@ html[data-render='soft'] .yl-thread__scroll {
 
 /* TasteCode's: a selection in the transcript in the logo's violet, not the system's blue. */
 .yl-thread__col ::selection {
-  background: light-dark(rgb(118 86 230 / 20%), rgb(170 150 255 / 30%));
+  background: var(--th-selection, light-dark(rgb(118 86 230 / 20%), rgb(170 150 255 / 30%)));
 }
 
 /* Under an answer, the first control's icon sits on the text's left edge (its button hangs 6px
