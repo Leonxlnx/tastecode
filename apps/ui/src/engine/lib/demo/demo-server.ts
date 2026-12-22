@@ -116,6 +116,8 @@ type DemoProjectState = {
   branch: string
   branches: string[]
   files: DemoFile[]
+  /** The folder of a chat without a project. */
+  chat?: true
 }
 
 type Step = { delay: number; run: () => void }
@@ -1047,6 +1049,7 @@ export class DemoServer {
           name: project.name,
           pinned: project.pinned,
           createdAt: project.createdAt,
+          ...(project.chat ? { chat: true } : {}),
           sessions: [...this.#threads.values()]
             .filter((thread) => thread.projectPath === project.path)
             .sort((a, b) => b.createdAt - a.createdAt)
@@ -1066,6 +1069,23 @@ export class DemoServer {
             })),
         })),
       }),
+      // A chat without a project: the server makes it a folder of its own (as a real one does).
+      'projects.createChatFolder': () => {
+        const name = `chat-${this.#projects.length + 1}`
+        const path = `C:\\Users\\demo\\AppData\\chats\\${name}`
+        const createdAt = Date.now()
+        this.#projects.push({
+          path,
+          name,
+          pinned: false,
+          createdAt,
+          branch: 'main',
+          branches: ['main'],
+          files: [],
+          chat: true,
+        })
+        return { path, name, pinned: false, createdAt, chat: true }
+      },
       'projects.pin': ({ path, pinned }) => {
         this.#project(path).pinned = pinned
         return {}
