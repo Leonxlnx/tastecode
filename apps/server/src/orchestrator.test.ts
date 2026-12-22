@@ -10362,6 +10362,43 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     await orchestrator.disposeAll()
   })
 
+  it('lets git drop what only the undo of a restore kept once the chat goes on', async () => {
+    const { store, orchestrator, sessions } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo)
+    const save = async (seq: number, text: string) => {
+      writeFileSync(path.join(repo, 'file.txt'), text)
+      const { commit } = await checkpoint.takeSnapshot(repo, {
+        retainIn: store.checkpointNamespace,
+      })
+      return store.addCheckpoint({ threadId: thread.id, seq, commit, label: 'a prompt' })
+    }
+    const refs = () =>
+      execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/harness/'], {
+        cwd: repo,
+        windowsHide: true,
+        encoding: 'utf8',
+      })
+    const first = await save(0, 'one\n')
+    const second = await save(1, 'two\n')
+    writeFileSync(path.join(repo, 'file.txt'), 'three\n')
+    const { undo } = await orchestrator.restoreCheckpoint(thread.id, first.id)
+    const replaced = store.restoreUndo(thread.id, undo)!.commit
+    expect(refs()).toContain(second.commit)
+    expect(refs()).toContain(replaced)
+
+    sessions[0]!.emit({
+      type: 'turn.started',
+      turn: { id: 'after', threadId: thread.id, status: 'running', createdAt: 1 },
+    })
+    expect(store.restoreUndo(thread.id, undo)).toBeUndefined()
+    await vi.waitFor(() => {
+      expect(refs()).not.toContain(second.commit)
+      expect(refs()).not.toContain(replaced)
+    }, 20_000)
+    expect(refs()).toContain(first.commit)
+    await orchestrator.disposeAll()
+  })
+
   it('does not count a removal git refused as begun', async () => {
     const { store, orchestrator } = harness(trees)
     const thread = await orchestrator.startThread('codex', repo, { isolate: true })

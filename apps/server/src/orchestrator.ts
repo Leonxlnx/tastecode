@@ -4940,7 +4940,13 @@ export class Orchestrator {
       this.#recordedTurnDiffs.delete(threadId)
       this.#releaseCheckoutIfIdle(threadId)
     }
+    // The store ends the undo of a restore with this row: git may drop what only that kept.
+    const release =
+      event.type === 'turn.started' && this.#store.hasRestoreUndo(threadId)
+        ? this.checkpointRelease(threadId)
+        : undefined
     const { seq, serializedEvent } = this.#store.appendWithSerializedEvent(threadId, event)
+    if (release) this.#releaseLater(release)
     if (event.type === 'diff.updated' && this.#activeTurnIds.get(threadId) === event.turnId) {
       this.#recordedTurnDiffs.set(threadId, { turnId: event.turnId, diff: event.diff })
     }

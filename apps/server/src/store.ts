@@ -6404,6 +6404,14 @@ export class Store {
     }
   }
 
+  /** Whether the chat's last restore can still be undone: it has not gone on since. */
+  hasRestoreUndo(threadId: string): boolean {
+    return (
+      this.#db.prepare('SELECT 1 FROM restore_undos WHERE thread_id = ?').get(threadId) !==
+      undefined
+    )
+  }
+
   /** What a restore replaced; `files` when it put back only those (an older row: the folder). */
   restoreUndo(threadId: string, token: string): { commit: string; files?: string[] } | undefined {
     const row = sqliteRow<SnapshotCommitRow>(
