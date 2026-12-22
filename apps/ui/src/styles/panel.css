@@ -1288,6 +1288,19 @@
   color: var(--yl-del);
 }
 
+/* The words that changed inside a line, a step deeper in the line's own tint. */
+.yl-diff__word {
+  border-radius: 3px;
+}
+
+.yl-diff__line[data-kind='add'] .yl-diff__word {
+  background: rgb(var(--yl-add-rgb) / 20%);
+}
+
+.yl-diff__line[data-kind='del'] .yl-diff__word {
+  background: rgb(var(--yl-del-rgb) / 18%);
+}
+
 .yl-diff__line[data-kind='hunk'] {
   margin: 6px 0 2px;
   color: var(--nd-text-3);

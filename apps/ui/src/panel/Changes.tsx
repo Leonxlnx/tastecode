@@ -15,6 +15,7 @@ import {
   useHunkReview,
   type FileReview,
 } from '../features/review/hunks'
+import { DiffLine, useDiffInk } from '../chat/DiffLine'
 import { useCurrentChat, useSummary } from '../chat/store'
 import { CommitBox } from './Commit'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
@@ -457,58 +458,97 @@ function Diff({
         <p className="yl-diff__quiet">A binary file: no lines to show.</p>
       </>
     )
-  const lines = parse(patch.patch)
+  return (
+    <>
+      {hunks && <FileActions review={hunks} />}
+      <DiffLines
+        file={file}
+        patch={patch.patch}
+        truncated={patch.truncated === true}
+        hunks={hunks}
+        review={review}
+        all={all}
+        onAll={() => setAll(true)}
+        unfolded={unfolded}
+        onUnfold={setUnfolded}
+      />
+    </>
+  )
+}
+
+/** The lines of a file's diff, with what hangs on them: a hunk's actions, a line's comments. */
+function DiffLines({
+  file,
+  patch,
+  truncated,
+  hunks,
+  review,
+  all,
+  onAll,
+  unfolded,
+  onUnfold,
+}: {
+  file: string
+  patch: string
+  truncated: boolean
+  hunks: FileReview | undefined
+  review: ReturnType<typeof useLineComments>
+  all: boolean
+  onAll: () => void
+  unfolded: ReadonlySet<string>
+  onUnfold: (change: (open: ReadonlySet<string>) => ReadonlySet<string>) => void
+}) {
+  const lines = parse(patch)
   const shown = all ? lines : lines.slice(0, FIRST_LINES)
+  const { box, at } = useDiffInk(file, shown)
   const marks = review?.marks(shown)
   // The server's hunk each header stands for; a kept one folds the lines under it.
   let folded = false
   return (
-    <>
-      {hunks && <FileActions review={hunks} />}
-      <div className="yl-diff">
-        {shown.map((line, i) => {
-          const hunk =
-            line.kind === 'hunk' && line.raw && hunks && !hunks.whole
-              ? hunks.hunkAt(line.raw)
-              : undefined
-          if (line.kind === 'hunk') folded = hunk?.decision === 'accept' && !unfolded.has(hunk.id)
-          else if (folded) return null
-          return (
-            <Fragment key={i}>
-              <div className="yl-diff__line" data-kind={line.kind} data-picked={marks?.picked(i)}>
-                {marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>}
-                <span className="yl-diff__sign">
-                  {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}
-                </span>
-                <span className="yl-diff__text">{line.text || ' '}</span>
-                {hunk && hunks && (
-                  <HunkActions
-                    review={hunks}
-                    hunk={hunk}
-                    folded={folded}
-                    onFold={() =>
-                      setUnfolded((open) => {
-                        const next = new Set(open)
-                        if (!next.delete(hunk.id)) next.add(hunk.id)
-                        return next
-                      })
-                    }
-                  />
-                )}
-              </div>
-              {marks?.under(i)}
-            </Fragment>
-          )
-        })}
-        {marks?.rest}
-        {!all && lines.length > FIRST_LINES && (
-          <button className="yl-more" onClick={() => setAll(true)}>
-            Show all {lines.length.toLocaleString()} lines
-          </button>
-        )}
-        {patch.truncated && all && <p className="yl-diff__quiet">The rest is too long to show.</p>}
-      </div>
-    </>
+    <div className="yl-diff" ref={box}>
+      {shown.map((line, i) => {
+        const hunk =
+          line.kind === 'hunk' && line.raw && hunks && !hunks.whole
+            ? hunks.hunkAt(line.raw)
+            : undefined
+        if (line.kind === 'hunk') folded = hunk?.decision === 'accept' && !unfolded.has(hunk.id)
+        else if (folded) return null
+        return (
+          <Fragment key={i}>
+            <DiffLine
+              kind={line.kind}
+              number={marks?.number(line, i) ?? <span className="yl-diff__n">{line.n ?? ''}</span>}
+              picked={marks?.picked(i)}
+              text={line.text}
+              {...at(i)}
+            >
+              {hunk && hunks && (
+                <HunkActions
+                  review={hunks}
+                  hunk={hunk}
+                  folded={folded}
+                  onFold={() =>
+                    onUnfold((open) => {
+                      const next = new Set(open)
+                      if (!next.delete(hunk.id)) next.add(hunk.id)
+                      return next
+                    })
+                  }
+                />
+              )}
+            </DiffLine>
+            {marks?.under(i)}
+          </Fragment>
+        )
+      })}
+      {marks?.rest}
+      {!all && lines.length > FIRST_LINES && (
+        <button className="yl-more" onClick={onAll}>
+          Show all {lines.length.toLocaleString()} lines
+        </button>
+      )}
+      {truncated && all && <p className="yl-diff__quiet">The rest is too long to show.</p>}
+    </div>
   )
 }
 

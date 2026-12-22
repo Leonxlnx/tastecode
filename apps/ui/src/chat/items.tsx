@@ -36,6 +36,7 @@ import { baseName, dirName } from '../paths'
 import { PRODUCT_NAME } from '../product'
 import { Tip } from '../Tip'
 import { PictureChip } from './Lightbox'
+import { DiffLine, useDiffInk } from './DiffLine'
 import { refill } from './refill'
 import { readLines, shortDetail, verbAndObject, type ReadLine } from './step-text'
 import { HelperMeta } from '../features/subagents/parts'
@@ -108,24 +109,22 @@ function linesOf(hunks: ChatHunk[]): Line[] {
 
 const FIRST_LINES = 60
 
-export function Patch({ hunks }: { hunks: ChatHunk[] }) {
+/** A file's changes, as the agent's step made them. `file`: its name, for its colours. */
+export function Patch({ hunks, file }: { hunks: ChatHunk[]; file: string }) {
   const [all, setAll] = useState(false)
   const lines = linesOf(hunks)
   const shown = all ? lines : lines.slice(0, FIRST_LINES)
   return (
-    <div className="yl-diff yl-th__diff">
+    <div className="yl-diff yl-th__diff" ref={box}>
       {shown.map((line, i) => (
-        <div
+  const { box, at } = useDiffInk(file, shown)
+        <DiffLine
           key={i}
-          className="yl-diff__line"
-          data-kind={line.kind === 'same' ? undefined : line.kind}
-        >
-          <span className="yl-diff__n">{line.n ?? ''}</span>
-          <span className="yl-diff__sign">
-            {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ''}
-          </span>
-          <span className="yl-diff__text">{line.text || ' '}</span>
-        </div>
+          kind={line.kind === 'same' ? undefined : line.kind}
+          number={<span className="yl-diff__n">{line.n ?? ''}</span>}
+          text={line.text}
+          {...at(i)}
+        />
       ))}
       {lines.length > shown.length && (
         <button className="yl-more yl-hov" onClick={() => setAll(true)}>
@@ -367,7 +366,9 @@ function ToolRow({ chat, item, kids }: { chat: string; item: Tool; kids: Tool[] 
           {asking && item.hunks && item.hunks.length > 0 && (
             <p className="yl-tl__will">Will be written once you allow it</p>
           )}
-          {item.hunks && item.hunks.length > 0 && <Patch hunks={item.hunks} />}
+          {item.hunks && item.hunks.length > 0 && (
+            <Patch hunks={item.hunks} file={item.file?.path ?? item.detail ?? ''} />
+          )}
           {lines ? (
             <ReadOut lines={lines} cut={Boolean(item.cut)} />
           ) : (
@@ -1245,7 +1246,7 @@ function FileRow({ id, file, hunks }: { id: string; file: ChatFile; hunks: ChatH
       </button>
       {menu}
       <Fold open={open}>
-        <Patch hunks={hunks} />
+        <Patch hunks={hunks} file={file.path} />
       </Fold>
     </>
   )
