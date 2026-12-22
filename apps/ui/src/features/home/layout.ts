@@ -261,10 +261,11 @@ export function quietLayout(space: Omit<HomeSpace, 'grown'>): QuietLayout {
   const up = cy - gap
   const beside = width - gap - cx
   const thick = Math.min(150, Math.max(44, (up - list - gap) * 0.36))
-  // Around the list, or as far out as the page lets them.
+  // Around the list, or as far out as the page lets them; the last one lands where it does with
+  // the bands, at `gap` from the page's edge.
   const inner = snap(Math.max(CORNER + gap, Math.min(list + gap * 1.1, up - thick * 1.72)))
   const outer = inner + thick * 1.72
-  const k = Math.min(1, beside / outer)
+  const k = Math.min(MOST_STRETCH, beside / outer)
   // Not enough room beside the box for an arc that is seen as one.
   if (inner * k < CORNER + 12 || thick * k < LEAST_LEG) return { ...base, rows }
   const edges = [inner, snap(inner + thick), snap(outer)]
@@ -281,7 +282,7 @@ export function quietLayout(space: Omit<HomeSpace, 'grown'>): QuietLayout {
     say: false,
     column: 0,
   }))
-  return { ...base, bands, rows }
+  return { ...base, cx: snap(cx + Math.max(0, beside - k * outer)), bands, rows }
 }
 
 /** A band's shape as a path, down to `foot` (its straight part goes on below the page). */

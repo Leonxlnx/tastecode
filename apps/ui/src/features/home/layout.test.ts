@@ -195,13 +195,13 @@ describe('Quiet’s two arcs', () => {
   const quiet = (width: number, height: number, count = 5) =>
     quietLayout({ width, height, box: BOX, count })
 
-  it('go around the box and its list, and stay on the page', () => {
+  it('go around the box and its list, and land where the bands do', () => {
     for (const [name, width, height] of PAGES) {
       const { bands, cx, cy, gap, rows } = quiet(width, height)
       expect(rows, name).toBe(5)
       expect(bands, name).toHaveLength(2)
       expect(bands[1]!.top, name).toBeGreaterThanOrEqual(gap - 1)
-      expect(cx + bands[1]!.outerX, name).toBeLessThanOrEqual(width - gap + 1)
+      expect(Math.abs(cx + bands[1]!.outerX - (width - gap)), name).toBeLessThanOrEqual(1)
       expect(cy - bands[1]!.outer, name).toBeCloseTo(bands[1]!.top, 5)
     }
   })
