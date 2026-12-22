@@ -168,6 +168,21 @@ describe('Settings › Schedules', () => {
     expect(draft).toMatchObject({ id: 's1', setup: { agent: 'cursor', model: 'sonnet-4' } })
   })
 
+  it('leaves the model alone when only the name changed, listed or not', async () => {
+    // The picker takes a model no agent lists any more for the default one, which can run.
+    fake.schedules = state([schedule({ agent: 'cursor', model: 'sonnet-3' })])
+    fake.runnable = new Set(['codex:gpt-5.5', 'cursor:sonnet-3'])
+    await draw()
+    await act(async () => button('Edit').click())
+    await act(async () =>
+      el
+        .querySelector<HTMLFormElement>('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
+    )
+    const [draft] = fake.saved as ScheduleDraft[]
+    expect(draft?.setup).toMatchObject({ agent: 'cursor', model: 'sonnet-3', mode: 'ask' })
+  })
+
   it('asks for full access again whenever it is chosen again', async () => {
     await draw()
     await act(async () => button('New schedule').click())
@@ -198,6 +213,16 @@ describe('Settings › Schedules', () => {
     expect(form.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false)
   })
 
+  it('closes the form with Escape, not the whole of Settings', async () => {
+    await draw()
+    expect(closeInnermost()).toBe(false)
+    await act(async () => button('New schedule').click())
+    expect(el.querySelector('form')).not.toBeNull()
+    await act(async () => expect(closeInnermost()).toBe(true))
+    expect(el.querySelector('form')).toBeNull()
+    expect(closeInnermost()).toBe(false)
+  })
+
   it('shows one project’s schedules alone when its menu opened Schedules', async () => {
     fake.schedules = state([schedule(), schedule({ id: 's2', name: 'API checks', cwd: '/w/api' })])
     fake.only = '/w/api'
@@ -209,13 +234,3 @@ describe('Settings › Schedules', () => {
     expect(fake.shownAll).toBe(1)
   })
 })
-  it('closes the form with Escape, not the whole of Settings', async () => {
-    await draw()
-    expect(closeInnermost()).toBe(false)
-    await act(async () => button('New schedule').click())
-    expect(el.querySelector('form')).not.toBeNull()
-    await act(async () => expect(closeInnermost()).toBe(true))
-    expect(el.querySelector('form')).toBeNull()
-    expect(closeInnermost()).toBe(false)
-  })
-

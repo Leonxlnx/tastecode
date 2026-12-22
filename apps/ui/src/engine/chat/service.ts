@@ -2046,6 +2046,9 @@ export type ServerChatSetup = {
 /** The window's access level for the server's. */
 export const chatModeOf = (approval: ApprovalMode): ChatMode => modeOf(approval)
 
+/** The server's approval mode for a permission mode of the window. */
+export const approvalOf = (mode: ChatMode): ApprovalMode => MODES[mode] ?? 'ask'
+
 /**
  * What was picked for a question, as the server takes it: one string per pick. The window
  * joins several picks with ", ", so they're taken apart again by the options' own labels

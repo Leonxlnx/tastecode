@@ -123,6 +123,51 @@ describe('the schedules half of the engine', () => {
     expect(t.last().list.map((one) => one.id)).toEqual(['s2'])
   })
 
+  it('keeps the effort, tier and account of a schedule edited on the same model', async () => {
+    const kept: Schedule = {
+      ...SCHEDULE,
+      effort: 'high',
+      serviceTier: 'priority',
+      accountId: 'acc-2',
+    }
+    const t = setup((method, params) => {
+      if (method === 'schedules.list') return { schedules: [kept] }
+      if (method === 'schedules.save')
+        return { ...(params as { setup: object }).setup, id: 's1', paused: false, createdAt: 1 }
+      throw new Error(`unexpected ${method}`)
+    })
+    t.schedules.handle({ type: 'schedules.watch' })
+    await settle()
+    const save = (model: string) => {
+      t.schedules.handle({
+        type: 'schedules.save',
+        draft: {
+          id: 's1',
+          name: 'Renamed',
+          prompt: SCHEDULE.prompt,
+          cwd: SCHEDULE.projectPath,
+          // The chat box's effort now, not the schedule's.
+          setup: { agent: 'codex', model, effort: 'low', mode: 'ask' },
+          when: SCHEDULE.rule,
+        },
+      })
+      return settle()
+    }
+    const saved = () => (t.requests().at(-1)!.params as { setup: object }).setup
+    await save('gpt-5.5')
+    expect(saved()).toMatchObject({
+      name: 'Renamed',
+      model: 'gpt-5.5',
+      effort: 'high',
+      serviceTier: 'priority',
+      accountId: 'acc-2',
+      approval: 'ask',
+    })
+    await save('gpt-6')
+    expect(saved()).toMatchObject({ model: 'gpt-6' })
+    expect(saved()).not.toHaveProperty('accountId')
+  })
+
   it('says why a save could not happen', async () => {
     const t = setup(() => ({ schedules: [] }), false)
     t.schedules.handle({ type: 'schedules.watch' })

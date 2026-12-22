@@ -5,14 +5,15 @@
  *
  * A schedule's agent and model are the window's setup, as a new chat's are: the chat service
  * says what the server starts a chat with for it (`serverSetup`), and the server's source is
- * named back by the window's agent id. A server that predates schedules answers the first
+ * named back by the window's agent id. A schedule saved again on the model it had keeps what
+ * the window doesn't show of it: its effort, its tier and its account. A server that predates schedules answers the first
  * read with an unknown method: Settings then says there's nowhere to keep them.
  */
 import type { ClientMessage, ScheduledChat, ScheduleDraft, SchedulesState } from '@yolren/contracts'
 import type { Schedule } from '../core/dev'
 import { sourceId } from '../core/sources'
 import type { Connection, Emit } from '../core/types'
-import { chatModeOf, type ServerChatSetup } from '../chat/service'
+import { approvalOf, chatModeOf, type ServerChatSetup } from '../chat/service'
 
 export type SchedulesClientMessage = Extract<ClientMessage, { type: `schedules.${string}` }>
 
@@ -164,6 +165,24 @@ export function createSchedulesService(deps: {
     )
   }
 
+  /** What a schedule already runs with, while its agent and model aren't changed. */
+  const keptSetup = ({ id, setup }: ScheduleDraft): ServerChatSetup | undefined => {
+    const before = id ? list?.find((one) => one.id === id) : undefined
+    if (!before) return undefined
+    const { agent, model } = scheduleView(before)
+    if (setup.agent !== agent || setup.model !== model) return undefined
+    return {
+      provider: before.provider,
+      ...(before.agent ? { agent: before.agent } : {}),
+      ...(before.connectionId ? { connectionId: before.connectionId } : {}),
+      ...(before.accountId ? { accountId: before.accountId } : {}),
+      ...(before.model ? { model: before.model } : {}),
+      ...(before.effort ? { effort: before.effort } : {}),
+      ...(before.serviceTier ? { serviceTier: before.serviceTier } : {}),
+      approval: approvalOf(setup.mode),
+    }
+  }
+
   const replace = (schedule: Schedule) => {
     const others = (list ?? []).filter((one) => one.id !== schedule.id)
     accept([...others, schedule].sort((a, b) => a.createdAt - b.createdAt))
@@ -191,7 +210,7 @@ export function createSchedulesService(deps: {
         case 'schedules.save': {
           const { draft } = message
           return act({ action: 'save', ...(draft.id ? { id: draft.id } : {}) }, async () => {
-            const setup = deps.serverSetup(draft.setup)
+            const setup = keptSetup(draft) ?? deps.serverSetup(draft.setup)
             if (!setup) throw new Error(NO_AGENT)
             replace(
               await connection.request('schedules.save', {

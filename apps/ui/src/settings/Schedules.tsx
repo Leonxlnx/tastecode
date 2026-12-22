@@ -386,8 +386,12 @@ function ScheduleForm({
     // newSetup puts the default agent in place of one that can't run now; a schedule must
     // never be moved to another agent behind the person's back, so such a model is sent as
     // it is and the save says that no agent is set up to run it.
-    const setup =
-      picked && !runs(model)
+    const same = editing && model === modelKey(editing.agent, editing.model)
+    const setup = same
+      ? // Not picked again: its model as it is, listed or not. The effort, tier and account it
+        // runs with aren't shown here; the engine keeps them.
+        { agent: editing.agent, model: editing.model, effort: '', mode }
+      : picked && !runs(model)
         ? { agent: picked.agent, model: picked.model, effort: '', mode }
         : { ...newSetup(model), mode }
     saveSchedule({
