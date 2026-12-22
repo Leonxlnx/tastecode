@@ -1872,6 +1872,46 @@ describe('all of a chat’s earlier turns', () => {
   })
 })
 
+describe('a chat the window let go of', () => {
+  it('is read again when it is opened, and not after a reconnect', async () => {
+    const { service, of, asked, transport } = engine({ 'thread.history': paged(1) })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.close', chat: 'th-1' })
+    transport.emitState('reconnecting')
+    transport.emitState('open')
+    await wait(FLUSH_MS)
+    expect(asked('thread.history')).toHaveLength(1)
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(2)
+    expect(yours(of('chat.history').at(-1))).toEqual(['u1'])
+  })
+
+  it('is kept while something of it is only here', async () => {
+    const { service, asked } = engine({
+      'thread.history': paged(1),
+      'thread.sendTurn': () => new Promise(() => {}),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({
+      type: 'chat.send',
+      chat: 'th-1',
+      parts: [{ text: 'on its way' }],
+      setup: { agent: 'codex', model: '', effort: '', tier: '', mode: 'ask' },
+      cwd: '',
+    })
+    await wait()
+    service.handle({ type: 'chat.close', chat: 'th-1' })
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(1)
+  })
+})
+
 describe('what else the window asks', () => {
   it('stops a turn', async () => {
     const { service, asked } = engine({ 'thread.interrupt': () => ({}) })

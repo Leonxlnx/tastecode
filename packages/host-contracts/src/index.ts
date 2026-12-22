@@ -120,6 +120,8 @@ export type ClientMessage =
       (to find in them): answered with `chat.history`, the chat with those turns before what
       was there. */
   | { type: 'chat.older'; chat: string; all?: boolean }
+  /** The window let go of a chat out of sight: `chat.open` reads it again. */
+  | { type: 'chat.close'; chat: string }
   /** A message for a chat's agent. A chat the host doesn't know yet is made (the window
       names it, so it can show it at once): `cwd` is the folder it works in, or empty for a
       chat with no folder, which the host gives one of its own. Sent while a turn is under

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { act, renderHook } from '@testing-library/react'
 import type { ChatInfo, ChatItem, ClientMessage, HostMessage } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,6 +23,8 @@ const info = (more: Partial<ChatInfo> = {}) => ({ older: false, ...more }) as Ch
 const answer = (id: string): ChatItem => ({ id, kind: 'text', text: id })
 const history = (chat: string, items: ChatItem[], more: Record<string, unknown> = {}) =>
   hear({ type: 'chat.history', chat, items, info: info(), ...more } as HostMessage)
+
+const QUEUED: ChatItem = { id: 'q', kind: 'user', at: 0, parts: [{ text: 'next' }], queued: true }
 
 beforeEach(() => {
   vi.resetModules()
@@ -67,5 +70,43 @@ describe('wholeChat', () => {
     expect(sent.at(-1)).toEqual({ type: 'chat.older', chat: 'a', all: true })
     history('a', [answer('m1'), answer('m9')])
     expect(await whole).not.toHaveProperty('partial')
+  })
+})
+
+describe('chats out of sight', () => {
+  type Row = { id: string; state?: string }
+  const list = (chats: Row[]) =>
+    hear({
+      type: 'chat.list',
+      chats: chats.map((chat) => ({ title: chat.id, state: 'idle', unread: false, ...chat })),
+    } as unknown as HostMessage)
+  const ids = Array.from({ length: 13 }, (_, n) => `c${n}`)
+  const closes = () => sent.flatMap((m) => (m.type === 'chat.close' ? [m.chat] : []))
+
+  it('are let go of past the newest ten, the longest out of sight first, and read again', async () => {
+    const store = await import('./store')
+    act(() => list(ids.map((id) => ({ id, ...(id === 'c1' ? { state: 'running' } : {}) }))))
+    // One after the other in a tab, as they are clicked in the list; c0 stays open beside it.
+    const beside = renderHook(() => store.useChat('c0'))
+    const tab = renderHook(({ id }) => store.useChat(id), { initialProps: { id: 'c0' } })
+    for (const id of ids) {
+      act(() => store.openChat(id))
+      act(() => history(id, id === 'c2' ? [answer('m'), QUEUED] : [answer('m')]))
+      tab.rerender({ id })
+      await act(async () => {})
+    }
+    // Seen: c0 (beside) and c12 (the tab). c1 works and c2 has a message waiting: both stay.
+    expect(closes()).toEqual(['c3'])
+    expect(tab.result.current.items).toHaveLength(1)
+    sent.length = 0
+    // What the engine still says about it changes nothing here.
+    act(() => history('c3', [answer('late')]))
+    expect(store.chatNow('c3').data).toBeUndefined()
+    act(() => store.openChat('c3'))
+    expect(sent).toEqual([{ type: 'chat.open', chat: 'c3' }])
+    act(() => history('c3', [answer('again')]))
+    expect(store.chatNow('c3').data?.items).toEqual([answer('again')])
+    tab.unmount()
+    beside.unmount()
   })
 })

@@ -954,6 +954,20 @@ export function createChatService(deps: {
     }
   }
 
+  /** Nothing about it is only here: reading it again shows the same chat. */
+  const settled = (chat: Open) =>
+    chat.thread !== undefined &&
+    !chat.loading &&
+    !chat.paging &&
+    !chat.mirror.running &&
+    !chat.mirror.planWasChosen &&
+    chat.mirror.unsaid(true).length === 0 &&
+    chat.onTheWay === 0 &&
+    chat.unsure.size === 0 &&
+    chat.held.size === 0 &&
+    chat.atRest.length === 0 &&
+    !(chat.stop || chat.moving || chat.move || chat.account || chat.later)
+
   function forget(chat: Open) {
     clearTimeout(chat.timer)
     rested(chat, true)
@@ -1805,6 +1819,11 @@ export function createChatService(deps: {
       case 'chat.older': {
         const chat = chats.get(message.chat)
         if (chat) askOlder(chat, message.all === true)
+        return
+      }
+      case 'chat.close': {
+        const chat = chats.get(message.chat)
+        if (chat && settled(chat)) forget(chat)
         return
       }
       case 'chat.send':
