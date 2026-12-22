@@ -83,6 +83,20 @@ const isAside = (row: Row) =>
 const onlyThought = (row: Row) =>
   row.kind === 'steps' && row.items.every((step) => step.kind === 'thinking')
 
+/** What of a turn's rows stays in sight when they fold: what doesn't fold, and what the agent
+    said to a message of yours sent meanwhile. */
+function stays(rows: Row[]) {
+  const kept: Row[] = []
+  // A message sent meanwhile whose reply is still to come.
+  let asked = false
+  for (const row of rows) {
+    if (isUserRow(row)) asked = true
+    if (!folds(row) || (asked && isAnswer(row))) kept.push(row)
+    if (isAnswer(row)) asked = false
+  }
+  return kept
+}
+
 /** Where a turn's own rows begin: after the message it answers (all of them, if more were sent
     before it began), which a notice may stand over. A turn with no message of yours: `start`. */
 function afterMessage(rows: ChatRowOf[], start: number) {
@@ -161,15 +175,7 @@ function foldWork(rows: (Row | WorkRow)[], start: number, end: TurnEnd, turn: nu
   const inner = rows.slice(from, to) as Row[]
   const first = from > start ? replyAt(rows, from, to) : -1
   const reply = first < 0 ? [] : [rows[first] as Row]
-  const kept: Row[] = []
-  // A message sent meanwhile whose reply is still to come.
-  let asked = false
-  for (const one of inner) {
-    if (reply.includes(one)) continue
-    if (isUserRow(one)) asked = true
-    if (!folds(one) || (asked && isAnswer(one))) kept.push(one)
-    if (isAnswer(one)) asked = false
-  }
+  const kept = stays(inner.filter((one) => !reply.includes(one)))
   // What the work opens to: thinking alone draws no step (Steps shows tools), so a turn that
   // only thought has nothing to open.
   const shown = inner.filter(
