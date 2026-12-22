@@ -32,6 +32,7 @@ export class SupersededEvents {
   #firstSeq: StatementSync
   #drop: StatementSync
   #dropSnapshot: StatementSync
+  #dropRestoreUndo: StatementSync
   #readSetting: StatementSync
   #writeSetting: StatementSync
 
@@ -61,6 +62,14 @@ export class SupersededEvents {
     // A transaction that failed gives its row numbers out again, so the remembered row says
     // whose it is.
     this.#dropSnapshot = db.prepare(`${drop} AND json_extract(payload, '$.item.id') = ?`)
+    // Earlier releases kept what a restore removed after the chat had gone on. One at a time:
+    // it can be a whole long chat.
+    this.#dropRestoreUndo = db.prepare(
+      `DELETE FROM restore_undos WHERE rowid = (
+         SELECT undo.rowid FROM restore_undos undo WHERE EXISTS (
+           SELECT 1 FROM events e
+           WHERE e.thread_id = undo.thread_id AND e.seq > undo.checkpoint_seq) LIMIT 1)`,
+    )
     this.#readSetting = db.prepare('SELECT value FROM app_settings WHERE key = ?')
     this.#writeSetting = db.prepare(
       `INSERT INTO app_settings (key, value) VALUES (?, ?)
@@ -96,12 +105,13 @@ export class SupersededEvents {
   }
 
   /**
-   * Removes a slice of the turn patches an earlier build kept, in one short transaction.
-   * Returns whether there is more to do. The place it got to is saved with it.
+   * Removes a slice of what an earlier build kept, in one short transaction. Returns whether
+   * there is more to do. The place it got to in the turn patches is saved with it.
    */
   cleanUpSlice(): boolean {
     const saved = (this.#readSetting.get(CLEANUP_SETTING) as { value: string } | undefined)?.value
     if (saved === 'done') return false
+    if (Number(this.#dropRestoreUndo.run().changes) > 0) return true
     this.#db.exec('BEGIN IMMEDIATE')
     try {
       const slice = this.#dropDiffsAfter(Number(saved) || 0, SLICE_MS)
@@ -125,6 +135,7 @@ export class SupersededEvents {
         cursor = slice.cursor
         if (slice.done) break
       }
+      while (Number(this.#dropRestoreUndo.run().changes) > 0);
       this.#writeSetting.run(CLEANUP_SETTING, 'done')
       const subagentUpdates = this.#dropOldSnapshots()
       this.#db.exec('COMMIT')

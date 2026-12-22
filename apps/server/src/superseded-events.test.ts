@@ -164,6 +164,49 @@ describe("a sub-agent's row sent again at every step", () => {
   })
 })
 
+describe('what a restore removed', () => {
+  const undoRows = (file: string) => {
+    const db = new DatabaseSync(file)
+    const { rows } = db.prepare('SELECT count(*) AS rows FROM restore_undos').get() as {
+      rows: number
+    }
+    db.close()
+    return rows
+  }
+  const restored = () => {
+    const context = onDisk()
+    const seq = context.store.append('chat', started('t1'))
+    context.store.append('chat', ended('t1'))
+    const token = context.store.saveRestoreUndo('chat', seq, 'abc')
+    return { ...context, seq, token }
+  }
+
+  it('goes when the next turn starts, whatever started it', () => {
+    const { file, store, token } = restored()
+    expect(undoRows(file)).toBe(1)
+    store.append('chat', started('t2'))
+    expect(undoRows(file)).toBe(0)
+    expect(store.restoreUndo('chat', token)).toBeUndefined()
+    store.close()
+  })
+
+  it('goes with the clean-up when an earlier release kept it, unless Undo still works', async () => {
+    const passed = restored()
+    passed.store.close()
+    insertAll(passed.file, [started('t2')])
+    const reopened = new Store(passed.file)
+    await reopened.cleanUpSupersededEvents(async () => {})
+    expect(undoRows(passed.file)).toBe(0)
+    reopened.close()
+
+    const waiting = restored()
+    await waiting.store.cleanUpSupersededEvents(async () => {})
+    waiting.store.applyRestoreUndo('chat', waiting.token)
+    expect(waiting.store.history('chat')).toHaveLength(2)
+    waiting.store.close()
+  })
+})
+
 describe('what an earlier release kept', () => {
   it('goes in short steps, which a quit only interrupts', async () => {
     const { file, store } = onDisk()

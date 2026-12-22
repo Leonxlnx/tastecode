@@ -1139,6 +1139,7 @@ export class Store {
   #threadDeletes: ThreadDeletes
   #threadDeleteRun: Promise<void> | undefined
   #superseded: SupersededEvents
+  #dropPassedRestoreUndo: StatementSync
   #closed = false
   /**
    * The turn and item pairs of each thread's recently indexed deltas, oldest
@@ -1424,6 +1425,10 @@ export class Store {
     }
     this.#threadDeletes = new ThreadDeletes(this.#db)
     this.#superseded = new SupersededEvents(this.#db)
+    // Once the chat goes on, its restore cannot be undone, and what it removed is not needed.
+    this.#dropPassedRestoreUndo = this.#db.prepare(
+      'DELETE FROM restore_undos WHERE thread_id = ? AND checkpoint_seq < ?',
+    )
     this.#insertProject = this.#db.prepare(
       `INSERT INTO projects (path, name, pinned, created_at) VALUES (?, ?, 0, ?)
        ON CONFLICT (path) DO NOTHING`,
@@ -4241,6 +4246,7 @@ export class Store {
       if (turnDiffId !== undefined) this.#indexTurnDiff(seq, threadId, turnDiffId)
       if (recovery) this.#indexRecoveryMutation(seq, threadId, recovery, serializedEvent)
       this.#superseded.added(seq, threadId, event)
+      if (event.type === 'turn.started') this.#dropPassedRestoreUndo.run(threadId, seq)
       this.#db.exec('COMMIT')
       return seq
     } catch (error) {
@@ -4327,6 +4333,7 @@ export class Store {
     const recovery = recoveryMutation(event)
     if (recovery) this.#indexRecoveryMutation(seq, threadId, recovery, payload)
     this.#superseded.added(seq, threadId, event)
+    if (event.type === 'turn.started') this.#dropPassedRestoreUndo.run(threadId, seq)
     return seq
   }
 
