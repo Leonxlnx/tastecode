@@ -37,8 +37,17 @@ export type GitOptions = {
    * leaves a checkout half written.
    */
   stopAtExit?: boolean
-  /** Submodule paths the caller already read from the index `git add` works on. */
-  submodules?: readonly string[]
+  /**
+   * `configured`: a status or diff shows submodules as the repository's settings say, as in a
+   * terminal; without it only another commit counts as a change of one. A list: the submodule
+   * paths the caller already read from the index `git add` works on.
+   */
+  submodules?: 'configured' | readonly string[]
+  /**
+   * Another checkout of the repository that the command starts git in. Its branch and git folder
+   * are its own, and a config can include other files for each (`includeIf`).
+   */
+  checkout?: string
 }
 
 export type GitOutput<T = string> = { stdout: T; stderr: string }
@@ -124,11 +133,13 @@ const READS_SUBMODULES = new Set(['diff', 'status'])
 /** The command line of a guarded command, and which submodules git will still look into. */
 type GuardedCommand = { args: string[]; submodules: SubmoduleScan }
 
-export function guardedArgs(args: readonly string[]): GuardedCommand {
+export function guardedArgs(args: readonly string[], configured = false): GuardedCommand {
   const at = commandIndex(args)
   const command = args[at] ?? ''
   const rest = args.slice(at + 1)
   const ownChoice = rest.find((arg) => arg.startsWith('--ignore-submodules'))
+  // Git looks into submodules unless it is told that what is in them does not count.
+  const looksInside = ownChoice ? !/^[^=]+(?:=(?:all|dirty))?$/.test(ownChoice) : configured
   return {
     args: [
       '--no-pager',
@@ -138,16 +149,16 @@ export function guardedArgs(args: readonly string[]): GuardedCommand {
       // an agent's own `git add` or `git commit` fails at that moment.
       '-c',
       'diff.autoRefreshIndex=false',
-      '-c',
-      'diff.ignoreSubmodules=dirty',
+      ...(configured ? [] : ['-c', 'diff.ignoreSubmodules=dirty']),
       ...args.slice(0, at),
       ...(args.length > at ? [command] : []),
       ...(SHOWS_DIFF.has(command) ? ['--no-ext-diff', '--no-textconv'] : []),
-      ...(READS_SUBMODULES.has(command) && !ownChoice ? ['--ignore-submodules=dirty'] : []),
+      ...(READS_SUBMODULES.has(command) && !ownChoice && !configured
+        ? ['--ignore-submodules=dirty']
+        : []),
       ...rest,
     ],
-    submodules:
-      ownChoice === '--ignore-submodules=none' ? 'all' : command === 'add' ? 'direct' : 'none',
+    submodules: looksInside ? 'all' : command === 'add' ? 'direct' : 'none',
   }
 }
 
@@ -202,18 +213,33 @@ export async function startGit(
   if (process.platform === 'win32') env['NoDefaultCurrentDirectoryInExePath'] = '1'
   const base = { ...env }
   Object.assign(env, configVariables(base, [...ALWAYS, NO_HOOKS]))
-  const guarded = guardedArgs(args)
-  const overrides = await repositoryOverrides({
-    cwd,
-    gitDir: env['GIT_DIR'],
-    indexFile: env['GIT_INDEX_FILE'],
-    submodules: options.submodules ?? guarded.submodules,
-    git: (line, folder) =>
-      collect(
-        launch([...guardedArgs([]).args, ...line], folder, folder === cwd ? env : elsewhere(env)),
-        { cwd: folder },
-        line,
-      ),
+  const configured = options.submodules === 'configured'
+  const overridesOf = (submodules: SubmoduleScan | readonly string[]) =>
+    repositoryOverrides({
+      cwd,
+      gitDir: env['GIT_DIR'],
+      indexFile: env['GIT_INDEX_FILE'],
+      submodules,
+      checkout: options.checkout,
+      git: (line, folder) =>
+        collect(
+          launch([...guardedArgs([]).args, ...line], folder, {
+            ...(folder === cwd ? env : elsewhere(env)),
+            // Elsewhere the pattern of settings matches none whose name is not UTF-8.
+            LC_ALL: 'C',
+          }),
+          { cwd: folder },
+          line,
+        ),
+    })
+  let guarded = guardedArgs(args, configured)
+  const overrides = await overridesOf(
+    typeof options.submodules === 'object' ? options.submodules : guarded.submodules,
+  ).catch((error: unknown) => {
+    if (!configured) throw error
+    // One submodule that cannot be read must not cost the whole answer: git stays out of them.
+    guarded = guardedArgs(args)
+    return overridesOf(guarded.submodules)
   })
   Object.assign(env, configVariables(base, [...ALWAYS, NO_HOOKS, ...overrides]))
   return launch(guarded.args, options.cwd)

@@ -715,6 +715,10 @@ attributes, or programs named `git`, so a command the app runs for itself trusts
 - `safe.bareRepository=explicit`, because an agent that writes files without asking could turn
   a plain folder into an implicit bare repository whose config names commands.
 - Reads take no optional locks, so they never fail an agent's own `git add` or commit.
+- When the repository's settings cannot be read in full, the command fails; it never runs without
+  the guard.
+- A private checkout is filled by a git started inside it (`worktree add --no-checkout`, then
+  `reset --hard`), because a conditional include can name other settings there.
 - A timeout ends git's whole process tree before the caller hears of it.
 
 Commit, push and switching a branch are the user's own actions (`userAction`): there the

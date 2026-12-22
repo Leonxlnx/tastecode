@@ -357,20 +357,15 @@ export async function readChanges(path: string): Promise<Listed & ChangesExtras>
 }
 
 async function listChanges(path: string, root: string): Promise<Listed> {
+  // Submodules as in a terminal: one the repository says to ignore would stay in the list for
+  // good, because a commit takes nothing of it.
   const read = async (...args: string[]) =>
-    (await runGit(args, { cwd: path, timeoutMs: SLOW_GIT_TIMEOUT_MS })).stdout
+    (await runGit(args, { cwd: path, timeoutMs: SLOW_GIT_TIMEOUT_MS, submodules: 'configured' }))
+      .stdout
   const [base, branch, status] = await Promise.all([
     baseOf(root),
     gitOutput(['symbolic-ref', '--short', '-q', 'HEAD'], root),
-    read(
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--ignore-submodules=none',
-      '--untracked-files=all',
-      '--',
-      '.',
-    ),
+    read('status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.'),
   ])
   // The same names as status prints, also for someone whose own diffs are relative.
   const numstat = await read(
@@ -379,7 +374,6 @@ async function listChanges(path: string, root: string): Promise<Listed> {
     'diff',
     '--numstat',
     '-z',
-    '--ignore-submodules=none',
     base,
     '--',
     '.',

@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -15,7 +16,7 @@ import { changedSince, patchSince, takeSnapshot } from './checkpoint.js'
 import { readWorkspaceDiff } from './diff-review.js'
 import { runGitCommand } from './workspace-git.js'
 import { readWorkspace, workspaceChanges } from './workspace.js'
-import { createWorktree, hasUncommittedChanges, isRepository } from './worktree.js'
+import { createWorktree, hasUncommittedChanges, isRepository, removeWorktree } from './worktree.js'
 import { removeTestFolder } from './git-fixture.test-support.js'
 
 let root: string
@@ -178,4 +179,43 @@ describe('server git in a checkout whose own config names programs', () => {
     gitIn(project, ['status', '--porcelain'])
     expect(ran()).toEqual(expect.arrayContaining(['ran-clean', 'ran-fsmonitor']))
   }, 180_000)
+
+  it.each(['gitdir:worktrees/', 'onbranch:harness/'])(
+    'starts none that hold only in a private checkout (%s)',
+    async (condition) => {
+      const project = path.join(root, 'project')
+      committedRepository(project)
+      writeFileSync(path.join(project, '.gitattributes'), '*.txt filter=x\n')
+      gitIn(project, ['add', '.'])
+      gitIn(project, ['commit', '-q', '-m', 'attributes'])
+      writeFileSync(
+        path.join(project, 'team.cfg'),
+        `[filter "x"]\n\tclean = ${value(`${mark('clean')}; cat`)}\n\tsmudge = ${value(`${mark('smudge')}; cat`)}\n`,
+      )
+      appendFileSync(
+        path.join(project, '.git', 'config'),
+        `\n[includeIf "${condition}"]\n\tpath = ../team.cfg\n`,
+      )
+
+      const checkouts = path.join(root, 'checkouts')
+      const worktree = await createWorktree(project, 'side', checkouts)
+      expect(readFileSync(path.join(worktree.path, 'a.txt'), 'utf8')).toBe('a\n')
+      expect(gitIn(project, ['-C', worktree.path, 'diff', '--cached', '--name-only'])).toBe('')
+      expect(ran()).toEqual([])
+      // Another time: git has to read the file again to see that it is the same.
+      utimesSync(path.join(worktree.path, 'a.txt'), 1_600_000_000, 1_600_000_000)
+      await removeWorktree(worktree)
+      expect(existsSync(worktree.path)).toBe(false)
+      expect(ran()).toEqual([])
+
+      // In a terminal both commands start them.
+      const other = path.join(root, 'other')
+      gitIn(project, ['worktree', 'add', '-q', '-b', 'harness/other', other])
+      expect(ran()).toEqual(['ran-smudge'])
+      utimesSync(path.join(other, 'a.txt'), 1_600_000_000, 1_600_000_000)
+      gitIn(project, ['worktree', 'remove', other])
+      expect(ran()).toEqual(['ran-clean', 'ran-smudge'])
+    },
+    120_000,
+  )
 })

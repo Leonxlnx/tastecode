@@ -2,13 +2,16 @@ import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -17,7 +20,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { gitGuardEnvironment, guardedArgs, runGit, runGitBytes } from './git.js'
-import { overridesFor, parseScopedConfig, type ConfigEntry } from './git-config.js'
+import {
+  overridesFor,
+  parseScopedConfig,
+  repositoryOverrides,
+  type ConfigEntry,
+} from './git-config.js'
 import { systemProgram } from './locate.js'
 
 // Each test starts git several times, which takes seconds on a busy computer.
@@ -263,6 +271,86 @@ describe('an opened repository that names programs', () => {
     expect(marks()).toEqual(['ran-clean'])
   }, 60_000)
 
+  it('finds the config where git finds it, however the path to it is written', async () => {
+    const filter = `\n[filter "x"]\n\tclean = ${value(`${mark('clean')}; cat`)}\n`
+    const project = (name: string) => {
+      const folder = committed(path.join(root, name))
+      writeFileSync(path.join(folder, '.gitattributes'), '*.txt filter=x\n')
+      return folder
+    }
+    const common = project('common')
+    const inside = path.join(common, '.git', ' store')
+    mkdirSync(inside)
+    for (const name of ['objects', 'refs', 'config'])
+      renameSync(path.join(common, '.git', name), path.join(inside, name))
+    writeFileSync(path.join(common, '.git', 'commondir'), ' store\n')
+    writeFileSync(path.join(inside, 'config'), filter, { flag: 'a' })
+
+    const named = project('named')
+    const store = path.join(named, 'store\u00a0')
+    renameSync(path.join(named, '.git'), store)
+    writeFileSync(path.join(named, '.git'), 'gitdir: store\u00a0\r\n')
+    writeFileSync(path.join(store, 'config'), filter, { flag: 'a' })
+    const folders = [common, named]
+
+    // Two things Windows cannot hold: a line end inside a name, and a link that git follows
+    // before the `..` behind it, past a harmless config where the text alone would lead.
+    if (!windows) {
+      const line = project('line')
+      renameSync(path.join(line, '.git'), path.join(line, 'store\nroom'))
+      writeFileSync(path.join(line, '.git'), 'gitdir: store\nroom\n')
+      writeFileSync(path.join(line, 'store\nroom', 'config'), filter, { flag: 'a' })
+      const linked = project('linked')
+      mkdirSync(path.join(linked, 'far', 'deep'), { recursive: true })
+      symlinkSync(path.join('far', 'deep'), path.join(linked, 'link'))
+      renameSync(path.join(linked, '.git'), path.join(linked, 'far', 'store'))
+      writeFileSync(path.join(linked, '.git'), 'gitdir: link/../store\n')
+      writeFileSync(path.join(linked, 'far', 'store', 'config'), filter, { flag: 'a' })
+      mkdirSync(path.join(linked, 'store'))
+      writeFileSync(path.join(linked, 'store', 'config'), '[core]\n')
+      folders.push(line, linked)
+    }
+    // A harmless repository where the written name seems to lead: Windows drops the dot for git,
+    // and a byte that is no UTF-8 reads as the character in the other folder's name.
+    const beside = (name: string, decoy: string) => {
+      const folder = project(name)
+      writeFileSync(path.join(folder, '.gitignore'), 'store*\n')
+      cpSync(path.join(folder, '.git'), path.join(folder, 'copy'), { recursive: true })
+      renameSync(path.join(folder, 'copy'), path.join(folder, decoy))
+      return folder
+    }
+    if (windows) {
+      const dotted = beside('dotted', 'store.')
+      cpSync(path.join(dotted, '.git'), path.join(dotted, 'store'), { recursive: true })
+      writeFileSync(path.join(dotted, 'store', 'config'), filter, { flag: 'a' })
+      writeFileSync(path.join(dotted, '.git', 'commondir'), '../store.\n')
+      folders.push(dotted)
+    }
+    // A Mac refuses a name that is no UTF-8.
+    if (process.platform !== 'darwin') {
+      const bytes = beside('bytes', 'store\ufffd')
+      writeFileSync(path.join(bytes, '.git', 'config'), filter, { flag: 'a' })
+      const store = path.join(bytes, 'store\u00ff')
+      renameSync(path.join(bytes, '.git'), windows ? store : Buffer.from(store, 'latin1'))
+      writeFileSync(path.join(bytes, '.git'), Buffer.from('gitdir: store\xff\n', 'latin1'))
+      folders.push(bytes)
+    }
+    for (const folder of folders) {
+      for (const args of [
+        ['status', '--porcelain'],
+        ['add', '-A'],
+      ]) {
+        edit(folder)
+        await runGit(args, { cwd: folder })
+        expect(marks(), `${path.basename(folder)}: ${args.join(' ')}`).toEqual([])
+      }
+      edit(folder)
+      plain(folder, 'status', '--porcelain')
+      expect(marks(), folder).toEqual(['ran-clean'])
+      forget()
+    }
+  }, 120_000)
+
   it('does not obey a submodule’s own config either', async () => {
     committed(repo)
     const library = committed(path.join(root, 'library'))
@@ -286,6 +374,9 @@ describe('an opened repository that names programs', () => {
       edit(path.join(repo, 'lib'))
       await runGit(args, { cwd: repo })
       expect(marks(), args.join(' ')).toEqual([])
+      if (args[0] === 'add') continue
+      await runGit(args, { cwd: repo, submodules: 'configured' })
+      expect(marks(), `${args.join(' ')}, as configured`).toEqual([])
     }
     edit(path.join(repo, 'lib'))
     const { stdout } = await runGit(['status', '--porcelain', '--ignore-submodules=none'], {
@@ -305,6 +396,128 @@ describe('an opened repository that names programs', () => {
 
     plain(repo, 'add', 'lib')
     expect(marks()).toEqual(['ran-clean'])
+  }, 120_000)
+
+  it('shows submodules as the repository’s settings say when that is asked for', async () => {
+    committed(repo)
+    const library = committed(path.join(repo, 'lib'))
+    const head = plain(library, 'rev-parse', 'HEAD').trim()
+    plain(repo, 'update-index', '--add', '--cacheinfo', `160000,${head},lib`)
+    writeFileSync(
+      path.join(repo, '.gitmodules'),
+      '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n',
+    )
+    plain(repo, 'add', '.gitmodules')
+    plain(repo, 'commit', '-q', '-m', 'library')
+    const args = ['status', '--porcelain']
+    const listed = async () =>
+      (await runGit(args, { cwd: repo, submodules: 'configured' })).stdout.trim()
+    edit(library)
+    expect(await listed()).toBe('M lib')
+    expect((await runGit(args, { cwd: repo })).stdout).toBe('')
+
+    plain(repo, 'config', 'submodule.lib.ignore', 'dirty')
+    writeFileSync(path.join(repo, 'a.txt'), 'changed\n')
+    expect(await listed()).toBe(plain(repo, ...args).trim())
+    expect(await listed()).toBe('M a.txt')
+
+    // One that cannot be read any more costs nothing but its own line.
+    plain(repo, 'config', 'submodule.lib.ignore', 'none')
+    rmSync(path.join(library, '.git'), { recursive: true, force: true })
+    writeFileSync(path.join(library, '.git'), 'gitdir: ../gone\n')
+    expect(await listed()).toBe('M a.txt')
+  }, 60_000)
+
+  it('finds a submodule where the repository puts it, whoever owns it', async () => {
+    const filter = (name: string) => `[filter "x"]\n\tclean = ${value(`${mark(name)}; cat`)}`
+    const withLibrary = (folder: string) => {
+      const library = committed(path.join(committed(folder), 'lib'))
+      writeFileSync(path.join(library, '.gitattributes'), '*.txt filter=x\n')
+      plain(folder, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},lib`)
+      return library
+    }
+    const args = ['status', '--porcelain', '--ignore-submodules=none']
+
+    // The working tree is another folder than the one that holds `.git`.
+    const inner = path.join(repo, 'inner')
+    config(withLibrary(inner), filter('moved'))
+    renameSync(path.join(inner, '.git'), path.join(repo, '.git'))
+    plain(repo, 'config', 'core.worktree', '../inner')
+    edit(path.join(inner, 'lib'))
+    await runGit(args, { cwd: repo })
+    expect(marks()).toEqual([])
+    plain(repo, ...args)
+    expect(marks()).toEqual(['ran-moved'])
+    forget()
+
+    // Git looks into a submodule of another user, but does not open one it finds by itself.
+    const shared = path.join(root, 'shared')
+    const library = withLibrary(shared)
+    config(library, filter('owned'))
+    plain(root, 'config', '--global', 'safe.directory', shared.replaceAll('\\', '/'))
+    process.env['GIT_TEST_ASSUME_DIFFERENT_OWNER'] = '1'
+    edit(library)
+    await runGit(args, { cwd: shared })
+    expect(marks()).toEqual([])
+    plain(shared, ...args)
+    expect(marks()).toEqual(['ran-owned'])
+  }, 120_000)
+
+  it('refuses a filter whose name it cannot hand back to git', async () => {
+    committed(repo)
+    const bytes = (text: string) => Buffer.from(text, 'latin1')
+    writeFileSync(path.join(repo, '.gitattributes'), bytes('*.txt filter=x\xff\n'))
+    writeFileSync(
+      path.join(repo, '.git', 'config'),
+      Buffer.concat([
+        readFileSync(path.join(repo, '.git', 'config')),
+        bytes('[filter "x\xff"]\n\tclean = '),
+        Buffer.from(`${value(`${mark('clean')}; cat`)}\n`),
+      ]),
+    )
+    edit(repo)
+    await expect(runGit(['status', '--porcelain'], { cwd: repo })).rejects.toThrow('not UTF-8')
+    expect(marks()).toEqual([])
+    plain(repo, 'status', '--porcelain')
+    expect(marks()).toEqual(['ran-clean'])
+  }, 60_000)
+
+  it('fails instead of running unguarded when the settings cannot all be listed', async () => {
+    committed(repo)
+    writeFileSync(path.join(repo, '.gitattributes'), '*.txt filter=x\n')
+    // More than the runner takes from git, while git itself reads it without trouble.
+    writeFileSync(
+      path.join(repo, 'big.cfg'),
+      `[filter "y"]\n${`\tprocess = ${'a'.repeat(1_000)}\n`.repeat(900)}`,
+    )
+    const includes = '\tpath = ../big.cfg\n'.repeat(80)
+    config(
+      repo,
+      `[filter "x"]\n\tclean = ${value(`${mark('clean')}; cat`)}\n[include]\n${includes}`,
+    )
+    edit(repo)
+    await expect(runGit(['status', '--porcelain'], { cwd: repo })).rejects.toMatchObject({
+      code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+    })
+    expect(marks()).toEqual([])
+    plain(repo, 'status', '--porcelain')
+    expect(marks()).toEqual(['ran-clean'])
+  }, 120_000)
+
+  it('lists only settings that matter, so other long ones cost nothing', async () => {
+    committed(repo)
+    writeFileSync(path.join(repo, '.gitattributes'), '*.txt filter=x\n')
+    const long = `\tnote = ${'a'.repeat(1_000)}\n`.repeat(900)
+    writeFileSync(path.join(repo, 'big.cfg'), `[filter "y"]\n${long}[lfs]\n${long}`)
+    const includes = '\tpath = ../big.cfg\n'.repeat(40)
+    config(
+      repo,
+      `[filter "x"]\n\tclean = ${value(`${mark('clean')}; cat`)}\n[include]\n${includes}`,
+    )
+    edit(repo)
+    const { stdout } = await runGit(['status', '--porcelain', '--', 'a.txt'], { cwd: repo })
+    expect(stdout).toBe(' M a.txt\n')
+    expect(marks()).toEqual([])
   }, 120_000)
 
   it('asks a remote with the user’s own settings', async () => {
@@ -467,6 +680,14 @@ describe('the settings put back', () => {
     await expect(put([user(key, 'mine'), own(key, 'other')])).resolves.toEqual({})
   })
 
+  it('are not guessed when the submodules cannot be listed', async () => {
+    const failed = Object.assign(new Error('git ls-files printed too much'), { code: 128 })
+    const settings = (submodules: 'all' | 'none') =>
+      repositoryOverrides({ cwd: root, submodules, git: () => Promise.reject(failed) })
+    await expect(settings('all')).rejects.toBe(failed)
+    await expect(settings('none')).resolves.toEqual([])
+  })
+
   it('reads a list with scopes, and settings without a value', () => {
     expect(
       parseScopedConfig('system\0filter.lfs.clean\ngit-lfs clean\0local\0log.showsignature\0'),
@@ -490,6 +711,11 @@ describe('the guards on the command line', () => {
     expect(submodules).toBe('none')
     expect(guardedArgs(['add', '-A']).submodules).toBe('direct')
     expect(guardedArgs(['status', '--ignore-submodules=none']).submodules).toBe('all')
+    expect(guardedArgs(['status', '--ignore-submodules=untracked']).submodules).toBe('all')
+    expect(guardedArgs(['status', '--ignore-submodules']).submodules).toBe('none')
+    const configured = guardedArgs(['diff', 'HEAD'], true)
+    expect(configured.args.join(' ')).not.toMatch(/ignore-?submodules/i)
+    expect(configured.submodules).toBe('all')
   })
 
   it('reach the git another tool starts, after the settings already there', () => {
