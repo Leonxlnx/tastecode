@@ -1718,6 +1718,51 @@ describe('idle thread runtime retention', () => {
     },
   )
 
+  it('names the chats that change files in one checkout at the same time', async () => {
+    const { orchestrator, sessions } = harness()
+    const base = mkdtempSync(path.join(os.tmpdir(), 'tc-beside-'))
+    const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'tc-elsewhere-'))
+    const write = (at: number, turnId: string, file: string) =>
+      sessions[at]!.emit({
+        type: 'item.completed',
+        item: {
+          id: `${at}-${file}`,
+          turnId,
+          type: 'file_change',
+          status: 'completed',
+          path: file,
+          createdAt: 1,
+        },
+      })
+    try {
+      const first = await orchestrator.startThread('codex', base)
+      const second = await orchestrator.startThread('codex', base)
+      const third = await orchestrator.startThread('codex', elsewhere)
+      const turns = [
+        await orchestrator.sendTurn(first.id, 'Fix the parser'),
+        await orchestrator.sendTurn(second.id, 'Rename the module'),
+        await orchestrator.sendTurn(third.id, 'Write the docs'),
+      ]
+      write(0, turns[0]!, 'a.ts')
+      write(2, turns[2]!, 'a.ts')
+      // The second chat has only read so far.
+      expect(orchestrator.writingBeside(first.id)).toBeUndefined()
+
+      write(1, turns[1]!, 'b.ts')
+      expect(orchestrator.writingBeside(first.id)).toEqual([second.id])
+      expect(orchestrator.writingBeside(second.id)).toEqual([first.id])
+      expect(orchestrator.writingBeside(third.id)).toBeUndefined()
+
+      sessions[1]!.emit({ type: 'turn.completed', turnId: turns[1]!, status: 'completed' })
+      expect(orchestrator.writingBeside(first.id)).toBeUndefined()
+      expect(orchestrator.writingBeside(second.id)).toBeUndefined()
+    } finally {
+      await orchestrator.disposeAll()
+      rmSync(base, { recursive: true, force: true })
+      rmSync(elsewhere, { recursive: true, force: true })
+    }
+  })
+
   it('keeps an idle runtime alive while its agent runs background work that will report', async () => {
     vi.useFakeTimers()
     const { orchestrator, sessions, received } = harness(undefined, new Store(':memory:'), 8, 1_000)

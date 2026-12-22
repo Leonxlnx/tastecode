@@ -649,6 +649,7 @@ export function startServer(
     isStopped: (threadId) => orchestrator.isStopped(threadId),
     background: (threadId) => orchestrator.background(threadId),
     lostBackground: (threadId) => orchestrator.lostBackground(threadId),
+    writingBeside: (threadId) => orchestrator.writingBeside(threadId),
     revision: () => orchestrator.sidebarStatusRevision(),
     changesSince: (revision) => orchestrator.sidebarStatusChangesSince(revision),
     missingFolders: () => projectFolders.missing(),

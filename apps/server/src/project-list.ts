@@ -18,11 +18,12 @@ export type ProjectListState = {
   /** The chat's last turn was cut when the app closed (and none has ended since). */
   isStopped?: ((threadId: string) => boolean) | undefined
   /**
-   * What the chat goes on with outside its turn, and what of it was lost: each the same object
-   * until it changes.
+   * What the chat goes on with outside its turn, what of it was lost, and the chats that write
+   * beside it: each the same object until it changes.
    */
   background?: ((threadId: string) => ThreadBackground | undefined) | undefined
   lostBackground?: ((threadId: string) => LostBackground | undefined) | undefined
+  writingBeside?: ((threadId: string) => readonly string[] | undefined) | undefined
   revision: () => number
   changesSince?: ((revision: number) => readonly string[] | undefined) | undefined
   /**
@@ -39,6 +40,7 @@ type SessionProjection = {
   stopped: boolean
   background: ThreadBackground | undefined
   lostBackground: LostBackground | undefined
+  writingBeside: readonly string[] | undefined
   value: SessionResult
 }
 
@@ -61,6 +63,7 @@ function sessionState(
     stopped: !running && !elsewhere && resting && state.isStopped?.(threadId) === true,
     background: state.background?.(threadId),
     lostBackground: state.lostBackground?.(threadId),
+    writingBeside: state.writingBeside?.(threadId),
   }
 }
 
@@ -70,7 +73,8 @@ const sameState = (cached: SessionProjection | undefined, now: Omit<SessionProje
   cached.elsewhere === now.elsewhere &&
   cached.stopped === now.stopped &&
   cached.background === now.background &&
-  cached.lostBackground === now.lostBackground
+  cached.lostBackground === now.lostBackground &&
+  cached.writingBeside === now.writingBeside
 
 type ProjectProjection = {
   source: StoredProject
@@ -301,6 +305,7 @@ function projectSession(
   if (stopped) session.stopped = true
   if (now.background) session.background = now.background
   if (now.lostBackground) session.lostBackground = now.lostBackground
+  if (now.writingBeside) session.writingBeside = [...now.writingBeside]
   if (
     includeDefaults ||
     thread.lifecycle.state !== 'active' ||

@@ -814,6 +814,8 @@ export class Orchestrator {
   #onQueue: (threadId: string, state: QueueState) => void
   #onBackgroundTasks: (tasks: BackgroundTask[]) => void
   #onChatRow: () => void
+  /** The chats that change files in the same checkout as this one right now, by chat. */
+  #writingBeside = new Map<string, readonly string[]>()
   /** Each chat's background work a user can see and stop, by chat, in the order it started. */
   #backgroundTaskLists = new Map<string, BackgroundTask[]>()
   #onLog: (line: string) => void
@@ -919,7 +921,7 @@ export class Orchestrator {
       onBackgroundTasks?: (tasks: BackgroundTask[]) => void
       /**
        * A chat's row in the list says something new that no event of the chat carries: what it
-       * goes on with in the background, what was lost.
+       * goes on with in the background, what was lost, who writes beside it.
        */
       onChatRow?: () => void
       onLog: (line: string) => void
@@ -4939,6 +4941,8 @@ export class Orchestrator {
       const paths = this.#turnWrittenPaths.get(threadId) ?? new Set<string>()
       paths.add(event.item.path)
       this.#turnWrittenPaths.set(threadId, paths)
+      if (paths.size === 1)
+        this.#noteWritingBeside([threadId, ...this.#checkoutAccess.writersBeside(threadId)])
     }
     if (event.type === 'turn.completed' || event.type === 'thread.error') {
       this.#markIdleRuntimeEligible(threadId)
@@ -5322,6 +5326,11 @@ export class Orchestrator {
   /** The background work a chat lost and its agent has not heard of. */
   lostBackground(threadId: string): LostBackground | undefined {
     return this.#background.lost(threadId)
+  }
+
+  /** The other listed chats that change files in this chat's checkout right now. */
+  writingBeside(threadId: string): readonly string[] | undefined {
+    return this.#writingBeside.get(threadId)
   }
 
   /** What a chat's agent goes on with as it now reports it; nothing without a session. */
@@ -7448,6 +7457,7 @@ export class Orchestrator {
     this.#backgroundWorkThreads.clear()
     this.#backgroundTaskLists.clear()
     this.#background.end()
+    this.#writingBeside.clear()
     this.#openRequests.clear()
     this.#runtimeOperationCounts.clear()
     this.#mcpOAuthThreads.clear()
@@ -7498,8 +7508,33 @@ export class Orchestrator {
       !this.isTurnRunning(threadId) &&
       !this.#stoppingSessions.has(threadId) &&
       !this.#settlingStops.has(threadId)
-    )
+    ) {
+      const beside = this.#checkoutAccess.writersBeside(threadId)
       this.#checkoutAccess.endTurn(threadId)
+      if (this.#writingBeside.size) this.#noteWritingBeside([threadId, ...beside])
+    }
+  }
+
+  /**
+   * Works out again which chats change files side by side, among the chats of one checkout. A
+   * sub-agent's or side chat's files count as its parent chat's: a chat is never beside itself.
+   */
+  #noteWritingBeside(threadIds: readonly string[]): void {
+    const chatOf = (threadId: string) =>
+      this.#subagentParents.get(threadId) ?? this.#sideParents.get(threadId) ?? threadId
+    const writing = new Set(
+      threadIds
+        .filter((one) => this.#turnWrittenPaths.has(one) && this.#checkoutAccess.isWriting(one))
+        .map(chatOf),
+    )
+    for (const chat of new Set(threadIds.map(chatOf))) {
+      const beside = writing.has(chat) ? [...writing].filter((other) => other !== chat) : []
+      const was = this.#writingBeside.get(chat) ?? []
+      if (beside.length === was.length && beside.every((other) => was.includes(other))) continue
+      if (beside.length) this.#writingBeside.set(chat, beside)
+      else this.#writingBeside.delete(chat)
+      this.#chatRowChanged(chat)
+    }
   }
 
   /** A start whose cleanup failed may leave its agent running; a later stop retries it. */
