@@ -736,7 +736,12 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       this.#protocol === 'v2'
         ? this.#v2Request(
             `/api/session/${encodeURIComponent(pending.sessionId)}/permission/${encodeURIComponent(approvalId)}/reply`,
-            { method: 'POST', body: JSON.stringify({ reply: response }) },
+            {
+              method: 'POST',
+              // 2.0.5 renamed `reply` to `decision` and refuses a body without it; a server
+              // ignores the name it does not know.
+              body: JSON.stringify({ decision: response, reply: response }),
+            },
           )
         : this.#client!.postSessionIdPermissionsPermissionId({
             path: { id: pending.sessionId, permissionID: approvalId },

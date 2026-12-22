@@ -1160,7 +1160,7 @@ describe('OpenCode adapter', () => {
       const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
       const session = protocol === 'v1' ? 'session-1' : 'session-v2'
       const replyBody = (response: string) =>
-        protocol === 'v1' ? { response } : { reply: response }
+        protocol === 'v1' ? { response } : { decision: response, reply: response }
       const replyPath = (id: string) =>
         protocol === 'v1'
           ? `/session/${session}/permissions/${id}`
@@ -1343,7 +1343,7 @@ describe('OpenCode adapter', () => {
           data: { id: 'permission-1', sessionID: 'child', action: 'bash', resources: ['ls'] },
         })
         const reply = await mock.waitFor('/api/session/child/permission/permission-1/reply')
-        expect(reply.body).toEqual({ reply: 'once' })
+        expect(reply.body).toMatchObject({ decision: 'once' })
       } finally {
         await adapter.dispose()
       }
@@ -2233,6 +2233,11 @@ async function serveOpenCodeV2(
       if (failedPermissionReplies-- > 0) {
         response.writeHead(503)
         return response.end()
+      }
+      // 2.0.5 and later, from their own route: `{ decision, message? }`.
+      if (!z.object({ decision: z.string() }).safeParse(record.body).success) {
+        response.writeHead(400, { 'content-type': 'application/json' })
+        return response.end(JSON.stringify({ message: 'Missing key\n  at ["decision"]' }))
       }
       if (holdFirstPermissionReply && !heldPermissionReply) {
         heldPermissionReply = response
