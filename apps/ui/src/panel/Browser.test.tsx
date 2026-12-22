@@ -3,7 +3,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askPanel, usePanelAsks } from '../features/links/open'
-import { AGENT_BLANK, SESSION_PARTITION } from './AgentBrowser'
+import { AGENT_BLANK, browserHolds, SESSION_PARTITION } from './AgentBrowser'
 import { addressParts, BrowserPane, loadFailure } from './Browser'
 
 // The desktop app's window: the Browser shows its page in a <webview>.
@@ -531,27 +531,46 @@ describe('the address field says whose session the page runs in', () => {
     expect(said()).toEqual(USER)
   })
 
-  it('stops saying it when the user opens a chat’s link over the agent’s page', async () => {
-    await act(async () =>
-      root.render(
-        <>
-          <PanelOpener />
-          <BrowserPane active />
-        </>,
-      ),
+  it('keeps the agent’s page when a chat’s link is clicked: another Browser takes the link', async () => {
+    const panel = (agents: boolean) => (
+      <>
+        <PanelOpener />
+        <BrowserPane active={agents} />
+        {!agents && <BrowserPane active />}
+      </>
     )
-    await agentOpens('https://shop.test/cart')
+    await act(async () => root.render(panel(true)))
+    const agents = await agentOpens('https://shop.test/cart')
     await act(async () => void askPanel({ tool: 'browser', url: 'http://127.0.0.1:4703/notes' }))
-    expect(view()!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+    expect(view()).toBe(agents)
+    expect(said()).toEqual(AGENT)
+    await act(async () => root.render(panel(false)))
+    const [first, second] = host.querySelectorAll('webview')
+    expect(first).toBe(agents)
+    expect(second!.getAttribute('src')).toBe('http://127.0.0.1:4703/notes')
+    expect(second!.getAttribute('partition')).toBe(SESSION_PARTITION.user)
+  })
+
+  it('never gives the page the user has open to the agent', async () => {
+    await act(async () => root.render(<BrowserPane active place="tab browser" />))
+    expect(browserHolds('tab browser')).toBe('nothing')
+    const users = await openPage('http://127.0.0.1:4703/page')
+    expect(browserHolds('tab browser')).toBe('user')
+    await act(async () => agent.open!('https://shop.test/cart', 'agent'))
+    expect(view()).toBe(users)
+    expect(field().value).toBe('127.0.0.1:4703/page')
     expect(said()).toEqual(USER)
   })
 
-  it('starts saying it when the agent opens a page over the user’s', async () => {
-    await act(async () => root.render(<BrowserPane active />))
-    await openPage('http://127.0.0.1:4703/page')
-    expect(said()).toEqual(USER)
+  it('tells the panel whose Browser it is: the agent’s, or the user’s once he types in it', async () => {
+    await act(async () => root.render(<BrowserPane active place="tab browser" />))
+    await act(async () => field().focus())
+    expect(browserHolds('tab browser')).toBe('user')
+    await act(async () => field().blur())
     await agentOpens('https://shop.test/cart')
-    expect(said()).toEqual(AGENT)
+    expect(browserHolds('tab browser')).toBe('agent')
+    await act(async () => root.render(null))
+    expect(browserHolds('tab browser')).toBe('nothing')
   })
 
   it('stops saying it when the page is closed with Close page', async () => {
@@ -577,6 +596,9 @@ describe('the address field says whose session the page runs in', () => {
     await agentOpens('https://shop.test/cart')
     await typeAndPress('other.test')
     expect(said()).toEqual(USER)
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="Close page"]')!.click(),
+    )
     await agentOpens('https://shop.test/again')
     expect(said()).toEqual(AGENT)
   })

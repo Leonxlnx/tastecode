@@ -650,8 +650,8 @@ export function NewDesign() {
     if (tab !== panel.pane) keepPanel({ pane: tab })
   }
 
-  const openTool = (tool: PaneId, another = false) => {
-    const pane = tabForTool(panel.tabs, tool, another)
+  const openTool = (tool: PaneId, another = false, tab?: TabId) => {
+    const pane = tab ?? tabForTool(panel.tabs, tool, another)
     const tabs = panel.tabs.includes(pane) ? panel.tabs : [...panel.tabs, pane]
     if (panel.open) keepPanel({ tabs, pane })
     else setPanelOpen(true, { tabs, pane })

@@ -47,6 +47,7 @@ import {
   AGENT_BLANK,
   SESSION_PARTITION,
   useAgentBrowser,
+  useBrowserHolds,
   type BrowserSessionKind,
 } from './AgentBrowser'
 import { Empty, Tool } from './parts'
@@ -277,7 +278,7 @@ if (typeof window !== 'undefined') {
  */
 export const FLOOD_FORGET_MS = 10_000
 
-export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserTab }) {
+export function BrowserPane({ active, close, place, tab }: PaneProps & { tab?: BrowserTab }) {
   const real = host.available
   const start = tab?.start.url
     ? { url: tab.start.url, session: real ? (tab.start.session ?? 'user') : ('user' as const) }
@@ -393,6 +394,7 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   // An agent's commands are run by the panel's Browser only, never a tab's.
   const agent = useAgentBrowser({
     active: active && !tab,
+    place: tab ? null : place,
     view,
     ready,
     hasPage: !!first,
@@ -400,11 +402,14 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
     mount: page?.mount ?? 0,
     open: (to, by) => go(to, by),
   })
-  // A link clicked in a chat (features/links), taken by the Browser that's up.
+  // An address being typed makes an empty Browser the user's.
+  useBrowserHolds(place, first ? session : editing ? 'user' : 'nothing')
+  // A link clicked in a chat (features/links), taken by the Browser that's up; one with the
+  // agent's page leaves it to the Browser the panel brings up for it.
   const asked = usePanelAsk('browser')
   useEffect(() => {
-    if (active && !tab && asked && takeAsk(asked.id)) go(asked.url)
-  }, [active, asked, tab])
+    if (active && !tab && !agentPage && asked && takeAsk(asked.id)) go(asked.url)
+  }, [active, asked, tab, agentPage])
 
   // Where a tab's page is, told to the tab when it changes (the latest teller is called).
   const tell = useRef(tab?.onPage)
@@ -435,9 +440,10 @@ export function BrowserPane({ active, close, tab }: PaneProps & { tab?: BrowserT
   }, [flooded, floodedHere, waiting, first, url, trouble])
 
   // `by`: whose page it is. The user's own (address field, start page, a chat link) always
-  // loads in the user's session, an agent's in the agent's; a view in the other session is
-  // replaced by a new one in the right session.
+  // loads in the user's session, an agent's in the agent's; the user's address replaces an
+  // agent's view with a new one in the right session, an agent's never replaces the user's page.
   const go = (target: string, by: BrowserSessionKind = 'user') => {
+    if (by === 'agent' && first && session === 'user') return
     const asked = ++loads.current
     asking.current = { url: target, was: asking.current?.was ?? { url, title, icon } }
     repeat.current = () => go(target, by)

@@ -1,8 +1,9 @@
 /**
  * The agent's browser in the window. The agent of the chat on screen uses the right panel's
  * Browser while you watch: the engine hands its commands over (`browser.command`), the
- * panel opens on its Browser tab (the first one, made if there's none), and the Browser
- * that's up runs each command in its page and answers (`browser.answer`). A bar under the
+ * panel opens on the agent's own Browser tab (the one with its page, else an empty one, else a
+ * new one; never one the user has a page in, RightPanel.tsx `agentTab`), and that Browser
+ * runs each command in its page and answers (`browser.answer`). A bar under the
  * address says the agent is using it, with Stop, which ends what it's doing and refuses the
  * rest of its turn; the bar stays a few seconds after a command, so a run of them reads as
  * one use.
@@ -147,6 +148,8 @@ const REFUSED_FIELD = {
 
 /** What the agent reads when there's no page to act on. */
 export const NO_PAGE = 'No page of yours is open in the browser. Open one first.'
+/** What it reads when the user took the Browser it was about to open its page in. */
+export const USERS_PAGE = 'The user has a page open there now. Open yours again.'
 
 /**
  * Runs one command on a page and answers it. Every refusal is an `ok: false` answer with a
@@ -285,6 +288,9 @@ export type AgentUse = {
   command: AgentBrowserCommand | null
   /** Stop was pressed: the bar says so until it goes. */
   stopped: boolean
+  /** The panel's Browser it is in (`BrowserHolds`): only that one runs the command and shows
+      the bar. Missing in a window without a panel. */
+  place?: string
 }
 
 /** The bar stays this long after a command, so a run of commands reads as one use. */
@@ -297,8 +303,28 @@ let linger: ReturnType<typeof setTimeout> | undefined
 /** The chat this window last said is on screen. */
 let shownChat: string | null | undefined
 const listeners = new Set<() => void>()
-/** Who brings the Browser up when a command comes (the right panel). */
-const openers = new Set<() => void>()
+/**
+ * Who brings the agent's Browser up when a command comes (the right panel) and says which it
+ * is. `opens`: the command opens a page, so a Browser is found or made for it; null when the
+ * agent has no page to act on.
+ */
+type BringUp = (opens: boolean) => string | null
+const openers = new Set<BringUp>()
+
+/** What a Browser of the panel has: no page, one of the user's, or one of the agent's. */
+export type BrowserHolds = 'nothing' | BrowserSessionKind
+/** By its place in the panel (window tab and panel tab); one not drawn yet has no page. */
+const places = new Map<string, BrowserHolds>()
+export const browserHolds = (place: string): BrowserHolds => places.get(place) ?? 'nothing'
+
+/** A Browser says what it has, while it's drawn. */
+export function useBrowserHolds(place: string | undefined, holds: BrowserHolds) {
+  useEffect(() => {
+    if (place === undefined) return
+    places.set(place, holds)
+    return () => void places.delete(place)
+  }, [place, holds])
+}
 
 function set(next: AgentUse | null) {
   clearTimeout(linger)
@@ -315,8 +341,19 @@ function settle(stopped = false) {
 
 host.on((message) => {
   if (message.type === 'browser.command') {
-    set({ chat: message.command.chat, command: message.command, stopped: false })
-    for (const open of openers) open()
+    const { command } = message
+    const opens = command.action === 'open' || command.action === 'navigate'
+    let place: string | null | undefined
+    for (const bringUp of openers) place = bringUp(opens)
+    // Nothing to act on: the panel stays as the user has it.
+    if (place === null) {
+      host.send({
+        type: 'browser.answer',
+        answer: { id: command.id, ok: false, error: NO_PAGE },
+      })
+      return
+    }
+    set({ chat: command.chat, command, stopped: false, ...(place ? { place } : {}) })
   } else if (message.type === 'browser.ended') {
     if (use?.command?.id === message.id) settle()
   }
@@ -370,11 +407,10 @@ export function stopAgent() {
 }
 
 /**
- * The right panel's part: it says which chat is on screen, and brings the Browser up when
- * the agent sends a command (`open`: the panel's way to open a tool, which lands on the
- * first Browser tab, opening the panel if it's shut).
+ * The right panel's part: it says which chat is on screen, and brings the agent's Browser up
+ * when the agent sends a command (`bringUp`, opening the panel if it's shut).
  */
-export function useAgentBrowserPanel(open: (tool: 'browser') => void) {
+export function useAgentBrowserPanel(bringUp: BringUp) {
   const chat = useCurrentChat()
   useEffect(() => showChat(chat), [chat])
   // Whether the chat on screen has a turn under way (`since` is set from its start to its end);
@@ -387,14 +423,14 @@ export function useAgentBrowserPanel(open: (tool: 'browser') => void) {
     if (chat && known && !working) turnEnded(chat)
   }, [chat, known, working, using])
   // The opener's identity changes every render: the latest one is called.
-  const latest = useRef(open)
+  const latest = useRef(bringUp)
   useEffect(() => {
-    latest.current = open
+    latest.current = bringUp
   })
   useEffect(() => {
-    const bringUp = () => latest.current('browser')
-    openers.add(bringUp)
-    return () => void openers.delete(bringUp)
+    const call: BringUp = (opens) => latest.current(opens)
+    openers.add(call)
+    return () => void openers.delete(call)
   }, [])
 }
 
@@ -485,7 +521,8 @@ export const AGENT_BLANK = 'about:blank'
 
 /**
  * The Browser's part: while it's the tab up, it runs the agent's commands in its page, and
- * gives the bar what to show and Stop. `hasPage`: a view (page) is mounted; `session`: which
+ * gives the bar what to show and Stop. `place`: which of the panel's Browsers it is (null for
+ * one that is never the agent's: a Browser in a tab of its own). `hasPage`: a view (page) is mounted; `session`: which
  * session its page runs in; `mount`: changes whenever a new view (page) is mounted; `ready`:
  * its view has said dom-ready; `open`: opens a page as its address field would, in the
  * session named (a new view when the session changes). It is never told where a page is: an
@@ -493,6 +530,7 @@ export const AGENT_BLANK = 'about:blank'
  */
 export function useAgentBrowser(pane: {
   active: boolean
+  place?: string | null | undefined
   view: RefObject<HTMLElement | null>
   ready: RefObject<boolean>
   hasPage: boolean
@@ -500,8 +538,11 @@ export function useAgentBrowser(pane: {
   mount: number
   open: (url: string, session: BrowserSessionKind) => void
 }): { use: AgentUse | null; stop: () => void } {
-  const current = useAgentUse()
-  const { active, ready, hasPage, session, mount } = pane
+  const use = useAgentUse()
+  const { active, place, ready, hasPage, session, mount } = pane
+  // Another of the panel's Browsers is the agent's.
+  const mine = place !== null && (use?.place === undefined || use.place === place)
+  const current = mine ? use : null
   // Electron's <webview>, typed where the agent's commands use it.
   const view = pane.view as RefObject<AgentWebview | null>
   const command = current?.command ?? null
@@ -585,11 +626,13 @@ export function useAgentBrowser(pane: {
       let target = now.hasPage && now.session === 'agent' ? view.current : null
       if (!target) {
         // No page of the agent's (none, or the user's own in the user's session, which an agent
-        // never reads, reloads or learns the address of): only open and navigate get a page,
+        // never reads, reloads, replaces or learns the address of): only open and navigate get a page,
         // a new empty one in the agent's session. Its address is loaded by the shell below,
         // which refuses a page that isn't in the agent's session.
         if (command.action !== 'open' && command.action !== 'navigate') return refuse(NO_PAGE)
         if (!/^https?:\/\//i.test(command.url)) return refuse('That is not an http or https page.')
+        // The user opened a page here in the meantime: it is his, and stays.
+        if (now.hasPage) return refuse(USERS_PAGE)
         const arrived = new Promise<AgentWebview>((resolve) => {
           mounted.current = resolve
         })
