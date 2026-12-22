@@ -1405,6 +1405,69 @@ describe('OpenCode adapter', () => {
           await adapter.dispose()
         }
       })
+
+      it.each(['completed', 'interrupted', 'failed'] as const)(
+        'can still be answered when the turn that started it has %s',
+        async (status) => {
+          const { mock, adapter, events, thread } = await resumed('ask')
+          try {
+            await adapter.sendTurn(thread.id, 'Use a sub-agent')
+            mock.broadcast(created('child', 'session-v2'))
+            mock.broadcast(asks('permission-child', 'child'))
+            mock.broadcast(asks('permission-parent', 'session-v2'))
+            await expect.poll(() => requested(events)).toHaveLength(2)
+            events.length = 0
+
+            if (status === 'interrupted') await adapter.interrupt(thread.id)
+            else {
+              const end = status === 'completed' ? 'succeeded' : 'failed'
+              mock.broadcast({
+                type: `session.execution.${end}`,
+                data: { sessionID: 'session-v2' },
+              })
+            }
+            await expect.poll(() => requested(events)).toHaveLength(1)
+            // Clients drop what is open when a turn ends, so the sub-agent's request follows it.
+            expect(events.filter((event) => event.type !== 'thread.error')).toEqual([
+              { type: 'approval.resolved', id: 'permission-parent' },
+              expect.objectContaining({ type: 'turn.completed', status }),
+              { type: 'approval.resolved', id: 'permission-child' },
+              {
+                type: 'approval.requested',
+                request: expect.objectContaining({ id: 'permission-child' }),
+              },
+            ])
+
+            adapter.respondToApproval('permission-child', 'approve')
+            const reply = await mock.waitFor('/api/session/child/permission/permission-child/reply')
+            expect(reply.body).toMatchObject({ decision: 'once' })
+            await expect.poll(() => events.at(-1)).toMatchObject({ type: 'approval.resolved' })
+          } finally {
+            await adapter.dispose()
+          }
+        },
+      )
+
+      it('asks nothing any more once its server is gone', async () => {
+        const { mock, adapter, events, thread } = await resumed('ask')
+        try {
+          await adapter.sendTurn(thread.id, 'Use a sub-agent')
+          mock.broadcast(created('child', 'session-v2'))
+          mock.broadcast(asks('permission-child', 'child'))
+          mock.broadcast({
+            type: 'session.execution.succeeded',
+            data: { sessionID: 'session-v2' },
+          })
+          await expect.poll(() => requested(events)).toHaveLength(2)
+          events.length = 0
+          mock.endStreams()
+          await expect
+            .poll(() => events)
+            .toEqual([{ type: 'approval.resolved', id: 'permission-child' }])
+        } finally {
+          await adapter.dispose()
+        }
+      })
     })
   })
 

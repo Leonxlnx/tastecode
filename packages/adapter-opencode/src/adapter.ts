@@ -998,6 +998,8 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
         this.#failTurn()
         // A terminal listener may already have disposed or replaced this stream.
         if (controller.signal.aborted || controller !== this.#eventController) return
+        // What a sub-agent asked after the turn ended; no answer reaches it any more.
+        for (const event of this.#settleRequests()) this.emit('event', event)
         this.#disconnected = true
         this.emit('disconnected')
       })
@@ -1556,11 +1558,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   #finishTurn(status: 'completed' | 'interrupted'): void {
     if (!this.#turnId) return
     const turnId = this.#turnId
-    const finishEvents = this.#mapper?.finish() ?? []
-    const approvals = [...this.#pendingApprovals.keys()]
-    this.#pendingApprovals.clear()
-    const questions = [...this.#pendingQuestions.keys()]
-    this.#pendingQuestions.clear()
+    const finishEvents = [...(this.#mapper?.finish() ?? []), ...this.#settleRequests()]
     // Live-turn state clears before any emit: the orchestrator reacts to
     // `turn.completed` synchronously inside the emit (the design flow sends
     // the next phase prompt right there), and that sendTurn must not be
@@ -1568,9 +1566,41 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     this.#turnId = undefined
     this.#mapper = undefined
     for (const event of finishEvents) this.emit('event', event)
-    for (const id of approvals) this.emit('event', { type: 'approval.resolved', id })
-    for (const id of questions) this.emit('event', { type: 'user_input.resolved', id })
     this.emit('event', { type: 'turn.completed', turnId, status })
+    this.#reannounceApprovals()
+  }
+
+  /**
+   * Closes what the ending turn still asks. A 2.x sub-agent works in the background, also after
+   * a Stop, so what it asks stays open until its server is gone.
+   */
+  #settleRequests(): DomainEvent[] {
+    const settled: DomainEvent[] = []
+    const background = this.#protocol === 'v2' && !this.#streamFailure
+    for (const [id, { sessionId }] of this.#pendingApprovals) {
+      if (background && sessionId !== this.#sessionId) continue
+      this.#pendingApprovals.delete(id)
+      settled.push({ type: 'approval.resolved', id })
+    }
+    for (const id of this.#pendingQuestions.keys())
+      settled.push({ type: 'user_input.resolved', id })
+    this.#pendingQuestions.clear()
+    return settled
+  }
+
+  /**
+   * Clients drop a chat's open approvals when its turn ends. A sub-agent still waits for its
+   * own, so they are closed and asked again under the same id. A pair, because a client
+   * appends a repeated request.
+   */
+  #reannounceApprovals(): void {
+    for (const [id, pending] of this.#pendingApprovals) {
+      if (!pending.surfaced) continue
+      this.emit('event', { type: 'approval.resolved', id })
+      // Answered just now: asked again only if that answer does not arrive.
+      if (this.#replyingApprovals.has(id)) pending.surfaced = false
+      else this.emit('event', { type: 'approval.requested', request: pending.request })
+    }
   }
 
   /** When `turnId` is given, no-op unless it is still the live turn — a late
@@ -1580,18 +1610,12 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     if (!this.#turnId || !this.#threadId) return
     const failedTurnId = this.#turnId
     const threadId = this.#threadId
-    const finishEvents = this.#mapper?.finish('failed') ?? []
-    const approvals = [...this.#pendingApprovals.keys()]
-    this.#pendingApprovals.clear()
-    const questions = [...this.#pendingQuestions.keys()]
-    this.#pendingQuestions.clear()
+    const finishEvents = [...(this.#mapper?.finish('failed') ?? []), ...this.#settleRequests()]
     // Same ordering as #finishTurn: listeners may start the next turn inside
     // these emits, so the live-turn state must already be gone.
     this.#turnId = undefined
     this.#mapper = undefined
     for (const event of finishEvents) this.emit('event', event)
-    for (const id of approvals) this.emit('event', { type: 'approval.resolved', id })
-    for (const id of questions) this.emit('event', { type: 'user_input.resolved', id })
     this.emit('log', 'OpenCode request failed')
     this.emit('event', {
       type: 'thread.error',
@@ -1599,6 +1623,7 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
       message: reason ? `The OpenCode request failed: ${reason}` : 'The OpenCode request failed.',
     })
     this.emit('event', { type: 'turn.completed', turnId: failedTurnId, status: 'failed' })
+    this.#reannounceApprovals()
   }
 
   #validateApproval(approval: ApprovalMode | undefined): void {
