@@ -297,9 +297,9 @@
 
 .f-home__title {
   display: block;
-  /* A line's own box is a little lower than its longest letters. */
-  padding-bottom: 0.06em;
-  margin-bottom: -0.06em;
+  /* A line ends above the foot of its longest letters, and this box cuts at its edge. */
+  padding-bottom: 0.12em;
+  margin-bottom: -0.12em;
   overflow: hidden;
   font-weight: 500;
   letter-spacing: -0.032em;
@@ -498,6 +498,7 @@
 .f-home-flight {
   position: fixed;
   z-index: 20;
+  padding-bottom: 0.12em;
   overflow: hidden;
   pointer-events: none;
   text-overflow: ellipsis;
