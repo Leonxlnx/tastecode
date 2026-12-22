@@ -547,7 +547,7 @@ describe('durable queued turns', () => {
     }
   })
 
-  it('keeps no unread queue mutation log and drains one an older build wrote', () => {
+  it('keeps no unread queue mutation log and drains one an older build wrote', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-queued-log-'))
     const file = path.join(dir, 'harness.db')
     const logRows = () => {
@@ -575,11 +575,14 @@ describe('durable queued turns', () => {
         `INSERT INTO queued_turn_events (thread_id, queue_id, at, mutation, payload)
          VALUES ('thread-1', 'submission-a', 1, 'enqueue', '{}')`,
       )
-      for (let index = 0; index < 3; index += 1) insert.run()
+      for (let index = 0; index < 30; index += 1) insert.run()
       raw.close()
 
+      // It can be long: opening the store leaves it to the clean-ups after a start.
       const restarted = new Store(file)
       expect(restarted.queuedTurns('thread-1').map(({ id }) => id)).toEqual(['submission-b'])
+      expect(logRows()).toBe(30)
+      await restarted.removeQueuedTurnLog()
       restarted.close()
       expect(logRows()).toBe(0)
     } finally {
@@ -1323,6 +1326,44 @@ describe('a database written by a newer build', () => {
       expect(reopened.diffDecisions('weird', ['hunk:1', 'hunk:missing'])).toEqual(new Map())
     } finally {
       reopened.close()
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    }
+  })
+
+  it('looks for side chats, and for chats without a last activity, only where some can be', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'harness-start-'))
+    const file = path.join(dir, 'harness.db')
+    const seeded = new Store(file)
+    seeded.addProject('/repo')
+    seeded.addThread({ id: 'chat', projectPath: '/repo', provider: 'codex', title: 'Chat' })
+    seeded.close()
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec')
+    new Store(file).close()
+    const statements = exec.mock.calls.map(([sql]) => sql)
+    exec.mockRestore()
+    const raw = new DatabaseSync(file)
+    const plan = (sql: string) =>
+      raw
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all()
+        .map(({ detail }) => String(detail))
+        .join()
+    try {
+      // Both read every chat at every start.
+      expect(statements.filter((sql) => sql.startsWith('UPDATE threads'))).toEqual([])
+      expect(plan('SELECT id FROM threads WHERE ephemeral = 1')).toContain('threads_ephemeral')
+
+      // A build from before the column: its chats count from when they were made.
+      raw.exec(`UPDATE threads SET created_at = 77; DROP INDEX threads_inactive;
+                ALTER TABLE threads DROP COLUMN last_active_at`)
+    } finally {
+      raw.close()
+    }
+    const migrated = new Store(file)
+    try {
+      expect(migrated.thread('chat')?.lastActiveAt).toBe(77)
+    } finally {
+      migrated.close()
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   })

@@ -430,6 +430,8 @@ const OPTIONAL_INDEXES = [
     WHERE closed_at IS NULL AND lifecycle_state = 'active' AND ephemeral = 0 AND keep_active = 0`,
   `threads_by_owner ON threads (owner_thread_id)
     WHERE owner_thread_id IS NOT NULL`,
+  // Side and sub-agent chats, which every start looks for.
+  'threads_ephemeral ON threads (id, owner_thread_id) WHERE ephemeral = 1',
   'subagent_runs_by_parent ON subagent_runs (parent_thread_id, created_at)',
   'subagent_runs_by_thread ON subagent_runs (thread_id) WHERE thread_id IS NOT NULL',
 ]
@@ -974,7 +976,7 @@ const REPLAY_SNAPSHOT_CACHE_LIMIT = 64
 // Disk snapshots duplicate a thread's compacted replay. Recently written threads
 // keep one; an older or closed thread rebuilds its replay from the log when reopened.
 const REPLAY_SNAPSHOT_DISK_LIMIT = REPLAY_SNAPSHOT_CACHE_LIMIT
-/** Rows of the retired queue mutation log removed per start; a start never waits on all of them. */
+/** Rows of the retired queue mutation log one statement removes at most. */
 const QUEUED_TURN_LOG_DRAIN_BATCH = 10_000
 const REPLAY_SNAPSHOT_CACHE_CHARACTER_LIMIT = 16 * 1024 * 1024
 // A replay is saved after the answer it was built for has gone out: writing a large chat's
@@ -1648,14 +1650,6 @@ export class Store {
     ))
       this.#ephemeralThreads.add(id)
     this.#recoverQueuedTurnClaims()
-    // Older builds appended every queue change to queued_turn_events, which
-    // nothing ever read. Each start removes one bounded batch until it is empty.
-    this.#db
-      .prepare(
-        `DELETE FROM queued_turn_events WHERE seq IN
-           (SELECT seq FROM queued_turn_events ORDER BY seq LIMIT ?)`,
-      )
-      .run(QUEUED_TURN_LOG_DRAIN_BATCH)
     const completedMigrations = new Set(
       sqliteRows<MigrationRow>(this.#db.prepare(`SELECT name FROM schema_migrations`)).map(
         ({ name }) => name,
@@ -1752,10 +1746,14 @@ export class Store {
         columnsByTable.set(table, columns)
       }
       if (columns.has(column)) continue
-      this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+      this.#transaction(() => {
+        this.#db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+        // Filled in with the column, not looked for again at every start.
+        if (column === 'last_active_at')
+          this.#db.exec('UPDATE threads SET last_active_at = created_at')
+      })
       columns.add(column)
     }
-    this.#db.exec(`UPDATE threads SET last_active_at = created_at WHERE last_active_at = 0`)
   }
 
   /**
@@ -2552,6 +2550,24 @@ export class Store {
       'DELETE FROM events WHERE seq IN (SELECT value FROM json_each(?))',
     ])
       this.#db.prepare(statement).run(list)
+  }
+
+  /**
+   * Older builds appended every queue change to queued_turn_events, which nothing ever
+   * read. Removes it like the other left-overs, in short steps.
+   */
+  async removeQueuedTurnLog(pause: Pause = oneTurn): Promise<void> {
+    const remove = this.#db.prepare(
+      `DELETE FROM queued_turn_events WHERE seq IN
+         (SELECT seq FROM queued_turn_events ORDER BY seq LIMIT ?)`,
+    )
+    const pace = new Pace(QUEUED_TURN_LOG_DRAIN_BATCH)
+    while (!this.#closed) {
+      const began = performance.now()
+      if (Number(remove.run(pace.rows).changes) < pace.rows) return
+      pace.took(performance.now() - began)
+      await pause()
+    }
   }
 
   /**
