@@ -549,4 +549,33 @@ describe('thread session', () => {
     expect(session.state.get().view.items.map((item) => item.id)).toEqual(['old', 'new'])
     session.dispose()
   })
+
+  it('drops an older page of a transcript that was replaced meanwhile', async () => {
+    const older = deferred<unknown>()
+    let cursor = 'first'
+    const fake = fakeConnection(async (method, params) => {
+      if (method === 'thread.queue') return { items: [], canSteer: false }
+      const page = params['page'] as { before?: string } | undefined
+      if (page?.before !== undefined) return older.promise
+      return {
+        events: [{ seq: 5, event: reply(`after ${cursor}`, 'new') }],
+        running: false,
+        page: { olderCursor: cursor, snapshotSeq: 5 },
+      }
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    const loading = session.loadOlder()
+    cursor = 'second'
+    await session.load()
+    older.resolve({
+      events: [{ seq: 1, event: reply('before first', 'old') }],
+      running: false,
+      page: { olderCursor: null, snapshotSeq: 5 },
+    })
+    await loading
+    expect(session.state.get().view.items.map((item) => item.id)).toEqual(['after second'])
+    expect(session.state.get()).toMatchObject({ loadingOlder: false, olderCursor: 'second' })
+    session.dispose()
+  })
 })

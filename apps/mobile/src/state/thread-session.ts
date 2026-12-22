@@ -264,6 +264,7 @@ export class ThreadSession {
     const { olderCursor, loadingOlder } = this.state.get()
     if (!olderCursor || loadingOlder) return
     this.#patch({ loadingOlder: true })
+    const model = this.#model
     try {
       const result = await this.connection.request('thread.history', {
         threadId: this.threadId,
@@ -274,7 +275,12 @@ export class ThreadSession {
         await this.#reload()
         return
       }
-      this.#model.prepend(modelFrom(result.events))
+      if (model !== this.#model) {
+        // Read whole meanwhile: this page belongs in front of what was shown before.
+        this.#patch({ loadingOlder: false })
+        return
+      }
+      model.prepend(modelFrom(result.events))
       this.#patch({
         view: this.#model.view(),
         olderCursor: result.page?.olderCursor ?? undefined,
