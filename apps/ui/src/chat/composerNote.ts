@@ -68,12 +68,18 @@ export const unreadNote = (names: readonly string[]) =>
 /** What was typed, short enough for a line. */
 const said = (text: string) => `“${text.length > 60 ? `${text.slice(0, 60).trimEnd()}…` : text}”`
 
-/** Said when /model names none of the agent's models, or words that several have. */
-export const modelNote = (typed: string, several: boolean) =>
-  `${several ? `${said(typed)} fits more than one model.` : `No model called ${said(typed)}.`} Type /model to see them all.`
+/** Said when /model or /effort names something before any agent has said what it has. */
+export const AGENTS_LOADING = 'The agents are still loading. Try again in a moment.'
+
+/** Said when /model names none of the models of `agent` (the one in use: another may have it),
+    or words that several have. */
+export const modelNote = (agent: string, typed: string, several: boolean) =>
+  `${several ? `${said(typed)} fits more than one model.` : `${agent} has no model called ${said(typed)}.`} Type /model to see them all.`
 
 /** Said when /effort names no level of the model in use, or none at all. */
 export const effortNote = (model: string, typed: string, levels: readonly string[]) =>
-  typed
-    ? `${model || 'This model'} has no ${said(typed)} level. Its levels: ${levels.join(', ')}.`
-    : `Type a level after /effort: ${levels.join(', ')}.`
+  levels.length === 0
+    ? `${model || 'This model'} has no effort levels.`
+    : typed
+      ? `${model || 'This model'} has no ${said(typed)} level. Its levels: ${levels.join(', ')}.`
+      : `Type a level after /effort: ${levels.join(', ')}.`

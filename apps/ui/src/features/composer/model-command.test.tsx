@@ -44,6 +44,12 @@ const agent = {
   ],
   modes: ['ask', 'auto', 'full'],
 } as Agent
+const other = {
+  ...agent,
+  id: 'codex',
+  name: 'Codex',
+  models: [{ id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', default: true, efforts: [] }],
+} as Agent
 const summary: ChatSummary = {
   id: 'chat-1',
   title: 'A chat',
@@ -95,13 +101,15 @@ afterEach(async () => {
   document.execCommand = realExec
 })
 
-const draw = async () => {
-  await act(async () => root.render(<Composer chat={summary} info={info} />))
-  await act(async () => {
-    for (const listener of heard)
-      listener({ type: 'agents.state', complete: true, agents: [agent] })
+const render = () => act(async () => root.render(<Composer chat={summary} info={info} />))
+const hear = (agents: Agent[]) =>
+  act(async () => {
+    for (const listener of heard) listener({ type: 'agents.state', complete: true, agents })
     for (let i = 0; i < 20; i += 1) await Promise.resolve()
   })
+const draw = async (agents = [agent]) => {
+  await render()
+  await hear(agents)
 }
 const field = () => host.querySelector<HTMLElement>('.yl-chat__field')!
 const press = async (key: string) => {
@@ -122,6 +130,32 @@ const typeIn = async (words: string) => {
   })
 }
 const modelButton = () => host.querySelector<HTMLElement>('[aria-label^="Model:"]')!
+
+// First: the agents, once heard from, stay known for the rest of this file.
+describe('a command given before the agents have answered', () => {
+  // It said that no such model exists, and named an empty list of levels.
+  it.each(['/model sonnet-5', '/effort high'])(
+    'keeps %s and says they are loading',
+    async (typed) => {
+      await render()
+      await typeIn(typed)
+      await press('Enter')
+      expect(field().textContent).toBe(typed)
+      expect(note()).toBe('The agents are still loading. Try again in a moment.')
+    },
+  )
+
+  it('runs it on the next Enter once they have', async () => {
+    await render()
+    await typeIn('/model sonnet-5')
+    await press('Enter')
+    await hear([agent])
+    await press('Enter')
+    expect(field().textContent).toBe('')
+    expect(note()).toBeNull()
+    expect(setups()).toHaveLength(1)
+  })
+})
 
 describe('/model in the chat box', () => {
   it('opens the model picker when no model is named', async () => {
@@ -148,17 +182,37 @@ const setups = () => sent.filter((one) => one.type === 'chat.setup')
 
 describe('a command that names nothing there is', () => {
   // The box was cleared as if it had worked, and the next message ran on the old model.
-  it('keeps the words and says that no model has that name', async () => {
+  it('keeps the words and says that the agent has no model of that name', async () => {
     await draw()
     await typeIn('/model opuss')
     await press('Enter')
     expect(field().textContent).toBe('/model opuss')
-    expect(note()).toBe('No model called “opuss”. Type /model to see them all.')
+    expect(note()).toBe('Claude Code has no model called “opuss”. Type /model to see them all.')
     expect(messages()).toEqual([])
     expect(setups()).toEqual([])
     // Typing on takes the note away.
     await typeIn(' ')
     expect(note()).toBeNull()
+  })
+
+  it('speaks only of the agent in use for a model that another one has', async () => {
+    await draw([agent, other])
+    await typeIn('/model gpt-5.6-sol')
+    await press('Enter')
+    expect(field().textContent).toBe('/model gpt-5.6-sol')
+    expect(note()).toBe(
+      'Claude Code has no model called “gpt-5.6-sol”. Type /model to see them all.',
+    )
+    expect(setups()).toEqual([])
+  })
+
+  it('opens the picker when no agent is there to have models', async () => {
+    await draw([])
+    await typeIn('/model sonnet-5')
+    await press('Enter')
+    expect(field().textContent).toBe('')
+    expect(note() ?? '').not.toContain('no model called')
+    expect(modelButton().getAttribute('aria-expanded')).toBe('true')
   })
 
   it('says when several models fit', async () => {
