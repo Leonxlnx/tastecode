@@ -340,6 +340,7 @@ const MergeStateSchema = z.object({
   id: z.string().min(1),
   mergeStateStatus: z.string().nullable().optional(),
 })
+const StateSchema = z.object({ state: z.enum(['OPEN', 'CLOSED', 'MERGED']) })
 const CheckRunSchema = z.object({
   bucket: z.string().optional(),
   link: z.string().optional(),
@@ -593,6 +594,8 @@ export class PullRequestService {
   ): Promise<PullRequestActionResult> {
     const url = pullRequestUrl(repository, number)
     let message: string
+    /** The pull request is as the action asked now, so a cached list may show it. */
+    let applied = true
 
     switch (action.type) {
       case 'comment':
@@ -761,7 +764,19 @@ export class PullRequestService {
         ]).catch((cause: unknown) => {
           throw mergeFailure(cause)
         })
-        message = 'Pull request merged'
+        // gh also succeeds when the base has a merge queue, which may still refuse it.
+        switch (await this.#stateNow(url)) {
+          case 'MERGED':
+            message = 'Pull request merged'
+            break
+          case undefined:
+            applied = false
+            message = 'Sent to GitHub to merge'
+            break
+          default:
+            applied = false
+            message = 'Added to the merge queue'
+        }
         break
 
       case 'enable_auto_merge':
@@ -777,8 +792,18 @@ export class PullRequestService {
         break
     }
 
-    this.#invalidate(repository, number, action)
+    this.#invalidate(repository, number, action, applied)
     return { message }
+  }
+
+  /** Its state as GitHub has it now, or undefined when that could not be read. */
+  async #stateNow(url: string): Promise<PullRequestListItem['state'] | undefined> {
+    try {
+      const output = await this.#run(['pr', 'view', url, '--json', 'state'])
+      return parseJson(output, 'pull-request state', StateSchema).state
+    } catch {
+      return undefined
+    }
   }
 
   /**
@@ -1449,13 +1474,13 @@ export class PullRequestService {
     return failed ? { failure: failed.reason } : undefined
   }
 
-  #invalidate(repository: string, number: number, action: PullRequestAction): void {
+  #invalidate(repository: string, number: number, action: PullRequestAction, applied = true): void {
     const target = targetKey(repository, number)
-    this.#listActions.push({ seq: ++this.#listActionSeq, target, action })
+    if (applied) this.#listActions.push({ seq: ++this.#listActionSeq, target, action })
     // Only reads still in flight need them; a few dozen covers any burst of actions.
     if (this.#listActions.length > 64) this.#listActions.splice(0, this.#listActions.length - 64)
     const cachedList = this.#listCache
-    if (cachedList) {
+    if (cachedList && applied) {
       const items = cachedList.value.items.map((item) =>
         targetKey(item.repository, item.number) === target
           ? applyActionToListItem(item, action)

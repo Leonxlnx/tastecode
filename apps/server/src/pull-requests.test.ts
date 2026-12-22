@@ -944,6 +944,41 @@ describe('PullRequestService', () => {
   )
 
   it.each([
+    ['MERGED', 'Pull request merged', 'MERGED'],
+    ['OPEN', 'Added to the merge queue', 'OPEN'],
+    [undefined, 'Sent to GitHub to merge', 'OPEN'],
+  ])('says a pull request is merged only once GitHub does (%s)', async (now, message, listed) => {
+    const run = vi.fn<GhRunner>(async (args) => {
+      if (args[1] === 'user') return JSON.stringify({ login: 'Blueemi' })
+      if (args[0] === 'search') return JSON.stringify([searchItem(authored)])
+      if (isMergeStateRead(args)) return mergeStatePage(args, 'CLEAN')
+      if (args[1] === 'graphql') return searchPage([authored])
+      if (args[1] === 'view') {
+        if (now) return JSON.stringify({ state: now })
+        throw new Error('HTTP 502')
+      }
+      return ''
+    })
+    const service = new PullRequestService({
+      run,
+      installed: async () => true,
+      resolveProjects: async () => new Map(),
+    })
+    await service.list([])
+    // gh exits 0 as well when the base has a merge queue and it was only added to that.
+    expect(
+      await service.action('Blueemi/harness', 7, {
+        type: 'merge',
+        method: 'squash',
+        expectedHeadOid: 'abc123',
+        deleteBranch: false,
+      }),
+    ).toEqual({ message })
+    const item = (await service.list([])).items.find(({ number }) => number === 7)
+    expect(item?.state).toBe(listed)
+  })
+
+  it.each([
     ['Pull request Pull request is in clean status', 'It can be merged now'],
     ['Auto merge is not allowed for this repository', 'Allow auto-merge'],
   ])('says why GitHub did not take an auto-merge: %s', async (said, words) => {
