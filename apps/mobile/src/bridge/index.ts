@@ -1,5 +1,6 @@
 import { TasteLink } from '../../modules/tastecode-link'
 import { TasteUI, type ActionEvent } from '../../modules/tastecode-ui'
+import { PICTURE_TIMEOUT_MS } from '../link/connection'
 import { catalog, connection, forgetComputer, pairing, pairWith, projects } from '../state/app'
 import { findSession } from '../state/projects'
 import { message } from '../state/thread-session'
@@ -176,7 +177,7 @@ async function perform(action: Action): Promise<unknown> {
       return connection.request(
         'attachments.saveImage',
         { mimeType: action.mimeType, data: action.data },
-        120_000,
+        PICTURE_TIMEOUT_MS,
       )
   }
 }

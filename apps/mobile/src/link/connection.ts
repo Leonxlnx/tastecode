@@ -28,6 +28,8 @@ type Pending = {
 const MAX_RETRY_MS = 10_000
 const HEALTH_INTERVAL_MS = 20_000
 const QUIET_BEFORE_CHECK_MS = 25_000
+/** A picture on its way can fill a slow link for this long, and nothing gets past it. */
+export const PICTURE_TIMEOUT_MS = 120_000
 /** How long an attempt someone sees stays on screen, so an instant refusal does not flash. */
 const SHOWN_ATTEMPT_MS = 600
 const REFUSALS = new Set(['not_paired', 'pairing_expired'])
@@ -46,6 +48,8 @@ export class Connection {
   #nextId = 1
   #lastSequence = 0
   #lastFrameAt = 0
+  /** When the first picture since the last frame went out. */
+  #pictureAt = 0
   #channels = new Map<string, Set<(data: unknown) => void>>()
   #openListeners = new Set<() => void>()
   #gapListeners = new Set<() => void>()
@@ -134,6 +138,8 @@ export class Connection {
             ? new IndeterminateError('The computer did not answer. It may still have done it.')
             : new Error('The computer is not reachable right now.'),
         )
+        // Before the next picture goes out and fills the link again.
+        if (pending?.sent && isPicture(method)) this.#checkHealth()
       }, timeoutMs)
       this.#pending.set(id, {
         method,
@@ -173,6 +179,8 @@ export class Connection {
     if (this.status.get().phase === 'open' && TasteLink.send(frame)) {
       const pending = this.#pending.get(id)
       if (pending) pending.sent = true
+      if (pending && isPicture(pending.method) && this.#pictureAt < this.#lastFrameAt)
+        this.#pictureAt = Date.now()
       return
     }
     this.#queue.push({ id, frame })
@@ -293,9 +301,7 @@ export class Connection {
       if (this.#pending.has(entry.id)) this.#send(entry.id, entry.frame)
     }
     clearInterval(this.#healthTimer)
-    this.#healthTimer = setInterval(() => {
-      if (!this.#sendingPicture()) this.#checkHealth()
-    }, HEALTH_INTERVAL_MS)
+    this.#healthTimer = setInterval(() => this.#checkHealth(), HEALTH_INTERVAL_MS)
     for (const listener of this.#openListeners) listener()
   }
 
@@ -375,17 +381,24 @@ export class Connection {
     this.#pending.clear()
   }
 
-  /** A picture can fill a slow link for a minute, and nothing gets past it: no check either. */
   #sendingPicture(): boolean {
     for (const pending of this.#pending.values()) {
-      if (pending.sent && pending.method === 'attachments.saveImage') return true
+      if (pending.sent && isPicture(pending.method)) return true
     }
     return false
   }
 
-  #checkHealth(): void {
+  /**
+   * Replaces a link that was quiet for `quietMs` and does not answer now. Behind a picture the
+   * answer would come too late, so a link that sends one may be quiet for as long as a picture
+   * takes. More pictures after it add nothing: a dead link seems to take them all.
+   */
+  #checkHealth(quietMs = QUIET_BEFORE_CHECK_MS): void {
     if (this.#appState !== 'active' || this.status.get().phase !== 'open') return
-    if (Date.now() - this.#lastFrameAt < QUIET_BEFORE_CHECK_MS) return
+    const quietUntil = this.#sendingPicture()
+      ? Math.max(this.#lastFrameAt, this.#pictureAt) + PICTURE_TIMEOUT_MS
+      : this.#lastFrameAt + quietMs
+    if (Date.now() < quietUntil) return
     const attempt = this.#attempt
     this.request('system.info', {}, 8_000).catch(() => {
       if (attempt === this.#attempt && this.status.get().phase === 'open') this.#retry(false)
@@ -398,12 +411,15 @@ export class Connection {
     if (state !== 'active' || previous === 'active') return
     // Coming back from the background: the socket may have died while suspended.
     if (this.status.get().phase === 'open') {
-      this.#lastFrameAt = 0
-      this.#checkHealth()
+      this.#checkHealth(0)
     } else {
       this.#retry(false)
     }
   }
+}
+
+function isPicture(method: string): boolean {
+  return method === 'attachments.saveImage'
 }
 
 function phoneName(): string {
