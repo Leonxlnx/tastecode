@@ -623,6 +623,15 @@ CREATE TABLE IF NOT EXISTS restore_undos (
   checkpoints_json TEXT NOT NULL
 );
 
+-- The prompts that restores took out of a chat. A provider that saves no times
+-- keeps them in its session with nothing that tells them from new ones.
+CREATE TABLE IF NOT EXISTS withdrawn_prompts (
+  thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  seq       INTEGER NOT NULL,
+  payload   TEXT NOT NULL,
+  PRIMARY KEY (thread_id, seq)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS thread_replay_snapshots (
   thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
   seq       INTEGER NOT NULL,
@@ -2550,6 +2559,17 @@ export class Store {
       if (rows.length < 1000) return times
       await nextTurn()
     }
+  }
+
+  /** The prompts that restores took out of the chat and no Undo put back, oldest first. */
+  withdrawnPrompts(threadId: string): Item[] {
+    return sqliteRows<PayloadRow>(
+      this.#db.prepare('SELECT payload FROM withdrawn_prompts WHERE thread_id = ? ORDER BY seq'),
+      threadId,
+    ).flatMap(({ payload }) => {
+      const event = parseDomainEvent(payload, `withdrawn prompt of thread ${threadId}`)
+      return event?.type === 'item.started' || event?.type === 'item.completed' ? [event.item] : []
+    })
   }
 
   /** Reads what a provider saved into the chat, in one transaction. */
@@ -6272,6 +6292,14 @@ export class Store {
           files === undefined ? null : JSON.stringify(files),
           threadId,
         )
+      this.#db
+        .prepare(
+          `INSERT OR REPLACE INTO withdrawn_prompts (thread_id, seq, payload)
+           SELECT e.thread_id, e.seq, e.payload FROM user_submission_items u
+           JOIN events e ON e.seq = u.event_seq
+           WHERE u.thread_id = ? AND u.event_seq > ?`,
+        )
+        .run(threadId, seq)
       this.#truncateAfter(threadId, seq)
       this.#db
         .prepare(
@@ -6415,6 +6443,12 @@ export class Store {
       }
       this.#historyRowsRemoved(threadId)
       this.#db.prepare(`DELETE FROM restore_undos WHERE token = ?`).run(token)
+      this.#db
+        .prepare(
+          `DELETE FROM withdrawn_prompts WHERE thread_id = ?1
+             AND seq IN (SELECT seq FROM events WHERE thread_id = ?1 AND seq > ?2)`,
+        )
+        .run(threadId, row.checkpoint_seq)
       // The log holds again what it held before, so what the provider saved until then and
       // was not read yet is new to it once more.
       this.#db

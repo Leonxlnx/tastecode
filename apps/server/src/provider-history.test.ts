@@ -2067,6 +2067,68 @@ describe('provider history integration', () => {
         expect(asked('local')).toEqual(['The footer', 'Make it blue', 'Now the header'])
       })
 
+      it('leaves withdrawn turns out of a chat that went on elsewhere', async () => {
+        addLocal()
+        ran('first', 'The footer', 1000)
+        const seen = ['The footer', 'From the terminal']
+        const { saves } = chat(session(seen, 1000 + MINUTE))
+        await saves(session(seen, 1000 + MINUTE), 'local')
+        ran('second', 'And the header', 1000 + 2 * MINUTE)
+        restore(1)
+        const prompts = [...seen, 'And the header']
+        // Saved once more after the restore, with nothing new in it.
+        await saves(session(prompts, later()), 'local')
+        expect(asked('local')).toEqual(['The footer'])
+        // No prompt from here follows the restore, so none carries its note.
+        prompts.push('From the terminal', 'And the header')
+        await saves(session(prompts, later() + MINUTE), 'local')
+        const went = ['The footer', 'From the terminal', 'And the header']
+        expect(asked('local')).toEqual(went)
+
+        ran('third', 'And the font', later() + 2 * MINUTE)
+        prompts.push(noted('And the font'), 'And the header')
+        await saves(session(prompts, later() + 3 * MINUTE), 'local')
+        expect(asked('local')).toEqual([...went, 'And the font', 'And the header'])
+      })
+
+      it('leaves out what one restore after the other withdrew', async () => {
+        addLocal()
+        const prompts = ['One', 'Two', 'Three']
+        prompts.forEach((text, index) => ran(text, text, 1000 + index * MINUTE))
+        restore(2)
+        ran('Four', 'Four', later())
+        prompts.push(noted('Four'))
+        restore(2)
+        const undo = restore(1)
+        const { saves } = chat(session(prompts, later() + MINUTE))
+        await saves(session(prompts, later() + MINUTE), 'local')
+        expect(asked('local')).toEqual(['One'])
+        await saves(session([...prompts, 'Elsewhere'], later() + 2 * MINUTE), 'local')
+        expect(asked('local')).toEqual(['One', 'Elsewhere'])
+
+        store.saveRestoreUndo('local', store.lastSeq('local'), 'commit')
+        expect(() => store.applyRestoreUndo('local', undo)).toThrow()
+        expect(store.withdrawnPrompts('local').map((item) => item.text)).toEqual([
+          'Two',
+          'Three',
+          'Four',
+        ])
+      })
+
+      it('forgets what a restore withdrew once that is undone', async () => {
+        addLocal()
+        for (const [index, text] of ['One', 'Two', 'Three'].entries())
+          ran(text, text, 1000 + index * MINUTE)
+        restore(2)
+        store.applyRestoreUndo('local', restore(1))
+        expect(store.withdrawnPrompts('local').map((item) => item.text)).toEqual(['Three'])
+        const saved = session(['One', 'Two', 'Three', 'Two'], later() + MINUTE)
+        await chat(saved).saves(saved, 'local')
+        expect(asked('local')).toEqual(['One', 'Two', 'Two'])
+        store.deleteThread('local')
+        expect(store.withdrawnPrompts('local')).toEqual([])
+      })
+
       it('keeps turns from elsewhere that a restore left, and those of one that was undone', async () => {
         addLocal()
         ran('first', 'The footer', 1000)

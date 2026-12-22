@@ -884,6 +884,7 @@ export class ProviderHistory {
           source.history.timesEstimated
             ? {
                 stored: await this.store.importedTimes(id),
+                withdrawn: this.store.withdrawnPrompts(id),
                 createdAt: current.session.createdAt,
                 updatedAt: current.session.updatedAt,
               }
@@ -1218,6 +1219,8 @@ function turnId(event: DomainEvent): string | undefined {
 /** For a source that saves no times: the ones the chat's rows have, and the chat's own. */
 export type EstimatedTimes = {
   stored: ReadonlyMap<string, number>
+  /** The prompts that restores took out of the chat, oldest first. */
+  withdrawn: readonly Item[]
   createdAt: number
   updatedAt: number
 }
@@ -1326,7 +1329,8 @@ function* importSteps(
     const mine = new Map(
       users.flatMap((item) => (echoed.has(item.turnId) ? [] : [[item.id, item] as const])),
     )
-    for (const [item, native] of yield* samePromptsInOrder([...mine.values()], saved)) {
+    const pairs = yield* samePromptsInOrder([...mine.values()], saved)
+    for (const [item, native] of pairs) {
       echoed.add(native.turnId)
       own.set(
         native.turnId,
@@ -1334,8 +1338,25 @@ function* importSteps(
       )
     }
     for (const [id, startedAt] of localTurnStarts) if (echoed.has(id)) own.set(id, startedAt)
-    for (const id of withdrawnTurns(events, echoed))
-      if (!estimated.stored.has(`start:import:${id}`)) echoed.add(id)
+    const shown = (id: string) => estimated.stored.has(`start:import:${id}`)
+    const { withdrawn, since } = withdrawnTurns(events, echoed)
+    for (const id of withdrawn) if (!shown(id)) echoed.add(id)
+    // Where no prompt of ours follows the restore, what it took out tells the withdrawn ones:
+    // a turn from elsewhere by the id it had here, one of ours by its words.
+    let last = 0
+    for (const [item] of pairs) last = Math.max(last, item.createdAt)
+    for (const item of users) if (echoed.has(item.turnId)) last = Math.max(last, item.createdAt)
+    const taken = estimated.withdrawn.filter((item) => item.createdAt > last)
+    if (taken.length) {
+      const read = new Set(taken.map((item) => item.turnId))
+      for (const id of since) if (!shown(id) && read.has(`import:${id}`)) echoed.add(id)
+      const open = new Set(since.filter((id) => !shown(id) && !echoed.has(id)))
+      const again = yield* samePromptsInOrder(
+        taken.filter((item) => !item.turnId.startsWith('import:')),
+        saved.filter((item) => open.has(item.turnId)),
+      )
+      for (const [, native] of again) echoed.add(native.turnId)
+    }
   } else {
     const candidates = saved
       .flatMap((native) =>
@@ -1437,13 +1458,16 @@ function* importSteps(
   return [...result].map(([key, event]) => ({ key, event }))
 }
 
+/** Ids of saved turns. `since`: those after our last prompt, which can be withdrawn or new. */
+type WithdrawnTurns = { withdrawn: string[]; since: string[] }
+
 /**
  * The saved turns a restore took out of the chat, for a session that has no times to compare:
  * those between the last prompt of ours before the restore and the one sent after it, which
  * carries the note of it. A turn from elsewhere that the chat shows is among them when it was
  * read before a restore that was undone, or since.
  */
-function withdrawnTurns(events: readonly DomainEvent[], ours: ReadonlySet<string>): string[] {
+function withdrawnTurns(events: readonly DomainEvent[], ours: ReadonlySet<string>): WithdrawnTurns {
   const withdrawn: string[] = []
   let since: string[] = []
   for (const event of events) {
@@ -1455,7 +1479,7 @@ function withdrawnTurns(events: readonly DomainEvent[], ours: ReadonlySet<string
     if (followsRestore(event.item)) withdrawn.push(...since)
     since = []
   }
-  return withdrawn
+  return { withdrawn, since }
 }
 
 function followsRestore(prompt: Item): boolean {

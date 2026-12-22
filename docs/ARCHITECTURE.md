@@ -788,7 +788,10 @@ read and sorted the whole log, 310 MB for one chat) · pages of whole turns howe
 **A saved session is merged in slices, and one that still grows is read with rests.** The merge
 runs in short transactions with other requests between them. It stops when the chat gets a turn
 here, is closed or is restored between two of them; the loaded revision is recorded only at the
-end, so the next read merges the rest. A chat that already has rows is shown with them after
+end, so the next read merges the rest. A provider keeps the turns a restore took out of a chat in its
+session. They are left out by their time; for a provider that saves no times, by the restore note on
+the next prompt sent from here, or by `withdrawn_prompts`, which holds the prompts a restore took
+out. A chat that already has rows is shown with them after
 250 ms, and what the read adds is announced with `providerHistory.changed`. While a chat runs in
 its provider's own app, a read made only to show it is put off until four times as long as the
 last read took have passed (a minute at most); the poll then tells the clients that there is more.
