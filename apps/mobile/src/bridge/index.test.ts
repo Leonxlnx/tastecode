@@ -189,6 +189,20 @@ function computer(request: Request): Answer {
 
 const paired = { name: 'Mac', key: 'A'.repeat(43), port: 4317, hosts: ['192.168.1.2'] }
 
+/** What a computer's pairing code holds, as the link the system Camera opens. */
+function code(name: string, key: string): string {
+  const payload = {
+    v: 1,
+    name,
+    key,
+    port: 4317,
+    hosts: ['192.168.1.9'],
+    secret: 'S'.repeat(43),
+    expiresAt: Date.now() + 60_000,
+  }
+  return `tastecode://pair?p=${btoa(JSON.stringify(payload)).replace(/=+$/, '')}`
+}
+
 beforeEach(() => {
   native.requests = []
   native.updates = []
@@ -331,5 +345,16 @@ describe('the screens and the computer', () => {
     expect(patches(threadId).at(-1)?.meta.status).toBe('ready')
     expect(asked('thread.start')).toHaveLength(1)
     await act({ type: 'thread.close', threadId })
+  })
+
+  it('reads an open chat anew after the phone was paired again', async () => {
+    await act({ type: 'thread.open', threadId: 'left' })
+    await act({ type: 'pair', link: code('Mac', paired.key) })
+    open()
+    native.requests = []
+    await act({ type: 'thread.open', threadId: 'left' })
+    expect(asked('thread.history')).toHaveLength(1)
+    expect(patches('left').at(-1)?.meta.status).toBe('ready')
+    await act({ type: 'thread.close', threadId: 'left' })
   })
 })

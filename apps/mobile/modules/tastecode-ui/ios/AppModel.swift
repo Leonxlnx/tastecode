@@ -72,7 +72,9 @@ final class AppModel {
 
   func apply(_ update: Update) {
     switch update {
-    case .link(let next): if link != next { link = next }
+    case .link(let next):
+      if link?.paired == true, !next.paired { forgetOpenThreads() }
+      if link != next { link = next }
     case .chats(let next): if chats != next { chats = next }
     case .catalog(let next): if catalog != next { catalog = next }
     case .newChat(let next): if newChat != next { newChat = next }
@@ -125,6 +127,12 @@ final class AppModel {
     openCounts[id] = nil
     threads[id] = nil
     send(["type": "thread.close", "threadId": id])
+  }
+
+  /// The chats go away with the computer's screens, without each one being left.
+  private func forgetOpenThreads() {
+    openCounts = [:]
+    threads = [:]
   }
 
   // MARK: Actions and requests

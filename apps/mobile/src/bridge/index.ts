@@ -61,6 +61,12 @@ function openThread(threadId: string): OpenThread {
   return thread
 }
 
+/** The screens of the computer that was left are gone, and their chats with them. */
+function closeThreads(): void {
+  for (const open of threads.values()) open.close()
+  threads.clear()
+}
+
 function thread(threadId: string): OpenThread {
   const open = threads.get(threadId)
   if (!open) throw new Error('This chat is not open.')
@@ -199,7 +205,10 @@ export function startBridge(): void {
   TasteUI.addListener('onAction', receive)
   const pushLink = () => update('link', linkView())
   connection.status.subscribe(pushLink)
-  pairing.subscribe(pushLink)
+  pairing.subscribe(() => {
+    if (!linkView().paired) closeThreads()
+    pushLink()
+  })
   pushLink()
   const pushChats = () =>
     update('chats', chatsView(projects.state.get(), catalog.state.get().sources))
