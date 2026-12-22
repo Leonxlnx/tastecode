@@ -459,9 +459,9 @@ final class ComposerView: UIView, UITextViewDelegate {
       do {
         try await onSend(value, paths)
       } catch {
-        // Nothing is lost: the prompt goes back into the field.
-        setText(value)
-        images = kept
+        // Nothing is lost: the prompt and its pictures go back ahead of what was added since.
+        putBack(value)
+        images = kept + images
         imagesChanged()
         problem(error.localizedDescription)
         UINotificationFeedbackGenerator().notificationOccurred(.error)
@@ -477,14 +477,19 @@ final class ComposerView: UIView, UITextViewDelegate {
     textChanged()
   }
 
+  /// Puts a prompt back into the field, ahead of anything typed since.
+  private func putBack(_ text: String) {
+    guard !text.isEmpty else { return }
+    setText(trimmed.isEmpty ? text : "\(text)\n\n\(field.text ?? "")")
+  }
+
   /// Brings a queued prompt back into the input, ahead of anything typed since.
   private func edit(_ id: String) {
     guard let onEdit else { return }
     Task {
       do {
         let taken = try await onEdit(id)
-        let typed = trimmed
-        setText(typed.isEmpty ? taken.text : "\(taken.text)\n\n\(field.text ?? "")")
+        putBack(taken.text)
         hold(taken.attachments)
         focus()
       } catch {
