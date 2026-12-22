@@ -152,6 +152,14 @@ it('keeps the program’s own line numbers in the shader and in what the compile
   expect(compileFaults('')).toHaveLength(1)
 })
 
+it('ends the app’s own part with a colour that is always one', () => {
+  const shader = fragmentShader(paint('return base;'), [])
+  // Off by less than half a step of 256, or a flat colour would come out speckled.
+  const [, off] = /\(hash\(gl_FragCoord\.xy\) - 0\.5\) \* ([\d.]+) \/ 255\.0/.exec(shader) ?? []
+  expect(Number(off)).toBeLessThan(1)
+  expect(shader).toContain('uniform float yl_shade;')
+})
+
 it('takes only names for sliders a program can hold', () => {
   for (const name of ['rain', 'glowSize', 'a1']) expect(isSliderName(name), name).toBe(true)
   for (const name of [

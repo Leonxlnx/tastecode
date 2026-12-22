@@ -362,7 +362,12 @@ vec3 picture(vec2 uv) {
 }
 `
 
-/** The whole fragment shader (WebGL 2) around a program that passed `checkProgram`. */
+/**
+ * The whole fragment shader (WebGL 2) around a program that passed `checkProgram`. The shade behind
+ * the page's text (backdrop.css draws the same over a picture) is laid on here, where a colour is
+ * not yet one of 256 steps; what comes out is then broken up by less than half a step. A slow
+ * gradient near black shows no rings that way, and a flat colour stays exactly that colour.
+ */
 export function fragmentShader(source: string, sliders: readonly { name: string }[]): string {
   return `#version 300 es
 precision highp float;
@@ -378,6 +383,7 @@ uniform vec3 base;
 uniform vec3 text;
 uniform vec3 accent;
 uniform vec3 card;
+uniform float yl_shade;
 ${sliders.map(({ name }) => `uniform float ${name};\n`).join('')}out vec4 yl_out;
 ${HELPERS}
 #line 1
@@ -387,7 +393,11 @@ void main() {
   vec2 yl_uv = gl_FragCoord.xy / yl_pixels;
   vec3 yl_c = paint(yl_uv, yl_uv * size, time);
   bool yl_bad = any(isnan(yl_c)) || any(isinf(yl_c));
-  yl_out = vec4(yl_bad ? base : clamp(yl_c, 0.0, 1.0), 1.0);
+  yl_c = yl_bad ? base : clamp(yl_c, 0.0, 1.0);
+  float yl_far = length((yl_uv - vec2(0.5, 0.48)) / vec2(0.44, 0.64));
+  float yl_calm = mix(mix(1.0, 0.88, min(yl_far * 2.0, 1.0)), 0.35, clamp(yl_far * 2.0 - 1.0, 0.0, 1.0));
+  yl_c = mix(yl_c, base, yl_calm * yl_shade);
+  yl_out = vec4(yl_c + (hash(gl_FragCoord.xy) - 0.5) * 0.98 / 255.0, 1.0);
 }
 `
 }

@@ -2,6 +2,7 @@
 import type { Theme, ThemeProblem } from '@harness/contracts'
 import { readTheme } from '@harness/themes'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { WallpaperScene } from './wallpaper-engine'
 
 type Run = {
   scene: ReturnType<typeof vi.fn>
@@ -10,6 +11,7 @@ type Run = {
   ready: () => void
   stop: (problems: ThemeProblem[]) => void
   running: boolean
+  start: WallpaperScene
 }
 const made = vi.hoisted(() => ({
   runs: [] as Run[],
@@ -22,6 +24,7 @@ vi.mock('./wallpaper', () => ({
   sceneColours: (theme: Theme) => theme.sides.dark?.base,
   runWallpaper: (options: {
     run: boolean
+    scene: WallpaperScene
     onReady: () => void
     onStopped: (problems: ThemeProblem[]) => void
   }) => {
@@ -32,6 +35,7 @@ vi.mock('./wallpaper', () => ({
       ready: options.onReady,
       stop: options.onStopped,
       running: options.run,
+      start: options.scene,
     }
     made.runs.push(run)
     return run
@@ -43,7 +47,7 @@ vi.mock('./store', () => ({
 }))
 import { Stage } from './stage'
 
-const theme = (version: string, base = '#101418', body = 'return base;') =>
+const theme = (version: string, base = '#101418', body = 'return base;', shade = 40) =>
   readTheme(
     {
       id: 'rain',
@@ -54,7 +58,7 @@ const theme = (version: string, base = '#101418', body = 'return base;') =>
         base,
         text: '#dfe6ee',
         accent: '#79b8ff',
-        wallpaper: { program: 'rain.glsl', still: '#0b0d10' },
+        wallpaper: { program: 'rain.glsl', still: '#0b0d10', shade },
       }),
       programs: { 'rain.glsl': `vec3 paint(vec2 uv, vec2 px, float t) { ${body} }` },
       pictures: [],
@@ -104,8 +108,20 @@ describe('the box a wallpaper is drawn in', () => {
     show(theme('1'))
     show(theme('2', '#201018'), { rain: 1 })
     expect(made.runs).toHaveLength(1)
-    expect(made.runs[0]?.scene).toHaveBeenCalledWith({ dark: true, colours: '#201018' })
+    expect(made.runs[0]?.scene).toHaveBeenCalledWith({
+      dark: true,
+      colours: '#201018',
+      shade: 0.4,
+    })
     expect(made.runs[0]?.scene).toHaveBeenCalledWith({ sliders: { rain: 1 } })
+  })
+
+  it('has the program lay the shade, and tells it another one', () => {
+    show(theme('1'))
+    expect(made.runs[0]?.start.shade).toBe(0.4)
+    show(theme('2', '#101418', 'return base;', 75))
+    expect(made.runs).toHaveLength(1)
+    expect(made.runs[0]?.scene).toHaveBeenCalledWith(expect.objectContaining({ shade: 0.75 }))
   })
 
   it('keeps an edited program’s picture until the new one has a frame', () => {

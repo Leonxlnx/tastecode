@@ -42,6 +42,11 @@ function keyOf({ theme, look }: Shown): string {
     : `${drawn}\n${fragmentShader(theme.programs[wallpaper.program] ?? '', wallpaper.sliders)}`
 }
 
+const shadeOf = ({ theme, look }: Shown) => {
+  const wallpaper = theme.sides[look]?.wallpaper
+  return wallpaper && wallpaper.kind !== 'colour' ? wallpaper.shade / 100 : 0
+}
+
 export class Stage {
   #shown: Shown | undefined
   #layer: Layer | undefined
@@ -88,6 +93,7 @@ export class Stage {
         layer.run?.scene({
           dark: next.look === 'dark',
           colours: sceneColours(next.theme, next.look),
+          shade: shadeOf(next),
         })
       if (JSON.stringify(before?.sliders) !== JSON.stringify(next.sliders))
         layer.run?.scene({ sliders: next.sliders })
@@ -225,12 +231,14 @@ export class Stage {
     setTimeout(() => layer.end(), FADE_MS)
   }
 
-  #scene({ theme, look, sliders }: Shown): WallpaperScene {
+  #scene(shown: Shown): WallpaperScene {
+    const { theme, look, sliders } = shown
     return {
       ...this.#size,
       dark: look === 'dark',
       colours: sceneColours(theme, look),
       sliders,
+      shade: shadeOf(shown),
       pointer: null,
     }
   }

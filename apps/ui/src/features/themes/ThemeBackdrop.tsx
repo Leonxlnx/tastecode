@@ -27,6 +27,7 @@ export function ThemeBackdrop() {
     <div
       ref={host}
       className="yl-backdrop yl-backdrop--theme"
+      data-kind={wallpaper.kind}
       style={
         {
           '--yl-still': wallpaper.still,

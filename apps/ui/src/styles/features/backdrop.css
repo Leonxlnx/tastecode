@@ -212,6 +212,11 @@
   );
 }
 
+/* A program lays the shade on itself, finer than a layer over it can (packages/themes/src/glsl.ts). */
+.yl-backdrop--theme[data-kind='program']:has(> .yl-backdrop__layer[data-ready])::after {
+  display: none;
+}
+
 /* Grain (BackdropEffect): one tile of still noise over the picture, soft-light so it adds texture
    without greying it. Drawn once. */
 .yl-backdrop--grain {

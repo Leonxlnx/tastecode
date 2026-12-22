@@ -20,6 +20,8 @@ export type WallpaperScene = {
   dark: boolean
   colours: { base: Colour3; text: Colour3; accent: Colour3; card: Colour3 }
   sliders: Readonly<Record<string, number>>
+  /** 0 to 1: how much of the page's colour lies behind its text. */
+  shade?: number | undefined
   /** 0 to 1 from the bottom left; null while it is away. */
   pointer: readonly [number, number] | null
 }
@@ -274,6 +276,7 @@ export class WallpaperEngine {
     gl.uniform3f(this.#u('text'), ...text)
     gl.uniform3f(this.#u('accent'), ...accent)
     gl.uniform3f(this.#u('card'), ...card)
+    gl.uniform1f(this.#u('yl_shade'), scene.shade ?? 0)
     for (const [name, value] of Object.entries(scene.sliders)) gl.uniform1f(this.#u(name), value)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
