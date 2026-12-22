@@ -101,7 +101,8 @@ Run `pnpm check` before merge: format, lint, types, every test, the build, the s
 
 GitHub Actions remain manual: `gh workflow run ci.yml --ref <branch>`, about five minutes.
 Necessary verification runs for explicitly assigned work are authorized under
-[AGENTS.md](../AGENTS.md), without repeated permission requests. Automatic or recurring CI triggers still require an explicit request.
+[AGENTS.md](../AGENTS.md), without repeated permission requests. Automatic or recurring CI
+triggers still require an explicit request.
 
 Platform-specific code must be run locally on the affected OS before release, not merely
 reviewed.

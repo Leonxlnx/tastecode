@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -663,6 +663,6 @@ describe('rolling a session back', () => {
     await expect(orchestrator.sendTurn(thread.id, 'a task')).resolves.toBeDefined()
     expect(orchestrator.checkpoints(thread.id)).toEqual([])
 
-    rmSync(plain, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    removeTestFolder(plain)
   })
 })

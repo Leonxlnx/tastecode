@@ -12,6 +12,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { removeTestFolder } from './git-fixture.test-support.js'
 import { Orchestrator, REVIEW_UNDO_LIMITS } from './orchestrator.js'
 import { Store } from './store.js'
 import { RunGroups } from './run-groups.js'
@@ -44,7 +45,6 @@ function folderHash(folder: string): string {
   ])
 }
 
-// Real Git worktrees, checkpoints and restores can exceed 20 s on loaded Windows runners.
 describe('isolated sessions', () => {
   let fixtureRepo: string
   let repo: string
@@ -70,7 +70,7 @@ describe('isolated sessions', () => {
   }, 60_000)
 
   afterAll(() => {
-    rmSync(fixtureRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    removeTestFolder(fixtureRepo)
   })
 
   beforeEach(() => {
@@ -81,7 +81,7 @@ describe('isolated sessions', () => {
   })
 
   afterEach(() => {
-    rmSync(path.dirname(repo), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+    removeTestFolder(path.dirname(repo))
   })
 
   it('places new private checkouts in the configured durable data directory', async () => {
