@@ -9,7 +9,7 @@ import type {
   ProviderHistorySource,
   ProviderLiveSession,
 } from '@harness/contracts'
-import { toolKind } from './events.js'
+import { exitCode, toolKind } from './events.js'
 
 /**
  * OpenCode's chats live in `opencode.db`. 2.x writes `session_v2` and
@@ -432,6 +432,7 @@ function toolItem(
       status,
       command: text(input['command']) ?? text(input['cmd']) ?? name,
       ...(output ? { text: output } : {}),
+      ...exitCode(state['metadata']),
       createdAt,
     }
   }
