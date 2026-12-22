@@ -100,9 +100,9 @@
   inset: 0;
   background: radial-gradient(
     ellipse 44% 64% at 50% 52%,
-    rgb(255 255 255 / 95%) 0%,
-    rgb(255 255 255 / 93%) 50%,
-    rgb(255 255 255 / 55%) 100%
+    rgb(var(--th-wash, 255 255 255) / 95%) 0%,
+    rgb(var(--th-wash, 255 255 255) / 93%) 50%,
+    rgb(var(--th-wash, 255 255 255) / 55%) 100%
   );
 }
 
@@ -118,7 +118,7 @@
 }
 
 .yl-backdrop--picture::after {
-  --yl-shade: 12 12 16;
+  --yl-shade: var(--th-wash, 12 12 16);
   content: '';
   position: absolute;
   inset: 0;
@@ -131,7 +131,7 @@
 }
 
 :root:not([data-theme='dark']) .yl-backdrop--picture::after {
-  --yl-shade: 255 255 255;
+  --yl-shade: var(--th-wash, 255 255 255);
 }
 
 /* Drift: the picture turns a few degrees, slowly, around the ring's own centre off the left edge, so
@@ -170,6 +170,48 @@
     animation: none;
   }
 }
+/* A theme's own wallpaper (features/themes/ThemeBackdrop.tsx): its still colour at once, then the
+   picture or the program's canvas, each shown only once it has a whole frame. A calm shade of the
+   page's ground lies over it, deepest where the page's text sits; the theme says how much. */
+.yl-backdrop--theme {
+  opacity: 1;
+  transition: background-color 240ms var(--ease-out);
+  background: var(--yl-still, var(--nd-main-bg));
+}
+
+.yl-backdrop--theme .yl-backdrop__layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 240ms var(--ease-out);
+}
+
+.yl-backdrop--theme .yl-backdrop__layer[data-ready] {
+  opacity: 1;
+}
+
+.yl-backdrop--theme :is(canvas, img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: auto;
+  user-select: none;
+}
+
+.yl-backdrop--theme::after {
+  --shade: calc(var(--yl-theme-shade, 40) * 1%);
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 44% 64% at 50% 52%,
+    color-mix(in srgb, var(--nd-main-bg) var(--shade), transparent) 0%,
+    color-mix(in srgb, var(--nd-main-bg) calc(var(--shade) * 0.88), transparent) 50%,
+    color-mix(in srgb, var(--nd-main-bg) calc(var(--shade) * 0.35), transparent) 100%
+  );
+}
+
 /* Grain (BackdropEffect): one tile of still noise over the picture, soft-light so it adds texture
    without greying it. Drawn once. */
 .yl-backdrop--grain {
@@ -444,6 +486,13 @@
     0 0 8px rgb(14 16 44 / 85%),
     0 0 16px rgb(14 16 44 / 80%),
     0 0 34px rgb(20 24 60 / 70%);
+}
+/* Over a theme's wallpaper, in either look: the same shadow in the page's own colour. */
+.nd-body:has(> .yl-backdrop--theme) :is(.f-home-line__text, .yl-chat__note) {
+  text-shadow:
+    0 0 3px var(--nd-main-bg),
+    0 0 8px var(--nd-main-bg),
+    0 0 18px var(--nd-main-bg);
 }
 /* One short line under the chosen background or effect. */
 .yl-bg__hint {

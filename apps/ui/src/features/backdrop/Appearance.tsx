@@ -39,6 +39,13 @@ import {
 import { BackdropEffect } from './BackdropEffect'
 import { GradientBackdrop, GRADIENT_PICTURES } from './GradientBackdrop'
 import { PictureBackdrop, usePictureUrl } from './PictureBackdrop'
+import {
+  setOwnBackground,
+  setSlider,
+  useShownLook,
+  useSliderValues,
+  useThemeWallpaper,
+} from '../themes'
 
 /** The field's code (the engine and its worker) loads once the background is on, not with Settings. */
 const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backdrop })))
@@ -51,7 +58,8 @@ const Backdrop = lazy(() => import('./Backdrop').then((m) => ({ default: m.Backd
  * here exist only while this page is open, and stop with it like any other.
  */
 /** One short line under the chosen background and effect: what a person gets. */
-const SOURCE_HINT: Record<BackdropSource, string> = {
+const SOURCE_HINT: Record<BackdropSource | 'theme', string> = {
+  theme: 'The wallpaper of your theme.',
   gradient: 'The colours of the app’s icon.',
   pattern: 'A slowly moving pattern.',
   picture: 'A picture of yours.',
@@ -71,12 +79,16 @@ export function Appearance() {
   // brings back; a 0 kept from before comes back at the default strength.
   const on = cfg.source === 'pattern' && cfg.amount > 0
   const custom = cfg.colour === 'custom'
+  // A theme with a wallpaper of its own is one more choice, and the one that stands until the
+  // person takes another.
+  const { wallpaper, used } = useThemeWallpaper()
+  const source = used ? 'theme' : on || cfg.source !== 'pattern' ? cfg.source : 'off'
   return (
     <>
       <Heading title="Background">
         <button
           className="yl-set__btn"
-          disabled={sameBackdrop(cfg, DEFAULT_BACKDROP)}
+          disabled={used || sameBackdrop(cfg, DEFAULT_BACKDROP)}
           onClick={() => setBackdrop(DEFAULT_BACKDROP)}
         >
           Reset
@@ -84,12 +96,14 @@ export function Appearance() {
       </Heading>
       <div className="yl-set__sheet">
         <div className="yl-set__card yl-bg__card">
-          {(cfg.source === 'gradient' || cfg.source === 'picture') && <LivePreview cfg={cfg} />}
+          {(source === 'gradient' || source === 'picture') && <LivePreview cfg={cfg} />}
           <div className="yl-bg__row yl-bg__row--choice">
-            <Segments<BackdropSource>
+            <Segments<BackdropSource | 'theme'>
               label="Background"
-              value={on || cfg.source !== 'pattern' ? cfg.source : 'off'}
-              onChange={(source) =>
+              value={source}
+              onChange={(source) => {
+                if (wallpaper) setOwnBackground(source !== 'theme')
+                if (source === 'theme') return
                 setBackdrop(
                   source === 'pattern'
                     ? {
@@ -98,8 +112,9 @@ export function Appearance() {
                       }
                     : { source },
                 )
-              }
+              }}
               options={[
+                ...(wallpaper ? [{ id: 'theme' as const, label: 'Theme' }] : []),
                 { id: 'gradient', label: 'Gradient' },
                 { id: 'pattern', label: 'Pattern' },
                 { id: 'picture', label: 'Picture' },
@@ -107,11 +122,10 @@ export function Appearance() {
               ]}
             />
           </div>
-          <p className="yl-bg__hint">
-            {SOURCE_HINT[on || cfg.source !== 'pattern' ? cfg.source : 'off']}
-          </p>
-          {cfg.source === 'gradient' && <LookTiles value={cfg.look} />}
-          {cfg.source === 'gradient' && (
+          <p className="yl-bg__hint">{SOURCE_HINT[source]}</p>
+          {used && <ThemeSliders />}
+          {source === 'gradient' && <LookTiles value={cfg.look} />}
+          {source === 'gradient' && (
             <Toggle
               label="Motion"
               detail="The light breathes and answers your agents."
@@ -119,7 +133,7 @@ export function Appearance() {
               onChange={(moving) => setBackdrop({ still: !moving })}
             />
           )}
-          {cfg.source === 'gradient' && (
+          {source === 'gradient' && (
             <Toggle
               label="Behind chats"
               detail="A quiet version of it behind every chat."
@@ -129,14 +143,14 @@ export function Appearance() {
           )}
         </div>
       </div>
-      {cfg.source === 'picture' && (
+      {source === 'picture' && (
         <div className="yl-set__sheet">
           <div className="yl-set__card yl-bg__card">
             <PictureRows />
           </div>
         </div>
       )}
-      {(cfg.source === 'gradient' || cfg.source === 'picture') && (
+      {(source === 'gradient' || source === 'picture') && (
         <div className="yl-set__sheet">
           <div className="yl-set__card yl-bg__card">
             <Row label="Effect">
@@ -170,7 +184,7 @@ export function Appearance() {
           </div>
         </div>
       )}{' '}
-      {on && (
+      {source === 'pattern' && (
         <>
           <div className="yl-set__sheet">
             <div className="yl-set__card yl-bg__card">
@@ -630,6 +644,25 @@ function PictureRows() {
 
 // ── the live result and the sliders ──
 
+/** The numbers a theme's wallpaper program lets people move. */
+function ThemeSliders() {
+  const { theme, wallpaper } = useThemeWallpaper()
+  const values = useSliderValues(theme, useShownLook())
+  if (wallpaper?.kind !== 'program') return null
+  return wallpaper.sliders.map((one) => (
+    <Slider
+      key={one.name}
+      label={one.label}
+      value={values[one.name] ?? one.value}
+      min={one.min}
+      max={one.max}
+      step={one.step}
+      unit=""
+      onChange={(value) => setSlider(theme.id, one.name, value === one.value ? undefined : value)}
+    />
+  ))
+}
+
 /** The page's backdrop as it is now (the gradient or the picture, with its effect), small. */
 function LivePreview({ cfg }: { cfg: BackdropConfig }) {
   const pictureUrl = usePictureUrl()
@@ -651,15 +684,23 @@ function LivePreview({ cfg }: { cfg: BackdropConfig }) {
   )
 }
 
-/** A continuous value 0-100: a slider with its number beside it. */
+/** A continuous value, 0-100 unless told: a slider with its number beside it. */
 function Slider({
   label,
   value,
   onChange,
+  min = 0,
+  max = 100,
+  step = 1,
+  unit = ' %',
 }: {
   label: string
   value: number
   onChange: (value: number) => void
+  min?: number
+  max?: number
+  step?: number
+  unit?: string
 }) {
   return (
     <div className="yl-bg__row">
@@ -667,15 +708,18 @@ function Slider({
       <span className="yl-bg__slide">
         <input
           type="range"
-          min={0}
-          max={100}
-          step={1}
+          min={min}
+          max={max}
+          step={step}
           value={value}
           aria-label={label}
-          style={{ '--yl-slide': value / 100 } as CSSProperties}
+          style={{ '--yl-slide': (value - min) / (max - min) } as CSSProperties}
           onChange={(e) => onChange(Number(e.currentTarget.value))}
         />
-        <span className="yl-bg__value">{value} %</span>
+        <span className="yl-bg__value">
+          {Number(value.toFixed(3))}
+          {unit}
+        </span>
       </span>
     </div>
   )
