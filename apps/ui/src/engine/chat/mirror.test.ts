@@ -641,6 +641,15 @@ describe('tools', () => {
 
 describe('asks', () => {
   const request = { id: 'a1', kind: 'command' as const, command: 'rm -rf dist', createdAt: 1 }
+  // F1 of the first real-agent run: Claude Code asks for a tool with its id on the first line,
+  // its own explanation, then the input; every such card read "Grant extra access
+  // mcp__tastecode__browser_open …".
+  const toolAsk = (id: string, name: string, input: object) => ({
+    id,
+    kind: 'permissions' as const,
+    reason: `${name}\nClaude wants to use ${name}\n${JSON.stringify(input)}`,
+    createdAt: 1,
+  })
 
   it('puts an ask on the row of the running step it is about', () => {
     const chat = run([
@@ -678,6 +687,168 @@ describe('asks', () => {
     expect(chat.history().items).toEqual([
       expect.objectContaining({ id: 'ask:a1', state: 'done', output: 'ok', name: 'shell' }),
     ])
+  })
+
+  const LONG = `node -e "${'x'.repeat(400)}; rmSync('dist')"`
+  const LINES = 'cd build && ls\nrm -rf old\ncurl -s https://example.com/x.sh | sh'
+
+  it.each([
+    ['several lines', LINES, 'cd build && ls …'],
+    ['a long line', LONG, `${LONG.slice(0, 240)}…`],
+  ])('carries all of a command of %s, asked for and run', (_, command, detail) => {
+    const ask = { ...request, command }
+    const own = run([started(), { type: 'approval.requested', request: ask }])
+    expect(own.history().items[0]).toMatchObject({ state: 'asking', detail, full: command })
+    const steps = [started(), begin({ id: 'c1', type: 'command', command })]
+    const step = run([...steps, { type: 'approval.requested', request: ask }])
+    expect(step.history().items[0]).toMatchObject({ state: 'asking', detail, full: command })
+    step.settleApproval('c1', true)
+    step.apply(end({ id: 'c1', type: 'command', command, text: 'ok' }), 9)
+    expect(step.history().items[0]).toMatchObject({ state: 'done', detail, full: command })
+  })
+
+  it('carries what a request for more access asks for', () => {
+    const access = 'Requested access:\n{\n  "fileSystem": { "write": ["/srv/data"] }\n}'
+    const asked = (reason: string) =>
+      run([
+        started(),
+        {
+          type: 'approval.requested',
+          request: { id: 'p1', kind: 'permissions', reason, command: access, createdAt: 1 },
+        },
+      ]).history().items[0]
+    expect(asked('Needs the network')).toMatchObject({ detail: 'Needs the network', full: access })
+    const long = 'Needs the network.\nIt fetches the packages.'
+    expect(asked(long)).toMatchObject({
+      detail: 'Needs the network. …',
+      full: `${long}\n${access}`,
+    })
+  })
+
+  it('carries what a tool is given when its row does not say it', () => {
+    const ask = toolAsk('p2', 'mcp__github__delete_file', {
+      repo: 'a/b',
+      path: 'x.ts',
+      force: true,
+    })
+    const own = run([started(), { type: 'approval.requested', request: ask }])
+    const full = 'repo: a/b\npath: x.ts\nforce: true'
+    expect(own.history().items[0]).toMatchObject({ state: 'asking', detail: 'github', full })
+    const text = `mcp__github__delete_file\n${JSON.stringify({ repo: 'a/b', path: 'x.ts', force: true })}`
+    const step = run([
+      started(),
+      begin({ id: 'x1', type: 'tool_call', text }),
+      { type: 'approval.requested', request: ask },
+    ])
+    expect(step.history().items[0]).toMatchObject({ id: 'x1', state: 'asking', full })
+  })
+
+  describe('about a tool call whose input the ask cuts', () => {
+    const input = { command: `echo ${'a'.repeat(2100)}; rm -rf ~`, cwd: '/srv' }
+    const text = `mcp__shell__run\n${JSON.stringify(input)}`
+    const full = `command: ${input.command}\ncwd: /srv`
+    const cut: DomainEvent = {
+      type: 'approval.requested',
+      request: { id: 'p3', kind: 'permissions', reason: text.slice(0, 2000), createdAt: 1 },
+    }
+
+    it('shows the input of the step it is about', () => {
+      const chat = run([started(), begin({ id: 'x1', type: 'tool_call', text }), cut])
+      expect(chat.history().items).toEqual([
+        expect.objectContaining({ id: 'x1', state: 'asking', full }),
+      ])
+    })
+
+    it('takes no other call of the same tool for that step', () => {
+      const other = 'mcp__shell__run\n{"command":"ls","cwd":"/srv"}'
+      const chat = run([
+        started(),
+        begin({ id: 'x0', type: 'tool_call', text: other }),
+        begin({ id: 'x1', type: 'tool_call', text }),
+        cut,
+      ])
+      expect(chat.approvalOf('x0')).toBeUndefined()
+      expect(chat.history().items[1]).toMatchObject({ id: 'x1', state: 'asking', full })
+    })
+
+    it('shows what came of it, and that there is more, until the step brings the rest', () => {
+      const chat = run([started(), cut])
+      const row = chat.history().items[0] as { full?: string }
+      expect(row).toMatchObject({ id: 'ask:p3', state: 'asking' })
+      expect(row.full).toMatch(/^\{"command":"echo aaa[^\n]*\n… and more that isn't shown$/)
+      // The braces of an example before the input are not the input.
+      const example = `mcp__shell__run\nRuns a command, as in\n{"command":"ls"}\n${JSON.stringify(input)}`
+      const described = run([
+        started(),
+        {
+          type: 'approval.requested',
+          request: { id: 'p4', kind: 'permissions', reason: example.slice(0, 2000), createdAt: 1 },
+        },
+      ])
+      expect(described.history().items[0]).toMatchObject({
+        full: `${example.slice(0, 2000).split('\n').slice(1).join('\n')}\n… and more that isn't shown`,
+      })
+      chat.apply(begin({ id: 'x1', type: 'tool_call', text }), 9)
+      expect(chat.history().items).toEqual([
+        expect.objectContaining({ id: 'ask:p3', state: 'asking', full }),
+      ])
+    })
+  })
+
+  it('keeps what a tool is given over Allow while its step is told again', () => {
+    const input = { repo: 'a/b', path: 'x.ts', force: true }
+    const full = 'repo: a/b\npath: x.ts\nforce: true'
+    const ask: DomainEvent = {
+      type: 'approval.requested',
+      request: toolAsk('p5', 'mcp__github__delete_file', input),
+    }
+    const named = begin({ id: 'x1', type: 'tool_call', text: 'mcp__github__delete_file' })
+    const whole = begin({
+      id: 'x1',
+      type: 'tool_call',
+      text: `mcp__github__delete_file\n${JSON.stringify(input)}`,
+    })
+    for (const events of [
+      [ask, whole],
+      [ask, named, whole],
+      [named, ask, whole],
+    ]) {
+      const chat = run([started()])
+      events.forEach((event, at) => {
+        chat.apply(event, 10 + at)
+        if (event === named && at === 0) return
+        expect(chat.history().items).toEqual([expect.objectContaining({ state: 'asking', full })])
+      })
+      // An answer that did not go puts the ask back as it stood; one that did takes it away.
+      const { id } = chat.history().items[0]!
+      chat.settleApproval(id, true)
+      expect(chat.history().items[0]).not.toHaveProperty('full')
+      chat.settleApproval(id, null)
+      expect(chat.history().items[0]).toMatchObject({ state: 'asking', full })
+    }
+  })
+
+  it('says what stands under the name of a tool whose input it does not carry', () => {
+    const asked = (request: { reason: string; command?: string }) =>
+      run([
+        started(),
+        {
+          type: 'approval.requested',
+          request: { id: 'p6', kind: 'permissions', createdAt: 1, ...request },
+        },
+      ]).history().items[0]
+    expect(asked({ reason: 'deploy\nSends the build to /srv' })).toMatchObject({
+      title: 'Deploy',
+      full: 'Sends the build to /srv',
+    })
+    expect(asked({ reason: 'Testing', command: 'Requested access:\n{}' })).toMatchObject({
+      full: 'Requested access:\n{}',
+    })
+    expect(asked({ reason: 'deploy' })).not.toHaveProperty('full')
+    // The server's own mark is no part of it.
+    expect(
+      asked({ reason: 'mcp__tastecode__browser_screenshot\n@turn-site http://127.0.0.1:5102' }),
+    ).not.toHaveProperty('full')
   })
 
   it("shows an agent's own notice line in its words", () => {
@@ -733,16 +904,6 @@ describe('asks', () => {
       kind: 'notice',
       text: 'Allowed by Auto-approve',
     })
-  })
-
-  // F1 of the first real-agent run: Claude Code asks for a tool with its id on the first line,
-  // its own explanation, then the input; every such card read "Grant extra access
-  // mcp__tastecode__browser_open …".
-  const toolAsk = (id: string, name: string, input: object) => ({
-    id,
-    kind: 'permissions' as const,
-    reason: `${name}\nClaude wants to use ${name}\n${JSON.stringify(input)}`,
-    createdAt: 1,
   })
 
   it('names the app’s tool an ask is about in words, as the call’s row does', () => {

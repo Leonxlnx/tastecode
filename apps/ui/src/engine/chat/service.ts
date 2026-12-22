@@ -174,6 +174,9 @@ type Open = {
   /** The server's newest list of its waiting messages heard while its log was read, and when
       (`heardQueue`): the read's own answer may be older. */
   queueWhileRead?: Heard
+  /** The last read of its log failed: what's here is only what came since. It is read again
+      when the window opens it, and after a reconnect. */
+  unread: boolean
   /** The window has it (`chat.history` went out): events may follow. */
   sent: boolean
   /** The window asked for it (`chat.open`). */
@@ -183,6 +186,8 @@ type Open = {
   older: string | null
   /** Earlier turns are being read. */
   paging: boolean
+  /** All of its earlier turns were asked for and aren't here yet. */
+  wantAll: boolean
   /** The source it runs on. */
   source: SourceId
   /** Its setup as the server keeps it. */
@@ -488,11 +493,13 @@ export function createChatService(deps: {
       folder,
       loading: false,
       buffer: [],
+      unread: false,
       sent: false,
       wanted: false,
       timer: undefined,
       older: null,
       paging: false,
+      wantAll: false,
       source: setup.agent,
       settings: {},
       move: undefined,
@@ -527,7 +534,12 @@ export function createChatService(deps: {
     // What's queued is in the history itself.
     chat.mirror.drain()
     chat.sent = true
-    emit({ type: 'chat.history', chat: chat.ui, ...chat.mirror.history() })
+    emit({
+      type: 'chat.history',
+      chat: chat.ui,
+      ...chat.mirror.history(),
+      ...(chat.unread ? { failed: true } : {}),
+    })
   }
 
   function flush(chat: Open) {
@@ -704,7 +716,9 @@ export function createChatService(deps: {
     if (known) {
       known.wanted = true
       // Being read, or being started: it's sent when there's something to send.
-      if (!known.loading) sendHistory(known)
+      if (known.loading) return
+      if (known.unread) void load(known)
+      else sendHistory(known)
       return
     }
     const thread = threadOf(ui)
@@ -814,10 +828,12 @@ export function createChatService(deps: {
       // What happened while the log was read: only what's after it counts.
       mirror.replay(chat.buffer)
       chat.buffer = []
-      // Your messages still on their way stay where they were shown.
-      for (const said of chat.mirror.unsaid())
+      // Your messages still on their way stay where they were shown, and those that wait on
+      // the server too when it didn't say its queue just now.
+      for (const said of chat.mirror.unsaid(!queue))
         if (!mirror.has(said.id)) mirror.addUser(said.id, said.parts, said.at, said.queued === true)
       chat.mirror = mirror
+      chat.unread = false
       chat.settings = settings
       chat.older = history.page?.olderCursor ?? null
       settle(chat, history)
@@ -827,6 +843,7 @@ export function createChatService(deps: {
       sendHistory(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
       rested(chat)
+      if (chat.wantAll) askOlder(chat, true)
     } catch (error) {
       chat.loading = false
       chat.buffer = []
@@ -845,6 +862,7 @@ export function createChatService(deps: {
           missing: true,
         })
       }
+      chat.unread = true
       chat.mirror.note('note:load', notRead(why(error)))
       sendHistory(chat)
     }
@@ -859,7 +877,7 @@ export function createChatService(deps: {
     const threadId = chat.thread
     if (!threadId || chat.loading) return
     const { cursor, lost } = chat.mirror
-    if (cursor === undefined || lost) return load(chat)
+    if (cursor === undefined || lost || chat.unread) return load(chat)
     chat.loading = true
     chat.queueWhileRead = undefined
     try {
@@ -879,6 +897,7 @@ export function createChatService(deps: {
       flush(chat)
       if (queue) waitList.tell(chat, queue.items, queue.canSteer, queue.held)
       rested(chat)
+      if (chat.wantAll) askOlder(chat, true)
     } catch {
       // Still no connection: the next one tries again.
       chat.loading = false
@@ -896,17 +915,33 @@ export function createChatService(deps: {
     }
   }
 
-  /** More of a long chat's earlier turns, or all of them. */
-  async function older(chat: Open, all: boolean): Promise<void> {
+  /** Asks for more of a chat's earlier turns, or for all of them. */
+  function askOlder(chat: Open, all: boolean) {
+    // Kept until they are here: asked for while a page is on its way or the chat is read, all
+    // of them come after that.
+    if (all) chat.wantAll = true
+    older(chat).catch(() => {
+      // The page could not be read. After a reconnect the rest comes; else it's asked for again.
+      if (connection.state === 'open') chat.wantAll = false
+    })
+  }
+
+  async function older(chat: Open): Promise<void> {
     const threadId = chat.thread
     if (!threadId || chat.loading || chat.paging) return
     chat.paging = true
     try {
       while (chat.older !== null) {
+        const { mirror } = chat
+        const all = chat.wantAll
         const page = await request('thread.history', {
           threadId,
           page: { before: chat.older, turnLimit: all ? PAGE_MAX : OLDER_TURNS },
         })
+        // Read again while the page was on its way: it goes before rows that are gone. The end
+        // of a read still under way asks for the rest.
+        if (chat.loading) return
+        if (chat.mirror !== mirror) continue
         // The conversation changed under the paging: read it again from its end.
         if (page.reset) return void load(chat)
         // A page holds whole turns, so it reads on its own.
@@ -914,14 +949,29 @@ export function createChatService(deps: {
         part.replay(page.events)
         chat.older = page.page?.olderCursor ?? null
         chat.mirror.prepend(part.history().items, part.info)
-        if (!all) break
+        if (!chat.wantAll) break
       }
+      if (chat.older === null) chat.wantAll = false
       chat.mirror.patchInfo({ older: chat.older !== null })
       flush(chat)
     } finally {
       chat.paging = false
     }
   }
+
+  /** Nothing about it is only here: reading it again shows the same chat. */
+  const settled = (chat: Open) =>
+    chat.thread !== undefined &&
+    !chat.loading &&
+    !chat.paging &&
+    !chat.mirror.running &&
+    !chat.mirror.planWasChosen &&
+    chat.mirror.unsaid(true).length === 0 &&
+    chat.onTheWay === 0 &&
+    chat.unsure.size === 0 &&
+    chat.held.size === 0 &&
+    chat.atRest.length === 0 &&
+    !(chat.stop || chat.moving || chat.move || chat.account || chat.later)
 
   function forget(chat: Open) {
     clearTimeout(chat.timer)
@@ -1719,12 +1769,14 @@ export function createChatService(deps: {
           if (count >= 3) continue
           perChat.set(result.threadId, count + 1)
           const text = result.snippet.map((part) => part.text).join('')
-          const found = threads.get(result.threadId)?.mirror.find(text)
+          const found = threads.get(result.threadId)?.mirror.find(text, result.turnId)
           hits.push({
             chat: local.uiId(result.threadId),
             item: found?.id ?? '',
             who: found?.who ?? 'agent',
             text: text.replace(/\s+/g, ' ').trim(),
+            turn: result.turnId,
+            ...(result.resultId ? { result: result.resultId } : {}),
           })
           if (hits.length >= 30) break
         }
@@ -1788,7 +1840,12 @@ export function createChatService(deps: {
         return open(message.chat)
       case 'chat.older': {
         const chat = chats.get(message.chat)
-        if (chat) void older(chat, message.all === true).catch(() => undefined)
+        if (chat) askOlder(chat, message.all === true)
+        return
+      }
+      case 'chat.close': {
+        const chat = chats.get(message.chat)
+        if (chat && settled(chat)) forget(chat)
         return
       }
       case 'chat.send':

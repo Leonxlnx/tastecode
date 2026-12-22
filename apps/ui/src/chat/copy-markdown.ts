@@ -17,6 +17,8 @@ export type MarkdownChat = {
   model?: string
   /** The folder it works in ('' : none). */
   cwd: string
+  /** Its earliest turns could not be read in time: the copy says so. */
+  partial?: boolean
 }
 
 type Tool = Extract<ChatItem, { kind: 'tool' }>
@@ -82,7 +84,9 @@ function stepsBlock(tools: Tool[], turn: Turn | undefined, cwd: string): string 
   const edited: ChatFile[] = []
   for (const tool of tools) {
     if (tool.tool === 'run')
-      lines.push(`- Ran ${inlineCode(commandLine(tool.title))}${OUTCOME[tool.state]}`)
+      lines.push(
+        `- Ran ${inlineCode(commandLine(tool.full ?? tool.detail ?? tool.title))}${OUTCOME[tool.state]}`,
+      )
     else if (tool.tool === 'agent')
       lines.push(`- Started a helper: ${tool.helper?.task ?? tool.title}${OUTCOME[tool.state]}`)
     else if (tool.tool === 'edit') {
@@ -141,6 +145,7 @@ export function chatMarkdown(chat: MarkdownChat, items: readonly ChatItem[]): st
   const about = [chat.agent, chat.model, chat.cwd ? inlineCode(chat.cwd) : ''].filter(Boolean)
   const out: string[] = [`# ${chat.title.trim() || 'Chat'}`]
   if (about.length > 0) out.push(about.join(' · '))
+  if (chat.partial) out.push('*The start of this chat is missing: it could not be read.*')
   let speaker: 'you' | 'agent' | null = null
   let tools: Tool[] = []
   const say = (who: 'you' | 'agent') => {

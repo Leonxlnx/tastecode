@@ -42,6 +42,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
+import { AskedStep } from './AskedStep'
 import { findPanel } from './findPanel'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
@@ -1229,24 +1230,27 @@ function AskBox({
                     <p className="yl-ask__said">{ask.text}</p>
                     {ask.state === 'working' &&
                       (asking ? (
-                        <div className="yl-ask__status" data-asking="">
-                          <span className="yl-ask__doing">{asking.title}</span>
-                          <button
-                            className="yl-ask__act yl-hov"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => chat && answerAsk(chat, asking.id, false)}
-                          >
-                            Deny
-                          </button>
-                          <button
-                            className="yl-ask__act"
-                            data-ink=""
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => chat && answerAsk(chat, asking.id, true)}
-                          >
-                            Allow
-                          </button>
-                        </div>
+                        <>
+                          <AskedStep step={asking} />
+                          <div className="yl-ask__status" data-asking="">
+                            <span className="yl-ask__doing">{asking.title}</span>
+                            <button
+                              className="yl-ask__act yl-hov"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => chat && answerAsk(chat, asking.id, false)}
+                            >
+                              Deny
+                            </button>
+                            <button
+                              className="yl-ask__act"
+                              data-ink=""
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => chat && answerAsk(chat, asking.id, true)}
+                            >
+                              Allow
+                            </button>
+                          </div>
+                        </>
                       ) : (
                         <div className="yl-ask__status">
                           <RunningIcon kind="chase" />

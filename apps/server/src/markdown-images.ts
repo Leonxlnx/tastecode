@@ -17,11 +17,24 @@ export function markdownImagePaths(text: string): string[] {
   return paths
 }
 
-/** An image source as an absolute path on this computer; nothing for a web address. */
+/**
+ * Another computer's file: two slashes of either kind in front (`//host/a.png`,
+ * `\\host\share\a.png`, and `/\host/share/a.png`, which Windows reads the same way), or
+ * macOS's `/net/host`. Only looking such a file up makes the system contact that host, and
+ * the address is text an agent may have copied from anywhere.
+ */
+const OTHER_COMPUTER = /^(?:[\\/]{2}|[\\/]net[\\/])/i
+
+/** Also where the system ends up on the way there: `/usr/../net/host` is `/net/host`. */
+const onOtherComputer = (file: string) =>
+  OTHER_COMPUTER.test(file) || OTHER_COMPUTER.test(path.posix.normalize(file.replaceAll('\\', '/')))
+
+/** An image source as an absolute path on this computer; nothing for a web or network address. */
 export function localImagePath(source: string): string | undefined {
   if (/^file:/i.test(source)) {
     try {
-      return fileURLToPath(source)
+      const file = fileURLToPath(source)
+      return onOtherComputer(file) ? undefined : file
     } catch {
       return undefined
     }
@@ -32,8 +45,7 @@ export function localImagePath(source: string): string | undefined {
   } catch {
     // A stray % in a real file name: the source is the path as written.
   }
-  // `//host/picture.png` is a web address without its scheme, not a path.
-  if (decoded.startsWith('//')) return undefined
+  if (onOtherComputer(decoded)) return undefined
   return path.isAbsolute(decoded) ? decoded : undefined
 }
 

@@ -558,6 +558,7 @@ export function ChatList({
               cwd: project,
               ...(agent ? { agent } : {}),
               ...(model ? { model } : {}),
+              ...(data.partial ? { partial: true } : {}),
             },
             data.items,
           )

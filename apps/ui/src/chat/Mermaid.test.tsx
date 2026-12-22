@@ -4,7 +4,15 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Markdown } from './Markdown'
 import { loadMath } from './MathFormula'
-import { clean, configFor, lightness, protectLabels, shadesOf, type Inks } from './mermaid-engine'
+import {
+  clean,
+  configFor,
+  lightness,
+  loadsSomething,
+  protectLabels,
+  shadesOf,
+  type Inks,
+} from './mermaid-engine'
 
 vi.mock('./store', () => ({ openLink: () => {} }))
 vi.mock('../host', () => ({
@@ -101,6 +109,46 @@ describe('label characters', () => {
     expect(svg.querySelector('tspan')?.textContent).toBe('Pick x₀ > 0 <b> & "q" \'s\'')
     expect(svg.querySelector('b')).toBeNull()
     expect(svg.querySelectorAll('tspan')).toHaveLength(1)
+  })
+})
+
+/** Mermaid loads these while it draws, before the drawing is cleaned. */
+const ICON = 'properties A: {"icon": "http://127.0.0.1:9/a.png"}'
+const LOADING = [
+  'flowchart LR\n  A@{ img: "file://host.example/share/a.png", label: "Chart" } --> B',
+  'flowchart LR\n  A@{ "\\x69mg": "file://host.example/share/a.png" }',
+  'flowchart LR\n  A@{ shape: rect, i%%{wrap}%%mg: "file://host.example/a.png" }',
+  'sequenceDiagram\n  participant A\n  properties A: {"icon": "file://host.example/share/a.png"}\n  A->>B: hi',
+  'stateDiagram-v2\n  classDef hot fill:url(http://127.0.0.1:9/a)\n  [*] --> A:::hot',
+  'stateDiagram-v2\n  classDef hot fill:u\\72l(http://127.0.0.1:9/a)\n  [*] --> A:::hot',
+  'C4Context\n  Person(a, "A")\n  UpdateElementStyle(a, $bgColor="url(//host.example/a.png)")',
+  // What Mermaid takes out before it reads a diagram, and the white space it steps over.
+  `%%{init: {"theme":"dark"}}%%sequenceDiagram\n  participant A\n  ${ICON}\n  A->>B: hi`,
+  `sequenceDiagram\n  participant A\n  %%{wrap}%%${ICON}\n  A->>B: hi`,
+  `sequenceDiagram\n  participant A\n\u00a0${ICON}\n  A->>B: hi`,
+  `sequenceDiagram\r  participant A\r  ${ICON}\r  A->>B: hi`,
+  `---\ntitle: "%%{init:"\n---\nsequenceDiagram\n  participant A\n  %%{wrap}%%${ICON}`,
+  `sequenceDiagram\n  participant A\n  opt x\n  A->>B: hi\n  end ${ICON}`,
+  `sequenceDiagram\n  participant A\n  ${ICON.replace(': ', ': wrap: ')}`,
+  'stateDiagram-v2\n  %%{wrap}%%classDef hot fill:u\\72l(http://127.0.0.1:9/a)\n  [*] --> A:::hot',
+  'sequenceDiagram\n  rect u\\72l(http://127.0.0.1:9/a)\n  A->>B: hi\n  end',
+]
+
+describe('a diagram that asks for something to be loaded', () => {
+  it.each(LOADING)('is seen: %s', (source) => {
+    expect(loadsSomething(source)).toBe(true)
+  })
+
+  it.each([
+    'flowchart LR\n  A@{ shape: cyl, label: "Images" } --> B["Fetch url(s)"]\n  style A fill:#eee',
+    'flowchart LR\n  A["https://example.com/a.png"] --> B["C:\\dev\\img"]\n  style B fill:#eee',
+    'flowchart LR\n  click A "https://example.com"\n  A --> B[style.css, properties: {x}]',
+    '%%{init: {"theme": "dark"}}%%\nsequenceDiagram\n  A->>B: properties\n  B->>A: url(#x)',
+    'classDiagram\n  class Img {\n    +String src\n  }',
+    'sequenceDiagram\n  %% properties A: {"icon": "a.png"} is left out\n  A->>B: PATCH properties: {name: "x"}',
+    '---\ntitle: Pages\n---\n%%{init: {"theme": "dark"}}%%\nflowchart LR\n  A["C:\\dev"] --> B\n  classDef hot fill:#eee',
+  ])('is not mistaken for an ordinary one: %s', (source) => {
+    expect(loadsSomething(source)).toBe(false)
   })
 })
 
@@ -212,6 +260,13 @@ describe('a mermaid block in a reply', () => {
     expect(page.querySelector('.f-mermaid')).toBeNull()
     expect(page.querySelector('pre')?.textContent).toContain('broken diagram')
     expect(page.textContent).not.toMatch(/error/i)
+  })
+
+  it('stays its source, never handed to Mermaid, when it names a picture to load', async () => {
+    await show(`\`\`\`mermaid\n${LOADING[0]}\n\`\`\``)
+    expect(page.querySelector('.f-mermaid')).toBeNull()
+    expect(page.querySelector('pre')?.textContent).toContain('A@{ img:')
+    expect(drawn.renders).toBe(0)
   })
 
   it('draws formulas and a diagram in the same reply', async () => {
