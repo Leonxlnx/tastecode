@@ -205,12 +205,18 @@ function notify(was: ChatSummary[], now: ChatSummary[]) {
     if (before?.state !== 'running' || chat.state === 'running') continue
     if (level === 'needs-you' && chat.state !== 'waiting') continue
     if (isMuted(chat.id)) continue
+    // A turn the agent began by itself that changed nothing is no news.
+    if (chat.state === 'idle' && chat.ended?.minor) continue
+    // What it asks, and what it answered; the bare words where the chat says neither.
+    const asks = chat.waiting?.at(-1)?.text
     const body =
       chat.state === 'waiting'
-        ? 'Needs you'
+        ? asks
+          ? `Needs you: ${asks}`
+          : 'Needs you'
         : chat.state === 'failed'
           ? 'Stopped on an error'
-          : 'Finished'
+          : (chat.ended?.said ?? 'Finished')
     showNotification(chat.title || 'New chat', body, chat.id)
   }
 }

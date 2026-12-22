@@ -2,7 +2,7 @@
  * A chat as the sidebar lists it, from the server's session (it comes inside its project in
  * `projects.list`) and from what has happened in it since that list was read.
  */
-import type { ChatKind, ChatState, ChatSummary, ChatWaiting } from '@yolren/contracts'
+import type { ChatEnding, ChatKind, ChatState, ChatSummary, ChatWaiting } from '@yolren/contracts'
 import type { DomainEvent } from '../core/dev'
 import { sourceId } from '../core/sources'
 import { activityField } from '../shell/activity'
@@ -161,6 +161,8 @@ export function summaryOf(
     kind: ChatKind | undefined
     /** Put away: listed under Archived (places.ts says which are). */
     archived: boolean
+    /** How its last turn ended (endings.ts). */
+    ended?: ChatEnding
     /** What waits for you in it (waiting.ts). */
     waiting?: ChatWaiting[]
   },
@@ -184,6 +186,7 @@ export function summaryOf(
     // What has happened since the list was read comes first, as for the state.
     ...(session.stopped === true && !more.live ? { stopped: true } : {}),
     ...(more.kind ? { kind: more.kind } : {}),
+    ...(more.ended ? { ended: more.ended } : {}),
     ...(alone ? { work: project.path } : {}),
     // The server keeps a chat's pin, so every client shows it.
     pinned: session.pinned === true,

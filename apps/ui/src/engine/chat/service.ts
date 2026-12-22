@@ -47,6 +47,7 @@ import { readImage } from './images'
 import { startOptions } from '../git/branches'
 import { sessionSourcePresentation } from '../lib/provider-presentation'
 import { createCheckpoints } from './checkpoints'
+import { createEndings } from './endings'
 import type { ShownPart } from './items'
 import { keptFailedStarts } from './failed-starts'
 import { createLocal } from './local'
@@ -288,6 +289,8 @@ export function createChatService(deps: {
   let watching = false
   let listOwed = false
 
+  /** How each chat's last turn ended (endings.ts), for its notification. */
+  const endings = createEndings()
   /** What waits for you in each chat (waiting.ts), for the overview of all of them. */
   const waiting = createWaiting({
     kept: deps.kept,
@@ -361,6 +364,7 @@ export function createChatService(deps: {
         const kind = local.kind(session.id)
         // A side chat's or the editor's asks are answered where they were asked.
         const waits = kind ? undefined : waiting.of(session.id)
+        const ended = kind ? undefined : endings.of(session.id)
         list.push(
           summaryOf(project, session, {
             id: local.uiId(session.id),
@@ -368,6 +372,7 @@ export function createChatService(deps: {
             unread: local.unread(session.id),
             kind,
             archived: places.archived(session),
+            ...(ended ? { ended } : {}),
             ...(waits ? { waiting: waits } : {}),
           }),
         )
@@ -632,6 +637,7 @@ export function createChatService(deps: {
       )
         read.stale = true
     }
+    endings.heard(threadId, event)
     const waited = waiting.heard(threadId, event)
     const changed = track(lives, threadId, event)
     if (waited && !changed) tellList()
@@ -700,6 +706,7 @@ export function createChatService(deps: {
   connection.onResync(() => {
     // What was noted from events may have missed some: the list (read again) says.
     lives.clear()
+    endings.clear()
     // So may what waits: it is read again with the list.
     waiting.clear()
     readForStatus.clear()
@@ -1761,6 +1768,7 @@ export function createChatService(deps: {
     if (!threadId) return tellList()
     projects.remove(threadId)
     lives.delete(threadId)
+    endings.forget(threadId)
     try {
       // A chat with a checkout of its own can only go once that's gone, and that only goes
       // by itself when nothing in it is uncommitted: your work is never thrown away from here.

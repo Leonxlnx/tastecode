@@ -463,6 +463,15 @@ export type ChatState = 'idle' | 'running' | 'waiting' | 'failed'
 
 export type ChatKind = 'side' | 'inline'
 
+/** How the turn that ended last in a chat went (`ChatSummary.ended`). */
+export type ChatEnding = {
+  /** The first sentence of its answer, as plain text. */
+  said?: string
+  /** The agent began it by itself (a wake-up, background work that ended) and changed no file:
+      nothing worth calling anyone for. */
+  minor?: true
+}
+
 export type ChatSummary = {
   id: string
   title: string
@@ -476,6 +485,9 @@ export type ChatSummary = {
   /** At rest after its last turn was cut when the app closed: it reads as stopped. */
   stopped?: boolean
   kind?: ChatKind
+  /** How its last turn ended, for its notification. Only where the host heard that turn end, and
+      until the next begins. */
+  ended?: ChatEnding
   /** What it's doing, finer than `state`, for the desktop shell's signals. */
   activity?: ChatActivity
   work?: string
