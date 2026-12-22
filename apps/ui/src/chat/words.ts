@@ -27,3 +27,19 @@ export function atWork(items: ChatItem[], doing: string | undefined): boolean {
   const last = items[items.length - 1]
   return last?.kind === 'thinking' && last.live === true
 }
+
+/**
+ * The steps the agent waits for now: those that run since it last wrote or thought (one it left
+ * running then is no longer what it is on, engine/chat/doing.ts). A step's row comes anew each
+ * time it prints, so the same rows mean that nothing came, whatever they show: a progress bar
+ * that rewrites its line, or a long log cut to its end, stays as long as it was.
+ */
+export function awaited(items: ChatItem[]): ChatItem[] {
+  const steps: ChatItem[] = []
+  for (let at = items.length - 1; at >= 0; at--) {
+    const item = items[at]!
+    if (item.kind === 'text' || item.kind === 'thinking' || item.kind === 'turn') break
+    if (item.kind === 'tool' && item.state === 'running') steps.push(item)
+  }
+  return steps
+}

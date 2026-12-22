@@ -34,6 +34,7 @@ vi.mock('./follow', async (original) => ({
 }))
 
 const { ChatView } = await import('./ChatView')
+const { ChatMirror } = await import('../engine/chat/mirror')
 
 const tell = (message: unknown) => act(() => heard.forEach((listener) => listener(message)))
 const state = (now: string) =>
@@ -342,6 +343,47 @@ describe('where the working line stands', () => {
       expect(stuck()).toBe('Not answering')
       await event(run('one two three'))
       expect(stuck()).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // What a row shows of these stays as long as it was, or the same.
+  it.each([
+    ['rewrites its line', '', (n: number) => `\rDownloading ${1000 + n} of 9999`],
+    ['writes the same again', '', () => '\rStill waiting'],
+    ['adds lines as wide as the last', 'ok 1000 passed\n'.repeat(4000), () => 'ok 1000 passed\n'],
+  ])('leaves a command alone that %s', async (_, printed, more) => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    try {
+      const stuck = () => page.querySelector('.yl-now__stuck')?.textContent
+      const chat = new ChatMirror({
+        cwd: '',
+        setup: { agent: 'codex', model: '', effort: '', mode: 'ask' },
+      })
+      const createdAt = 1_000_000
+      chat.apply({
+        type: 'turn.started',
+        turn: { id: 't1', threadId: 'c1', status: 'running', createdAt },
+      })
+      const item = { id: 'r1', turnId: 't1', type: 'command' as const, status: 'started' as const }
+      chat.apply({
+        type: 'item.started',
+        item: { ...item, command: 'npm run get', text: printed, createdAt },
+      })
+      const { items, info } = chat.history()
+      await history([asked('u1', 'Get it'), ...items], info)
+      chat.drain()
+      await draw()
+      for (let n = 0; n < 36; n++) {
+        await act(async () => void vi.advanceTimersByTime(20_000))
+        expect(stuck()).toBeUndefined()
+        chat.delta('r1', 't1', more(n))
+        await event(...chat.drain().events)
+      }
+      // Twelve minutes in, it goes quiet.
+      await act(async () => void vi.advanceTimersByTime(61_000))
+      expect(stuck()).toBe('Not answering')
     } finally {
       vi.useRealTimers()
     }
