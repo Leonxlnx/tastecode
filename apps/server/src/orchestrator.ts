@@ -27,6 +27,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   changedSince,
+  changedSinceRestore,
   patchSince,
   restoreSnapshot,
   takeSnapshot,
@@ -6225,6 +6226,7 @@ export class Orchestrator {
           checkpoint.seq,
           replaced.commit,
           replaced.files,
+          checkpoint.commit,
         )
         this.#releaseLater(release)
         return { undo }
@@ -6253,7 +6255,11 @@ export class Orchestrator {
     return checkoutFiles(this.#repoPath(threadId), written)
   }
 
-  /** Reverse the latest restore, including both files and conversation. */
+  /**
+   * Reverse the latest restore, including both files and conversation. Refused with nothing
+   * written when a file it would put back was edited since: only this chat's next message
+   * ends the Undo, and the edit has no other copy.
+   */
   async undoRestore(threadId: string, token: string): Promise<void> {
     return this.#withRestoreLock(threadId, async () => {
       const stored = this.#store.thread(threadId)
@@ -6261,6 +6267,15 @@ export class Orchestrator {
       if (!stored || !undo) throw new Error('restore can no longer be undone')
 
       const repoPath = this.#repoPath(threadId)
+      const edited = undo.restored
+        ? await changedSinceRestore(repoPath, undo.restored, undo.commit, undo.files)
+        : []
+      if (edited.length > 0) {
+        const more = edited.length > 3 ? ` and ${edited.length - 3} more` : ''
+        throw new Error(
+          `${edited.slice(0, 3).join(', ')}${more} changed since the restore, so nothing was undone.`,
+        )
+      }
       // The files the restore put back, and no others.
       const replaced = await this.#restoreSnapshotWithRecovery(
         threadId,

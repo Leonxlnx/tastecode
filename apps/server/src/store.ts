@@ -801,6 +801,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   // The files a restore put back, which its Undo puts back in turn. Rows written
   // before it name none: their Undo puts back the whole folder, as they did.
   { table: 'restore_undos', column: 'files_json', definition: 'TEXT' },
+  // The checkpoint the restore put back: what its Undo compares the files with.
+  { table: 'restore_undos', column: 'restored_commit', definition: 'TEXT' },
 ]
 
 type SqliteInteger = number | bigint
@@ -964,7 +966,11 @@ type RestoreUndoRow = {
   events_json: string
   checkpoints_json: string
 }
-type SnapshotCommitRow = { snapshot_commit: string; files_json: string | null }
+type SnapshotCommitRow = {
+  snapshot_commit: string
+  files_json: string | null
+  restored_commit: string | null
+}
 type MaxSequenceRow = { seq: SqliteInteger | null }
 type MinTimestampRow = { at: SqliteInteger | null }
 type ReplaySnapshotRow = { seq: SqliteInteger; payload: string }
@@ -6345,12 +6351,14 @@ export class Store {
   /**
    * Save and remove the conversation tail so a restore remains reversible.
    * `files`: the ones the restore put back, the only ones its Undo touches.
+   * `restored`: the checkpoint's own commit, which those files hold now.
    */
   saveRestoreUndo(
     threadId: string,
     seq: number,
     commit: string,
     files?: readonly string[],
+    restored?: string,
   ): string {
     const token = randomUUID()
     const events = sqliteRows<
@@ -6377,8 +6385,8 @@ export class Store {
         .prepare(
           `INSERT INTO restore_undos
              (token, thread_id, checkpoint_seq, snapshot_commit, events_json, checkpoints_json,
-              files_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              files_json, restored_commit)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           token,
@@ -6388,6 +6396,7 @@ export class Store {
           JSON.stringify(events),
           JSON.stringify(checkpoints),
           files === undefined ? null : JSON.stringify(files),
+          restored ?? null,
         )
       this.#truncateAfter(threadId, seq)
       this.#db
@@ -6412,11 +6421,18 @@ export class Store {
     )
   }
 
-  /** What a restore replaced; `files` when it put back only those (an older row: the folder). */
-  restoreUndo(threadId: string, token: string): { commit: string; files?: string[] } | undefined {
+  /**
+   * What a restore replaced; `files` when it put back only those (an older row: the folder),
+   * and `restored`, the commit it put back (an older row does not say).
+   */
+  restoreUndo(
+    threadId: string,
+    token: string,
+  ): { commit: string; files?: string[]; restored?: string } | undefined {
     const row = sqliteRow<SnapshotCommitRow>(
       this.#db.prepare(
-        `SELECT snapshot_commit, files_json FROM restore_undos WHERE thread_id = ? AND token = ?`,
+        `SELECT snapshot_commit, files_json, restored_commit FROM restore_undos
+         WHERE thread_id = ? AND token = ?`,
       ),
       threadId,
       token,
@@ -6424,7 +6440,11 @@ export class Store {
     if (!row) return undefined
     const files =
       row.files_json === null ? undefined : z.array(z.string()).parse(JSON.parse(row.files_json))
-    return { commit: row.snapshot_commit, ...(files ? { files } : {}) }
+    return {
+      commit: row.snapshot_commit,
+      ...(files ? { files } : {}),
+      ...(row.restored_commit ? { restored: row.restored_commit } : {}),
+    }
   }
 
   /**
