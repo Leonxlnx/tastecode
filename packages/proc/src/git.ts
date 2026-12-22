@@ -223,7 +223,11 @@ export async function startGit(
       checkout: options.checkout,
       git: (line, folder) =>
         collect(
-          launch([...guardedArgs([]).args, ...line], folder, folder === cwd ? env : elsewhere(env)),
+          launch([...guardedArgs([]).args, ...line], folder, {
+            ...(folder === cwd ? env : elsewhere(env)),
+            // Elsewhere the pattern of settings matches none whose name is not UTF-8.
+            LC_ALL: 'C',
+          }),
           { cwd: folder },
           line,
         ),
