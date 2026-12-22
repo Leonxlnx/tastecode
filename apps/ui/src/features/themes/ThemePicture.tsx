@@ -71,7 +71,7 @@ export function ThemePicture({
       </span>
       <span className="yl-tp__page">
         {theme.id === BUILT_IN_THEME_ID ? (
-          <OwnBackground moving={moving} />
+          <OwnBackground look={look} moving={moving} />
         ) : (
           <WallpaperPicture theme={theme} look={look} moving={moving} />
         )}
@@ -184,14 +184,15 @@ function OwnPicture({ theme, name }: { theme: Theme; name: string }) {
 }
 
 /** The app's own look has the person's own background behind it (Settings › Appearance). */
-function OwnBackground({ moving }: { moving: boolean }) {
+function OwnBackground({ look, moving }: { look: Look; moving: boolean }) {
   const cfg = useBackdrop()
   const picture = usePictureUrl()
   if (cfg.source === 'gradient')
     return (
       <span className="yl-tp__wall">
-        {moving && !cfg.still ? (
-          <GradientBackdrop look={cfg.look} alive />
+        {look === 'light' || (moving && !cfg.still) ? (
+          // By day the shader draws a pale version of its own, which no picture of it shows.
+          <GradientBackdrop look={cfg.look} alive={moving && !cfg.still} />
         ) : (
           <img src={GRADIENT_PICTURES[cfg.look]} alt="" draggable={false} data-ready="" />
         )}

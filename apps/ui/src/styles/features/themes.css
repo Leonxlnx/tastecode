@@ -708,6 +708,13 @@
   pointer-events: none;
 }
 
+/* With nothing to save it is a quiet shape, not a dull version of the accent. */
+.yl-tune__ask .yl-set__btn[data-ink]:disabled {
+  opacity: 1;
+  background: rgb(var(--yl-fg) / 6%);
+  color: var(--nd-text-3);
+}
+
 .yl-tune__note {
   display: flex;
   align-items: flex-start;
