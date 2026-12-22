@@ -340,8 +340,8 @@ type StopCause = string
 type TurnStartBarrier = {
   done: Promise<void>
   release: () => void
-  /** Fails the start: a Stop gave up on an agent that never answered it. */
-  abandon: (error: Error) => void
+  /** Set while the agent is asked: fails the start, as a Stop gives up on its answer. */
+  abandon?: (error: Error) => void
   /** The turn that agent had begun without answering, when it had. */
   abandonedTurnId?: string
   turnCompleted?: boolean
@@ -4056,19 +4056,24 @@ export class Orchestrator {
     // An undo in Changes can be put back only until the next turn.
     this.#reviewUndos.delete(threadId)
     let releaseTurnStart: () => void = () => undefined
-    let abandonTurnStart: (error: Error) => void = () => undefined
     const turnStartBarrier: TurnStartBarrier = {
       done: new Promise<void>((resolve) => {
         releaseTurnStart = resolve
       }),
       release: () => releaseTurnStart(),
-      abandon: (error) => abandonTurnStart(error),
     }
     /** The agent's answer, or the end of the wait for it when a Stop gives up on it. */
     const answered = <T>(answer: Promise<T>) =>
       new Promise<T>((resolve, reject) => {
-        abandonTurnStart = reject
-        answer.then(resolve, reject)
+        const end = (settle: () => void) => {
+          delete turnStartBarrier.abandon
+          settle()
+        }
+        turnStartBarrier.abandon = reject
+        answer.then(
+          (value) => end(() => resolve(value)),
+          (error: unknown) => end(() => reject(error)),
+        )
       })
     this.#turnStartBarriers.set(threadId, turnStartBarrier)
     const disposeGeneration = this.#disposeGeneration
@@ -5846,6 +5851,7 @@ export class Orchestrator {
     this.#drainingQueues.set(threadId, draining)
     this.#notifyQueue(threadId)
     const generation = this.#panicGeneration
+    const disposeGeneration = this.#disposeGeneration
     /** Whether the chat still has the session this prompt goes to. */
     const attached = () => {
       const current = this.#threads.get(threadId)
@@ -5912,7 +5918,8 @@ export class Orchestrator {
           else {
             this.#pushQueue(threadId)
             // A Stop that ended the start needs no word: its prompts wait for the user.
-            if (!draining.stoppedBy) this.#reportQueueNotResumed(threadId, failed)
+            if (!draining.stoppedBy && disposeGeneration === this.#disposeGeneration)
+              this.#reportQueueNotResumed(threadId, failed)
           }
         }
       }
@@ -6659,11 +6666,13 @@ export class Orchestrator {
    */
   #endStartOverdueAtStop(threadId: string): OverdueStart {
     const overdue: OverdueStart = { clear: () => clearInterval(timer) }
-    // Repeats: a prompt that is still on its way at the first deadline may start after it.
+    // Repeats: the snapshot of a large folder may still run at the first deadline, before the
+    // agent has been asked anything.
     const timer = setInterval(() => {
       const entry = this.#threads.get(threadId)
       const barrier = this.#turnStartBarriers.get(threadId)
-      if (!entry?.resumable || !barrier) return
+      const abandon = barrier?.abandon
+      if (!entry?.resumable || !abandon) return
       const why = `The agent did not answer a turn's start within ${Math.ceil(this.#stopSettleMs / 1000)} s of a Stop`
       // Some agents report the turn they begin before they answer the request for it.
       const begun = this.#settleStoppedTurn(threadId, entry)
@@ -6674,7 +6683,7 @@ export class Orchestrator {
         overdue.stopped = this.#endStoppedAgent(threadId, why)
       }
       // Ends the waits of the prompt, and with them those of the Stop.
-      barrier.abandon(new Error('it was stopped before the agent answered.'))
+      abandon(new Error('it was stopped before the agent answered.'))
     }, this.#stopSettleMs)
     timer.unref?.()
     return overdue
