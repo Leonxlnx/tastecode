@@ -191,6 +191,7 @@ export const OPENCODE_ASK_PERMISSIONS = {
 
 const OpenCodeV2SessionSchema = z.object({
   id: z.string(),
+  parentID: z.string().optional(),
   title: z.string().optional(),
   time: z.object({ created: z.number().optional() }).optional(),
 })
@@ -374,6 +375,11 @@ const SessionDataSchema = z.object({ sessionID: z.string().optional() })
 const SessionInfoSchema = z.object({
   info: z.object({ id: z.string(), parentID: z.string().optional() }),
 })
+/** 2.x says so in `session.created` alone, beside the session's id. */
+const V2SessionCreatedSchema = z.object({
+  sessionID: z.string(),
+  parentID: z.string().optional(),
+})
 const LegacySessionPropertiesSchema = z.object({
   sessionID: z.string().optional(),
   part: z.object({ sessionID: z.string().optional() }).optional(),
@@ -428,6 +434,10 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   >()
   /** The sessions of the sub-agents this chat's session started, and of theirs. */
   #childSessions = new Set<string>()
+  /** The sessions a 2.x server was asked about that are none of this chat's. */
+  #otherSessions = new Set<string>()
+  /** What a session asks while the server is asked whose it is, in order. */
+  #heldRequests = new Map<string, OpenCodeV2Event[]>()
   #replyingApprovals = new Map<string, Promise<void>>()
   /** Questions the turn waits on, with how many each asks. */
   #pendingQuestions = new Map<string, number>()
@@ -910,6 +920,8 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     this.#replyingApprovals.clear()
     this.#pendingQuestions.clear()
     this.#childSessions.clear()
+    this.#otherSessions.clear()
+    this.#heldRequests.clear()
     // A new server has its own catalog; a cached read would outlive it.
     this.#v2CatalogReads.clear()
     this.#processStop = stopped
@@ -1346,11 +1358,69 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
   /** Notes the session of a sub-agent when OpenCode says that one of this chat started it. */
   #noteChildSession(event: OpenCodeWireEvent): void {
     if (event.type !== 'session.created' && event.type !== 'session.updated') return
-    const parsed = SessionInfoSchema.safeParse('data' in event ? event.data : event.properties)
-    const { id, parentID } = parsed.success ? parsed.data.info : {}
-    if (!id || !parentID) return
-    if (parentID === this.#sessionId || this.#childSessions.has(parentID))
-      this.#childSessions.add(id)
+    if ('data' in event) {
+      const created = V2SessionCreatedSchema.safeParse(event.data)
+      if (created.success) this.#noteChild(created.data.sessionID, created.data.parentID)
+      return
+    }
+    const updated = SessionInfoSchema.safeParse(event.properties)
+    if (updated.success) this.#noteChild(updated.data.info.id, updated.data.info.parentID)
+  }
+
+  #noteChild(id: string, parentID: string | undefined): void {
+    if (parentID !== undefined && this.#isOwnSession(parentID)) this.#childSessions.add(id)
+  }
+
+  #isOwnSession(id: string): boolean {
+    return id === this.#sessionId || this.#childSessions.has(id)
+  }
+
+  /**
+   * A sub-agent that is continued after its chat was resumed sends no `session.created`, so
+   * the server is asked once whose session it is before what it asks for is dropped.
+   */
+  #holdRequest(from: string, event: OpenCodeV2Event): void {
+    const held = this.#heldRequests.get(from)
+    if (held) {
+      held.push(event)
+      return
+    }
+    if (event.type !== 'permission.asked' || this.#otherSessions.has(from)) return
+    const requests = [event]
+    this.#heldRequests.set(from, requests)
+    const signal = this.#eventController!.signal
+    void this.#findOwner(from, signal)
+      .then((own) => {
+        if (signal.aborted) return
+        if (!own) this.#otherSessions.add(from)
+        else if (!this.#streamFailure) for (const request of requests) this.#onV2Event(request)
+      })
+      .catch(() => {
+        if (!signal.aborted) this.emit('log', 'OpenCode session lookup failed')
+      })
+      .finally(() => {
+        if (this.#heldRequests.get(from) === requests) this.#heldRequests.delete(from)
+      })
+  }
+
+  /** Follows a session to the one that started it, until it is this chat's or has no parent. */
+  async #findOwner(session: string, signal: AbortSignal): Promise<boolean> {
+    const line: string[] = []
+    let id: string | undefined = session
+    while (id !== undefined && !line.includes(id)) {
+      if (this.#isOwnSession(id)) {
+        for (const child of line) this.#childSessions.add(child)
+        return true
+      }
+      line.push(id)
+      const { data }: z.infer<typeof SessionEnvelopeSchema> = await this.#v2RequestParsed(
+        `/api/session/${encodeURIComponent(id)}`,
+        { signal },
+        SessionEnvelopeSchema,
+      )
+      id = data.parentID
+    }
+    return false
   }
 
   #onEvent(event: OpenCodeWireEvent): void {
@@ -1359,8 +1429,13 @@ export class OpenCodeAdapter extends EventEmitter<Events> {
     // A sub-agent works in a session of its own. What it does stays out of this chat, but what
     // it asks waits for an answer without a limit, and the chat's turn waits for it.
     const asks = event.type.startsWith('permission.') || event.type.startsWith('question.')
-    if (from !== undefined && from !== this.#sessionId && !(asks && this.#childSessions.has(from)))
-      return
+    if (from !== undefined && from !== this.#sessionId) {
+      if (!asks) return
+      if (!this.#childSessions.has(from) || this.#heldRequests.has(from)) {
+        if ('data' in event) this.#holdRequest(from, event)
+        return
+      }
+    }
     if ('data' in event) {
       this.#onV2Event(event)
       return

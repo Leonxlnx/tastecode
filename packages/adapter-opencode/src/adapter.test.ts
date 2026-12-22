@@ -1329,24 +1329,82 @@ describe('OpenCode adapter', () => {
       }
     })
 
-    it('is answered on a v2 server in its own session', async () => {
-      const mock = await serveOpenCodeV2()
-      const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
-      try {
-        await adapter.resumeThread('opencode-session-v2', 'C:\\repo', { approval: 'full' })
-        mock.broadcast({
-          type: 'session.created',
-          data: { sessionID: 'child', info: { id: 'child', parentID: 'session-v2' } },
-        })
-        mock.broadcast({
-          type: 'permission.asked',
-          data: { id: 'permission-1', sessionID: 'child', action: 'bash', resources: ['ls'] },
-        })
-        const reply = await mock.waitFor('/api/session/child/permission/permission-1/reply')
-        expect(reply.body).toMatchObject({ decision: 'once' })
-      } finally {
-        await adapter.dispose()
+    describe('on a v2 server', () => {
+      // The fields of 2.6.7's own event: the parent stands beside the session, in no `info`.
+      const created = (sessionID: string, parentID: string): OpenCodeV2Event => ({
+        type: 'session.created',
+        data: {
+          sessionID,
+          projectID: 'project-1',
+          location: { directory: 'C:\\repo' },
+          parentID,
+          slug: 'quiet-river',
+          title: 'Child',
+          agent: 'general',
+          version: '2.6.7',
+        },
+      })
+      const asks = (id: string, sessionID: string): OpenCodeV2Event => ({
+        type: 'permission.asked',
+        data: { id, sessionID, action: 'bash', resources: ['ls'] },
+      })
+      const resumed = async (approval: 'ask' | 'full') => {
+        const mock = await serveOpenCodeV2()
+        const adapter = new OpenCodeAdapter({ baseUrl: mock.baseUrl })
+        const events: DomainEvent[] = []
+        adapter.on('event', (event) => events.push(event))
+        const thread = await adapter.resumeThread('opencode-session-v2', 'C:\\repo', { approval })
+        return { mock, adapter, events, thread }
       }
+
+      it('is answered in its own session, also one started by a sub-agent', async () => {
+        const { mock, adapter, events } = await resumed('full')
+        try {
+          mock.broadcast(created('child', 'session-v2'))
+          mock.broadcast(created('grandchild', 'child'))
+          for (const id of ['child', 'grandchild']) {
+            mock.broadcast(asks(`permission-${id}`, id))
+            const reply = await mock.waitFor(`/api/session/${id}/permission/permission-${id}/reply`)
+            expect(reply.body).toMatchObject({ decision: 'once' })
+          }
+          expect(requested(events)).toEqual([])
+        } finally {
+          await adapter.dispose()
+        }
+      })
+
+      it('is found when it goes on after a restart, which sends no session.created', async () => {
+        const { mock, adapter, events } = await resumed('ask')
+        mock.parents.set('child', 'session-v2').set('grandchild', 'child').set('other', undefined)
+        const lookups = (id: string) =>
+          mock.requests.filter((request) => request.url === `/api/session/${id}`).length
+        try {
+          mock.broadcast(asks('permission-other', 'other'))
+          await expect.poll(() => lookups('other')).toBe(1)
+          mock.broadcast(asks('permission-1', 'grandchild'))
+          // Answered elsewhere while the server is asked whose session it is.
+          mock.broadcast({
+            type: 'permission.replied',
+            data: { sessionID: 'grandchild', requestID: 'permission-1', reply: 'once' },
+          })
+          await expect.poll(() => events).toHaveLength(2)
+          expect(events).toEqual([
+            {
+              type: 'approval.requested',
+              request: expect.objectContaining({ id: 'permission-1', command: 'ls' }),
+            },
+            { type: 'approval.resolved', id: 'permission-1' },
+          ])
+
+          mock.broadcast(asks('permission-other-2', 'other'))
+          mock.broadcast(asks('permission-2', 'child'))
+          await expect.poll(() => requested(events)).toHaveLength(2)
+          expect(requested(events)[1]).toMatchObject({ id: 'permission-2' })
+          expect([lookups('other'), lookups('child')]).toEqual([1, 1])
+        } finally {
+          await adapter.dispose()
+        }
+      })
     })
   })
 
@@ -2040,6 +2098,8 @@ async function serveOpenCodeV2(
   broadcast(event: OpenCodeV2Event): void
   endStreams(): void
   waitFor(url: string): Promise<RequestRecord>
+  /** Further sessions the server knows, each with the one that started it. */
+  parents: Map<string, string | undefined>
   releaseHeldPermissionReply(): Promise<void>
   /** Serve the web UI at `/config/providers`, as opencode 2.4.0 does. */
   serveUiForConfigProviders: boolean
@@ -2070,6 +2130,7 @@ async function serveOpenCodeV2(
   let catalogFailures = 0
   let holdCatalog = false
   let configProvidersStatus: number | undefined
+  const parents = new Map<string, string | undefined>()
   const session = {
     id: 'session-v2',
     title: 'TasteCode v2 session',
@@ -2211,6 +2272,11 @@ async function serveOpenCodeV2(
     if (request.method === 'GET' && request.url === '/api/session/session-v2') {
       return json(response, { data: session })
     }
+    const known = request.url?.split('/').at(-1) ?? ''
+    if (request.method === 'GET' && parents.has(known)) {
+      const parentID = parents.get(known)
+      return json(response, { data: { ...session, id: known, ...(parentID ? { parentID } : {}) } })
+    }
     if (request.method === 'POST' && request.url === '/api/session') {
       return json(response, { data: session })
     }
@@ -2267,6 +2333,7 @@ async function serveOpenCodeV2(
         ? Promise.resolve(request)
         : new Promise((resolve) => waiters.push({ url, resolve }))
     },
+    parents,
     async releaseHeldPermissionReply() {
       if (!heldPermissionReply) return
       const finished = once(heldPermissionReply, 'finish')
