@@ -69,6 +69,7 @@ import { QueueRowActs, useQueue, waitsForYou, type Queue } from './Queued'
 import { Restored, useCheckpoints, type Points } from './Restore'
 import { chatFolder } from './folder'
 import {
+  chatNow,
   folderOf,
   doneFind,
   forkChat,
@@ -947,8 +948,10 @@ export function ChatView({
   const say = (text: string) => {
     if (info) sendMessage(id, [{ text }], info.setup)
   }
+  // The items as they are when you ask: held here, every streamed piece would make this a new
+  // function and draw every row of the chat again.
   const again = (turn: string) => {
-    if (info) void tryAgain(id, data.items, turn, info)
+    if (info) void tryAgain(id, chatNow(id).data?.items ?? [], turn, info)
   }
   const fork = (at: { before: string } | { after: string }) => {
     const made = forkChat(id, at)
