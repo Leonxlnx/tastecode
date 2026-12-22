@@ -7,6 +7,7 @@ import { createConnection } from '../core/connection'
 import type { DomainEvent, MethodName, ResultOf } from '../core/dev'
 import { createProjectsStore } from '../core/projects'
 import type { Kept, RosterStore, Source } from '../core/types'
+import { COMMAND_HOLDS_MS } from '../shell/background'
 import { createChatService, FLUSH_MS, picks, STARTED_MS } from './service'
 
 type Projects = ResultOf<'projects.list'>['projects']
@@ -242,6 +243,40 @@ describe('chat.watch', () => {
         archived: false,
       },
     ])
+  })
+
+  it('says what a chat goes on with after its turn, and by itself when a command grew old', async () => {
+    const rests = session({
+      id: 'th-rests',
+      background: {
+        agents: 0,
+        commands: 1,
+        since: 5,
+        newestCommandAt: Date.now() - COMMAND_HOLDS_MS + 60_000,
+      },
+      lostBackground: { count: 1, names: ['pnpm test'] },
+      writingBeside: ['th-1'],
+    })
+    const { service, of, asked } = engine({
+      'projects.list': () => ({
+        projects: [{ ...PROJECTS[0]!, sessions: [...PROJECTS[0]!.sessions, rests] }],
+      }),
+    })
+    service.handle({ type: 'chat.watch' })
+    await wait()
+    const listed = () =>
+      of('chat.list')
+        .at(-1)
+        ?.chats.find((chat) => chat.id === 'th-rests')
+    expect(listed()).toMatchObject({
+      background: { agents: 0, commands: 1, since: 5, busy: true },
+      lost: { count: 1, names: ['pnpm test'] },
+      beside: ['th-1'],
+    })
+    const reads = asked('projects.list').length
+    await wait(61_000)
+    expect(listed()?.background?.busy).toBe(false)
+    expect(asked('projects.list')).toHaveLength(reads)
   })
 
   it('lists a chat the server settled by itself as not put away, one you archived as archived', async () => {

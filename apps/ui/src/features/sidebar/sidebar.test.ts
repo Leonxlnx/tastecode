@@ -37,6 +37,27 @@ describe('listed', () => {
     expect(listed(summary({ id: 'd', stopped: true, state: 'failed' })).status).toBe('failed')
     expect(listed(summary({ id: 'e', unread: true })).status).toBe('ready')
   })
+
+  it('keeps a chat at work while its helpers go on after the turn', () => {
+    const status = (over: Partial<ChatSummary>) => listed(summary({ id: 'a', ...over })).status
+    const helpers = { agents: 1, commands: 0, since: 1, busy: true }
+    expect(status({ background: helpers })).toBe('running')
+    expect(status({ background: helpers, unread: true })).toBe('running')
+    // What asks for you comes first.
+    expect(status({ background: helpers, state: 'waiting' })).toBe('waiting')
+    expect(status({ background: helpers, state: 'failed' })).toBe('failed')
+    // A command says less than an answer you have not read, and nothing once it is old.
+    const command = { agents: 0, commands: 1, since: 1, newestCommandAt: 1, busy: true }
+    expect(status({ background: command, unread: true })).toBe('ready')
+    expect(status({ background: command })).toBe('running')
+    expect(status({ background: { ...command, busy: false } })).toBe('idle')
+  })
+
+  it('reads a chat whose background work was lost as stopped', () => {
+    expect(listed(summary({ id: 'a', lost: { count: 1, names: ['pnpm test'] } })).status).toBe(
+      'stopped',
+    )
+  })
 })
 
 describe('pinsOf', () => {

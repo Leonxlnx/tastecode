@@ -29,6 +29,15 @@ export type Chat = {
   archived?: boolean
 }
 
+/** What its row says. Helpers that go on after its turn keep it at work; a command does once
+    the answer before it was read. Work that was lost reads as a turn cut off does. */
+function statusOf(chat: ChatSummary): ChatStatus {
+  if (chat.state !== 'idle') return chat.state
+  if (chat.background?.agents || (chat.background?.busy && !chat.unread)) return 'running'
+  if (chat.stopped || chat.lost) return 'stopped'
+  return chat.unread ? 'ready' : 'idle'
+}
+
 export function listed(chat: ChatSummary): Chat {
   return {
     id: chat.id,
@@ -36,14 +45,7 @@ export function listed(chat: ChatSummary): Chat {
     project: chat.cwd,
     created: chat.created,
     updated: chat.updated,
-    status:
-      chat.state === 'idle'
-        ? chat.stopped
-          ? 'stopped'
-          : chat.unread
-            ? 'ready'
-            : 'idle'
-        : chat.state,
+    status: statusOf(chat),
     ...(chat.agent ? { agent: chat.agent } : {}),
     real: true,
     ...(chat.pinned === undefined ? {} : { pinned: chat.pinned }),

@@ -16,6 +16,7 @@ import type {
 import { isTalk } from '../features/subagents/talk'
 import { host, request } from '../host'
 import { PRODUCT_NAME } from '../product'
+import { finishedWords } from './background-words'
 import { armedNow, disarmResume } from './resume'
 
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())
@@ -184,22 +185,54 @@ export async function testNotification() {
   )
 }
 
-function notify(was: ChatSummary[], now: ChatSummary[]) {
-  if (!state.known || document.hasFocus()) return
+/** An agent whose helpers end begins a turn of its own within moments, and that one's end is the
+    news: "Finished" waits this long for it. */
+export const HELPERS_SETTLE_MS = 5_000
+/** Chats whose turn ended while helpers went on. "Finished" is owed once those are done; the
+    timer runs from then. */
+const finishOwed = new Map<string, ReturnType<typeof setTimeout> | undefined>()
+
+const helping = (chat: ChatSummary) => (chat.background?.agents ?? 0) > 0
+
+function tellOf(chat: ChatSummary) {
+  if (document.hasFocus()) return
   const level = notifyLevel()
-  if (level === 'off') return
+  if (level === 'off' || (level === 'needs-you' && chat.state !== 'waiting')) return
+  const body =
+    chat.state === 'waiting'
+      ? 'Needs you'
+      : chat.state === 'failed'
+        ? 'Stopped on an error'
+        : finishedWords(chat.background)
+  showNotification(chat.title || 'New chat', body, chat.id)
+}
+
+function notify(was: ChatSummary[], now: ChatSummary[]) {
+  if (!state.known) return
+  const held = new Map(was.map((chat) => [chat.id, chat]))
   for (const chat of now) {
     if (chat.kind) continue
-    const before = was.find((one) => one.id === chat.id)
-    if (before?.state !== 'running' || chat.state === 'running') continue
-    if (level === 'needs-you' && chat.state !== 'waiting') continue
-    const body =
-      chat.state === 'waiting'
-        ? 'Needs you'
-        : chat.state === 'failed'
-          ? 'Stopped on an error'
-          : 'Finished'
-    showNotification(chat.title || 'New chat', body, chat.id)
+    if (finishOwed.has(chat.id) && (chat.state !== 'idle' || helping(chat))) {
+      clearTimeout(finishOwed.get(chat.id))
+      if (chat.state === 'idle') finishOwed.set(chat.id, undefined)
+      else finishOwed.delete(chat.id)
+    }
+    const before = held.get(chat.id)?.state
+    if (before === 'running' && chat.state !== 'running') {
+      if (chat.state === 'idle' && helping(chat)) finishOwed.set(chat.id, undefined)
+      else tellOf(chat)
+    } else if (before === 'idle' && chat.state === 'waiting') {
+      // A helper that goes on after the turn asks for something.
+      tellOf(chat)
+    } else if (finishOwed.has(chat.id) && !finishOwed.get(chat.id) && !helping(chat))
+      finishOwed.set(
+        chat.id,
+        setTimeout(() => {
+          finishOwed.delete(chat.id)
+          const at = state.chats.find((one) => one.id === chat.id)
+          if (at) tellOf(at)
+        }, HELPERS_SETTLE_MS),
+      )
   }
 }
 

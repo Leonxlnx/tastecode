@@ -1,6 +1,7 @@
 import type { HostMessage } from '@yolren/contracts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Connection, ServerProject } from '../core/types'
+import { COMMAND_HOLDS_MS } from './background'
 import { createShellService, serverRunningCount, STOP_TURNS_TIMEOUT_MS } from './service'
 
 type Session = ServerProject['sessions'][number]
@@ -63,6 +64,24 @@ describe('serverRunningCount', () => {
       project([session({ id: 'a', running: true, status: 'working' })]),
     ]
     expect(serverRunningCount(projects)).toBe(4)
+  })
+
+  it('counts a chat whose helpers go on after its turn, and one whose command is still young', () => {
+    const now = 10 * COMMAND_HOLDS_MS
+    const command = (newestCommandAt: number) => ({
+      agents: 0,
+      commands: 1,
+      since: 1,
+      newestCommandAt,
+    })
+    const count = (over: Partial<Session>) =>
+      serverRunningCount([project([session({ id: 'a', ...over })])], now)
+    expect(count({ background: { agents: 2, commands: 0, since: 1 } })).toBe(1)
+    expect(count({ background: command(now - COMMAND_HOLDS_MS + 1) })).toBe(1)
+    // A local server started this morning holds no update back.
+    expect(count({ background: command(now - COMMAND_HOLDS_MS) })).toBe(0)
+    // Once, however many reasons a chat has.
+    expect(count({ running: true, background: command(now) })).toBe(1)
   })
 })
 
