@@ -51,6 +51,20 @@ test('an isolated stack has free ports and folders of its own', async () => {
   }
 })
 
+test('an isolated stack started inside the running app does not take the ports it inherited', async () => {
+  const ports = [51_001, 51_002]
+  const stack = await devStack({
+    isolated: true,
+    root,
+    env: { HARNESS_PORT: '4311', HARNESS_UI_PORT: '5184' },
+    pickPort: () => ports.shift(),
+  })
+  assert.deepEqual([stack.serverPort, stack.uiPort], [51_001, 51_002])
+  assert.equal(stack.env.HARNESS_PORT, '51001')
+  assert.equal(stack.env.HARNESS_UI_PORT, '51002')
+  assert.equal(stack.env.VITE_HARNESS_SERVER_URL, 'ws://127.0.0.1:51001')
+})
+
 test('a free port can be listened on', async () => {
   const port = await freePort()
   const server = net.createServer()

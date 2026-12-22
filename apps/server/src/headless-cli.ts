@@ -1,6 +1,6 @@
 import process from 'node:process'
 import { PRODUCT_NAME } from '@harness/contracts'
-import { DEFAULT_PORT } from './server-config.js'
+import { DEFAULT_PORT, takeServerAddress } from './server-config.js'
 
 type CliOptions = {
   command: 'serve' | 'help'
@@ -24,6 +24,7 @@ export async function runHeadlessCli(
 
   const { takeEdition } = await import('./provider-edition.js')
   takeEdition(process.env)
+  const { rendererOrigin = 'file://' } = takeServerAddress(env)
   const { startServer } = await import('./server.js')
   const server = startServer({
     port: options.port,
@@ -31,7 +32,7 @@ export async function runHeadlessCli(
     accessToken: env['HARNESS_ACCESS_TOKEN'],
     // No renderer runs beside a headless server. Trusting the dev renderer's
     // port would admit whatever page happens to answer there.
-    rendererOrigin: env['HARNESS_RENDERER_ORIGIN'] ?? 'file://',
+    rendererOrigin,
   })
   installShutdownHandlers(server)
   process.stdout.write(`${PRODUCT_NAME} is running without the desktop app.\n`)

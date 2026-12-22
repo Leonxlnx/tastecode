@@ -1,10 +1,14 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ close: vi.fn(), nodeModeAtStart: undefined as unknown }))
+const mocks = vi.hoisted(() => ({
+  close: vi.fn(),
+  nodeModeAtStart: undefined as unknown,
+  options: undefined as { port?: number; rendererOrigin?: string } | undefined,
+}))
 vi.mock('./server.js', () => ({
-  DEFAULT_PORT: 4311,
-  startServer: () => {
+  startServer: (options: { port?: number; rendererOrigin?: string }) => {
+    mocks.options = options
     mocks.nodeModeAtStart = process.env['ELECTRON_RUN_AS_NODE']
     return { close: mocks.close }
   },
@@ -132,5 +136,30 @@ describe('server main startup', () => {
     await import('./main.js')
     expect(mocks.nodeModeAtStart).toBeUndefined()
     expect(process.env['ELECTRON_RUN_AS_NODE']).toBeUndefined()
+  })
+
+  it('leaves its own addresses to no agent or terminal it starts', async () => {
+    // `pnpm dev --isolated` in a terminal of the app took the app's port from here.
+    const addresses = {
+      HARNESS_PORT: '4555',
+      HARNESS_RENDERER_ORIGIN: 'http://127.0.0.1:5555',
+      HARNESS_UI_PORT: '5555',
+      VITE_HARNESS_SERVER_URL: 'ws://127.0.0.1:4555',
+    }
+    for (const [name, value] of Object.entries(addresses)) vi.stubEnv(name, value)
+    await import('./main.js')
+    expect(mocks.options).toMatchObject({
+      port: 4555,
+      rendererOrigin: 'http://127.0.0.1:5555',
+    })
+    for (const name of Object.keys(addresses)) expect(process.env[name]).toBeUndefined()
+  })
+
+  it('uses the default port, and the default origin, when none is named', async () => {
+    vi.stubEnv('HARNESS_PORT', undefined)
+    vi.stubEnv('HARNESS_RENDERER_ORIGIN', undefined)
+    await import('./main.js')
+    expect(mocks.options?.port).toBe(4311)
+    expect(mocks.options).not.toHaveProperty('rendererOrigin')
   })
 })

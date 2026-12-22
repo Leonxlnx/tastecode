@@ -206,7 +206,9 @@ credentials. Quitting asks the server to shut down over IPC (`{ type: 'harness:s
 so it flushes streamed text and closes the store; the desktop force-stops it only after three
 seconds. A crashed renderer reloads once on its own and then offers a Reload dialog instead of
 looping. The packaged server takes its port from the renderer's compiled CSP, so a stray
-`HARNESS_PORT` cannot split the two.
+`HARNESS_PORT` cannot split the two. The server also removes its own addresses from its
+environment once it has read them: agents and terminals inherit the rest, and a second server
+started from one of them would take this app's port for its own.
 
 Durable user data never lives in the OS temp folder, which the system may clean at any time.
 Pasted attachments are written under the app's data folder, because chat history keeps their

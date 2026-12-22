@@ -169,7 +169,6 @@ export function sideReclaimScope(requestId: string): string | undefined {
   const view = /^side-reclaim:([\w-]+)\/\d+$/.exec(requestId)?.[1]
   return view ? `side-view:${view}` : undefined
 }
-export { DEFAULT_PORT } from './server-config.js'
 
 const startupStartedAt = Number(process.env['HARNESS_STARTUP_STARTED_AT'])
 const startupMilestones = new Set<string>()

@@ -23,8 +23,8 @@ pnpm dev
 
 `pnpm dev` starts the server (`127.0.0.1:4311`), the interface (`127.0.0.1:5184`) and the desktop
 window from the sources. Beside the installed app or a second checkout, run
-`pnpm dev --isolated`: it takes free ports and keeps its own data. `HARNESS_PORT` and
-`HARNESS_UI_PORT` choose the ports yourself.
+`pnpm dev --isolated`: it always takes free ports and keeps its own data. For a plain `pnpm dev`,
+`HARNESS_PORT` and `HARNESS_UI_PORT` choose the ports.
 
 To work on the interface without the desktop app, the local server or a provider sign-in, set
 `VITE_ENGINE_TRANSPORT=demo`, run `pnpm --filter @harness/ui dev` and open

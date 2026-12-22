@@ -32,11 +32,14 @@ export async function freePort() {
  * The ports are fixed, so a new `pnpm dev` replaces this checkout's previous one. With
  * `isolated` the stack picks free ports and keeps its data, its config and its window in a
  * folder of the checkout: it runs beside another stack and beside the installed app.
- * HARNESS_PORT and HARNESS_UI_PORT choose a port in both cases.
+ *
+ * HARNESS_PORT and HARNESS_UI_PORT choose the ports of a plain stack only. A terminal or an
+ * agent inside a running app may have inherited them from it, and there they name the very
+ * ports an isolated stack has to stay away from.
  */
 export async function devStack({ isolated = false, env = {}, root, pickPort = freePort }) {
-  const serverPort = portFrom(env, 'HARNESS_PORT') ?? (isolated ? await pickPort() : SERVER_PORT)
-  const uiPort = portFrom(env, 'HARNESS_UI_PORT') ?? (isolated ? await pickPort() : UI_PORT)
+  const serverPort = isolated ? await pickPort() : (portFrom(env, 'HARNESS_PORT') ?? SERVER_PORT)
+  const uiPort = isolated ? await pickPort() : (portFrom(env, 'HARNESS_UI_PORT') ?? UI_PORT)
   if (serverPort === uiPort) throw new Error('HARNESS_PORT and HARNESS_UI_PORT must differ.')
   const uiUrl = `http://127.0.0.1:${uiPort}`
   const data = path.join(root, 'node_modules', '.cache', 'tastecode', 'isolated-dev')
