@@ -17,6 +17,8 @@ const server = vi.hoisted(() => ({
   /** What is new since then is asked, and nothing answers. */
   lost: false,
   items: [] as ChatItem[],
+  since: '',
+  whole: '',
 }))
 const told = (path: string): SeenFile => {
   const id = server.disk[path]!
@@ -41,7 +43,7 @@ vi.mock('../host', () => ({
       removed: 1,
     })),
   }),
-  readPatch: async () => ({ patch: '@@ -1,2 +1,2 @@\n one\n-old\n+whole\n' }),
+  readPatch: async () => ({ patch: server.whole }),
   request: async (make: (id: string) => ClientMessage, reply: string) => {
     const message = make('q')
     if (server.mute && reply === 'chat.seenFiles') return { type: reply, id: 'q' }
@@ -55,8 +57,7 @@ vi.mock('../host', () => ({
       return { type: reply, id: 'q', files: named.map(told) }
     }
     if (message.type === 'chat.since' && server.lost) return new Promise(() => {})
-    if (message.type === 'chat.since')
-      return { type: reply, id: 'q', patch: '@@ -1,1 +1,1 @@\n-seen\n+since\n' }
+    if (message.type === 'chat.since') return { type: reply, id: 'q', patch: server.since }
     return { type: reply, id: 'q', files: [] }
   },
 }))
@@ -125,6 +126,9 @@ beforeEach(async () => {
   server.mute = false
   server.lost = false
   server.items = []
+  server.since = '@@ -1,1 +1,1 @@\n-seen\n+since\n'
+  server.whole = '@@ -1,2 +1,2 @@\n one\n-old\n+whole\n'
+  localStorage.clear()
   place = document.createElement('div')
   document.body.append(place)
   root = createRoot(place)
@@ -195,6 +199,70 @@ describe('New', () => {
     await press('Take back')
     expect(server.seen).toEqual({})
     expect(listed()).toHaveLength(3)
+  })
+})
+
+describe('a comment on a line', () => {
+  const type = async (text: string) => {
+    const field = $$('.f-review-box textarea')[0] as HTMLTextAreaElement
+    const proto = Object.getPrototypeOf(field) as object
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(field, text)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  /** The line the open box, or a kept comment, stands under. */
+  const over = (selector: string) =>
+    $$(selector)[0]?.previousElementSibling?.querySelector('.yl-diff__text')?.textContent
+  const quoted = () => $$('.f-review-where').map((one) => one.textContent)
+
+  beforeEach(() => {
+    server.seen = { 'a.ts': 'a0' }
+    // What was seen: one, whole, gone. What is there now: one, whole, since.
+    server.since = '@@ -2,2 +2,2 @@\n whole\n-gone\n+since\n'
+    server.whole = '@@ -1,3 +1,3 @@\n one\n-old\n-older\n+whole\n+since\n'
+    window.dispatchEvent(new StorageEvent('storage', { key: null }))
+  })
+
+  it('stays with its line when the whole diff is shown', async () => {
+    await draw()
+    await row('a.ts')
+    await press('Comment on line 3')
+    // The removed line and the new one are both a line 3; the first is the removed one.
+    await press('Cancel')
+    await act(async () => $$('.f-review-n').at(-1)!.click())
+    await type('Say since when')
+    expect(over('.f-review-box')).toBe('since')
+    await press('Show all')
+    expect(over('.f-review-box')).toBe('since')
+    expect(quoted()).toEqual(['Line 3'])
+    await press('Comment')
+    expect(over('.f-review-card')).toBe('since')
+    const kept = JSON.parse(localStorage.getItem('yolren.review')!)
+    expect(kept.c1.comments).toMatchObject([
+      { file: 'a.ts', text: 'Say since when', lines: [{ kind: 'add', n: 3, text: 'since' }] },
+    ])
+    await press('Only what’s new')
+    expect(over('.f-review-card')).toBe('since')
+  })
+
+  it('keeps its words and its line when that line is not drawn, and is not put under another', async () => {
+    await draw()
+    await row('a.ts')
+    await press('Comment on line 3')
+    await type('Why is this gone?')
+    expect(over('.f-review-box')).toBe('gone')
+    // Line 3 before the chat was another one ("older").
+    await press('Show all')
+    expect(($$('.f-review-box textarea')[0] as HTMLTextAreaElement).value).toBe('Why is this gone?')
+    expect($$('.f-review-box')[0]!.nextElementSibling).toBeNull()
+    expect(quoted()).toEqual(['Removed line 3'])
+    await press('Comment')
+    expect($$('.f-review-card')[0]!.nextElementSibling).toBeNull()
+    const kept = JSON.parse(localStorage.getItem('yolren.review')!)
+    expect(kept.c1.comments[0].lines).toEqual([{ kind: 'del', n: 3, text: 'gone' }])
+    await press('Only what’s new')
+    expect(over('.f-review-card')).toBe('gone')
   })
 })
 
