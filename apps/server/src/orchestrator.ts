@@ -1152,6 +1152,7 @@ export class Orchestrator {
         write: (value) => this.#store.setModelListSnapshot(value),
       },
       binary: handlers.providerBinary,
+      onBinaryChanged: (provider) => this.#controls.cliChanged(provider),
     })
     this.#providerBinary = handlers.providerBinary
     this.#defaultScope = {
@@ -1218,6 +1219,7 @@ export class Orchestrator {
       snapshot: snapshot('models'),
       // Every account runs the same CLI, so its lists follow the same binary.
       binary: this.#providerBinary,
+      onBinaryChanged: () => controls.cliChanged(provider),
     })
     return { accountId, controls, modelLists, modelListAccounts: new Map() }
   }

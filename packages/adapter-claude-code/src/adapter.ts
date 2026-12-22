@@ -1431,9 +1431,12 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
    * Ask the installed Claude runtime for its live model inventory without
    * sending a prompt. With `refresh`, the caller already holds a list it keeps
    * when this fails, so a discovery that cannot answer rejects instead of
-   * answering with the catalog.
+   * answering with the catalog. `notLive` hears of an answer that is not the
+   * runtime's own, so the caller asks again soon.
    */
-  async listModels(options: { refresh?: boolean } = {}): Promise<Model[]> {
+  async listModels(
+    options: { refresh?: boolean; notLive?: (() => void) | undefined } = {},
+  ): Promise<Model[]> {
     const abort = new AbortController()
     const query = this.#createQuery({
       prompt: waitForAbort(abort.signal),
@@ -1451,12 +1454,14 @@ export class ClaudeCodeAdapter extends EventEmitter<ClaudeAdapterEvents> {
       const previous = lastDiscoveredClaudeModels.get(discoveryKey)
       if (previous) {
         this.#log(`Claude model discovery kept the last live list: ${reason}`)
+        options.notLive?.()
         return previous
       }
       // The caller's list may come from an earlier launch with the live alias
       // ids, which the catalog's versioned ids would replace.
       if (options.refresh) throw new Error(`Claude model discovery did not answer: ${reason}`)
       this.#log(`Claude model discovery fell back to known values: ${reason}`)
+      options.notLive?.()
       return CLAUDE_MODELS
     }
     // Settled outside the try, so a refresh that rejects is not caught as a

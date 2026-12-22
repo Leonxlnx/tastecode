@@ -15,6 +15,12 @@ export type ModelListRead = {
    * cannot reach its CLI should fail rather than answer with built-in values.
    */
   refresh: boolean
+  /**
+   * Said by a read that answers without having heard from its CLI (built-in
+   * values, an earlier answer): the answer serves, but it is read again soon
+   * instead of counting as the list of today.
+   */
+  notLive?: (() => void) | undefined
 }
 
 export type ModelListCacheOptions = {
@@ -46,6 +52,8 @@ export type ModelListCacheOptions = {
    * `maxKeptMs`, while it is read again in the background.
    */
   binary?: ((provider: ProviderId) => Promise<string | undefined>) | undefined
+  /** Another binary answers for the provider now than the one that listed its models. */
+  onBinaryChanged?: ((provider: ProviderId) => void) | undefined
   maxKeptMs?: number | undefined
   now?: (() => number) | undefined
 }
@@ -71,8 +79,14 @@ type Entry = {
   binaryConfirmed?: boolean | undefined
   /** Restored from the last launch and older than `maxStaleMs`: answers only once confirmed. */
   needsBinary?: boolean | undefined
-  /** The comparison of a restored list's binary with the installed one, once per launch. */
+  /** The comparison of the list's binary with the installed one, while it runs or until it is used. */
   binaryCheck?: Promise<void> | undefined
+  /** `value` did not come from the CLI, so it is not kept for the next launch. */
+  builtIn?: boolean | undefined
+  /** Someone was answered with a failure or a list this cache never held: a list that comes is news. */
+  owed?: boolean | undefined
+  /** The failed first read was already repeated once by itself. */
+  retried?: boolean | undefined
 }
 
 export const MODEL_LIST_FRESH_MS = 10 * 60_000
@@ -106,14 +120,16 @@ const SnapshotListSchema = z.object({
  * replaces it; when that read changes the list, `onChanged` tells the clients
  * to ask again. A failed read is never stored: a request without a usable
  * answer reads again, and one that still has an answer keeps it for up to a
- * day, so a slow or failing CLI cannot take away a known list. The last good
+ * day, so a slow or failing CLI cannot take away a known list. A first read
+ * that failed is repeated once by itself, and `onChanged` tells of its list.
+ * The last good
  * lists are kept in `snapshot`, so the next launch answers from them. A saved
  * list is as fresh as its age says: one read minutes before a restart is not
  * read again, and older ones are read again one by one once launch work settled.
  * A provider's own list is saved with the binary that listed it (`binary`): an
- * update to another binary reads it again at once, and while the binary stays
- * the same its list answers past a day, so a launch after a day off does not
- * wait for every listing process.
+ * update to another binary reads it again at once, also when the user ran it in
+ * a terminal of their own, and while the binary stays the same its list answers
+ * past a day, so a launch after a day off does not wait for every listing process.
  */
 export class ModelListCache {
   readonly #options: ModelListCacheOptions
@@ -161,7 +177,14 @@ export class ModelListCache {
       const age = now - entry.listedAt
       // `listedAt` is when the provider answered, in this launch or the last
       // one, so a list read minutes before a restart is still fresh.
-      if (age >= 0 && age < this.#freshMs && !entry.stale) return Promise.resolve(entry.value)
+      if (age >= 0 && age < this.#freshMs && !entry.stale) {
+        // Looked up in process: a CLI the user updated themselves lists other models.
+        if (!entry.restored && entry.binary !== undefined)
+          entry.binaryCheck ??= this.#checkBinary(entry).finally(() => {
+            entry.binaryCheck = undefined
+          })
+        return Promise.resolve(entry.value)
+      }
       const keptMs = entry.binaryConfirmed ? this.#maxKeptMs : this.#maxStaleMs
       if (age >= 0 && age < keptMs) {
         this.#refreshInBackground(entry, now)
@@ -213,8 +236,13 @@ export class ModelListCache {
       entry.restored = false
       clearTimeout(entry.refreshTimer)
       entry.refreshTimer = undefined
-      entry.reading = undefined
       entry.failedAt = undefined
+      entry.retried = false
+      if (!entry.reading) continue
+      // Its callers get what it read before the change, and nobody may ask again.
+      entry.reading = undefined
+      entry.owed = true
+      this.#refresh(entry)
     }
   }
 
@@ -298,7 +326,7 @@ export class ModelListCache {
     const store = this.#options.snapshot
     if (!store) return
     const lists = [...this.#entries.values()].flatMap((entry) =>
-      entry.value !== undefined && entry.value.length <= MAX_PERSISTED_MODELS
+      entry.value !== undefined && !entry.builtIn && entry.value.length <= MAX_PERSISTED_MODELS
         ? [
             {
               provider: entry.provider,
@@ -318,7 +346,7 @@ export class ModelListCache {
   }
 
   /**
-   * Compares a restored list's binary with the one installed now. The same one
+   * Compares a list's binary with the one installed now. The same one
    * keeps the list for up to `maxKeptMs`. Another one (an update) reads the
    * list again at once; a list older than a day that cannot be confirmed is
    * dropped, so its next request waits for the provider as it did before.
@@ -347,8 +375,9 @@ export class ModelListCache {
     // Not knowing the binary changes nothing for a list younger than a day.
     if (installed === undefined) return
     this.#options.onLog?.(
-      `Reading the ${describe(entry)} model list again: its CLI changed since the last launch.`,
+      `Reading the ${describe(entry)} model list again: its CLI changed since it was listed.`,
     )
+    this.#options.onBinaryChanged?.(entry.provider)
     entry.version += 1
     entry.stale = true
     entry.restored = false
@@ -390,12 +419,25 @@ export class ModelListCache {
 
   #refresh(entry: Entry): void {
     void this.#read(entry).catch((error: unknown) => {
+      const reason = error instanceof Error ? error.message : String(error)
       this.#options.onLog?.(
-        `Kept the last ${describe(entry)} model list; refreshing it failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        entry.value === undefined
+          ? `Could not read the ${describe(entry)} model list: ${reason}`
+          : `Kept the last ${describe(entry)} model list; refreshing it failed: ${reason}`,
       )
     })
+  }
+
+  /** A CLI too slow at launch is asked once more by itself; later requests ask as usual. */
+  #retryOnce(entry: Entry): void {
+    if (entry.retried || entry.refreshTimer) return
+    entry.retried = true
+    entry.refreshTimer = setTimeout(() => {
+      entry.refreshTimer = undefined
+      if (this.#entries.get(entryKey(entry.provider, entry.agent)) !== entry) return
+      if (!entry.reading) this.#refresh(entry)
+    }, this.#retryMs)
+    entry.refreshTimer.unref?.()
   }
 
   #read(entry: Entry): Promise<Model[]> {
@@ -412,17 +454,40 @@ export class ModelListCache {
             .then(() => this.#options.binary?.(entry.provider))
             .catch(() => undefined)
         : undefined
+    let live = true
     const reading = Promise.resolve()
       .then(() =>
-        this.#options.list(entry.provider, entry.agent, { refresh: previous !== undefined }),
+        this.#options.list(entry.provider, entry.agent, {
+          refresh: previous !== undefined,
+          notLive: () => {
+            live = false
+          },
+        }),
       )
       .then(
         (models) => {
+          if (current() && !live) {
+            entry.failedAt = this.#now()
+            if (previous !== undefined) return previous
+            entry.value = models
+            entry.listedAt = this.#now()
+            entry.stale = true
+            entry.builtIn = true
+            this.#retryOnce(entry)
+            return models
+          }
           if (current()) {
+            const owed = entry.owed === true
+            clearTimeout(entry.refreshTimer)
+            entry.refreshTimer = undefined
             entry.value = models
             entry.listedAt = this.#now()
             entry.stale = false
             entry.restored = false
+            entry.builtIn = false
+            entry.owed = false
+            entry.retried = false
+            entry.binaryCheck = undefined
             entry.failedAt = undefined
             entry.binary = undefined
             entry.binaryConfirmed = false
@@ -434,14 +499,20 @@ export class ModelListCache {
               entry.binaryConfirmed = true
               this.#persist()
             })
-            if (previous !== undefined && !isDeepStrictEqual(previous, models)) {
+            if (previous === undefined ? owed : !isDeepStrictEqual(previous, models)) {
               this.#options.onChanged?.(entry.provider, entry.agent)
             }
           }
           return models
         },
         (error: unknown) => {
-          if (current()) entry.failedAt = this.#now()
+          if (current()) {
+            entry.failedAt = this.#now()
+            if (previous === undefined) {
+              entry.owed = true
+              this.#retryOnce(entry)
+            }
+          }
           throw error
         },
       )

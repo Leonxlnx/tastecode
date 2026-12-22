@@ -3247,7 +3247,9 @@ describe('Claude Agent SDK session', () => {
       const cold = adapterFor(freshEnvironment(), async () => {
         throw new Error('Claude model discovery timed out')
       })
-      expect(await cold.adapter.listModels()).toEqual(CLAUDE_MODELS)
+      const notLive = vi.fn()
+      expect(await cold.adapter.listModels({ notLive })).toEqual(CLAUDE_MODELS)
+      expect(notLive).toHaveBeenCalledOnce()
       expect(cold.logs).toEqual([
         'Claude model discovery fell back to known values: Error: Claude model discovery timed out',
       ])
@@ -3271,11 +3273,14 @@ describe('Claude Agent SDK session', () => {
       empty.adapter.dispose()
 
       const live = adapterFor(environment, async () => aliases)
-      const listed = await live.adapter.listModels({ refresh: true })
+      const notLive = vi.fn()
+      const listed = await live.adapter.listModels({ refresh: true, notLive })
+      expect(notLive).not.toHaveBeenCalled()
       live.adapter.dispose()
       const stalled = adapterFor(environment, async () => [])
       // Once this process has a live answer, a refresh keeps it.
-      await expect(stalled.adapter.listModels({ refresh: true })).resolves.toEqual(listed)
+      await expect(stalled.adapter.listModels({ refresh: true, notLive })).resolves.toEqual(listed)
+      expect(notLive).toHaveBeenCalledOnce()
       stalled.adapter.dispose()
     })
   })

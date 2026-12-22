@@ -1,6 +1,10 @@
 import type { Model, ProviderId } from '@harness/contracts'
 import { describe, expect, it, vi } from 'vitest'
-import { ModelListCache, type ModelListCacheOptions } from './model-list-cache.js'
+import {
+  ModelListCache,
+  type ModelListCacheOptions,
+  type ModelListRead,
+} from './model-list-cache.js'
 
 function model(id: string): Model {
   return { id, displayName: id, isDefault: false, reasoningEfforts: [], serviceTiers: [] }
@@ -11,14 +15,18 @@ type Pending = {
   agent: string | undefined
   resolve: (models: Model[]) => void
   reject: (error: Error) => void
+  /** Says the answer is not from the CLI. */
+  notLive: () => void
 }
 
 function setup(options: Partial<ModelListCacheOptions> = {}) {
   let now = 1_000_000
   const reads: Pending[] = []
   const list = vi.fn(
-    (provider: ProviderId, agent: string | undefined) =>
-      new Promise<Model[]>((resolve, reject) => reads.push({ provider, agent, resolve, reject })),
+    (provider: ProviderId, agent: string | undefined, read: ModelListRead) =>
+      new Promise<Model[]>((resolve, reject) =>
+        reads.push({ provider, agent, resolve, reject, notLive: () => read.notLive?.() }),
+      ),
   )
   const onChanged = vi.fn()
   const onLog = vi.fn()
@@ -35,6 +43,8 @@ function setup(options: Partial<ModelListCacheOptions> = {}) {
   }
 }
 
+/** The options of a read, whatever else they carry. */
+const as = (refresh: boolean) => expect.objectContaining({ refresh })
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
 
 describe('model list cache', () => {
@@ -61,9 +71,9 @@ describe('model list cache', () => {
     void cache.list('acp', 'kimi')
     await flush()
     expect(list.mock.calls).toEqual([
-      ['codex', undefined, { refresh: false }],
-      ['codex', 'work-codex', { refresh: false }],
-      ['acp', 'kimi', { refresh: false }],
+      ['codex', undefined, as(false)],
+      ['codex', 'work-codex', as(false)],
+      ['acp', 'kimi', as(false)],
     ])
     expect(reads).toHaveLength(3)
   })
@@ -80,7 +90,7 @@ describe('model list cache', () => {
     await flush()
     expect(list).toHaveBeenCalledTimes(2)
     // The provider learns the list survives a failed read, so it need not guess.
-    expect(list.mock.calls.map((call) => call[2])).toEqual([{ refresh: false }, { refresh: true }])
+    expect(list.mock.calls.map((call) => call[2]?.refresh)).toEqual([false, true])
     // A request during the refresh answers from the same list without another read.
     await expect(cache.list('claude-code')).resolves.toEqual([model('opus')])
     expect(list).toHaveBeenCalledTimes(2)
@@ -181,6 +191,127 @@ describe('model list cache', () => {
     expect(list).toHaveBeenCalledTimes(3)
   })
 
+  it('tells of a list that comes after callers were given a failure', async () => {
+    const { cache, reads, onChanged } = setup()
+    const first = cache.list('cursor')
+    await flush()
+    reads[0]!.reject(new Error('Sign in to Cursor first'))
+    await expect(first).rejects.toThrow('Sign in to Cursor first')
+
+    cache.invalidate('cursor')
+    void cache.list('cursor')
+    await flush()
+    reads[1]!.resolve([model('composer-2.5')])
+    await flush()
+    expect(onChanged).toHaveBeenCalledExactlyOnceWith('cursor', undefined)
+  })
+
+  it('reads a list that failed at first once more by itself', async () => {
+    const { cache, list, reads, onChanged } = setup({ retryMs: 5 })
+    const first = cache.list('claude-code')
+    await flush()
+    reads[0]!.reject(new Error('timed out'))
+    await expect(first).rejects.toThrow('timed out')
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    reads[1]!.resolve([model('claude-opus-6')])
+    await flush()
+    expect(onChanged).toHaveBeenCalledExactlyOnceWith('claude-code', undefined)
+
+    // Only once: a CLI that keeps failing is asked again when someone asks for its models.
+    const other = cache.list('cursor')
+    await flush()
+    reads[2]!.reject(new Error('timed out'))
+    await expect(other).rejects.toThrow('timed out')
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(4))
+    reads[3]!.reject(new Error('timed out'))
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(list).toHaveBeenCalledTimes(4)
+    cache.dispose()
+  })
+
+  it('takes built-in values as a stopgap: read again soon, never saved', async () => {
+    const saved: string[] = []
+    const { cache, list, reads, onChanged } = setup({
+      retryMs: 5,
+      snapshot: { read: () => undefined, write: (value) => saved.push(value) },
+    })
+    const first = cache.list('claude-code')
+    await flush()
+    reads[0]!.notLive()
+    reads[0]!.resolve([model('claude-opus-5-5')])
+    await expect(first).resolves.toEqual([model('claude-opus-5-5')])
+    expect(saved).toEqual([])
+
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    expect(list).toHaveBeenLastCalledWith('claude-code', undefined, as(true))
+    reads[1]!.resolve([model('claude-opus-6')])
+    await flush()
+    expect(onChanged).toHaveBeenCalledExactlyOnceWith('claude-code', undefined)
+    expect(saved).toHaveLength(1)
+    cache.dispose()
+  })
+
+  it('keeps its list, still out of date, when a refresh did not reach the CLI', async () => {
+    const { cache, list, reads, onChanged, advance } = setup()
+    const first = cache.list('claude-code')
+    await flush()
+    reads[0]!.resolve([model('claude-opus-5-5')])
+    await first
+    cache.invalidate('claude-code')
+    void cache.list('claude-code')
+    await flush()
+    reads[1]!.notLive()
+    reads[1]!.resolve([model('older-answer')])
+    await flush()
+    await expect(cache.list('claude-code')).resolves.toEqual([model('claude-opus-5-5')])
+    expect(list).toHaveBeenCalledTimes(2)
+    advance(60_000)
+    await cache.list('claude-code')
+    await flush()
+    expect(list).toHaveBeenCalledTimes(3)
+    expect(onChanged).not.toHaveBeenCalled()
+  })
+
+  it('reads again by itself when a change overtakes the read under way', async () => {
+    const { cache, list, reads, onChanged } = setup()
+    const first = cache.list('cursor')
+    await flush()
+    cache.invalidate('cursor')
+    await flush()
+    expect(list).toHaveBeenCalledTimes(2)
+    reads[0]!.resolve([model('of-the-old-account')])
+    await expect(first).resolves.toEqual([model('of-the-old-account')])
+    reads[1]!.resolve([model('of-the-new-account')])
+    await flush()
+    expect(onChanged).toHaveBeenCalledExactlyOnceWith('cursor', undefined)
+  })
+
+  it('notices a CLI updated outside the app while its list is still fresh', async () => {
+    let installed = 'claude\u00002.1.330'
+    const onBinaryChanged = vi.fn()
+    const { cache, list, reads, onChanged } = setup({
+      binary: async () => installed,
+      onBinaryChanged,
+    })
+    const first = cache.list('claude-code')
+    await flush()
+    reads[0]!.resolve([model('claude-opus-5-5')])
+    await first
+    await flush()
+    await cache.list('claude-code')
+    await flush()
+    expect(list).toHaveBeenCalledOnce()
+
+    installed = 'claude\u00002.1.340'
+    await expect(cache.list('claude-code')).resolves.toEqual([model('claude-opus-5-5')])
+    await flush()
+    expect(onBinaryChanged).toHaveBeenCalledExactlyOnceWith('claude-code')
+    expect(list).toHaveBeenCalledTimes(2)
+    reads[1]!.resolve([model('claude-opus-5-5'), model('claude-opus-6')])
+    await flush()
+    expect(onChanged).toHaveBeenCalledExactlyOnceWith('claude-code', undefined)
+  })
+
   it('invalidates one agent or every source of a provider', async () => {
     const { cache, list, reads } = setup()
     const reads0 = [cache.list('codex'), cache.list('codex', 'work'), cache.list('grok')]
@@ -192,16 +323,19 @@ describe('model list cache', () => {
     await Promise.all([cache.list('codex'), cache.list('codex', 'work'), cache.list('grok')])
     await flush()
     expect(list).toHaveBeenCalledTimes(4)
-    expect(list).toHaveBeenLastCalledWith('codex', 'work', { refresh: true })
+    expect(list).toHaveBeenLastCalledWith('codex', 'work', as(true))
 
     cache.invalidate('codex')
     await Promise.all([cache.list('codex'), cache.list('codex', 'work'), cache.list('grok')])
     await flush()
     // The read `work` had in flight predates this invalidation, so it reads again.
-    expect(list.mock.calls.slice(4)).toEqual([
-      ['codex', undefined, { refresh: true }],
-      ['codex', 'work', { refresh: true }],
-    ])
+    expect(list.mock.calls).toHaveLength(6)
+    expect(list.mock.calls.slice(4)).toEqual(
+      expect.arrayContaining([
+        ['codex', undefined, as(true)],
+        ['codex', 'work', as(true)],
+      ]),
+    )
   })
 
   it('forgets a removed agent so its next request waits for a fresh read', async () => {
@@ -257,7 +391,7 @@ describe('model lists across launches', () => {
     await vi.waitFor(() => expect(list).toHaveBeenCalledOnce())
     expect(Date.now() - launchedAt).toBeGreaterThanOrEqual(190)
     // A failed read keeps the last launch's list, so the provider must not guess.
-    expect(list).toHaveBeenCalledWith('codex', undefined, { refresh: true })
+    expect(list).toHaveBeenCalledWith('codex', undefined, as(true))
 
     reads[0]!.resolve([model('gpt-6.1-sol'), model('gpt-6-astra')])
     await vi.waitFor(() => expect(onChanged).toHaveBeenCalledExactlyOnceWith('codex', undefined))
@@ -307,7 +441,7 @@ describe('model lists across launches', () => {
     advance(60_000)
     await expect(cache.list('codex')).resolves.toEqual([model('gpt-6.1-sol')])
     await flush()
-    expect(list).toHaveBeenCalledExactlyOnceWith('codex', undefined, { refresh: true })
+    expect(list).toHaveBeenCalledExactlyOnceWith('codex', undefined, as(true))
   })
 
   it('reads the older lists from the last launch one after another', async () => {
@@ -375,8 +509,8 @@ describe('model lists across launches', () => {
     void cache.list('grok')
     await flush()
     expect(list.mock.calls).toEqual([
-      ['codex', undefined, { refresh: false }],
-      ['grok', undefined, { refresh: false }],
+      ['codex', undefined, as(false)],
+      ['grok', undefined, as(false)],
     ])
 
     for (const raw of ['{', JSON.stringify({ version: 2, lists: [] }), undefined]) {
@@ -430,7 +564,7 @@ describe('model lists across launches', () => {
     })
     await expect(cache.list('codex')).resolves.toEqual([model('gpt-6-astra')])
     // It is still read again in the background, and a failed read keeps it.
-    await vi.waitFor(() => expect(list).toHaveBeenCalledWith('codex', undefined, { refresh: true }))
+    await vi.waitFor(() => expect(list).toHaveBeenCalledWith('codex', undefined, as(true)))
     reads[0]!.reject(new Error('codex app-server did not start'))
     await flush()
     await expect(cache.list('codex')).resolves.toEqual([model('gpt-6-astra')])
@@ -463,14 +597,14 @@ describe('model lists across launches', () => {
     })
     // Younger than a day: it answers, and is read again without waiting for launch work.
     await expect(cache.list('codex')).resolves.toEqual([model('gpt-6-astra')])
-    await vi.waitFor(() => expect(list).toHaveBeenCalledWith('codex', undefined, { refresh: true }))
+    await vi.waitFor(() => expect(list).toHaveBeenCalledWith('codex', undefined, as(true)))
     reads[0]!.resolve([model('gpt-6.1-sol')])
     await vi.waitFor(() => expect(onChanged).toHaveBeenCalledExactlyOnceWith('codex', undefined))
     await expect(cache.list('codex')).resolves.toEqual([model('gpt-6.1-sol')])
 
     // Older than a day: it waits for the new binary's list.
     const grok = cache.list('grok')
-    await vi.waitFor(() => expect(list).toHaveBeenCalledWith('grok', undefined, { refresh: false }))
+    await vi.waitFor(() => expect(list).toHaveBeenCalledWith('grok', undefined, as(false)))
     reads[1]!.resolve([model('grok-5')])
     await expect(grok).resolves.toEqual([model('grok-5')])
   })
@@ -492,9 +626,7 @@ describe('model lists across launches', () => {
       binary: async () => undefined,
     })
     const listing = cache.list('codex')
-    await vi.waitFor(() =>
-      expect(list).toHaveBeenCalledWith('codex', undefined, { refresh: false }),
-    )
+    await vi.waitFor(() => expect(list).toHaveBeenCalledWith('codex', undefined, as(false)))
     reads[0]!.resolve([model('gpt-6.1-sol')])
     await expect(listing).resolves.toEqual([model('gpt-6.1-sol')])
   })

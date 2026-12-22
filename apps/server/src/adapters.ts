@@ -1201,7 +1201,10 @@ function claudeRuntime(
     async listModels(agent, read, launch) {
       const adapter = await adapterFor(agent, undefined, launch?.runtime)
       try {
-        return await adapter.listModels({ refresh: read?.refresh === true })
+        return await adapter.listModels({
+          refresh: read?.refresh === true,
+          ...(read?.notLive ? { notLive: read.notLive } : {}),
+        })
       } finally {
         await adapter.dispose()
       }
