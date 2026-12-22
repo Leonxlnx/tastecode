@@ -667,6 +667,18 @@ describe('resumable provider setup', () => {
       expect(turnAdapters.at(-1)!.disposed).toBe(true)
     },
   )
+
+  it('starts no agent for a resume that was cancelled before it began', async () => {
+    const resume = vi.spyOn(FakeAntigravityAdapter.prototype, 'resumeThread')
+    resume.mockClear()
+    await expect(
+      providerRuntime('antigravity', () => {}).resume!('acp-antigravity-session', '/repo', {
+        cancel: AbortSignal.abort(),
+      }),
+    ).rejects.toThrow('cancelled')
+    expect(resume).not.toHaveBeenCalled()
+    expect(turnAdapters.at(-1)!.disposed).toBe(true)
+  })
 })
 
 describe('Pi runtime setup', () => {

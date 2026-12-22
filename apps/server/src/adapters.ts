@@ -557,10 +557,12 @@ async function startedSession<TSession extends { dispose(): void | Promise<void>
   let stop: (() => void) | undefined
   try {
     if (!cancel) return { thread: await start(), session }
+    const cancellation = () => new Error('The session start was cancelled.')
+    // An agent launched now could start only after the dispose below, and nothing would end it.
+    if (cancel.aborted) throw cancellation()
     const cancelled = new Promise<never>((_resolve, reject) => {
-      stop = () => reject(new Error('The session start was cancelled.'))
+      stop = () => reject(cancellation())
       cancel.addEventListener('abort', stop, { once: true })
-      if (cancel.aborted) stop()
     })
     return { thread: await Promise.race([cancelled, start()]), session }
   } catch (error) {
