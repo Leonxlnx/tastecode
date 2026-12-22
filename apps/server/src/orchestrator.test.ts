@@ -669,7 +669,7 @@ describe('deleted chat path ownership', () => {
     'releases file paths on deletion of the %s',
     async (kind) => {
       const { orchestrator, sessions, store } = harness()
-      const paths: WeakRef<Set<unknown>>[] = []
+      const paths: WeakRef<Map<unknown, unknown>>[] = []
       try {
         for (let i = 0; i < 5; i++) {
           const { id } = await orchestrator.startThread('codex', '/repo')
@@ -688,11 +688,11 @@ describe('deleted chat path ownership', () => {
           const session = sessions.at(-1)!
           const turnId = session.id + '-turn'
           const marker = `owned-${i}-0.txt`
-          const add = Set.prototype.add
+          const set = Map.prototype.set
           try {
-            Set.prototype.add = function (value) {
+            Map.prototype.set = function (key, value) {
               if (value === marker) paths.push(new WeakRef(this))
-              return add.call(this, value)
+              return set.call(this, key, value)
             }
             for (let j = 0; j < 100; j++) {
               const file = `owned-${i}-${j}.txt`
@@ -709,7 +709,7 @@ describe('deleted chat path ownership', () => {
               })
             }
           } finally {
-            Set.prototype.add = add
+            Map.prototype.set = set
           }
           if (kind !== 'unfinished child')
             session.emit({ type: 'turn.completed', turnId, status: 'completed' })

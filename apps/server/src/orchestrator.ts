@@ -703,7 +703,7 @@ export class Orchestrator {
    */
   #turnWrittenPaths = new Map<string, Map<string, string>>()
   /** The files each chat's last finished turn reported changing. */
-  #lastTurnWrittenPaths = new Map<string, ReadonlySet<string>>()
+  #lastTurnWrittenPaths = new Map<string, ReadonlyMap<string, string>>()
   /** Turn diffs being built from a checkpoint, per chat. */
   #turnDiffBuilds = new Map<string, Promise<void>>()
   /** Chats resuming their provider session for a prompt the user just sent. */
@@ -5977,12 +5977,12 @@ export class Orchestrator {
   #noteTurnDiffFromCheckpoint(threadId: string, turnId: string): void {
     const start = this.#turnStartSnapshots.get(threadId)
     this.#turnStartSnapshots.delete(threadId)
-    const written = new Set(this.#turnWrittenPaths.get(threadId)?.values())
+    const reported = this.#turnWrittenPaths.get(threadId)
     this.#turnWrittenPaths.delete(threadId)
     // A chat that shared this checkout and ends later compares its files with these.
-    if (written.size > 0) this.#lastTurnWrittenPaths.set(threadId, written)
+    if (reported?.size) this.#lastTurnWrittenPaths.set(threadId, reported)
     else this.#lastTurnWrittenPaths.delete(threadId)
-    if (!start || written.size === 0) return
+    if (!start || !reported?.size) return
     const provider = this.#store.thread(threadId)?.provider
     if (!provider || PROVIDER_CAPABILITIES[provider].turnDiffs) return
     if (this.#recordedTurnDiffs.get(threadId)?.turnId === turnId) return
@@ -5990,6 +5990,7 @@ export class Orchestrator {
     // others meanwhile, and Undo must never revert those. A file changed only
     // by a command (a formatter, a generator) is therefore not on the card.
     const folder = path.resolve(start.repoPath)
+    const written = new Set(reported.values())
     if (!this.#checkoutWasOwn(threadId, folder, written)) return
     const files = [...written].flatMap((file) => {
       const relative = path.relative(folder, path.resolve(folder, file))
@@ -6017,7 +6018,7 @@ export class Orchestrator {
       if (other !== parent && this.#store.thread(other)?.ownerThreadId !== threadId) return false
       const theirs = [
         ...(this.#turnWrittenPaths.get(other)?.values() ?? []),
-        ...(this.#lastTurnWrittenPaths.get(other) ?? []),
+        ...(this.#lastTurnWrittenPaths.get(other)?.values() ?? []),
       ]
       const otherFolder = path.resolve(this.#repoPath(other))
       if (theirs.some((file) => own.has(checkoutPathKey(otherFolder, file)))) return false
