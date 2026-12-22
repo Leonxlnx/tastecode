@@ -19,7 +19,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { gitGuardEnvironment, guardedArgs, runGit, runGitBytes } from './git.js'
-import { overridesFor, parseScopedConfig, type ConfigEntry } from './git-config.js'
+import {
+  overridesFor,
+  parseScopedConfig,
+  repositoryOverrides,
+  type ConfigEntry,
+} from './git-config.js'
 import { systemProgram } from './locate.js'
 
 // Each test starts git several times, which takes seconds on a busy computer.
@@ -364,6 +369,44 @@ describe('an opened repository that names programs', () => {
     expect(marks()).toEqual(['ran-clean'])
   }, 120_000)
 
+  it('fails instead of running unguarded when the settings cannot all be listed', async () => {
+    committed(repo)
+    writeFileSync(path.join(repo, '.gitattributes'), '*.txt filter=x\n')
+    // More than the runner takes from git, while git itself reads it without trouble.
+    writeFileSync(
+      path.join(repo, 'big.cfg'),
+      `[filter "y"]\n${`\tprocess = ${'a'.repeat(1_000)}\n`.repeat(900)}`,
+    )
+    const includes = '\tpath = ../big.cfg\n'.repeat(80)
+    config(
+      repo,
+      `[filter "x"]\n\tclean = ${value(`${mark('clean')}; cat`)}\n[include]\n${includes}`,
+    )
+    edit(repo)
+    await expect(runGit(['status', '--porcelain'], { cwd: repo })).rejects.toMatchObject({
+      code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+    })
+    expect(marks()).toEqual([])
+    plain(repo, 'status', '--porcelain')
+    expect(marks()).toEqual(['ran-clean'])
+  }, 120_000)
+
+  it('lists only settings that matter, so other long ones cost nothing', async () => {
+    committed(repo)
+    writeFileSync(path.join(repo, '.gitattributes'), '*.txt filter=x\n')
+    const long = `\tnote = ${'a'.repeat(1_000)}\n`.repeat(900)
+    writeFileSync(path.join(repo, 'big.cfg'), `[filter "y"]\n${long}[lfs]\n${long}`)
+    const includes = '\tpath = ../big.cfg\n'.repeat(40)
+    config(
+      repo,
+      `[filter "x"]\n\tclean = ${value(`${mark('clean')}; cat`)}\n[include]\n${includes}`,
+    )
+    edit(repo)
+    const { stdout } = await runGit(['status', '--porcelain', '--', 'a.txt'], { cwd: repo })
+    expect(stdout).toBe(' M a.txt\n')
+    expect(marks()).toEqual([])
+  }, 120_000)
+
   it('asks a remote with the user’s own settings', async () => {
     committed(repo)
     const remote = committed(path.join(root, 'remote'))
@@ -522,6 +565,14 @@ describe('the settings put back', () => {
     await expect(put([own(key, 'git-upload-pack')])).resolves.toEqual({})
     // The user's own value is read first and wins by itself.
     await expect(put([user(key, 'mine'), own(key, 'other')])).resolves.toEqual({})
+  })
+
+  it('are not guessed when the submodules cannot be listed', async () => {
+    const failed = Object.assign(new Error('git ls-files printed too much'), { code: 128 })
+    const settings = (submodules: 'all' | 'none') =>
+      repositoryOverrides({ cwd: root, submodules, git: () => Promise.reject(failed) })
+    await expect(settings('all')).rejects.toBe(failed)
+    await expect(settings('none')).resolves.toEqual([])
   })
 
   it('reads a list with scopes, and settings without a value', () => {

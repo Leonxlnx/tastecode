@@ -27,14 +27,14 @@ type RunGit = (args: readonly string[], cwd: string) => Promise<{ stdout: Buffer
 
 /** Words a config holds when it can name such a program; without one git is not asked. */
 const SUSPICIOUS =
-  /\b(?:clean|smudge|process|sshcommand|askpass|gitproxy|alternaterefscommand|helper|showsignature|allow|uploadpack|receivepack|vcs|recurse|extension|customtransfer|standalonetransferagent|recentobjectshook|hook|include|includeif)\b/i
+  /\b(?:clean|smudge|process|sshcommand|askpass|gitproxy|alternaterefscommand|helper|showsignature|allow|uploadpack|receivepack|vcs|recurse|lfs|recentobjectshook|hook|include|includeif)\b/i
 
 /** Stands for text that could not be read here: git is asked, each time anew. */
 const ASK_GIT = '[include]'
 
 /** The same settings as git's `--get-regexp` wants them. */
 const PATTERN =
-  '^(filter\\..*|core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)|credential\\.(.*\\.)?helper|log\\.showsignature|protocol\\.(.*\\.)?allow|remote\\..*\\.(uploadpack|receivepack|vcs)|submodule\\.recurse|lfs\\..*|gc\\.recentobjectshook|hook\\..*)$'
+  '^(filter\\..*\\.(clean|smudge|process|required)|core\\.(sshcommand|askpass|gitproxy|alternaterefscommand)|credential\\.(.*\\.)?helper|log\\.showsignature|protocol\\.(.*\\.)?allow|remote\\..*\\.(uploadpack|receivepack|vcs)|submodule\\.recurse|lfs\\.(.*\\.)?(standalonetransferagent|clean|smudge|path)|gc\\.recentobjectshook|hook\\..*)$'
 
 /** A filter command: its program, in quotes or a plain word, and its arguments. */
 const FILTER_COMMAND = /^(?:"((?:[^"\\$`]|\\\\)+)"|([\w./:-]+)) (.+)$/
@@ -198,9 +198,10 @@ async function configEntries(
   ).then(
     ({ stdout }) => stdout.toString('utf8'),
     (error: { code?: unknown }) => {
-      // Too old to say whose setting it is (git before 2.26): start nothing.
-      if (error.code === 129) throw error
-      // 1: nothing matched. Otherwise the config is unreadable, and git says so itself.
+      // 1: nothing matched. After any other failure nobody knows which programs git would
+      // start: the repository made the list too long or too slow, git cannot read the config
+      // either, or it is too old to say whose setting it is (before 2.26).
+      if (error.code !== 1) throw error
       return ''
     },
   )
@@ -341,12 +342,9 @@ async function submodulesIn(cwd: string, git: RunGit, elsewhere?: string): Promi
   const key = index && [cwd, index].join('\0')
   const known = key ? submoduleCache.get(key) : undefined
   if (known) return known
-  const listed = await git(['ls-files', '--stage', '-z', '--', ':/'], cwd).then(
-    ({ stdout }) => stdout.toString('utf8'),
-    () => undefined,
-  )
-  if (listed === undefined) return []
-  const folders = listed
+  const { stdout } = await git(['ls-files', '--stage', '-z', '--', ':/'], cwd)
+  const folders = stdout
+    .toString('utf8')
     .split('\0')
     .filter((entry) => entry.startsWith('160000 '))
     .map((entry) => entry.slice(entry.indexOf('\t') + 1))
