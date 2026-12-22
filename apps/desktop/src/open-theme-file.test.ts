@@ -9,7 +9,8 @@ let themes: string
 const shell = { openPath: vi.fn(async () => ''), showItemInFolder: vi.fn() }
 
 beforeEach(() => {
-  data = realpathSync(mkdtempSync(path.join(tmpdir(), 'theme-file-')))
+  // The hosted Windows runner's temp folder is a short 8.3 name, which only the native call spells out.
+  data = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'theme-file-')))
   themes = path.join(data, 'themes')
   mkdirSync(path.join(themes, 'rain'), { recursive: true })
   mkdirSync(path.join(themes, 'folder.json'))
