@@ -388,6 +388,30 @@ describe('tools', () => {
     expect(markdown).not.toContain('+40')
   })
 
+  it('counts a file whose lines the server left out of the turn’s patch', () => {
+    const diff = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+      'diff --git a/data.json b/data.json',
+      'deleted file mode 100644',
+      '--- a/data.json',
+      '+++ /dev/null',
+      'Lines left out: +0 -900000',
+      '',
+    ].join('\n')
+    const chat = run([started(), { type: 'diff.updated', turnId: 't1', diff }, completed()])
+    expect(chat.history().items.find((one) => one.kind === 'turn')).toMatchObject({
+      files: [
+        { path: 'src/a.ts', added: 1, removed: 1 },
+        { path: 'data.json', added: 0, removed: 900_000 },
+      ],
+    })
+  })
+
   it('keeps the card of an ended turn when its change is undone later', () => {
     const diff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-old', '+new'].join('\n')
     const chat = run([

@@ -216,7 +216,12 @@ import {
   type InboxProjection,
 } from './inbox-projection.js'
 import { dataFolder } from './data-location.js'
-import { limitTurnDiff, MAX_TURN_DIFF_CHARS } from './turn-diff-limit.js'
+import {
+  filesLeftOut,
+  limitTurnDiff,
+  MAX_TURN_DIFF_CHARS,
+  tooLargeToUndo,
+} from './turn-diff-limit.js'
 
 type RecordedEventHandler = (
   threadId: string,
@@ -4745,8 +4750,6 @@ export class Orchestrator {
       if (recorded?.turnId === event.turnId && recorded.diff === diff) return
       if (diff !== event.diff) {
         this.#onLog(`Turn patch cut to its smaller files: ${event.diff.length} characters`)
-        // An empty patch would say that the turn's changes were undone.
-        if (!diff) return
         event = { ...event, diff }
       }
     }
@@ -5126,6 +5129,10 @@ export class Orchestrator {
         if (!diff || diff !== expectedDiff) {
           throw new Error('This edit block changed. Reload the session and try again.')
         }
+        // Undone without them the turn would read as wholly undone, and going back to before it
+        // would leave them changed.
+        const leftOut = filesLeftOut(diff)
+        if (leftOut.length > 0) throw new Error(tooLargeToUndo(leftOut))
         try {
           await reverseUnifiedDiff(this.#repoPath(threadId), diff)
         } catch (error) {
