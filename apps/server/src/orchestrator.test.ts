@@ -8629,6 +8629,50 @@ describe('session-owned subagent snapshots', () => {
     }
   })
 
+  it('records a background subagent that finishes while a Stop settles', async () => {
+    const { orchestrator, sessions, store } = harness(undefined, new Store(':memory:'))
+    try {
+      const thread = await orchestrator.startThread('codex', '/repo')
+      const session = sessions[0]!
+      session.turnIds = ['launch-turn', 'stopped-turn']
+      const reviewer = (
+        state: 'running' | 'completed',
+        details: { summary?: string; tokens?: number } = {},
+      ): DomainEvent => ({
+        type: 'item.completed',
+        item: {
+          id: 'reviewer',
+          turnId: 'launch-turn',
+          type: 'tool_call',
+          status: 'completed',
+          text: 'Reviewer launched',
+          createdAt: 1,
+          subagent: { id: 'reviewer', state, background: true, ...details },
+        },
+      })
+      await orchestrator.sendTurn(thread.id, 'Review the design in the background')
+      session.emit(reviewer('running'))
+      session.emit({ type: 'turn.completed', turnId: 'launch-turn', status: 'completed' })
+      await orchestrator.sendTurn(thread.id, 'Explore the repo')
+      await orchestrator.interrupt(thread.id)
+
+      // The agent has not ended the stopped turn yet, and reports the sub-agent's end only once.
+      session.emit(reviewer('completed', { summary: 'Looks good', tokens: 1200 }))
+      const shown = () =>
+        reduceEventLog(emptyThread, store.history(thread.id)).items.find(
+          ({ id }) => id === 'reviewer',
+        )?.subagent
+      expect(shown()).toMatchObject({ state: 'completed', summary: 'Looks good', tokens: 1200 })
+
+      // Nothing of it is left to settle when the runtime goes.
+      session.emit({ type: 'turn.completed', turnId: 'stopped-turn', status: 'interrupted' })
+      await orchestrator.stopThread(thread.id)
+      expect(shown()).toMatchObject({ state: 'completed', summary: 'Looks good' })
+    } finally {
+      await orchestrator.disposeAll()
+    }
+  })
+
   it("marks the end of a turn the user's Stop ended, so a failure before it stays real", async () => {
     const { orchestrator, sessions, store } = harness(undefined, new Store(':memory:'))
     try {

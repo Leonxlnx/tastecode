@@ -6668,6 +6668,15 @@ export class Orchestrator {
       case 'approval.resolved':
       case 'user_input.resolved':
         return false
+      case 'item.completed': {
+        // A background sub-agent outlives the stopped turn, and its agent reports its end once.
+        const subagent = event.item.subagent
+        const reportsEnd =
+          subagent !== undefined &&
+          subagent.state !== 'running' &&
+          this.#engineSubagents.get(threadId)?.has(subagent.id) === true
+        return !reportsEnd
+      }
       default:
         // Every prompt waits while a Stop settles, so any turn the agent runs now is the
         // stopped one, or work of its own that nobody asked for.
