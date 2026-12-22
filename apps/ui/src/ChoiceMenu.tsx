@@ -21,6 +21,9 @@ export type Choice = {
   id: string
   label: string
   detail?: string
+  /** The detail is where a folder is: it stays on one line, and what is cut is cut from its
+      middle, since its end says which folder it is. */
+  path?: boolean
   icon: ReactNode
   note?: ReactNode
   end?: ReactNode
@@ -72,6 +75,17 @@ function narrow(choices: Choice[], query: string) {
     .filter((kept) => kept.rank >= 0)
     .sort((a, b) => a.rank - b.rank)
     .map((kept) => kept.choice)
+}
+
+/** Everything before the last folder gives way first, ending in dots; the last one stays. */
+function PathDetail({ path }: { path: string }) {
+  const at = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return (
+    <span className="yl-dd__detail yl-dd__path">
+      {at > 0 && <span>{path.slice(0, at)}</span>}
+      <span>{at > 0 ? path.slice(at) : path}</span>
+    </span>
+  )
 }
 
 export function ChoiceMenu({
@@ -459,7 +473,11 @@ export function ChoiceMenu({
                   {twoLine && choice.detail ? (
                     <span className="yl-dd__text">
                       <span className="yl-dd__label">{choice.label}</span>
-                      <span className="yl-dd__detail">{choice.detail}</span>
+                      {choice.path ? (
+                        <PathDetail path={choice.detail} />
+                      ) : (
+                        <span className="yl-dd__detail">{choice.detail}</span>
+                      )}
                     </span>
                   ) : (
                     <span className="yl-dd__label">
