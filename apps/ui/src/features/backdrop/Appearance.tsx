@@ -142,7 +142,7 @@ export function Appearance() {
           {cfg.source === 'gradient' && (
             <Toggle
               label="Motion"
-              detail="The light breathes and answers your agents."
+              detail="Moves slowly, and shows when an agent starts or finishes."
               on={!cfg.still}
               onChange={(moving) => setBackdrop({ still: !moving })}
             />
