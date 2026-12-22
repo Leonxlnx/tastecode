@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import net from 'node:net'
+import { once } from 'node:events'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import {
   descendantProcesses,
@@ -12,12 +13,15 @@ import {
   sameProcess,
   verifiedRemainingPids,
 } from './dev-process-ownership.js'
+import { devStack, startDevStack } from './dev-stack.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-/** The interface the desktop opens: the designer's, served by Vite from apps/ui. */
-const RENDERER = { dir: 'apps/ui', port: 5184 }
-const VITE_URL = `http://127.0.0.1:${RENDERER.port}`
-const DEV_PORTS = new Set([4311, 5184])
+const stack = await devStack({
+  isolated: process.argv.includes('--isolated'),
+  env: process.env,
+  root,
+})
+const DEV_PORTS = new Set([stack.serverPort, stack.uiPort])
 const isWin = process.platform === 'win32'
 const children = []
 const execFileAsync = promisify(execFile)
@@ -278,19 +282,37 @@ process.on('SIGTERM', () => void shutdown(0))
 // Children lead their own process groups, so a closed terminal's hangup reaches only this launcher.
 process.on('SIGHUP', () => void shutdown(0))
 
-await clearDevPorts()
-const self = (await processSnapshot()).find((candidate) => candidate.pid === process.pid)
-if (!self?.started)
-  throw new Error('Cannot verify ownership of this dev launcher; no servers started.')
-ownRecord = { ...self, root }
-await mkdir(path.dirname(ownerFile), { recursive: true })
-await writeFile(ownerFile, JSON.stringify(ownRecord), { mode: 0o600 })
+/** Compiles what the desktop shell and the interface load as built files. */
+async function build() {
+  console.log('[dev] building')
+  const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc')
+  const child = spawn(process.execPath, [tsc, '-b', 'apps/server', 'apps/desktop'], {
+    cwd: root,
+    stdio: 'inherit',
+  })
+  const [code] = await once(child, 'exit')
+  if (code !== 0) throw new Error('The build failed; nothing was started.')
+}
 
-run('server', 'apps/server', ['run', 'dev'], {
-  HARNESS_RENDERER_ORIGIN: new URL(VITE_URL).origin,
-  // Phone access is a dev-only feature for now; builds started any other way leave it off.
-  HARNESS_PHONE_ACCESS: '1',
-})
-run('ui', RENDERER.dir, ['run', 'dev'])
-await waitForPort(RENDERER.port)
-run('desktop', 'apps/desktop', ['run', 'start'], { HARNESS_DEV_SERVER: VITE_URL })
+/** Fixed ports mean one stack per checkout: the record tells the next start which one to replace. */
+async function claimPorts() {
+  await clearDevPorts()
+  const self = (await processSnapshot()).find((candidate) => candidate.pid === process.pid)
+  if (!self?.started)
+    throw new Error('Cannot verify ownership of this dev launcher; no servers started.')
+  ownRecord = { ...self, root }
+  await mkdir(path.dirname(ownerFile), { recursive: true })
+  await writeFile(ownerFile, JSON.stringify(ownRecord), { mode: 0o600 })
+}
+
+if (stack.isolated) {
+  console.log(`[dev] isolated: server on port ${stack.serverPort}, interface at ${stack.uiUrl}`)
+} else {
+  await claimPorts()
+}
+try {
+  await startDevStack(stack, { build, run, waitForPort })
+} catch (error) {
+  console.error(`[dev] ${error.message}`)
+  await shutdown(1)
+}

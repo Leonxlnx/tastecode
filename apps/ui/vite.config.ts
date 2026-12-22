@@ -7,8 +7,8 @@ import { PRODUCT_NAME } from '../../packages/contracts/src/product'
 
 /** The TasteCode server the interface reaches: its origin goes into the CSP. */
 const harnessServerUrl = process.env['VITE_HARNESS_SERVER_URL'] ?? 'ws://127.0.0.1:4311'
-/** Not the classic client's old 5183, so a tab still open on that port is no accepted origin. */
-const DEV_PORT = 5184
+/** `pnpm dev` names the port (tools/scripts/dev-stack.js). */
+const devPort = Number(process.env['HARNESS_UI_PORT'] ?? 5184)
 
 /** Fills the server's origins into index.html's Content-Security-Policy. */
 const contentSecurityPolicy: Plugin = {
@@ -40,7 +40,7 @@ export default defineConfig({
     // IPv4 explicitly: Vite's default `localhost` resolves to ::1 first on Windows, while
     // Electron and the server use 127.0.0.1, and the window opens blank.
     host: '127.0.0.1',
-    port: DEV_PORT,
+    port: devPort,
     strictPort: true,
   },
   build: {
