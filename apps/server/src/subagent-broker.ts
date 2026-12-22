@@ -15,6 +15,7 @@ import {
   AgentToolError,
   type AgentToolsBroker,
   type AgentToolsCaller,
+  type OnSent,
   type StartAgentArgs,
   type StopAgentArgs,
   type WaitForAgentsArgs,
@@ -284,6 +285,8 @@ export class SubagentBroker implements AgentToolsBroker {
   #allowed = new Set<string>()
   #disposed = false
 
+  /** Chats whose sub-agents a Stop of the chat is settling at this moment. */
+  #stopping = new Set<string>()
   constructor(runs: SubagentRunTable, host: SubagentHost, options: { now?: () => number } = {}) {
     this.#runs = runs
     this.#host = host
@@ -459,11 +462,23 @@ export class SubagentBroker implements AgentToolsBroker {
     }
   }
 
-  async wait(caller: AgentToolsCaller, args: WaitForAgentsArgs, signal: AbortSignal) {
+  async wait(
+    caller: AgentToolsCaller,
+    args: WaitForAgentsArgs,
+    signal: AbortSignal,
+    onSent: OnSent,
+  ) {
     this.#host.parent(caller.threadId)
     const select = () => this.#select(caller.threadId, args.agent_ids)
     if (select().length === 0) {
-      return { agents: [], note: 'This chat has not started any sub-agents.' }
+      const read = this.#runs.ofParent(caller.threadId).map((run) => run.shortId)
+      return {
+        agents: [],
+        note:
+          read.length > 0
+            ? `You have read the result of every sub-agent of this chat. Pass agent_ids to read one again: ${read.join(', ')}.`
+            : 'This chat has not started any sub-agents.',
+      }
     }
     const settled = (run: StoredSubagentRun) =>
       FINISHED_SUBAGENT_STATES.has(run.state) || this.#needsUser(run)
@@ -479,12 +494,15 @@ export class SubagentBroker implements AgentToolsBroker {
           clearTimeout(timer)
           signal.removeEventListener('abort', done)
           waiters.delete(check)
+    let cutByStop = false
           if (waiters.size === 0 && this.#waiters.get(caller.threadId) === waiters)
             this.#waiters.delete(caller.threadId)
           resolve()
         }
         const check = () => {
-          if (ready() || this.#disposed) done()
+          if (!ready() && !this.#disposed) return
+          cutByStop = this.#stopping.has(caller.threadId)
+          done()
         }
         const timer = setTimeout(done, args.timeout_seconds * 1_000)
         signal.addEventListener('abort', done, { once: true })
@@ -492,14 +510,16 @@ export class SubagentBroker implements AgentToolsBroker {
       })
     }
     const runs = select()
-    const at = this.#now()
     const agents = runs.map((run) => this.#report(run))
-    for (const run of runs) {
-      if (FINISHED_SUBAGENT_STATES.has(run.state) && run.deliveredAt === undefined) {
-        // The agent has read the result; it need not hear it again later.
-        run.deliveredAt = at
-        this.#runs.update(run.itemId, { deliveredAt: at })
-      }
+    // The agent need not hear these again once this answer reached it. A Stop of the chat ends
+    // the agent's own turn too, so nobody knows whether it still read an answer to a wait the
+    // Stop cut short: those results go in front of its next prompt.
+    const unread = runs.filter(
+      (run) => FINISHED_SUBAGENT_STATES.has(run.state) && run.deliveredAt === undefined,
+    )
+    if (unread.length > 0 && !cutByStop) {
+      const itemIds = unread.map((run) => run.itemId)
+      onSent(() => this.markRead(itemIds))
     }
     const pending = agents.some(
       (agent) => agent.status === 'running' || agent.status === 'waiting_for_approval',
@@ -694,6 +714,8 @@ export class SubagentBroker implements AgentToolsBroker {
   /**
    * Stops a chat's unfinished sub-agents, as stopping the chat does. Returns
    * nothing when it has none, so the caller adds no wait of its own.
+      // The user prompted it again meanwhile: what it finds now is a new result.
+      if (live && !FINISHED_SUBAGENT_STATES.has(live.run.state)) continue
    */
   stopFor(parentThreadId: string): Promise<void> | undefined {
     const stopping: LiveRun[] = []
@@ -702,7 +724,11 @@ export class SubagentBroker implements AgentToolsBroker {
       if (!FINISHED_SUBAGENT_STATES.has(live.run.state)) stopping.push(live)
     }
     if (stopping.length === 0) return undefined
-    return Promise.all(stopping.map((live) => this.#stop(live))).then(() => undefined)
+    this.#stopping.add(parentThreadId)
+    // Each run is settled, and the waits for it woken, before its first await.
+    const stopped = stopping.map((live) => this.#stop(live))
+    this.#stopping.delete(parentThreadId)
+    return Promise.all(stopped).then(() => undefined)
   }
 
   /**
