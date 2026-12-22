@@ -4,7 +4,7 @@
  * sections, and what you changed (pins and their order; for the examples, names and what
  * you've read) and how you like the list shown, kept in localStorage.
  */
-import type { ChatSummary, Place } from '@yolren/contracts'
+import type { ChatState, ChatSummary, Place } from '@yolren/contracts'
 import { applyChatOrder, applyProjectOrder, type ChatOrder } from './features/sidebar/order'
 import type { RunningKind } from './icons'
 import { EXAMPLE_PROJECTS, NO_FOLDER, type Project } from './places'
@@ -19,6 +19,12 @@ export type Chat = {
   created: number
   updated: number
   status: ChatStatus
+  /** What the chat itself is at, whatever its row shows: `status` also says what goes on after
+      its turn, and what was lost. None (an example): `status` says it. */
+  state?: ChatState
+  /** What its row's menu marks it as. None: nothing to mark while it works, waits or failed, or
+      once its turn was cut. */
+  marks?: 'read' | 'unread'
   /** The agent the chat talks to: its mark shows on the row while a turn runs. */
   agent?: string
   real?: boolean
@@ -40,7 +46,18 @@ function statusOf(chat: ChatSummary): ChatStatus {
   return chat.lost ? 'stopped' : 'idle'
 }
 
+/** At rest, a chat can be marked whatever goes on after its turn; a cut turn shows no mark. */
+function marksOf(chat: ChatSummary): 'read' | 'unread' | undefined {
+  if (chat.state !== 'idle' || chat.stopped) return undefined
+  return chat.unread ? 'read' : 'unread'
+}
+
+/** The same for any of the list's chats, the examples (which only have a status) included. */
+export const marked = ({ marks, status }: Pick<Chat, 'marks' | 'status'>) =>
+  marks ?? (status === 'ready' ? 'read' : status === 'idle' ? 'unread' : undefined)
+
 export function listed(chat: ChatSummary): Chat {
+  const marks = marksOf(chat)
   return {
     id: chat.id,
     title: chat.title,
@@ -48,6 +65,8 @@ export function listed(chat: ChatSummary): Chat {
     created: chat.created,
     updated: chat.updated,
     status: statusOf(chat),
+    state: chat.state,
+    ...(marks ? { marks } : {}),
     ...(chat.agent ? { agent: chat.agent } : {}),
     real: true,
     ...(chat.pinned === undefined ? {} : { pinned: chat.pinned }),

@@ -1,6 +1,7 @@
 import type { ChatSummary, Place } from '@yolren/contracts'
 import { describe, expect, it, vi } from 'vitest'
-import { listed, organize, pinsOf, projectsOf, type Chat, type View } from '../../chats'
+import { listed, marked, organize, pinsOf, projectsOf, type Chat, type View } from '../../chats'
+import { archivable } from '../../desktopMenu'
 import { deleteChatsDetail, removeDetail } from './words'
 
 // The icons' running marks are drawn by a worker the page bundles; nothing here draws.
@@ -60,6 +61,24 @@ describe('listed', () => {
     expect(listed(summary({ id: 'a', lost, unread: true })).status).toBe('ready')
     // A turn that was cut has no answer to read.
     expect(listed(summary({ id: 'a', lost, unread: true, stopped: true })).status).toBe('stopped')
+  })
+
+  it('lets a chat at rest be archived and marked, whatever goes on after its turn', () => {
+    const offers = (over: Partial<ChatSummary>) => {
+      const chat = listed(summary({ id: 'a', archived: false, ...over }))
+      return [archivable(chat, false), marked(chat)]
+    }
+    const command = { agents: 0, commands: 1, since: 1, newestCommandAt: 1, busy: true }
+    const helpers = { agents: 1, commands: 0, since: 1, busy: true }
+    expect(offers({ background: command })).toEqual([true, 'unread'])
+    expect(offers({ background: helpers })).toEqual([true, 'unread'])
+    // Its row still shows the helper at work; the menu knows it is unread.
+    expect(offers({ background: helpers, unread: true })).toEqual([true, 'read'])
+    expect(offers({ lost: { count: 1, names: ['pnpm test'] } })).toEqual([true, 'unread'])
+    // Not in a turn or waiting for you: the server turns those down.
+    expect(offers({ background: helpers, state: 'running' })).toEqual([false, undefined])
+    expect(offers({ background: helpers, state: 'waiting' })).toEqual([false, undefined])
+    expect(offers({ stopped: true, unread: true })).toEqual([true, undefined])
   })
 })
 

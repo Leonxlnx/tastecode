@@ -18,12 +18,13 @@ const CHAT = {
   updated: 2,
   state: 'idle',
 } as unknown as ChatSummary
+const shown: { chat?: ChatSummary } = {}
 const DATA = { items: [], info: null, loaded: true }
 vi.mock('./chat/store', async (original) => {
   const real = await original<typeof import('./chat/store')>()
   return {
     ...real,
-    useChats: () => [CHAT],
+    useChats: () => [shown.chat ?? CHAT],
     useChatsKnown: () => true,
     useChat: () => DATA,
     // The menu offers Copy as Markdown once the chat's history is loaded.
@@ -69,35 +70,48 @@ afterEach(async () => {
   process.off('unhandledRejection', onUnhandled)
   await act(async () => root.unmount())
   document.body.innerHTML = ''
+  delete shown.chat
 })
+
+/** Opens the list with its one chat and that chat's menu; what the menu offers. */
+async function openMenu(): Promise<HTMLElement[]> {
+  await act(async () =>
+    root.render(
+      <ChatList selected={null} onSelect={() => {}} onNewChat={() => {}} onGone={() => {}} />,
+    ),
+  )
+  const row = host.querySelector<HTMLElement>('.yl-crow button')!
+  await act(async () => {
+    row.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+    )
+  })
+  return [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+}
 
 describe('Copy as Markdown', () => {
   it('leaves no unhandled rejection when the clipboard refuses', async () => {
     clip.copyText.mockRejectedValueOnce(new Error('Write permission denied'))
-    await act(async () =>
-      root.render(
-        <ChatList selected={null} onSelect={() => {}} onNewChat={() => {}} onGone={() => {}} />,
-      ),
-    )
-    const row = host.querySelector<HTMLElement>('.yl-crow button')!
-    await act(async () => {
-      row.dispatchEvent(
-        new MouseEvent('contextmenu', {
-          bubbles: true,
-          cancelable: true,
-          clientX: 10,
-          clientY: 10,
-        }),
-      )
-    })
-    const item = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-      (one) => one.textContent?.trim() === 'Copy as Markdown',
-    )!
+    const item = (await openMenu()).find((one) => one.textContent?.trim() === 'Copy as Markdown')!
     expect(item).toBeTruthy()
     await act(async () => item.click())
     await act(async () => new Promise((done) => setTimeout(done, 20)))
     expect(clip.copyText).toHaveBeenCalledTimes(1)
     expect(clip.copyText.mock.calls[0]![0]).toContain('A chat')
     expect(unhandled).toEqual([])
+  })
+})
+
+describe('the menu of a chat at rest', () => {
+  it('still archives and marks it while a command goes on after the turn', async () => {
+    shown.chat = {
+      ...CHAT,
+      unread: false,
+      archived: false,
+      background: { agents: 0, commands: 1, since: 1, newestCommandAt: 1, busy: true },
+    }
+    const offered = (await openMenu()).map((one) => one.textContent?.trim())
+    expect(offered).toContain('Archive')
+    expect(offered).toContain('Mark as unread')
   })
 })
