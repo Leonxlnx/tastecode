@@ -3551,7 +3551,9 @@ describe('queued Side-chat channel', () => {
       expect(wake.queued).toBe(true)
       await vi.waitFor(() => expect(restarted.sessions[0]?.sent).toEqual(['Side queued.']))
 
-      expect(sideUserTexts(restarted.sideReceived)).toContain('Side queued.')
+      await vi.waitFor(() =>
+        expect(sideUserTexts(restarted.sideReceived)).toContain('Side queued.'),
+      )
       expect(restarted.received.some(({ threadId }) => threadId === side.id)).toBe(false)
       expect(restarted.resumedIds).toContain(side.id)
 
@@ -7164,6 +7166,118 @@ describe('several sessions at once', () => {
     })
   })
 
+  describe('a Stop while the agent has not answered the turn start', () => {
+    const quickSettle = () =>
+      harness(undefined, undefined, undefined, undefined, undefined, undefined, 20)
+
+    it('ends the agent at the deadline and fails the prompt', async () => {
+      const { orchestrator, sessions, logs } = quickSettle()
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+        const session = sessions[0]!
+        // The process is alive and answers nothing, also not once it is ended.
+        session.release = () => {}
+        const sending = orchestrator.submitTurn(thread.id, 'anyone there?', [], {}, 'first')
+        const failed = expect(sending).rejects.toThrow('stopped before the agent answered')
+        await vi.waitFor(() => expect(session.sent).toEqual(['anyone there?']))
+        expect(orchestrator.inboxStatus(thread.id)).toBe('starting')
+
+        await expect(orchestrator.interrupt(thread.id)).resolves.toBeUndefined()
+
+        await failed
+        expect(session.disposed).toBe(true)
+        expect(orchestrator.isTurnRunning(thread.id)).toBe(false)
+        expect(orchestrator.inboxStatus(thread.id)).not.toBe('starting')
+        expect(logs).toContainEqual(expect.stringMatching(/did not answer a turn's start.*ending/))
+
+        // The next prompt runs in a new process, and its Stop does not wait for the lost one.
+        await expect(orchestrator.submitTurn(thread.id, 'again')).resolves.toMatchObject({
+          queued: false,
+        })
+        expect(sessions[1]!.sent).toEqual(['again'])
+        await orchestrator.interrupt(thread.id)
+        expect(sessions[1]!.interrupted).toBe(true)
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('ends a turn the agent began without answering, and counts its prompt as sent', async () => {
+      const { orchestrator, sessions, store } = quickSettle()
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+        const session = sessions[0]!
+        session.release = () => {}
+        const sending = orchestrator.submitTurn(thread.id, 'go', [], {}, 'first')
+        await vi.waitFor(() => expect(session.sent).toEqual(['go']))
+        session.emit({
+          type: 'turn.started',
+          turn: { id: 'begun', threadId: thread.id, status: 'running', createdAt: 1 },
+        })
+
+        await orchestrator.interrupt(thread.id)
+
+        await expect(sending).resolves.toEqual({ queued: false, turnId: 'begun' })
+        expect(session.disposed).toBe(true)
+        expect(store.hasUserSubmission(thread.id, 'first')).toBe(true)
+        expect(store.history(thread.id).at(-1)?.event).toMatchObject({
+          type: 'turn.completed',
+          turnId: 'begun',
+          status: 'interrupted',
+        })
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('puts back a queued prompt the agent never took, held for the user', async () => {
+      const { orchestrator, sessions } = quickSettle()
+      try {
+        const thread = await orchestrator.startThread('codex', '/repo')
+        const session = sessions[0]!
+        await orchestrator.submitTurn(thread.id, 'running', [], {}, 'running')
+        await orchestrator.submitTurn(thread.id, 'next', [], {}, 'next')
+        session.release = () => {}
+        session.emit({ type: 'turn.completed', turnId: 's1-turn', status: 'completed' })
+        await vi.waitFor(() => expect(session.sent).toEqual(['running', 'next']))
+
+        await orchestrator.interrupt(thread.id)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+
+        expect(session.disposed).toBe(true)
+        expect(orchestrator.queue(thread.id)).toMatchObject({
+          items: [{ text: 'next' }],
+          held: true,
+        })
+        expect(sessions).toHaveLength(1)
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+
+    it('waits on for an agent whose chat could not resume without it', async () => {
+      const { orchestrator, sessions } = quickSettle()
+      try {
+        const thread = await orchestrator.startThread('claude-code', '/repo')
+        const session = sessions[0]!
+        session.release = () => {}
+        const sending = orchestrator.submitTurn(thread.id, 'slow start', [], {}, 'first')
+        await vi.waitFor(() => expect(session.sent).toEqual(['slow start']))
+        const stopping = orchestrator.interrupt(thread.id)
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        expect(session.disposed).toBe(false)
+        expect(session.interrupted).toBe(false)
+
+        session.release()
+        await expect(sending).resolves.toMatchObject({ queued: false })
+        await stopping
+        expect(session.interrupted).toBe(true)
+      } finally {
+        await orchestrator.disposeAll()
+      }
+    })
+  })
+
   it('shows a chat as starting while it resumes for a sent prompt, and idle at Stop', async () => {
     const { orchestrator, store } = harness()
     store.addProject('/repo')
@@ -8838,6 +8952,10 @@ describe('queued turns', () => {
         await vi.waitFor(() => expect(restarted.sessions[0]?.sent).toEqual(['Repeat.']))
         expect(restarted.sessions[0]?.sentAttachments[0]).toEqual(['C:\\private\\c.png'])
         expect(restarted.sessions[0]?.sentOptions[0]).toEqual({ model: 'model-c' })
+        // Its turn has started once the prompt has left the queue.
+        await vi.waitFor(() =>
+          expect(restarted.orchestrator.queue(thread.id).items).toHaveLength(2),
+        )
 
         restarted.sessions[0]!.emit({
           type: 'turn.completed',

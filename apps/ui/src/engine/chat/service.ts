@@ -194,8 +194,12 @@ type Open = {
   /** What it's sent goes in order, one at a time. */
   chain: Promise<void>
   /** Stop was pressed before the server had the chat, or while a message to it was on its
-      way with no turn running: it's sent once the server has the message. */
+      way with no turn running: it goes right behind the message. */
   stop: boolean
+  /** The server was asked to take a message and hasn't answered yet. */
+  asking: boolean
+  /** That Stop, once the server was asked for it: done when it answered. */
+  stopAsked?: Promise<void> | undefined
   /** How many messages to it are on their way: sent from the window, not yet answered by the
       server. */
   onTheWay: number
@@ -495,6 +499,7 @@ export function createChatService(deps: {
       account: undefined,
       chain: Promise.resolve(),
       stop: false,
+      asking: false,
       onTheWay: 0,
       later: undefined,
       unsure: new Set(),
@@ -1210,7 +1215,7 @@ export function createChatService(deps: {
         }
       }
       const { text, attachments } = await outgoing(chat, parts)
-      const result = await request('thread.sendTurn', {
+      const sent = request('thread.sendTurn', {
         threadId,
         text,
         clientSubmissionId: id,
@@ -1220,6 +1225,10 @@ export function createChatService(deps: {
         // than the message running as one that may change files.
         ...(setup.plan ? { plan: true } : {}),
       })
+      chat.asking = true
+      if (chat.stop) askStop(chat, threadId)
+      const result = await sent
+      chat.asking = false
       owed = false
       chat.onTheWay--
       chat.mirror.setQueued(id, result.queued)
@@ -1235,17 +1244,18 @@ export function createChatService(deps: {
       if (steer && result.queued && waitList.canSteer(chat))
         await waitList.steer(chat, result.queuedTurn.id)
       if (chat.stop) {
-        chat.stop = false
         // The server ends the stopped turn before it answers (Stopped by you); refused, the
         // chat shows its turn running again and says why.
-        await request('thread.interrupt', { threadId }).catch((error: unknown) =>
-          note(chat, notStopped(why(error))),
-        )
+        await askStop(chat, threadId)
+        chat.stop = false
+        chat.stopAsked = undefined
         if (stopping(lives, threadId, false)) tellList()
       }
       schedule(chat)
     } catch (error) {
       if (owed) {
+        chat.asking = false
+        chat.stopAsked = undefined
         chat.onTheWay--
         // Not sent (or not known to be): nothing starts for it, and a Stop pressed for it has
         // nothing to stop.
@@ -1398,11 +1408,22 @@ export function createChatService(deps: {
 
   /* ---------- What else the window asks ---------- */
 
+  /** Sends the Stop pressed for a message on its way, once. The server lets it wait for the
+      messages it got before, and ends an agent that never answers one. */
+  function askStop(chat: Open, threadId: string): Promise<void> {
+    chat.stopAsked ??= request('thread.interrupt', { threadId }).then(
+      () => undefined,
+      (error: unknown) => note(chat, notStopped(why(error))),
+    )
+    return chat.stopAsked
+  }
+
   function stop(ui: string) {
     const chat = chats.get(ui)
-    // Not made on the server yet, or a message on its way with no turn running: stopped as
-    // soon as the server has the message. A Stop sent before it could find nothing to stop
-    // (the agent still starting) and be lost, and the turn would run.
+    // Not made on the server yet, or a message on its way with no turn running: the Stop goes
+    // right behind the message. Sent before it, it could find nothing to stop (the agent still
+    // starting) and be lost, and the turn would run. Kept until the server has answered the
+    // message, it would never go to an agent that doesn't answer.
     const busy = chat?.thread
       ? lives.get(chat.thread)?.running === true || chat.mirror.running
       : false
@@ -1410,6 +1431,7 @@ export function createChatService(deps: {
       chat.stop = true
       // At rest from the click, as a Stop of a running turn is (its line and Stop go now).
       if (chat.thread && stopping(lives, chat.thread, true)) tellList()
+      if (chat.thread && chat.asking) void askStop(chat, chat.thread)
       return
     }
     const threadId = chat?.thread ?? threadOf(ui)
