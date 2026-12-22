@@ -129,6 +129,8 @@ const LOADING = [
   `sequenceDiagram\r  participant A\r  ${ICON}\r  A->>B: hi`,
   `---\ntitle: "%%{init:"\n---\nsequenceDiagram\n  participant A\n  %%{wrap}%%${ICON}`,
   `sequenceDiagram\n  participant A\n  opt x\n  A->>B: hi\n  end ${ICON}`,
+  `sequenceDiagram ${ICON}\n  A->>B: hi`,
+  `sequenceDiagram\n  accDescr { x } ${ICON}\n  A->>B: hi`,
   `sequenceDiagram\n  participant A\n  ${ICON.replace(': ', ': wrap: ')}`,
   'stateDiagram-v2\n  %%{wrap}%%classDef hot fill:u\\72l(http://127.0.0.1:9/a)\n  [*] --> A:::hot',
   'sequenceDiagram\n  rect u\\72l(http://127.0.0.1:9/a)\n  A->>B: hi\n  end',

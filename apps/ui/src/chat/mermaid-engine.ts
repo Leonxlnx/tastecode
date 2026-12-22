@@ -355,7 +355,7 @@ const asMermaidReads = (source: string) =>
       /%{2}\{\s*(?:(\w+)\s*:|(\w+))\s*(?:(\w+)|((?:(?!\}%{2}).|\r?\n)*))?\s*(?:\}%{2})?/gi,
       '',
     )
-    .replace(/^\s*%%(?!\{)[^\n]+\n?/gm, '')
+    .replace(/^[^\S\n]*%%(?!\{)[^\n]+\n?/gm, '')
 
 /** A style's text with its escapes read (`u\72l(` is `url(`). */
 const unescaped = (css: string) =>
@@ -364,7 +364,19 @@ const unescaped = (css: string) =>
     return code === undefined ? char : point <= 0x10ffff ? String.fromCodePoint(point) : ''
   })
 
-const LOADED_BY_CSS = /\b(?:url|image-set)\([^)]*[:/\\]|@import\b/i
+function loadedByCss(css: string): boolean {
+  if (/@import\b/i.test(css)) return true
+  for (const [, address] of css.matchAll(/\b(?:url|image-set)\(([^)]*)/gi))
+    if (/[:/\\]/.test(address!)) return true
+  return false
+}
+
+/** Whether a line has `mark` behind words that match: once through each line, however long. */
+const inLine = (text: string, words: RegExp, mark: string) =>
+  text.split('\n').some((line) => {
+    const at = line.search(words)
+    return at >= 0 && line.includes(mark, at)
+  })
 
 /**
  * Whether a diagram asks for something to be loaded: a picture in a node (`A@{ img: "…" }`),
@@ -385,11 +397,11 @@ export function loadsSomething(source: string): boolean {
 }
 
 function loadsIn(text: string): boolean {
-  if (LOADED_BY_CSS.test(text) || LOADED_BY_CSS.test(unescaped(text))) return true
-  if (/\b(?:classDef|style|linkStyle|Update\w*Style)\b[^\n]*\\/i.test(text)) return true
+  if (loadedByCss(text) || loadedByCss(unescaped(text))) return true
+  if (inLine(text, /\b(?:classDef|style|linkStyle|Update\w*Style)\b/i, '\\')) return true
   if (text.includes('@{') && (/\bimg\b/i.test(text) || /\\(?:[xu]|\n)/i.test(text))) return true
   // A statement needs no line of its own behind what closes one (`end`, an `accDescr {…}`).
-  return /(?:^|[\n;}]|\bend\b|\bsequenceDiagram\b) *properties\b[^\n]*\{/i.test(text)
+  return inLine(text, /(?:^|[;}]|\bend\b|\bsequenceDiagram\b) *properties\b/i, '{')
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
