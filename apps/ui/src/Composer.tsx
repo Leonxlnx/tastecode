@@ -94,7 +94,7 @@ import {
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
-import { useKeptDraft } from './features/drafts/kept'
+import { boxes, useKeptDraft } from './features/drafts/kept'
 import { host } from './host'
 import { joinPath } from './paths'
 import {
@@ -181,23 +181,26 @@ const sentence = (text: string) => (/[.!?…]$/.test(text) ? text : `${text}.`)
 
 let sentFrom: { rect: DOMRect; at: number } | null = null
 
-const kept = new Map<string, { nodes: Node[]; files: Map<number, Attachment> }>()
-
 /** Whether a folder is a git repository, as git last said (the branch chip of a new chat). */
 const repoSeen = new Map<string, boolean>()
 
 export function Composer({
   chat: chatIn,
   info: infoIn,
+  draft: draftKey = '',
   onSent,
   onCommand,
 }: {
   chat?: ChatSummary | null
   info?: ChatInfo | null
+  /** New chat's: what its tab keeps this box's words under (PageTabs.tsx). */
+  draft?: string
   onSent?: (id: string) => void
   onCommand?: (name: 'clear' | 'fork') => void
 }) {
   const chat = chatIn ?? null
+  // What this box's unsent words and files are kept under (features/drafts).
+  const boxKey = chat?.id ?? draftKey
   const info = infoIn ?? null
   const [parts, setParts] = useState<Part[]>([])
   const bullets = useBullets()
@@ -469,17 +472,16 @@ export function Composer({
     if (!box) return
     const draft = chat ? takeDraft(chat.id) : undefined
     if (draft) {
-      kept.delete(chat!.id)
+      boxes.delete(chat!.id)
       box.textContent = draft
       setParts(partsOf(box))
       box.focus({ preventScroll: true })
       caretAt(endOf(box))
       return
     }
-    const key = chat?.id ?? ''
-    const was = kept.get(key)
+    const was = boxes.get(boxKey)
     if (!was) return
-    kept.delete(key)
+    boxes.delete(boxKey)
     box.replaceChildren(...was.nodes)
     for (const [id, item] of was.files) attachments.current.set(id, item)
     shown.current = new Set(
@@ -491,7 +493,7 @@ export function Composer({
   }, [])
 
   // What you typed and didn't send stays with the chat (TasteCode's, features/drafts).
-  useKeptDraft(field, chat?.id ?? null, parts, setParts)
+  useKeptDraft(field, boxKey, parts, setParts)
 
   // Files dropped anywhere on this chat's page, not only on the box, are attached here, as
   // they would be on the box. (The window refuses a drop nowhere taken, so it never opens
@@ -539,13 +541,14 @@ export function Composer({
     return () => document.removeEventListener('selectionchange', track)
   }, [])
 
-  useEffect(() => {
+  // As the box goes, before another is drawn: the last tab closed puts a New chat box in its
+  // place at once, which takes up what this one held.
+  useLayoutEffect(() => {
     const all = attachments.current
     const box = field.current
-    const key = chat?.id ?? ''
     return () => {
       if (box && partsOf(box).length) {
-        kept.set(key, { nodes: [...box.childNodes], files: new Map(all) })
+        boxes.set(boxKey, { nodes: [...box.childNodes], files: new Map(all) })
         return
       }
       for (const item of all.values()) if (item.preview) URL.revokeObjectURL(item.preview)
@@ -783,9 +786,8 @@ export function Composer({
     const box = field.current
     if (!box) {
       // The chat was left meanwhile: its box has the message when it's drawn again.
-      const key = chat?.id ?? ''
-      const was = kept.get(key)
-      kept.set(key, {
+      const was = boxes.get(boxKey)
+      boxes.set(boxKey, {
         nodes: [
           ...(was ? [...was.nodes, document.createTextNode('\n\n')] : []),
           ...back.childNodes,
