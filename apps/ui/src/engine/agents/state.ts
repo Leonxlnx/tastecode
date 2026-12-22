@@ -214,6 +214,7 @@ export function agentsOf(input: AgentsInput): Agent[] {
         questions: false,
         stop: capabilities?.interrupt === true,
         plan: capabilities?.plan !== undefined,
+        ...(capabilities?.askFirst === false ? { ask: false } : {}),
         ...(reportsLimits(input, detail, provider) ? {} : { limits: false }),
       },
       ...(setup && (setup.installCommand || setup.installUrl)

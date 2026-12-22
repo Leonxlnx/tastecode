@@ -20,7 +20,8 @@ export type ComposerNote =
  * - `switchFailed`: git refused the branch this new chat's folder was asked to switch to.
  * - `gone`: the project's folder is gone (moved or deleted) as the server last looked: said
  *   before a send, in the words the server answers a send with, over every note but git's.
- * - `cantAsk`: Ask first is chosen but the model's agent can't run it (`askLost`).
+ * - `cantAsk`: the chat's access level promises a question the model's agent can't ask
+ *   (`askLost`).
  * - `notInBuild`: the model's agent is one this build doesn't offer (a chat from an older
  *   profile): no model picked would make that agent run, so it says so instead.
  * - `noAgent`: the full roster is in and no agent can take a chat (none that can run lists a
@@ -46,14 +47,17 @@ export function composerNote(at: {
 }
 
 /**
- * Whether the chat box shows another access level than the Ask first you chose because the
- * model's agent declares it can't ask (its modes leave Ask first out). A plan turn shows Plan
- * in the chip instead and changes nothing, so it says nothing then.
+ * Whether the access level promises a question that never comes: the chat box shows another one
+ * than the Ask first you chose because the model's agent declares it can't ask (its modes leave
+ * Ask first out), or it runs in Auto-approve, which asks before commands, on an agent that never
+ * asks. A plan turn shows Plan in the chip instead and changes nothing, so it says nothing then.
  * - `chosen`: the access level you chose (kept while the agent can't run it).
  * - `shown`: the one the chip shows and the chat runs in.
+ * - `asks`: false for an agent that declares it can't ask in any mode (`AgentCan.ask`).
  */
-export function askLost(chosen: string, shown: string, plan: boolean): boolean {
-  return chosen === 'ask' && shown !== 'ask' && !plan
+export function askLost(chosen: string, shown: string, plan: boolean, asks = true): boolean {
+  if (plan || shown === 'ask') return false
+  return chosen === 'ask' || (shown === 'auto' && !asks)
 }
 
 /** What the server answers a send in a project whose folder is gone (orchestrator.ts

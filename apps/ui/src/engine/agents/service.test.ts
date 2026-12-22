@@ -134,7 +134,8 @@ describe('agents service', () => {
     })
     expect(agent('cursor')?.install?.command).toBeUndefined()
     // Asking first is declared unsupported; its chats need a harness, so no models.
-    expect(agent('pi')).toMatchObject({ modes: ['auto', 'full'], models: [] })
+    expect(agent('pi')).toMatchObject({ modes: ['auto', 'full'], models: [], can: { ask: false } })
+    expect(codex.can?.ask).toBeUndefined()
 
     // A harness that lists no models runs whatever it's set up to.
     expect(agent('codex:wrap')?.models).toEqual([
