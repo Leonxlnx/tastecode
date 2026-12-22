@@ -344,25 +344,52 @@ export function protectLabels(source: string): string {
 }
 
 /**
+ * A diagram's text as Mermaid reads it (preprocessDiagram, its own patterns as of 11.17.2): the
+ * settings in front, every `%%{…}%%` and then the lines of comment taken out, in that order.
+ */
+const asMermaidReads = (source: string) =>
+  source
+    .replace(/\r\n?/g, '\n')
+    .replace(/^([^\S\n\r]*)-{3}\s*[\n\r](.*?)[\n\r]\1-{3}\s*[\n\r]+/s, '')
+    .replace(
+      /%{2}\{\s*(?:(\w+)\s*:|(\w+))\s*(?:(\w+)|((?:(?!\}%{2}).|\r?\n)*))?\s*(?:\}%{2})?/gi,
+      '',
+    )
+    .replace(/^\s*%%(?!\{)[^\n]+\n?/gm, '')
+
+/** A style's text with its escapes read (`u\72l(` is `url(`). */
+const unescaped = (css: string) =>
+  css.replace(/\\(?:([\da-f]{1,6})\s?|(.))/gi, (_, code: string | undefined, char: string) => {
+    const point = code === undefined ? 0 : parseInt(code, 16)
+    return code === undefined ? char : point <= 0x10ffff ? String.fromCodePoint(point) : ''
+  })
+
+const LOADED_BY_CSS = /\b(?:url|image-set)\([^)]*[:/\\]|@import\b/i
+
+/**
  * Whether a diagram asks for something to be loaded: a picture in a node (`A@{ img: "…" }`),
  * an icon on a participant (`properties A: {"icon": "…"}`), a `url(…)` or `@import` in a style.
  * Mermaid loads these while it draws, in the page and before `clean` sees the drawing, and the
  * packaged page's policy lets a `file://host/…` picture through, which contacts that host.
  * Such a diagram stays its source. A name can be written around (escapes in the node's YAML or
  * in a style, a directive Mermaid takes out of the middle of a word), so those count as well.
+ * Looked for in the text as written and as Mermaid reads it, with any white space in a line
+ * taken for a space, as its grammars do.
  */
 export function loadsSomething(source: string): boolean {
-  if (/\b(?:url|image-set)\([^)]*[:/\\]|@import\b/i.test(source)) return true
-  if (/(?:^|[\n;])[ \t]*(?:classDef|style|linkStyle|Update\w*Style)\b[^\n]*\\/i.test(source))
-    return true
   if (/\S[ \t]*%%\{/.test(source) && /@\{|\b(?:properties|classDef|style)\b/i.test(source))
     return true
-  if (source.includes('@{') && (/\bimg\b/i.test(source) || /\\(?:[xu]|\r?\n)/i.test(source)))
-    return true
-  return (
-    /^[ \t]*sequenceDiagram\b/im.test(source) &&
-    /(?:^|[\n;])[ \t]*properties\s[^\n]*:\s*\{/i.test(source)
+  return [source, asMermaidReads(source)].some((text) =>
+    loadsIn(text.replace(/\r\n?/g, '\n').replace(/[^\S\n]/g, ' ')),
   )
+}
+
+function loadsIn(text: string): boolean {
+  if (LOADED_BY_CSS.test(text) || LOADED_BY_CSS.test(unescaped(text))) return true
+  if (/\b(?:classDef|style|linkStyle|Update\w*Style)\b[^\n]*\\/i.test(text)) return true
+  if (text.includes('@{') && (/\bimg\b/i.test(text) || /\\(?:[xu]|\n)/i.test(text))) return true
+  // A statement needs no line of its own behind what closes one (`end`, an `accDescr {…}`).
+  return /(?:^|[\n;}]|\bend\b|\bsequenceDiagram\b) *properties\b[^\n]*\{/i.test(text)
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }

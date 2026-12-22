@@ -113,6 +113,7 @@ describe('label characters', () => {
 })
 
 /** Mermaid loads these while it draws, before the drawing is cleaned. */
+const ICON = 'properties A: {"icon": "http://127.0.0.1:9/a.png"}'
 const LOADING = [
   'flowchart LR\n  A@{ img: "file://host.example/share/a.png", label: "Chart" } --> B',
   'flowchart LR\n  A@{ "\\x69mg": "file://host.example/share/a.png" }',
@@ -121,6 +122,16 @@ const LOADING = [
   'stateDiagram-v2\n  classDef hot fill:url(http://127.0.0.1:9/a)\n  [*] --> A:::hot',
   'stateDiagram-v2\n  classDef hot fill:u\\72l(http://127.0.0.1:9/a)\n  [*] --> A:::hot',
   'C4Context\n  Person(a, "A")\n  UpdateElementStyle(a, $bgColor="url(//host.example/a.png)")',
+  // What Mermaid takes out before it reads a diagram, and the white space it steps over.
+  `%%{init: {"theme":"dark"}}%%sequenceDiagram\n  participant A\n  ${ICON}\n  A->>B: hi`,
+  `sequenceDiagram\n  participant A\n  %%{wrap}%%${ICON}\n  A->>B: hi`,
+  `sequenceDiagram\n  participant A\n\u00a0${ICON}\n  A->>B: hi`,
+  `sequenceDiagram\r  participant A\r  ${ICON}\r  A->>B: hi`,
+  `---\ntitle: "%%{init:"\n---\nsequenceDiagram\n  participant A\n  %%{wrap}%%${ICON}`,
+  `sequenceDiagram\n  participant A\n  opt x\n  A->>B: hi\n  end ${ICON}`,
+  `sequenceDiagram\n  participant A\n  ${ICON.replace(': ', ': wrap: ')}`,
+  'stateDiagram-v2\n  %%{wrap}%%classDef hot fill:u\\72l(http://127.0.0.1:9/a)\n  [*] --> A:::hot',
+  'sequenceDiagram\n  rect u\\72l(http://127.0.0.1:9/a)\n  A->>B: hi\n  end',
 ]
 
 describe('a diagram that asks for something to be loaded', () => {
@@ -134,6 +145,8 @@ describe('a diagram that asks for something to be loaded', () => {
     'flowchart LR\n  click A "https://example.com"\n  A --> B[style.css, properties: {x}]',
     '%%{init: {"theme": "dark"}}%%\nsequenceDiagram\n  A->>B: properties\n  B->>A: url(#x)',
     'classDiagram\n  class Img {\n    +String src\n  }',
+    'sequenceDiagram\n  %% properties A: {"icon": "a.png"} is left out\n  A->>B: PATCH properties: {name: "x"}',
+    '---\ntitle: Pages\n---\n%%{init: {"theme": "dark"}}%%\nflowchart LR\n  A["C:\\dev"] --> B\n  classDef hot fill:#eee',
   ])('is not mistaken for an ordinary one: %s', (source) => {
     expect(loadsSomething(source)).toBe(false)
   })
