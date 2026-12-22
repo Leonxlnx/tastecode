@@ -5,7 +5,7 @@
     "outDir": "./dist"
   },
   "include": ["src/**/*"],
-  "exclude": ["src/**/*.test.ts"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test-support.ts"],
   "references": [
     { "path": "../../packages/contracts" },
     { "path": "../../packages/design-agent" },
