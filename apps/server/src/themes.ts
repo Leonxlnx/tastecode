@@ -398,10 +398,12 @@ export class ThemeLibrary {
     const at = path.join(this.folder, entry)
     try {
       // `lstat`: a link is not followed, so it is neither a file nor a folder here.
-      const is = await lstat(at)
+      const [is, own] = await Promise.all([
+        lstat(at),
+        lstat(path.join(at, THEME_FILE)).catch(() => undefined),
+      ])
       if (is.isFile()) return /\.json$/i.test(entry) ? { entry, folder: false } : undefined
-      if (!is.isDirectory()) return undefined
-      return (await lstat(path.join(at, THEME_FILE))).isFile() ? { entry, folder: true } : undefined
+      return is.isDirectory() && own?.isFile() ? { entry, folder: true } : undefined
     } catch {
       return undefined
     }
@@ -484,18 +486,20 @@ export class ThemeLibrary {
 
   /**
    * A file of a theme, whole and no larger than it may be, or why not: `ENOENT`, or a sentence.
-   * Only a plain file that really sits in that folder is opened.
+   * Only a plain file that really sits in that folder is opened. What can be asked together is:
+   * on a busy computer every wait of its own shows between a save and the changed page.
    */
   async #bytes(folder: string, name: string, most: number): Promise<Buffer | string> {
     const file = path.join(folder, name)
     try {
-      const is = await lstat(file)
-      if (!is.isFile()) return 'It is a link or a folder; only a file of the theme itself is read.'
-      const [root, home, real] = await Promise.all([
+      const [is, root, home, real] = await Promise.all([
+        lstat(file),
         realpath(this.folder),
         realpath(folder),
-        realpath(file),
+        realpath(file).catch(() => undefined),
       ])
+      if (!is.isFile()) return 'It is a link or a folder; only a file of the theme itself is read.'
+      if (real === undefined) return 'ENOENT'
       if ((folder !== this.folder && !inside(root, home)) || !inside(home, real))
         return 'It leads out of the theme’s own folder.'
       const handle = await open(file, 'r')
@@ -508,7 +512,7 @@ export class ThemeLibrary {
         for (;;) {
           const { bytesRead } = await handle.read(whole, filled, whole.length - filled, null)
           filled += bytesRead
-          if (bytesRead === 0 || filled === whole.length) break
+          if (bytesRead === 0 || filled >= size) break
         }
         // It grew while it was read: whoever writes it is not done, and its change is on its way.
         if (filled > size) return 'It cannot be read right now.'
