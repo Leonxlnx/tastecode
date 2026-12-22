@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -9921,6 +9922,45 @@ describe('isolated sessions', { timeout: 60_000 }, () => {
     await expect(orchestrator.discardWorktree(thread.id)).rejects.toThrow(/uncommitted/i)
     // Refusing has to actually leave it there.
     expect(existsSync(store.thread(thread.id)!.worktreePath!)).toBe(true)
+  })
+
+  it('finishes a removal that got stuck, once whatever held the folder is gone', async () => {
+    const { store, orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo, { isolate: true })
+    const worktree = store.thread(thread.id)!.worktreePath!
+    // What git leaves when a file was still open: the folder, no longer known to git.
+    execFileSync('git', ['worktree', 'remove', '--force', worktree], {
+      cwd: repo,
+      windowsHide: true,
+    })
+    mkdirSync(worktree, { recursive: true })
+    writeFileSync(path.join(worktree, 'held.log'), 'left over\n')
+
+    // Nothing says a removal began, so this could be anyone's work.
+    expect(await orchestrator.hasUnsavedWork(thread.id)).toBe(true)
+    await expect(orchestrator.discardWorktree(thread.id)).rejects.toThrow(/uncommitted/i)
+    expect(store.worktreeRemoval(thread.id)).toBeUndefined()
+    await expect(orchestrator.discardWorktree(thread.id, true)).rejects.toThrow()
+    expect(existsSync(path.join(worktree, 'held.log'))).toBe(true)
+
+    // The user has said that this folder may go, and git no longer knows it.
+    expect(store.worktreeRemoval(thread.id)).toBe(realpathSync(worktree))
+    expect(await orchestrator.hasUnsavedWork(thread.id)).toBe(false)
+    await orchestrator.discardWorktree(thread.id)
+    expect(existsSync(worktree)).toBe(false)
+    expect(store.thread(thread.id)?.worktreePath).toBeUndefined()
+    expect(store.worktreeRemoval(thread.id)).toBeUndefined()
+  })
+
+  it('does not count a removal git refused as begun', async () => {
+    const { store, orchestrator } = harness(trees)
+    const thread = await orchestrator.startThread('codex', repo, { isolate: true })
+    const worktree = store.thread(thread.id)!.worktreePath!
+    execFileSync('git', ['worktree', 'lock', worktree], { cwd: repo, windowsHide: true })
+
+    await expect(orchestrator.discardWorktree(thread.id)).rejects.toThrow(/locked/)
+    expect(store.worktreeRemoval(thread.id)).toBeUndefined()
+    expect(existsSync(path.join(worktree, 'file.txt'))).toBe(true)
   })
 
   it('stops a live agent before discarding its checkout', async () => {

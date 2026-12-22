@@ -8,6 +8,12 @@ export type WorkspaceInfo = {
 }
 
 const READ_TIMEOUT_MS = 8_000
+/**
+ * How long git may write or delete a whole checkout. Minutes on a large repository, with
+ * Git LFS or behind a virus scanner; stopped part-way it leaves a tree that is neither the
+ * old one nor the new one.
+ */
+export const CHECKOUT_TIMEOUT_MS = 10 * 60_000
 const EMPTY: WorkspaceInfo = { added: 0, removed: 0, dirtyFiles: 0 }
 
 /**
@@ -83,7 +89,7 @@ export async function switchWorkspaceBranch(path: string, branch: string): Promi
       cwd: path,
       userAction: true,
       env: { LC_ALL: 'C' },
-      timeoutMs: 10_000,
+      timeoutMs: CHECKOUT_TIMEOUT_MS,
     })
   } catch (error) {
     const stderr = error instanceof GitError ? error.stderr.trim() : ''

@@ -88,6 +88,7 @@ import {
   carryUncommittedChanges,
   createWorktree,
   hasUncommittedChanges,
+  isLeftover,
   pruneWorktrees,
   removeWorktree,
   type Worktree,
@@ -7099,6 +7100,17 @@ export class Orchestrator {
   async hasUnsavedWork(threadId: string): Promise<boolean> {
     const stored = this.#store.thread(threadId)
     if (!stored?.worktreePath) return false
+    const removing = this.#store.worktreeRemoval(threadId)
+    // Git cannot read what is left of a half-removed checkout; its work was answered for.
+    if (
+      removing !== undefined &&
+      (await isLeftover({
+        path: removing,
+        branch: stored.worktreeBranch ?? '',
+        repoPath: resolveWorkspacePath(stored.projectPath),
+      }))
+    )
+      return false
     return hasUncommittedChanges(privateCheckoutPath(stored.worktreePath))
   }
 
@@ -7113,8 +7125,9 @@ export class Orchestrator {
     const stored = this.#store.thread(threadId)
     if (!stored?.worktreePath || !stored.worktreeBranch) return
     const root = canonicalCheckoutRoot(stored.worktreePath)
+    const removing = this.#store.worktreeRemoval(threadId)
     const worktree = {
-      path: privateCheckoutPath(stored.worktreePath),
+      path: removing ?? privateCheckoutPath(stored.worktreePath),
       branch: stored.worktreeBranch,
       repoPath: resolveWorkspacePath(stored.projectPath),
     }
@@ -7142,12 +7155,20 @@ export class Orchestrator {
     await this.#checkoutAccess.exclusive(stored.worktreePath, async () => {
       await this.#terminals.closeThread(threadId)
       assertUnshared()
-      if (!force && (await hasUncommittedChanges(worktree.path)))
+      const begun = removing !== undefined && (await isLeftover(worktree))
+      if (!force && !begun && (await hasUncommittedChanges(worktree.path)))
         throw new WorktreeDirty(worktree.path)
       // The agent process works inside this checkout. Close the chat and wait
       // for that process to exit; a failed stop keeps the checkout in place.
       await this.close(threadId)
-      await removeWorktree(worktree, force)
+      this.#store.noteWorktreeRemoval(threadId, worktree.path)
+      try {
+        await removeWorktree(worktree, force, begun)
+      } catch (error) {
+        // Git refused before it touched anything: the checkout is in use as before.
+        if (!(await isLeftover(worktree))) this.#store.noteWorktreeRemoval(threadId, undefined)
+        throw error
+      }
       this.#store.forgetWorktree(threadId)
     })
   }

@@ -454,6 +454,7 @@ CREATE TABLE IF NOT EXISTS threads (
   closed_at    INTEGER,
   worktree_path   TEXT,
   worktree_branch TEXT,
+  worktree_removal TEXT,
   lifecycle_state  TEXT NOT NULL DEFAULT 'active'
     CHECK (lifecycle_state IN ('active', 'settled', 'snoozed')),
   lifecycle_at     INTEGER,
@@ -731,6 +732,8 @@ const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }
   { table: 'threads', column: 'pinned', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'threads', column: 'worktree_path', definition: 'TEXT' },
   { table: 'threads', column: 'worktree_branch', definition: 'TEXT' },
+  // The checkout whose removal began, so a removal that got stuck can be finished.
+  { table: 'threads', column: 'worktree_removal', definition: 'TEXT' },
   {
     table: 'threads',
     column: 'lifecycle_state',
@@ -2006,9 +2009,28 @@ export class Store {
     return this.#hasImportedChat.get(id) !== undefined
   }
 
+  /** The folder whose removal began and has not finished, if there is one. */
+  worktreeRemoval(threadId: string): string | undefined {
+    const row = sqliteRow<{ worktree_removal: string | null }>(
+      this.#db.prepare('SELECT worktree_removal FROM threads WHERE id = ?'),
+      threadId,
+    )
+    return row?.worktree_removal ?? undefined
+  }
+
+  /** Undefined takes the note back: the removal did not begin after all. */
+  noteWorktreeRemoval(threadId: string, folder: string | undefined): void {
+    this.#db
+      .prepare('UPDATE threads SET worktree_removal = ? WHERE id = ?')
+      .run(folder ?? null, threadId)
+  }
+
   forgetWorktree(threadId: string): void {
     this.#db
-      .prepare(`UPDATE threads SET worktree_path = NULL, worktree_branch = NULL WHERE id = ?`)
+      .prepare(
+        `UPDATE threads SET worktree_path = NULL, worktree_branch = NULL, worktree_removal = NULL
+         WHERE id = ?`,
+      )
       .run(threadId)
     this.#updateCachedThread(threadId, (thread) => {
       if (thread.worktreePath === undefined && thread.worktreeBranch === undefined) return thread

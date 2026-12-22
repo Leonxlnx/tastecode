@@ -1,9 +1,10 @@
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { GitError, runGit, runGitBytes } from '@harness/proc/git'
 import { takeSnapshot } from './checkpoint.js'
 import { ownershipRefusal } from './git-ownership.js'
-import { listWorkspaceBranches } from './workspace.js'
+import { CHECKOUT_TIMEOUT_MS, listWorkspaceBranches } from './workspace.js'
 
 /** Larger uncommitted changes stay where they are; the new chat is told where. */
 const MAX_CARRIED_PATCH_BYTES = 64 * 1024 * 1024
@@ -67,6 +68,7 @@ export async function createWorktree(
   threadId: string,
   root: string,
   baseRef?: string,
+  timeoutMs = CHECKOUT_TIMEOUT_MS,
 ): Promise<Worktree> {
   // Git refuses another user's repository with the same failure as a folder
   // that is none, so its stderr tells the two apart.
@@ -86,15 +88,31 @@ export async function createWorktree(
   // worktrees whose directory is already gone.
   await git(repoPath, ['worktree', 'prune'])
 
-  const result = await gitOrThrow(repoPath, [
-    'worktree',
-    'add',
-    '-b',
-    branch,
-    target,
-    baseRef === undefined ? 'HEAD' : `refs/heads/${baseRef}`,
-  ])
-  if (result instanceof Error) throw result
+  const newFolder = !existsSync(target)
+  const newBranch = await isMissingRef(repoPath, `refs/heads/${branch}`)
+  const result = await gitOrThrow(
+    repoPath,
+    [
+      'worktree',
+      'add',
+      '-b',
+      branch,
+      target,
+      baseRef === undefined ? 'HEAD' : `refs/heads/${baseRef}`,
+    ],
+    timeoutMs,
+  )
+  if (result instanceof Error) {
+    // Half a checkout and its branch would stay for ever, one more with each try. Only what
+    // this call made goes: a folder or branch that was there before is someone's work.
+    if (newFolder) {
+      if (existsSync(target)) await deleteFolder(target).catch(() => undefined)
+      // Twice, because git locks a worktree while it fills it, and a stopped git leaves that.
+      await git(repoPath, ['worktree', 'remove', '--force', '--force', target])
+    }
+    if (newBranch) await git(repoPath, ['branch', '-D', branch])
+    throw result
+  }
 
   // A project opened at a repository subfolder keeps that scope in its
   // checkout. A folder the commit does not contain falls back to the root.
@@ -161,15 +179,28 @@ export async function carryUncommittedChanges(
  *
  * `force` is the user answering "yes, discard it" — never a default, and never
  * something we decide for them.
+ *
+ * `begun` says that an earlier removal of this very path started, after the same check. Git
+ * forgets a worktree even when it could not delete all of it (a file still open on Windows)
+ * and then refuses to remove what is left, for good; only then is the rest deleted here.
  */
-export async function removeWorktree(worktree: Worktree, force = false): Promise<void> {
+export async function removeWorktree(
+  worktree: Worktree,
+  force = false,
+  begun = false,
+): Promise<void> {
+  if (begun && (await isLeftover(worktree))) return deleteFolder(worktree.path)
   if (!force && (await hasUncommittedChanges(worktree.path))) {
     throw new WorktreeDirty(worktree.path)
   }
 
-  const args = ['worktree', 'remove', worktree.path]
-  if (force) args.push('--force')
-  const removed = await gitOrThrow(worktree.repoPath, args)
+  // Without it git cannot delete paths over 260 characters on Windows (node_modules/.pnpm).
+  const args = ['-c', 'core.longpaths=true', 'worktree', 'remove', worktree.path]
+  // Git takes a checkout with submodules apart only when forced. The check above has just
+  // looked into those too.
+  if (force || (await hasSubmodules(worktree.path))) args.push('--force')
+  const known = await isRegistered(worktree)
+  const removed = await gitOrThrow(worktree.repoPath, args, CHECKOUT_TIMEOUT_MS)
 
   // The directory can already be gone — a manual delete, a cleaned temp dir.
   // git then refuses, but the outcome the caller wanted is already true.
@@ -180,13 +211,100 @@ export async function removeWorktree(worktree: Worktree, force = false): Promise
   // my work" to the discard prompt could lose it anyway — the exact opposite
   // of what this file promises.
   if (removed instanceof Error) {
-    if (existsSync(worktree.path)) throw removed
+    if (existsSync(worktree.path)) {
+      // It was git's a moment ago and no longer is: git began and could not finish.
+      if (!known || !(await isLeftover(worktree))) throw removed
+      await deleteFolder(worktree.path)
+    }
     await git(worktree.repoPath, ['worktree', 'prune'])
   }
 
   // The branch outlives the worktree on purpose. It holds the commits the
   // agent made, and deleting it would throw away the work along with the
   // scaffolding.
+}
+
+/** Whether the folder is still there and git certainly no longer knows it as a worktree. */
+export async function isLeftover(worktree: Worktree): Promise<boolean> {
+  return existsSync(worktree.path) && (await isRegistered(worktree)) === false
+}
+
+/** Whether git has this path as one of the repository's worktrees; undefined: it did not say. */
+async function isRegistered(worktree: Worktree): Promise<boolean | undefined> {
+  const listed = await git(worktree.repoPath, ['worktree', 'list', '--porcelain'])
+  if (listed === undefined) return undefined
+  const wanted = comparable(worktree.path)
+  return listed
+    .split(/\r?\n/)
+    .some((line) => line.startsWith('worktree ') && comparable(line.slice(9)) === wanted)
+}
+
+/** One spelling for a folder: links, 8.3 names, slashes and, on Windows, case. */
+function comparable(folder: string): string {
+  let real = path.resolve(folder)
+  try {
+    real = realpathSync.native(real)
+  } catch {
+    // Not there: compared as it is written.
+  }
+  return process.platform === 'win32' ? real.toLowerCase() : real
+}
+
+/** What another program holds open on Windows is often free a moment later. */
+async function deleteFolder(folder: string): Promise<void> {
+  await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+}
+
+/** Only git's own "there is none" (exit 1) counts; when it cannot say, the ref may exist. */
+async function isMissingRef(repoPath: string, ref: string): Promise<boolean> {
+  return runGit(['rev-parse', '--verify', '--quiet', ref], { cwd: repoPath }).then(
+    () => false,
+    (error: unknown) => error instanceof GitError && error.code === 1,
+  )
+}
+
+async function submoduleFolders(checkout: string): Promise<string[] | undefined> {
+  const listed = await git(checkout, ['ls-files', '--stage', '-z', '--', ':/'])
+  return listed
+    ?.split('\0')
+    .filter((entry) => entry.startsWith('160000 '))
+    .map((entry) => path.join(checkout, entry.slice(entry.indexOf('\t') + 1)))
+}
+
+async function hasSubmodules(checkout: string): Promise<boolean> {
+  if (!existsSync(checkout)) return false
+  if ((await submoduleFolders(checkout))?.length) return true
+  // One the branch no longer has can still keep its repository here, and git refuses then too.
+  const modules = await git(checkout, [
+    'rev-parse',
+    '--path-format=absolute',
+    '--git-path',
+    'modules',
+  ])
+  return modules !== undefined && existsSync(modules)
+}
+
+/**
+ * Whether a submodule holds commits no remote has. A private checkout keeps its submodules'
+ * repositories inside itself, so they go with it, unlike the commits of its own branch.
+ */
+async function hasUnpushedSubmodules(checkout: string): Promise<boolean> {
+  const folders = await submoduleFolders(checkout)
+  if (folders === undefined) return true
+  for (const folder of folders) {
+    if (!existsSync(path.join(folder, '.git'))) continue
+    const only = await git(folder, [
+      'rev-list',
+      '-n',
+      '1',
+      'HEAD',
+      '--branches',
+      '--not',
+      '--remotes',
+    ])
+    if (only !== '' || (await hasUnpushedSubmodules(folder))) return true
+  }
+  return false
 }
 
 export async function hasUncommittedChanges(worktreePath: string): Promise<boolean> {
@@ -199,8 +317,8 @@ export async function hasUncommittedChanges(worktreePath: string): Promise<boole
   // `git` swallows every other failure into undefined — a timeout, a missing
   // git, a corrupt index. Reading that as "clean" would green-light a
   // destructive removal on no evidence, so unknown counts as dirty.
-  if (status === undefined) return true
-  return status !== ''
+  if (status !== '') return true
+  return hasUnpushedSubmodules(worktreePath)
 }
 
 /**
@@ -232,18 +350,22 @@ async function git(cwd: string, args: string[]): Promise<string | undefined> {
 }
 
 /** Like `git`, but returns the failure so a caller can report what went wrong. */
-async function gitOrThrow(cwd: string, args: string[]): Promise<string | Error> {
+async function gitOrThrow(
+  cwd: string,
+  args: string[],
+  timeoutMs = 30_000,
+): Promise<string | Error> {
   try {
-    const { stdout } = await runGit(args, { cwd, timeoutMs: 30_000 })
+    const { stdout } = await runGit(args, { cwd, timeoutMs })
     return stdout.trim()
   } catch (error) {
     return new Error(reasonOf(error))
   }
 }
 
-/** Git's own words where it gave any. */
+/** Git's own words where it gave any; one that ran out of time only said what it began. */
 function reasonOf(error: unknown): string {
-  const said = error instanceof GitError ? error.stderr.trim() : ''
+  const said = error instanceof GitError && !error.timedOut ? error.stderr.trim() : ''
   return said || (error instanceof Error ? error.message : String(error))
 }
 
