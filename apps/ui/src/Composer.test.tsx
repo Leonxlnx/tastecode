@@ -336,3 +336,55 @@ describe('a command with words after it', () => {
     expect(field.textContent).toBe('')
   })
 })
+
+describe('a command’s name in a sentence', () => {
+  it.each([
+    'please add a /rename command to the CLI',
+    'fix the crash in the /model picker',
+    'write a test for /effort high',
+  ])('goes to the agent as written: %s', async (words) => {
+    await draw()
+    await type(words)
+    await press('Enter')
+    expect(said()).toEqual([words])
+    expect(sent.some((one) => one.type === 'chat.rename' || one.type === 'chat.setup')).toBe(false)
+  })
+
+  it('keeps a name written out in full: the command runs, the word stays', async () => {
+    await draw()
+    await type('add a health route at /status')
+    await press('Enter')
+    expect(field.textContent).toBe('add a health route at /status')
+    expect(said()).toEqual([])
+    await press('Enter')
+    expect(said()).toEqual(['add a health route at /status'])
+  })
+
+  it('runs one that was put in from the menu, and leaves the rest', async () => {
+    await draw()
+    await type('tidy up /ren')
+    await press('Enter')
+    expect(field.textContent).toBe('tidy up /rename ')
+    await type('tidy up /rename Sidebar')
+    await press('Enter')
+    expect(sent.find((one) => one.type === 'chat.rename')).toMatchObject({ title: 'Sidebar' })
+    expect(field.textContent).toBe('tidy up ')
+    expect(said()).toEqual([])
+  })
+})
+
+describe('a model or a level that isn’t there', () => {
+  it('stays in the box, and the note says so', async () => {
+    await draw()
+    await type('/model opsu')
+    await press('Enter')
+    expect(field.textContent).toBe('/model opsu')
+    expect(note()).toBe('No model here is called “opsu”.')
+    await type('/effort max')
+    expect(note()).toBe('')
+    await press('Enter')
+    expect(field.textContent).toBe('/effort max')
+    expect(note()).toBe('Pick one of these levels: low, high.')
+    expect(said()).toEqual([])
+  })
+})

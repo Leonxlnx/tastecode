@@ -82,7 +82,14 @@ import {
   whileWorking,
 } from './chat/store'
 import { ChoiceMenu } from './ChoiceMenu'
-import { askLost, CANT_FORK, composerNote, goneFolderNote } from './chat/composerNote'
+import {
+  askLost,
+  CANT_FORK,
+  composerNote,
+  goneFolderNote,
+  noLevel,
+  noModel,
+} from './chat/composerNote'
 import { useGoneFolders } from './features/sidebar/gone'
 import { changedNote, real, switchBranch, useRepo } from './features/git/where'
 import { DraftBack } from './features/answers/DraftBack'
@@ -426,6 +433,9 @@ export function Composer({
   const [slashShut, setSlashShut] = useState<string | null>(null)
   // The last prompt Arrow Up put back, so Escape can take it out again while it is unchanged.
   const recalled = useRef<string | null>(null)
+  // The command the menu put into a sentence: Enter runs that one from there. A name you
+  // wrote out yourself is a word of the sentence.
+  const put = useRef<string | null>(null)
   // Yolren's own commands as the chat and the agent in use allow (commands.ts).
   const context: CommandContext = {
     ...(info?.can?.fork === false ? { fork: false } : {}),
@@ -602,6 +612,8 @@ export function Composer({
     shown.current = new Set(chips.map((chip) => Number(chip.dataset['id'])))
     setParts(partsOf(box))
     setStayed(null)
+    if (put.current && !new RegExp(`/${put.current}\\s`).test(box.textContent ?? ''))
+      put.current = null
     const named = root ? mentionTyped(lineBefore(box) ?? '') : null
     if (named !== null && !extras.serving()) {
       if (!mention) readFiles(root)
@@ -628,7 +640,11 @@ export function Composer({
     if (!box) return
     box.focus({ preventScroll: true })
     if (slash?.mid) {
-      replaceBefore(slash.typed.length + 1, command.hint ? `/${command.name} ` : '')
+      const typed = slash.typed
+      // Written out in full it may be a word of the sentence: it runs, and the word stays.
+      if (command.hint || typed !== command.name)
+        replaceBefore(typed.length + 1, command.hint ? `/${command.name} ` : '')
+      if (command.hint) put.current = command.name
       setSlash(null)
       if (!command.hint) runOwn(`/${command.name}`)
       return
@@ -707,17 +723,21 @@ export function Composer({
       // One of the agent in use's models, by its id, its name or a part of its name.
       const named = runner ? findModel(runner, rest) : undefined
       const id = runner && named ? pickerModel(runner.id, named.id) : null
-      if (id) {
-        setModel(id)
-        rememberModel(id)
-        choose({ model: id })
+      if (!id) {
+        setStayed(noModel(rest))
+        return 'kept'
       }
+      setModel(id)
+      rememberModel(id)
+      choose({ model: id })
     } else if (name === 'effort') {
       const named = inUse.efforts.find((one) => one === rest.trim().toLowerCase())
-      if (named) {
-        setEffort(named)
-        choose({ effort: named })
+      if (!named) {
+        setStayed(noLevel(inUse.efforts))
+        return 'kept'
       }
+      setEffort(named)
+      choose({ effort: named })
     }
     return 'done'
   }
@@ -1268,8 +1288,11 @@ export function Composer({
                 const before = lineBefore(e.currentTarget) ?? ''
                 const inline = /(?:^|\s)(\/(model|effort|rename)\s+(\S[^/]*?))\s*$/.exec(before)
                 const whole = (e.currentTarget.textContent ?? '').trim()
-                if (inline && whole !== inline[1]!.trim() && runOwn(inline[1]!.trim())) {
-                  replaceBefore(before.length - before.lastIndexOf(inline[1]!), '')
+                if (inline && inline[2] === put.current && whole !== inline[1]!.trim()) {
+                  put.current = null
+                  // Kept: a note says why, and the next Enter sends it as it is written.
+                  if (runOwn(inline[1]!.trim()) === 'done')
+                    replaceBefore(before.length - before.lastIndexOf(inline[1]!), '')
                   return
                 }
                 e.currentTarget.closest('form')?.requestSubmit()

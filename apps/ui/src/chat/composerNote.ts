@@ -63,3 +63,8 @@ export const goneFolderNote = (folder: string) =>
 
 /** Said when /fork has nothing it can copy (no finished turn, or one under way). New. */
 export const CANT_FORK = 'This chat can’t be forked yet.'
+/** Said when /model names a model the agent in use doesn't have. New. */
+export const noModel = (name: string) => `No model here is called “${name}”.`
+/** Said when /effort names no level the model has, or none at all. New. */
+export const noLevel = (levels: readonly string[]) =>
+  `Pick one of these levels: ${levels.join(', ')}.`
