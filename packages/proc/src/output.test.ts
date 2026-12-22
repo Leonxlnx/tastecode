@@ -42,11 +42,14 @@ async function unread(guard: string): Promise<{ code: number | null; reached: st
 describe('a process whose output nobody reads any more', () => {
   // Seen on Windows, where the app is most often started by a program that goes away.
   it.runIf(process.platform === 'win32')('ends at a line it logs, without this', async () => {
-    expect((await unread('')).code).not.toBe(0)
+    const { code, reached } = await unread('')
+    expect(code).not.toBe(0)
+    // It ran, and a logged line ended it.
+    expect(reached).toMatch(/^1/)
   })
 
   it('goes on', async () => {
-    expect(await unread(`(${surviveClosedOutput.toString()})()`)).toEqual({
+    expect(await unread(`;(${surviveClosedOutput.toString()})()`)).toEqual({
       code: 0,
       reached: '123',
     })
