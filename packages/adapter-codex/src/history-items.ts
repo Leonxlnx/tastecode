@@ -482,6 +482,8 @@ export function responseItem(payload: Value, base: Base, output?: unknown): Hist
 }
 
 function parseObject(value: string): Value {
+  // Most output is plain text, and refusing it took JSON.parse longer than all other work.
+  if (!/^\s*\{/.test(value)) return {}
   try {
     return object(JSON.parse(value))
   } catch {

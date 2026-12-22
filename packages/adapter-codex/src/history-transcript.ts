@@ -37,9 +37,21 @@ export function parseCodexHistory(
   session: ProviderHistorySession,
   turnPrefix = session.id,
 ): DomainEvent[] {
+  return [...parseCodexTurns(records, session, turnPrefix)].flat()
+}
+
+/** The same in parts, a turn at a time, for a caller with other work to do in between. */
+export function* parseCodexTurns(
+  records: ReadonlyArray<{ index: number; record: RecordValue }>,
+  session: ProviderHistorySession,
+  turnPrefix = session.id,
+): Generator<DomainEvent[]> {
   const parser = codexHistoryParser(session, turnPrefix)
-  for (const { index, record } of records) parser.add(index, record)
-  return parser.events()
+  for (const [at, { index, record }] of records.entries()) {
+    parser.add(index, record)
+    if (at % 1_000 === 999) yield []
+  }
+  yield* parser.events()
 }
 
 /** State shared by whole-rollout reads and repeated projections of a growing child. */
@@ -186,13 +198,13 @@ export function codexHistoryParser(session: ProviderHistorySession, turnPrefix =
   }
 }
 
-/** `unended` is what a turn without a saved end counts as. */
-function historyEvents(
+/** One turn's events after the other. `unended` is what a turn without a saved end counts as. */
+function* historyEvents(
   turns: SavedTurn[],
   session: ProviderHistorySession,
   unended: 'completed' | 'interrupted',
-): DomainEvent[] {
-  const events: DomainEvent[] = [
+): Generator<DomainEvent[]> {
+  yield [
     {
       type: 'thread.started',
       thread: {
@@ -214,7 +226,7 @@ function historyEvents(
       status: 'running',
       createdAt: saved.createdAt,
     }
-    events.push({ type: 'turn.started', turn: mapped })
+    const events: DomainEvent[] = [{ type: 'turn.started', turn: mapped }]
     const diffs: string[] = []
     for (const { item, diff } of items) {
       events.push({ type: 'item.completed', item })
@@ -228,8 +240,8 @@ function historyEvents(
       status,
       ...(saved.completedAt === undefined ? {} : { completedAt: saved.completedAt }),
     })
+    yield events
   }
-  return events
 }
 
 /** Whether the user's side of the conversation is in it. */

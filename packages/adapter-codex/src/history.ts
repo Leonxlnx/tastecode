@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { DomainEvent, ProviderHistorySession, ProviderHistorySource } from '@harness/contracts'
-import { parseCodexHistory } from './history-transcript.js'
+import { parseCodexTurns } from './history-transcript.js'
 import { object, timestamp } from './history-values.js'
 import {
   allowedFile,
@@ -35,6 +36,8 @@ const INDEXED_STAT_REUSE_MS = 60_000
 // too, so a signature taken this close to a write is checked again next time.
 const RACY_SIGNATURE_MS = 1_000
 
+/** How long a read works before other work gets a turn. */
+const SLICE_MS = 10
 /** Forks of forks and edits of edits, as far as a read follows them. */
 const MAX_LINEAGE = 32
 /**
@@ -212,7 +215,16 @@ export function createCodexHistorySource(options: CodexHistoryOptions = {}): Pro
         const records = await transcriptRecords(file, options?.localTurnIds, end)
         // Turns without an id are numbered per file; other files number their own.
         const prefix = file === own[0] ? saved.id : `${saved.id}:${path.basename(file, '.jsonl')}`
-        histories.push(parseCodexHistory(records, saved, prefix))
+        const events: DomainEvent[] = []
+        // A long session takes seconds, and the server answers everyone else meanwhile.
+        let until = performance.now() + SLICE_MS
+        for (const part of parseCodexTurns(records, saved, prefix)) {
+          for (const event of part) events.push(event)
+          if (performance.now() < until) continue
+          await nextTurn()
+          until = performance.now() + SLICE_MS
+        }
+        histories.push(events)
       }
       return joinHistories(histories)
     },
