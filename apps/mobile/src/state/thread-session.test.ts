@@ -595,4 +595,22 @@ describe('thread session', () => {
     )
     session.dispose()
   })
+
+  it('never loses a catch-up asked for just as another one ends', async () => {
+    const fake = fakeConnection(async (method) =>
+      method === 'thread.queue' ? { items: [], canSteer: false } : { events: [], running: false },
+    )
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    const reads = () => fake.requests.filter((entry) => entry.method === 'thread.history').length
+    for (let steps = 0; steps < 12; steps += 1) {
+      const before = reads()
+      void session.resync()
+      for (let step = 0; step < steps; step += 1) await Promise.resolve()
+      void session.resync()
+      await settle()
+      expect(reads() - before, `after ${steps} steps`).toBeGreaterThan(steps === 0 ? 0 : 1)
+    }
+    session.dispose()
+  })
 })

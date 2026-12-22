@@ -130,9 +130,7 @@ export class ThreadSession {
   /** Catches up after a reconnect or a missed push, without reloading what is shown. */
   resync(): Promise<void> {
     this.#again = true
-    this.#reading ??= this.#read().finally(() => {
-      this.#reading = undefined
-    })
+    this.#reading ??= this.#read()
     return this.#reading
   }
 
@@ -143,14 +141,19 @@ export class ThreadSession {
   async #read(): Promise<void> {
     this.#buffer = []
     let unsure: string[] = []
-    while (this.#again || this.#stale) {
-      this.#again = false
-      unsure = [...this.#unsure]
-      void this.#readQueue()
-      const answered = this.#stale ? await this.#readNewest() : await this.#readMissed()
-      if (!answered) return
+    try {
+      while (this.#again || this.#stale) {
+        this.#again = false
+        unsure = [...this.#unsure]
+        void this.#readQueue()
+        const answered = this.#stale ? await this.#readNewest() : await this.#readMissed()
+        if (!answered) return
+      }
+      this.#dropUnarrived(unsure)
+    } finally {
+      // In step with the loop, so whoever asks from here on starts a new read.
+      this.#reading = undefined
     }
-    this.#dropUnarrived(unsure)
   }
 
   /** Takes prompts the computer never got out of the transcript; one that is queued shows there. */
