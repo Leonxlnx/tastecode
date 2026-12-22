@@ -45,6 +45,22 @@ afterEach(() => {
   rmSync(path.dirname(repo), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 })
 
+/** A library of its own, committed to the repository as the submodule `lib`. */
+function addSubmodule() {
+  const library = path.join(path.dirname(repo), 'library')
+  mkdirSync(library)
+  git(library, 'init', '-q')
+  git(library, 'config', 'user.email', 'test@example.com')
+  git(library, 'config', 'user.name', 'Test')
+  writeFileSync(path.join(library, 'part.txt'), 'one\n')
+  git(library, 'add', '.')
+  git(library, 'commit', '-q', '-m', 'library')
+  const local = ['-c', 'protocol.file.allow=always']
+  git(repo, ...local, 'submodule', 'add', '-q', library, 'lib')
+  git(repo, 'commit', '-q', '-m', 'add lib')
+  return { local }
+}
+
 describe('createWorktree', () => {
   it('starts from a named branch without switching the shared checkout', async () => {
     git(repo, 'branch', 'chosen')
@@ -64,6 +80,38 @@ describe('createWorktree', () => {
     git(repo, 'tag', 'release')
     const worktree = await createWorktree(repo, 'thread-from-release', root, 'release')
     expect(git(worktree.path, 'show', 'HEAD:file.txt')).toBe('original\n')
+  })
+
+  it('leaves nothing behind when git is stopped while it writes the checkout', async () => {
+    // The user's own settings, which the app keeps: a filter that never comes to an end.
+    const settings = path.join(path.dirname(repo), 'user.gitconfig')
+    writeFileSync(settings, '[filter "stuck"]\n\tsmudge = sleep 600\n\tclean = cat\n')
+    writeFileSync(path.join(repo, '.gitattributes'), 'file.txt filter=stuck\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-m', 'filtered')
+    const before = git(repo, 'for-each-ref')
+    vi.stubEnv('GIT_CONFIG_GLOBAL', settings)
+    try {
+      await expect(
+        createWorktree(repo, 'thread-b11111111111', root, undefined, 8_000),
+      ).rejects.toThrow(/did not finish/)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    expect(existsSync(path.join(root, 'b11111111111'))).toBe(false)
+    expect(git(repo, 'for-each-ref')).toBe(before)
+    expect(git(repo, 'worktree', 'list').trim().split('\n')).toHaveLength(1)
+    // The same chat id works at the next try.
+    expect((await createWorktree(repo, 'thread-b11111111111', root)).branch).toBe(
+      'harness/b11111111111',
+    )
+  }, 120_000)
+
+  it('keeps a branch that was there before a failed creation', async () => {
+    git(repo, 'branch', 'harness/c11111111111')
+    await expect(createWorktree(repo, 'thread-c11111111111', root)).rejects.toThrow(/exists/)
+    expect(git(repo, 'branch', '--list', 'harness/c11111111111')).toContain('c11111111111')
   })
 
   it('gives the session a checkout of its own on its own branch', async () => {
@@ -199,6 +247,55 @@ describe('removeWorktree', () => {
     expect(existsSync(keepMe)).toBe(true)
   })
 
+  it('finishes a removal that git began and gave up on', async () => {
+    const worktree = await createWorktree(repo, 'thread-888888888888', root)
+    // What git leaves when a file was still open: it has forgotten the checkout.
+    rmSync(path.join(repo, '.git', 'worktrees'), {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    })
+
+    await removeWorktree(worktree, false, true)
+    expect(existsSync(worktree.path)).toBe(false)
+  })
+
+  it('does not take a checkout git still has for the rest of a removal', async () => {
+    const worktree = await createWorktree(repo, 'thread-999999999999', root)
+    writeFileSync(path.join(worktree.path, 'file.txt'), 'work nobody has seen\n')
+
+    await expect(removeWorktree(worktree, false, true)).rejects.toBeInstanceOf(WorktreeDirty)
+    expect(existsSync(worktree.path)).toBe(true)
+  })
+
+  it('removes a clean checkout with a submodule, and keeps one with work in it', async () => {
+    const lib = addSubmodule()
+    const worktree = await createWorktree(repo, 'thread-a11111111111', root)
+    git(worktree.path, ...lib.local, 'submodule', 'update', '-q', '--init')
+    const inside = path.join(worktree.path, 'lib')
+    git(
+      inside,
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=t@example.com',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'only here',
+    )
+    // Back where the branch has it: git's status is clean, the commit is on a branch of its own.
+    git(inside, 'branch', 'mine')
+    git(inside, 'checkout', '-q', '--detach', 'HEAD~1')
+    await expect(removeWorktree(worktree)).rejects.toBeInstanceOf(WorktreeDirty)
+
+    git(inside, 'branch', '-D', 'mine')
+    await removeWorktree(worktree)
+    expect(existsSync(worktree.path)).toBe(false)
+  }, 120_000)
+
   it('succeeds when the directory is already gone', async () => {
     const worktree = await createWorktree(repo, 'thread-333333333333', root)
     rmSync(worktree.path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -216,6 +313,15 @@ describe('hasUncommittedChanges', () => {
     writeFileSync(path.join(worktree.path, 'new.txt'), 'hello\n')
     expect(await hasUncommittedChanges(worktree.path)).toBe(true)
   })
+
+  it('counts work inside a submodule', async () => {
+    const { local } = addSubmodule()
+    const worktree = await createWorktree(repo, 'thread-777777777777', root)
+    git(worktree.path, ...local, 'submodule', 'update', '-q', '--init')
+    expect(await hasUncommittedChanges(worktree.path)).toBe(false)
+    writeFileSync(path.join(worktree.path, 'lib', 'part.txt'), 'changed by the agent\n')
+    expect(await hasUncommittedChanges(worktree.path)).toBe(true)
+  }, 120_000)
 
   it('reports nothing to lose for a checkout that is not there', async () => {
     // Not "unknown, so assume dirty": a directory that does not exist holds

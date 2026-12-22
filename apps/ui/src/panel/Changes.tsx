@@ -20,6 +20,9 @@ import { CommitBox } from './Commit'
 import { Empty, NoFolder, PaneHead, Tool, ToolFold, useFolder } from './parts'
 
 const POLL_MS = 4000
+/** The longest pause between two looks at a folder that git needs long for. */
+const SLOW_POLL_MS = 60_000
+const UNREAD = "Git couldn't read the changes"
 const FOLD_MS = 240
 const FIRST_ROWS = 400
 const FIRST_LINES = 1200
@@ -66,6 +69,8 @@ export function ChangesPane({ active }: PaneProps) {
   const list = useRef<HTMLDivElement>(null)
   const flipFrom = useRef<Snapshot | null>(null)
   const last = useRef('')
+  /** Why git gave no answer at the last look; what it said before stays drawn. */
+  const [unread, setUnread] = useState<string | null>(null)
   const [startError, setStartError] = useState<string | null>(null)
   const starting = useRef(false)
   const shownPath = useRef(folder.path)
@@ -95,6 +100,7 @@ export function ChangesPane({ active }: PaneProps) {
 
   useEffect(() => {
     setData(null)
+    setUnread(null)
     setOpenFiles([])
     setPatches({})
     asked.current.clear()
@@ -108,9 +114,34 @@ export function ChangesPane({ active }: PaneProps) {
     const path = folder.path
     if (!active || !path) return
     let alive = true
+    let timer = 0
+    let reading = false
+    let again = false
+    // One look at a time, and longer pauses the longer git takes: looks that overlap would
+    // make git slower still in the very folders where it is slow.
+    const look = async () => {
+      window.clearTimeout(timer)
+      if (reading) {
+        again = true
+        return
+      }
+      reading = true
+      const from = performance.now()
+      await load()
+      reading = false
+      if (!alive) return
+      const pause = Math.max(POLL_MS, Math.min(SLOW_POLL_MS, 4 * (performance.now() - from)))
+      timer = window.setTimeout(() => void look(), again ? 0 : pause)
+      again = false
+    }
     const load = async () => {
       const next = await readChanges(path)
       if (!alive) return
+      if (next.git === 'failed') {
+        setUnread(next.error ?? 'It took too long. Trying again.')
+        return
+      }
+      setUnread(null)
       const sign = JSON.stringify(next)
       if (sign !== last.current || opened.current.length > 0) setRound(++rounds.current)
       if (sign === last.current) return
@@ -119,13 +150,12 @@ export function ChangesPane({ active }: PaneProps) {
       if (list.current) flipFrom.current = snapshot(list.current)
       setData(next)
     }
-    void load()
-    const timer = window.setInterval(() => void load(), POLL_MS)
-    window.addEventListener('focus', load)
+    void look()
+    window.addEventListener('focus', look)
     return () => {
       alive = false
-      clearInterval(timer)
-      window.removeEventListener('focus', load)
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', look)
     }
   }, [active, folder.path, spins])
 
@@ -188,13 +218,16 @@ export function ChangesPane({ active }: PaneProps) {
       <PaneHead
         title="Changes"
         detail={
-          files.length > 0 && (
+          files.length > 0 &&
+          (unread ? (
+            UNREAD
+          ) : (
             <>
               {files.length} {files.length === 1 ? 'file' : 'files'}
               <span className="yl-plus">+{added.toLocaleString()}</span>
               <span className="yl-minus">−{removed.toLocaleString()}</span>
             </>
-          )
+          ))
         }
       >
         <ToolFold shown={openFiles.length > 0}>
@@ -223,6 +256,8 @@ export function ChangesPane({ active }: PaneProps) {
             title="This folder is gone"
             detail={`${folder.display} was moved or deleted. Put it back, or start a new chat in another project.`}
           />
+        ) : unread && files.length === 0 ? (
+          <Empty title={UNREAD} detail={unread} />
         ) : !data ? (
           <Skeleton />
         ) : data.git === 'missing' ? (

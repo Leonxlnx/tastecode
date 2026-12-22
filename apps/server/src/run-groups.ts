@@ -971,7 +971,15 @@ export class RunGroups {
       this.#git(
         where,
         checkout
-          ? ['diff', '--no-renames', '--no-relative', '--name-only', '-z', base]
+          ? [
+              'diff',
+              '--no-renames',
+              '--no-relative',
+              '--ignore-submodules=none',
+              '--name-only',
+              '-z',
+              base,
+            ]
           : ['diff', '--no-renames', '--no-relative', '--name-only', '-z', base, tip],
       ),
       checkout
@@ -985,7 +993,12 @@ export class RunGroups {
           ])
         : Promise.resolve(undefined),
       checkout
-        ? this.#git(where, ['status', '--porcelain', '--untracked-files=all'])
+        ? this.#git(where, [
+            'status',
+            '--porcelain',
+            '--ignore-submodules=none',
+            '--untracked-files=all',
+          ])
         : Promise.resolve(undefined),
     ])
     if (count.code !== 0 || diff.code !== 0) return undefined

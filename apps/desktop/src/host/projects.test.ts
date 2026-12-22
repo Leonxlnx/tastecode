@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const runGit = vi.hoisted(() => vi.fn())
-vi.mock('./git', () => ({ runGit }))
+vi.mock('@harness/proc/git', () => ({ runGit }))
 
 import { cloneProject, createProject } from './projects'
 
@@ -22,7 +22,7 @@ describe('a new project with git', () => {
     expect(made).toEqual({ path: join(parent, 'shop') })
     expect(runGit).toHaveBeenCalledExactlyOnceWith(['init', '-b', 'main'], {
       cwd: join(parent, 'shop'),
-      timeout: 10_000,
+      timeoutMs: 10_000,
     })
   })
 
@@ -47,7 +47,7 @@ describe('a new project with git', () => {
     expect(await createProject(parent, 'shop', true)).toEqual({ path: join(parent, 'shop') })
     expect(runGit).toHaveBeenLastCalledWith(['init'], {
       cwd: join(parent, 'shop'),
-      timeout: 10_000,
+      timeoutMs: 10_000,
     })
   })
 

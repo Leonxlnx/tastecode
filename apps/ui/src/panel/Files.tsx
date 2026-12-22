@@ -338,7 +338,8 @@ export function FilesPane({ active }: PaneProps) {
     let alive = true
     void readChanges(root)
       .then((data) => {
-        if (!alive) return
+        // Git that gave no answer says nothing about the files: the letters stay as they are.
+        if (!alive || data.git === 'failed') return
         if (!data.repo) return setChanges(null)
         // git names its top folder with / on Windows too: keys are written one way.
         const files = new Map<string, Change['status']>()
