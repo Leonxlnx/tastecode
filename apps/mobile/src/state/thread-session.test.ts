@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
-import type { DomainEvent, Item } from '@harness/contracts'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { DomainEvent, Item, QueuedTurn } from '@harness/contracts'
 import type { Connection } from '../link/connection'
 import { IndeterminateError } from '../link/errors'
-import { ThreadSession } from './thread-session'
+import type { HistoryEntry } from './thread-model'
+import { ThreadSession, ThreadSessions } from './thread-session'
 
 type Handler = (method: string, params: Record<string, unknown>) => Promise<unknown>
 
@@ -400,21 +401,17 @@ describe('thread session', () => {
     session.dispose()
   })
 
-  it('takes back a refused prompt but keeps one that may have arrived', async () => {
-    let failure: Error = new Error('refused')
+  it('takes back a refused prompt', async () => {
     const fake = fakeConnection(async (method) => {
       if (method === 'thread.history') return { events: [], running: false }
       if (method === 'thread.queue') return { items: [], canSteer: false }
-      if (method === 'thread.sendTurn') throw failure
+      if (method === 'thread.sendTurn') throw new Error('refused')
       throw new Error(method)
     })
     const session = new ThreadSession('t', fake.connection)
     await session.load()
     await expect(session.send('hello', [], {})).rejects.toThrow('refused')
     expect(session.state.get().view.items).toEqual([])
-    failure = new IndeterminateError('dropped')
-    await expect(session.send('hello again', [], {})).rejects.toThrow('dropped')
-    expect(session.state.get().view.items.map((item) => item.text)).toEqual(['hello again'])
     session.dispose()
   })
   it("shows a turn running in the provider's CLI as running there, until it ends", async () => {
@@ -448,34 +445,6 @@ describe('thread session', () => {
     session.dispose()
   })
 
-  it('lets the next catch-up decide about a prompt whose answer was lost', async () => {
-    let tail: unknown[] = []
-    const fake = fakeConnection(async (method, params) => {
-      if (method === 'thread.queue') return { items: [], canSteer: false }
-      if (method === 'thread.sendTurn') throw new IndeterminateError('dropped')
-      return { events: params['afterSeq'] === undefined ? [] : tail, running: false }
-    })
-    const session = new ThreadSession('t', fake.connection)
-    await session.load()
-    const texts = () => session.state.get().view.items.map((item) => item.text)
-
-    await expect(session.send('arrived', [], {})).rejects.toThrow('dropped')
-    const id = session.state.get().view.items[0]!.id
-    const item = { ...reply(id, 'arrived'), item: { id, turnId: 'turn-1', type: 'message' } }
-    tail = [{ seq: 1, event: { ...item, item: { ...item.item, role: 'user', text: 'arrived' } } }]
-    fake.reopen()
-    await settle()
-    expect(texts()).toEqual(['arrived'])
-
-    tail = []
-    await expect(session.send('never arrives', [], {})).rejects.toThrow('dropped')
-    expect(texts()).toEqual(['arrived', 'never arrives'])
-    fake.reopen()
-    await settle()
-    expect(texts()).toEqual(['arrived'])
-    session.dispose()
-  })
-
   it('keeps a prompt still on its way through a catch-up', async () => {
     const sent = deferred<unknown>()
     const fake = fakeConnection(async (method) => {
@@ -491,33 +460,6 @@ describe('thread session', () => {
     expect(session.state.get().view.items.map((item) => item.text)).toEqual(['on its way'])
     sent.resolve({ queued: false, turnId: 'turn-1' })
     await sending
-    session.dispose()
-  })
-
-  it('gives a queued prompt back when only the answer to taking it was lost', async () => {
-    let queue = [
-      { id: 'local:a', text: 'first', attachments: ['/tmp/a.png'], createdAt: 1 },
-      { id: 'local:b', text: 'second', attachments: [], createdAt: 2 },
-    ]
-    let started: unknown[] = []
-    const fake = fakeConnection(async (method, params) => {
-      if (method === 'thread.queue') return { items: queue, canSteer: false }
-      if (method === 'thread.deleteQueuedTurn') {
-        queue = queue.filter((entry) => entry.id !== params['queuedTurnId'])
-        throw new IndeterminateError('dropped')
-      }
-      return { events: params['afterSeq'] === undefined ? [] : started, running: false }
-    })
-    const session = new ThreadSession('t', fake.connection)
-    await session.load()
-    await settle()
-    await expect(session.takeQueued('local:a')).resolves.toEqual({
-      text: 'first',
-      attachments: ['/tmp/a.png'],
-    })
-    // Gone from the queue because its turn began: taking it back would send it twice.
-    started = [{ seq: 1, event: reply('local:b', 'second') }]
-    await expect(session.takeQueued('local:b')).rejects.toThrow('already started')
     session.dispose()
   })
 
@@ -625,5 +567,237 @@ describe('thread session', () => {
       expect(reads() - before, `after ${steps} steps`).toBeGreaterThan(steps === 0 ? 0 : 1)
     }
     session.dispose()
+  })
+})
+
+describe('a prompt whose answer was lost', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  type Computer = {
+    queue: QueuedTurn[]
+    /** Absent on a computer that does not name them. */
+    starting?: string[] | undefined
+    events: HistoryEntry[]
+    running: boolean
+  }
+
+  /** The user's prompt as the computer keeps it once its turn began. */
+  const recorded = (id: string, seq = 1): HistoryEntry => ({
+    seq,
+    event: {
+      type: 'item.completed',
+      item: {
+        id,
+        turnId: 'turn-1',
+        type: 'message',
+        role: 'user',
+        status: 'completed',
+        text: 'the prompt',
+        createdAt: 1,
+      },
+    },
+  })
+  const listed = (id: string): QueuedTurn => ({
+    id,
+    text: 'the prompt',
+    attachments: ['/tmp/a.png'],
+    createdAt: 1,
+  })
+
+  /** An open chat on a link that loses every answer about a prompt. */
+  async function lossy(having: Partial<Computer> = {}) {
+    const computer: Computer = { queue: [], events: [], running: false, ...having }
+    const fake = fakeConnection(async (method, params) => {
+      if (method === 'thread.sendTurn' || method === 'thread.deleteQueuedTurn') {
+        throw new IndeterminateError('dropped')
+      }
+      if (fake.link.phase !== 'open') throw new Error('not reachable')
+      const { queue: items, starting, events, running } = computer
+      if (method === 'thread.queue') {
+        return { items, canSteer: false, ...(starting ? { starting } : {}) }
+      }
+      const after = Number(params['afterSeq'] ?? 0)
+      return { events: events.filter(({ seq }) => seq > after), running }
+    })
+    const session = new ThreadSession('t', fake.connection)
+    await session.load()
+    await vi.advanceTimersByTimeAsync(0)
+    const outcome = vi.fn<(outcome: unknown) => void>()
+    const follow = (work: Promise<unknown>) => {
+      work.then(outcome, (error: Error) => outcome(error.message))
+      return vi.advanceTimersByTimeAsync(0)
+    }
+    return {
+      fake,
+      session,
+      computer,
+      outcome,
+      send: () => follow(session.send('the prompt', [], {})),
+      take: (id: string) => follow(session.takeQueued(id)),
+      sentId: () =>
+        String(
+          fake.requests.find(({ method }) => method === 'thread.sendTurn')?.params[
+            'clientSubmissionId'
+          ],
+        ),
+      texts: () => session.state.get().view.items.map((item) => item.text),
+      queued: () => session.state.get().queue.map((entry) => entry.id),
+    }
+  }
+
+  it('goes back when the computer has it nowhere', async () => {
+    const chat = await lossy({ starting: [] })
+    await chat.send()
+    expect(chat.outcome).toHaveBeenCalledWith('dropped')
+    expect(chat.texts()).toEqual([])
+    chat.session.dispose()
+  })
+
+  it('stays when the catch-up finds its turn', async () => {
+    const chat = await lossy()
+    chat.fake.link.phase = 'connecting'
+    await chat.send()
+    chat.computer.events = [recorded(chat.sentId())]
+    chat.fake.reopen()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(chat.outcome).toHaveBeenCalledWith(undefined)
+    expect(chat.texts()).toEqual(['the prompt'])
+    chat.session.dispose()
+  })
+
+  it('shows in the queue when the computer queued it', async () => {
+    const chat = await lossy()
+    chat.fake.link.phase = 'connecting'
+    await chat.send()
+    chat.computer.queue = [listed(chat.sentId())]
+    chat.fake.reopen()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(chat.outcome).toHaveBeenCalledWith(undefined)
+    expect(chat.texts()).toEqual([])
+    expect(chat.queued()).toEqual([chat.sentId()])
+    chat.session.dispose()
+  })
+
+  it.each([
+    ['names it as starting', true],
+    ['only says that a turn is starting', false],
+  ])('waits while the computer %s', async (_, named) => {
+    const chat = await lossy({ running: true })
+    if (named) chat.computer.starting = []
+    chat.fake.link.phase = 'connecting'
+    await chat.send()
+    if (named) chat.computer.starting = [chat.sentId()]
+    chat.fake.reopen()
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(chat.outcome).not.toHaveBeenCalled()
+
+    // The agent has it now: no need to ask again.
+    chat.fake.push('thread.event', { threadId: 't', ...recorded(chat.sentId()) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(chat.outcome).toHaveBeenCalledWith(undefined)
+    expect(chat.texts()).toEqual(['the prompt'])
+    expect(chat.queued()).toEqual([])
+    chat.session.dispose()
+  })
+
+  it('goes back when its agent could not be started', async () => {
+    const chat = await lossy({ starting: [] })
+    chat.fake.link.phase = 'connecting'
+    await chat.send()
+    chat.computer.starting = [chat.sentId()]
+    chat.fake.reopen()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(chat.outcome).not.toHaveBeenCalled()
+    expect(chat.texts()).toEqual(['the prompt'])
+    chat.computer.starting = []
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(chat.outcome).toHaveBeenCalledWith('dropped')
+    expect(chat.texts()).toEqual([])
+    chat.session.dispose()
+  })
+
+  it('stays as long as nothing answers', async () => {
+    const chat = await lossy()
+    chat.fake.link.phase = 'connecting'
+    await chat.send()
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(chat.outcome).not.toHaveBeenCalled()
+    expect(chat.texts()).toEqual(['the prompt'])
+    chat.fake.reopen()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(chat.outcome).toHaveBeenCalledWith('dropped')
+    expect(chat.texts()).toEqual([])
+    chat.session.dispose()
+  })
+
+  it('is given up with the computer it was for', async () => {
+    const chat = await lossy()
+    chat.fake.link.phase = 'connecting'
+    await chat.send()
+    chat.session.dispose()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(chat.outcome).toHaveBeenCalledWith('dropped')
+    const asked = chat.fake.requests.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(chat.fake.requests).toHaveLength(asked)
+  })
+
+  it('keeps its chat in memory until it is settled', async () => {
+    const chat = await lossy()
+    chat.fake.link.phase = 'connecting'
+    const sessions = new ThreadSessions(chat.fake.connection)
+    const session = sessions.acquire('t')
+    const sending = session.send('the prompt', [], {}).catch((error: Error) => error.message)
+    sessions.release('t')
+    await vi.advanceTimersByTimeAsync(1)
+    const others = ['a', 'b', 'c', 'd', 'e']
+    for (const id of others) sessions.acquire(id)
+    for (const id of others) sessions.release(id)
+    expect(sessions.peek('t')).toBe(session)
+    chat.fake.reopen()
+    await vi.advanceTimersByTimeAsync(2_000)
+    await expect(sending).resolves.toBe('dropped')
+    sessions.acquire('f')
+    sessions.release('f')
+    expect(sessions.peek('t')).toBeUndefined()
+    sessions.clear()
+    chat.session.dispose()
+  })
+
+  it('comes back to edit when it left the queue without starting', async () => {
+    const chat = await lossy({ queue: [listed('local:a')] })
+    chat.computer.queue = []
+    await chat.take('local:a')
+    expect(chat.outcome).toHaveBeenCalledWith({ text: 'the prompt', attachments: ['/tmp/a.png'] })
+    chat.session.dispose()
+  })
+
+  it.each([
+    ['runs', { events: [recorded('local:a')] }],
+    ['starts', { starting: ['local:a'] }],
+  ])('does not come back to edit when its turn %s', async (_, having) => {
+    const chat = await lossy({ queue: [listed('local:a')] })
+    Object.assign(chat.computer, { queue: [], ...having })
+    await chat.take('local:a')
+    expect(chat.outcome).toHaveBeenCalledWith('That prompt had already started.')
+    chat.session.dispose()
+  })
+
+  it.each([
+    ['is still queued', [listed('local:a')], 'dropped'],
+    ['is gone', [], { text: 'the prompt', attachments: ['/tmp/a.png'] }],
+  ])('comes back to edit only once the computer says that it %s', async (_, queue, outcome) => {
+    const chat = await lossy({ queue: [listed('local:a')] })
+    chat.fake.link.phase = 'connecting'
+    await chat.take('local:a')
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(chat.outcome).not.toHaveBeenCalled()
+    chat.computer.queue = queue
+    chat.fake.reopen()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(chat.outcome).toHaveBeenCalledWith(outcome)
+    expect(chat.queued()).toEqual(queue.map(({ id }) => id))
+    chat.session.dispose()
   })
 })

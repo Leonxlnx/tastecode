@@ -1,7 +1,6 @@
 import type { ApprovalMode } from '@harness/contracts'
 import { connection, projects, sessions } from './app'
 import { preferences, type SourceRef } from './catalog'
-import { IndeterminateError } from '../link/errors'
 import { message, START_TIMEOUT_MS } from './thread-session'
 
 export type NewChatChoice = {
@@ -92,10 +91,6 @@ export async function startChat(
     )
     return { threadId, error: null }
   } catch (error) {
-    // Without an answer the prompt may be running: only one that is not goes back to be sent again.
-    if (error instanceof IndeterminateError && (await session.arrived(localId))) {
-      return { threadId, error: null }
-    }
     return { threadId, error: message(error) }
   } finally {
     sessions.release(threadId)

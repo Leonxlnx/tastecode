@@ -204,6 +204,28 @@ function code(name: string, key: string): string {
   return `tastecode://pair?p=${btoa(JSON.stringify(payload)).replace(/=+$/, '')}`
 }
 
+/** A project and a model for New Chat to start with. */
+function offerNewChat(): void {
+  projects.state.set((current) => ({
+    ...current,
+    projects: [{ path: '/p', name: 'p', pinned: false, createdAt: 1, sessions: [] }],
+  }))
+  const model = { id: 'm', displayName: 'M', isDefault: true }
+  catalog.state.set({
+    status: 'ready',
+    sources: [
+      {
+        provider: 'codex',
+        key: 'codex',
+        name: 'Codex',
+        capabilities: undefined,
+        status: 'ready',
+        models: [{ ...model, reasoningEfforts: [], serviceTiers: [] }],
+      },
+    ],
+  })
+}
+
 beforeEach(() => {
   native.requests = []
   native.updates = []
@@ -308,24 +330,7 @@ describe('the screens and the computer', () => {
     ],
     ['keeps a prompt that arrived', 'arrived', null],
   ])('opens a new chat whose first send was not confirmed and %s', async (_, threadId, error) => {
-    projects.state.set((current) => ({
-      ...current,
-      projects: [{ path: '/p', name: 'p', pinned: false, createdAt: 1, sessions: [] }],
-    }))
-    const model = { id: 'm', displayName: 'M', isDefault: true }
-    catalog.state.set({
-      status: 'ready',
-      sources: [
-        {
-          provider: 'codex',
-          key: 'codex',
-          name: 'Codex',
-          capabilities: undefined,
-          status: 'ready',
-          models: [{ ...model, reasoningEfforts: [], serviceTiers: [] }],
-        },
-      ],
-    })
+    offerNewChat()
     let recorded: object[] = []
     native.answer = (request) => {
       if (request.method === 'thread.start') return { threadId }
@@ -346,6 +351,37 @@ describe('the screens and the computer', () => {
     expect(patches(threadId).at(-1)?.meta.status).toBe('ready')
     expect(asked('thread.start')).toHaveLength(1)
     await act({ type: 'thread.close', threadId })
+  })
+
+  it('does not give a prompt back while the computer still starts its turn', async () => {
+    offerNewChat()
+    let recorded: object[] = []
+    let id = ''
+    native.answer = (request) => {
+      if (request.method === 'thread.start') return { threadId: 'slow' }
+      if (request.method === 'thread.history') return { events: recorded, running: true }
+      if (request.method !== 'thread.sendTurn') return computer(request)
+      id = String(request.params['clientSubmissionId'])
+      return undefined
+    }
+    const starting = ask({ type: 'newChat.start', text: 'Do it', attachments: [] })
+    await settle()
+    await reconnect()
+    // The history says that a turn is starting, and has no prompt for it yet.
+    expect(native.results.has(starting)).toBe(false)
+    await act({ type: 'thread.open', threadId: 'slow' })
+    expect(patches('slow').at(-1)?.rows ?? []).toMatchObject([{ kind: 'user', text: 'Do it' }])
+
+    recorded = [prompted(id)]
+    const frame = { channel: 'thread.event', data: { threadId: 'slow', ...prompted(id) } }
+    native.emit('onLinkFrames', { attempt: native.attempt, frames: [JSON.stringify(frame)] })
+    await settle()
+    expect(native.results.get(starting)).toEqual({
+      result: { threadId: 'slow', error: null },
+      error: null,
+    })
+    expect(asked('thread.sendTurn')).toHaveLength(1)
+    await act({ type: 'thread.close', threadId: 'slow' })
   })
 
   it('reads an open chat anew after the phone was paired again', async () => {

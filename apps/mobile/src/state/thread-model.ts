@@ -145,9 +145,15 @@ export class ThreadModel {
     })
   }
 
+  /** Whether the computer's transcript has this item; a prompt still on its way is not there. */
+  recorded(id: string): boolean {
+    const index = this.#index.get(id)
+    return index !== undefined && this.#items[index]!.turnId !== ''
+  }
+
   removeLocalMessage(id: string): void {
     const index = this.#index.get(id)
-    if (index === undefined || !id.startsWith(LOCAL_PREFIX)) return
+    if (index === undefined || !id.startsWith(LOCAL_PREFIX) || this.recorded(id)) return
     this.#view = undefined
     this.#items = this.#items.filter((item) => item.id !== id)
     this.#reindex()
