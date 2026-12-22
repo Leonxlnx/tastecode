@@ -84,6 +84,14 @@ const items: ChatItem[] = [
 ]
 
 describe('chatMarkdown', () => {
+  it('says so when the start of the chat could not be read', () => {
+    const about = { title: 'Login test', agent: 'Claude Code', cwd: CWD }
+    expect(chatMarkdown({ ...about, partial: true }, items)).toContain(
+      '*The start of this chat is missing: it could not be read.*',
+    )
+    expect(chatMarkdown(about, items)).not.toContain('is missing')
+  })
+
   it('writes the conversation with each turn’s steps, leaving thinking, output and ids out', () => {
     const text = chatMarkdown(
       { title: 'Login test', agent: 'Claude Code', model: 'Opus', cwd: CWD },

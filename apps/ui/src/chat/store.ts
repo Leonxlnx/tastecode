@@ -578,9 +578,10 @@ const WHOLE_WAIT_MS = 15_000
 /**
  * A chat that's open here, with all of its earlier turns: a long one asks the host for the
  * rest first (`chat.older` with `all`). Null for a chat that isn't open here or hasn't loaded;
- * after WHOLE_WAIT_MS, what has come so far. For Copy as Markdown (chat/copy-markdown.ts).
+ * after WHOLE_WAIT_MS, what has come so far, marked `partial`. For Copy as Markdown
+ * (chat/copy-markdown.ts).
  */
-export function wholeChat(id: string): Promise<ChatData | null> {
+export function wholeChat(id: string): Promise<(ChatData & { partial?: boolean }) | null> {
   const data = state.open[id]
   if (!data?.loaded) return Promise.resolve(null)
   if (!data.info?.older) return Promise.resolve(data)
@@ -588,7 +589,8 @@ export function wholeChat(id: string): Promise<ChatData | null> {
     const done = () => {
       clearTimeout(timer)
       stop()
-      resolve(state.open[id] ?? null)
+      const now = state.open[id]
+      resolve(now ? { ...now, ...(now.info?.older ? { partial: true } : {}) } : null)
     }
     const timer = setTimeout(done, WHOLE_WAIT_MS)
     const stop = subscribe(() => {

@@ -1819,6 +1819,59 @@ describe('a chat that could not be read', () => {
   })
 })
 
+describe('all of a chat’s earlier turns', () => {
+  it('come after a page already on its way, down to the first turn', async () => {
+    const answer = paged(5)
+    let arrive: () => void = () => {}
+    const { service, of, asked } = engine({
+      'thread.history': (params: { page?: { before?: string } }) =>
+        params.page?.before === '4'
+          ? new Promise((resolve) => (arrive = () => resolve(answer(params))))
+          : answer(params),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.older', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.older', chat: 'th-1', all: true })
+    await wait()
+    expect(asked('thread.history')).toHaveLength(2)
+    arrive()
+    await wait()
+    expect(asked('thread.history')).toHaveLength(5)
+    expect(yours(of('chat.history').at(-1))).toEqual(['u1', 'u2', 'u3', 'u4', 'u5'])
+    expect(of('chat.history').at(-1)?.info.older).toBe(false)
+  })
+
+  it('come once when the chat is read again while they are on their way', async () => {
+    const answer = paged(3)
+    const held: (() => void)[] = []
+    let hold = true
+    const { service, of, transport } = engine({
+      'thread.history': (params: { page?: { before?: string } }) =>
+        params.page?.before && hold
+          ? new Promise((resolve) => held.push(() => resolve(answer(params))))
+          : answer(params),
+    })
+    await wait()
+    service.handle({ type: 'chat.open', chat: 'th-1' })
+    await wait()
+    service.handle({ type: 'chat.older', chat: 'th-1', all: true })
+    await wait()
+    transport.emit('providerHistory.changed', { threadIds: ['th-1'] })
+    await wait(FLUSH_MS)
+    hold = false
+    for (const go of held) go()
+    await wait()
+    expect(
+      of('chat.history')
+        .at(-1)
+        ?.items.map((item) => item.id),
+    ).toEqual([1, 2, 3].flatMap((n) => [`u${n}`, `m${n}`, `turn:t${n}`]))
+  })
+})
+
 describe('what else the window asks', () => {
   it('stops a turn', async () => {
     const { service, asked } = engine({ 'thread.interrupt': () => ({}) })

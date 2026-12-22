@@ -17,6 +17,8 @@ export type MarkdownChat = {
   model?: string
   /** The folder it works in ('' : none). */
   cwd: string
+  /** Its earliest turns could not be read in time: the copy says so. */
+  partial?: boolean
 }
 
 type Tool = Extract<ChatItem, { kind: 'tool' }>
@@ -143,6 +145,7 @@ export function chatMarkdown(chat: MarkdownChat, items: readonly ChatItem[]): st
   const about = [chat.agent, chat.model, chat.cwd ? inlineCode(chat.cwd) : ''].filter(Boolean)
   const out: string[] = [`# ${chat.title.trim() || 'Chat'}`]
   if (about.length > 0) out.push(about.join(' · '))
+  if (chat.partial) out.push('*The start of this chat is missing: it could not be read.*')
   let speaker: 'you' | 'agent' | null = null
   let tools: Tool[] = []
   const say = (who: 'you' | 'agent') => {
