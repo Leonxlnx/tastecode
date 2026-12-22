@@ -48,6 +48,7 @@ import {
   attachmentPreviewFromUrl,
   pickedAttachment,
 } from './attachment-preview.js'
+import { keepFilesOnThisComputer } from './app-requests.js'
 import { shouldHideWindowOnClose } from './background-lifecycle.js'
 import {
   createAppUpdateController,
@@ -2092,6 +2093,10 @@ if (ownsSingleInstance) {
     // The interface's host boots while the window loads, not after.
     startLuneriHost()
     configureAttachmentPreviews()
+    keepFilesOnThisComputer(
+      session.defaultSession,
+      devServer ?? rendererFileUrl(rendererIndexPath()),
+    )
     configureRendererPermissions()
     void sweepStaleCaptures()
     setInterval(() => void sweepStaleCaptures(), CAPTURE_SWEEP_INTERVAL_MS).unref()

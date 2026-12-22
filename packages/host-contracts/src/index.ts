@@ -122,6 +122,8 @@ export type ClientMessage =
       (to find in them): answered with `chat.history`, the chat with those turns before what
       was there. */
   | { type: 'chat.older'; chat: string; all?: boolean }
+  /** The window let go of a chat out of sight: `chat.open` reads it again. */
+  | { type: 'chat.close'; chat: string }
   /** A message for a chat's agent. A chat the host doesn't know yet is made (the window
       names it, so it can show it at once): `cwd` is the folder it works in, or empty for a
       chat with no folder, which the host gives one of its own. Sent while a turn is under
@@ -298,7 +300,15 @@ export type HostMessage =
   | { type: 'chat.list'; chats: ChatSummary[] }
   | { type: 'chat.found'; id: string; hits: ChatHit[] }
   | { type: 'chat.commands'; cwd: string; commands: ChatCommand[] }
-  | { type: 'chat.history'; chat: string; items: ChatItem[]; info: ChatInfo; missing?: boolean }
+  /** `failed`: its log could not be read, `items` says why; `chat.open` reads it again. */
+  | {
+      type: 'chat.history'
+      chat: string
+      items: ChatItem[]
+      info: ChatInfo
+      missing?: boolean
+      failed?: boolean
+    }
   | { type: 'chat.events'; chat: string; events: ChatEvent[] }
   | ChatDraftMessage
   | { type: 'mcp.list'; cwd: string; servers: McpServer[]; error?: string }
@@ -483,7 +493,16 @@ export type ChatWaiting = {
   since: number
 }
 
-export type ChatHit = { chat: string; item: string; who: 'you' | 'agent'; text: string }
+/** A message found by its words. `result` names the hit for good, `turn` the turn it is in;
+    `item` is empty where the chat isn't open (or a command holds the words). */
+export type ChatHit = {
+  chat: string
+  item: string
+  who: 'you' | 'agent'
+  text: string
+  result?: string
+  turn?: string
+}
 
 export type McpScope = 'user' | 'project' | 'local'
 
@@ -601,6 +620,9 @@ export type ChatItem =
       name: string
       title: string
       detail?: string
+      /** All of what the step does, when `detail` is only its start: a long command, or what
+          an ask wants to be allowed. Shown inside the row, and always while it asks. */
+      full?: string
       state: 'running' | 'asking' | 'done' | 'failed' | 'denied'
       always?: string
       output?: string

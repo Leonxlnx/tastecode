@@ -20,6 +20,7 @@ import type {
 } from '@yolren/contracts'
 import { createAgentsService } from './agents/service'
 import { createPlacesService } from './chat/places'
+import { createFreshness, TICK_MS } from './agents/freshness'
 import { createSetupService, isSetupMessage } from './agents/setup'
 import { readComposerDefaults } from './agents/defaults'
 import { createBrowserService, type BrowserClientMessage } from './browser/service'
@@ -296,6 +297,7 @@ export function startEngine(
   const imports = createImportsService({ connection, emit })
   const tasks = createTasksService({ connection, projects, emit })
   if (isStartupBenchmark) reportWhenKnown(projects, roster)
+  const freshness = createFreshness({ roster, setup })
   // Every listener for the server's pushes is on by now: a push is only read for a channel
   // someone listens to.
   connection.connect()
@@ -306,8 +308,13 @@ export function startEngine(
     window.addEventListener('focus', check)
     window.addEventListener('online', check)
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') check()
+      if (document.visibilityState !== 'visible') return
+      check()
+      freshness.looked()
     })
+    window.setInterval(() => {
+      if (document.visibilityState === 'visible') freshness.tick()
+    }, TICK_MS)
   }
 
   return {
@@ -340,7 +347,11 @@ export function startEngine(
       else if (isChat(message)) chat.handle(message)
       else if (isSetupMessage(message)) setup.handle(message)
       else if (isAgents(message)) {
-        if (message.type === 'agents.refresh' && message.now) setup.refresh()
+        // Sent when the window gets the focus, and with `now` by Read limits again.
+        if (message.type === 'agents.refresh') {
+          if (message.now) freshness.asked()
+          else freshness.looked()
+        }
         agents.handle(message)
       } else if (isShell(message)) shell.handle(message)
       else if (isPhone(message)) phone.handle(message)

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useInsertionEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { describe, expect, it } from 'vitest'
 import { KeepPlace } from './KeepPlace'
@@ -68,5 +68,63 @@ describe('keeping your place when earlier turns go in', () => {
     act(() => root.render(<KeepPlace chat="d" first="x" box={ref} />))
     expect(box.reads).toBe(0)
     expect(box.scrollTop).toBe(600)
+  })
+})
+
+describe('keeping your place when a turn ends', () => {
+  /** A column of messages 100 px tall each, in a view 300 px tall. */
+  function column(items: string[], scrollTop: number) {
+    const box = document.createElement('div')
+    const place = (el: Element, top: number, height: number) =>
+      (el.getBoundingClientRect = () => ({ top, bottom: top + height, height }) as DOMRect)
+    const fill = (rows: string[]) => {
+      box.replaceChildren(
+        ...rows.map((id, at) => {
+          const row = document.createElement('p')
+          if (id) row.dataset['item'] = id
+          row.getBoundingClientRect = () => {
+            const top = at * 100 - box.scrollTop
+            return { top, bottom: top + 100, height: 100 } as DOMRect
+          }
+          return row
+        }),
+      )
+      Object.defineProperty(box, 'scrollHeight', { configurable: true, value: rows.length * 100 })
+    }
+    Object.defineProperty(box, 'clientHeight', { value: 300 })
+    place(box, 0, 300)
+    fill(items)
+    box.scrollTop = scrollTop
+    return { box, fill }
+  }
+  /** Ends the turn, its steps coming back as rows of their own (the rows without a name). */
+  function end(scrollTop: number) {
+    const { box, fill } = column(['u1', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7'], scrollTop)
+    const root = createRoot(document.createElement('div'))
+    // Drawn after the column's own rows, as in the chat.
+    function Rows({ rows }: { rows: string[] }) {
+      useInsertionEffect(() => fill(rows), [rows])
+      return null
+    }
+    const draw = (rows: string[], ended: string) =>
+      act(() =>
+        root.render(
+          <>
+            <KeepPlace chat="c" first="u1" ended={ended} box={{ current: box as HTMLDivElement }} />
+            <Rows rows={rows} />
+          </>,
+        ),
+      )
+    draw(['u1', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7'], 't0')
+    draw(['u1', '', '', '', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7'], 't1')
+    return box.scrollTop
+  }
+
+  it('puts the message you read back where it was', () => {
+    expect(end(230)).toBe(230 + 300)
+  })
+
+  it('leaves a view at the end to what follows the end', () => {
+    expect(end(500)).toBe(500)
   })
 })

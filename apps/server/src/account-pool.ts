@@ -43,8 +43,8 @@ export function accountPool(
   return {
     provider,
     accounts,
-    windows: poolTotals(accounts),
-    ...recommendation(accounts),
+    windows: poolTotals(accounts, now),
+    ...recommendation(accounts, now),
   }
 }
 
@@ -107,9 +107,10 @@ const KIND_ORDER = { session: 0, weekly: 1 } as const satisfies Record<PoolWindo
 /**
  * Each kind of window summed over the accounts that report one and know their weight
  * for it. A total's id is its kind (`session` or `weekly`); its label is the first
- * account's.
+ * account's. A window whose reset has passed started over: nothing of it is used, and
+ * when it resets next is not known.
  */
-function poolTotals(accounts: readonly PoolAccount[]): PoolWindowTotal[] {
+function poolTotals(accounts: readonly PoolAccount[], now: number): PoolWindowTotal[] {
   const totals = new Map<PoolWindow['kind'], PoolWindowTotal>()
   for (const account of accounts) {
     for (const window of account.windows) {
@@ -125,8 +126,10 @@ function poolTotals(accounts: readonly PoolAccount[]): PoolWindowTotal[] {
       }
       total.accounts += 1
       total.capacity += weight
-      total.remaining += (weight * (100 - window.usedPercent)) / 100
+      const over = resetPassed(window, now)
+      total.remaining += over ? weight : (weight * (100 - window.usedPercent)) / 100
       if (
+        !over &&
         window.resetsAt !== undefined &&
         (total.nextResetAt === undefined || window.resetsAt < total.nextResetAt)
       )
@@ -146,19 +149,27 @@ function poolTotals(accounts: readonly PoolAccount[]): PoolWindowTotal[] {
 /**
  * The account a new chat would best start on: read, not at a limit, and the
  * soonest weekly reset, so the allowance that is about to refill goes first.
- * An account without a weekly reset comes after those with one.
+ * An account without a weekly reset to come (none read, or it passed since) comes after
+ * those with one.
  */
-function recommendation(accounts: readonly PoolAccount[]): { recommended?: AccountId } {
+function recommendation(
+  accounts: readonly PoolAccount[],
+  now: number,
+): { recommended?: AccountId } {
   let best: { id: AccountId; reset: number } | undefined
   for (const account of accounts) {
     if (account.status !== 'ready' || account.atLimit) continue
     const resets = account.windows
-      .filter((window) => window.kind === 'weekly' && window.resetsAt !== undefined)
-      .map((window) => window.resetsAt!)
+      .filter((window) => window.kind === 'weekly' && !resetPassed(window, now))
+      .flatMap((window) => window.resetsAt ?? [])
     const reset = resets.length > 0 ? Math.min(...resets) : Number.POSITIVE_INFINITY
     if (best === undefined || reset < best.reset) best = { id: account.accountId, reset }
   }
   return best === undefined ? {} : { recommended: best.id }
 }
+
+/** Whether a held reading is of a window that has started over since. */
+const resetPassed = (window: PoolWindow, now: number) =>
+  window.resetsAt !== undefined && window.resetsAt <= now
 
 const round = (value: number) => Math.round(value * 100) / 100

@@ -203,6 +203,50 @@ describe('profile stats', () => {
     expect(stats.sources.map((source) => source.provider)).toEqual(['codex', 'acp'])
   })
 
+  it('reads again only the usage of chats that have new reports', () => {
+    const store = seeded()
+    const parsed = vi.spyOn(JSON, 'parse')
+    const before = store.profileStats('UTC', NOON)
+    expect(parsed).toHaveBeenCalledTimes(6)
+
+    parsed.mockClear()
+    expect(store.profileStats('UTC', NOON)).toEqual(before)
+    expect(parsed).not.toHaveBeenCalled()
+
+    usage(store, 'c', NOON, { input: 5, output: 2 })
+    parsed.mockClear()
+    const after = store.profileStats('UTC', NOON)
+    expect(parsed).toHaveBeenCalledTimes(2)
+    expect(after.tokens).toEqual({
+      input: before.tokens.input + 5,
+      output: before.tokens.output + 2,
+    })
+
+    store.deleteThread('a')
+    // Its side chat goes with it.
+    expect(store.profileStats('UTC', NOON).tokens).toEqual({
+      input: after.tokens.input - 357,
+      output: after.tokens.output - 31,
+    })
+  })
+
+  it('leaves out of the usage history the accounts it is told to', () => {
+    const store = seeded()
+    const chats = (without?: Parameters<Store['usageEvents']>[0]) => [
+      ...new Set(store.usageEvents(without).map(({ threadId }) => threadId)),
+    ]
+    expect(chats()).toEqual(['a', 'b', 'c', 'side'])
+    expect(chats(new Map([['codex', new Set(['default'])]]))).toEqual(['b', 'c'])
+    expect(chats(new Map([['claude-code', new Set(['default'])]]))).toEqual(['a', 'b', 'c', 'side'])
+    expect(chats(new Map([['claude-code', new Set(['work-1a2b3c'])]]))).toEqual(['a', 'c', 'side'])
+
+    const revision = store.usageRevision()
+    store.append('a', { type: 'turn.completed', turnId: 'a2', status: 'completed' })
+    expect(store.usageRevision()).toBe(revision)
+    usage(store, 'a', NOON, { input: 1, output: 1 })
+    expect(store.usageRevision()).not.toBe(revision)
+  })
+
   it('keeps only the last 400 days and never a day after today', () => {
     const stats = profileStats({
       threads: [{ id: 'a', provider: 'codex', createdAt: 0, hidden: false }],
@@ -216,7 +260,7 @@ describe('profile stats', () => {
         ['a', 2],
         ['gone', 9],
       ]),
-      usage: [],
+      tokens: new Map(),
       now: NOON,
       timeZone: 'UTC',
     })

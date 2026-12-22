@@ -14,7 +14,7 @@ import { parseJsonSequence } from '../lib/tool-call-text.js'
 import { capped, parseDiff } from './diff'
 import { helperOf } from './helpers'
 import { globWords, grepWords } from './search-words'
-import { TOOL } from './words'
+import { TOOL, turnSiteOf } from './words'
 
 export type UserRow = Extract<ChatItem, { kind: 'user' }>
 export type TextRow = Extract<ChatItem, { kind: 'text' }>
@@ -74,6 +74,13 @@ export function oneLine(text: string, most = 240): string {
   const line = end < 0 ? clean : clean.slice(0, end)
   if (line.length > most) return `${line.slice(0, most)}…`
   return end < 0 ? line : `${line} …`
+}
+
+/** A command as a row carries it: its first line to show, and all of it when that isn't all. */
+export function commandWords(command: string | undefined): { detail?: string; full?: string } {
+  const whole = command?.trim() ?? ''
+  const detail = oneLine(whole)
+  return { ...(detail ? { detail } : {}), ...(whole !== detail ? { full: whole } : {}) }
 }
 
 /** An address without its scheme. */
@@ -203,19 +210,49 @@ function ownToolWords(
  * (items' convention, lib/tool-call-text.ts): the tool's id alone on the first line, its input
  * as a JSON line after it. Any provider whose ask is written so reads like the call's row.
  */
-export function askedTool(
-  text: string | undefined,
-): { name: string; args: Record<string, unknown> | undefined } | undefined {
+export function askedTool(text: string | undefined): AskedTool | undefined {
   const lines = (text ?? '').split('\n')
+  // The server's own mark for the card, none of the ask's words.
+  if (turnSiteOf(text)) lines.pop()
   const name = lines[0]?.trim() ?? ''
   if (!/^[\w.:-]+$/.test(name)) return undefined
+  const rest = lines.slice(1).join('\n').trim()
   for (let index = lines.length - 1; index > 0; index -= 1) {
     const line = lines[index]!.trim()
     if (!line.startsWith('{')) continue
     const { args } = parseToolCall(`${name}\n${line}`)
-    if (args && !Array.isArray(args)) return { name, args }
+    if (args && !Array.isArray(args)) return { name, args, rest }
+    // The input comes last: a cut one is not made up for by braces in the words before it.
+    if (line.startsWith('{"')) return { name, args: undefined, rest, cut: line }
   }
-  return { name, args: undefined }
+  return { name, args: undefined, rest }
+}
+
+export type AskedTool = {
+  name: string
+  args: Record<string, unknown> | undefined
+  /** All that stands under the name, as it came. */
+  rest: string
+  /** What there is of an input that did not come whole. */
+  cut?: string
+}
+
+/**
+ * What a call an ask is about was given, as far as its row's words don't already say it: one
+ * line per field, each value whole. A row names the tool and what it works on, cut to a line;
+ * nobody can allow what they can't see.
+ */
+export function askedWith(
+  args: Record<string, unknown> | undefined,
+  detail: string | undefined,
+  cwd: string,
+): { full?: string } {
+  const lines = Object.entries(args ?? {}).flatMap(([name, value]) => {
+    const said = typeof value === 'string' ? value : (JSON.stringify(value) ?? '')
+    const known = [said, site(said), shown(said, cwd)].some((one) => one === (detail ?? ''))
+    return !said || known ? [] : [`${name}: ${said}`]
+  })
+  return lines.length > 0 ? { full: lines.join('\n') } : {}
 }
 
 /** A tool's name for people when nothing better is known: "mcp__github__list_issues" is
@@ -410,14 +447,13 @@ const withLines = (hunks: ChatHunk[]): { hunks?: ChatHunk[] } => {
 export function toolRow(id: string, item: Item, cwd: string): ToolRow {
   if (item.type === 'command') {
     const failed = item.status === 'completed' && !!item.exitCode
-    const detail = oneLine(item.command ?? '')
     return {
       id,
       kind: 'tool',
       tool: 'run',
       name: 'shell',
       title: TOOL.run,
-      ...(detail ? { detail } : {}),
+      ...commandWords(item.command),
       state: failed ? 'failed' : stateOf(item),
       ...clip(item.text),
     }

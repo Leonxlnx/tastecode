@@ -730,19 +730,19 @@ export function NewDesign() {
 
   const findMessages = async (query: string): Promise<PaletteItem[]> => {
     const hits = await searchMessages(query)
-    return hits.flatMap((hit) => {
+    return hits.flatMap((hit, at) => {
       const where = chats.find((one) => one.id === hit.chat)
       if (!where) return []
       return [
         {
-          id: `m:${hit.chat}:${hit.item}`,
+          id: `m:${hit.chat}:${hit.result ?? at}`,
           group: 'Messages' as const,
           label: hit.text,
           detail: where.title || 'New chat',
           icon: hit.who === 'you' ? <YouIcon /> : <ChatIcon />,
           run: () => {
             go(`chat:${hit.chat}`)
-            askFind(hit.chat, query, hit.item)
+            askFind(hit.chat, query, hit.item, hit.turn)
           },
         },
       ]

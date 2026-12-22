@@ -449,11 +449,19 @@ type AccountEntry = {
   value?: Account | undefined
   at: number
   reading?: Promise<Account> | undefined
-  /**
-   * The sign-in the last launch's read left, answered while this launch's
-   * first read runs. Cleared when that read ends.
-   */
-  launch?: Account | undefined
+  /** Set while this launch's first read runs behind the last launch's answer. */
+  launch?: LaunchAnswer | undefined
+}
+type LaunchAnswer = {
+  /** The sign-in the last launch's read left, answered meanwhile. */
+  account: Account
+  /** The CLI changed since: who asks now waits for the read instead. */
+  outdated?: true
+  /** What the read says in the end: signed in or not, undefined when it fails. */
+  confirmed: Promise<boolean | undefined>
+  confirm: (signedIn: boolean | undefined) => void
+  /** Starts the read again; the one still running then answers only who waits for it. */
+  readAgain: () => void
 }
 
 /** Only a runtime Claude Code declared reaches it; anything else runs its default. */
@@ -774,8 +782,31 @@ export class ProviderControls {
     const inventory = this.#projectInventories.get(provider)
     inventory?.forgetLiveServers(projectPath)
     inventory?.outdateServers(projectPath, options?.removedServerId)
-    if (!PROVIDER_CAPABILITIES[provider].mcpSettingsReadAtStart || !this.#shared) return
+    if (PROVIDER_CAPABILITIES[provider].mcpSettingsReadAtStart) this.#replaceShared()
+  }
+
+  /**
+   * The provider's CLI signed in, was updated or was installed outside these controls: the
+   * held sign-in is read afresh, also by a read still under way, and not from a control
+   * process that started before the change. The last launch's answer still gets confirmed or
+   * corrected: clients show it, and a send waits for it (`launchSignIn`).
+   */
+  cliChanged(provider: ProviderId): void {
+    if (this.#closed) return
+    const key = accountKey(provider, undefined)
+    const entry = this.#accounts.get(key)
+    this.#forgetAccounts(provider)
+    if (PROVIDER_CAPABILITIES[provider].signInReadAtStart) this.#replaceShared()
+    if (!entry?.launch) return
+    this.#accounts.set(key, entry)
+    entry.launch.outdated = true
+    entry.launch.readAgain()
+  }
+
+  /** Retires the shared control process: the next read starts a fresh one. */
+  #replaceShared(): void {
     const shared = this.#shared
+    if (!shared) return
     this.#shared = undefined
     // The browser sign-in listens on the retired process, whose events are no
     // longer heard and which stops once its reads are done: fail it now, as
@@ -1570,47 +1601,55 @@ export class ProviderControls {
       entry = { at: 0 }
       this.#accounts.set(key, entry)
     }
-    if (entry.launch) return Promise.resolve(entry.launch)
+    if (entry.launch && !entry.launch.outdated) return Promise.resolve(entry.launch.account)
     if (entry.reading) return entry.reading
     if (entry.value?.signedIn && Date.now() - entry.at < this.#accountCacheMs) {
       return Promise.resolve(entry.value)
     }
     const launch = this.#launchAccount(provider, agent)
+    if (launch === undefined) return this.#readAccount(provider, key, entry, read)
     const current = entry
-    // An auth change or reset deletes the entry; a read that began before it
-    // still answers its own caller but cannot answer anyone after the change.
-    const owned = () => this.#accounts.get(key) === current
-    const settleLaunch = (account: Account | undefined) => {
-      if (launch === undefined || current.launch !== launch) return
-      current.launch = undefined
-      if (account === undefined) {
-        // The read failed (a CLI that refuses to start): the last launch's answer no
-        // longer holds, so clients read again and get the failure with its reason.
-        if (owned())
-          this.#options.onLogin?.(provider, { loginId: null, success: false, error: null })
-        return
-      }
-      if (!owned() || !accountRead(launch, account).switched) return
-      this.#accountRead(provider, account)
-      this.#options.onLogin?.(provider, { loginId: null, success: account.signedIn, error: null })
+    const readBehind = () => {
+      // Answered from the last launch, the answer goes out first: the read loads
+      // the provider's adapter and starts its CLI on this turn otherwise (20-60 ms
+      // on Windows), ahead of this answer and of every request queued behind it.
+      const reading = this.#readAccount(provider, key, current, () => nextTurn().then(read))
+      // Nobody has to wait for this read but a send (`launchSignIn`).
+      reading.catch(() => undefined)
     }
-    // Answered from the last launch, the answer goes out first: the read loads
-    // the provider's adapter and starts its CLI on this turn otherwise (20-60 ms
-    // on Windows), ahead of this answer and of every request queued behind it.
-    const reading = (launch === undefined ? read() : nextTurn().then(read))
+    let confirm: LaunchAnswer['confirm'] = () => {}
+    const confirmed = new Promise<boolean | undefined>((resolve) => (confirm = resolve))
+    current.launch = { account: launch, confirmed, confirm, readAgain: readBehind }
+    readBehind()
+    return Promise.resolve(launch)
+  }
+
+  /** Runs one account read as its entry's newest and keeps what it says there. */
+  #readAccount(
+    provider: ProviderId,
+    key: string,
+    entry: AccountEntry,
+    read: () => Promise<Account>,
+  ): Promise<Account> {
+    const newest = () => entry.reading === reading
+    // An auth change or reset deletes the entry, and a changed CLI has it read again; a
+    // read that began before still answers its own caller but cannot answer anyone after
+    // the change.
+    const owned = () => this.#accounts.get(key) === entry && newest()
+    const reading = read()
       .then(
         (account) => {
           if (owned()) {
-            current.value = account
-            current.at = Date.now()
+            entry.value = account
+            entry.at = Date.now()
           }
-          settleLaunch(account)
+          if (newest()) this.#settleLaunch(provider, entry, owned(), account)
           return account
         },
         (error: unknown) => {
-          settleLaunch(undefined)
-          const known = current.value
-          if (!owned() || !known?.signedIn || Date.now() - current.at >= this.#accountFallbackMs) {
+          if (newest()) this.#settleLaunch(provider, entry, owned(), undefined)
+          const known = entry.value
+          if (!owned() || !known?.signedIn || Date.now() - entry.at >= this.#accountFallbackMs) {
             throw error
           }
           const reason = error instanceof Error ? error.message : String(error)
@@ -1622,14 +1661,37 @@ export class ProviderControls {
         },
       )
       .finally(() => {
-        if (current.reading === reading) current.reading = undefined
+        if (newest()) entry.reading = undefined
       })
-    current.reading = reading
-    if (launch === undefined) return reading
-    // Nobody may wait for this read but a send (`launchSignIn`).
-    reading.catch(() => undefined)
-    current.launch = launch
-    return Promise.resolve(launch)
+    entry.reading = reading
+    return reading
+  }
+
+  /**
+   * The read behind the last launch's answer ended: whoever waits for it hears what it
+   * says, and clients are told when it says otherwise. `owned` is false once an auth change
+   * or reset replaced the entry, which has told them already.
+   */
+  #settleLaunch(
+    provider: ProviderId,
+    entry: AccountEntry,
+    owned: boolean,
+    account: Account | undefined,
+  ): void {
+    const { launch } = entry
+    if (!launch) return
+    entry.launch = undefined
+    launch.confirm(account?.signedIn)
+    if (!owned) return
+    if (account === undefined) {
+      // The read failed (a CLI that refuses to start): the last launch's answer no
+      // longer holds, so clients read again and get the failure with its reason.
+      this.#options.onLogin?.(provider, { loginId: null, success: false, error: null })
+      return
+    }
+    if (!accountRead(launch.account, account).switched) return
+    this.#accountRead(provider, account)
+    this.#options.onLogin?.(provider, { loginId: null, success: account.signedIn, error: null })
   }
 
   /**
@@ -1660,11 +1722,7 @@ export class ProviderControls {
    */
   launchSignIn(provider: ProviderId): Promise<boolean | undefined> | undefined {
     const entry = this.#accounts.get(accountKey(provider, undefined))
-    if (!entry?.launch || !entry.reading) return undefined
-    return entry.reading.then(
-      (account) => account.signedIn,
-      () => undefined,
-    )
+    return entry?.launch?.confirmed
   }
 
   /**
