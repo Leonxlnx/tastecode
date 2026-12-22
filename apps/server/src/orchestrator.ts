@@ -123,6 +123,7 @@ import type {
   ProviderRuntimeSettings,
   ResultOf,
   QueuedTurn,
+  SeenChange,
   SessionDiff,
   Skill,
   SkillCapabilities,
@@ -142,6 +143,7 @@ import {
   StaleDiffSnapshotError,
   type RejectedFiles,
 } from './diff-review.js'
+import { markSeen, readSeen, seenPatch } from './seen-changes.js'
 import { McpConfigStore } from './mcp-config.js'
 import { readCredential } from './credentials.js'
 import { CustomHarnessStore } from './custom-harnesses.js'
@@ -5042,6 +5044,30 @@ export class Orchestrator {
 
   async diff(threadId: string): Promise<SessionDiff> {
     return readSessionDiff(this.#diffRepoPath(threadId), threadId, this.#store)
+  }
+
+  /** What the user has looked at of these changed files (Changes), as they are now. */
+  async seenChanges(threadId: string, paths: readonly string[]): Promise<SeenChange[]> {
+    const root = canonicalCheckoutRoot(this.#diffRepoPath(threadId))
+    const began = this.#store.thread(threadId)?.createdAt ?? 0
+    return readSeen(root, threadId, paths, began, this.#store.seenChanges)
+  }
+
+  /** Notes what the user looked at (`seen`), or wants as new again (`unseen`). */
+  async markChanges(
+    threadId: string,
+    seen: readonly { path: string; id: string }[],
+    unseen: readonly string[],
+  ): Promise<SeenChange[]> {
+    const root = canonicalCheckoutRoot(this.#diffRepoPath(threadId))
+    await markSeen(root, threadId, seen, unseen, this.#store.seenChanges)
+    return this.seenChanges(threadId, [...seen.map((one) => one.path), ...unseen])
+  }
+
+  /** What is new in one file since the user looked at it. */
+  async changesSince(threadId: string, file: string): Promise<string | null> {
+    const root = canonicalCheckoutRoot(this.#diffRepoPath(threadId))
+    return seenPatch(root, threadId, file, this.#store.seenChanges)
   }
 
   /** Reverse only the exact provider patch shown in the latest edit block. */

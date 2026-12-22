@@ -192,7 +192,7 @@ async function readAfterWrite(
 }
 
 /** True when `file`, or a folder between `root` and it, is a symbolic link (or it is outside `root`). */
-async function throughLink(root: string, file: string): Promise<boolean> {
+export async function throughLink(root: string, file: string): Promise<boolean> {
   const relative = path.relative(root, file)
   if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return true
   let at = root

@@ -21,6 +21,7 @@ export const THREAD_ROW_TABLES = [
   'queued_turns',
   'restore_undos',
   'design_runs',
+  'seen_changes',
 ] as const
 
 /**
