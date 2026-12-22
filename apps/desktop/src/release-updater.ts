@@ -7,6 +7,8 @@ import { getAppCacheDir } from 'electron-updater/out/AppAdapter.js'
 import type { DownloadUpdateOptions } from 'electron-updater/out/AppUpdater.js'
 import { ElectronHttpExecutor } from 'electron-updater/out/electronHttpExecutor.js'
 import { GenericProvider } from 'electron-updater/out/providers/GenericProvider.js'
+import { gt } from 'semver'
+import type { UpdateClient } from './app-updater.js'
 import {
   assetFromUpdateInfo,
   GitHubReleaseProvider,
@@ -83,8 +85,10 @@ export async function downloadRelease(
         ? await prepareDmgUpdate(downloaded, directory, info.version, abort.signal)
         : downloaded
       if (abort.signal.aborted) throw cancelled()
-      return await servePreparedUpdate(file, info, (url, prepared) =>
-        install({
+      return await servePreparedUpdate(file, info, (url, prepared) => {
+        // From here on the installer of an update that was ready before makes way.
+        if (abort.signal.aborted) throw cancelled()
+        return install({
           ...options,
           disableDifferentialDownload: true,
           updateInfoAndProvider: {
@@ -95,8 +99,8 @@ export async function downloadRelease(
               isUseMultipleRangeRequest: false,
             }),
           },
-        }),
-      )
+        })
+      })
     } catch (error) {
       // A local copy or preparation failure says nothing about them. Bytes that fail signature
       // or package validation can never install.
@@ -183,7 +187,8 @@ export function createReleaseUpdater(release: {
   fetch: ReleaseFetch
   /** The packaged edition; only the developer edition follows the preview feed. */
   edition?: BuildEdition | undefined
-}): AppUpdater & { dispose: () => Promise<void>; installProblem?: () => string | undefined } {
+}): AppUpdater &
+  Pick<UpdateClient, 'besideReady' | 'installProblem'> & { dispose: () => Promise<void> } {
   // Installers are about 500 MB. An interrupted download waits in the machine's
   // cache (Library/Caches, or local AppData on Windows, never roaming AppData).
   const downloads = {
@@ -212,6 +217,16 @@ export function createReleaseUpdater(release: {
     void rm(downloads.directory, { recursive: true, force: true }).catch(() => {})
   })
   return Object.assign(updater, {
+    // The Windows installer waits in a file of its own until the newer one is whole here. On
+    // macOS Squirrel holds the ready update, and what a second one does to it is not known.
+    ...(process.platform === 'win32'
+      ? {
+          besideReady: {
+            newer: (version: string, than: string) => gt(version, than),
+            cancel: () => activeDownloads.get(updater)?.token.cancel(),
+          },
+        }
+      : {}),
     dispose: async () => {
       const active = activeDownloads.get(updater)
       active?.token.cancel()

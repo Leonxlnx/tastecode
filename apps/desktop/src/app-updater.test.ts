@@ -363,6 +363,116 @@ describe('app update controller', () => {
     expect(controller.installable()).toBe(true)
   })
 
+  describe('with a newer release while one is ready', () => {
+    async function ready() {
+      vi.useFakeTimers()
+      const updater = Object.assign(fakeUpdater(), {
+        installProblem: vi.fn((): string | undefined => undefined),
+        besideReady: {
+          newer: (version: string, than: string) => version > than,
+          cancel: vi.fn(),
+        },
+      })
+      const finds = (version: string) =>
+        updater.checkForUpdates.mockImplementation(async () => {
+          updater.emit('checking-for-update')
+          updater.emit('update-available', { version })
+          return null
+        })
+      const onError = vi.fn()
+      const controller = createAppUpdateController({
+        updater,
+        currentVersion: '0.6.0',
+        enabled: true,
+        onError,
+      })
+      const shown: string[] = []
+      controller.subscribe((state) => shown.push(`${state.status} ${state.version ?? ''}`.trim()))
+      finds('0.6.1')
+      controller.start()
+      await vi.advanceTimersByTimeAsync(15_000)
+      updater.emit('update-downloaded', { version: '0.6.1' })
+      shown.length = 0
+      updater.downloadUpdate.mockClear()
+      return {
+        updater,
+        controller,
+        finds,
+        shown,
+        onError,
+        hour: () => vi.advanceTimersByTimeAsync(60 * 60 * 1000),
+      }
+    }
+
+    it('fetches it beside the ready one, which stays until the newer one is whole', async () => {
+      const { updater, controller, finds, shown, hour } = await ready()
+      await hour()
+      expect(updater.downloadUpdate).not.toHaveBeenCalled()
+
+      finds('0.6.2')
+      await hour()
+      expect(updater.downloadUpdate).toHaveBeenCalledOnce()
+      updater.emit('download-progress', { percent: 40 })
+      expect(controller.state()).toMatchObject({ status: 'ready', version: '0.6.1' })
+      expect(controller.installsOnQuit()).toBe('0.6.1')
+      expect(shown).toEqual([])
+      updater.emit('update-downloaded', { version: '0.6.2' })
+      expect(shown).toEqual(['ready 0.6.2'])
+      expect(controller.installsOnQuit()).toBe('0.6.2')
+    })
+
+    it('keeps the ready one when the newer one fails, and tries that again', async () => {
+      const { updater, controller, finds, shown, onError, hour } = await ready()
+      finds('0.6.2')
+      updater.downloadUpdate.mockRejectedValue(new Error('offline'))
+      await hour()
+      expect(onError).toHaveBeenCalledOnce()
+      expect(shown).toEqual([])
+      expect(controller.installable()).toBe(true)
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000)
+      expect(updater.downloadUpdate).toHaveBeenCalledTimes(2)
+      // What had begun to take its place and failed leaves nothing to install.
+      updater.installProblem.mockReturnValue('gone')
+      await vi.advanceTimersByTimeAsync(15 * 60 * 1000)
+      expect(controller.state().status).toBe('idle')
+    })
+
+    it('stops fetching as the ready one is installed, and still shows a failed install', async () => {
+      const { updater, controller, finds, onError, hour } = await ready()
+      finds('0.6.2')
+      let refuse!: (cause: Error) => void
+      updater.downloadUpdate.mockReturnValue(new Promise((_, reject) => (refuse = reject)))
+      await hour()
+      expect(controller.installable()).toBe(true)
+      expect(updater.besideReady.cancel).toHaveBeenCalledOnce()
+      controller.prepareForQuit(false)
+      expect(updater.besideReady.cancel).toHaveBeenCalledOnce()
+      refuse(new Error('Update download was cancelled.'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onError).not.toHaveBeenCalled()
+      updater.quitAndInstall.mockImplementation(() => {
+        updater.emit('error', new Error('The installer could not be started.'))
+      })
+      expect(controller.install()).toBe(false)
+      expect(controller.state().status).toBe('error')
+    })
+
+    it('shows the newer one coming when Update is pressed as it takes the place', async () => {
+      const { updater, controller, finds, hour } = await ready()
+      finds('0.6.2')
+      await hour()
+      updater.installProblem.mockReturnValue('gone')
+      expect(controller.installsOnQuit()).toBeUndefined()
+      expect(controller.installable()).toBe(false)
+      expect(updater.besideReady.cancel).not.toHaveBeenCalled()
+      expect(controller.state()).toMatchObject({ status: 'downloading', version: '0.6.2' })
+      updater.installProblem.mockReturnValue(undefined)
+      updater.emit('update-downloaded', { version: '0.6.2' })
+      expect(controller.state()).toMatchObject({ status: 'ready', version: '0.6.2' })
+      expect(controller.installsOnQuit()).toBe('0.6.2')
+    })
+  })
+
   it('waits for a rate limit to reset instead of retrying early', async () => {
     vi.useFakeTimers()
     const updater = fakeUpdater()
