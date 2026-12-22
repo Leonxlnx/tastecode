@@ -277,7 +277,11 @@ export function lineBefore(field: HTMLElement) {
       else if (child instanceof HTMLElement) {
         if (child.classList.contains('yl-inline')) text += '￼'
         else if (child.tagName === 'BR') text += '\n'
-        else walk(child)
+        else {
+          // A line of its own, as in partsOf: Chromium writes a new line as a block.
+          if (text && !text.endsWith('\n')) text += '\n'
+          walk(child)
+        }
       }
     }
   }
