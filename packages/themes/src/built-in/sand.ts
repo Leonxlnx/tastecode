@@ -20,10 +20,19 @@ export const SAND: BuiltInSource = {
       wallpaper: { ...WALLPAPER, still: '#12151c', shade: 58 },
     },
     light: {
-      base: '#efe3c8',
-      text: '#1b2130',
-      accent: '#22304f',
-      wallpaper: { ...WALLPAPER, still: '#efe3c8', shade: 62 },
+      base: '#efe6d3',
+      text: '#151b2a',
+      accent: '#1e4a86',
+      // Sheets of paper lie on the sand, or a long chat would be one field of beige.
+      colors: {
+        sidebar: '#e1d5bb',
+        card: '#fbf6ea',
+        prompt: '#fbf6ea',
+        selected: '#d5c7a7',
+        code: '#faf5e8',
+        well: '#e8dec8',
+      },
+      wallpaper: { ...WALLPAPER, still: '#efe6d3', shade: 62 },
     },
   },
   program: `// A raked garden: the lines in the sand run round three stones, and the sun goes round slowly.
