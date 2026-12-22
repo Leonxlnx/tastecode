@@ -215,7 +215,7 @@ import {
   isEmptyInboxProjection,
   type InboxProjection,
 } from './inbox-projection.js'
-import { storeLocation } from './data-location.js'
+import { dataFolder } from './data-location.js'
 
 type RecordedEventHandler = (
   threadId: string,
@@ -997,7 +997,7 @@ export class Orchestrator {
     )
     this.#worktreeRoot =
       handlers.worktreeRoot ??
-      (process.env['HARNESS_WORKTREE_DIR'] || path.join(path.dirname(storeLocation()), 'trees'))
+      (process.env['HARNESS_WORKTREE_DIR'] || path.join(dataFolder(), 'trees'))
     this.#limitResetRoot = handlers.limitResetRoot
     this.#defaultSkillsRoot = handlers.defaultSkillsRoot
     this.#onEvent = handlers.onEvent
@@ -5598,7 +5598,7 @@ export class Orchestrator {
     return openInFreshFolder(
       this.#limitResets,
       key,
-      this.#limitResetRoot ?? path.dirname(storeLocation()),
+      this.#limitResetRoot ?? dataFolder(),
       (folder) => this.#terminals.run(`reset:${key}`, command, folder, columns, rows, environment),
       closed,
       { log: (line) => this.#onLog(line) },
@@ -5611,11 +5611,9 @@ export class Orchestrator {
    */
   sweepLimitResetFolders(): number {
     try {
-      return sweepResetFolders(
-        this.#limitResetRoot ?? path.dirname(storeLocation()),
-        this.#limitResets.folders,
-        { log: (line) => this.#onLog(line) },
-      )
+      return sweepResetFolders(this.#limitResetRoot ?? dataFolder(), this.#limitResets.folders, {
+        log: (line) => this.#onLog(line),
+      })
     } catch {
       // No data folder to read: nothing of ours to sweep.
       return 0

@@ -2,11 +2,13 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 import { acquireDataLease } from './data-lease.js'
 import { storeLocation } from './data-location.js'
+import { Orchestrator } from './orchestrator.js'
 import { DatabaseSync } from './sqlite.js'
+import { Store } from './store.js'
 
 let root: string
 beforeEach(() => {
@@ -74,6 +76,25 @@ describe('database location migration', () => {
     expect(storeLocation({ HARNESS_DATA_DIR: root })).toBe(current)
     expect(existsSync(legacy)).toBe(true)
     expect(existsSync(`${legacy}-wal`)).toBe(true)
+  })
+
+  it('is not tried again by a server that runs on the legacy database', async () => {
+    const legacy = crashedDatabase()
+    vi.stubEnv('HARNESS_DATA_DIR', root)
+    vi.stubEnv('HARNESS_WORKTREE_DIR', '')
+    // A scanner kept the file from being renamed, so the server opened it where it is.
+    const release = acquireDataLease(legacy)
+    const store = new Store(':memory:')
+    try {
+      const orchestrator = new Orchestrator(store, { onEvent: () => {}, onLog: () => {} })
+      expect(orchestrator.sweepLimitResetFolders()).toBe(0)
+      await orchestrator.disposeAll()
+      expect(existsSync(legacy)).toBe(true)
+    } finally {
+      store.close()
+      release()
+      vi.unstubAllEnvs()
+    }
   })
 })
 
