@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // The window's shell without its heavy parts: only the page's own key handling is under test.
 const nothing = () => null
 vi.mock('../chat/ChatView', () => ({ ChatView: nothing }))
-vi.mock('../Composer', () => ({ Composer: nothing }))
+vi.mock('../Composer', () => ({ Composer: () => <form className="yl-chat" /> }))
 vi.mock('../ChatList', () => ({ ChatList: nothing }))
 vi.mock('../AgentsCard', () => ({ AgentsCard: nothing }))
 vi.mock('../features/upgrade/NewLook', () => ({ NewLook: nothing }))

@@ -110,7 +110,7 @@ describe('Settings › Appearance', () => {
 
   it('shows the gradient framings as pictures, moves the choice with the arrows, and has Motion for the gradient', async () => {
     const config = await open()
-    const tiles = [...page.querySelectorAll<HTMLElement>('.yl-bg__look')]
+    const tiles = [...page.querySelectorAll<HTMLElement>('[aria-label="Gradient"] .yl-bg__look')]
     expect(tiles.map((t) => t.textContent)).toEqual(['Logo', 'Right', 'Horizon'])
     expect(tiles.every((t) => t.querySelector('img')?.getAttribute('src'))).toBe(true)
     await act(async () => {
