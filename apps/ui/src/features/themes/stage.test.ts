@@ -136,6 +136,35 @@ describe('the box a wallpaper is drawn in', () => {
     expect(made.runs[0]?.end).toHaveBeenCalled()
   })
 
+  it('keeps nothing of the wallpapers that were passed by on the way', () => {
+    show(theme('1'))
+    made.runs[0]?.ready()
+    show(theme('2', '#101418', 'return accent;'))
+    show(theme('3', '#101418', 'return text;'))
+    // The second never showed; the first is what is seen until the third has a frame.
+    expect(made.runs[1]?.end).toHaveBeenCalled()
+    expect(made.runs[0]?.end).not.toHaveBeenCalled()
+    made.runs[2]?.ready()
+    vi.advanceTimersByTime(400)
+    expect(made.runs[0]?.end).toHaveBeenCalled()
+    expect(layers()).toHaveLength(1)
+  })
+
+  it('goes back to the one that is still there, without starting it again', () => {
+    show(theme('1'))
+    made.runs[0]?.ready()
+    show(theme('2', '#101418', 'return accent;'))
+    show(theme('3', '#201018'))
+    expect(made.runs).toHaveLength(2)
+    expect(made.runs[1]?.end).toHaveBeenCalled()
+    expect(made.runs[0]?.scene).toHaveBeenLastCalledWith(
+      expect.objectContaining({ colours: '#201018' }),
+    )
+    vi.advanceTimersByTime(400)
+    expect(layers()).toHaveLength(1)
+    expect(layers()[0]?.hasAttribute('data-ready')).toBe(true)
+  })
+
   it('leaves the still colour when a program is stopped, and does not start it again', () => {
     const one = theme('1')
     show(one)

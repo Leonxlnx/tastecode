@@ -50,6 +50,8 @@ const shadeOf = ({ theme, look }: Shown) => {
 export class Stage {
   #shown: Shown | undefined
   #layer: Layer | undefined
+  /** The one still seen while the one that takes its place has no frame yet. */
+  #under: Layer | undefined
   #awake = false
   #seen = true
   #away: ReturnType<typeof setTimeout> | undefined
@@ -110,8 +112,13 @@ export class Stage {
   end() {
     clearTimeout(this.#away)
     for (const end of this.#ends) end()
+    this.#clear()
+  }
+
+  #clear() {
     this.#layer?.end()
-    this.#layer = undefined
+    this.#under?.end()
+    this.#layer = this.#under = undefined
   }
 
   get #visible() {
@@ -120,27 +127,33 @@ export class Stage {
 
   #sync() {
     const visible = this.#visible
-    this.#layer?.run?.run(visible && this.#awake)
+    for (const one of [this.#layer, this.#under]) one?.run?.run(visible && this.#awake)
     if (visible) {
       clearTimeout(this.#away)
       this.#away = undefined
       if (this.#shown) this.#draw(this.#shown)
-    } else
-      this.#away ??= setTimeout(() => {
-        this.#layer?.end()
-        this.#layer = undefined
-      }, PUT_AWAY_MS)
+    } else this.#away ??= setTimeout(() => this.#clear(), PUT_AWAY_MS)
   }
 
   #draw(shown: Shown) {
     const key = keyOf(shown)
     const before = this.#layer
     if (before ? before.key === key : key === '') return
+    // One that never showed has nothing to stay for; what is seen stays until the next is there.
+    if (before?.ready) this.#under = before
+    else before?.end()
+    this.#layer = undefined
     const { theme, look } = shown
     const wallpaper = theme.sides[look]?.wallpaper
     if (!wallpaper || wallpaper.kind === 'colour' || stoppedBefore(theme, look)) {
-      this.#fade(before)
-      this.#layer = undefined
+      this.#leave()
+      return
+    }
+    if (this.#under?.key === key) {
+      // Back to what is still there, as after an Undo.
+      this.#layer = this.#under
+      this.#under = undefined
+      this.#layer.run?.scene(this.#scene(shown))
       return
     }
     const box = document.createElement('div')
@@ -153,18 +166,16 @@ export class Stage {
       layer.ready = true
       box.dataset['ready'] = ''
       wallpaperFound(this.#shown?.theme ?? theme, [])
-      this.#fade(before, true)
+      this.#leave(true)
     }
     const stopped = (problems: readonly ThemeProblem[]) => {
       if (this.#layer !== layer) return
       wallpaperFound(this.#shown?.theme ?? theme, problems)
       // The still colour stands in, and nothing starts again until the theme changes.
       this.#fade(layer)
-      this.#fade(before)
+      this.#leave()
       this.#layer = undefined
     }
-    // One that never showed has nothing to stay for.
-    if (before && !before.ready) before.end()
     if (wallpaper.kind === 'picture') {
       this.#picture(layer, theme, wallpaper.picture, ready, stopped)
       return
@@ -221,6 +232,12 @@ export class Stage {
     draw().catch(() =>
       stopped([{ file: name, reason: 'The picture could not be opened.', kind: 'error' }]),
     )
+  }
+
+  /** The place of the one that is still seen is taken, by a layer over it or by the still colour. */
+  #leave(covered = false) {
+    this.#fade(this.#under, covered)
+    this.#under = undefined
   }
 
   /** Takes a layer away: at once from under one that covers it, else by fading it out. */
