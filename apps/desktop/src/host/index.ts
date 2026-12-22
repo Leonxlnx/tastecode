@@ -9,7 +9,7 @@ import { spawn, type IPty } from 'node-pty'
 import { lstatSync, statSync } from 'node:fs'
 import { enableCompileCache } from 'node:module'
 import { homedir } from 'node:os'
-import { delimiter, join, sep } from 'node:path'
+import { join, sep } from 'node:path'
 import { PRODUCT_NAME } from '@harness/contracts/product'
 import type { ClientMessage, HostMessage } from '@yolren/contracts'
 import {
@@ -44,7 +44,8 @@ import {
   signInGitHub,
   switchGitHub,
 } from './github'
-import { runGit } from './git'
+import { runGit } from '@harness/proc/git'
+import { programFolders, systemProgram } from '@harness/proc/locate'
 import { checkLog } from './checks'
 import { cloneProject, createProject, projectsHome } from './projects'
 import { hostProfile } from './profile'
@@ -60,17 +61,18 @@ const isMac = process.platform === 'darwin'
 
 function terminalShell(): string {
   if (!isWindows) return process.env['SHELL'] ?? '/bin/bash'
-  const has = (dir: string) => {
-    try {
-      lstatSync(join(dir, 'pwsh.exe'))
-      return true
-    } catch {
-      return false
-    }
-  }
-  return (process.env['PATH'] ?? '').split(delimiter).filter(Boolean).some(has)
-    ? 'pwsh.exe'
-    : 'powershell.exe'
+  // By its full path: the terminal opens in a project, where a name could be a file of it.
+  const newest = programFolders(process.env['PATH'] ?? '')
+    .map((dir) => join(dir, 'pwsh.exe'))
+    .find((file) => {
+      try {
+        lstatSync(file)
+        return true
+      } catch {
+        return false
+      }
+    })
+  return newest ?? systemProgram('WindowsPowerShell\\v1.0\\powershell')
 }
 
 const shell = terminalShell()
@@ -87,7 +89,7 @@ function display(path: string) {
 
 async function readGit(path: string) {
   const git = async (...args: string[]) =>
-    (await runGit(args, { cwd: path, timeout: GIT_TIMEOUT_MS })).stdout.trim()
+    (await runGit(args, { cwd: path, timeoutMs: GIT_TIMEOUT_MS })).stdout.trim()
   try {
     const listed = await git('branch', '--format=%(refname:short)')
     const branches = listed ? listed.split('\n').filter(Boolean) : []

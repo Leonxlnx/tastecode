@@ -22,11 +22,16 @@ import type {
   SimDevice,
   SimSettings,
 } from '@yolren/contracts'
-import { gitFile, runGit } from './git'
+import { gitFile, runGit } from '@harness/proc/git'
+import { systemProgram } from '@harness/proc/locate'
 
-const run = promisify(execFile)
+const execFileAsync = promisify(execFile)
+/** Runs a program that comes with the system, by its full path. */
+const run = (program: string, args: string[], options: { timeout: number; maxBuffer?: number }) =>
+  execFileAsync(systemProgram(program), args, { ...options, windowsHide: true })
 
 const GIT_TIMEOUT_MS = 6000
+const LIST_TIMEOUT_MS = 6000
 const HIDDEN = new Set(['.git', '.DS_Store', 'Thumbs.db', 'desktop.ini'])
 const TEXT_CAP = 400_000
 const IMAGE_CAP = 8_000_000
@@ -44,27 +49,19 @@ const IMAGES: Record<string, string> = {
   '.ico': 'image/x-icon',
 }
 
-async function output(file: string, args: string[], cwd?: string): Promise<string> {
+async function output(program: string, args: string[]): Promise<string> {
   try {
-    return (
-      await run(file, args, {
-        cwd,
-        timeout: GIT_TIMEOUT_MS,
-        maxBuffer: 32 * 1024 * 1024,
-        windowsHide: true,
-      })
-    ).stdout
+    return (await run(program, args, { timeout: LIST_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 }))
+      .stdout
   } catch (error) {
     return (error as { stdout?: string }).stdout ?? ''
   }
 }
 
-/** git's output in a folder, even when it exits with an error; empty without git. Started by
-    its full path, never by its name from inside the folder (see git.ts). */
+/** git's output in a folder, even when it exits with an error; empty without git. */
 async function gitOutput(args: string[], cwd: string): Promise<string> {
   try {
-    return (await runGit(args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024 }))
-      .stdout
+    return (await runGit(args, { cwd, timeoutMs: GIT_TIMEOUT_MS })).stdout
   } catch (error) {
     return (error as { stdout?: string }).stdout ?? ''
   }
@@ -299,9 +296,15 @@ export async function readChanges(path: string): Promise<{
   const [base, branch, status] = await Promise.all([
     baseOf(root),
     gitOutput(['symbolic-ref', '--short', '-q', 'HEAD'], root),
-    gitOutput(['status', '--porcelain=v1', '-z', '--untracked-files=all'], root),
+    gitOutput(
+      ['status', '--porcelain=v1', '-z', '--ignore-submodules=none', '--untracked-files=all'],
+      root,
+    ),
   ])
-  const numstat = await gitOutput(['diff', '--numstat', '-z', base], root)
+  const numstat = await gitOutput(
+    ['diff', '--numstat', '-z', '--ignore-submodules=none', base],
+    root,
+  )
   const counts = new Map<string, { added: number; removed: number; binary: boolean }>()
   const stats = numstat.split('\0')
   for (let i = 0; i < stats.length; i++) {
@@ -367,11 +370,11 @@ export async function startRepository(path: string): Promise<Done> {
   if ((await gitOutput(['rev-parse', '--show-toplevel'], path)).trim())
     return { ok: false, error: 'This folder is already in a repository.' }
   try {
-    await runGit(['init', '-b', 'main'], { cwd: path, timeout: GIT_TIMEOUT_MS })
+    await runGit(['init', '-b', 'main'], { cwd: path, timeoutMs: GIT_TIMEOUT_MS })
     return { ok: true }
   } catch {
     try {
-      await runGit(['init'], { cwd: path, timeout: GIT_TIMEOUT_MS })
+      await runGit(['init'], { cwd: path, timeoutMs: GIT_TIMEOUT_MS })
       return { ok: true }
     } catch (error) {
       const said = (error as { stderr?: string }).stderr?.trim()
@@ -587,7 +590,11 @@ export async function powerSimulator(udid: string, on: boolean) {
 }
 
 export function openSimulator(udid: string) {
-  execFile('open', ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', udid], () => {})
+  execFile(
+    systemProgram('open'),
+    ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', udid],
+    () => {},
+  )
 }
 
 const FRAME_MS = 200
@@ -670,7 +677,14 @@ async function record(udid: string, name: string, on: boolean) {
   if (on) {
     if (going) return { ok: true }
     const path = await freePath(`Simulator Screen Recording - ${name} - ${stamp()}`, 'mov')
-    const child = spawn('xcrun', ['simctl', 'io', udid, 'recordVideo', '--codec=h264', path])
+    const child = spawn(systemProgram('xcrun'), [
+      'simctl',
+      'io',
+      udid,
+      'recordVideo',
+      '--codec=h264',
+      path,
+    ])
     const ended = new Promise<void>((done) => child.once('exit', () => done()))
     const started = await new Promise<string | null>((done) => {
       let said = ''

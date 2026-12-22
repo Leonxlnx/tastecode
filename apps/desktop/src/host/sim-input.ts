@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PRODUCT_NAME } from '@harness/contracts/product'
+import { systemProgram } from '@harness/proc/locate'
 import type { SimInput } from '@yolren/contracts'
 
 const run = promisify(execFile)
@@ -107,14 +108,14 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 
 let developerDir: Promise<string | null> | undefined
 const developer = () =>
-  (developerDir ??= run('xcode-select', ['-p'], { timeout: 10_000 }).then(
+  (developerDir ??= run(systemProgram('xcode-select'), ['-p'], { timeout: 10_000 }).then(
     ({ stdout }) => stdout.trim() || null,
     () => null,
   ))
 
 function copyTo(udid: string, text: string) {
   return new Promise<void>((done) => {
-    const child = spawn('xcrun', ['simctl', 'pbcopy', udid], {
+    const child = spawn(systemProgram('xcrun'), ['simctl', 'pbcopy', udid], {
       stdio: ['pipe', 'ignore', 'ignore'],
     })
     child.on('error', () => done())
