@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { runGit } from './git'
+import { runGit } from '@harness/proc/git'
 
 const isFolder = (path: string) => {
   try {
@@ -62,18 +62,18 @@ export async function createProject(parent: string, name: string, git: boolean) 
   }
   if (git) {
     try {
-      await runGit(['init', '-b', 'main'], { cwd: path, timeout: 10_000 })
+      await runGit(['init', '-b', 'main'], { cwd: path, timeoutMs: 10_000 })
     } catch (error) {
       // The project is made either way; without git it says so (Changes says how to get git).
       if (gitMissing(error))
         return { path, note: `Git isn’t installed, so ${trimmed} was made without a repository.` }
-      await runGit(['init'], { cwd: path, timeout: 10_000 }).catch(() => undefined)
+      await runGit(['init'], { cwd: path, timeoutMs: 10_000 }).catch(() => undefined)
     }
   }
   return { path }
 }
 
-/** runGit's failure when there is no git to run (git.ts `missing`, or execFile's own). */
+/** runGit's failure when there is no git to run. */
 const gitMissing = (error: unknown) =>
   typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT'
 
@@ -100,9 +100,7 @@ export async function cloneProject(parent: string, url: string, name?: string) {
   try {
     await runGit(['clone', '--', address, path], {
       cwd: parent,
-      timeout: 10 * 60_000,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-      maxBuffer: 8 << 20,
+      timeoutMs: 10 * 60_000,
     })
     return { path }
   } catch (error) {

@@ -30,8 +30,9 @@ import {
   patchSince,
   restoreSnapshot,
   takeSnapshot,
-  retainCheckpoint,
+  releaseCheckpoints,
   retainCheckpoints,
+  NotARepositoryForCheckpoint,
   checkpointRepository,
   RestoreSnapshotError,
 } from './checkpoint.js'
@@ -65,8 +66,8 @@ import {
 import { runtimeForLaunch, validateRuntime } from './provider-runtimes.js'
 import { currentBranch, switchWorkspaceBranch, workspaceChanges } from './workspace.js'
 import { compactHistoryReplay } from './history-replay.js'
-import { decodeHistoryCursor, readHistoryPage, type HistoryPage } from './history-page.js'
-import { readIndexedNewestHistoryPage } from './history-tail.js'
+import { decodeHistoryCursor, type HistoryPage } from './history-page.js'
+import { historyHas, readHistoryAfter, readHistoryItem, readHistoryPage } from './history-tail.js'
 import {
   isProviderSessionMissing,
   lostTasksNotice,
@@ -89,6 +90,7 @@ import {
   carryUncommittedChanges,
   createWorktree,
   hasUncommittedChanges,
+  isLeftover,
   pruneWorktrees,
   removeWorktree,
   type Worktree,
@@ -485,6 +487,13 @@ export function goneFolderMessage(folder: string): string {
 function checkoutPathKey(folder: string, file: string): string {
   const resolved = path.resolve(folder, file)
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+/** A folder of the repository that holds a chat's checkpoints. */
+function checkpointFolder(entry: { projectPath: string; worktreePath?: string }): string {
+  return entry.worktreePath && existsSync(entry.worktreePath)
+    ? entry.worktreePath
+    : resolveWorkspacePath(entry.projectPath)
 }
 
 /**
@@ -4931,7 +4940,13 @@ export class Orchestrator {
       this.#recordedTurnDiffs.delete(threadId)
       this.#releaseCheckoutIfIdle(threadId)
     }
+    // The store ends the undo of a restore with this row: git may drop what only that kept.
+    const release =
+      event.type === 'turn.started' && this.#store.hasRestoreUndo(threadId)
+        ? this.checkpointRelease(threadId)
+        : undefined
     const { seq, serializedEvent } = this.#store.appendWithSerializedEvent(threadId, event)
+    if (release) this.#releaseLater(release)
     if (event.type === 'diff.updated' && this.#activeTurnIds.get(threadId) === event.turnId) {
       this.#recordedTurnDiffs.set(threadId, { turnId: event.turnId, diff: event.diff })
     }
@@ -5057,57 +5072,48 @@ export class Orchestrator {
     return this.#readHistory(threadId, afterSeq)
   }
 
-  /** Newest whole turns first; `before` walks back through the same compact replay. */
+  /** The newest turns, or the ones before a cursor, as much of them as one page holds. */
   async historyPage(
     threadId: string,
     request: { before?: string | undefined; turnLimit?: number | undefined },
   ): Promise<HistoryPage> {
     const before =
       request.before === undefined ? undefined : decodeHistoryCursor(threadId, request.before)
-    if (before) {
-      await this.#restoringThreads.get(threadId)
-      this.#touchThreadRuntime(threadId)
-      // Older pages come from the replay that issued the cursor while it is
-      // still saved. Appended events, a streaming turn's deltas included,
-      // reach older rows only as late updates the client already received
-      // live; reading the current replay instead would flush, re-compact and
-      // re-save the whole thread for every page.
-      const issued = this.#store.providerHistoryChangedAfter(threadId, before.seq)
-        ? undefined
-        : this.#store.replaySnapshotAt(threadId, before.seq)
-      if (issued) {
-        const page = readHistoryPage(threadId, issued, { before, turnLimit: request.turnLimit })
-        // A restart's newest page comes from the current replay, not the cursor's.
-        if (!page.reset) return page
-      }
-    } else {
-      const page = await this.#readNewestHistoryPage(threadId, request.turnLimit)
-      if (page) return page
-    }
-    const { events } = await this.#readHistory(threadId, 0)
-    return readHistoryPage(threadId, events, {
-      before,
-      turnLimit: request.turnLimit,
-      // Truncation or a provider rewrite since the cursor was issued may have
-      // moved turns across its boundary; the client restarts from the newest page.
-      isStale: (cursor, snapshotSeq) =>
-        cursor.seq > snapshotSeq || this.#store.providerHistoryChangedAfter(threadId, cursor.seq),
-    })
+    await this.#readyToRead(threadId)
+    return readHistoryPage(this.#store, threadId, { before, turnLimit: request.turnLimit })
   }
 
-  /**
-   * A cold open reads only the end of the event log when the history index
-   * can vouch for it. A replay still held in memory is cheaper to cut.
-   */
-  async #readNewestHistoryPage(
-    threadId: string,
-    turnLimit: number | undefined,
-  ): Promise<HistoryPage | undefined> {
+  /** What happened after `afterSeq`; undefined when it is more than one answer holds. */
+  async historyAfter(threadId: string, afterSeq: number): Promise<HistoryEntry[] | undefined> {
+    await this.#readyToRead(threadId)
+    return readHistoryAfter(this.#store, threadId, afterSeq)
+  }
+
+  /** One step whole, for a page that sent it shortened. */
+  async historyItem(threadId: string, itemId: string): Promise<Item> {
+    await this.#readyToRead(threadId)
+    const item = await readHistoryItem(this.#store, threadId, itemId)
+    if (!item) throw new Error('This step is no longer in the chat.')
+    return item
+  }
+
+  /** Whether a row of a chat's history passes a test; the newest rows are looked at first. */
+  async historyHas(threadId: string, test: (entry: HistoryEntry) => boolean): Promise<boolean> {
+    await this.#readyToRead(threadId)
+    return historyHas(this.#store, threadId, test)
+  }
+
+  /** A turn's change whole, for a page that sent it shortened. */
+  turnDiff(threadId: string, turnId: string): string {
+    return this.#store.turnDiff(threadId, turnId) ?? ''
+  }
+
+  async #readyToRead(threadId: string): Promise<void> {
     await this.#restoringThreads.get(threadId)
+    // A chat deleted meanwhile, for example under an older page's cursor, has nothing to read.
+    if (!this.#store.thread(threadId)) throw new Error('Thread not found')
     this.#touchThreadRuntime(threadId)
     this.#recordedDeltas.flush(threadId)
-    if (this.#store.hasTailReplaySnapshotInMemory(threadId)) return undefined
-    return readIndexedNewestHistoryPage(this.#store, threadId, turnLimit)
   }
 
   async #readHistory(threadId: string, afterSeq: number): Promise<HistoryRead> {
@@ -5127,8 +5133,6 @@ export class Orchestrator {
       if (!this.#store.thread(threadId)) throw new Error('Thread not found')
       const base = this.#store.replaySnapshotBase(threadId)
       const tail = this.#store.history(threadId, base?.seq ?? 0)
-      // A thread that predates the history index gets it from this full read.
-      if (!base) this.#store.backfillHistoryIndex(threadId, tail)
       const compacted = compactHistoryReplay(base ? [...base.entries, ...tail] : tail)
       const seq = tail.at(-1)?.seq ?? base?.seq ?? 0
       // History skips unreadable and retired rows, so `seq` can name an older
@@ -6074,10 +6078,12 @@ export class Orchestrator {
         label: checkpointLabel(label),
       })
       this.#turnStartSnapshots.set(threadId, { repoPath, commit: snapshot.commit })
-    } catch {
+    } catch (error) {
       this.#turnStartSnapshots.delete(threadId)
       // A folder that is not a repository is a normal case. Failing the turn
       // over a backup the user never asked for would be the wrong trade.
+      if (!(error instanceof NotARepositoryForCheckpoint))
+        this.#onLog(`No restore point for this turn in ${repoPath}: ${errorMessage(error)}`)
     }
   }
 
@@ -6212,12 +6218,15 @@ export class Orchestrator {
       // describing work that no longer exists on disk.
       try {
         this.#dropInboxProjection(threadId)
+        // This restore's undo takes the place of an earlier one, and of what that one kept.
+        const release = this.checkpointRelease(threadId)
         const undo = this.#store.saveRestoreUndo(
           threadId,
           checkpoint.seq,
           replaced.commit,
           replaced.files,
         )
+        this.#releaseLater(release)
         return { undo }
       } catch (error) {
         await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
@@ -6260,7 +6269,9 @@ export class Orchestrator {
         undo.files,
       )
       try {
+        const release = this.checkpointRelease(threadId, [replaced.commit])
         this.#store.applyRestoreUndo(threadId, token)
+        this.#releaseLater(release)
         this.#dropInboxProjection(threadId)
       } catch (error) {
         await restoreSnapshot(repoPath, replaced.commit, undefined, replaced.files)
@@ -6441,19 +6452,20 @@ export class Orchestrator {
     return own === undefined ? changed : ownOnly(changed, own)
   }
 
-  /** Upgrade saved checkpoints from versions that did not create Git refs. */
-  async protectStoredCheckpoints(): Promise<void> {
+  /**
+   * Upgrade saved checkpoints from versions that did not create Git refs. It runs at every
+   * start; `signal` stops it between two Git commands, and the next start goes on.
+   */
+  async protectStoredCheckpoints(signal?: AbortSignal): Promise<void> {
     const repositories = new Map<string, Set<string>>()
     const roots = new Map<string, string>()
     for (const entry of this.#store.checkpointReferences()) {
-      const directory =
-        entry.worktreePath && existsSync(entry.worktreePath)
-          ? entry.worktreePath
-          : resolveWorkspacePath(entry.projectPath)
+      const directory = checkpointFolder(entry)
       try {
         let root = roots.get(directory)
         if (!root) {
           root = await checkpointRepository(directory)
+          if (signal?.aborted) return
           roots.set(directory, root)
         }
         const commits = repositories.get(root) ?? new Set<string>()
@@ -6461,26 +6473,62 @@ export class Orchestrator {
         repositories.set(root, commits)
         this.#store.recordCheckpointRepository(root)
       } catch (error) {
+        if (signal?.aborted) return
         this.#onLog(`Could not locate saved checkpoints in ${directory}: ${errorMessage(error)}`)
       }
     }
+    const namespace = this.#store.checkpointNamespace
     for (const [repoPath, commits] of repositories) {
+      if (signal?.aborted) return
       try {
-        await retainCheckpoints(repoPath, this.#store.checkpointNamespace, commits)
-      } catch {
-        // One already-missing legacy object must not leave every other saved
-        // checkpoint unprotected. This slower path runs only on migration failure.
-        for (const commit of commits) {
-          try {
-            await retainCheckpoint(repoPath, this.#store.checkpointNamespace, commit)
-          } catch (error) {
-            this.#onLog(
-              `Could not protect a saved checkpoint in ${repoPath}: ${errorMessage(error)}`,
-            )
-          }
+        const missing = await retainCheckpoints(repoPath, namespace, commits, signal)
+        if (missing > 0)
+          this.#onLog(`${missing} saved checkpoints are no longer in the repository ${repoPath}`)
+      } catch (error) {
+        this.#onLog(`Could not protect saved checkpoints in ${repoPath}: ${errorMessage(error)}`)
+      }
+    }
+  }
+
+  /**
+   * Call before a chat is deleted or restored, and the answer after: Git then drops the
+   * saved states only that chat and its sub-agents had, and have no more. Each can hold a
+   * copy of every changed and untracked file, and nothing else in the app knows of them.
+   * `unsaved`: commits kept for the chat that it never noted down.
+   */
+  checkpointRelease(threadId: string, unsaved: readonly string[] = []): () => Promise<void> {
+    const ids = [threadId, ...this.#store.ownedThreadIds(threadId)]
+    const namespace = this.#store.checkpointNamespace
+    const gone = this.#store.checkpointReferences().filter((entry) => ids.includes(entry.threadId))
+    return async () => {
+      // Another chat can have the same one, in this repository or a second clone of it.
+      const kept = new Set(
+        this.#store.checkpointReferences().flatMap((entry) => [...entry.commits]),
+      )
+      const byFolder = new Map<string, Set<string>>()
+      for (const entry of gone) {
+        const folder = checkpointFolder(entry)
+        const commits = byFolder.get(folder) ?? new Set<string>()
+        const own = entry.threadId === threadId ? unsaved : []
+        for (const commit of [...entry.commits, ...own]) if (!kept.has(commit)) commits.add(commit)
+        byFolder.set(folder, commits)
+      }
+      for (const [folder, commits] of byFolder) {
+        if (!existsSync(folder)) continue
+        try {
+          await releaseCheckpoints(folder, namespace, commits)
+        } catch (error) {
+          this.#onLog(`Could not remove old checkpoints in ${folder}: ${errorMessage(error)}`)
         }
       }
     }
+  }
+
+  /** Not waited for: it only tidies up, and git can take seconds in a large repository. */
+  #releaseLater(release: () => Promise<void>): void {
+    void release().catch((error: unknown) =>
+      this.#onLog(`Could not remove old checkpoints: ${errorMessage(error)}`),
+    )
   }
 
   /**
@@ -7130,10 +7178,12 @@ export class Orchestrator {
         this.#sideThreads.delete(stored.parentThreadId)
       }
       this.#sideParents.delete(threadId)
+      const release = this.checkpointRelease(threadId)
       // This is a borrowed checkout, never owned by the temporary chat.
       this.#store.forgetWorktree(threadId)
       this.#store.deleteThread(threadId)
       this.forgetDeletedThread(threadId)
+      this.#releaseLater(release)
       await runtimeDisposed
     } finally {
       if (writes.length) void Promise.allSettled(writes).then(retire)
@@ -7275,6 +7325,17 @@ export class Orchestrator {
   async hasUnsavedWork(threadId: string): Promise<boolean> {
     const stored = this.#store.thread(threadId)
     if (!stored?.worktreePath) return false
+    const removing = this.#store.worktreeRemoval(threadId)
+    // Git cannot read what is left of a half-removed checkout; its work was answered for.
+    if (
+      removing !== undefined &&
+      (await isLeftover({
+        path: removing,
+        branch: stored.worktreeBranch ?? '',
+        repoPath: resolveWorkspacePath(stored.projectPath),
+      }))
+    )
+      return false
     return hasUncommittedChanges(privateCheckoutPath(stored.worktreePath))
   }
 
@@ -7289,8 +7350,9 @@ export class Orchestrator {
     const stored = this.#store.thread(threadId)
     if (!stored?.worktreePath || !stored.worktreeBranch) return
     const root = canonicalCheckoutRoot(stored.worktreePath)
+    const removing = this.#store.worktreeRemoval(threadId)
     const worktree = {
-      path: privateCheckoutPath(stored.worktreePath),
+      path: removing ?? privateCheckoutPath(stored.worktreePath),
       branch: stored.worktreeBranch,
       repoPath: resolveWorkspacePath(stored.projectPath),
     }
@@ -7318,12 +7380,20 @@ export class Orchestrator {
     await this.#checkoutAccess.exclusive(stored.worktreePath, async () => {
       await this.#terminals.closeThread(threadId)
       assertUnshared()
-      if (!force && (await hasUncommittedChanges(worktree.path)))
+      const begun = removing !== undefined && (await isLeftover(worktree))
+      if (!force && !begun && (await hasUncommittedChanges(worktree.path)))
         throw new WorktreeDirty(worktree.path)
       // The agent process works inside this checkout. Close the chat and wait
       // for that process to exit; a failed stop keeps the checkout in place.
       await this.close(threadId)
-      await removeWorktree(worktree, force)
+      this.#store.noteWorktreeRemoval(threadId, worktree.path)
+      try {
+        await removeWorktree(worktree, force, begun)
+      } catch (error) {
+        // Git refused before it touched anything: the checkout is in use as before.
+        if (!(await isLeftover(worktree))) this.#store.noteWorktreeRemoval(threadId, undefined)
+        throw error
+      }
       this.#store.forgetWorktree(threadId)
     })
   }

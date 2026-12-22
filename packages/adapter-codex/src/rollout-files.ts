@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import { object } from './history-values.js'
 
 type JsonObject = Record<string, unknown>
 
@@ -36,6 +37,36 @@ export async function stateFiles(home: string): Promise<string[]> {
   } catch {
     return []
   }
+}
+
+/** Where a rollout ends for another one that goes on from it: that much of it is shared. */
+export type RolloutEnd = { bytes?: number; ordinal?: number }
+
+/**
+ * The rollout this one goes on from. Codex 0.163 saves a fork, and 0.166 a chat whose earlier
+ * prompt was edited, as a new file with only its own turns: `history_base` in its opening
+ * `session_meta` names the file that holds the ones before, and how much of that file counts.
+ */
+export async function rolloutBase(
+  file: string,
+): Promise<{ rolloutId: string; end: RolloutEnd } | undefined> {
+  let scanned = 0
+  for await (const record of jsonLines(file)) {
+    // The header is the first record; a few more allow for a partial write before it.
+    if (++scanned > 4) break
+    if (record.type !== 'session_meta') continue
+    const base = object(object(record.payload).history_base)
+    const { thread_id: rolloutId, end_byte_offset: bytes, end_ordinal_exclusive: ordinal } = base
+    if (typeof rolloutId !== 'string' || !rolloutId) return undefined
+    return {
+      rolloutId,
+      end: {
+        ...(typeof bytes === 'number' && Number.isInteger(bytes) && bytes >= 0 ? { bytes } : {}),
+        ...(typeof ordinal === 'number' && Number.isInteger(ordinal) ? { ordinal } : {}),
+      },
+    }
+  }
+  return undefined
 }
 
 export async function* jsonLines(file: string): AsyncGenerator<JsonObject> {

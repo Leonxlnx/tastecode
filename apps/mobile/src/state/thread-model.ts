@@ -45,7 +45,15 @@ export class ThreadModel {
   #usage: Usage | undefined
   #model: string | undefined
   #error: string | undefined
+  /** The prompt of a turn that began on an older page: above everything until that page is read. */
+  #above = new Set<string>()
   #view: ThreadView | undefined
+
+  /** The prompt of the turn a page begins inside of; its own place is on an older page. */
+  open(prompt: readonly HistoryEntry[]): void {
+    for (const { event } of prompt) this.apply(event)
+    this.#above = new Set(this.#items.map((item) => item.id))
+  }
 
   apply(event: DomainEvent): void {
     this.#view = undefined
@@ -119,11 +127,25 @@ export class ThreadModel {
     }
   }
 
-  /** Older turns from a backward page, placed before everything already shown. */
+  /**
+   * An older page, placed before everything already shown. A turn can be on both: its prompt
+   * then has its place on the older one, and what that one left open ended with the turn.
+   */
   prepend(older: ThreadModel): void {
     this.#view = undefined
-    const known = new Set(this.#items.map((item) => item.id))
-    this.#items = [...older.#items.filter((item) => !known.has(item.id)), ...this.#items]
+    const items = this.#items.filter(
+      (item) => !this.#above.has(item.id) || !older.#index.has(item.id),
+    )
+    const known = new Set(items.map((item) => item.id))
+    const before = older.#items
+      .filter((item) => !known.has(item.id))
+      .map((item) =>
+        item.status === 'started' && item.turnId !== this.#activeTurnId
+          ? { ...item, status: 'completed' as const }
+          : item,
+      )
+    this.#items = [...before, ...items]
+    this.#above = older.#above
     this.#reindex()
     this.#turnStarted = { ...older.#turnStarted, ...this.#turnStarted }
     this.#turnEnded = { ...older.#turnEnded, ...this.#turnEnded }
@@ -225,9 +247,12 @@ export class ThreadModel {
       this.#append(item)
       return
     }
-    const streamed = this.#items[index]!.text
+    const { text, shortened } = this.#items[index]!
     // A completion without text keeps what streamed in.
-    this.#items[index] = { ...item, ...(!item.text && streamed ? { text: streamed } : {}) }
+    this.#items[index] = {
+      ...item,
+      ...(!item.text && text ? { text, ...(shortened ? { shortened } : {}) } : {}),
+    }
   }
 
   /** Items a provider never completed stop looking live once their turn ends. */
@@ -247,8 +272,13 @@ export class ThreadModel {
 
 export type HistoryEntry = { seq: number; event: DomainEvent }
 
-export function modelFrom(entries: readonly HistoryEntry[]): ThreadModel {
+/** A page of a chat's log. One that begins inside a turn comes with that turn's prompt. */
+export function modelFrom(
+  entries: readonly HistoryEntry[],
+  opening: readonly HistoryEntry[] = [],
+): ThreadModel {
   const model = new ThreadModel()
+  model.open(opening)
   for (const entry of entries) model.apply(entry.event)
   return model
 }

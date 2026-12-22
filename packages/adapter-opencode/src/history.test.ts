@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createOpenCodeHistorySource } from './history.js'
 
@@ -191,6 +192,50 @@ describe('OpenCode history', () => {
       { type: 'command', command: 'ls', text: 'src' },
       { type: 'message', role: 'assistant', text: 'Done.' },
     ])
+  })
+
+  it('shows what was typed and attached, not what OpenCode added to the prompt', async () => {
+    const notes = path.join(root, 'my notes.md')
+    const picture = 'data:image/png;base64,AAAA'
+    const db = legacyDatabase()
+    db.prepare('INSERT INTO session VALUES (?, NULL, ?, ?, 1000, 2000, NULL)').run(
+      'ses_a',
+      root,
+      'Notes',
+    )
+    const message = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?)')
+    const part = db.prepare('INSERT INTO part VALUES (?, ?, ?, ?)')
+    const write = (id: string, at: number, role: string, parts: object[]) => {
+      message.run(id, 'ses_a', at, JSON.stringify({ role }))
+      for (const [index, data] of parts.entries())
+        part.run(`${id}-${index}`, id, 'ses_a', JSON.stringify(data))
+    }
+    write('m1', 1000, 'user', [
+      { type: 'text', text: 'Sum up @notes' },
+      { type: 'text', text: 'Called the Read tool with the following input', synthetic: true },
+      { type: 'text', text: 'everything in the file', synthetic: true },
+      { type: 'file', mime: 'text/plain', url: `${pathToFileURL(notes).href}?start=1&end=9` },
+      { type: 'text', text: 'a note for the reader', ignored: true },
+      { type: 'file', mime: 'text/plain', url: 'mcp://somewhere/else' },
+    ])
+    write('m2', 1100, 'assistant', [{ type: 'text', text: 'Short notes.' }])
+    write('m3', 1200, 'user', [{ type: 'text', text: 'Go on with the task.', synthetic: true }])
+    write('m4', 1300, 'assistant', [{ type: 'text', text: 'Went on.' }])
+    write('m5', 1400, 'user', [{ type: 'file', mime: 'image/png', url: picture }])
+    db.close()
+
+    const source = createOpenCodeHistorySource({ root })
+    const [session] = await source.list()
+    const events = await source.read(session!)
+    expect(
+      items(events).map(({ role, text, turnId, attachments }) => [role, text, turnId, attachments]),
+    ).toEqual([
+      ['user', 'Sum up @notes', 'm1', [notes]],
+      ['assistant', 'Short notes.', 'm1', undefined],
+      ['assistant', 'Went on.', 'm1', undefined],
+      ['user', '', 'm5', [picture]],
+    ])
+    expect(events.filter(({ type }) => type === 'turn.started')).toHaveLength(2)
   })
 
   it('reads the older tables of a 1.x build that already has an empty session_message', async () => {

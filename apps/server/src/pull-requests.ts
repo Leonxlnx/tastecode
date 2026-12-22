@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import type {
   JsonValue,
   PullRequestAccount,
@@ -18,12 +16,11 @@ import type {
   PullRequestReviewer,
 } from '@harness/contracts'
 import { isInstalled, spawnCli } from '@harness/proc/cli'
+import { gitGuardEnvironment, runGit } from '@harness/proc/git'
 import { killTree } from '@harness/proc/kill'
 import { z } from 'zod'
 import { PullRequestImageService } from './pull-request-images.js'
-import { gitEnvironment } from './git-environment.js'
 
-const runFile = promisify(execFile)
 const DETAIL_TTL_MS = 15_000
 const FILES_TTL_MS = 60_000
 const ACCOUNT_TTL_MS = 60_000
@@ -1697,8 +1694,11 @@ export function comparePullRequestText(left: string, right: string): number {
 export function runGh(args: string[], options: GhRunOptions = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     // Every target here is a github.com URL. An inherited GH_HOST would send the
-    // bare API and search calls to another host.
-    const child = spawnCli('gh', args, { env: { GH_HOST: 'github.com' } })
+    // bare API and search calls to another host. gh also runs git, in the
+    // folder the server was started in.
+    const child = spawnCli('gh', args, {
+      env: { ...gitGuardEnvironment(), GH_HOST: 'github.com' },
+    })
     let stdout = ''
     const binary: Buffer[] = []
     let stderr = ''
@@ -1760,12 +1760,9 @@ export async function resolveProjectRepositories(
   await Promise.all(
     paths.map(async (projectPath) => {
       try {
-        const { stdout } = await runFile('git', ['config', '--get', 'remote.origin.url'], {
+        const { stdout } = await runGit(['config', '--get', 'remote.origin.url'], {
           cwd: projectPath,
-          env: gitEnvironment(),
-          windowsHide: true,
-          timeout: 5_000,
-          maxBuffer: 64 * 1024,
+          timeoutMs: 5_000,
         })
         const repository = githubRepositoryFromRemote(stdout.trim())
         if (repository && !matches.has(repository.toLowerCase())) {

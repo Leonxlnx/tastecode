@@ -1,9 +1,10 @@
-import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  keepPicture,
   materializeAttachment,
   MAX_ATTACHMENT_BYTES,
   readAttachmentImage,
@@ -32,6 +33,36 @@ describe('remote attachment materialization', () => {
     expect(path.basename(target)).toMatch(/^[\da-f-]+-design notes\.txt$/)
     expect(readFileSync(target, 'utf8')).toBe('hello')
     if (process.platform !== 'win32') expect(statSync(target).mode & 0o777).toBe(0o600)
+  })
+
+  it('keeps a picture given as a data URL once, whichever message it is in', async () => {
+    const directory = path.join(await temporaryDirectory(), 'imported', 'pictures')
+    const url = `data:image/jpeg;base64,${Buffer.from('jpeg bytes').toString('base64')}`
+    const [kept, again] = await Promise.all([
+      keepPicture(url, directory),
+      keepPicture(url, directory),
+    ])
+    expect(again).toBe(kept)
+    expect(path.basename(kept!)).toBe('image.jpg')
+    expect(await readAttachmentImage(kept!)).toEqual({
+      mimeType: 'image/jpeg',
+      data: Buffer.from('jpeg bytes').toString('base64'),
+    })
+    const other = `data:image/jpeg;base64,${Buffer.from('other bytes').toString('base64')}`
+    expect(await keepPicture(other, directory)).not.toBe(kept)
+  })
+
+  it('keeps nothing it could not read back as a picture', async () => {
+    const directory = await temporaryDirectory()
+    for (const url of [
+      'data:application/pdf;base64,AAAA',
+      'data:image/svg+xml;base64,AAAA',
+      'data:image/tiff;base64,AAAA',
+      'data:image/png,not-base64',
+      'data:image/png;base64,not base64',
+    ])
+      expect(await keepPicture(url, directory)).toBeUndefined()
+    expect(readdirSync(directory)).toEqual([])
   })
 
   it('rejects malformed and oversized payloads', async () => {

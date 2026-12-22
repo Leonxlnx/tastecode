@@ -20,6 +20,14 @@
       "types": "./dist/cli.d.ts",
       "default": "./dist/cli.js"
     },
+    "./git": {
+      "types": "./dist/git.d.ts",
+      "default": "./dist/git.js"
+    },
+    "./locate": {
+      "types": "./dist/locate.d.ts",
+      "default": "./dist/locate.js"
+    },
     "./kill": {
       "types": "./dist/kill.d.ts",
       "default": "./dist/kill.js"

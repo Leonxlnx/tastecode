@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DomainEventSchema, type DomainEvent } from '@harness/contracts'
 import { canCreateSymlinks } from '@harness/proc/symlink.test-support'
 import { createGrokHistorySource } from './history.js'
@@ -390,6 +390,46 @@ describe('Grok native history', () => {
     })
     expect(await source.read(session!)).toEqual(events)
     expect(await readFile(path.join(directory, 'updates.jsonl'), 'utf8')).toBe(before)
+  })
+
+  it('lets other work run while it reads a long session', async () => {
+    const { source, directory } = await fixture()
+    await save(
+      directory,
+      'updates.jsonl',
+      Array.from({ length: 100 }, (_, index) => [
+        update('user_message_chunk', { content: { type: 'text', text: 'Go' } }, index, `p${index}`),
+        update(
+          'agent_message_chunk',
+          { content: { type: 'text', text: 'Done' } },
+          index,
+          `p${index}`,
+        ),
+      ]).flat(),
+    )
+    const [saved] = await source.list()
+    // Every look at the clock is a slice later, so each line is a slice of its own.
+    let clock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1_000))
+    const parse = JSON.parse
+    let inOneGo = 0
+    let longest = 0
+    vi.spyOn(JSON, 'parse').mockImplementation((value, reviver) => {
+      longest = Math.max(longest, ++inOneGo)
+      return parse(value, reviver)
+    })
+    let reading = true
+    const otherWork = () => {
+      inOneGo = 0
+      if (reading) setImmediate(otherWork)
+    }
+    setImmediate(otherWork)
+    const events = await source.read(saved!).finally(() => {
+      reading = false
+      vi.restoreAllMocks()
+    })
+    expect(events.filter((event) => event.type === 'item.completed')).toHaveLength(200)
+    expect(longest).toBeLessThan(10)
   })
 
   it('ignores corrupt lines and duplicate events and marks unfinished saved work interrupted', async () => {
