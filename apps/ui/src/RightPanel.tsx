@@ -29,6 +29,7 @@ import {
   TerminalIcon,
 } from './icons'
 import { useAgentBrowserPanel } from './panel/AgentBrowser'
+import { paneKey } from './panel/leave'
 import { serverDevices, useDevicesPanel } from './panel/server-devices'
 import { reducedMotion } from './pages/motion'
 import { CloseIcon } from './pages/NavIcons'
@@ -59,7 +60,13 @@ const MAC = navigator.userAgent.includes('Mac')
 /** What every tool is given: whether it's the one up in an open panel, a way to close its
     own tab (the side chat's pop out), and one to open another tool by its id (Info's
     Review changes). */
-export type PaneProps = { active: boolean; close?: () => void; open?: (tool: string) => void }
+export type PaneProps = {
+  active: boolean
+  close?: () => void
+  open?: (tool: string) => void
+  /** Its own tab, by which it is asked before that closes (panel/leave.ts). */
+  paneId?: string
+}
 
 type Keys = { key: string; shift?: boolean } | { code: string; fallback: string }
 
@@ -382,11 +389,12 @@ export function RightPanel({
   const drag = useTabDrag(list, mark, card, tabs, (id, to) => onMove(id as TabId, to))
   const news = useNews(open && (tabs.length === 0 || !!menu))
 
-  const keyOf = (who: string, id: TabId) => `${who} ${id}`
-  const live = new Set(held.flatMap((one) => one.tabs.map((id) => keyOf(one.owner, id))))
-  const [visited, setVisited] = useState<string[]>(() => (open && pane ? [keyOf(owner, pane)] : []))
+  const live = new Set(held.flatMap((one) => one.tabs.map((id) => paneKey(one.owner, id))))
+  const [visited, setVisited] = useState<string[]>(() =>
+    open && pane ? [paneKey(owner, pane)] : [],
+  )
   const kept = visited.filter((key) => live.has(key))
-  if (shown && pane && !kept.includes(keyOf(owner, pane))) kept.push(keyOf(owner, pane))
+  if (shown && pane && !kept.includes(paneKey(owner, pane))) kept.push(paneKey(owner, pane))
   if (kept.length !== visited.length || kept.some((key, i) => key !== visited[i])) setVisited(kept)
 
   const wasOpen = useRef(open)
@@ -456,7 +464,11 @@ export function RightPanel({
     const next = pane === id ? (rest[at] ?? rest[at - 1]) : pane
     onClose(id)
     if (focused && next)
-      requestAnimationFrame(() => document.getElementById(`yl-ptab-${next}`)?.focus())
+      requestAnimationFrame(() => {
+        // Still there: it asks first.
+        if (!document.getElementById(`yl-ptab-${id}`))
+          document.getElementById(`yl-ptab-${next}`)?.focus()
+      })
   }
 
   const onTabKey = (e: KeyboardEvent) => {
@@ -608,6 +620,7 @@ export function RightPanel({
                   <Suspense fallback={null}>
                     <Pane
                       active={open && on}
+                      paneId={key}
                       close={() => onClose(tab)}
                       open={(tool) => {
                         if (isTool(tool)) onOpen(tool)

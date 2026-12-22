@@ -79,6 +79,9 @@ vi.mock('../running', () => ({ drawRunning: () => () => {} }))
 vi.mock('../Tip', () => ({ Tip: () => null }))
 
 const { FilesPane } = await import('./Files')
+const { askPanel, usePanelAsks } = await import('../features/links/open')
+const { askToClose } = await import('./leave')
+const { fileDraft, fileDraftsIn, keepFileDraft } = await import('../features/drafts/files')
 await import('./CodeEditor')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -86,8 +89,12 @@ await import('./CodeEditor')
 let root: Root
 let place: HTMLDivElement
 const settle = (ms = 0) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)))
+function Panel() {
+  usePanelAsks(() => {})
+  return <FilesPane active paneId="t1 files" />
+}
 const draw = async () => {
-  await act(async () => root.render(<FilesPane active />))
+  await act(async () => root.render(<Panel />))
   await settle()
 }
 const row = (path: string) =>
@@ -101,20 +108,38 @@ const press = async (el: Element | null | undefined) => {
   await act(async () => el.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   await settle()
 }
-const openFile = async (path: string) => {
-  await press(row(path))
-  await vi.waitFor(async () => {
+const editorUp = () =>
+  vi.waitFor(async () => {
     await settle()
     if (!place.querySelector('.cm-editor')) throw new Error('no editor yet')
   })
+const openFile = async (path: string) => {
+  await press(row(path))
+  await editorUp()
+}
+/** The chat on the card works in this folder now. */
+const turnTo = async (cwd: string) => {
+  chat.cwd = cwd
+  await act(async () => {
+    for (const listener of chatListeners) listener()
+  })
+  await settle()
+}
+/** The window goes and comes back: all that is left is what it stored. */
+const restart = async () => {
+  await act(async () => root.unmount())
+  root = createRoot(place)
+  await draw()
 }
 const editor = () => EditorView.findFromDOM(place.querySelector<HTMLElement>('.cm-editor')!)!
 const type = (insert: string, from = editor().state.doc.length) =>
   act(async () => editor().dispatch({ changes: { from, insert } }))
 const edited = () => !!place.querySelector('.yl-view__dot[data-shown]')
 const question = () => place.querySelector('.yl-view__question')?.textContent ?? ''
+const words = () => editor().state.doc.toString()
 
 beforeEach(() => {
+  Element.prototype.animate = (() => ({ finished: Promise.resolve() })) as never
   localStorage.clear()
   disk.clear()
   written.length = 0
@@ -158,5 +183,140 @@ describe('a file that isn’t UTF-8', () => {
     expect(disk.get(`${A}/old.ini`)?.encoding).toBeUndefined()
     expect(place.querySelector('.yl-status')?.textContent).not.toContain('Windows-1252')
     expect(edited()).toBe(false)
+  })
+})
+
+describe('text typed in a file and not saved', () => {
+  const file = `${A}/notes.md`
+  const other = 'E:/work/b'
+  beforeEach(() => {
+    put(file, 'one\r\n')
+    put(`${other}/else.md`, 'else')
+  })
+
+  it('is there again after a switch to a chat of another folder and back', async () => {
+    await draw()
+    await openFile(file)
+    await type('two\n')
+    await turnTo(other)
+    expect(place.querySelector('.cm-editor')).toBeNull()
+    await turnTo(A)
+    await editorUp()
+    expect(words()).toBe('one\ntwo\n')
+    expect(edited()).toBe(true)
+    await press(button('Save'))
+    expect(disk.get(file)?.text).toBe('one\r\ntwo\r\n')
+    expect(fileDraft(file)).toBeNull()
+  })
+
+  it('is there again after a closed tab or a restart, and taken back it is gone', async () => {
+    await draw()
+    await openFile(file)
+    await type('two')
+    await restart()
+    await editorUp()
+    expect(words()).toBe('one\ntwo')
+    expect(edited()).toBe(true)
+    // Taken back by hand: nothing is unsaved any more.
+    await act(async () => editor().dispatch({ changes: { from: 4, to: 7 } }))
+    expect(edited()).toBe(false)
+    await restart()
+    expect(fileDraft(file)).toBeNull()
+    expect(place.querySelector('.cm-editor')).toBeNull()
+  })
+
+  it('is kept while the typing goes on, for a crash', async () => {
+    await draw()
+    await openFile(file)
+    await type('two')
+    await settle(700)
+    const stored = Object.keys(localStorage).filter((key) => key.startsWith('yolren.files.draft:'))
+    expect(stored.map((key) => JSON.parse(localStorage.getItem(key)!).text)).toEqual(['one\r\ntwo'])
+  })
+
+  it('is kept before the file is written, until that went well', async () => {
+    await draw()
+    await openFile(file)
+    await type('two')
+    let before: string | undefined
+    answers.write = async () => {
+      before = fileDraft(file)?.text
+      return { ok: false, error: 'no room' }
+    }
+    await press(button('Save'))
+    expect(before).toBe('one\r\ntwo')
+    await restart()
+    await editorUp()
+    expect(words()).toBe('one\ntwo')
+  })
+
+  it('asks when the file changed on disk meanwhile, and overwrites nothing by itself', async () => {
+    await draw()
+    await openFile(file)
+    await type('mine')
+    await turnTo(other)
+    put(file, 'theirs\r\n')
+    await turnTo(A)
+    await editorUp()
+    expect(words()).toBe('one\nmine')
+    expect(question()).toContain('Changed on disk')
+    await press(button('Reload'))
+    expect(words()).toBe('theirs\n')
+    expect(edited()).toBe(false)
+    expect(fileDraft(file)).toBeNull()
+    expect(written).toEqual([])
+  })
+
+  it('is let go by Discard only', async () => {
+    await draw()
+    await openFile(file)
+    await type('two')
+    await press(button('Back to files'))
+    expect(question()).toContain('Save changes?')
+    expect(place.querySelector('.cm-editor')).not.toBeNull()
+    await press(button('Discard'))
+    await restart()
+    expect(fileDraft(file)).toBeNull()
+    expect(place.querySelector('.cm-editor')).toBeNull()
+  })
+
+  it('is asked about before a folder link takes its place, and before its tab closes', async () => {
+    await draw()
+    await openFile(file)
+    let closed = 0
+    expect(askToClose('t1 files', () => closed++)).toBe(false)
+    await type('two')
+    await act(async () => void askPanel({ tool: 'files', root: A, path: 'src', dir: true }))
+    await settle()
+    expect(question()).toContain('Save changes?')
+    await act(async () => expect(askToClose('t1 files', () => closed++)).toBe(true))
+    expect(closed).toBe(0)
+    await press([...place.querySelectorAll('.yl-view__question button')].at(-1))
+    expect(closed).toBe(1)
+    expect(disk.get(file)?.text).toBe('one\r\ntwo')
+  })
+
+  it('stays to be saved when the file is gone', async () => {
+    await draw()
+    await openFile(file)
+    await type('two')
+    await turnTo(other)
+    disk.delete(file)
+    await turnTo(A)
+    await editorUp()
+    expect(words()).toBe('one\ntwo')
+    await press(button('Save'))
+    expect(disk.get(file)?.text).toBe('one\r\ntwo')
+  })
+
+  it('is kept newest first, and past the room there is for it in this window', () => {
+    const long = 'x'.repeat(900_000)
+    for (const name of ['a', 'b', 'c', 'd']) keepFileDraft(`${A}/${name}`, long + name, 1)
+    keepFileDraft('E:/work/ab/elsewhere', 'z', 1)
+    for (const name of ['a', 'b', 'c', 'd'])
+      expect(fileDraft(`${A}/${name}`)?.text).toBe(long + name)
+    expect(fileDraftsIn(A)).toHaveLength(4)
+    const stored = Object.keys(localStorage).filter((key) => key.startsWith('yolren.files.draft:'))
+    expect(stored.length).toBeLessThan(4)
   })
 })

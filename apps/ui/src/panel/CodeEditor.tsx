@@ -77,6 +77,8 @@ const readWrap = () => {
   }
 }
 const ENCODING_WORD = { 'windows-1252': 'Windows-1252' } as const
+/** How often what is typed is kept while it goes on: the most a crash can take. */
+const KEEP_MS = 500
 const GOTO_CLOSE_MS = 100
 const FLASH_MS = 1100
 
@@ -249,6 +251,10 @@ export type EditorHandle = {
   text(): string
   saved(text: string): void
   load(text: string): void
+  /** What is typed and not saved is kept now, not in a moment. */
+  keep(): void
+  /** What was typed and not saved is let go: it is not kept when the editor goes. */
+  drop(): void
   ask(): void
   focus(): void
 }
@@ -565,6 +571,8 @@ export default function CodeEditor({
   autoFocus: autoFocusIn,
   onDirty,
   onSave,
+  draft,
+  onKeep,
   agent,
   place,
 }: {
@@ -577,6 +585,11 @@ export default function CodeEditor({
   autoFocus?: boolean
   onDirty: (dirty: boolean) => void
   onSave: () => void
+  /** What was typed here before and not saved: shown over `text`, still to be saved. */
+  draft?: string | undefined
+  /** What is typed and not saved, every now and then and as the editor goes; null once it is
+      saved or taken back. */
+  onKeep?: (text: string | null) => void
   agent?: EditorAgent
   /** A line to show, as Go to line shows one (a file opened from a link in a chat). */
   place?: { line: number; col?: number } | undefined
@@ -594,7 +607,21 @@ export default function CodeEditor({
   const [finding, setFinding] = useState(false)
   const wrapping = useRef(new Compartment())
   const saved = useRef<Text | null>(null)
-  const latest = useRef({ onDirty, onSave, closeAsk: () => {}, openGoto: () => {} })
+  const latest = useRef({ onDirty, onSave, onKeep, closeAsk: () => {}, openGoto: () => {} })
+  const keepTimer = useRef(0)
+  const kept = useRef(false)
+  const dropped = useRef(false)
+
+  const keep = () => {
+    clearTimeout(keepTimer.current)
+    keepTimer.current = 0
+    const editor = view.current
+    if (!editor || !saved.current || dropped.current) return
+    const clean = editor.state.doc.eq(saved.current)
+    if (clean && !kept.current) return
+    kept.current = !clean
+    latest.current.onKeep?.(clean ? null : fileText(editor.state))
+  }
   const [askEl] = useState(() => {
     const el = document.createElement('div')
     el.className = 'cm-yl-ask'
@@ -696,7 +723,7 @@ export default function CodeEditor({
   }
 
   useEffect(() => {
-    latest.current = { onDirty, onSave, closeAsk, openGoto }
+    latest.current = { onDirty, onSave, onKeep, closeAsk, openGoto }
   })
 
   const openAsk = (editor: EditorView) => {
@@ -791,8 +818,10 @@ export default function CodeEditor({
             indentWithTab,
           ]),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged && saved.current)
+            if (update.docChanged && saved.current) {
               latest.current.onDirty(!update.state.doc.eq(saved.current))
+              if (!keepTimer.current) keepTimer.current = window.setTimeout(keep, KEEP_MS)
+            }
             if (update.docChanged) setLineCount(update.state.doc.lines)
             const usual = update.state.field(endings).usual
             if (usual !== update.startState.field(endings).usual) setEnding(usual)
@@ -827,6 +856,11 @@ export default function CodeEditor({
     })
     view.current = editor
     saved.current = editor.state.doc
+    if (draft !== undefined && !readOnly) {
+      kept.current = true
+      changeText(editor, draft)
+    }
+    window.addEventListener('pagehide', keep)
     if (autoFocus) editor.focus()
     const name = baseName(path)
     const found = LanguageDescription.matchFilename(languages, name)
@@ -850,6 +884,8 @@ export default function CodeEditor({
       clearTimeout(flashTimer.current)
       gliding.current?.()
       watch.disconnect()
+      window.removeEventListener('pagehide', keep)
+      if (keepTimer.current) keep()
       editor.destroy()
       view.current = null
     }
@@ -887,30 +923,19 @@ export default function CodeEditor({
       const doc = editor.state.doc
       saved.current = fileText(editor.state) === now ? doc : Text.of(now.split(/\r\n?|\n/))
       latest.current.onDirty(!doc.eq(saved.current))
+      keep()
     },
     load(now) {
       const editor = view.current
       if (!editor) return
-      if (fileText(editor.state) !== now) {
-        const was = editor.state.doc.toString()
-        const next = plainBreaks(now)
-        let head = 0
-        const most = Math.min(was.length, next.length)
-        while (head < most && was[head] === next[head]) head++
-        let tail = 0
-        while (tail < most - head && was[was.length - 1 - tail] === next[next.length - 1 - tail])
-          tail++
-        editor.dispatch({
-          changes: {
-            from: head,
-            to: was.length - tail,
-            insert: next.slice(head, next.length - tail),
-          },
-          effects: setEndings.of(endingsOf(now)),
-        })
-      }
+      changeText(editor, now)
       saved.current = editor.state.doc
       latest.current.onDirty(false)
+      keep()
+    },
+    keep,
+    drop() {
+      dropped.current = true
     },
     ask() {
       const editor = view.current
@@ -997,6 +1022,22 @@ export default function CodeEditor({
       </div>
     </>
   )
+}
+
+/** Turns the document into another text of the file, by the part that differs. */
+function changeText(editor: EditorView, now: string) {
+  if (fileText(editor.state) === now) return
+  const was = editor.state.doc.toString()
+  const next = plainBreaks(now)
+  let head = 0
+  const most = Math.min(was.length, next.length)
+  while (head < most && was[head] === next[head]) head++
+  let tail = 0
+  while (tail < most - head && was[was.length - 1 - tail] === next[next.length - 1 - tail]) tail++
+  editor.dispatch({
+    changes: { from: head, to: was.length - tail, insert: next.slice(head, next.length - tail) },
+    effects: setEndings.of(endingsOf(now)),
+  })
 }
 
 const CHANGE_FLASH_MS = 1800

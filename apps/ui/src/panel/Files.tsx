@@ -73,6 +73,16 @@ import {
   readFiles,
   useFiles,
 } from './QuickOpen'
+import {
+  fileDraft,
+  fileDraftsIn,
+  forgetFileDraft,
+  forgetFileDraftsIn,
+  keepFileDraft,
+  moveFileDrafts,
+  savedFileDraft,
+} from '../features/drafts/files'
+import { useAskToClose } from './leave'
 import { baseName, dirName, hasSep, isInside, joinPath, relativeTo, splitPath } from '../paths'
 import { REVEAL, TRASH, TRASH_KEYS, WINDOWS } from '../system'
 import { copyText } from '../clipboard'
@@ -168,7 +178,19 @@ const parentOf = dirName
 const baseOf = baseName
 const inside = isInside
 
-export function FilesPane({ active }: PaneProps) {
+/** The files open in a viewer now, in any pane. */
+const viewed = new Set<{ path: string }>()
+
+/** What was typed in a file and not saved, unless the file says the same by now. */
+function unsavedOver(path: string, view: FileView) {
+  const draft = fileDraft(path)
+  if (!draft || view.kind === 'binary' || view.kind === 'image' || view.truncated) return undefined
+  if (view.text !== draft.text) return draft
+  forgetFileDraft(path)
+  return undefined
+}
+
+export function FilesPane({ active, paneId }: PaneProps) {
   const folder = useFolder()
   const root = folder.path
   const [tree, setTree] = useState<Record<string, Listing>>({})
@@ -178,6 +200,8 @@ export function FilesPane({ active }: PaneProps) {
     path: string
     key: number
     view: FileView | null
+    /** What was typed in it and not saved, and the file it was typed over. */
+    unsaved?: { text: string; mtime?: number }
     focus?: boolean
     /** The line it was opened at (a link in a chat). */
     place?: { line: number; col?: number }
@@ -308,7 +332,14 @@ export function FilesPane({ active }: PaneProps) {
 
   const say = (text: string) => setNotice({ text, at: Date.now() })
 
+  /** The folders this pane showed, each with the file that was open there as it left. */
+  const been = useRef(new Map<string, string | null>())
+  const shownRoot = useRef(root)
+
   useEffect(() => {
+    const before = shownRoot.current
+    if (before && before !== root) been.current.set(before, file?.path ?? null)
+    shownRoot.current = root
     setTree({})
     setOpenDirs([])
     setMore([])
@@ -318,7 +349,19 @@ export function FilesPane({ active }: PaneProps) {
     setEditing(null)
     setQuick(null)
     setFilter('')
+    // Back in a folder: the file that was being edited there, with what was typed.
+    const left = root && been.current.get(root)
+    if (left && fileDraft(left)) void show(left)
   }, [root])
+
+  // The first time in a folder (a new tab, a restart): the file whose text was never saved.
+  useEffect(() => {
+    if (!active || !root || been.current.has(root)) return
+    been.current.set(root, null)
+    const open = new Set([...viewed].map((one) => one.path))
+    const left = fileDraftsIn(root).find((path) => !open.has(path))
+    if (left) void show(left)
+  }, [active, root])
 
   useEffect(() => {
     if (!active || !root) return
@@ -386,9 +429,19 @@ export function FilesPane({ active }: PaneProps) {
     const key = pushes.current
     setFile({ path, key, view: null, focus, ...(place ? { place } : {}) })
     setViewing(true)
-    const view = await readFile(path)
-    setFile((now) => (now?.key === key ? { ...now, view } : now))
+    const read = await readFile(path)
+    const unsaved = unsavedOver(path, read)
+    // A file that is gone and was being edited: its text is still here, and saving makes it.
+    const view: FileView =
+      unsaved && read.kind === 'missing' ? { path, kind: 'text', size: 0, text: '' } : read
+    setFile((now) => (now?.key === key ? { ...now, view, ...(unsaved ? { unsaved } : {}) } : now))
   }
+
+  useAskToClose(paneId, (then) => {
+    if (!viewing || !viewer.current?.edited()) return false
+    viewer.current.leave(then)
+    return true
+  })
 
   /** Back to the tree at a folder: it and every folder above it open, it selected. */
   const toFolder = (dir: string) => {
@@ -460,7 +513,12 @@ export function FilesPane({ active }: PaneProps) {
   useEffect(() => {
     if (!active || !asked || !takeAsk(asked.id) || asked.root !== root) return
     // A folder: the tree, at it, it and the folders above it open.
-    if (asked.dir) return toFolder(join(root, asked.path))
+    if (asked.dir) {
+      const dir = join(root, asked.path)
+      if (viewing && viewer.current) viewer.current.leave(() => toFolder(dir))
+      else toFolder(dir)
+      return
+    }
     const { line, col } = asked
     goTo(asked.path, line ? { line, ...(col ? { col } : {}) } : undefined)
   }, [active, asked, root])
@@ -486,6 +544,7 @@ export function FilesPane({ active }: PaneProps) {
 
   const followMove = (from: string, to: string) => {
     const swap = (path: string) => (inside(path, from) ? to + path.slice(from.length) : path)
+    moveFileDrafts(from, to)
     setOpenDirs((all) => all.map(swap))
     setSelected((now) => now && swap(now))
     setFile((now) => now && { ...now, path: swap(now.path) })
@@ -578,7 +637,11 @@ export function FilesPane({ active }: PaneProps) {
 
   const trash = async (path: string) => {
     if (!(await trashEntry(path))) return say(`Couldn't move it to the ${TRASH}.`)
-    if (file && inside(file.path, path)) back()
+    if (file && inside(file.path, path)) {
+      viewer.current?.drop()
+      back()
+    }
+    forgetFileDraftsIn(path)
     await settle([parentOf(path)], () => {
       setOpenDirs((all) => all.filter((one) => !inside(one, path)))
       setSelected(null)
@@ -1009,6 +1072,7 @@ export function FilesPane({ active }: PaneProps) {
               root={root ?? ''}
               path={file.path}
               view={file.view}
+              unsaved={file.unsaved}
               place={file.place}
               autoFocus={!!file.focus}
               active={active && viewing}
@@ -1159,6 +1223,9 @@ function NameField({
 
 type ViewerHandle = {
   leave(then: () => void): void
+  edited(): boolean
+  /** What was typed and not saved is let go. */
+  drop(): void
   focus(): void
 }
 
@@ -1167,6 +1234,7 @@ function Viewer({
   root,
   path,
   view,
+  unsaved,
   place,
   autoFocus,
   active,
@@ -1177,6 +1245,7 @@ function Viewer({
   root: string
   path: string
   view: FileView | null
+  unsaved?: { text: string; mtime?: number } | undefined
   place?: { line: number; col?: number } | undefined
   autoFocus: boolean
   active: boolean
@@ -1210,8 +1279,16 @@ function Viewer({
   }
 
   useEffect(() => {
-    if (view) onDisk(view)
+    if (!view) return
+    onDisk(unsaved ? { mtime: unsaved.mtime, encoding: view.encoding } : view)
+    if (unsaved && view.mtime !== undefined && view.mtime !== unsaved.mtime) setState('changed')
   }, [view])
+
+  useEffect(() => {
+    const one = { path }
+    viewed.add(one)
+    return () => void viewed.delete(one)
+  }, [path])
 
   useEffect(() => {
     dirtyNow.current = dirty
@@ -1243,10 +1320,13 @@ function Viewer({
     if (!handle || !editable) return false
     const now = handle.text()
     const written = utf8 ? undefined : encodingNow.current
+    // A write that is cut off (a crash, a full disk) can leave half a file: the text stays kept.
+    handle.keep()
     setState('saving')
     const done = await writeFile(path, now, force ? undefined : mtime.current, written)
     if (done.ok) {
       onDisk({ mtime: done.mtime, encoding: written })
+      savedFileDraft(path, now, done.mtime)
       handle.saved(now)
       setState(null)
       return true
@@ -1296,8 +1376,15 @@ function Viewer({
       page.animate(SHAKE, { duration: SHAKE_MS, easing: 'ease-out', composite: 'add' })
   }
 
+  const drop = () => {
+    editor.current?.drop()
+    forgetFileDraft(path)
+  }
+
   useImperativeHandle(ref, () => ({
     leave,
+    edited: () => dirty,
+    drop,
     focus: () => editor.current?.focus(),
   }))
 
@@ -1348,6 +1435,7 @@ function Viewer({
               className="yl-view__action"
               onClick={() => {
                 setState(null)
+                drop()
                 then.current()
               }}
             >
@@ -1441,6 +1529,10 @@ function Viewer({
                 autoFocus={autoFocus}
                 onDirty={setDirty}
                 onSave={() => void save()}
+                draft={unsaved?.text}
+                onKeep={(text) =>
+                  text === null ? forgetFileDraft(path) : keepFileDraft(path, text, mtime.current)
+                }
                 {...(editable && host.available ? { agent } : {})}
               />
             </Suspense>
