@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { changedFiles, changedParts, runParts, wantedParts } from './check.js'
+import { allParts, changedFiles, changedParts, runParts, wantedParts } from './check.js'
 
 const node = (source) => ({ command: [process.execPath, '-e', source] })
 
@@ -76,7 +76,8 @@ test('the quick check lints only code, and runs the tool tests only for the tool
   assert.deepEqual(Object.keys(docs).sort(), ['format', 'tests', 'typecheck'])
   const tools = changedParts(['tools/scripts/dev.js', 'docs/ROADMAP.md'])
   assert.ok(tools['tool-tests'])
-  assert.deepEqual(tools.lint.command.slice(2), ['tools/scripts/dev.js'])
+  assert.equal(tools.lint.command.at(-1), 'tools/scripts/dev.js')
+  assert.ok(!tools.lint.command.includes('docs/ROADMAP.md'))
   // More names than a Windows command line can hold: the whole tree instead.
   const many = changedParts(
     Array.from({ length: 1000 }, (_, i) => `apps/ui/src/file-number-${i}.ts`),
@@ -84,14 +85,51 @@ test('the quick check lints only code, and runs the tool tests only for the tool
   assert.equal(many.lint.command.at(-1), '.')
 })
 
+test('a change to files oxlint ignores is nothing to lint, not a failure', async () => {
+  const { lint } = changedParts(['tools/oxlint/anti-slop/index.ts'])
+  let output = ''
+  const [result] = await runParts({ lint }, (text) => (output += text))
+  assert.ok(result.ok, output)
+})
+
+test('the quick check covers the phone app when its code or the contracts changed', () => {
+  const phone = { 'phone-types': node(''), 'phone-tests': node('') }
+  for (const file of ['apps/mobile/src/link.ts', 'packages/contracts/src/protocol.ts']) {
+    const parts = changedParts([file], phone)
+    assert.ok(parts['phone-types'] && parts['phone-tests'], file)
+    // Without its install the phone app has no checks to run.
+    assert.deepEqual(
+      Object.keys(changedParts([file], {})).filter((name) => name.startsWith('phone')),
+      [],
+    )
+  }
+  assert.equal(changedParts(['apps/ui/src/App.tsx'], phone)['phone-types'], undefined)
+})
+
 test('parts are chosen by name, and a wrong name is an error', () => {
-  const all = () => ({ format: 1, lint: 2, 'tool-tests': 3, tests: 4 })
+  const all = () => ({ format: 1, lint: 2, 'tool-tests': 3, tests: 4, build: 7 })
   const changed = () => ({ format: 5, tests: 6 })
-  assert.deepEqual(wantedParts([], all, changed), all())
-  assert.deepEqual(wantedParts(['format', 'lint'], all, changed), { format: 1, lint: 2 })
-  assert.deepEqual(wantedParts(['test'], all, changed), { 'tool-tests': 3, tests: 4 })
-  assert.deepEqual(wantedParts(['changed'], all, changed), changed())
-  // Nothing to lint among the changed files is fine.
-  assert.deepEqual(wantedParts(['changed', 'format', 'lint'], all, changed), { format: 5 })
-  assert.throws(() => wantedParts(['typo'], all, changed), /No part named "typo"/)
+  const parts = (...args) => wantedParts(args, all, changed).parts
+  assert.deepEqual(parts(), all())
+  assert.deepEqual(parts('format', 'lint'), { format: 1, lint: 2 })
+  assert.deepEqual(parts('test'), { 'tool-tests': 3, tests: 4 })
+  assert.deepEqual(parts('changed'), changed())
+  assert.throws(() => parts('typo'), /No part named "typo"/)
+  assert.throws(() => parts('changed', 'typo'), /No part named "typo"/)
+})
+
+test('a named part that does not run is reported, and the build runs when it is named', () => {
+  const all = () => ({ format: 1, lint: 2, build: 7 })
+  const changed = () => ({ format: 5 })
+  assert.deepEqual(wantedParts(['changed', 'format', 'lint'], all, changed), {
+    parts: { format: 5 },
+    skipped: ['lint'],
+  })
+  assert.deepEqual(wantedParts(['changed', 'build'], all, changed), {
+    parts: { build: 7 },
+    skipped: [],
+  })
+  assert.deepEqual(wantedParts(['changed'], all, changed), { parts: { format: 5 }, skipped: [] })
+  // The real list has the part the quick check leaves out under this name.
+  assert.ok(allParts().build)
 })

@@ -50,7 +50,7 @@ Tests and type checks read the sources, so nothing has to be built first:
 | `gh workflow run ci.yml --ref <branch>` | The same checks on Windows and macOS (maintainers)                  |
 
 `pnpm check` has to pass before you request review. The phone app has its own install: after
-`npm ci --ignore-scripts` in `apps/mobile`, `pnpm check` covers it too.
+`npm ci --ignore-scripts` in `apps/mobile`, `pnpm check` and `pnpm check:changed` cover it too.
 
 Add or update tests for behavior changes. UI changes should include a screenshot or short
 recording and should be checked at narrow and wide viewport sizes. Changes that touch native

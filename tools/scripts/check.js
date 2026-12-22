@@ -39,12 +39,23 @@ const toolTests = () => [
   'packages/default-skills/scripts/*.test.js',
 ]
 
+const mobile = path.join(root, 'apps', 'mobile')
+
+/** None before the phone app's own install (`npm ci --ignore-scripts` there); CI always runs them. */
+function phoneParts() {
+  if (!existsSync(path.join(mobile, 'node_modules'))) return {}
+  return {
+    'phone-types': { command: [...bin('typescript', mobile), '--noEmit'], cwd: mobile },
+    'phone-tests': { command: [...bin('vitest', mobile), 'run'], cwd: mobile },
+  }
+}
+
 /**
  * The parts by name: what to run, and the part that has to finish first.
  * @type {Record<string, { command: string[], cwd?: string, after?: string }>}
  */
 export function allParts() {
-  const parts = {
+  return {
     format: { command: [...bin('prettier'), '--check', '.'] },
     lint: { command: [...bin('oxlint'), '.'] },
     typecheck: { command: [...bin('typescript'), '-b'] },
@@ -52,14 +63,8 @@ export function allParts() {
     tests: { command: [...bin('vitest'), 'run'] },
     // Both write the packages' dist folders.
     build: { command: shell('pnpm -r build'), after: 'typecheck' },
+    ...phoneParts(),
   }
-  const mobile = path.join(root, 'apps', 'mobile')
-  // The phone app has its own install (`npm ci --ignore-scripts` there); CI always runs it.
-  if (existsSync(path.join(mobile, 'node_modules'))) {
-    parts['phone-types'] = { command: [...bin('typescript', mobile), '--noEmit'], cwd: mobile }
-    parts['phone-tests'] = { command: [...bin('vitest', mobile), 'run'], cwd: mobile }
-  }
-  return parts
 }
 
 /** Files that differ from where this branch left `base`, committed or not, and still exist. */
@@ -76,7 +81,11 @@ export function changedFiles(base = 'origin/dev', folder = root) {
   return [...files].filter((file) => existsSync(path.join(folder, file)))
 }
 
-export function changedParts(files) {
+/** The phone app compiles the contracts' sources (`paths` in its tsconfig). */
+const affectsPhone = (files) =>
+  files.some((file) => /^(?:apps\/mobile|packages\/contracts)\//.test(file))
+
+export function changedParts(files, phone = phoneParts()) {
   const parts = {
     typecheck: { command: [...bin('typescript'), '-b'] },
     tests: { command: [...bin('vitest'), 'run', '--changed', 'origin/dev'] },
@@ -87,10 +96,12 @@ export function changedParts(files) {
     parts.format = { command: [...bin('prettier'), '--check', '--ignore-unknown', ...list] }
   }
   const code = list.filter((file) => file === '.' || /\.[cm]?[jt]sx?$/.test(file))
-  if (code.length) parts.lint = { command: [...bin('oxlint'), ...code] }
+  // The changed files may all be ones oxlint is told to ignore: generated code, vendored rules.
+  if (code.length)
+    parts.lint = { command: [...bin('oxlint'), '--no-error-on-unmatched-pattern', ...code] }
   if (files.some((file) => /^(?:tools|\.github|packages\/default-skills)\/|^[^/]+$/.test(file)))
     parts['tool-tests'] = { command: toolTests() }
-  return parts
+  return affectsPhone(files) ? { ...parts, ...phone } : parts
 }
 
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`
@@ -144,19 +155,26 @@ export async function runParts(parts, write = (text) => process.stdout.write(tex
   return results
 }
 
-/** The parts the arguments ask for; an unknown name is an error, not a check that never ran. */
+/**
+ * The parts the arguments ask for, and the named ones the change does not touch. An unknown
+ * name is an error: a check that never ran must not look like one that passed.
+ */
 export function wantedParts(args, all, changed) {
-  const parts = args[0] === 'changed' ? changed() : all()
-  const names = (args[0] === 'changed' ? args.slice(1) : args).flatMap((name) =>
+  const everything = all()
+  const onlyChanged = args[0] === 'changed'
+  const names = (onlyChanged ? args.slice(1) : args).flatMap((name) =>
     name === 'test' ? ['tool-tests', 'tests'] : [name],
   )
-  const known = Object.keys(all())
   for (const name of names)
-    if (!known.includes(name))
-      throw new Error(`No part named "${name}". There are: ${known.join(', ')}`)
-  return Object.fromEntries(
-    Object.entries(parts).filter(([name]) => !names.length || names.includes(name)),
-  )
+    if (!Object.hasOwn(everything, name))
+      throw new Error(`No part named "${name}". There are: ${Object.keys(everything).join(', ')}`)
+  // The build has no shorter form, so `changed` runs it only when somebody names it.
+  const parts = onlyChanged ? { build: everything.build, ...changed() } : everything
+  const wanted = (name) => (names.length ? names.includes(name) : !onlyChanged || name !== 'build')
+  return {
+    parts: Object.fromEntries(Object.entries(parts).filter(([name]) => wanted(name))),
+    skipped: names.filter((name) => !Object.hasOwn(parts, name)),
+  }
 }
 
 async function main(args) {
@@ -165,7 +183,17 @@ async function main(args) {
     const child = spawn(file, vitest, { cwd: root, stdio: 'inherit' })
     return new Promise((resolve) => child.once('close', (code) => resolve(code ?? 1)))
   }
-  const results = await runParts(wantedParts(args, allParts, () => changedParts(changedFiles())))
+  let files = []
+  const { parts, skipped } = wantedParts(args, allParts, () => {
+    files = changedFiles()
+    return changedParts(files)
+  })
+  const results = Object.keys(parts).length ? await runParts(parts) : []
+  for (const name of skipped) console.log(`skipped ${name}: nothing you changed affects it`)
+  if (args.length === 1 && affectsPhone(files) && !Object.keys(phoneParts()).length)
+    console.log(
+      'Not checked: the phone app, which these changes affect. Run `npm ci --ignore-scripts` in apps/mobile first.',
+    )
   return results.every((result) => result.ok) ? 0 : 1
 }
 
