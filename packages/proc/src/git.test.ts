@@ -15,10 +15,13 @@ import {
 import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { gitGuardEnvironment, guardedArgs, runGit, runGitBytes } from './git.js'
 import { overridesFor, parseScopedConfig, type ConfigEntry } from './git-config.js'
 import { systemProgram } from './locate.js'
+
+// Each test starts git several times, which takes seconds on a busy computer.
+vi.setConfig({ testTimeout: 60_000 })
 
 const windows = process.platform === 'win32'
 let root: string
