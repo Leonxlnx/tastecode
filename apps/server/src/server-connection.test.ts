@@ -316,6 +316,9 @@ vi.mock('./orchestrator.js', () => ({
     backgroundTasks() {
       return []
     }
+    stopUntil(threadId: string) {
+      state.handled.push(`orchestrator.stopUntil(${threadId})`)
+    }
     async stopBackgroundTask(threadId: string, taskId: string) {
       state.handled.push(`orchestrator.stopBackgroundTask(${threadId}, ${taskId})`)
     }
@@ -1259,6 +1262,7 @@ describe('provider accounts', () => {
       // Ending it only stops something, so anyone may.
       const ended = (await ask('thread.stopUntil', { threadId: 'own-chat' })) as { error?: object }
       expect(ended.error).toBeUndefined()
+      expect(state.handled).toContain('orchestrator.stopUntil(own-chat)')
     } finally {
       client.terminate()
     }
